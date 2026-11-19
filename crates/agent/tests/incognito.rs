@@ -1061,6 +1061,7 @@ fn a_yes_to_a_plugin_hook_in_a_private_session_is_not_written_down() {
     );
 }
 
+<<<<<<< HEAD
 /// PANEL-18, INCOG-5: a private session keeps no link, so a creation in one is not followed by the
 /// sentence that says how the session learns the number. The session's flag decides it, and the
 /// words of the command and its exit status do not.
@@ -1181,4 +1182,46 @@ fn no_trail_entry_for_incognito() {
         )),
         "an incognito session wrote the quarantine entry: {events:?}"
     );
+#[test]
+fn a_private_session_refuses_to_make_edit_or_ensure_a_bot_and_writes_nothing() {
+    use bravebot_agent::bots::{Changes, NewBot, Refused};
+    let scratch = Scratch::new("bots-operations");
+    let data_folder = scratch.home.join("gui");
+    let new = NewBot {
+        name: "Dev".to_string(),
+        purpose: "Does a thing.".to_string(),
+        model: None,
+        avatar: None,
+    };
+
+    let refusals = [
+        bravebot_agent::bots::make(&data_folder, new).map(|_| ()),
+        bravebot_agent::bots::edit(&data_folder, "dev", Changes::default()).map(|_| ()),
+        bravebot_agent::bots::set_model(&data_folder, "dev", None).map(|_| ()),
+        bravebot_agent::bots::ensure_home(&data_folder, "dev").map(|_| ()),
+        bravebot_agent::bots::migrate(&data_folder, "dev").map(|_| ()),
+    ];
+
+    for refused in refusals {
+        assert!(matches!(refused, Err(Refused::Incognito)), "{refused:?}");
+    }
+    assert!(!data_folder.exists());
+}
+
+#[test]
+fn a_private_session_refuses_to_archive_restore_or_delete_a_bot_and_writes_nothing() {
+    use bravebot_agent::bots::Refused;
+    let scratch = Scratch::new("bots-archive");
+    let data_folder = scratch.home.join("gui");
+
+    let refusals = [
+        bravebot_agent::bots::archive(&data_folder, "dev").map(|_| ()),
+        bravebot_agent::bots::restore(&data_folder, "dev").map(|_| ()),
+        bravebot_agent::bots::delete(&data_folder, "dev").map(|_| ()),
+    ];
+
+    for refused in refusals {
+        assert!(matches!(refused, Err(Refused::Incognito)), "{refused:?}");
+    }
+    assert!(!data_folder.exists());
 }
