@@ -356,6 +356,7 @@ fn only_the_commands_that_touch_nothing_the_turn_holds_skip_the_queue() {
             ISSUES_COMMAND,
             JOBS_COMMAND,
             LANGUAGE_COMMAND,
+            LAYOUT_COMMAND,
             LIMIT_COMMAND,
             LOOP_COMMAND,
             LSP_COMMAND,

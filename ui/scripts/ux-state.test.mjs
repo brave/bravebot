@@ -1017,3 +1017,11 @@ test('a transport card is titled from the cause the bridge sent beside the line'
   assert.equal(failureSummary('incomplete', null, null, 'The reply went quiet.', 'idle-gap').title, 'The model reply went quiet', 'a plan card and an incomplete reply are titled the same way')
   assert.equal(failureSummary('transport', null, null, null, 'idle-gap').title, 'The model service could not be reached', 'without a line the card is the category row')
 })
+
+test('a model the agent refuses for a bot is put on the banner and the list is read again', () => {
+  const source = readFileSync('src/renderer/App.tsx', 'utf8')
+  const start = source.indexOf('const chooseModel = useCallback')
+  assert.ok(start > 0, 'the handler is not where this test looks for it')
+  const handler = source.slice(start, source.indexOf('const chooseMode = useCallback', start))
+  assert.match(handler, /settleBotModelWrite\(window\.bravebot\.writeBotModel\(current\.bot\.slug, model\), setProblem, readBots\)/)
+})
