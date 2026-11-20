@@ -1061,7 +1061,6 @@ fn a_yes_to_a_plugin_hook_in_a_private_session_is_not_written_down() {
     );
 }
 
-<<<<<<< HEAD
 /// PANEL-18, INCOG-5: a private session keeps no link, so a creation in one is not followed by the
 /// sentence that says how the session learns the number. The session's flag decides it, and the
 /// words of the command and its exit status do not.

@@ -314,6 +314,10 @@ impl Held<'_> {
             directory,
             |asking, carried| crate::trust_prompt::ask_granted(terminal, asking, carried),
         );
+        if changed == Changed::Moved {
+            self.session
+                .note_confirmed_directory(self.workspace.root().to_path_buf());
+        }
         if changed != Changed::Stayed {
             // The project's saved model and level are read again for the new directory, by the rules
             // the session's start applied to the first one. A model that changes with them brings
@@ -397,7 +401,7 @@ impl Held<'_> {
         *servers = std::mem::take(&mut self.session.servers);
         let change = LayoutChange {
             layout,
-            workspace: self.workspace.clone(),
+            workspace: self.session.workspace_to_leave_with(self.workspace.clone()),
             sandbox: self.session.sandbox().clone(),
         };
         (change, left_behind(self.stored))
@@ -1015,6 +1019,26 @@ impl Held<'_> {
         self.session.dismiss_suggestion();
         let mut sending = Some((prompt, whose));
         while let Some((prompt, wrote)) = sending {
+            match super::bot::gate_turn(self.session, self.workspace) {
+                super::bot::TurnGate::NotABot => {}
+                super::bot::TurnGate::Refused(why) => {
+                    self.session.note(why);
+                    break;
+                }
+                super::bot::TurnGate::Ready(name) => {
+                    if let Err(why) = super::bot::address_the_row(
+                        self.session,
+                        config,
+                        self.workspace,
+                        &self.answers.trust,
+                        &self.answers.rules.permissions,
+                        &name,
+                    ) {
+                        self.session.note(why);
+                        break;
+                    }
+                }
+            }
             // Here as well as at the top of the outer loop, which no turn in this chain
             // goes back round until the last one ends.
             self.session.keep_awake();
@@ -1085,6 +1109,20 @@ impl Held<'_> {
             let events = self.take_back(continued);
 
             self.save_turn(&prompt, history_start, &events);
+            if let Some(id) = self.stored.resumable().map(str::to_string) {
+                let failed = self
+                    .session
+                    .finished
+                    .is_some_and(|finished| finished.failed());
+                let ordinal = super::bot::prompt_ordinal(self.conversation, &prompt);
+                super::bot::record_finished_turn(
+                    self.session,
+                    &id,
+                    self.workspace.root(),
+                    failed,
+                    ordinal,
+                );
+            }
 
             sending = next_after_a_turn(self.session, |session| {
                 let (carrying_on, checked) = goal_check_animated(
