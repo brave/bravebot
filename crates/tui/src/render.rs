@@ -1027,9 +1027,21 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
         .saturating_sub(status_height)
         .saturating_sub(input_height + 1)
         .saturating_sub(1);
-    let beneath = lines_beneath_the_box(session, width, usize::from(room), &offered);
-    let (beneath, offered_first) =
-        fit_to_room(session, width, &offered, beneath, usize::from(room));
+    let beneath = lines_beneath_the_box(
+        session,
+        width,
+        usize::from(room),
+        &offered,
+        frame.area().width,
+    );
+    let (beneath, offered_first) = fit_to_room(
+        session,
+        width,
+        frame.area().width,
+        &offered,
+        beneath,
+        usize::from(room),
+    );
     let offered_height = (beneath.len() as u16).min(room);
 
     // Thumbnails of the pictures the line carries, between the box and the rows that describe
@@ -1079,6 +1091,7 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
     laid.targets.extend(queued_prompts(
         session,
         width,
+        frame.area().width,
         usize::from(room),
         offered_height,
         areas[4],
@@ -1099,6 +1112,7 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
     laid.targets.extend(offered_picks(
         session,
         width,
+        frame.area().width,
         usize::from(room),
         &offered,
         offered_first,
@@ -1136,11 +1150,12 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
 fn queued_prompts(
     session: &Session,
     width: u16,
+    columns: u16,
     room: usize,
     offered_height: u16,
     area: Rect,
 ) -> Vec<crate::state::Target> {
-    let Some(first) = first_waiting_row(session, width) else {
+    let Some(first) = first_waiting_row(session, width, columns) else {
         return Vec::new();
     };
     let mut recorded = Vec::new();
@@ -1189,7 +1204,8 @@ fn draw_without_a_session(frame: &mut Frame, session: &Session) -> Laid {
     let input_height = input_height(session, body.width, body.height);
     let offered = session.offered();
     let room = body.height.saturating_sub(input_height + 1);
-    let beneath = lines_beneath_the_box(session, body.width, &offered);
+    let beneath =
+        lines_beneath_the_box(session, body.width, usize::from(room), &offered, columns);
     let offered_height = u16::try_from(beneath.len()).unwrap_or(room).min(room);
     let [list, input, offered_area] = Layout::default()
         .direction(Direction::Vertical)

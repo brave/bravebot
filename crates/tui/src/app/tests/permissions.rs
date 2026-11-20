@@ -905,10 +905,12 @@ fn a_session_the_startup_builds_keeps_bypass_off_the_ladder_where_the_settings_s
                 confinement: String::new(),
                 sockets_with_a_path_reachable: false,
                 sandbox: crate::sandbox_command::Sandboxed::at_start(),
+                layout: crate::layout::Layout::Default,
                 skip_permissions: true,
                 asked_for_auto: false,
                 from_link: false,
                 prompts: bravebot_agent::turn::SystemPrompts::default(),
+                confirmed_cd: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
             },
         )
     };

@@ -8387,15 +8387,16 @@ fn a_skill_row_says_where_it_came_from_within_the_width() {
     });
 
     let width = 120;
-    let rows: Vec<String> = lines_beneath_the_box(&session, width, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, width, usize::MAX, &session.offered(), width)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
 
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows[0].starts_with("  ❯ /release-check"), "{rows:?}");
@@ -8433,15 +8434,16 @@ fn a_plugin_skill_row_says_it_came_from_a_plugin() {
         }]
     });
 
-    let rows: Vec<String> = lines_beneath_the_box(&session, 120, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, 120, usize::MAX, &session.offered(), 120)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
 
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].contains("/review-plan"), "{rows:?}");
@@ -8462,15 +8464,16 @@ fn typed_with_prompts(line: &str) -> Session {
 #[test]
 fn a_servers_prompt_row_names_its_server_and_what_it_takes() {
     let session = typed_with_prompts("/mcp__w");
-    let rows: Vec<String> = lines_beneath_the_box(&session, 100, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, 100, usize::MAX, &session.offered(), 100)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
     let [row] = rows.as_slice() else {
         panic!("{rows:?}");
     };
@@ -8537,15 +8540,16 @@ fn a_skill_row_says_when_only_the_person_can_have_it_loaded() {
             .to_vec()
     });
 
-    let rows: Vec<String> = lines_beneath_the_box(&session, 120, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, 120, usize::MAX, &session.offered(), 120)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
 
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows[0].contains("/ship-it"), "{rows:?}");
