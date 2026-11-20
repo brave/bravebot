@@ -181,11 +181,8 @@ text file's size, matching the terminal. The completion list for a half-typed na
 (`mentions.offer`) is the terminal's list of one directory at a time, and returns names
 and kinds only. `mentions.take` writes a picked row into the draft the window sent and answers
 the new draft and caret; it reads no file and applies no effect, so the pick it is given decides
-nothing beyond the text of the person's own draft. Bot briefings are also composed by the main process.
-Both lists are admitted as trusted context, so the only path a bot contributes is the
-briefing, whose every byte the main process wrote from what somebody typed. A bot's memory
-is neither named nor quoted in it: the briefing says where the memory is and the model reads
-it under whatever the trust map says about that path. See
+nothing beyond the text of the person's own draft. A bot's turn names its definition and adds no `dropped` path of its own.
+The driver tells the run where the memory is, and the run reads that file. See
 [how a purpose reaches the model](interface.md#how-a-purpose-reaches-the-model).
 
 A bot's turn is sent only in a folder the agent confirmed its session runs in, and only when that
