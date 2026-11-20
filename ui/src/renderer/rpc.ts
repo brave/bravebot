@@ -34,7 +34,6 @@ export async function callBot(request: {
   slug: string
   prompt: string
   shown?: string
-  grounded: boolean
   model: string | null
   attachments?: string[]
   drops?: string[]
