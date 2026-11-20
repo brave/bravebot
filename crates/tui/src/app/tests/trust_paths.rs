@@ -1610,12 +1610,14 @@ fn a_session_begun_from_a_record_is_given_a_directory_of_its_own() {
                 confinement: String::new(),
                 sockets_with_a_path_reachable: false,
                 sandbox: crate::sandbox_command::Sandboxed::at_start(),
+                layout: crate::layout::Layout::Default,
                 start: Start::Resuming(Box::new(record)),
                 named: None,
                 links: Links::default(),
                 skip_permissions: true,
                 asked_for_auto: false,
                 prompts: bravebot_agent::turn::SystemPrompts::default(),
+                confirmed_cd: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
             },
         )
         .unwrap_or_else(|ended| panic!("the {how} session did not begin: {ended:?}"));

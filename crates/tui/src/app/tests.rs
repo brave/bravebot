@@ -1892,12 +1892,14 @@ fn begun_from_a_switch(switch: Switch) -> Begun {
             confinement: String::new(),
             sockets_with_a_path_reachable: false,
             sandbox: switch.sandbox,
+            layout: crate::layout::Layout::Default,
             start: Start::Resuming(switch.record),
             named: None,
             links: Links::default(),
             skip_permissions: true,
             asked_for_auto: false,
             prompts: bravebot_agent::turn::SystemPrompts::default(),
+            confirmed_cd: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
         },
     )
     .unwrap_or_else(|ended| panic!("the next session did not begin: {ended:?}"))
