@@ -1019,25 +1019,8 @@ impl Held<'_> {
         self.session.dismiss_suggestion();
         let mut sending = Some((prompt, whose));
         while let Some((prompt, wrote)) = sending {
-            match super::bot::gate_turn(self.session, self.workspace) {
-                super::bot::TurnGate::NotABot => {}
-                super::bot::TurnGate::Refused(why) => {
-                    self.session.note(why);
-                    break;
-                }
-                super::bot::TurnGate::Ready(name) => {
-                    if let Err(why) = super::bot::address_the_row(
-                        self.session,
-                        config,
-                        self.workspace,
-                        &self.answers.trust,
-                        &self.answers.rules.permissions,
-                        &name,
-                    ) {
-                        self.session.note(why);
-                        break;
-                    }
-                }
+            if !self.address_the_bot_before_the_turn(config) {
+                break;
             }
             // Here as well as at the top of the outer loop, which no turn in this chain
             // goes back round until the last one ends.
@@ -1109,20 +1092,7 @@ impl Held<'_> {
             let events = self.take_back(continued);
 
             self.save_turn(&prompt, history_start, &events);
-            if let Some(id) = self.stored.resumable().map(str::to_string) {
-                let failed = self
-                    .session
-                    .finished
-                    .is_some_and(|finished| finished.failed());
-                let ordinal = super::bot::prompt_ordinal(self.conversation, &prompt);
-                super::bot::record_finished_turn(
-                    self.session,
-                    &id,
-                    self.workspace.root(),
-                    failed,
-                    ordinal,
-                );
-            }
+            self.record_a_finished_bot_turn(&prompt);
 
             sending = next_after_a_turn(self.session, |session| {
                 let (carrying_on, checked) = goal_check_animated(
@@ -1146,6 +1116,43 @@ impl Held<'_> {
             self.conversation,
             &self.answers.trust,
         ))
+    }
+
+    fn address_the_bot_before_the_turn(&mut self, config: &mut Config) -> bool {
+        match super::bot::gate_turn(self.session, self.workspace) {
+            super::bot::TurnGate::NotABot => true,
+            super::bot::TurnGate::Refused(why) => {
+                self.session.note(why);
+                false
+            }
+            super::bot::TurnGate::Ready(name) => {
+                if let Err(why) = super::bot::address_the_row(
+                    self.session,
+                    config,
+                    self.workspace,
+                    &self.answers.trust,
+                    &self.answers.rules.permissions,
+                    &name,
+                ) {
+                    self.session.note(why);
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+    }
+
+    fn record_a_finished_bot_turn(&mut self, prompt: &str) {
+        let Some(id) = self.stored.resumable().map(str::to_string) else {
+            return;
+        };
+        let failed = self
+            .session
+            .finished
+            .is_some_and(|finished| finished.failed());
+        let ordinal = super::bot::prompt_ordinal(self.conversation, prompt);
+        super::bot::record_finished_turn(self.session, &id, self.workspace.root(), failed, ordinal);
     }
 
     /// A `!` line, run as the person's own command. `private` keeps it out of the conversation the
