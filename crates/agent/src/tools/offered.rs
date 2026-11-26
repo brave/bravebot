@@ -813,9 +813,6 @@ fn state_what_is_beside_names(tools: &mut [Tool], names: &[String]) {
                         tool.function.description.replacen(&full, &narrowed, 1);
                 }
             }
-            "ask_user" => {
-                tool.function.description = ask_user_description(&beside);
-            }
             "run" => state_run_beside(tool, &beside),
             "read_file" => {
                 for (full, narrowed) in [
