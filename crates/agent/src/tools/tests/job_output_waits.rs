@@ -355,6 +355,7 @@ fn a_map_says_each_way_it_fell_short_and_a_whole_one_says_nothing() {
         skipped: 0,
         truncated: false,
         unreadable: false,
+        links: 0,
     };
     assert_eq!(
         map_as_told(&whole),
