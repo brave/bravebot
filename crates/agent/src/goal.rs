@@ -814,10 +814,11 @@ mod tests {
         }
     }
 
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn a_loop_numbered(loops: &mut crate::repeat::Loops) -> usize {
         let request = crate::repeat::parse("5m check the deploy")
             .started()
-            .expect("an interval and a line start a loop");
+            .unwrap_or_else(|| panic!("an interval and a line start a loop"));
         loops.start(crate::repeat::Running::begin(request))
     }
 

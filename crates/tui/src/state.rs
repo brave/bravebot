@@ -3843,8 +3843,9 @@ impl Session {
     /// anybody endorsed and nothing for a turn to be about: what a goal keeps going is whatever
     /// the person asks for next.
     pub fn start_goal(&mut self, condition: String) {
+        let said = t!(goal_set, condition = &condition);
         let goal = crate::goals::Running::begin(
-            condition.clone(),
+            condition,
             self.tokens + self.progress.tokens,
             self.turn_in_flight,
         );
@@ -3861,7 +3862,7 @@ impl Session {
             self.note(t!(goal_replaces_loop));
         }
         self.end_watches_for_another_kind();
-        self.note(t!(goal_set, condition = &condition));
+        self.note(said);
     }
 
     /// Add what a turn did to the session's record (OPEN-1) and to the goal's, where a goal is set
