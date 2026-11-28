@@ -1037,6 +1037,12 @@ const LOOK_AGAIN_AFTER_A_READ_HELD: &str = "The next look is yours to arrange. l
      answered by reading it now and arranging the look that would catch a change. Do not tell \
      somebody to arrange it.";
 
+/// The words of [`look_again`] for a turn under a standing watch that name `watch_file`, and what
+/// they say where the turn holds `watch_file` back for `load_tool` (TOOL-8): the same route, sent
+/// through `load_tool`, since a description names no tool the list does not hold (TOOL-6).
+const WATCH_ARM: &str = "arm a standing watch of it with watch_file,";
+const WATCH_ARM_HELD: &str = "arm a standing watch of it with the tool load_tool lists for that,";
+
 /// Write again, for a turn that holds built-ins back for `load_tool` (TOOL-8), the sentences of the
 /// `read_file` description that send the planner to `watch_file` or `schedule_next` where either is
 /// held back (TOOL-6). `held` are the names the turn holds back, which come from the table and the
@@ -1044,7 +1050,8 @@ const LOOK_AGAIN_AFTER_A_READ_HELD: &str = "The next look is yours to arrange. l
 ///
 /// The sentence naming `watch_file` is dropped where it is held back, and so is the half that
 /// names `schedule_next` beside it. The sentence that arranges the next look names `load_tool` in
-/// place of `schedule_next`. Called once, after [`state_what_is_beside`], so the description is the
+/// place of `schedule_next`, and the sentence a turn under a standing watch reads names it in place
+/// of `watch_file`. Called once, after [`state_what_is_beside`], so the description is the
 /// same on every request of the turn whatever is loaded later. Nothing changes where neither tool
 /// is held back.
 pub fn state_what_is_held(tools: &mut [Tool], held: &[String]) {
@@ -1069,6 +1076,9 @@ pub fn state_what_is_held(tools: &mut [Tool], held: &[String]) {
         }
         if holds("schedule_next") {
             *description = description.replacen(read_arranging, LOOK_AGAIN_AFTER_A_READ_HELD, 1);
+        }
+        if holds("watch_file") {
+            *description = description.replacen(WATCH_ARM, WATCH_ARM_HELD, 1);
         }
     }
 }

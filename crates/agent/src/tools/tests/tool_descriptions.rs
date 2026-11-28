@@ -1700,4 +1700,34 @@ fn the_read_and_run_descriptions_name_a_held_back_watch_or_schedule_through_load
         "{read}"
     );
     assert!(!names_the_tool(&read, "schedule_next"), "{read}");
+
+    // A turn under a standing watch is told to arm one of the file asked about. Where `watch_file`
+    // is held back that sentence goes through `load_tool` and names neither held tool, and where it
+    // is offered in full it still names it.
+    let watched = available(
+        Scheduling::UnderAWatch,
+        Arming::Allowed { free: 1 },
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let mut offered = watched.clone();
+    let deferred = Deferred::split(&mut offered, &[]);
+    state_what_is_beside(&mut offered);
+    state_what_is_held(&mut offered, &deferred.names());
+    let read = description_of(&offered, "read_file");
+    assert!(
+        read.contains("arm a standing watch of it with the tool load_tool lists for that"),
+        "{read}"
+    );
+    for held in ["watch_file", "schedule_next"] {
+        assert!(!names_the_tool(&read, held), "names {held}: {read}");
+    }
+    let mut named = watched.clone();
+    let deferred = Deferred::split(&mut named, &["watch_file".to_string()]);
+    state_what_is_held(&mut named, &deferred.names());
+    let read = description_of(&named, "read_file");
+    assert!(
+        read.contains("arm a standing watch of it with watch_file,"),
+        "{read}"
+    );
 }
