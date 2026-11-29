@@ -4103,7 +4103,9 @@ pub fn audit_of(project: &Path, id: &str) -> BTreeMap<usize, Vec<crate::audit::T
 /// The reading answer, which is what the list and the resume picker want: an incognito session can
 /// still show and reopen the sessions that came before it. What it will not do is add to them.
 pub fn project_directory(project: &Path) -> Option<PathBuf> {
-    Some(sessions_root()?.join(key_for(project)))
+    let root = sessions_root()?;
+    bravebot_agent::home::adopt_earlier_key(&root, project, "");
+    Some(root.join(key_for(project)))
 }
 
 /// The directory holding every project's sessions, for reading.
@@ -4128,11 +4130,12 @@ pub fn sessions_root() -> Option<PathBuf> {
 /// tightens on write and a writer that resolved the location for itself would satisfy the mode on
 /// the file it wrote and leave the directory holding it listable by every other account.
 pub(crate) fn writable_project_directory(project: &Path) -> Option<PathBuf> {
-    let directory = sessions_directory(
+    let root = sessions_directory(
         bravebot_agent::home::writable(),
         CHOSEN_ROOT.get().map(PathBuf::as_path),
-    )?
-    .join(key_for(project));
+    )?;
+    bravebot_agent::home::adopt_earlier_key(&root, project, "");
+    let directory = root.join(key_for(project));
     bravebot_agent::home::create_directory(&directory).ok()?;
     Some(directory)
 }
@@ -10077,6 +10080,37 @@ mod tests {
 
         assert!(load(&here, in_here.id()).is_some());
         assert!(load(&there, in_there.id()).is_some());
+    }
+
+    /// A session an earlier Windows version filed under the key of the `\\?\` spelling of its
+    /// directory is listed and loaded from the spelling the shell uses, and is not left behind.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the project's sessions are removed on a best-effort basis after the check"
+    )]
+    #[test]
+    fn a_session_filed_under_the_prefixed_key_is_found_from_the_plain_spelling() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let plain = PathBuf::from(r"C:\bravebot-prefixed-key-test\work");
+        let mut handle = Handle::begin(&plain, Front::Terminal, A_BUILD);
+        save_a_turn_session(&mut handle);
+        let id = handle.id().to_string();
+        let now = project_directory(&plain).unwrap();
+        assert!(now.join(format!("{id}.json")).is_file());
+
+        // The prefix is four characters, each of which an earlier key spelled as a dash.
+        let earlier = now
+            .parent()
+            .unwrap()
+            .join(format!("----{}", key_for(&plain)));
+        std::fs::rename(&now, &earlier).unwrap();
+        assert!(load(&plain, &id).is_some(), "the session was not found");
+        assert_eq!(list(&plain).len(), 1);
+        assert!(!earlier.exists(), "the earlier directory was left behind");
+
+        let _ = std::fs::remove_dir_all(project_directory(&plain).unwrap());
     }
 
     /// A purge is the delete over every record a directory wrote, so what it must not do is take

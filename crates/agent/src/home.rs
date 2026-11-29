@@ -223,10 +223,100 @@ const KEY_DIGEST_BYTES: usize = 16;
 /// not text and the one its replacement characters spell, have two keys. Whichever form a key has,
 /// the record holds the real path, and what the record says is decided by that and not by the key.
 ///
+/// A `\\?\` prefix on a drive path is dropped first, by
+/// [`bravebot_sandbox::rules::without_verbatim_prefix`], so the resolved spelling a session root has
+/// on Windows, `\\?\C:\work`, and the ordinary one the shell's directory has, `C:\work`, have one
+/// key. Without that, the resume line printed from the session's root names a store that the
+/// shell's own directory does not find. What an earlier version filed under the prefixed key is
+/// moved to this one by [`adopt_earlier_key`].
+///
 /// One definition rather than one per subsystem: the session store and the record of command lines
 /// somebody asked to be remembered are both kept per working directory, and two spellings of the
 /// same key would put a session under one name and the answers given in it under another.
 pub fn key_for(project: &Path) -> String {
+    key_of(&bravebot_sandbox::rules::without_verbatim_prefix(
+        project.to_path_buf(),
+    ))
+}
+
+/// The key an earlier version gave a Windows drive directory, which spelled it with the `\\?\`
+/// prefix because every session root was resolved by the file system, or `None` for a path that
+/// has no such spelling.
+///
+/// What a record written before [`key_for`] dropped the prefix is filed under, which
+/// [`adopt_earlier_key`] moves to the key in use.
+fn earlier_key_for(project: &Path) -> Option<String> {
+    let plain = bravebot_sandbox::rules::without_verbatim_prefix(project.to_path_buf());
+    let text = plain.to_str()?;
+    let bytes = text.as_bytes();
+    let a_drive_path =
+        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
+    a_drive_path.then(|| key_of(Path::new(&format!(r"\\?\{text}"))))
+}
+
+/// Move what an earlier version filed for `project` under its `\\?\` key to the key in use, so a
+/// session or a record made before [`key_for`] dropped the prefix is found under it.
+///
+/// `parent` is the directory holding one entry per working directory, and `extension` is what
+/// follows the key in the entry's name: `".jsonl"` for a file, `""` for a directory. An entry that
+/// is not there, or a path with no earlier key, leaves everything as it was. Where the key in use
+/// has no entry the earlier one is renamed to it. Where both are directories, each item inside the
+/// earlier one that the other lacks is moved across, so a session started under the new key and
+/// one made before are both listed. Where both are files the earlier is left, since two records
+/// cannot be joined without reading them.
+///
+/// Each entry names the real path it was made for, so a moved one answers for the same directory.
+/// Nothing is moved in an [incognito] session, which writes nothing. Best effort: an entry that
+/// cannot be moved stays where it is and is not found, which is what it was before.
+///
+/// [incognito]: bravebot_core::incognito
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a move that fails leaves the entry under the name it had, which is where it was found before the move was tried, and the lookup goes on with what is there"
+)]
+pub fn adopt_earlier_key(parent: &Path, project: &Path, extension: &str) {
+    if bravebot_core::incognito::engaged() {
+        return;
+    }
+    let Some(earlier) = earlier_key_for(project) else {
+        return;
+    };
+    let from = parent.join(format!("{earlier}{extension}"));
+    let to = parent.join(format!("{}{extension}", key_for(project)));
+    if from == to || std::fs::symlink_metadata(&from).is_err() {
+        return;
+    }
+    if std::fs::symlink_metadata(&to).is_err() {
+        let _ = std::fs::rename(&from, &to);
+        return;
+    }
+    if is_real_directory(&from) && is_real_directory(&to) {
+        for moved in directories_in(&from).into_iter().chain(files_in(&from)) {
+            let Some(name) = moved.file_name() else {
+                continue;
+            };
+            let target = to.join(name);
+            if std::fs::symlink_metadata(&target).is_err() {
+                let _ = std::fs::rename(&moved, &target);
+            }
+        }
+        let _ = std::fs::remove_dir(&from);
+    }
+}
+
+/// The plain files directly inside `directory`, by their own names.
+fn files_in(directory: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| std::fs::symlink_metadata(path).is_ok_and(|found| found.is_file()))
+        .collect()
+}
+
+/// The key of `project` as spelled, with no prefix dropped.
+fn key_of(project: &Path) -> String {
     use sha2::{Digest as _, Sha256};
     let mangled: String = project
         .display()
@@ -775,6 +865,117 @@ mod tests {
         let key = key_for(Path::new(&over));
         assert_ne!(key, over.replace('/', "-"));
         assert!(key.starts_with("-xxxx"), "{key}");
+    }
+
+    /// The directory a session ran in is the resolved root, which Windows spells `\\?\C:\work`, and
+    /// the directory the person resumes from is read as `C:\work`. One directory has one key, so
+    /// the resume line printed at the end of the session finds the session. A network path keeps its
+    /// prefix and is another place than the same text without it.
+    #[test]
+    fn the_verbatim_and_the_ordinary_spelling_of_a_drive_path_have_one_key() {
+        assert_eq!(
+            key_for(Path::new(r"\\?\C:\Users\me\work")),
+            key_for(Path::new(r"C:\Users\me\work"))
+        );
+        assert_eq!(key_for(Path::new(r"C:\Users\me\work")), "C--Users-me-work");
+        assert_ne!(
+            key_for(Path::new(r"\\?\UNC\server\share")),
+            key_for(Path::new(r"UNC\server\share"))
+        );
+    }
+
+    /// What an earlier version filed under the `\\?\` key is found under the key in use. A
+    /// directory is renamed whole, a file likewise, and the entry is gone from the earlier name.
+    #[test]
+    fn an_entry_filed_under_the_prefixed_key_is_found_under_the_plain_one() {
+        let scratch = Scratch::new("home-adopt");
+        let project = Path::new(r"C:\Users\me\work");
+        let earlier = key_of(Path::new(r"\\?\C:\Users\me\work"));
+        assert_ne!(earlier, key_for(project), "the fixture needs two keys");
+
+        let directories = scratch.path.join("sessions");
+        std::fs::create_dir_all(directories.join(&earlier)).unwrap();
+        std::fs::write(directories.join(&earlier).join("one.json"), "{}").unwrap();
+        adopt_earlier_key(&directories, project, "");
+        assert!(
+            directories
+                .join(key_for(project))
+                .join("one.json")
+                .is_file()
+        );
+        assert!(!directories.join(&earlier).exists());
+
+        let files = scratch.path.join("remembered");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join(format!("{earlier}.jsonl")), "line\n").unwrap();
+        adopt_earlier_key(&files, project, ".jsonl");
+        assert_eq!(
+            std::fs::read_to_string(files.join(format!("{}.jsonl", key_for(project)))).unwrap(),
+            "line\n"
+        );
+        assert!(!files.join(format!("{earlier}.jsonl")).exists());
+    }
+
+    /// A session made under the plain key before the earlier ones were moved, and the earlier ones,
+    /// are all listed afterwards. An item present under both names is left where it is.
+    #[test]
+    fn two_directories_for_one_project_are_merged_without_replacing_anything() {
+        let scratch = Scratch::new("home-adopt-merge");
+        let project = Path::new(r"C:\work");
+        let earlier = key_of(Path::new(r"\\?\C:\work"));
+        let now = scratch.path.join(key_for(project));
+        let before = scratch.path.join(&earlier);
+        std::fs::create_dir_all(&now).unwrap();
+        std::fs::create_dir_all(&before).unwrap();
+        std::fs::write(now.join("new.json"), "new").unwrap();
+        std::fs::write(before.join("old.json"), "old").unwrap();
+        std::fs::write(before.join("new.json"), "stale").unwrap();
+
+        adopt_earlier_key(&scratch.path, project, "");
+
+        assert_eq!(
+            std::fs::read_to_string(now.join("old.json")).unwrap(),
+            "old"
+        );
+        assert_eq!(
+            std::fs::read_to_string(now.join("new.json")).unwrap(),
+            "new"
+        );
+        assert!(
+            before.join("new.json").exists(),
+            "{before:?} still holds the one it could not move"
+        );
+    }
+
+    /// Two files for one project cannot be joined without reading them, so neither is replaced or
+    /// removed.
+    #[test]
+    fn two_files_for_one_project_are_each_left_as_they_were() {
+        let scratch = Scratch::new("home-adopt-files");
+        let project = Path::new(r"C:\work");
+        let earlier = scratch
+            .path
+            .join(format!("{}.jsonl", key_of(Path::new(r"\\?\C:\work"))));
+        let now = scratch.path.join(format!("{}.jsonl", key_for(project)));
+        std::fs::write(&earlier, "before\n").unwrap();
+        std::fs::write(&now, "now\n").unwrap();
+
+        adopt_earlier_key(&scratch.path, project, ".jsonl");
+
+        assert_eq!(std::fs::read_to_string(&earlier).unwrap(), "before\n");
+        assert_eq!(std::fs::read_to_string(&now).unwrap(), "now\n");
+    }
+
+    /// A path with no prefixed spelling has no earlier key, and nothing is touched for it. Neither
+    /// is a network path, whose key was never given with the prefix dropped.
+    #[test]
+    fn only_a_drive_path_has_an_earlier_key() {
+        assert!(earlier_key_for(Path::new("/Users/me/work")).is_none());
+        assert!(earlier_key_for(Path::new(r"\\?\UNC\server\share")).is_none());
+        assert_eq!(
+            earlier_key_for(Path::new(r"C:\work")),
+            earlier_key_for(Path::new(r"\\?\C:\work")),
+        );
     }
 
     /// The same path has the same key every time, since the record is looked for under it by a

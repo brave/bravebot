@@ -78,6 +78,22 @@ per-directory record under the state directory shares. A name of up to 200 bytes
 longer one is cut to 200 bytes and ends in a digest of the path, so the session directory of a
 deeply nested checkout can be created.
 
+On Windows the file system resolves a directory to `\\?\C:\work`, and the current directory and a
+typed path are `C:\work`. The `\\?\` prefix of a drive path is dropped before the key is made, so
+the two spellings have one key and a session is found from the directory it ran in. A network path
+keeps its prefix.
+
+A session or a per-directory record filed under the key of the `\\?\` spelling of a drive path is
+moved to the key in use the first time its directory is looked up, so it is listed and resumed from
+either spelling. Where both names hold a directory, the items the new one lacks are moved across and
+none is replaced. Where both names hold a file, neither is changed. Nothing is moved in an incognito
+session.
+
+`verified-by: bravebot_agent::home::the_verbatim_and_the_ordinary_spelling_of_a_drive_path_have_one_key`
+`verified-by: bravebot_agent::home::an_entry_filed_under_the_prefixed_key_is_found_under_the_plain_one`
+`verified-by: bravebot_agent::home::two_files_for_one_project_are_each_left_as_they_were`
+`verified-by: bravebot_agent::incognito::no_entry_filed_under_the_prefixed_key_is_moved`
+`verified-by: bravebot_session::sessions::a_session_filed_under_the_prefixed_key_is_found_from_the_plain_spelling`
 `verified-by: bravebot_tui::sessions::sessions_are_written_read_back_and_kept_per_directory`
 `verified-by: bravebot_session::sessions::a_session_is_named_by_a_uuid`
 `verified-by: bravebot_session::sessions::no_two_sessions_are_given_the_same_name`

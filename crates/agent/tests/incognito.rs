@@ -91,6 +91,29 @@ fn a_line() -> RememberedLine {
     })
 }
 
+/// INCOG-5, SESSION-1: a record filed under the key of the `\\?\` spelling of a drive path is
+/// moved to the key in use when its directory is looked up, and not in a private session, which
+/// writes nothing to the state directory. The record stays where it was and nothing appears under
+/// the key in use.
+#[test]
+fn no_entry_filed_under_the_prefixed_key_is_moved() {
+    let scratch = Scratch::new("keeps-the-prefixed-key");
+    let records = scratch.home.join("remembered");
+    std::fs::create_dir_all(&records).unwrap();
+    // The key of `\\?\C:\work`, each of the four prefix characters, the colon and the separator
+    // after it spelled as a dash.
+    let earlier = records.join("----C--work.jsonl");
+    std::fs::write(&earlier, "kept\n").unwrap();
+
+    let store = bravebot_agent::remembered::Store::new(&scratch.home, Path::new(r"C:\work"));
+
+    assert_eq!(std::fs::read_to_string(&earlier).unwrap(), "kept\n");
+    assert!(
+        !store.path().exists(),
+        "an incognito session moved a record to the key in use"
+    );
+}
+
 /// INCOG-3, RUN-19: an answer given in a private session outlives nothing, so the key that would
 /// record one is not offered and a front end answering with it anyway writes no file.
 #[test]
