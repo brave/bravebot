@@ -264,26 +264,11 @@ pub fn read() -> std::io::Result<Event> {
 /// reader parses what it reads. Returns how many bytes were not part of any event and were dropped.
 #[cfg(unix)]
 pub fn push_input(bytes: &[u8]) -> usize {
-    use crate::event::sys::unix::parse::parse_event;
+    use crate::event::sys::unix::parse::parse_input;
 
     let mut reader = lock_internal_event_reader();
     let mut sequence = Vec::new();
-    let mut dropped = 0;
-    for (index, byte) in bytes.iter().enumerate() {
-        sequence.push(*byte);
-        match parse_event(&sequence, index + 1 < bytes.len()) {
-            Ok(Some(InternalEvent::Ignored)) => sequence.clear(),
-            Ok(Some(event)) => {
-                reader.push(event);
-                sequence.clear();
-            }
-            Ok(None) => {}
-            Err(_) => {
-                dropped += sequence.len();
-                sequence.clear();
-            }
-        }
-    }
+    let dropped = parse_input(&mut sequence, bytes, false, &mut |event| reader.push(event));
     dropped + sequence.len()
 }
 

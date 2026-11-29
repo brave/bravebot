@@ -3531,8 +3531,10 @@ among the keys. An application program command, which is the bytes from `ESC _` 
 `ESC \` and is how a terminal answers the graphics query (`ESC _ G i=31;OK ESC \`), is read as no
 event, however many reads it arrives in, and the keys after it are read as typed. `ESC _` alone,
 with nothing after it, is still the key Alt+_. A command with no `ESC \` within 4096 bytes is read
-as keys again, so that one that never ends cannot take the typing that follows. The same holds
-for bytes handed back to the event reader by a start-up query, and they are not counted as lost.
+as the key Alt+_ followed by each byte after `ESC _` as a key, none of them lost, so that one that
+never ends cannot take the typing that follows. This holds whether the bytes arrive in one read or
+many. The same holds for bytes handed back to the event reader by a start-up query, and they are
+not counted as lost.
 
 **Why.** The published crossterm parser reads `ESC _` as Alt held with the next key, so a late
 reply was typed into the input box as `_Gi=31;OK` and a backslash. The waits are bounded to keep

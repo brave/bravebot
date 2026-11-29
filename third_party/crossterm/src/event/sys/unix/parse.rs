@@ -76,7 +76,8 @@ pub(crate) fn parse_event(
                     b'[' => parse_csi(buffer),
                     b'\x1B' => Ok(Some(InternalEvent::Event(Event::Key(KeyCode::Esc.into())))),
                     // An application program command, `ESC _ ... ESC \`, such as a terminal's
-                    // reply to the Kitty graphics query. Past the bound it is read as keys again.
+                    // reply to the Kitty graphics query. Past the bound `parse_input` reads it as
+                    // Alt+_ and the bytes after `ESC _` as keys again.
                     b'_' if buffer.len() <= APC_BOUND => parse_apc(buffer, input_available),
                     _ => parse_alt(buffer, input_available),
                 }
@@ -121,6 +122,47 @@ pub(crate) fn parse_event(
 /// The most bytes of an application program command that are waited for. A command that is not
 /// terminated within it is read as keys, so that it cannot take the typing that follows for ever.
 pub(crate) const APC_BOUND: usize = 4096;
+
+/// Parses `bytes` after the `pending` bytes of a sequence that is not yet whole, calls `on_event`
+/// with each event, and leaves in `pending` the bytes of a sequence still waiting for more. `more`
+/// says whether more input is waiting after `bytes`. Returns how many bytes could not be parsed
+/// and were dropped. Every caller that turns a byte stream into events uses this, so that they
+/// agree on what a byte stream means.
+///
+/// An application program command with no `ESC \` within `APC_BOUND` bytes is not waited for any
+/// longer: it is Alt+_ and the bytes after `ESC _` are parsed again as the keys they are.
+pub(crate) fn parse_input(
+    pending: &mut Vec<u8>,
+    bytes: &[u8],
+    more: bool,
+    on_event: &mut dyn FnMut(InternalEvent),
+) -> usize {
+    let mut dropped = 0;
+    for (index, byte) in bytes.iter().enumerate() {
+        let more = index + 1 < bytes.len() || more;
+        pending.push(*byte);
+        let again = (pending.len() > APC_BOUND && pending.starts_with(b"\x1B_"))
+            .then(|| pending[2..].to_vec());
+        match parse_event(pending, more) {
+            Ok(Some(InternalEvent::Ignored)) => pending.clear(),
+            Ok(Some(event)) => {
+                on_event(event);
+                pending.clear();
+            }
+            // Not enough bytes for the sequence yet. Keep them and wait for the next ones.
+            Ok(None) => {}
+            // Not a sequence that can be parsed. Drop it and continue with the next one.
+            Err(_) => {
+                dropped += pending.len();
+                pending.clear();
+            }
+        }
+        if let Some(again) = again {
+            dropped += parse_input(pending, &again, more, on_event);
+        }
+    }
+    dropped
+}
 
 /// Parses the keys after `ESC` as the same keys with Alt held.
 fn parse_alt(buffer: &[u8], input_available: bool) -> io::Result<Option<InternalEvent>> {
@@ -1531,23 +1573,23 @@ mod tests {
         );
     }
 
-    /// Feeds `bytes` one at a time as `Parser::advance` does and returns the events it queues.
-    fn feed(bytes: &[u8]) -> Vec<InternalEvent> {
-        let mut buffer = Vec::new();
+    /// Feeds `bytes` in reads of `chunk` bytes as `Parser::advance` does and returns the events it
+    /// queues.
+    fn feed_chunks(bytes: &[u8], chunk: usize) -> Vec<InternalEvent> {
+        let mut pending = Vec::new();
         let mut events = Vec::new();
-        for (index, byte) in bytes.iter().enumerate() {
-            buffer.push(*byte);
-            match parse_event(&buffer, index + 1 < bytes.len()) {
-                Ok(Some(InternalEvent::Ignored)) => buffer.clear(),
-                Ok(Some(event)) => {
-                    events.push(event);
-                    buffer.clear();
-                }
-                Ok(None) => {}
-                Err(_) => buffer.clear(),
-            }
+        let reads = bytes.chunks(chunk).count();
+        for (read, bytes) in bytes.chunks(chunk).enumerate() {
+            parse_input(&mut pending, bytes, read + 1 < reads, &mut |event| {
+                events.push(event)
+            });
         }
         events
+    }
+
+    /// Feeds `bytes` as one read.
+    fn feed(bytes: &[u8]) -> Vec<InternalEvent> {
+        feed_chunks(bytes, bytes.len().max(1))
     }
 
     const KITTY_REPLY: &[u8] = b"\x1B_Gi=31;OK\x1B\\";
@@ -1624,5 +1666,34 @@ mod tests {
                 KeyModifiers::ALT
             )))),
         );
+    }
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> InternalEvent {
+        InternalEvent::Event(Event::Key(KeyEvent::new(code, modifiers)))
+    }
+
+    #[test]
+    fn test_bytes_after_an_unterminated_command_past_the_bound_are_all_keys() {
+        let mut bytes = b"\x1B_".to_vec();
+        bytes.resize(2 + 5000, b'x');
+        let mut expected = vec![key(KeyCode::Char('_'), KeyModifiers::ALT)];
+        expected.resize(1 + 5000, key(KeyCode::Char('x'), KeyModifiers::empty()));
+        assert_eq!(feed(&bytes), expected);
+        for chunk in [1, 7, 1000, APC_BOUND, APC_BOUND + 1] {
+            assert_eq!(feed_chunks(&bytes, chunk), expected, "chunk {chunk}");
+        }
+    }
+
+    #[test]
+    fn test_a_command_after_the_bound_is_still_ignored_and_the_typing_after_it_is_read() {
+        let mut bytes = b"\x1B_".to_vec();
+        bytes.resize(2 + APC_BOUND - 1, b'x');
+        bytes.extend_from_slice(KITTY_REPLY);
+        bytes.push(b'a');
+        let mut expected = vec![key(KeyCode::Char('_'), KeyModifiers::ALT)];
+        expected.resize(1 + APC_BOUND - 1, key(KeyCode::Char('x'), KeyModifiers::empty()));
+        expected.push(key(KeyCode::Char('a'), KeyModifiers::empty()));
+        assert_eq!(feed(&bytes), expected);
+        assert_eq!(feed_chunks(&bytes, 13), expected);
     }
 }
