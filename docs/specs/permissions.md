@@ -725,7 +725,11 @@ it lands on once its links are followed (`Path::canonicalize`, which is applied 
 only, so a relative name is never resolved against the directory the process is in). A landing
 whose name is not UTF-8 has no spelling a rule can be written about, so it is left out while a
 `Read` deny rule is in force. A covered project file that is dropped or attached is left out under
-either name.
+either name. The same holds for a pointer in an instruction file that names a project file by its
+absolute path, and for a file previewed by its absolute name: the rule is asked about the name
+below the workspace, whichever Unicode form of the workspace directory the absolute name spells. A
+skill whose location is inside the workspace is not offered as the person's own, whichever Unicode
+form of the workspace directory its location is spelled in.
 
 The comparison with the workspace directory joins names that differ only in Unicode form: a volume
 that keeps `cafe\u{301}` and `caf\u{e9}` apart holds two directories, and a rule about a file below
@@ -765,6 +769,9 @@ same reason: the refusal comes before there is a prompt, so there is nothing for
 `verified-by: bravebot_agent::workspace::a_link_outside_the_root_to_a_covered_file_inside_it_is_covered`
 `verified-by: bravebot_agent::workspace::a_dropped_file_whose_landing_is_not_utf8_is_covered_while_a_deny_rule_is_in_force`
 `verified-by: bravebot_agent::workspace::a_deny_rule_covers_the_same_file_below_a_directory_that_differs_only_in_unicode_form`
+`verified-by: bravebot_agent::file_preview::a_denied_file_named_in_another_unicode_form_of_the_root_is_not_previewed`
+`verified-by: bravebot_agent::preamble::a_pointer_naming_a_denied_file_by_an_absolute_name_in_either_unicode_form_of_the_root_is_left_out`
+`verified-by: bravebot_agent::skills::a_home_skill_spelled_in_another_unicode_form_of_the_root_is_still_inside_the_workspace`
 `verified-by: bravebot_agent::lsp::a_location_in_a_denied_file_is_left_out_of_an_answer`
 `verified-by: bravebot_agent::lsp::a_location_spelled_in_another_unicode_form_than_the_root_is_left_out_by_a_deny_rule`
 `verified-by: bravebot_core::spelling::a_name_is_below_a_root_spelled_in_another_unicode_form`

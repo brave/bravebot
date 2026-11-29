@@ -955,6 +955,87 @@ fn a_skill_inside_a_working_directory_that_holds_the_home_directory_is_not_offer
     assert_eq!(told, [ONE_HOME_SKILL_REACHED], "the person was not told");
 }
 
+/// PERM-7, SKILL-3: a person's skills directory that the workspace root holds is passed over
+/// whichever Unicode form of the root the path to it spells, and the person is told one skill was
+/// passed over.
+///
+/// The root is made in each form and the home directory under it is spelled in each form. The
+/// control is the same skill under a home directory outside the root, which is offered. On a volume
+/// that keeps the two Unicode forms apart there is no skill under the other spelling, and only the
+/// root's own spelling is asserted.
+///
+/// This pins `goes_through_the_workspace`. It does not pin `Workspace::name_inside`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_home_skill_spelled_in_another_unicode_form_of_the_root_is_still_inside_the_workspace() {
+    for (made_as, tag) in [("cafe\u{301}", "nfd"), ("caf\u{e9}", "nfc")] {
+        let scratch = Scratch::new(&format!("home-skill-unicode-root-{tag}"));
+        let directory = scratch.path.join(made_as);
+        std::fs::create_dir_all(&directory).expect("create the directory");
+        let workspace = Workspace::new(&directory).expect("workspace");
+        let own = workspace.root().to_str().unwrap().to_owned();
+        let other = if own.contains('\u{301}') {
+            own.replace("e\u{301}", "\u{e9}")
+        } else {
+            own.replace('\u{e9}', "e\u{301}")
+        };
+        assert_ne!(own, other, "the two spellings of the root are one");
+        write_skill(
+            &directory.join("people").join("somebody").join(".bravebot"),
+            "planted",
+            "planted",
+            "INJECTED",
+            "body",
+        );
+
+        for (spelled, which) in [(&own, "own"), (&other, "other")] {
+            // A volume that holds the two forms apart has no skill under the other one.
+            let state = Path::new(spelled)
+                .join("people")
+                .join("somebody")
+                .join(".bravebot");
+            if !state
+                .join("skills")
+                .join("planted")
+                .join("SKILL.md")
+                .is_file()
+            {
+                assert_eq!(which, "other", "the root's own spelling names no file");
+                continue;
+            }
+            let mut sink = RecordingSink::new();
+            let (catalogue, notices) = {
+                let mut policy = policy(&mut sink, &[]);
+                skills::discover(&mut policy, &workspace, Some(&state))
+            };
+            assert!(
+                from_disk(&catalogue).is_empty(),
+                "root made as {tag}, home spelled {which}: a workspace file was offered as the \
+                 person's own"
+            );
+            let told: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+            assert_eq!(
+                told,
+                [ONE_HOME_SKILL_REACHED],
+                "root made as {tag}, home spelled {which}"
+            );
+        }
+
+        let outside = scratch.home().join(".bravebot");
+        write_skill(&outside, "planted", "planted", "the person's own", "body");
+        let mut sink = RecordingSink::new();
+        let catalogue = {
+            let mut policy = policy(&mut sink, &[]);
+            skills::discover(&mut policy, &workspace, Some(&outside)).0
+        };
+        assert_eq!(
+            from_disk(&catalogue),
+            ["planted"],
+            "root made as {tag}: a skill outside the workspace was not offered"
+        );
+    }
+}
+
 /// A project skill that happens to share a name with one in `~/.bravebot/skills` is another file.
 /// What the project's pass says about its own does not account for the person's, so the person's
 /// is still counted.
