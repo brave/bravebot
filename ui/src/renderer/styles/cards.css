@@ -332,6 +332,12 @@
   background: var(--surface-raised);
 }
 .confirm-actions .approve .aside { font: var(--type-caption); opacity: 0.75; }
+/* The note sent with a plain yes or no (PROMPT-12): the toggle at the left, the field above the buttons. */
+.answer-note-toggle { margin-right: auto; }
+.answer-note-toggle:has(+ .answer-note + .shown-left),
+.answer-note-toggle:has(+ .shown-left) { margin-right: 0; }
+.answer-note { order: -1; flex: 1 0 100%; min-width: 0; }
+.answer-note-input { width: 100%; }
 /* How many of the rows the answer rests on have not been on screen yet, at the left of the row. */
 .shown-left {
   margin-right: auto;
