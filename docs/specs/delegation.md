@@ -1138,15 +1138,13 @@ built because [DELEGATE-4](#DELEGATE-4), [DELEGATE-31](#DELEGATE-31) and
 [DELEGATE-35](#DELEGATE-35) say otherwise. Widening a delegate's list changes
 [DELEGATE-35](#DELEGATE-35) first, and then the other two clauses.
 
-**What is not known about the bench cost.** Whether the difference between a delegate's prompt and
-the parent's caused the cache writes in the token-bench rows is not known. The rows hold only
-per-turn sums, so the cache write of a delegate's first request cannot be told from the parent's.
-The test `the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_parents`
-measures one thing: on the gateway stand-in, the delegates of one call write one prefix between
-them, and that prefix is no larger than the parent's. It shows that the delegates of one call share
-one prefix in bytes on that wire. It does not show what a delegate's own prefix costs against the
-parent's in tokens on Anthropic or Bedrock. That needs a bench run that records the cache read and
-write of each request.
+**What is not measured.** No request records its own cache read and write, and the token-bench
+rows hold only per-turn sums, so the cache write of a delegate's first request cannot be told from
+the parent's. The test
+`the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_parents` measures one
+thing: on the gateway stand-in, the delegates of one call write one prefix between them, and that
+prefix is no larger than the parent's. It does not show what a delegate's own prefix costs against
+the parent's in tokens on Anthropic or Bedrock.
 
 **The known limits stay.** A delegate of another kind holds other capabilities
 ([DELEGATE-4](#DELEGATE-4)), so its list differs by design. One of another definition has a
@@ -1155,8 +1153,7 @@ delegate differs from one in the working directory because it works somewhere el
 alike would drop information a delegate needs or add a tool its kind does not hold. Delegates of
 separate calls that run one after the other need no wait: the earlier call's first request has
 returned, so a later delegate of the same kind reads the prefix it wrote for as long as the entry
-lives. In the token-bench run of 2026-11-26, the later turns of `delegate_serial` wrote 3,311 to
-3,864 tokens each. No test pins this. Separate calls whose delegates start together each write,
+lives. No test pins this. Separate calls whose delegates start together each write,
 since the wait covers one call's delegates only. That case stays a limit until a measurement shows
 it is common.
 

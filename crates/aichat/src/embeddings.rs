@@ -1396,7 +1396,8 @@ mod tests {
     }
 
     /// A query given up on while its body is still being built sends no request once the body is
-    /// built.
+    /// built. A query that is not given up on is then sent to the same server and the server
+    /// records it, so the empty record before it is not a server that records nothing.
     #[test]
     fn a_query_given_up_on_while_its_body_is_built_sends_nothing()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1417,8 +1418,10 @@ mod tests {
             ),
             "{outcome:?}"
         );
-        // Long enough for the thread to finish building, on a host several times slower than the
-        // one the body was measured on, and to send the request and have the server read it.
+        // The query thread is detached and nothing reports when it ends, so there is no signal to
+        // wait on for a request that must not happen. The wait is long enough for the thread to
+        // finish building, on a host several times slower than the one the body was measured on,
+        // and to send the request and have the server read it.
         let waiting = Instant::now();
         while waiting.elapsed() < build * 4 + Duration::from_secs(1) {
             assert!(
@@ -1427,6 +1430,11 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(20));
         }
+
+        // The same server records a query that is not given up on.
+        client(&url, 4).embed(Kind::Query, &["x".to_string()])?;
+        let recorded = seen.lock().map_err(|e| e.to_string())?.len();
+        assert_eq!(recorded, 1, "the server recorded {recorded} requests");
         Ok(())
     }
 

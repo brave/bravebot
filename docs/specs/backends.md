@@ -5990,52 +5990,8 @@ cancel kills it rather than asking it to stop.
   or its own read and write figures, and this is left unbuilt: a measurement run can capture them
   outside the code, and nothing a request does depends on them.
 
-  The token-bench run of 2026-11-26 (0.24.0, which sent no lifetime unless one was chosen, so
-  every entry lasted five minutes) has misses that time explains. The tools entry was not read in
-  `plain_copy` (three of three repeats, gaps over 1,000 s since the previous bravebot request),
-  in `goal_copy` (one repeat, 371 s; the repeats at 25 s and 28 s read it) and in
-  `compaction_recall` (repeats at 340 s and 223 s; the repeat at 159 s read it). The gaps are
-  estimated from the wall times of the rows between, so they are lower bounds. The 223 s miss is
-  inside five minutes and is not explained by this. Neither are `sysprompt_short` (62 to 105 s,
-  three of three) and the first `large_output` repeat. The first request of `multi_turn` turn 0
-  read none of the tools entry in three of three repeats, 36 to 48 s after the previous
-  bravebot request, while `resume_warm` turn 0 read it at 22 to 44 s. Time does not account for
-  that. Neither do `--incognito`, `--resume` and the date line, for these reasons. Turn 0 of both
-  scenarios is a fresh session of more than one turn, so `run_turn` in `bench.py` passes
-  it neither `--resume` nor `--incognito`, the same for both. The test
-  `both_requests_of_a_one_read_turn_send_the_same_tools_and_system_message_in_either_mode` shows
-  the same tools and system bytes in a recorded and an `--incognito` turn, on the gateway
-  stand-in only. The date line is in the system prompt, behind the tools entry, and the miss was
-  the same in three repeats. Nothing was captured on the Anthropic or Bedrock wire from a turn, so
-  a difference in the tool list bytes there was not looked for. The miss stays open until a bench
-  run on a build with the one-hour default for tools and prompt (#4759) records the cache read and
-  write of each request.
-
-  The other figures of that run, and the causes in this list and in instructions.md that were
-  checked against them:
-
-  - `goal_copy` repeats at 25 s and 28 s wrote about 8,550 tokens with the prefix read (3
-    requests, cache read 90,124 and 90,126). A one-request `hello` that read the tools wrote 6,527,
-    which is the system prompt and the first message. The rest, about 2,000, is what the later
-    requests of the turn added, such as tool results.
-  - `delegate_serial` turn 0 wrote 13,986 in repeat 0 and 38,957 in repeat 2. The difference,
-    24,971, is the size of the tools entry that `hello` read in repeats 1 and 2, so one repeat
-    wrote the tools entry once more. Both repeats made 2 requests, 2 tool calls and 1 delegate,
-    and read, wrote and fresh tokens add to 124,179 and 124,111. The rows hold no per-request
-    figures, so why the entry was cold in one repeat is not known. The parent and the delegate
-    have different tool lists, and the rows do not say which request wrote it.
-  - The planning-round bullet of this list applies to a run in `--mode manifest`, which in the
-    bench is `manifest_copy` only. `multi_turn` does not plan. Compaction needs an earlier
-    conversation, and turn 0 has none. A change of mode needs `planModel`, and the command that
-    `run_turn` in `bench.py` builds for `multi_turn` does not set it; whether the contestant
-    arguments of that run did was not checked.
-  - The first request after midnight UTC writes the system prompt and the conversation again and
-    does not write the tools entry (instructions.md, known limits). The same scenario cannot meet
-    midnight in each of three repeats. The first request of a new process writes the end of its
-    conversation and reads the tools and the system prompt (instructions.md, known limits).
-    `multi_turn` turn 1 shows that (1 request, read 33,151, write 181). `resume_warm` turn 0 is a
-    new process too and read the tools entry. `multi_turn` turn 0 wrote the tools entry, so none of
-    these explains it.
+  The tools entry can miss inside its lifetime for a reason that is not found, and no request
+  records its own cache read and write, so such a miss cannot be told from an entry that expired.
 
 - **The aichat endpoint Brave runs reports nothing about a cache, so BACKEND-31 measures nothing
   there.** That server does not answer `include_usage` with an OpenAI `usage` block at all: it sends
