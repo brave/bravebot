@@ -115,15 +115,32 @@ const h = React.createElement
 const { Answers, Approve, NoteField, NoteContext, ShownContext, NOTE_LIMIT, STANDING_TAKES_NO_NOTE } = approval
 
 const MEASURED = { measured: true, left: 0, standing: 0, note: 'left', now: () => true }
-const noting = (text, open = false) => ({ text, setText() {}, open, setOpen() {}, refuse() {} })
+const noting = (text, open = false) => ({ refusal: 'Don’t write', text, setText() {}, open, setOpen() {}, refuse() {} })
 const buttons = (markup) => [...markup.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].map(([, attributes, label]) => ({ attributes, label }))
+// Both of the toggle's labels are drawn so it keeps one width; `data-open` says which one shows.
+const toggleOf = (markup) => buttons(markup).find((button) => /answer-note-toggle/.test(button.attributes))
 
 test('a noting answers row draws the "Add a note" toggle, closed', () => {
-  const markup = renderToStaticMarkup(h(Answers, { noting() {} }, h(Approve, { onClick() {} }, 'Apply this change')))
-  const toggle = buttons(markup).find((button) => button.label === 'Add a note')
+  const markup = renderToStaticMarkup(h(Answers, { noting: { refusal: 'Don’t write', refuse() {} } }, h(Approve, { onClick() {} }, 'Apply this change')))
+  const toggle = toggleOf(markup)
   assert.ok(toggle, markup)
-  assert.match(toggle.attributes, /answer-note-toggle/)
+  assert.match(toggle.attributes, /aria-expanded="false"/)
+  assert.match(toggle.label, /data-open="false"><span>Add a note<\/span><span>Remove note<\/span>/)
   assert.doesNotMatch(markup, /<input/, 'the field is not open until the toggle is pressed')
+})
+
+test('the open toggle reads "Remove note" in the same cell and says it is expanded', () => {
+  const toggle = toggleOf(renderToStaticMarkup(h(NoteContext.Provider, { value: noting('', true) }, h(NoteField))))
+  assert.match(toggle.attributes, /aria-expanded="true"/)
+  assert.match(toggle.label, /data-open="true"><span>Add a note<\/span><span>Remove note<\/span>/)
+})
+
+test('the open field names the card\'s own refusal that Enter sends', () => {
+  for (const refusal of ['Don’t write', 'Don’t run', 'Don’t call']) {
+    const markup = renderToStaticMarkup(h(NoteContext.Provider, { value: { ...noting('', true), refusal } }, h(NoteField)))
+    assert.match(markup, new RegExp(`class="answer-note-hint"[^>]*>Enter sends it with “${refusal}”<`))
+    assert.match(markup, new RegExp(`<input[^>]*aria-description="Enter sends it with “${refusal}”"`))
+  }
 })
 
 test('a row without noting draws no toggle', () => {
@@ -256,8 +273,8 @@ test('a write, a run and a call draw the note toggle, and no other card does', (
     if (!(found.kind in ENTRY)) continue
     const markup = drawCard(ENTRY[found.kind](found.request))
     if (NOTED.has(found.kind)) {
-      assert.match(markup, /answer-note-toggle[^>]*>Add a note</, `${name} draws the toggle\n${markup}`)
-      assert.ok(typeof noted[0] === 'function', `${name} gives its answers row a noting`)
+      assert.match(markup, /answer-note-toggle[^>]*>.*?<span>Add a note<\/span>/, `${name} draws the toggle\n${markup}`)
+      assert.ok(typeof noted[0]?.refuse === 'function', `${name} gives its answers row a noting`)
     } else {
       assert.doesNotMatch(markup, /Add a note|answer-note/, `${name} draws no note field`)
       assert.ok(noted.every((noting) => noting === undefined), `${name} gives its answers row no noting`)
@@ -270,9 +287,31 @@ test('Enter in a card\'s field sends the plain no with the note', () => {
     const found = caseOf(kind)
     const calls = []
     drawCard(ENTRY[kind](found.request), (...args) => calls.push(args))
-    noted[0]('use config.toml')
+    noted[0].refuse('use config.toml')
     assert.deepEqual(calls, [[kind, found.request.request, false, false, 'use config.toml']])
   }
+})
+
+test('each card names its own refusal and says whether it holds a standing answer', () => {
+  const REFUSAL = { confirm: 'Don’t write', run: 'Don’t run', 'mcp-call': 'Don’t call' }
+  for (const kind of NOTED) {
+    const found = caseOf(kind)
+    const markup = drawCard(ENTRY[kind](found.request))
+    assert.equal(noted[0].refusal, REFUSAL[kind])
+    assert.ok(markup.includes(`>${REFUSAL[kind]}<`), `${kind} has a button reading ${REFUSAL[kind]}`)
+    const standing = /approve always/.test(markup)
+    assert.equal(!!noted[0].standing, standing, `${kind}: standing is ${standing}`)
+  }
+  const run = caseOf('run').request
+  drawCard(t.askedRun({ ...run, canBeRemembered: true }))
+  assert.equal(noted[0].standing, true)
+  drawCard(t.askedRun({ ...run, canBeRemembered: false }))
+  assert.equal(noted[0].standing, false)
+  const call = caseOf('mcp-call').request
+  drawCard(t.askedMcpCall({ ...call, mayStand: true }))
+  assert.equal(noted[0].standing, true)
+  drawCard(t.askedMcpCall({ ...call, mayStand: false }))
+  assert.equal(noted[0].standing, false)
 })
 
 // The card's own reject and plain approve, drawn in a row whose note already holds text.
@@ -306,13 +345,26 @@ test('without a note the reject and the plain approve answer as before', () => {
 test('a decided card says the note that went with the answer', () => {
   const write = caseOf('confirm').request
   const [refused] = t.decide([t.asked(write)], 'confirm', write.request, 'reject', false, 'use config.toml')
-  assert.match(drawCard(refused), /You refused this write and wrote: use config.toml/)
+  // The verdict, then the subject, then the note in its own span, so the note is the part cut.
+  const NOTE = (note) => new RegExp(`<span class="decided-note" data-whole="false" data-tooltip="${note}">with the note “${note}”</span>`)
+  const line = drawCard(refused)
+  assert.match(line, /<span class="decided-text">You refused this write<\/span><code class="decided-subject"[^>]*>[^<]+<\/code><span class="decided-note"/)
+  assert.match(line, NOTE('use config.toml'))
   const [plain] = t.decide([t.asked(write)], 'confirm', write.request, 'reject', false)
-  assert.doesNotMatch(drawCard(plain), /and wrote/)
+  assert.doesNotMatch(drawCard(plain), /decided-note|with the note/)
   const run = caseOf('run').request
   const [ran] = t.decide([t.askedRun(run)], 'run', run.request, 'approve', false, 'then stop')
-  assert.match(drawCard(ran), /You ran this once and wrote: then stop/)
+  assert.match(drawCard(ran), /You ran this once<\/span>/)
+  assert.match(drawCard(ran), NOTE('then stop'))
   const call = caseOf('mcp-call').request
   const [called] = t.decide([t.askedMcpCall(call)], 'mcp-call', call.request, 'reject', false, 'not today')
-  assert.match(drawCard(called), /You refused this call( and the later ones listed with it)? and wrote: not today/)
+  assert.match(drawCard(called), /You refused this call( and the later ones listed with it)?<\/span>/)
+  assert.match(drawCard(called), NOTE('not today'))
+})
+
+test('a 500-character note is drawn whole on the decided line and in its tooltip', () => {
+  const write = caseOf('confirm').request
+  const long = 'Put these in config.toml instead '.repeat(16).slice(0, NOTE_LIMIT)
+  const [refused] = t.decide([t.asked(write)], 'confirm', write.request, 'reject', false, long)
+  assert.match(drawCard(refused), new RegExp(`data-tooltip="${long}">with the note “${long}”</span>`))
 })

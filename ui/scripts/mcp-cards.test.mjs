@@ -40,7 +40,9 @@ const draw = (entry, onDecide = () => {}) =>
     React.createElement(Row, { entry, onDecide, onAnswer() {}, onFork() {}, forkable: false }),
   )
 
-const buttons = (markup) => [...markup.matchAll(/<(?:leo-)?button[^>]*>(.*?)<\/(?:leo-)?button>/g)].map((found) => found[1]).filter((label) => label !== 'Show' && label !== 'Hide')
+// The note toggle draws both its labels in one cell; the closed one, "Add a note", is what shows.
+const shownLabel = (label) => label.match(/data-open="false"><span>([^<]*)<\/span>/)?.[1] ?? label
+const buttons = (markup) => [...markup.matchAll(/<(?:leo-)?button[^>]*>(.*?)<\/(?:leo-)?button>/g)].map((found) => shownLabel(found[1])).filter((label) => label !== 'Show' && label !== 'Hide')
 
 const server = (overrides = {}) =>
   t.askedMcpServer({
