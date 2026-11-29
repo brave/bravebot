@@ -177,3 +177,142 @@ test('a standing approve waiting on rows still says how many are left, note or n
   assert.match(standing.attributes, SHUT)
   assert.doesNotMatch(standing.attributes, new RegExp(STANDING_TAKES_NO_NOTE))
 })
+
+// The cards that take a note (Transcript.tsx). Only a write, a run and a call draw the field;
+// every other question stays buttons only (PROMPT-12). A Leo button is drawn as a plain one that
+// keeps its `onClick` in `pressed`, so a test can press it, and the card's answers row is wrapped
+// so the `noting` it is given, which Enter in the field calls, is kept in `noted`.
+const pressed = []
+const noted = []
+globalThis.__answerNote = { pressed, noted }
+const cardsLeo = {
+  name: 'answer-note-cards',
+  setup(built) {
+    built.onResolve({ filter: /^@brave\/leo\/react\/button$/ }, () => ({ path: 'button', namespace: 'answer-note' }))
+    built.onResolve({ filter: /\/Approval$/ }, ({ importer }) =>
+      importer.endsWith('Transcript.tsx') ? { path: 'approval', namespace: 'answer-note' } : undefined)
+    built.onLoad({ filter: /^button$/, namespace: 'answer-note' }, () => ({
+      loader: 'js',
+      resolveDir: process.cwd(),
+      contents: `import { createElement } from 'react'
+        export default function Button({ className, isDisabled, onClick, children }) {
+          globalThis.__answerNote.pressed.push({ className, children, onClick })
+          return createElement('button', { className, disabled: !!isDisabled }, children)
+        }`,
+    }))
+    built.onLoad({ filter: /^approval$/, namespace: 'answer-note' }, () => ({
+      loader: 'tsx',
+      resolveDir: process.cwd(),
+      contents: `import * as real from './src/renderer/components/Approval.tsx'
+        export * from './src/renderer/components/Approval.tsx'
+        export function Answers(props) {
+          globalThis.__answerNote.noted.push(props.noting)
+          return real.Answers(props)
+        }`,
+    }))
+  },
+}
+
+const cards = await (async () => {
+  const source = (await build({
+    stdin: {
+      contents: `export * from './src/renderer/components/Transcript.tsx'
+        export { NoteContext } from './src/renderer/components/Approval.tsx'
+        export { ShownContext } from './src/renderer/shown.ts'`,
+      resolveDir: process.cwd(),
+      loader: 'ts',
+    },
+    bundle: true,
+    write: false,
+    platform: 'node',
+    format: 'cjs',
+    jsx: 'automatic',
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+    plugins: [cardsLeo],
+  })).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  return module.exports
+})()
+
+const { CASES } = await import('./shown-cases.mjs')
+const ENTRY = {
+  confirm: t.asked, run: t.askedRun, output: t.askedOutput, vet: t.askedVet, vouch: t.askedVouch, fetch: t.askedFetch,
+  server: t.askedServer, manifest: t.askedManifest, exposure: t.askedExposure, 'mcp-server': t.askedMcpServer,
+  'mcp-tools': t.askedMcpTools, 'mcp-call': t.askedMcpCall, 'mcp-move': t.askedMcpMove, host: t.askedHost,
+}
+const NOTED = new Set(['confirm', 'run', 'mcp-call'])
+const caseOf = (kind) => Object.values(CASES).find((found) => found.kind === kind)
+
+const drawCard = (entry, onDecide = () => {}) => {
+  pressed.length = 0
+  noted.length = 0
+  return renderToStaticMarkup(h(cards.Row, { entry, onDecide, onAnswer() {}, onFork() {}, forkable: true }))
+}
+
+test('a write, a run and a call draw the note toggle, and no other card does', () => {
+  for (const kind of ['output', 'vouch', 'vet', 'fetch', 'host', 'manifest']) assert.ok(caseOf(kind), `${kind} is among the cases`)
+  for (const [name, found] of Object.entries(CASES)) {
+    if (!(found.kind in ENTRY)) continue
+    const markup = drawCard(ENTRY[found.kind](found.request))
+    if (NOTED.has(found.kind)) {
+      assert.match(markup, /answer-note-toggle[^>]*>Add a note</, `${name} draws the toggle\n${markup}`)
+      assert.ok(typeof noted[0] === 'function', `${name} gives its answers row a noting`)
+    } else {
+      assert.doesNotMatch(markup, /Add a note|answer-note/, `${name} draws no note field`)
+      assert.ok(noted.every((noting) => noting === undefined), `${name} gives its answers row no noting`)
+    }
+  }
+})
+
+test('Enter in a card\'s field sends the plain no with the note', () => {
+  for (const kind of NOTED) {
+    const found = caseOf(kind)
+    const calls = []
+    drawCard(ENTRY[kind](found.request), (...args) => calls.push(args))
+    noted[0]('use config.toml')
+    assert.deepEqual(calls, [[kind, found.request.request, false, false, 'use config.toml']])
+  }
+})
+
+// The card's own reject and plain approve, drawn in a row whose note already holds text.
+const pressedIn = (note, element) => {
+  pressed.length = 0
+  renderToStaticMarkup(h(cards.ShownContext.Provider, { value: MEASURED },
+    h(cards.NoteContext.Provider, { value: note === null ? null : noting(note) }, element)))
+  return pressed
+}
+
+test('pressing the reject or the plain approve with a note calls onDecide with the note', () => {
+  for (const kind of NOTED) {
+    const calls = []
+    const onDecide = (...args) => calls.push(args)
+    pressedIn('use config.toml', h(cards.NotedReject, { kind, request: 7, onDecide }, 'Don’t'))[0].onClick()
+    pressedIn('use config.toml', h(cards.NotedApprove, { kind, request: 7, onDecide }, 'Once'))[0].onClick()
+    assert.deepEqual(calls, [[kind, 7, false, false, 'use config.toml'], [kind, 7, true, false, 'use config.toml']])
+  }
+})
+
+test('without a note the reject and the plain approve answer as before', () => {
+  for (const note of [null, '']) {
+    const calls = []
+    const onDecide = (...args) => calls.push(args)
+    pressedIn(note, h(cards.NotedReject, { kind: 'confirm', request: 7, onDecide }, 'Don’t'))[0].onClick()
+    pressedIn(note, h(cards.NotedApprove, { kind: 'confirm', request: 7, onDecide }, 'Once'))[0].onClick()
+    assert.deepEqual(calls, [['confirm', 7, false], ['confirm', 7, true]])
+  }
+})
+
+test('a decided card says the note that went with the answer', () => {
+  const write = caseOf('confirm').request
+  const [refused] = t.decide([t.asked(write)], 'confirm', write.request, 'reject', false, 'use config.toml')
+  assert.match(drawCard(refused), /You refused this write and wrote: use config.toml/)
+  const [plain] = t.decide([t.asked(write)], 'confirm', write.request, 'reject', false)
+  assert.doesNotMatch(drawCard(plain), /and wrote/)
+  const run = caseOf('run').request
+  const [ran] = t.decide([t.askedRun(run)], 'run', run.request, 'approve', false, 'then stop')
+  assert.match(drawCard(ran), /You ran this once and wrote: then stop/)
+  const call = caseOf('mcp-call').request
+  const [called] = t.decide([t.askedMcpCall(call)], 'mcp-call', call.request, 'reject', false, 'not today')
+  assert.match(drawCard(called), /You refused this call( and the later ones listed with it)? and wrote: not today/)
+})
