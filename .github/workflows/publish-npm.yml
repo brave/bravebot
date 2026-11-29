@@ -89,7 +89,7 @@ jobs:
           '
 
       - name: Lint the pnpm lockfiles
-        run: python3 contrib/check-pnpm-lockfiles.py
+        run: python3 -I contrib/check-pnpm-lockfiles.py
 
   # What can be refused about the release without a platform's own tools, before any package is
   # published: the tag, the registry names, the assets, and the signature on each Linux checksum. The macOS and

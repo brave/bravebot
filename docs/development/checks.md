@@ -175,8 +175,33 @@ stops on one that is in neither that list nor `NAMED_NOT_READ`. A file outside `
 The changes job runs the classifier from the pull request's base commit, not from the pull request,
 so a change to the classifier is judged by the copy it replaces. The classifier and the Makefile are
 in `.github/CODEOWNERS`, and `make check-security` fails when a file a workflow step runs by path
-(`python3 <path>`, `<path>` at a command position such as the first word after `run:`, `"$PYTHON"
-<path>`, or the Makefile behind `make`) matches no entry there.
+(`python3 <path>`, `python3 -I <path>` and the other options before the path, `<path>` at a command
+position such as the first word after `run:`, `"$PYTHON" <path>`, or the Makefile behind `make`)
+matches no entry there.
+
+The classifier is run as `python3 -I contrib/affected-checks.py`. Python puts the directory of the
+script it runs first on `sys.path`, and a pull request's checkout holds its own `contrib/`, so a
+pull request that adds `contrib/argparse.py` would otherwise run its code in the job when the
+classifier imports `argparse`, with `$GITHUB_OUTPUT` writable, and could write `rust=false` and
+the other areas so that every required job guarded by `!= 'false'` is skipped. Isolated mode (`-I`)
+leaves that directory off `sys.path` and also ignores `PYTHON*` variables and the user site.
+`make check-security` fails a workflow step that runs a Python script by path (`python3 <path>`,
+`python <path>`, `"$PYTHON" <path>`, in a one-line `run:` or a block, with options before the path)
+without `-I`, `-P` or a non-empty `PYTHONSAFEPATH` in the command or the step's `env:`. The fix it
+prints names `-I`, which works from Python 3.4. `-P` and `PYTHONSAFEPATH` need Python 3.11 or later.
+
+The same check has these limits:
+
+- A `PYTHONSAFEPATH` set in the `env:` of the job or of the workflow is not read, so a step that
+  relies on it is reported.
+- A `PYTHONSAFEPATH` whose value is an expression (`${{ ... }}`) does not isolate the step, since
+  the expression can be empty, so the step is reported.
+- A one-line `run:` whose value is quoted (`run: "python3 x.py"`) is read as one word, so neither
+  this check nor the owner check finds the script.
+- Each line of a heredoc body is read as a command, so a script named in the body of a heredoc is
+  checked as if it were run.
+- A Makefile recipe is not a step, and a script run through its shebang takes no option from the
+  step, so neither is read.
 
 `make check-affected` makes that choice locally, against the merge base with `upstream/main`, or
 `origin/main` where there is no upstream remote, or `BASE=<ref>`, which `check-reviewdog` is

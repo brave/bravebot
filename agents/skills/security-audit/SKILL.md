@@ -366,6 +366,7 @@ written from), so run it occasionally and not with every audit.
 | A gate releasing content to a closure of the driver's that no spec counts | mechanical | error |
 | A function that hands its caller's own closure to a gate and no spec counts | mechanical | error |
 | A workflow step on a tag or a branch rather than a commit | mechanical | error |
+| A workflow step that runs a Python script by path without `-I`, `-P` or `PYTHONSAFEPATH` | mechanical | error |
 | A container image on a tag rather than a digest | mechanical | error |
 | A job holding `id-token: write` or a secret that installs or runs a dependency | mechanical | error |
 | A checkout of a bare name a branch and a tag can share, rather than a `refs/` ref | mechanical | error |

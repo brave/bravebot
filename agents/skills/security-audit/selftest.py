@@ -3292,6 +3292,153 @@ def test_run_files_have_owners():
         )
         == ["unowned-workflow-file"],
     )
+    for name, steps in (
+        ("python3 -I", "      - run: python3 -I contrib/measure-flakes.py\n"),
+        ("python3 -u -I", "      - run: python3 -u -I contrib/measure-flakes.py\n"),
+        ("python3 -W error", "      - run: python3 -W error contrib/measure-flakes.py\n"),
+        (
+            "a quoted variable and -I",
+            '      - run: |\n          set -eu\n          "$PYTHON" -I contrib/measure-flakes.py\n',
+        ),
+    ):
+        tree = {
+            ".github/workflows/t.yml": "jobs:\n  j:\n    steps:\n" + steps,
+            "contrib/measure-flakes.py": "",
+        }
+        found = owned("/.github/workflows/ @a\n", tree)
+        check(
+            f"a script run with options before its path ({name}) and no owner is an error",
+            kinds(found) == ["unowned-workflow-file"]
+            and found[0]["evidence"][0].endswith("runs contrib/measure-flakes.py"),
+            str([one["evidence"] for one in found]),
+        )
+    check(
+        "-c names no file, so the word after it is not read as one",
+        owned(
+            "/.github/workflows/ @a\n",
+            {
+                ".github/workflows/t.yml": "jobs:\n  j:\n    steps:\n      - run: python3 -c contrib/x.py\n",
+                "contrib/x.py": "",
+            },
+        )
+        == [],
+    )
+
+
+WORKFLOW_HEAD = "jobs:\n  j:\n    steps:\n"
+
+
+def unisolated(steps):
+    """The findings of `check_python_runs_isolated` for a workflow whose steps are `steps`, which
+    begin on line 4."""
+    tree = {".github/workflows/t.yml": WORKFLOW_HEAD + steps}
+    return with_cwd(in_tree(tree), lambda: list(audit.check_python_runs_isolated()))
+
+
+def lines_of(found):
+    return [one["evidence"][0].split(" ")[0] for one in found]
+
+
+def test_python_runs_isolated():
+    found = unisolated("      - run: python3 contrib/affected-checks.py --github-output\n")
+    check(
+        "a step running the classifier by path without an isolating option is an error that "
+        "names the file, the line and the fix",
+        kinds(found) == ["python-path-not-isolated"]
+        and found[0]["severity"] == "error"
+        and lines_of(found) == [".github/workflows/t.yml:4"]
+        and "contrib/affected-checks.py" in found[0]["evidence"][0]
+        and "python3 -I contrib/affected-checks.py" in found[0]["fix"],
+        str(found),
+    )
+    for name, steps in (
+        ("-I", "      - run: python3 -I contrib/affected-checks.py --github-output\n"),
+        ("-P", "      - run: python3 -P contrib/affected-checks.py --github-output\n"),
+        ("-I in a cluster of flags", "      - run: python3 -uI contrib/x.py\n"),
+        ("-I after another flag", "      - run: python3 -u -I contrib/x.py\n"),
+        ("-I on a quoted variable", '      - run: |\n          "$PYTHON" -I contrib/x.py\n'),
+        ("PYTHONSAFEPATH before the command", "      - run: PYTHONSAFEPATH=1 python3 contrib/x.py\n"),
+        (
+            "PYTHONSAFEPATH given to env",
+            "      - run: env PYTHONSAFEPATH=1 python3 contrib/x.py\n",
+        ),
+        (
+            "PYTHONSAFEPATH in the step's env, above the run",
+            "      - env:\n          PYTHONSAFEPATH: 1\n        run: python3 contrib/x.py\n",
+        ),
+        (
+            "PYTHONSAFEPATH in the step's env, below the run",
+            "      - name: x\n        run: python3 contrib/x.py\n        env:\n          PYTHONSAFEPATH: '1'\n",
+        ),
+    ):
+        check(f"a step running a script with {name} is not reported", unisolated(steps) == [], str(unisolated(steps)))
+
+    for name, steps, lines in (
+        ("python on a Windows leg", "      - run: python contrib/x.py\n", [4]),
+        ("a versioned interpreter", "      - run: python3.12 contrib/x.py\n", [4]),
+        ("a variable that names the interpreter", '      - run: |\n          set -eu\n          "$PYTHON" contrib/x.py --runs 1\n', [6]),
+        ("a variable in braces", "      - run: ${PYTHON} contrib/x.py\n", [4]),
+        ("the second line of a block", "      - run: |\n          set -eu\n          python3 contrib/x.py\n", [6]),
+        ("a flag before the path", "      - run: python3 -u contrib/x.py\n", [4]),
+        ("a flag with a value before the path", "      - run: python3 -W error contrib/x.py\n", [4]),
+        ("the path on a continued line", "      - run: |\n          python3 \\\n            contrib/x.py\n", [5]),
+        ("after a command separator", "      - run: cd x && python3 contrib/x.py\n", [4]),
+        ("in a substitution", "      - run: out=$(python3 contrib/x.py)\n", [4]),
+        ("after a condition", "      - run: |\n          if true; then python3 contrib/x.py; fi\n", [5]),
+        ("a folded block", "      - run: >\n          python3 contrib/x.py\n          --flag\n", [5]),
+        ("an empty PYTHONSAFEPATH", "      - run: PYTHONSAFEPATH= python3 contrib/x.py\n", [4]),
+        (
+            "a PYTHONSAFEPATH given as an expression, which may be empty",
+            "      - run: python3 contrib/x.py\n        env:\n          PYTHONSAFEPATH: ${{ inputs.safe }}\n",
+            [4],
+        ),
+        (
+            "a quoted PYTHONSAFEPATH expression",
+            "      - env:\n          PYTHONSAFEPATH: '${{ inputs.safe }}'\n        run: python3 contrib/x.py\n",
+            [6],
+        ),
+        (
+            "an option written after the script, which is the script's own",
+            "      - run: python3 contrib/x.py -I\n",
+            [4],
+        ),
+        (
+            "the second of two commands when the first is isolated",
+            "      - run: |\n          python3 -I contrib/a.py\n          python3 contrib/b.py\n",
+            [6],
+        ),
+        (
+            "a step after one whose env sets PYTHONSAFEPATH",
+            "      - env:\n          PYTHONSAFEPATH: 1\n        run: python3 contrib/a.py\n"
+            "      - run: python3 contrib/b.py\n",
+            [7],
+        ),
+    ):
+        found = unisolated(steps)
+        check(
+            f"a step running a script by path is reported for {name}",
+            lines_of(found) == [f".github/workflows/t.yml:{line}" for line in lines],
+            str(found),
+        )
+
+    for name, steps in (
+        ("-c", "      - run: python3 -c 'print(1)'\n"),
+        ("-m", "      - run: python3 -m pytest tests\n"),
+        ("standard input", "      - run: python3 - <<'EOF'\n          print(1)\n          EOF\n"),
+        ("a version query", "      - run: python3 --version\n"),
+        ("a comment", "      # python3 contrib/x.py\n      - run: echo done\n"),
+        ("a step name", "      - name: python3 contrib/x.py\n        run: echo done\n"),
+        ("an echo of the command", "      - run: echo 'run python3 contrib/x.py'\n"),
+        ("a script run by its shebang", "      - run: contrib/x.py --selftest\n"),
+        ("a variable given no Python file", '      - run: "$CARGO" build --release\n'),
+    ):
+        check(f"a step with {name} names no script and is not reported", unisolated(steps) == [], str(unisolated(steps)))
+
+    check(
+        "the tree's own workflows run every Python script by path in isolated mode",
+        with_cwd(ROOT, lambda: list(audit.check_python_runs_isolated())) == [],
+        str(with_cwd(ROOT, lambda: [one["evidence"] for one in audit.check_python_runs_isolated()])),
+    )
 
 
 # One job, named the way a check run is named, running a target the documentation makes a promise
@@ -6608,6 +6755,7 @@ TESTS = (
     test_grant_is_behind_an_environment,
     test_required_checks_are_the_gates,
     test_run_files_have_owners,
+    test_python_runs_isolated,
     test_construction_pinned,
     test_the_gate_that_reads_a_number_is_counted,
     test_the_gates_that_trust_a_planner_argument_are_counted,

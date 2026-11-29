@@ -139,7 +139,7 @@ jobs:
           THREADS: ${{ matrix.threads }}
           PYTHON: ${{ matrix.python }}
         run: |
-          "$PYTHON" contrib/measure-flakes.py --runs "$RUNS" ${THREADS:+--test-threads "$THREADS"} \
+          "$PYTHON" -I contrib/measure-flakes.py --runs "$RUNS" ${THREADS:+--test-threads "$THREADS"} \
             --save "$RUNNER_TEMP/measured.json" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Keep what was measured
