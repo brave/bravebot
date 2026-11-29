@@ -294,10 +294,11 @@ wrong text would retrieve the wrong excerpt with nothing to show it was wrong.
 ### RETRIEVE-16: a query is asked once and quickly, a passage up to three times
 
 A query is embedded while the turn waits: the whole of its request, from building it to the last
-byte of the reply, is given one and a half seconds, and it is sent once. A passage is embedded off the turn: its connection is bounded to five
-seconds and its reply to fifteen, and it is sent up to three times in all, again only after a
-failure [NET-6](network-egress.md#NET-6) lets be sent again, with the pause it sets. Every failure
-comes back as an error the turn can fall back on, never as vectors.
+byte of the reply, is given one and a half seconds, and it is sent once. A request given up on
+while its body is still being built is not sent. A passage is embedded off the turn: its
+connection is bounded to five seconds and its reply to fifteen, and it is sent up to three times
+in all, again only after a failure [NET-6](network-egress.md#NET-6) lets be sent again, with the
+pause it sets. Every failure comes back as an error the turn can fall back on, never as vectors.
 
 **Why.** A turn held up by the endpoint is slower than the compaction it falls back to. A passage
 can wait, and a refusal that would be the same next time is not worth asking again.
@@ -306,6 +307,8 @@ can wait, and a refusal that would be the same next time is not worth asking aga
 `verified-by: bravebot_aichat::embeddings::a_refusal_and_a_query_are_sent_once`
 `verified-by: bravebot_aichat::embeddings::a_query_that_is_never_answered_gives_up_within_its_bound`
 `verified-by: bravebot_aichat::embeddings::a_query_slow_to_start_and_slow_to_finish_fails_at_the_deadline`
+`verified-by: bravebot_aichat::embeddings::a_query_whose_body_is_slow_to_build_fails_at_the_deadline`
+`verified-by: bravebot_aichat::embeddings::a_query_given_up_on_while_its_body_is_built_sends_nothing`
 `verified-by: bravebot_aichat::embeddings::a_rate_limited_passage_waits_as_asked_unless_the_wait_is_past_the_ceiling`
 
 <a id="RETRIEVE-17"></a>
