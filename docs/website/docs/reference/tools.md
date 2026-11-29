@@ -1510,7 +1510,7 @@ turn, what that turn looks at, and that it does not set the wait itself. In a on
 **There is no argument for what the next run asks.** The prompt is the line you typed, and it is sent
 again unchanged.
 
-The wait is held between a minute and an hour **before** it is reported back, so the number the
+The wait is held between a second and an hour **before** it is reported back, so the number the
 planner is told is the number it is getting. A call missing the delay (unless it sets `stop`) or the verdict is refused rather
 than filled in, since the count of quiet ticks you are shown is built from the verdict. `reason`
 reaches your screen and stops there.
