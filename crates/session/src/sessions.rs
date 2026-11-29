@@ -10084,6 +10084,10 @@ mod tests {
 
     /// A session an earlier Windows version filed under the key of the `\\?\` spelling of its
     /// directory is listed and loaded from the spelling the shell uses, and is not left behind.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the project's sessions are removed on a best-effort basis after the check"
+    )]
     #[test]
     fn a_session_filed_under_the_prefixed_key_is_found_from_the_plain_spelling() {
         if !in_isolated_profile() {
@@ -10093,7 +10097,7 @@ mod tests {
         let mut handle = Handle::begin(&plain, Front::Terminal, A_BUILD);
         save_a_turn_session(&mut handle);
         let id = handle.id().to_string();
-        let now = project_directory(&plain).expect("a sessions directory");
+        let now = project_directory(&plain).unwrap();
         assert!(now.join(format!("{id}.json")).is_file());
 
         // The prefix is four characters, each of which an earlier key spelled as a dash.
@@ -10101,7 +10105,7 @@ mod tests {
             .parent()
             .unwrap()
             .join(format!("----{}", key_for(&plain)));
-        std::fs::rename(&now, &earlier).expect("file the session under the earlier key");
+        std::fs::rename(&now, &earlier).unwrap();
         assert!(load(&plain, &id).is_some(), "the session was not found");
         assert_eq!(list(&plain).len(), 1);
         assert!(!earlier.exists(), "the earlier directory was left behind");

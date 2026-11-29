@@ -83,13 +83,16 @@ typed path are `C:\work`. The `\\?\` prefix of a drive path is dropped before th
 the two spellings have one key and a session is found from the directory it ran in. A network path
 keeps its prefix.
 
-A session, or a per-directory record, that an earlier version filed under the key of the prefixed
-spelling is moved to the key in use the first time its directory is looked up, so it is listed and
-resumed as before. Where both names hold a directory, the items the new one lacks are moved across.
-Nothing is moved in an incognito session.
+A session or a per-directory record filed under the key of the `\\?\` spelling of a drive path is
+moved to the key in use the first time its directory is looked up, so it is listed and resumed from
+either spelling. Where both names hold a directory, the items the new one lacks are moved across and
+none is replaced. Where both names hold a file, neither is changed. Nothing is moved in an incognito
+session.
 
 `verified-by: bravebot_agent::home::the_verbatim_and_the_ordinary_spelling_of_a_drive_path_have_one_key`
 `verified-by: bravebot_agent::home::an_entry_filed_under_the_prefixed_key_is_found_under_the_plain_one`
+`verified-by: bravebot_agent::home::two_files_for_one_project_are_each_left_as_they_were`
+`verified-by: bravebot_agent::incognito::no_entry_filed_under_the_prefixed_key_is_moved`
 `verified-by: bravebot_session::sessions::a_session_filed_under_the_prefixed_key_is_found_from_the_plain_spelling`
 `verified-by: bravebot_tui::sessions::sessions_are_written_read_back_and_kept_per_directory`
 `verified-by: bravebot_session::sessions::a_session_is_named_by_a_uuid`

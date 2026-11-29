@@ -270,6 +270,10 @@ fn earlier_key_for(project: &Path) -> Option<String> {
 /// cannot be moved stays where it is and is not found, which is what it was before.
 ///
 /// [incognito]: bravebot_core::incognito
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a move that fails leaves the entry under the name it had, which is where it was found before the move was tried, and the lookup goes on with what is there"
+)]
 pub fn adopt_earlier_key(parent: &Path, project: &Path, extension: &str) {
     if bravebot_core::incognito::engaged() {
         return;
@@ -941,6 +945,25 @@ mod tests {
             before.join("new.json").exists(),
             "{before:?} still holds the one it could not move"
         );
+    }
+
+    /// Two files for one project cannot be joined without reading them, so neither is replaced or
+    /// removed.
+    #[test]
+    fn two_files_for_one_project_are_each_left_as_they_were() {
+        let scratch = Scratch::new("home-adopt-files");
+        let project = Path::new(r"C:\work");
+        let earlier = scratch
+            .path
+            .join(format!("{}.jsonl", key_of(Path::new(r"\\?\C:\work"))));
+        let now = scratch.path.join(format!("{}.jsonl", key_for(project)));
+        std::fs::write(&earlier, "before\n").unwrap();
+        std::fs::write(&now, "now\n").unwrap();
+
+        adopt_earlier_key(&scratch.path, project, ".jsonl");
+
+        assert_eq!(std::fs::read_to_string(&earlier).unwrap(), "before\n");
+        assert_eq!(std::fs::read_to_string(&now).unwrap(), "now\n");
     }
 
     /// A path with no prefixed spelling has no earlier key, and nothing is touched for it. Neither
