@@ -2190,7 +2190,7 @@ is never replaced, whatever it holds.
 - A count that is `null`, text, negative, fractional (`80.5`, `80.0`, `8e1`), not a number, or past the
   largest unsigned 64-bit number is unavailable, as a malformed `cache_write_tokens` is, and costs that
   figure and not the reply.
-- The standard fields keep the checks they had: a `cached_tokens` that is not an unsigned integer or `null`
+- The standard fields are checked: a `cached_tokens` that is not an unsigned integer or `null`
   fails the reply, and so does a `prompt_tokens` or `completion_tokens` that is `null` or not an unsigned
   integer. The counts of DeepSeek beside such a field do not rescue it.
 - A stream's last usage object replaces an earlier one whole, so a field of the first is not carried into

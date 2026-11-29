@@ -753,7 +753,7 @@ pub struct Usage {
 ///
 /// A standard field is `Some` where the reply held its key, whatever the value, so that
 /// DeepSeek's `prompt_cache_hit_tokens` and `prompt_cache_miss_tokens` are read only where the
-/// standard field is absent. A standard field that is present keeps the validation it always had:
+/// standard field is absent. A standard field that is present is validated:
 /// `prompt_tokens` and `completion_tokens` are unsigned integers, `cached_tokens` is an unsigned
 /// integer or `null`, and a reply that writes anything else fails.
 #[derive(Deserialize)]

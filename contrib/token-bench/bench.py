@@ -426,8 +426,8 @@ def _check_refactor(workdir, reply):
 # compaction_recall: bravebot is given a context budget low enough that the conversation passes it
 # while the files are read, so it is summarised before the last turn asks for a value that only
 # the first file's text held (COMPACT-7, COMPACT-8). Old tool results are dropped before a summary is
-# asked for (COMPACT-18), so the files are small and many: a few large files were dropped to a stub
-# and left the context under the budget. Each of the first turns asks for the file's
+# asked for (COMPACT-18), so the files are small and many: a few large ones would each be dropped to a stub
+# and leave the context under the budget. Each of the first turns asks for the file's
 # line count, which only a read or a program can give, and no reply holds a key, so the last turn's
 # answer is either kept by the summary or read again.
 COMPACT_BUDGET = 12000
