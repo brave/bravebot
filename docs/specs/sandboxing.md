@@ -7176,13 +7176,13 @@ in an incognito session, the start is refused before the sandbox is created and 
 sandbox, and that is the specified behaviour. `openshell` reads `--policy` only from a regular file:
 `parse_document_file` in the `openshell-policy-schema` crate of NVIDIA/OpenShell takes the path's
 metadata and refuses the source with "sandbox policy source is not a regular file" unless it is
-one, and only then opens it. That function and message were read from OpenShell's public source and
-no test here pins them. The path is used as given, so `-` names a file that does not exist, and
+one, and only then opens it. That requirement is upstream behaviour that no test here pins. The
+path is used as given, so `-` names a file that does not exist, and
 standard input or a descriptor such as `/dev/fd/N` that leads to a pipe is refused. A file elsewhere
 than in the state directory is in a place a stage may write, which is what this clause rules out.
 An anonymous regular file, such as a Linux `memfd` or an unlinked file reached through `/dev/fd/N`,
-is a regular file and a stage cannot replace it. It was not evaluated, and is not used: the choice
-made here is to refuse the start where there is no state directory.
+is a regular file and a stage cannot replace it. It is not used; the start is refused instead where
+there is no state directory.
 
 OpenShell inspects the TLS of what the program sends, through a certificate authority the sandbox
 trusts by `SSL_CERT_FILE` and the variables like it. That is how its rules see the host of an HTTPS

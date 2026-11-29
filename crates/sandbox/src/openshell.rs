@@ -361,11 +361,11 @@ impl OpenShell {
     ///
     /// A session with no state directory has no place a confined stage cannot write. `openshell`
     /// reads `--policy` only from a regular file and refuses a pipe (`parse_document_file` in
-    /// OpenShell's `openshell-policy-schema` crate, read from OpenShell's public source and not
-    /// pinned by a test here), so a pipe on its standard input or a descriptor that leads to one
-    /// cannot carry the document. An anonymous regular file (a Linux `memfd`, or an unlinked file)
-    /// was not evaluated. The start is refused before anything is created, and the system temporary
-    /// directory is never used in its place.
+    /// OpenShell's `openshell-policy-schema` crate, upstream behaviour that no test here pins), so
+    /// a pipe on its standard input or a descriptor that leads to one cannot carry the document.
+    /// An anonymous regular file (a Linux `memfd`, or an unlinked file) is not used. The start is
+    /// refused before anything is created, and the system temporary directory is never used in its
+    /// place.
     fn policy_directory(&self) -> Result<&std::path::Path, SandboxError> {
         self.policy_directory.as_deref().ok_or_else(|| {
             setup(
