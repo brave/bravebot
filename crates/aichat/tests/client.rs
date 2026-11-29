@@ -6362,6 +6362,218 @@ fn a_gateway_is_asked_an_hour_for_its_prefix_by_default_and_none_once_refused() 
     }
 }
 
+/// The two requests of one turn: the first as the turn starts, and the second after the model asked
+/// to read a file, which adds that call and its result to the end and nothing before it. Two tools,
+/// so a reordered list shows.
+fn the_two_requests_of_a_turn(model: &str) -> (ChatRequest, ChatRequest) {
+    let tools = vec![
+        Tool::function(
+            "read_file",
+            "Read a file",
+            serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+        ),
+        Tool::function(
+            "write_file",
+            "Write a file",
+            serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+        ),
+    ];
+    let opening = vec![
+        Message::system("be brief, the project is bravebot"),
+        Message::user("read x"),
+    ];
+    let call = bravebot_aichat::protocol::ToolCallRequest {
+        id: "toolu_1".into(),
+        kind: "function".into(),
+        function: bravebot_aichat::protocol::ToolCallRequestFunction {
+            name: "read_file".into(),
+            arguments: r#"{"path":"x"}"#.into(),
+        },
+        extra_content: None,
+    };
+    let mut later = opening.clone();
+    later.push(Message::assistant_calling("", vec![call]));
+    later.push(Message::tool_result("toolu_1", "the contents of x"));
+    (
+        ChatRequest::new(model, opening).with_tools(tools.clone()),
+        ChatRequest::new(model, later).with_tools(tools),
+    )
+}
+
+/// A body without any `cache_control` mark, so what a mark was written on can be compared.
+fn without_marks(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.iter()
+                .filter(|(key, _)| key.as_str() != "cache_control")
+                .map(|(key, held)| (key.clone(), without_marks(held)))
+                .collect(),
+        ),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(without_marks).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// BACKEND-27 on the `anthropic` wire: the tool definitions and the system prompt of a turn's second
+/// request are the bytes of the first request's, with the same breakpoints and the default hour on
+/// them, so the second reads what the first wrote. The second adds the call and its result, moves
+/// the breakpoint on the end of the conversation onto the result, and changes nothing in front of
+/// it. The prefix runs tools, system, messages whatever order the JSON keys are written in, so each
+/// portion is compared as the bytes it was sent as. The wire has no incognito mode, and a request
+/// that gives its conversation up is the other shape, pinned above.
+///
+/// Rejects a system prompt that carries something that changes between requests of a turn (a
+/// timestamp, a counter, how many messages precede it), a tool list that is reordered or rebuilt
+/// between rounds, and a breakpoint that is missing from the second request or left on the
+/// first one's end of the conversation.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn both_requests_of_an_anthropic_turn_send_the_same_tools_and_prompt_with_the_same_marks() {
+    let (endpoint, received) = serve_attempts(vec![
+        Attempt::Json(MESSAGES_REPLY.into()),
+        Attempt::Json(MESSAGES_REPLY.into()),
+    ]);
+    let config = config_for(&endpoint);
+    assert_eq!(config.prompt_cache_ttl, None);
+    let provider = anthropic_at(&endpoint);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = open_policy(&mut sink);
+    let (first, second) = the_two_requests_of_a_turn("anthropic/claude-prefix");
+
+    for request in [&first, &second] {
+        AnthropicClient::new(&config, &egress, &provider, "claude-prefix", None)
+            .complete(&mut policy, request)
+            .expect("the reply was read");
+    }
+
+    let sent: Vec<Captured> = received.try_iter().collect();
+    assert_eq!(sent.len(), 2);
+    let (a, b) = (json_of(&sent[0]), json_of(&sent[1]));
+    for portion in ["tools", "system"] {
+        let bytes = a[portion].to_string();
+        assert_eq!(b[portion].to_string(), bytes, "the {portion} changed");
+        for request in &sent {
+            assert!(
+                request.body.contains(&bytes),
+                "the {portion} are not on the wire as one run of bytes: {}",
+                request.body
+            );
+        }
+    }
+
+    let hour = serde_json::json!({"type": "ephemeral", "ttl": "1h"});
+    let default = serde_json::json!({"type": "ephemeral"});
+    for body in [&a, &b] {
+        assert_eq!(body["tools"][0].get("cache_control"), None, "{body}");
+        assert_eq!(body["tools"][1]["cache_control"], hour, "{body}");
+        assert_eq!(body["system"][0]["cache_control"], hour, "{body}");
+        assert_eq!(
+            body.to_string().matches("cache_control").count(),
+            3,
+            "the tools, the prompt and the end of the conversation carry one each: {body}"
+        );
+    }
+
+    // The conversation: the first request's one turn, marked on its end, is the second's first turn
+    // without its mark, and the mark has moved onto the result the second adds.
+    let a_turns = a["messages"].as_array().expect("messages");
+    let b_turns = b["messages"].as_array().expect("messages");
+    assert_eq!(a_turns.len(), 1);
+    assert_eq!(b_turns.len(), 3, "{b}");
+    assert_eq!(a_turns[0]["content"][0]["cache_control"], default, "{a}");
+    assert_eq!(
+        without_marks(&a_turns[0]),
+        b_turns[0],
+        "the first turn changed or kept its mark"
+    );
+    assert_eq!(
+        b_turns[2]["content"][0]["cache_control"], default,
+        "the mark did not move to the end: {b}"
+    );
+}
+
+/// BACKEND-32 on a gateway wire: the tool definitions and the messages the first request sent are
+/// the bytes the second request starts with, the breakpoints and the default hour on the tools and
+/// the system prompt among them, and the second adds only the call and its result. The breakpoint
+/// of the last thing the user said stays where it was, because a result is not marked, so the whole
+/// first request is a prefix of the second. The wire has no incognito mode.
+///
+/// Rejects a system prompt that carries something that changes between requests of a turn (a
+/// timestamp, a counter), a tool list that is reordered or rebuilt between rounds, and a breakpoint
+/// dropped, moved or given another lifetime on the second request.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn both_requests_of_a_gateway_turn_send_the_same_tools_and_prompt_with_the_same_marks() {
+    let model = "a-model-whose-prefix-is-read-back";
+    let reply = || {
+        Attempt::Frames(vec![
+            frame(r#"{"model":"served-model","choices":[{"delta":{"content":"hi"}}]}"#),
+            frame("[DONE]"),
+        ])
+    };
+    let (endpoint, received) = serve_attempts(vec![reply(), reply()]);
+    let config = config_for(&endpoint);
+    assert_eq!(config.prompt_cache_ttl, None);
+    let gateway = gateway_naming(&endpoint, model);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = open_policy(&mut sink);
+    let (first, second) = the_two_requests_of_a_turn(model);
+
+    for request in [&first, &second] {
+        AichatClient::new(&config, &egress)
+            .for_gateway(&gateway, model, None)
+            .complete_streaming(&mut policy, request, |_| {})
+            .expect("the reply was read");
+    }
+
+    let sent: Vec<Captured> = received.try_iter().collect();
+    assert_eq!(sent.len(), 2);
+    let (a, b) = (json_of(&sent[0]), json_of(&sent[1]));
+    let tools = a["tools"].to_string();
+    assert_eq!(b["tools"].to_string(), tools, "the tools changed");
+    for request in &sent {
+        assert!(
+            request.body.contains(&tools),
+            "the tools are not on the wire as one run of bytes: {}",
+            request.body
+        );
+    }
+
+    // Everything the first request sent in its messages starts the second's, byte for byte.
+    let before = a["messages"].to_string();
+    let after = b["messages"].to_string();
+    assert!(
+        after.starts_with(before.trim_end_matches(']')),
+        "the first request's messages are not the start of the second's:\n{before}\n{after}"
+    );
+    assert_eq!(a["messages"].as_array().expect("messages").len(), 2);
+    assert_eq!(b["messages"].as_array().expect("messages").len(), 4);
+
+    let hour = serde_json::json!({"type": "ephemeral", "ttl": "1h"});
+    let default = serde_json::json!({"type": "ephemeral"});
+    for body in [&a, &b] {
+        assert_eq!(body["tools"][0].get("cache_control"), None, "{body}");
+        assert_eq!(body["tools"][1]["cache_control"], hour, "{body}");
+        assert_eq!(
+            body["messages"][0]["content"][0]["cache_control"], hour,
+            "{body}"
+        );
+        assert_eq!(
+            body["messages"][1]["content"][0]["cache_control"], default,
+            "{body}"
+        );
+        assert_eq!(
+            body.to_string().matches("cache_control").count(),
+            3,
+            "the tools, the prompt and the last user turn carry one each: {body}"
+        );
+    }
+}
+
 /// The ask for arguments as they are written is the last thing a refusal can be about, because
 /// giving it up costs a model every long argument written into a silence and giving up the ceiling
 /// or the cache does not. A request refused on its contents loses the ceiling, then the cache, then

@@ -2028,6 +2028,9 @@ for one that does not.
 `verified-by: bravebot_aichat::client::an_anthropic_request_giving_up_its_conversation_is_sent_without_the_breakpoint_on_it`
 `verified-by: bravebot_aichat::client::an_anthropic_refused_lifetime_is_given_up_before_the_breakpoints`
 `verified-by: bravebot_aichat::client::an_anthropic_request_asks_an_hour_for_its_prefix_by_default_and_none_once_refused`
+`verified-by: bravebot_aichat::client::both_requests_of_an_anthropic_turn_send_the_same_tools_and_prompt_with_the_same_marks`
+`verified-by: bravebot_bedrock::lib::both_requests_of_a_bedrock_turn_send_the_same_tools_and_prompt_with_the_same_marks`
+`verified-by: bravebot_cli::running::both_requests_of_a_one_read_turn_send_the_same_tools_and_system_message_in_either_mode`
 `verified-by: bravebot_aichat::client::a_probe_that_failed_as_well_leaves_what_was_known_alone`
 
 <a id="BACKEND-28"></a>
@@ -2496,6 +2499,7 @@ sent.
 `verified-by: bravebot_aichat::protocol::the_last_tool_definition_carries_a_breakpoint_with_the_lifetime_asked_for`
 `verified-by: bravebot_aichat::lib::a_chosen_lifetime_goes_to_a_gateway_and_to_nothing_else`
 `verified-by: bravebot_aichat::client::a_gateway_is_asked_an_hour_for_its_prefix_by_default_and_none_once_refused`
+`verified-by: bravebot_aichat::client::both_requests_of_a_gateway_turn_send_the_same_tools_and_prompt_with_the_same_marks`
 `verified-by: bravebot_aichat::lib::a_request_to_openais_own_api_is_sent_no_breakpoints_and_one_to_a_proxy_is`
 `verified-by: bravebot_config::provider::openais_own_api_follows_the_host_a_request_goes_to_whatever_the_entry_is_called`
 `verified-by: bravebot_config::provider::the_spellings_of_openais_host_are_its_own_api_and_another_host_or_port_is_not`
@@ -6040,7 +6044,12 @@ cancel kills it rather than asking it to stop.
   suggests, and a miss looks identical to a service that reports nothing: the reply carries a zero
   read either way.
   Neither figure says when the last request was, so nothing can distinguish a prefix that expired
-  from one that was never established.
+  from one that was never established. A request does not record the time since the previous one
+  or its own read and write figures, and this is left unbuilt: a measurement run can capture them
+  outside the code, and nothing a request does depends on them.
+
+  The tools entry can miss inside its lifetime for a reason that is not found, and no request
+  records its own cache read and write, so such a miss cannot be told from an entry that expired.
 
 - **The aichat endpoint Brave runs reports nothing about a cache, so BACKEND-31 measures nothing
   there.** That server does not answer `include_usage` with an OpenAI `usage` block at all: it sends

@@ -5440,6 +5440,94 @@ mod tests {
         );
     }
 
+    /// BACKEND-27 on the Bedrock wire, with no `promptCacheTtl`: the tools and the system prompt of a
+    /// turn's second request are what the first request sent, with the breakpoints on them asking for
+    /// an hour, so the second reads what the first wrote. The second adds the call and its result,
+    /// and the breakpoint on the end of the conversation moves onto the result. Bodies are read back
+    /// as JSON from what the stand-in server received, and each portion is compared as the bytes it
+    /// serializes to. The wire has no incognito mode.
+    ///
+    /// Rejects a system prompt that carries something that changes between requests of a turn (a
+    /// timestamp, a counter, how many messages precede it), a tool list that is reordered or rebuilt
+    /// between rounds, a breakpoint dropped from the second request or left on the first one's end
+    /// of the conversation, and a prompt breakpoint that does not ask for the hour the tools' does.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn both_requests_of_a_bedrock_turn_send_the_same_tools_and_prompt_with_the_same_marks() {
+        let model = "a-model-whose-prefix-is-read-back";
+        let config = config_for(model);
+        assert_eq!(config.cache_ttl(), None);
+        let tools = vec![
+            Tool::function("read_file", "Read a file", json!({})),
+            Tool::function("write_file", "Write a file", json!({})),
+        ];
+        let opening = vec![
+            Message::system("be brief, the project is bravebot"),
+            Message::user("read x"),
+        ];
+        let call = bravebot_aichat::protocol::ToolCallRequest {
+            id: "toolu_1".into(),
+            kind: "function".into(),
+            function: bravebot_aichat::protocol::ToolCallRequestFunction {
+                name: "read_file".into(),
+                arguments: r#"{"path":"x"}"#.into(),
+            },
+            extra_content: None,
+        };
+        let mut later = opening.clone();
+        later.push(Message::assistant_calling("", vec![call]));
+        later.push(Message::tool_result("toolu_1", "the contents of x"));
+        let first = ChatRequest::new(model, opening).with_tools(tools.clone());
+        let second = ChatRequest::new(model, later).with_tools(tools);
+
+        let mut bodies = Vec::new();
+        for request in [&first, &second] {
+            let (result, sent) = stream_against(&config, request, vec![answered()]);
+            result.expect("the request answers");
+            assert_eq!(sent.len(), 1);
+            bodies.extend(sent);
+        }
+        let (a, b) = (&bodies[0], &bodies[1]);
+
+        for portion in ["toolConfig", "system"] {
+            assert_eq!(
+                a[portion].to_string(),
+                b[portion].to_string(),
+                "the {portion} changed between the requests of a turn"
+            );
+        }
+        let hour = json!({"type": "default", "ttl": "1h"});
+        let default = json!({"type": "default"});
+        for body in [a, b] {
+            assert_eq!(body["toolConfig"]["tools"][0].get("cachePoint"), None);
+            assert_eq!(body["toolConfig"]["tools"][1].get("cachePoint"), None);
+            assert_eq!(body["toolConfig"]["tools"][2]["cachePoint"], hour, "{body}");
+            assert_eq!(body["system"][1]["cachePoint"], hour, "{body}");
+            assert_eq!(
+                body.to_string().matches("cachePoint").count(),
+                3,
+                "the tools, the prompt and the end of the conversation carry one each: {body}"
+            );
+        }
+
+        // The conversation: the first request's one turn ends in the breakpoint, the second's does
+        // not, and the second's last turn ends in it instead.
+        let a_turns = a["messages"].as_array().expect("messages");
+        let b_turns = b["messages"].as_array().expect("messages");
+        assert_eq!(a_turns.len(), 1);
+        assert_eq!(b_turns.len(), 3, "{b}");
+        assert_eq!(a_turns[0]["content"][1]["cachePoint"], default, "{a}");
+        assert_eq!(
+            json!([a_turns[0]["content"][0]]),
+            b_turns[0]["content"],
+            "the first turn changed or kept its breakpoint"
+        );
+        assert_eq!(
+            b_turns[2]["content"][1]["cachePoint"], default,
+            "the breakpoint did not move to the end: {b}"
+        );
+    }
+
     /// A model that reads a breakpoint and refuses a lifetime on it keeps its caching: the lifetime
     /// is given up first, the request answers with its breakpoints, and the next turn starts
     /// without the lifetime and with the breakpoints.
