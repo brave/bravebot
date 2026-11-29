@@ -223,11 +223,22 @@ const KEY_DIGEST_BYTES: usize = 16;
 /// not text and the one its replacement characters spell, have two keys. Whichever form a key has,
 /// the record holds the real path, and what the record says is decided by that and not by the key.
 ///
+/// A `\\?\` prefix on a drive path is dropped first, by
+/// [`bravebot_sandbox::rules::without_verbatim_prefix`], so the resolved and the ordinary spelling
+/// of one Windows directory have one key. A session stored under the prefixed spelling by an earlier
+/// version is not found under the new key and nothing migrates it.
+///
 /// One definition rather than one per subsystem: the session store and the record of command lines
 /// somebody asked to be remembered are both kept per working directory, and two spellings of the
 /// same key would put a session under one name and the answers given in it under another.
 pub fn key_for(project: &Path) -> String {
     use sha2::{Digest as _, Sha256};
+    // A directory the file system resolved on Windows is spelled `\\?\C:\work`, and the same
+    // directory read from the current directory or typed is `C:\work`. Both name one directory, so
+    // both get the key of the ordinary spelling. Without that, the resume line printed from the
+    // session's resolved root names a store that the shell's own directory does not find.
+    let project = bravebot_sandbox::rules::without_verbatim_prefix(project.to_path_buf());
+    let project = project.as_path();
     let mangled: String = project
         .display()
         .to_string()
@@ -775,6 +786,23 @@ mod tests {
         let key = key_for(Path::new(&over));
         assert_ne!(key, over.replace('/', "-"));
         assert!(key.starts_with("-xxxx"), "{key}");
+    }
+
+    /// The directory a session ran in is the resolved root, which Windows spells `\\?\C:\work`, and
+    /// the directory the person resumes from is read as `C:\work`. One directory has one key, so
+    /// the resume line printed at the end of the session finds the session. A network path keeps its
+    /// prefix and is another place than the same text without it.
+    #[test]
+    fn the_verbatim_and_the_ordinary_spelling_of_a_drive_path_have_one_key() {
+        assert_eq!(
+            key_for(Path::new(r"\\?\C:\Users\me\work")),
+            key_for(Path::new(r"C:\Users\me\work"))
+        );
+        assert_eq!(key_for(Path::new(r"C:\Users\me\work")), "C--Users-me-work");
+        assert_ne!(
+            key_for(Path::new(r"\\?\UNC\server\share")),
+            key_for(Path::new(r"UNC\server\share"))
+        );
     }
 
     /// The same path has the same key every time, since the record is looked for under it by a

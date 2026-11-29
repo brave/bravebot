@@ -78,6 +78,12 @@ per-directory record under the state directory shares. A name of up to 200 bytes
 longer one is cut to 200 bytes and ends in a digest of the path, so the session directory of a
 deeply nested checkout can be created.
 
+On Windows the file system resolves a directory to `\\?\C:\work`, and the current directory and a
+typed path are `C:\work`. The `\\?\` prefix of a drive path is dropped before the key is made, so
+the two spellings have one key and a session is found from the directory it ran in. A network path
+keeps its prefix.
+
+`verified-by: bravebot_agent::home::the_verbatim_and_the_ordinary_spelling_of_a_drive_path_have_one_key`
 `verified-by: bravebot_tui::sessions::sessions_are_written_read_back_and_kept_per_directory`
 `verified-by: bravebot_session::sessions::a_session_is_named_by_a_uuid`
 `verified-by: bravebot_session::sessions::no_two_sessions_are_given_the_same_name`
