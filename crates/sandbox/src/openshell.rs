@@ -359,10 +359,13 @@ impl OpenShell {
 
     /// The directory the policy files are written in.
     ///
-    /// A session with no state directory has no place a confined stage cannot write, and nothing
-    /// shows that `openshell` reads a policy from its standard input or from a descriptor, so the
-    /// start is refused before anything is created. The system temporary directory is never used
-    /// in its place.
+    /// A session with no state directory has no place a confined stage cannot write. `openshell`
+    /// reads `--policy` only from a regular file and refuses a pipe (`parse_document_file` in
+    /// OpenShell's `openshell-policy-schema` crate, upstream behaviour that no test here pins), so
+    /// a pipe on its standard input or a descriptor that leads to one cannot carry the document.
+    /// An anonymous regular file (a Linux `memfd`, or an unlinked file) is not used. The start is
+    /// refused before anything is created, and the system temporary directory is never used in its
+    /// place.
     fn policy_directory(&self) -> Result<&std::path::Path, SandboxError> {
         self.policy_directory.as_deref().ok_or_else(|| {
             setup(
@@ -1630,10 +1633,12 @@ mod tests {
     }
 
     /// SANDBOX-33: each policy file is named `bravebot-openshell-` and 32 lower-case hexadecimal
-    /// digits, and no two files written in a row share a name. The regression it rejects is a name
-    /// that is shorter, in upper case, or built from the process id alone, which a stage can predict
-    /// or that repeats. Whether the digits are unpredictable is not checked: a counter padded to 32
-    /// digits passes.
+    /// digits, no two files written in a row share a name, and no name is a step from the one
+    /// before it. The regression it rejects is a name that is shorter, in upper case, or built from
+    /// the process id, the time or a counter (padded to 32 digits or not), which a stage can predict
+    /// or that repeats. Read as two 64-bit halves, a counter or clock name has a half that is zero,
+    /// constant or a few steps from the same half of the name before it, and a random name has none
+    /// of those but with a probability under 2^-23 over the 63 pairs below.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[expect(clippy::panic, reason = "a test fails by panicking")]
@@ -1665,6 +1670,36 @@ mod tests {
             names.insert(name);
         }
         assert_eq!(names.len(), files.len(), "two files had the same name");
+        let halves: Vec<(u64, u64)> = files
+            .iter()
+            .map(|file| {
+                let name = file
+                    .path()
+                    .file_name()
+                    .and_then(OsStr::to_str)
+                    .expect("a name");
+                let digits = name
+                    .strip_prefix("bravebot-openshell-")
+                    .and_then(|rest| rest.strip_suffix(".yaml"))
+                    .expect("a name of digits");
+                let mut half = digits.as_bytes().chunks(16).map(|bytes| {
+                    let text = std::str::from_utf8(bytes).expect("ASCII digits");
+                    u64::from_str_radix(text, 16).expect("hexadecimal")
+                });
+                (
+                    half.next().expect("a first half"),
+                    half.next().expect("a second half"),
+                )
+            })
+            .collect();
+        for pair in halves.windows(2) {
+            assert!(
+                pair[0].0.abs_diff(pair[1].0) > 1 << 32 && pair[0].1.abs_diff(pair[1].1) > 1 << 32,
+                "two files in a row have names that are a step apart: {:x?} {:x?}",
+                pair[0],
+                pair[1]
+            );
+        }
         drop(files);
         std::fs::remove_dir_all(&directory).ok();
     }
@@ -1810,6 +1845,31 @@ mod tests {
             String::from_utf8_lossy(&read_by(&cli, "policy-set")),
             policy_document(Some("/usr/local/bin/python3.13"), &hosts),
             "the host rules were set from a document a stage wrote"
+        );
+    }
+
+    /// SANDBOX-33: the host rules are applied with `policy set --wait`, so `openshell` returns once
+    /// the sandbox reports the rule loaded and the program is started under it. The regression it
+    /// rejects is a `policy set` without `--wait`, which returns when the change is accepted and
+    /// starts the program before OpenShell applies it, a second or so later.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_host_rules_are_set_with_wait() {
+        let cli = FakeCli::failing("none");
+        let shell = cli.shell(&["example.com".to_string()]);
+        let mut child = start(&shell).expect("started");
+        child.wait().expect("the fake CLI exits");
+        let lines = cli.lines();
+        let set: Vec<_> = lines
+            .iter()
+            .filter(|line| line.starts_with("policy set "))
+            .collect();
+        assert_eq!(set.len(), 1, "{lines:?}");
+        let words: Vec<&str> = set[0].split_whitespace().collect();
+        assert!(
+            words.contains(&"--wait"),
+            "policy set does not wait for the rule to load: {}",
+            set[0]
         );
     }
 

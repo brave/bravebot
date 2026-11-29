@@ -147,13 +147,19 @@ jobs:
           mkdir -p "$archives"
           set -- "$archives"/*.deb
           if [ -e "$1" ]; then
-            if sudo timeout 180 dpkg -i "$@"; then
+            # The cache holds the packages the image lacked. dpkg refuses to unpack a package whose
+            # Breaks names an installed package (#4676, #4679). --force-breaks lets dpkg unpack all
+            # the listed packages and then configure them. It can exit 0 with an installed package
+            # that one of them Breaks still broken; the later steps that run the programs detect that.
+            if sudo timeout 180 dpkg -i --force-breaks "$@"; then
               exit 0
             fi
             echo "installing the cached packages failed, falling back to apt" >&2
           fi
           for attempt in 1 2 3 4; do
-            if sudo timeout 180 sh -c "apt-get update && apt-get install -y --no-install-recommends -o Dir::Cache::archives=$archives xdg-utils libglib2.0-bin kde-cli-tools dbus"; then
+            # --fix-broken lets apt repair a package a failed dpkg run left unpacked and not
+            # configured (#4676, #4679).
+            if sudo timeout 180 sh -c "apt-get update && apt-get install -y --fix-broken --no-install-recommends -o Dir::Cache::archives=$archives xdg-utils libglib2.0-bin kde-cli-tools dbus"; then
               exit 0
             fi
             echo "apt attempt $attempt failed or timed out" >&2
@@ -340,7 +346,11 @@ jobs:
           mkdir -p "$archives"
           set -- "$archives"/*.deb
           if [ -e "$1" ]; then
-            if sudo timeout 180 dpkg -i "$@"; then
+            # The cache holds the packages the image lacked. dpkg refuses to unpack a package whose
+            # Breaks names an installed package (#4676, #4679). --force-breaks lets dpkg unpack all
+            # the listed packages and then configure them. It can exit 0 with an installed package
+            # that one of them Breaks still broken; the later steps that run the programs detect that.
+            if sudo timeout 180 dpkg -i --force-breaks "$@"; then
               exit 0
             fi
             echo "installing the cached packages failed, falling back to apt" >&2
@@ -349,7 +359,9 @@ jobs:
             if [ "$attempt" -ge 3 ]; then
               sudo sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|http://archive.ubuntu.com/ubuntu/|' /etc/apt/sources.list.d/*.sources
             fi
-            if sudo timeout 180 sh -c "apt-get update && apt-get install -y --no-install-recommends -o Dir::Cache::archives=$archives gcc-mingw-w64-x86-64-win32"; then
+            # --fix-broken lets apt repair a package a failed dpkg run left unpacked and not
+            # configured (#4676, #4679).
+            if sudo timeout 180 sh -c "apt-get update && apt-get install -y --fix-broken --no-install-recommends -o Dir::Cache::archives=$archives gcc-mingw-w64-x86-64-win32"; then
               exit 0
             fi
             echo "apt attempt $attempt failed or timed out" >&2
