@@ -630,7 +630,11 @@ the call is refused. A file under an open directory that is the same directory a
 under its name beneath each of them, found by device and inode of the directory. This is on Unix
 only. The second name can add a refusal or a question and never removes one: a write to a file with
 several links whose other names the walk could not all find asks, since a name it missed may be the
-one a rule is about. The trust map asks
+one a rule is about. A call whose name lands on a name that is not UTF-8 has no spelling a rule can
+be written about, and the lossy rendering of that name is a different file's. A file tool refuses it
+while a `deny` rule about a path is in force and does not otherwise, a write to it asks, and it is
+never read as a file with no other name ([PERM-9](#PERM-9), [TRUST-4](trust-map.md#TRUST-4)). The
+name that is text and spells the lossy rendering is judged as itself. The trust map asks
 the same lookup for the other names of a file ([TRUST-4](trust-map.md#TRUST-4)), so the rules and
 the map cannot disagree about which names a file has. On Windows a name
 that reads as something other than the file it spells (a stream, a device, a trailing dot or space, an 8.3 short name) is refused outright, since
@@ -797,6 +801,10 @@ same reason: the refusal comes before there is a prompt, so there is nothing for
 `verified-by: bravebot_agent::workspace::a_hard_link_is_found_by_device_and_inode_and_the_walk_gives_up_at_its_cap`
 `verified-by: bravebot_agent::tools::tests::confinement::a_hard_link_is_refused_when_the_walk_for_its_other_names_gives_up_under_a_write_rule`
 `verified-by: bravebot_agent::tools::tests::confinement::a_write_to_a_file_with_links_asks_and_is_protected_when_the_walk_for_its_names_gives_up`
+`verified-by: bravebot_agent::tools::tests::confinement::a_name_that_lands_on_a_name_that_is_not_text_is_held_by_every_file_tool_predicate`
+`verified-by: bravebot_agent::tools::tests::confinement::a_link_to_a_directory_whose_name_is_not_utf8_is_held_and_its_lookalike_is_not`
+`verified-by: bravebot_agent::workspace::a_name_landing_on_a_name_that_is_not_text_is_covered_by_a_read_deny_rule`
+`verified-by: bravebot_agent::workspace::a_destination_that_is_not_text_is_its_own_landing_and_is_no_name`
 `verified-by: bravebot_agent::workspace::a_name_is_respelled_under_each_open_directory_that_is_the_same_directory`
 `verified-by: bravebot_agent::turn::a_denied_file_is_not_read_through_a_second_path_to_the_tree`
 `verified-by: bravebot_agent::turn::a_file_an_edit_rule_denies_is_not_written_through_a_link_to_it`
@@ -913,7 +921,8 @@ short of bypassing ([MODE-2](permission-modes.md#MODE-2)). The paths are any `.g
 as a volume that folds case and normalizes opens them (`.GIT`, `.huſky`) and with a trailing dot or
 space dropped. The destination is read as named, as it lands after links are followed, and under
 each other name of a file with a hard link (PERM-7). A file with several links whose other names
-could not all be found is protected, since one of them may be a protected path.
+could not all be found is protected, since one of them may be a protected path. So is a file whose
+name lands on a name that is not UTF-8, which no protected-path pattern can be written about.
 
 The file `--settings` named is a protected path as well, wherever it sits and whatever it is called,
 because the next launch that names it reads its `allow` rules, `sandbox.mode` and `run.network` as
@@ -986,6 +995,7 @@ and the next launch with the same flag would then run unasked and unconfined.
 `verified-by: bravebot_ui_bridge::workspace::a_turn_workspace_holds_the_settings_file_the_session_was_started_on`
 `verified-by: bravebot_agent::turn::a_write_through_a_hard_link_to_a_hook_is_put_to_the_person`
 `verified-by: bravebot_agent::tools::tests::confinement::a_write_to_a_file_with_links_asks_and_is_protected_when_the_walk_for_its_names_gives_up`
+`verified-by: bravebot_agent::tools::tests::confinement::a_name_that_lands_on_a_name_that_is_not_text_is_held_by_every_file_tool_predicate`
 `verified-by: bravebot_agent::turn::accepting_edits_puts_an_edit_of_a_hook_to_the_person`
 `verified-by: bravebot_agent::turn::accepting_edits_puts_a_download_into_a_hook_to_the_person`
 `verified-by: bravebot_agent::manifest::accepting_edits_puts_a_planned_write_to_a_hook_to_the_person`

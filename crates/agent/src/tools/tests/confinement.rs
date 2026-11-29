@@ -408,6 +408,249 @@ fn a_write_to_a_file_with_links_asks_and_is_protected_when_the_walk_for_its_name
     assert!(!write_is_protected(&capped, "not-yet.txt"));
 }
 
+/// A policy holding the rules given, for a question asked of the file-tool predicates.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn policy_with<'a>(
+    sink: &'a mut RecordingSink,
+    deny: &[&str],
+    allow: &[&str],
+) -> Policy<'a, RecordingSink> {
+    let texts = |rules: &[&str]| {
+        rules
+            .iter()
+            .map(|rule| rule.to_string())
+            .collect::<Vec<_>>()
+    };
+    let (permissions, rejected) = bravebot_core::permissions::Permissions::parse(
+        &texts(deny),
+        &[],
+        &texts(allow),
+        &bravebot_core::permissions::Anchors::none(),
+    );
+    assert!(rejected.is_empty(), "a rule did not parse: {rejected:?}");
+    let mut trust = bravebot_core::trust::TrustStore::new("/work");
+    trust.trust(".");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "use a file");
+    Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+        sink,
+    )
+    .expect("policy")
+    .with_permissions(permissions)
+    .with_trust(trust)
+}
+
+/// PERM-7, PERM-9, MODE-2, DELEGATE-28, TRUST-4: a file tool called with `named`, whose landing is
+/// a name that is not text, is held as a file whose other names could not all be found, and
+/// `control`, which lands on a name that is text and that no rule is about, is not. The rules here
+/// are about other paths, so only the landing being unspellable can refuse. Read and write are
+/// refused while a deny rule about a path is in force and not otherwise; a write asks, is
+/// protected, and is put where nobody can be asked; the map's lookup of the file's other names did
+/// not finish.
+#[cfg(unix)]
+fn assert_a_landing_that_is_not_text_is_held(workspace: &Workspace, named: &str, control: &str) {
+    for (purpose, rule) in [
+        (Purpose::Read, "Read(docs/**)"),
+        (Purpose::Effect, "Edit(docs/**)"),
+    ] {
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_with(&mut sink, &[rule], &[]);
+        assert!(
+            refuse_denied_path(&mut policy, workspace, purpose, named).is_err(),
+            "{named} was not refused for {purpose:?} with {rule} in force"
+        );
+        assert_eq!(
+            refuse_denied_path(&mut policy, workspace, purpose, control),
+            Ok(()),
+            "{control} was refused for {purpose:?}"
+        );
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_with(&mut sink, &[], &["Read(docs/**)"]);
+        assert_eq!(
+            refuse_denied_path(&mut policy, workspace, purpose, named),
+            Ok(()),
+            "{named} was refused for {purpose:?} with no deny rule in force"
+        );
+    }
+
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_with(&mut sink, &[], &[]);
+    let asks = |policy: &mut Policy<'_, RecordingSink>, name: &str| {
+        write_needs_approval(
+            policy,
+            workspace,
+            name,
+            Label::trusted_public(),
+            Destination::Named,
+        )
+    };
+    assert!(asks(&mut policy, named), "a write to {named} did not ask");
+    assert!(!asks(&mut policy, control), "a write to {control} asked");
+    assert!(write_is_protected(workspace, named));
+    assert!(!write_is_protected(workspace, control));
+
+    let allowing = [
+        "Edit(link/**)",
+        "Edit(linked/**)",
+        "Edit(blind/**)",
+        "Edit(seen/**)",
+        "Edit(shared/**)",
+        "Edit(vendor/**)",
+    ];
+    let mut sink = RecordingSink::new();
+    let policy = policy_with(&mut sink, &[], &allowing);
+    assert!(
+        put_where_nobody_can_be_asked(&policy, workspace, named),
+        "a write to {named} allowed under every spelling that can be asked was not put"
+    );
+    assert!(!put_where_nobody_can_be_asked(&policy, workspace, control));
+
+    assert!(!workspace.other_trust_keys(named).complete);
+    assert!(workspace.other_trust_keys(control).complete);
+}
+
+/// The files a landing test needs: `shared/ok` reached through `linked`, and `vendor/secret`
+/// reached through `link`.
+#[cfg(unix)]
+fn tree_with_links(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    for (directory, file) in [("shared", "ok"), ("vendor", "secret")] {
+        std::fs::create_dir_all(scratch.path.join(directory)).unwrap();
+        std::fs::write(scratch.path.join(directory).join(file), "x\n").unwrap();
+    }
+    std::os::unix::fs::symlink("shared", scratch.path.join("linked")).unwrap();
+    std::os::unix::fs::symlink("vendor", scratch.path.join("link")).unwrap();
+    scratch
+}
+
+/// PERM-7: the file-tool predicates hold a landing that is not text. The landing is declared
+/// rather than made on disk, so this runs on a host whose volume refuses such a name. Rejects a
+/// predicate that reads an unspellable landing as "no second name".
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_name_that_lands_on_a_name_that_is_not_text_is_held_by_every_file_tool_predicate() {
+    let scratch = tree_with_links("landing-not-text-declared");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let _declared = crate::workspace::landing_is_not_text_for("link/secret");
+    assert_a_landing_that_is_not_text_is_held(&workspace, "link/secret", "linked/ok");
+}
+
+/// PERM-7, PATH-003: the same on a name made on disk, with the bytes the issue names. A name that
+/// is text and spells the lossy rendering of the first is a different directory, and is held only
+/// by the rules about it. Linux only, because other hosts refuse the bytes.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_to_a_directory_whose_name_is_not_utf8_is_held_and_its_lookalike_is_not() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let scratch = tree_with_links("landing-not-text-on-disk");
+    let invalid = scratch
+        .path
+        .join(std::ffi::OsStr::from_bytes(b"vendor/caf\xe9"));
+    std::fs::create_dir(&invalid).unwrap();
+    std::fs::write(invalid.join("secret"), "x\n").unwrap();
+    std::os::unix::fs::symlink(&invalid, scratch.path.join("blind")).unwrap();
+    let lookalike = scratch.path.join("vendor/caf\u{fffd}");
+    std::fs::create_dir(&lookalike).unwrap();
+    std::fs::write(lookalike.join("other"), "x\n").unwrap();
+    std::os::unix::fs::symlink(&lookalike, scratch.path.join("seen")).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    assert_a_landing_that_is_not_text_is_held(&workspace, "blind/secret", "linked/ok");
+    assert_a_landing_that_is_not_text_is_held(&workspace, "blind/secret", "seen/other");
+    // The rule the issue names, about the directory the bytes are in.
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_with(&mut sink, &["Read(vendor/**)"], &[]);
+    assert!(refuse_denied_path(&mut policy, &workspace, Purpose::Read, "blind/secret").is_err());
+    // A rule about the lookalike's spelling does not decide for the real name, and the lookalike
+    // is still judged by it.
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_with(&mut sink, &["Read(vendor/caf\u{fffd}/other)"], &[]);
+    assert!(refuse_denied_path(&mut policy, &workspace, Purpose::Read, "seen/other").is_err());
+    assert!(workspace.other_trust_keys("seen/other").complete);
+}
+
+/// DELEGATE-28: a limit in force refuses a write to a file that lands on a name that is not text,
+/// since no limit can cover it, where the typed name is inside the limit. A name that lands on text
+/// inside the limit is accepted. Rejects a write judged on the typed name alone.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_write_limit_refuses_a_landing_that_is_not_text() {
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+
+    let scratch = tree_with_links("landing-not-text-limit");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let _declared = crate::workspace::landing_is_not_text_for("link/secret");
+    let capabilities = || CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]);
+    let routing = || {
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "write a file");
+        routing
+    };
+    let mut turn_sink = RecordingSink::new();
+    let mut turn = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        capabilities(),
+        &mut turn_sink,
+    )
+    .unwrap();
+    let mut definitions = Definitions::default();
+    definitions.insert(
+        Definition::from_file(
+            "scribe",
+            "writes the links",
+            Kind::Worker,
+            None,
+            "",
+            ".bravebot/agents/scribe.md",
+        )
+        .with_writes(vec![
+            "link/**".to_string(),
+            "linked/**".to_string(),
+            "shared/**".to_string(),
+        ]),
+    );
+    turn.install_delegates(definitions);
+    let spec = turn
+        .before_delegate(
+            &bravebot_core::Labelled::trusted("scribe".to_string()),
+            &bravebot_core::Labelled::trusted("write it up".to_string()),
+            None,
+        )
+        .unwrap();
+    let mut sink = RecordingSink::new();
+    let mut scribe = Policy::begin(routing(), ReleasePlan::new(), capabilities(), &mut sink)
+        .unwrap()
+        .within(&spec);
+    assert_eq!(
+        refuse_denied_path_as(
+            &mut scribe,
+            &workspace,
+            Purpose::Effect,
+            "link/secret",
+            "link/secret"
+        ),
+        Err(outside_write_limit("link/secret"))
+    );
+    assert_eq!(
+        refuse_denied_path_as(
+            &mut scribe,
+            &workspace,
+            Purpose::Effect,
+            "linked/ok",
+            "linked/ok"
+        ),
+        Ok(())
+    );
+}
+
 /// PERM-1, PERM-7: the reason the person wrote beside a deny rule is in the refusal the
 /// planner is given for a read. The reason named is the deciding rule's, so a second rule
 /// over the same file in the `ask` list carries a different sentence and that sentence does

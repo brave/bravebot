@@ -597,8 +597,11 @@ be listed, a read of the file is untrusted and so is the backup the write takes 
 did not finish is never read as a file with no other name. This holds for the label of one path, for
 the question whether a read is quarantined, and for several paths asked together, where one
 unfinished lookup makes the whole answer untrusted. The same holds for the locations an LSP answer
-names and the file it was asked at ([LSP-3](tools/lsp.md)). A name that is not UTF-8 ends the lookup the same way and is reasoned
-only on this host, since the file system here does not hold such a name.
+names and the file it was asked at ([LSP-3](tools/lsp.md)). A name that is not UTF-8 ends the lookup
+the same way, whether the name typed lands on it or one of the file's other names is it. The first
+is pinned on every host by a declared landing, for one call and for a walk, and on Linux by a name
+made on disk; the second is reasoned only on this host, since the file system here does not hold
+such a name.
 
 A redirection in a `run` line is a write and is entered the same way: at every open of a destination
 the other names of the file are looked up, and the destination is reserved, recorded as a memory
@@ -695,6 +698,10 @@ enters. A program that something other than the turn started is not tracked or c
 `verified-by: bravebot_agent::workspace::the_other_names_of_a_file_are_its_hard_links_landing_and_second_path`
 `verified-by: bravebot_agent::workspace::a_hard_link_is_found_by_device_and_inode_and_the_walk_gives_up_at_its_cap`
 `verified-by: bravebot_agent::tools::tests::confinement::a_hard_link_is_refused_when_the_walk_for_its_other_names_gives_up_under_a_write_rule`
+`verified-by: bravebot_agent::tools::tests::confinement::a_name_that_lands_on_a_name_that_is_not_text_is_held_by_every_file_tool_predicate`
+`verified-by: bravebot_agent::tools::tests::confinement::a_link_to_a_directory_whose_name_is_not_utf8_is_held_and_its_lookalike_is_not`
+`verified-by: bravebot_agent::workspace::a_walk_reads_a_landing_that_is_not_text_as_a_lookup_that_did_not_finish`
+`verified-by: bravebot_agent::workspace::a_destination_that_is_not_text_is_its_own_landing_and_is_no_name`
 `verified-by: bravebot_agent::workspace::an_untrusted_write_through_a_canonically_equivalent_spelling_is_read_back_untrusted_under_either`
 `verified-by: bravebot_agent::turn::a_line_naming_one_file_under_two_equivalent_spellings_is_refused_as_a_second_writer`
 `verified-by: bravebot_agent::turn::a_redirection_distrusts_every_name_of_the_file_it_wrote`
