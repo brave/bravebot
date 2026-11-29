@@ -113,6 +113,8 @@ export type Answer = (
   request: number,
   approve: boolean,
   remember?: boolean,
+  /** Words sent with a plain yes or no to a write, a run or a call (PROMPT-12). */
+  note?: string,
 ) => void
 
 /** How a series of answers travels back up. */
