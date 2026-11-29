@@ -290,7 +290,10 @@ violation of shape 1 or 3 and is not covered by this paragraph.
 path is file-name content, so the rules and the trust map are asked about it first, and only a path
 they let the planner read is examined further: it is dropped when it equals the name the skill is
 found under or holds a control character, the same filter `files_beside` applies to each file name
-before it is offered. Nothing is compared or searched in a path they refuse.
+before it is offered. Nothing is compared or searched in a path they refuse. A landing that is
+refused, outside the workspace or not text leaves the skill with no listed file, because the files
+are listed from that landing. Whether a link is on the way is read from the file type of each
+component of the skill's path, with no name or content in a condition.
 
 ## The inverse mistake: inventing a violation
 

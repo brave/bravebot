@@ -78,7 +78,9 @@ workspace, the result also says where it lands, as a path a listing shows, and n
 that path as well as under the link; each file is judged by the rules and the trust map under both
 names. A skill whose directory lands outside the workspace is not offered, since its `SKILL.md` is
 read as any file in the workspace is, and one whose landing a rule or the trust map keeps from the
-planner is named no landing. The rules and the trust map are asked about a landing first, and only a
+planner is named no landing, and no file either, because the files are listed from that landing and
+the name of one in a directory nobody let the planner read is content ([SKILL-4](../skills.md#SKILL-4)).
+The rules and the trust map are asked about a landing first, and only a
 landing they let the planner read is then left out for being the name the skill is found under or
 for holding a control character, the filter applied to the name of each file. Nothing outside the
 workspace is named. A name that is
@@ -104,6 +106,9 @@ Running a bundled script is not part of this: `run` keeps its own gate.
 `verified-by: bravebot_agent::tools::tests::loading_skills::a_project_skill_reached_through_a_link_names_where_it_lands_inside_the_workspace_only`
 `verified-by: bravebot_agent::tools::tests::loading_skills::a_file_of_a_linked_skill_is_judged_under_both_the_link_name_and_the_landed_name`
 `verified-by: bravebot_agent::tools::tests::loading_skills::a_landing_a_rule_denies_or_the_trust_map_distrusts_is_not_named`
+`verified-by: bravebot_agent::tools::tests::loading_skills::a_landing_whose_name_is_not_text_is_not_named_as_its_lookalike`
+`verified-by: bravebot_agent::tools::tests::loading_skills::a_skill_whose_landing_is_the_root_or_holds_a_control_character_names_no_file`
+`verified-by: bravebot_agent::tools::tests::loading_skills::a_skill_that_is_not_a_link_still_names_the_files_the_map_vouches_for_in_a_distrusted_directory`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_files_beside_a_skill_name_read_file_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::turn::the_files_beside_a_named_skill_name_read_file_only_where_the_turn_was_offered_it`
 

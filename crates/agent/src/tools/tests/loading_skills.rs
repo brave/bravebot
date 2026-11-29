@@ -1611,6 +1611,7 @@ fn a_file_of_a_linked_skill_is_judged_under_both_the_link_name_and_the_landed_na
 /// rejects: a landing path named to the planner without the rules and the trust map having
 /// been asked about it. The first skill is the control: it lands where both allow.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_landing_a_rule_denies_or_the_trust_map_distrusts_is_not_named() {
     let fixture = SkillFixture::new("skill-files-link-refused");
     std::fs::create_dir_all(fixture.project.join(".bravebot/skills")).unwrap();
@@ -1657,6 +1658,111 @@ fn a_landing_a_rule_denies_or_the_trust_map_distrusts_is_not_named() {
         Some(None),
         "a distrusted landing was named"
     );
+    assert_eq!(
+        catalogue.get("open").expect("offered").files,
+        ["a.md"],
+        "the control: a landing both allow lists its files"
+    );
+    assert!(
+        catalogue
+            .get("distrusted")
+            .expect("offered")
+            .files
+            .is_empty(),
+        "a file of a distrusted landing was named: {:?}",
+        catalogue.get("distrusted").expect("offered").files
+    );
+}
+
+/// LOAD-4: where the landing is withheld because it is the workspace root, or its name holds a
+/// control character, the skill names no file, since the files are listed from that landing and
+/// the link's name stands for a directory nobody can judge. The regression it rejects: a withheld
+/// landing being treated as no link, so each file is judged under the link's name alone and the
+/// names of a directory nobody could ask about reach the planner. `ok` is the control: its
+/// landing is allowed and its file is named.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_skill_whose_landing_is_the_root_or_holds_a_control_character_names_no_file() {
+    let fixture = SkillFixture::new("skill-files-link-withheld-names");
+    std::fs::create_dir_all(fixture.project.join(".bravebot/skills")).unwrap();
+    let targets = [
+        ("ok", fixture.project.join("shared/ok")),
+        ("newline", fixture.project.join("shared/line\nbreak")),
+        ("root", fixture.project.clone()),
+    ];
+    for (name, target) in &targets {
+        std::fs::create_dir_all(target).unwrap();
+        std::fs::write(
+            target.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: d\n---\nbody\n"),
+        )
+        .unwrap();
+        std::fs::write(target.join("a.md"), "a").unwrap();
+        std::os::unix::fs::symlink(
+            target,
+            fixture.project.join(format!(".bravebot/skills/{name}")),
+        )
+        .unwrap();
+    }
+
+    let workspace = fixture.workspace();
+    let mut store = TrustStore::new("/work");
+    store.trust(".");
+    let catalogue = crate::skills::resolved(
+        &workspace,
+        None,
+        store,
+        bravebot_core::permissions::Permissions::default(),
+        &mut RecordingSink::new(),
+    );
+
+    assert_eq!(catalogue.get("ok").expect("offered").files, ["a.md"]);
+    for name in ["newline", "root"] {
+        let skill = catalogue.get(name).expect("offered");
+        assert_eq!(skill.landed, None, "{name}: a withheld landing was named");
+        assert!(
+            skill.files.is_empty(),
+            "{name}: files of a withheld landing were named: {:?}",
+            skill.files
+        );
+    }
+}
+
+/// LOAD-4: a skill whose directory is not reached through a link keeps being judged file by file
+/// under its own name, even where the trust map distrusts the directory and vouches for a file in
+/// it. The regression it rejects: every skill with no named landing being treated as one whose
+/// landing is withheld, which would drop the vouched file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_skill_that_is_not_a_link_still_names_the_files_the_map_vouches_for_in_a_distrusted_directory()
+{
+    let fixture = SkillFixture::new("skill-files-not-a-link");
+    let at = fixture.project.join(".bravebot/skills/lint");
+    std::fs::create_dir_all(&at).unwrap();
+    std::fs::write(
+        at.join("SKILL.md"),
+        "---\nname: lint\ndescription: d\n---\nbody\n",
+    )
+    .unwrap();
+    std::fs::write(at.join("vouched.md"), "a").unwrap();
+    std::fs::write(at.join("other.md"), "b").unwrap();
+    let workspace = fixture.workspace();
+    let mut store = TrustStore::new("/work");
+    store.trust(".");
+    store.distrust(".bravebot/skills/lint");
+    store.trust(".bravebot/skills/lint/SKILL.md");
+    store.trust(".bravebot/skills/lint/vouched.md");
+    let catalogue = crate::skills::resolved(
+        &workspace,
+        None,
+        store,
+        bravebot_core::permissions::Permissions::default(),
+        &mut RecordingSink::new(),
+    );
+
+    let skill = catalogue.get("lint").expect("offered");
+    assert_eq!(skill.landed, None);
+    assert_eq!(skill.files, ["vouched.md"]);
 }
 
 /// LOAD-4: a link that lands in a directory whose name is not text is named no landing, and a
@@ -1697,7 +1803,11 @@ fn a_landing_whose_name_is_not_text_is_not_named_as_its_lookalike() {
         store.trust(".");
         let catalogue =
             crate::skills::resolved(&workspace, None, store, rules, &mut RecordingSink::new());
-        let landed = |name: &str| catalogue.get(name).map(|skill| skill.landed.clone());
+        let landed = |name: &str| {
+            catalogue
+                .get(name)
+                .map(|skill| (skill.landed.clone(), skill.files.clone()))
+        };
         (landed("invalid"), landed("lookalike"))
     };
 
@@ -1705,13 +1815,16 @@ fn a_landing_whose_name_is_not_text_is_not_named_as_its_lookalike() {
         landings(bravebot_core::permissions::Permissions::default());
     assert_eq!(
         invalid_landed,
-        Some(None),
-        "a landing that is not text was named as its lookalike"
+        Some((None, Vec::new())),
+        "a landing that is not text was named as its lookalike, or its files were named"
     );
     assert_eq!(
         lookalike_landed,
-        Some(Some("shared/lint-\u{FFFD}".to_string())),
-        "the control: a landing that is text and allowed is named"
+        Some((
+            Some("shared/lint-\u{FFFD}".to_string()),
+            vec!["a.md".to_string()]
+        )),
+        "the control: a landing that is text and allowed is named with its files"
     );
 
     let (rules, rejected) = bravebot_core::permissions::Permissions::parse(
@@ -1728,8 +1841,8 @@ fn a_landing_whose_name_is_not_text_is_not_named_as_its_lookalike() {
     );
     assert_eq!(
         invalid_landed,
-        Some(None),
-        "a rule about the lookalike dropped the skill whose landing is not text, or let the \
-         landing be named"
+        Some((None, Vec::new())),
+        "a rule about the lookalike dropped the skill whose landing is not text, let the landing \
+         be named, or let its files be named"
     );
 }

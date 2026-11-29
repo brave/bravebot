@@ -1279,7 +1279,8 @@ applies only to published built-in help pages: ordinary skills have no section s
 Where the skill keeps other files beside its `SKILL.md`, the result ends with the skill's directory
 and their names. Where a project's skill directory is a link to another directory in the project,
 the result also names the directory it lands on, which is where `list_files` shows the files. Nothing
-outside the project is named. Once a skill of your own is loaded, [`read_file`](#read_file) can read those files
+outside the project is named, and a skill whose landing a rule or the trust map keeps from the
+planner names no landing and no file. Once a skill of your own is loaded, [`read_file`](#read_file) can read those files
 for the rest of the turn; a project's skill is read through the trust map like any other file in the
 project.
 
