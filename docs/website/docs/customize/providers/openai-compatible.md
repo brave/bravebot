@@ -40,7 +40,7 @@ was, and the conversation budget stays where it was too.
 | | `maxRetries` | how many times a request is sent again after a failure worth another attempt, 2 where unstated, or 5 after a rate limit that named no wait (bravebot's own field) |
 | | `retryWindowMs` | how long after its first failure a request whose connection failed is still sent again, in milliseconds, 300000 where neither this nor `maxRetries` is stated (bravebot's own field) |
 | | `idleTimeoutMs` | how long a reply may go quiet before it is given up on, in milliseconds, 120000 where unstated (bravebot's own field) |
-| | `setCacheKey` | `true` to send a `prompt_cache_key` in each chat-completions request, the same value for every request of a session and another value in the next session, for a service that routes by it to serve a session's prompt cache. Off where unstated, since it lets the host tie a session's requests together (bravebot's own field) |
+| | `setCacheKey` | `true` to send a `prompt_cache_key` in each chat-completions request, the same value for every request of a session and another value in the next session, for a service that routes by it to serve a session's prompt cache. A request to `openrouter.ai` also carries the value as a top-level `session_id`, which OpenRouter groups a session's requests by. Off where unstated, since it lets the host tie a session's requests together (bravebot's own field) |
 | | `apiKey` | a token written into the file directly |
 | | `keyFile` | the absolute path of a file that holds the token and nothing else, as [The credential](#the-credential) says (bravebot's own field) |
 | | `headers` | extra request headers, keyed by header name |

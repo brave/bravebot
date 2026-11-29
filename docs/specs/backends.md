@@ -5482,7 +5482,7 @@ wrote against the ids the gateway listed, and the result is only which rows a pi
 `verified-by: bravebot_config::import::only_the_fields_bravebot_reads_are_written`
 
 <a id="BACKEND-69"></a>
-### BACKEND-69: a gateway block may set `options.setCacheKey` so its requests carry a `prompt_cache_key`
+### BACKEND-69: a gateway block may set `options.setCacheKey` so its requests carry a `prompt_cache_key`, and a `session_id` at OpenRouter
 
 A provider entry may carry `options.setCacheKey: true`. A chat-completions request to that entry then
 carries a top-level `prompt_cache_key` whose value is the identifier of the session the request is in:
@@ -5491,12 +5491,22 @@ session. A request in no session gets a value of its own. A block without the se
 other than `true`, sends no field. The Messages, Generate Content and Responses protocols send none, and
 neither does Bedrock, the aichat endpoint or an account.
 
+A request whose entry reaches OpenRouter also carries a top-level `session_id` with the same value as the
+`prompt_cache_key`. An entry reaches OpenRouter when the host and port of its `baseURL` are those of the
+endpoint compiled in for `openrouter`, whatever the entry's id is. The host is compared without regard to
+case and with one trailing dot ignored, the default port 443 and an explicit `443` are the same port, a
+userinfo before the host is ignored, and the scheme has to be `https`. The path, the query and the fragment
+are not read. A port that is not 443, a plain `http` scheme, a `baseURL` with no scheme, a host that only
+contains or ends in `openrouter.ai`, and a path, query, fragment or userinfo that names it while the host is
+another are another service, which gets no `session_id`. Another gateway gets the `prompt_cache_key` alone.
+
 The value is the one [CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10) makes for a session: a random
 identifier from the operating system when the session begins, made for this purpose and not the name of
 the session's record. It is not derived from the conversation, a path, a reply or anything a model wrote,
 and it is in no session record. It is carried the way [BACKEND-15](#BACKEND-15) carries a block's
 options, but it is put on the body before a model's `options` are merged, so an `options.prompt_cache_key`
-of a model does not replace it.
+or `options.session_id` of a model does not replace it. The `session_id` has no source of its own, so it
+is not derived from anything the key is not.
 
 **Why.** OpenAI's chat-completions API documents `prompt_cache_key` as the value that groups requests for
 cache routing, and a service that routes by it has nothing else to keep a session's turns on one cache.
@@ -5504,10 +5514,19 @@ The setting is opt-in because the value lets the host tie a session's requests t
 configuration that sends nothing else of the kind has not agreed to. The identifier is separate from the
 session id because that id names a record on disk and this value is sent to a host.
 
+OpenRouter documents `session_id` as the value that groups a session's requests, which it shows in its
+Sessions view, and the `prompt_cache_key` is the field OpenAI documents. The `session_id` is sent only to
+OpenRouter, the service that documents it, and another gateway gets the key alone. It is sent
+only with the setting on because it carries the same linkability as the key, which the setting is the
+person's agreement to. Whether a second request of a session then reads from the cache depends on how
+OpenRouter routes it and is not something a test of the request can show.
+
 A cache read the service reports is shown as [BACKEND-31](#BACKEND-31) says; this clause adds no figure.
 
 `verified-by: bravebot_config::provider::only_a_true_set_cache_key_turns_the_key_on`
 `verified-by: bravebot_aichat::lib::a_gateway_that_set_a_cache_key_sends_the_key_and_one_that_did_not_sends_none`
+`verified-by: bravebot_aichat::lib::a_session_id_goes_to_openrouter_alone_with_the_cache_key_and_only_where_the_block_set_it`
+`verified-by: bravebot_config::provider::the_spellings_of_openrouters_host_are_openrouter_and_another_host_or_port_is_not`
 `verified-by: bravebot_agent::backend::a_cache_key_is_the_identifier_of_the_session_and_only_where_the_block_set_it`
 
 <a id="BACKEND-73"></a>
