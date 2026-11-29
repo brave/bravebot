@@ -2451,6 +2451,13 @@ plugin-hook-plugin = Plugin
 plugin-hook-moment = Moment
 plugin-hook-argv = Starts, one word to a row
 plugin-hook-explained = This hook starts a program the plugin carries, with your own access, each time that moment comes in a session. It has not been answered about yet.
+# Said above the question about a plugin's hook, in a session in lines and in the full-screen
+# interface, where some characters in the plugin's name or in the words of its argv draw as
+# nothing. The name and the words are written out below, and the hook starts with them as they are.
+plugin-hook-hidden-characters = { $count ->
+    [one] 1 character in this plugin's name or hook words draws as nothing. It is written out below as ‹U+XXXX›, and a tag character also as the letter it stands for. The hook starts with it as it is.
+   *[other] { $count } characters in this plugin's name or hook words draw as nothing. Each is written out below as ‹U+XXXX›, and a tag character also as the letter it stands for. The hook starts with them as they are.
+    }
 plugin-hook-recorded = A yes is written to { $file }, so it is not asked again for this exact hook and plugin files. A no is not written, and the question comes again in a later session.
 plugin-hook-session-only = A yes is not written anywhere and lasts until this session ends.
 plugin-hook-yes = Yes, run it

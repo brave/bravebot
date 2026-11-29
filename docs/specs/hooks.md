@@ -593,8 +593,14 @@ plugin and a plugin directory found in a workspace offers nothing, so HOOK-1 hol
 
 Installing a plugin approves none of its hooks. Before a hook of a plugin first fires, a question
 names the plugin, the moment and every word of the argv as it will run, drawn behind the margin
-untrusted text is drawn behind. It is asked at the first moment the hook would fire, in a session a
-person is watching, and at most once in a session. A `y` is the only yes. It fires the hook and is
+untrusted text is drawn behind. Each character that draws as nothing (a bidirectional control, a
+zero-width character, a tag character) in the plugin's name or in a word is written out as
+`‹U+XXXX›`, in the terminal and in a session in lines alike, and a sentence above the rows says how
+many were written out and that the hook starts with them as they are
+([PROMPT-13](prompting.md#PROMPT-13)). An argv with none has no such sentence. The digest and the
+program that runs are over the words as the plugin wrote them. It is asked at the first moment the
+hook would fire, in a session a person is watching, and at most once in a session. A `y` is the
+only yes. It fires the hook and is
 recorded as one line in `~/.bravebot/hooks-approved`: a digest of the plugin's name, the moment, the
 expanded argv and the digest of the plugin's directory recorded at install, followed by the plugin's
 name. A later session that finds the line asks nothing. A no, and any other key, records nothing,
@@ -647,6 +653,11 @@ another moment.
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_hook_runs_nothing_until_the_question_is_answered_yes`
 `verified-by: bravebot_agent::plugin_hooks::a_hook_answered_yes_is_not_asked_again_in_the_session`
 `verified-by: bravebot_agent::plugin_hooks::a_no_leaves_the_hook_silent_and_is_asked_again_in_a_later_session`
+`verified-by: bravebot_approval::lib::the_hook_question_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_cli::plain::a_plugin_hook_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_tui::confirm::hook::the_question_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_tui::confirm::hook::both_front_ends_give_the_same_words_and_the_same_count`
+`verified-by: bravebot_agent::plugin_hooks::the_approval_and_the_program_keep_the_words_the_plugin_wrote`
 `verified-by: bravebot_agent::plugin_hooks::a_recorded_yes_is_not_asked_again_in_a_later_session`
 `verified-by: bravebot_agent::plugin_hooks::where_nobody_can_be_asked_no_plugin_hook_fires`
 `verified-by: bravebot_agent::plugin_hooks::a_disabled_plugin_carries_no_hook`

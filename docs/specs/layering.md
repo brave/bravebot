@@ -124,10 +124,14 @@ characters `‹U+0085›` or `␡` itself draws the same as the control it spell
 write out each character `bravebot_core::invisible::draws_as_nothing` holds (a bidirectional
 control, a zero-width character, a variation selector, a tag character) as `‹U+XXXX›` with
 `bravebot_core::invisible::spelled`, so a bidirectional control cannot reorder a row and a
-zero-width or tag character cannot hide in one. The cost is that an emoji's joiner and variation
-selector are written out as `‹U+XXXX›` too, in every row the terminal client draws through its
-`printable`: code blocks, command output, thinking text, messages and notes, so an emoji sequence
-reads as its parts. The command line's `printable_lines` writes them out the same way, so a manifest
+zero-width or tag character cannot hide in one. The question put before a plugin's hook first fires
+writes them out in the plugin's name and every argv word in both front ends, the terminal through
+its `printable` and a session in lines through the shared code that draws the question, and each
+says how many it wrote out ([PROMPT-13](prompting.md#PROMPT-13)). The cost is that an emoji's joiner
+and variation selector are written out as `‹U+XXXX›` too, in every row the terminal client draws
+through its `printable`: code blocks, command output, thinking text, messages and notes, so an
+emoji sequence reads as its parts. The command line's `printable_lines` writes them out the same
+way, so a manifest
 answer written to a terminal that holds a joined emoji reads as its parts as well; the exact bytes
 are kept for a pipe or a file. A complete colour code in output drawn for
 reading is taken out and counted instead ([VIEW-30](terminal-transcript.md#VIEW-30)). So is one in
@@ -138,6 +142,8 @@ for both ([RUN-21](tools/run.md#RUN-21)).
 `verified-by: bravebot_tui::render::a_cut_fits_the_room_once_control_characters_are_drawn`
 `verified-by: bravebot_tui::render::transcript::a_mcp_note_quoting_an_alias_with_an_escape_is_drawn_with_the_escape_made_visible`
 `verified-by: bravebot_tui::render::printable_writes_out_every_character_that_draws_as_nothing`
+`verified-by: bravebot_approval::lib::the_hook_question_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_tui::confirm::hook::both_front_ends_give_the_same_words_and_the_same_count`
 `verified-by: bravebot_tui::render::a_cut_fits_the_room_once_characters_that_draw_as_nothing_are_written_out`
 `verified-by: bravebot_tui::render::transcript::a_refusal_note_quoting_a_name_with_a_bidirectional_control_is_drawn_with_it_written_out`
 `verified-by: bravebot_tui::render::transcript::a_failure_line_quoting_a_name_with_a_zero_width_or_tag_character_is_drawn_with_it_written_out`

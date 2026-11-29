@@ -1298,6 +1298,23 @@ pub fn printable_spelled_with_tab_pictured(text: &str) -> String {
     bravebot_core::invisible::spelled(printable_with_tab_pictured(text)).text
 }
 
+/// How many characters in `words` [`bravebot_core::invisible::draws_as_nothing`] holds, which are
+/// the characters [`bravebot_core::invisible::spelled`] writes out in [`printable_spelled`] and
+/// [`printable_spelled_with_tab_pictured`].
+///
+/// A C1 control is not one of them: [`printable`] writes it as `‹U+XXXX›` before `spelled` runs, so
+/// it is drawn written out and is not counted. A `‹U+XXXX›` the text holds itself is not counted
+/// either.
+///
+/// For a front end that draws a question's words itself and says how many were written out. A
+/// number for a person's screen: nothing in the driver reads it.
+pub fn hidden_in<'a>(words: impl IntoIterator<Item = &'a str>) -> usize {
+    words
+        .into_iter()
+        .map(|word| bravebot_core::invisible::spelled(printable(word)).hidden)
+        .sum()
+}
+
 fn pictured(text: &str, keep_tab: bool) -> String {
     if !text.chars().any(char::is_control) {
         return text.to_string();
@@ -2340,7 +2357,8 @@ fn tally(count: usize, one: &str, many: &str) -> String {
 ///
 /// Every field is drawn from the plugin's own files except `moment`, which is the driver's word
 /// for the moment. The plugin's name and argv are untrusted: a front end draws them inside the
-/// margin untrusted content is drawn in, and decides nothing from them.
+/// margin untrusted content is drawn in, writes out each character that draws as nothing and says
+/// how many ([`HookRequest::hidden`], PROMPT-13), and decides nothing from them.
 ///
 /// No field names a mode, a rule or a setting, so nothing but a person's answer can approve it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2355,6 +2373,15 @@ pub struct HookRequest {
     /// Whether a yes is written to `~/.bravebot/hooks-approved`. False in an incognito session and
     /// where the state directory cannot be written, and then a yes lasts until the session ends.
     pub records: bool,
+}
+
+impl HookRequest {
+    /// How many characters in the plugin's name and argv words draw as nothing, which a front end
+    /// writes out and says how many (PROMPT-13). The approval and the program that runs keep the
+    /// words as they are.
+    pub fn hidden(&self) -> usize {
+        hidden_in(std::iter::once(self.plugin.as_str()).chain(self.argv.iter().map(String::as_str)))
+    }
 }
 
 /// What a confirmer calls just before it puts a question to a person who can answer it.
