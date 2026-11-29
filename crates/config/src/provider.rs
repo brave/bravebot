@@ -112,6 +112,9 @@ const KNOWN_ENDPOINTS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The id naming OpenRouter, which is reached at the endpoint compiled in for it.
+pub(crate) const OPENROUTER_ID: &str = "openrouter";
+
 /// The id naming OpenAI, which is reached at the endpoint compiled in for it.
 ///
 /// Named apart from the table because a reply from it is read differently: see
@@ -1563,6 +1566,16 @@ impl Provider {
         is_openais_endpoint(&self.base_url)
     }
 
+    /// Whether this entry's requests go to OpenRouter, from the host and port they are sent to
+    /// ([`is_openrouters_endpoint`]).
+    ///
+    /// The entry's id does not matter, as for [`Provider::at_openais_api`]: a proxy that an entry
+    /// keyed `openrouter` states is not OpenRouter, and an entry under another id that states
+    /// OpenRouter's endpoint is ([BACKEND-69](../../../docs/specs/backends.md#BACKEND-69)).
+    pub fn at_openrouter(&self) -> bool {
+        is_openrouters_endpoint(&self.base_url)
+    }
+
     /// Whether a listing of this service states a `shutdown_date` for a model that its requests
     /// are refused after ([BACKEND-19]).
     ///
@@ -1920,6 +1933,15 @@ pub(crate) fn protocol_of(id: &str, npm: Option<&str>, stated: Option<&str>) -> 
 /// OpenAI's name, so it is not OpenAI's own API.
 fn is_openais_endpoint(url: &str) -> bool {
     let own = known_endpoint(OPENAI_ID).and_then(reached_at);
+    own.is_some() && own == reached_at(url)
+}
+
+/// Whether `url` reaches the same host and port as the endpoint compiled in for [`OPENROUTER_ID`].
+///
+/// The spellings of the place are the ones [`is_openais_endpoint`] accepts. A port that is not the
+/// scheme's default is another service listening on OpenRouter's name, so it is not OpenRouter.
+fn is_openrouters_endpoint(url: &str) -> bool {
+    let own = known_endpoint(OPENROUTER_ID).and_then(reached_at);
     own.is_some() && own == reached_at(url)
 }
 
@@ -4157,6 +4179,57 @@ mod tests {
             assert!(provider.takes_cache_markers(), "{url} was taken for OpenAI");
             assert!(provider.responses_only_models().is_empty(), "{url}");
         }
+    }
+
+    /// BACKEND-69: OpenRouter is told from a proxy by the host and port the entry's `baseURL`
+    /// reaches, whatever id the entry has. The regressions it rejects are a substring or suffix match
+    /// of the name, a match that reads a path, a query or a userinfo as the host, one that drops the
+    /// port that is written, and one that reads the entry's id instead of where it points.
+    #[test]
+    fn the_spellings_of_openrouters_host_are_openrouter_and_another_host_or_port_is_not() {
+        let at = |id: &str, url: &str| {
+            one(&format!(
+                r#"{{"provider": {{"{id}": {{"options": {{"baseURL": "{url}"}}}}}}}}"#
+            ))
+        };
+        for url in [
+            "https://openrouter.ai/api/v1",
+            "https://OpenRouter.AI/api/v1",
+            "https://openrouter.ai:443/api/v1",
+            "https://openrouter.ai./api/v1",
+            "https://OPENROUTER.AI.:443/api/v1/",
+            "https://openrouter.ai",
+            "https://openrouter.ai/api/v1?x=1",
+            "https://user:token@openrouter.ai/api/v1",
+        ] {
+            assert!(
+                at("work", url).at_openrouter(),
+                "{url} was not taken for OpenRouter"
+            );
+        }
+        for url in [
+            "https://openrouter.ai:8443/api/v1",
+            "https://openrouter.ai:444/api/v1",
+            "https://openrouter.ai:80/api/v1",
+            "http://openrouter.ai/api/v1",
+            "https://openrouter.ai.evil.example/api/v1",
+            "https://notopenrouter.ai/api/v1",
+            "https://api.openrouter.ai/api/v1",
+            "https://proxy.example.invalid/openrouter.ai/api/v1",
+            "https://proxy.example.invalid/v1?host=openrouter.ai",
+            "https://proxy.example.invalid/v1#openrouter.ai",
+            "https://openrouter.ai@proxy.example.invalid/v1",
+            "https://gw.example.invalid/v1",
+            "https://api.openai.com/v1",
+            "openrouter.ai/api/v1",
+        ] {
+            assert!(
+                !at("openrouter", url).at_openrouter(),
+                "{url} was taken for OpenRouter"
+            );
+        }
+        let bare = one(r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"]}}}"#);
+        assert!(bare.at_openrouter(), "the compiled-in endpoint is its own");
     }
 
     /// The list is the models that take requests through the Responses API alone. It holds each id

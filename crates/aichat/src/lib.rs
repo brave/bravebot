@@ -809,6 +809,14 @@ impl<'a> AichatClient<'a> {
                     "prompt_cache_key".to_string(),
                     serde_json::Value::String(key.clone()),
                 );
+                // OpenRouter's own field for grouping a session's requests, with the value of the
+                // cache key and so from no other source (BACKEND-69).
+                if gateway.provider.at_openrouter() {
+                    object.insert(
+                        "session_id".to_string(),
+                        serde_json::Value::String(key.clone()),
+                    );
+                }
             }
             if let (Some(object), Some(options)) = (
                 body.as_object_mut(),
@@ -1138,9 +1146,22 @@ impl<'a> AichatClient<'a> {
 }
 
 /// Validate usage without decoding assistant content or tool calls.
+///
+/// A prompt count that is present must be an unsigned integer. One that is absent is accepted
+/// only where DeepSeek's hit and miss counts are both unsigned integers whose sum fits, which is
+/// what [`protocol::Usage`] rebuilds the total from (BACKEND-31).
 fn reported_usage(envelope: &serde_json::Value) -> Option<protocol::Usage> {
     let value = envelope.get("usage")?;
-    value.get("prompt_tokens")?.as_u64()?;
+    match value.get("prompt_tokens") {
+        Some(prompt) => {
+            prompt.as_u64()?;
+        }
+        None => {
+            let hit = value.get("prompt_cache_hit_tokens")?.as_u64()?;
+            let miss = value.get("prompt_cache_miss_tokens")?.as_u64()?;
+            hit.checked_add(miss)?;
+        }
+    }
     value.get("completion_tokens")?.as_u64()?;
     serde_json::from_value(value.clone()).ok()
 }
@@ -2345,6 +2366,88 @@ mod tests {
             Some(serde_json::json!("session-key")),
             "a model's options replaced the key"
         );
+    }
+
+    /// BACKEND-69: a request to OpenRouter that carries the cache key also carries it as
+    /// `session_id`, and nothing else does. The regressions it rejects are a `session_id` sent with
+    /// the setting off or absent, one sent to another host (including names that contain
+    /// `openrouter.ai`), one whose value differs from the key, and a model's own `options.session_id`
+    /// replacing the program's value.
+    #[test]
+    fn a_session_id_goes_to_openrouter_alone_with_the_cache_key_and_only_where_the_block_set_it() {
+        let config = config();
+        let egress = Egress::new();
+        let sent = |base_url: &str, setting: &str, model_options: &str, key: &str| {
+            let provider = provider_block(&format!(
+                r#"{{"provider": {{"gw": {{
+                    "options": {{"baseURL": "{base_url}"{setting}}},
+                    "models": {{"m": {{"options": {model_options}}}}}
+                }}}}}}"#
+            ));
+            let http = AichatClient::new(&config, &egress)
+                .for_gateway(&provider, "m", Some(Secret::new("a-token")))
+                .with_cache_key(key)
+                .prepare(&request("m"))
+                .unwrap();
+            let body = body(&http);
+            (
+                body.get("prompt_cache_key").cloned(),
+                body.get("session_id").cloned(),
+            )
+        };
+        let on = r#", "setCacheKey": true"#;
+        let openrouter = "https://openrouter.ai/api/v1";
+
+        assert_eq!(
+            sent(openrouter, on, "{}", "session-key"),
+            (
+                Some(serde_json::json!("session-key")),
+                Some(serde_json::json!("session-key"))
+            ),
+            "the session id is not the cache key"
+        );
+        assert_ne!(
+            sent(openrouter, on, "{}", "next-session-key").1,
+            sent(openrouter, on, "{}", "session-key").1,
+            "the next session has the same session id"
+        );
+        assert_eq!(
+            sent(openrouter, "", "{}", "session-key"),
+            (None, None),
+            "sent with the setting absent"
+        );
+        assert_eq!(
+            sent(openrouter, r#", "setCacheKey": false"#, "{}", "session-key"),
+            (None, None),
+            "sent with the setting off"
+        );
+        assert_eq!(
+            sent(
+                openrouter,
+                on,
+                r#"{"session_id": "from-the-file"}"#,
+                "session-key"
+            )
+            .1,
+            Some(serde_json::json!("session-key")),
+            "a model's options replaced the session id"
+        );
+        for other in [
+            "https://gw.example.invalid/v1",
+            "https://openrouter.ai.evil.example/api/v1",
+            "https://notopenrouter.ai/api/v1",
+            "https://proxy.example.invalid/openrouter.ai/api/v1",
+            "https://proxy.example.invalid/v1?host=openrouter.ai",
+            "https://openrouter.ai@proxy.example.invalid/v1",
+            "https://openrouter.ai:8443/api/v1",
+            "https://api.openai.com/v1",
+        ] {
+            assert_eq!(
+                sent(other, on, "{}", "session-key"),
+                (Some(serde_json::json!("session-key")), None),
+                "{other} was sent a session id"
+            );
+        }
     }
 
     /// A configuration may add to a request and must not rewrite it. Letting `options` replace the
