@@ -545,6 +545,7 @@ fn a_name_that_lands_on_a_name_that_is_not_text_is_held_by_every_file_tool_predi
 /// by the rules about it. Linux only, because other hosts refuse the bytes.
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_link_to_a_directory_whose_name_is_not_utf8_is_held_and_its_lookalike_is_not() {
     use std::os::unix::ffi::OsStrExt;
 
