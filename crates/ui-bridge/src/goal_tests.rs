@@ -302,6 +302,37 @@ enum Judge {
     Slowly,
 }
 
+/// What the scripted planner says to a request of the turn, given how many tool results the end
+/// of its conversation already holds. `schedule_next` and `watch_file` are held back for
+/// `load_tool`, so the model loads each before it calls it.
+fn the_turns_answer(answers: Answers, answered: usize) -> (Value, &'static str) {
+    let call = |id: &str, tool: &str, arguments: Value| {
+        json!({"role": "assistant", "tool_calls": [{"index": 0, "id": id,
+            "type": "function", "function": {"name": tool,
+            "arguments": arguments.to_string()}}]})
+    };
+    let (tool, arguments) = match (answers, answered) {
+        (Answers::Look | Answers::LookSlowly, 0) => (
+            "load_tool",
+            json!({"name": "schedule_next", "why": "to look again"}),
+        ),
+        (Answers::Look | Answers::LookSlowly, 1) => {
+            ("schedule_next", json!({"delay_seconds": 60, "noop": false}))
+        }
+        (Answers::Watch, 0) => (
+            "load_tool",
+            json!({"name": "watch_file", "why": "to watch a.txt"}),
+        ),
+        (Answers::Watch, 1) => ("watch_file", json!({"path": "a.txt"})),
+        _ => return (json!({"role": "assistant", "content": "done"}), "stop"),
+    };
+    let id = match answered {
+        0 => "l1",
+        _ => "s1",
+    };
+    (call(id, tool, arguments), "tool_calls")
+}
+
 /// A local service in the shape the `local` provider speaks, answering a turn's requests as
 /// `answers` says and the judge's as `judge` says, and keeping each request's body. No real model
 /// or account is involved.
@@ -371,38 +402,8 @@ fn service_judging(answers: Answers, judge: Judge) -> (u16, Bodies) {
                     Judge::Slowly => "MET",
                 };
                 (json!({"role": "assistant", "content": verdict}), "stop")
-            } else if matches!(answers, Answers::Look | Answers::LookSlowly) && answered == 0 {
-                // `schedule_next` is held back for `load_tool`, so the model loads it first.
-                (
-                    json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "l1",
-                        "type": "function", "function": {"name": "load_tool",
-                        "arguments": json!({"name": "schedule_next", "why": "to look again"}).to_string()}}]}),
-                    "tool_calls",
-                )
-            } else if matches!(answers, Answers::Look | Answers::LookSlowly) && answered == 1 {
-                (
-                    json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "s1",
-                        "type": "function", "function": {"name": "schedule_next",
-                        "arguments": json!({"delay_seconds": 60, "noop": false}).to_string()}}]}),
-                    "tool_calls",
-                )
-            } else if answers == Answers::Watch && answered == 0 {
-                // `watch_file` is held back for `load_tool`, so the model loads it first.
-                (
-                    json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "l1",
-                        "type": "function", "function": {"name": "load_tool",
-                        "arguments": json!({"name": "watch_file", "why": "to watch a.txt"}).to_string()}}]}),
-                    "tool_calls",
-                )
-            } else if answers == Answers::Watch && answered == 1 {
-                (
-                    json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "w1",
-                        "type": "function", "function": {"name": "watch_file",
-                        "arguments": json!({"path": "a.txt"}).to_string()}}]}),
-                    "tool_calls",
-                )
             } else {
-                (json!({"role": "assistant", "content": "done"}), "stop")
+                the_turns_answer(answers, answered)
             };
             let chunk = json!({"model": "m",
                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]});
