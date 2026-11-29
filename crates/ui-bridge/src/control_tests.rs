@@ -8,6 +8,7 @@
 use super::*;
 use crate::turn::{Pending, Question};
 use crate::view::Acting;
+use bravebot_agent::confirm::WriteDecision;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 type Said = Arc<Mutex<Vec<Event>>>;

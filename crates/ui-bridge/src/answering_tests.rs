@@ -1069,3 +1069,139 @@ fn a_device_cannot_answer_a_question_it_is_not_offered_however_soon_it_replies()
         assert!(turn.waiting().is_none());
     }
 }
+
+impl Turn {
+    /// Put a question with `confirm` from another thread, answer it with `reply` once it is shown
+    /// as `event`, and return what the confirmer handed back to the agent.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn answered<T: Send + 'static>(
+        &mut self,
+        event: &str,
+        reply: Reply,
+        confirm: impl FnOnce(&mut BridgeConfirmer) -> T + Send + 'static,
+    ) -> T {
+        let mut confirmer = self.confirmer.take().expect("the confirmer is free");
+        let (done, decided) = mpsc::channel();
+        std::thread::spawn(move || {
+            let decision = confirm(&mut confirmer);
+            done.send((confirmer, decision)).ok();
+        });
+        let shown = self.the_question_shown_as(event);
+        let request = shown["request"].as_u64().expect("a number");
+        assert!(
+            self.running.answer(request, reply),
+            "the answer was refused"
+        );
+        let (confirmer, decision) = decided
+            .recv_timeout(PATIENCE)
+            .expect("the question was left waiting");
+        self.confirmer = Some(confirmer);
+        decision
+    }
+}
+
+/// PROMPT-12: a note sent with the answer to a write reaches the agent with the answer.
+#[test]
+fn a_noted_write_answer_reaches_the_agent_with_its_note() {
+    use bravebot_agent::confirm::{Intent, WriteRequest};
+    use bravebot_agent::diff::Diff;
+    let a_write = || WriteRequest {
+        written_since_checkout: false,
+        path: "notes.md".to_string(),
+        contents: "new\n".to_string(),
+        existing: None,
+        diff: Diff::compute("", "new\n"),
+        intent: Intent::Create,
+        untrusted: false,
+        remark: None,
+        protected: false,
+        credentials: Vec::new(),
+        may_always: false,
+        record: None,
+        may_edit: false,
+    };
+    for sent in [
+        WriteDecision::reject().with_note("use config.toml"),
+        WriteDecision::approve().with_note("use config.toml"),
+    ] {
+        let mut turn = a_turn(&Answerers::default());
+        let decision = turn.answered("confirm.request", Reply::Write(sent.clone()), move |c| {
+            c.confirm_write(&a_write())
+        });
+        assert_eq!(decision.decision, sent.decision);
+        assert_eq!(decision.note(), Some("use config.toml"));
+    }
+}
+
+/// PROMPT-12: a note sent with the answer to a run reaches the agent, whether the line runs
+/// confined or with no sandbox, and a standing answer carries none.
+#[test]
+fn a_noted_run_answer_reaches_the_agent_with_its_note() {
+    use bravebot_core::command::{Pipeline, Stage};
+    let a_run = |unconfined: bool| RunRequest {
+        unconfined,
+        confined: None,
+        key_choice: None,
+        ..RunRequest::from_pipeline(
+            &Pipeline::new(vec![Stage::new("git", vec!["status".into()])]),
+            &["/usr/bin/git".into()],
+            "/tmp",
+        )
+    };
+    for unconfined in [false, true] {
+        for sent in [
+            RunDecision::reject().with_note("only the tests"),
+            RunDecision::approve().with_note("only the tests"),
+        ] {
+            let mut turn = a_turn(&Answerers::default());
+            let decision = turn.answered("run.request", Reply::Run(sent.clone()), move |c| {
+                c.confirm_run(&a_run(unconfined))
+            });
+            assert_eq!(decision.decision, sent.decision, "unconfined: {unconfined}");
+            assert_eq!(
+                decision.note(),
+                Some("only the tests"),
+                "unconfined: {unconfined}"
+            );
+        }
+    }
+    let mut turn = a_turn(&Answerers::default());
+    let standing = RunDecision::approve_always().with_note("only the tests");
+    let decision = turn.answered("run.request", Reply::Run(standing), move |c| {
+        c.confirm_run(&a_run(false))
+    });
+    assert_eq!(decision.note(), None);
+}
+
+/// PROMPT-12: a note sent with the answer to a call to an MCP server's tool reaches the agent, and
+/// a standing answer carries none.
+#[test]
+fn a_noted_call_answer_reaches_the_agent_with_its_note() {
+    let a_call = || McpCallRequest {
+        alias: "weather".into(),
+        tool: "get_forecast".into(),
+        arguments: Vec::new(),
+        also: Vec::new(),
+        description: None,
+        may_stand: true,
+        asked_for_private_arguments: false,
+        asked_every_call: false,
+    };
+    for sent in [
+        CallDecision::reject().with_note("ask about Paris"),
+        CallDecision::approve().with_note("ask about Paris"),
+    ] {
+        let mut turn = a_turn(&Answerers::default());
+        let decision = turn.answered("mcp-call.request", Reply::McpCall(sent.clone()), move |c| {
+            c.confirm_mcp_call(&a_call())
+        });
+        assert_eq!(decision.decision, sent.decision);
+        assert_eq!(decision.note(), Some("ask about Paris"));
+    }
+    let mut turn = a_turn(&Answerers::default());
+    let standing = CallDecision::approve_and_stand().with_note("ask about Paris");
+    let decision = turn.answered("mcp-call.request", Reply::McpCall(standing), move |c| {
+        c.confirm_mcp_call(&a_call())
+    });
+    assert_eq!(decision.note(), None);
+}
