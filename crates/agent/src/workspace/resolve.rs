@@ -23,8 +23,8 @@ pub(crate) enum LandsOn {
 
 // Names a test has declared to land on a name that is not text, for a host whose volume cannot
 // hold one (macOS refuses the bytes). Per thread, so tests that run side by side do not see each
-// other's. Read only by `Workspace::landing`.
-#[cfg(test)]
+// other's. Read only by `Workspace::landing`. Used by tests that run on unix only.
+#[cfg(all(test, unix))]
 thread_local! {
     static NOT_TEXT_FOR: std::cell::RefCell<Vec<String>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -32,17 +32,17 @@ thread_local! {
 
 /// Makes [`Workspace::landing`] answer [`LandsOn::NotText`] for `named` on this thread until the
 /// returned value is dropped.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn landing_is_not_text_for(named: &str) -> NotTextFor {
     NOT_TEXT_FOR.with(|names| names.borrow_mut().push(named.to_string()));
     NotTextFor(named.to_string())
 }
 
 /// What [`landing_is_not_text_for`] returns.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) struct NotTextFor(String);
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Drop for NotTextFor {
     fn drop(&mut self) {
         NOT_TEXT_FOR.with(|names| {
@@ -642,7 +642,7 @@ impl Workspace {
     /// rules a second question, so the answer can add a refusal or an approval and can never
     /// remove one.
     pub(crate) fn landing(&self, named: &str) -> LandsOn {
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         if NOT_TEXT_FOR.with(|names| names.borrow().iter().any(|forced| forced == named)) {
             return LandsOn::NotText;
         }

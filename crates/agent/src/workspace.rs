@@ -130,7 +130,7 @@ pub(crate) use other_names::{Aimed, OtherKeys};
 type DirectoryIdentity = fn(&Path) -> Option<(u64, u64)>;
 pub(crate) use resolve::destination;
 pub use resolve::expand_home;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use resolve::landing_is_not_text_for;
 use resolve::{named_home, refuse_unkeyable, written_below};
 pub use results::{
