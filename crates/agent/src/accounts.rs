@@ -770,7 +770,8 @@ pub enum SettingsNotWritten {
 
 /// Put the destination on disk, whole, in place of the file it was read from.
 ///
-/// Written beside it under a name of its own at STATE-1's mode, then renamed over it, so a failed
+/// Written beside it under a name of its own at STATE-1's mode, created exclusively and never
+/// through a link (see `home::create_temporary`), then renamed over it, so a failed
 /// write leaves the old file as it was and no copy of a key is readable by another user in between.
 /// Through a link rather than over it, so a settings file kept among somebody's dotfiles stays
 /// where they keep it.
@@ -790,13 +791,9 @@ pub fn write_settings(
         return Err(SettingsNotWritten::Refused(target.display().to_string()));
     };
     home::create_directory(parent).map_err(|err| SettingsNotWritten::Refused(err.to_string()))?;
-    let temporary = parent.join(format!(".settings.json.import-{}", std::process::id()));
-    let written = home::write_file(&temporary, text.expose().as_bytes())
-        .and_then(|()| std::fs::rename(&temporary, &target));
-    if let Err(err) = written {
-        std::fs::remove_file(&temporary).unwrap_or_default();
-        return Err(SettingsNotWritten::Refused(err.to_string()));
-    }
+    let temporary = parent.join(".settings.json.import");
+    home::replace_through(&temporary, &target, text.expose().as_bytes())
+        .map_err(|err| SettingsNotWritten::Refused(err.to_string()))?;
     Ok(())
 }
 
@@ -1118,6 +1115,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("a scratch directory");
         path
+    }
+
+    /// STATE-1 and IMPORT-7: a link another process planted at a name the settings temporary could
+    /// be given from the process number is not written through, so the file it led to keeps its
+    /// bytes and its mode and the settings file is a plain file.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn settings_are_written_through_no_link_planted_at_a_predictable_temporary_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = scratch("settings-planted");
+        let victim = directory.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o644)).expect("mode");
+        let planted = directory.join(format!(".settings.json.import-{}", std::process::id()));
+        std::os::unix::fs::symlink(&victim, &planted).expect("plant");
+        let file = directory.join("settings.json");
+        std::fs::write(&file, "{}").expect("settings");
+        let mut destination =
+            bravebot_config::import::Destination::open(&file).expect("a document");
+        destination.add_env("AWS_REGION", "eu-west-1");
+
+        write_settings(&destination).expect("written");
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(
+            std::fs::metadata(&victim)
+                .expect("victim")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o644
+        );
+        assert!(
+            !std::fs::symlink_metadata(&file)
+                .expect("settings")
+                .file_type()
+                .is_symlink()
+        );
+        assert!(
+            std::fs::read_to_string(&file)
+                .expect("read")
+                .contains("eu-west-1")
+        );
     }
 
     fn keys_for(ids: &[&str]) -> Keys {

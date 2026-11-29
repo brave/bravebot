@@ -556,8 +556,12 @@ what it read before the first question, and where the two differ it says so and 
 `bravebot import-providers` rather than write over what was put there.
 
 **How it writes.** To a temporary file beside it, created readable only by the user as everything
-in `~/.bravebot` is ([state-directory.md](state-directory.md)), renamed over the real file. A failed
-write leaves the old file in place, and no copy of a key is readable by another user in between.
+in `~/.bravebot` is ([state-directory.md](state-directory.md)), renamed over the real file. The
+temporary file is created exclusively under a name whose component is not made from the process
+number and is never written through a link, so a name another process planted there makes the write
+fail and leaves the file
+the link led to as it was. A failed write leaves the old file in place, and no copy of a key is
+readable by another user in between.
 
 **Managed pins.** A name the machine-level `managed.json` pins is not offered, because the pinned
 value would override it. The line naming it says which file pins it.
@@ -573,6 +577,7 @@ with nothing configured gets. Incognito adds nothing to `~/.bravebot`
 `verified-by: bravebot_cli::import::a_settings_file_that_does_not_parse_is_not_rewritten`
 `verified-by: bravebot_cli::import::a_file_changed_while_asking_is_not_written_over`
 `verified-by: bravebot_cli::import::the_written_file_is_readable_only_by_the_user`
+`verified-by: bravebot_agent::accounts::settings_are_written_through_no_link_planted_at_a_predictable_temporary_name`
 `verified-by: bravebot_cli::import::a_name_managed_pins_is_not_offered`
 `verified-by: bravebot_cli::running::an_incognito_first_run_offers_no_import`
 
