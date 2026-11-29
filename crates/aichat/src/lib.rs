@@ -1146,9 +1146,22 @@ impl<'a> AichatClient<'a> {
 }
 
 /// Validate usage without decoding assistant content or tool calls.
+///
+/// A prompt count that is present must be an unsigned integer. One that is absent is accepted
+/// only where DeepSeek's hit and miss counts are both unsigned integers whose sum fits, which is
+/// what [`protocol::Usage`] rebuilds the total from (BACKEND-31).
 fn reported_usage(envelope: &serde_json::Value) -> Option<protocol::Usage> {
     let value = envelope.get("usage")?;
-    value.get("prompt_tokens")?.as_u64()?;
+    match value.get("prompt_tokens") {
+        Some(prompt) => {
+            prompt.as_u64()?;
+        }
+        None => {
+            let hit = value.get("prompt_cache_hit_tokens")?.as_u64()?;
+            let miss = value.get("prompt_cache_miss_tokens")?.as_u64()?;
+            hit.checked_add(miss)?;
+        }
+    }
     value.get("completion_tokens")?.as_u64()?;
     serde_json::from_value(value.clone()).ok()
 }

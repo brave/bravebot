@@ -961,3 +961,35 @@ fn a_report_with_no_completed_request_leaves_the_cache_figures_where_they_were()
         "a cache row was drawn with nothing reported: {none:#?}"
     );
 }
+
+/// BACKEND-31: the figures a gateway states as DeepSeek's hit and miss counts, 80 and 20, reach the
+/// footer as a prompt of 100 and a read of 80, so the hit rate is 80.0%. The test parses a real
+/// `Usage` from a DeepSeek-shaped wire object, then builds `Spent` by hand from its figures and
+/// reads the footer's rate from that. It does not run a turn, so how the agent maps a `Usage` to
+/// a `Spent` is covered elsewhere. A parser that ignored the counts would give a prompt of zero and
+/// no rate.
+#[test]
+fn a_prompt_reported_as_hit_and_miss_counts_draws_an_eighty_percent_hit_rate() {
+    let usage: bravebot_aichat::protocol::Usage = serde_json::from_str(
+        r#"{"completion_tokens":40,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}"#,
+    )
+    .unwrap();
+    let mut session = Session::new("none");
+    progress_of_a_turn(
+        &mut session,
+        bravebot_agent::Spent {
+            tokens: usage.prompt_tokens + usage.completion_tokens,
+            output_tokens: usage.completion_tokens,
+            context_tokens: usage.prompt_tokens,
+            cached: usage.cached,
+            ..Default::default()
+        },
+        100_000,
+        false,
+    );
+
+    assert_eq!(
+        crate::render::cache_hit_rate(&session),
+        Some(hit_rate(80, 0))
+    );
+}

@@ -2241,6 +2241,160 @@ fn a_reply_as_openai_sends_it_reports_its_cache_figures_whole_and_streamed() {
     }
 }
 
+/// BACKEND-31: a gateway that states DeepSeek's two top-level counts and none of the standard
+/// ones, whole and streamed. The usage figures are synthetic, not observed from a service. A client
+/// that read only `prompt_tokens_details` would report a prompt of zero and no cache figure, and the
+/// call's recorded usage is read by a second reader that has to take the same shape.
+#[test]
+fn a_reply_stating_deepseeks_cache_counts_reports_them_whole_and_streamed() {
+    let usage =
+        r#"{"completion_tokens":1,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}"#;
+    for streaming in [false, true] {
+        let attempt = if streaming {
+            let mut frames: Vec<String> = openai_chat::stream_chunks("deepseek-chat", usage)
+                .iter()
+                .map(|payload| frame(payload))
+                .collect();
+            frames.push(frame("[DONE]"));
+            Attempt::Frames(frames)
+        } else {
+            Attempt::Json(openai_chat::whole_reply("deepseek-chat", usage))
+        };
+        let (endpoint, _received) = serve_attempts(vec![attempt]);
+        let config = config_for(&endpoint);
+        let egress = Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing(),
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            &mut sink,
+        )
+        .unwrap();
+        let request = ChatRequest::new("deepseek-chat", vec![Message::user("hi")]);
+        let mut client = AichatClient::new(&config, &egress);
+
+        let completion = if streaming {
+            client.complete_streaming(&mut policy, &request, |_| {})
+        } else {
+            client.complete(&mut policy, &request)
+        }
+        .map_err(|e| format!("streaming={streaming}: {e:?}"))
+        .unwrap();
+
+        let context = format!("streaming={streaming}");
+        assert_eq!(completion.usage.prompt_tokens, 100, "{context}");
+        assert_eq!(completion.context_tokens, 100, "{context}");
+        assert_eq!(completion.usage.completion_tokens, 1, "{context}");
+        assert_eq!(completion.usage.cached.read_tokens, 80, "{context}");
+        assert_eq!(completion.usage.cached.written_tokens, 0, "{context}");
+        assert!(completion.usage.cached.stated, "{context}");
+
+        let recorded = client
+            .completed_usage()
+            .ok_or_else(|| format!("{context}: the call recorded no usage"))
+            .unwrap();
+        assert_eq!(recorded.prompt_tokens, 100, "{context}");
+        assert_eq!(recorded.cached.read_tokens, 80, "{context}");
+        assert!(recorded.cached.stated, "{context}");
+    }
+}
+
+/// BACKEND-31: a reply with no `prompt_tokens` is recorded for the call only where DeepSeek's hit and
+/// miss counts are both unsigned integers whose sum fits. A hit alone, a miss alone, a count that is
+/// not an unsigned integer and a sum past the largest unsigned 64-bit number leave the call with no
+/// recorded usage, and the reply is still returned with the figures its own reader gives. The usage
+/// figures are synthetic. A second reader that took a hit alone as a prompt of 80, a miss alone as
+/// a prompt of 20, a count read loosely, or a sum that wrapped or saturated would record usage the
+/// service did not state.
+#[test]
+fn a_reply_that_states_no_prompt_total_from_which_one_can_be_rebuilt_records_no_usage() {
+    // Each case is the usage object, then the prompt, the cache read and whether a cache figure was
+    // stated, as the reply's own reader reports them.
+    let cases = [
+        (
+            "a hit alone",
+            r#"{"completion_tokens":1,"prompt_cache_hit_tokens":80}"#,
+            0,
+            80,
+            true,
+        ),
+        (
+            "a miss alone",
+            r#"{"completion_tokens":1,"prompt_cache_miss_tokens":20}"#,
+            0,
+            0,
+            false,
+        ),
+        (
+            "a hit that is text",
+            r#"{"completion_tokens":1,"prompt_cache_hit_tokens":"80","prompt_cache_miss_tokens":20}"#,
+            0,
+            0,
+            false,
+        ),
+        (
+            "a miss that is negative",
+            r#"{"completion_tokens":1,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":-20}"#,
+            0,
+            80,
+            true,
+        ),
+        (
+            "a sum that does not fit",
+            r#"{"completion_tokens":1,"prompt_cache_hit_tokens":18446744073709551615,"prompt_cache_miss_tokens":2}"#,
+            0,
+            u64::MAX,
+            true,
+        ),
+    ];
+    for (name, usage, prompt, read, stated) in cases {
+        for streaming in [false, true] {
+            let attempt = if streaming {
+                let mut frames: Vec<String> = openai_chat::stream_chunks("deepseek-chat", usage)
+                    .iter()
+                    .map(|payload| frame(payload))
+                    .collect();
+                frames.push(frame("[DONE]"));
+                Attempt::Frames(frames)
+            } else {
+                Attempt::Json(openai_chat::whole_reply("deepseek-chat", usage))
+            };
+            let (endpoint, _received) = serve_attempts(vec![attempt]);
+            let config = config_for(&endpoint);
+            let egress = Egress::new();
+            let mut sink = RecordingSink::new();
+            let mut policy = Policy::begin(
+                routing(),
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([Capability::WebFetch]),
+                &mut sink,
+            )
+            .unwrap();
+            let request = ChatRequest::new("deepseek-chat", vec![Message::user("hi")]);
+            let mut client = AichatClient::new(&config, &egress);
+
+            let completion = if streaming {
+                client.complete_streaming(&mut policy, &request, |_| {})
+            } else {
+                client.complete(&mut policy, &request)
+            }
+            .map_err(|e| format!("{name}, streaming={streaming}: {e:?}"))
+            .unwrap();
+
+            let context = format!("{name}, streaming={streaming}");
+            assert_eq!(completion.usage.prompt_tokens, prompt, "{context}");
+            assert_eq!(completion.usage.cached.read_tokens, read, "{context}");
+            assert_eq!(completion.usage.cached.stated, stated, "{context}");
+            assert_eq!(
+                client.completed_usage(),
+                None,
+                "{context}: the call recorded usage"
+            );
+        }
+    }
+}
+
 /// The status a gateway refuses a field with is also the status a prompt too long for the model
 /// comes back as, so a request refused with the level gone too says nothing about the level.
 /// Concluding a refusal from one would withhold what somebody asked for, for the rest of the

@@ -2171,6 +2171,34 @@ whether the numeric field is present and from nothing else in the reply, so a ro
 read of zero is told from a service that stated nothing; a session record keeps the figures for the
 first and not the second ([SESSION-11](sessions.md#SESSION-11)).
 
+**DeepSeek's counts are a fallback.** Any OpenAI-compatible chat reply, whole or streamed, may state
+`prompt_cache_hit_tokens` and `prompt_cache_miss_tokens` at the top of `usage`, with no provider-specific
+backend. Each is read only for what the standard fields left absent, and a standard field that is present
+is never replaced, whatever it holds.
+
+- The cached read is `prompt_cache_hit_tokens` where `prompt_tokens_details.cached_tokens` is absent. A
+  `cached_tokens` of zero or `null`, and a `prompt_tokens_details` of `null`, are present, so the hit is not
+  read for them. A `prompt_tokens_details` of `{}` or one that holds no `cached_tokens` is absent for this
+  purpose, and the hit is read.
+- The prompt total is the hit plus the miss where `prompt_tokens` is absent. A `prompt_tokens` that is
+  present wins, including `0` and including a value that disagrees with the sum. A hit alone, or a miss
+  alone, states no total and the prompt stays zero. A sum that does not fit in an unsigned 64-bit number
+  leaves the prompt at zero and the hit is still read. The rebuilt total is the prompt, and the cache read
+  stays a part of it.
+- A hit that is a valid unsigned integer, zero included, is a numeric cache figure, so the usage is
+  stated. A miss alone, or a hit that is not a valid unsigned integer, is not.
+- A count that is `null`, text, negative, fractional (`80.5`, `80.0`, `8e1`), not a number, or past the
+  largest unsigned 64-bit number is unavailable, as a malformed `cache_write_tokens` is, and costs that
+  figure and not the reply.
+- The standard fields keep the checks they had: a `cached_tokens` that is not an unsigned integer or `null`
+  fails the reply, and so does a `prompt_tokens` or `completion_tokens` that is `null` or not an unsigned
+  integer. The counts of DeepSeek beside such a field do not rescue it.
+- A stream's last usage object replaces an earlier one whole, so a field of the first is not carried into
+  the second. The call's own total of usage reads the same shapes, so a reply whose only prompt figures
+  are the two counts is recorded with the prompt they sum to. A reply with no `prompt_tokens` and no
+  total to rebuild (a hit alone, a miss alone, a count that is not an unsigned integer, or a sum that
+  does not fit) records no usage for the call, and the reply is still returned.
+
 A turn sums them over its rounds, as it sums the total, and a delegate's are added to the turn that
 spawned it, and the sum is stated where any of them was. A sum of the two figures stops at the largest number a count holds, since a gateway states them and
 one may state that number.
@@ -2310,6 +2338,17 @@ says which turn it speaks for, the counts beside it being the session's.
 `verified-by: bravebot_aichat::protocol::a_whole_reply_as_openai_sends_it_reports_the_cache_figures_it_states`
 `verified-by: bravebot_aichat::protocol::the_usage_chunk_with_no_choices_after_the_finish_reason_is_the_usage_the_stream_reports`
 `verified-by: bravebot_aichat::client::a_reply_as_openai_sends_it_reports_its_cache_figures_whole_and_streamed`
+`verified-by: bravebot_aichat::protocol::deepseek_hit_and_miss_counts_are_read_as_the_cache_read_and_the_prompt`
+`verified-by: bravebot_aichat::protocol::a_hit_alone_gives_the_read_and_no_total_and_a_miss_alone_gives_nothing`
+`verified-by: bravebot_aichat::protocol::a_standard_field_that_is_present_is_never_replaced_by_deepseeks`
+`verified-by: bravebot_aichat::protocol::a_details_object_without_a_read_leaves_the_hit_to_be_read`
+`verified-by: bravebot_aichat::protocol::a_deepseek_count_that_is_not_an_unsigned_integer_costs_the_figure_and_not_the_reply`
+`verified-by: bravebot_aichat::protocol::validation_of_the_standard_fields_is_unchanged`
+`verified-by: bravebot_aichat::protocol::deepseek_counts_in_the_final_usage_chunk_are_what_the_stream_reports`
+`verified-by: bravebot_aichat::client::a_reply_stating_deepseeks_cache_counts_reports_them_whole_and_streamed`
+`verified-by: bravebot_aichat::client::a_reply_that_states_no_prompt_total_from_which_one_can_be_rebuilt_records_no_usage`
+`verified-by: bravebot_cli::running::a_one_shot_run_records_the_cache_counts_a_deepseek_gateway_states`
+`verified-by: bravebot_tui::app::tests::panel::a_prompt_reported_as_hit_and_miss_counts_draws_an_eighty_percent_hit_rate`
 `verified-by: bravebot_aichat::protocol::a_usage_object_without_cache_figures_still_parses`
 `verified-by: bravebot_aichat::protocol::a_null_cache_figure_reads_as_silence_rather_than_failing_the_reply`
 `verified-by: bravebot_aichat::protocol::a_stated_zero_is_a_cache_figure_and_an_absent_or_null_one_is_not`
@@ -6009,8 +6048,9 @@ cancel kills it rather than asking it to stop.
   whether any of the prompt was served from a cache. Whether the service caches, and whether asking
   it to would be worth anything, is therefore not a question this code can answer from a reply, and
   both figures stay at the zero BACKEND-31 defines as silence. The field
-  `prompt_tokens_details.cached_tokens` is read for the gateway case, where a server states it,
-  which costs a field and settles nothing about Brave's own endpoint. What BACKEND-32 sends that
+  `prompt_tokens_details.cached_tokens`, and DeepSeek's `prompt_cache_hit_tokens` and
+  `prompt_cache_miss_tokens` where it states none, are read for the gateway case, where a server
+  states them, which costs a field and settles nothing about Brave's own endpoint. What BACKEND-32 sends that
   endpoint is inert rather than merely unmeasurable: its request model declares no `cache_control`
   field and it rebuilds every message from the one it parsed, so a breakpoint arrives and is dropped
   before anything upstream could read it, and the service places checkpoints of its own on the
@@ -6228,6 +6268,13 @@ cancel kills it rather than asking it to stop.
   ([BACKEND-17](#BACKEND-17)), and nothing has been observed of what that route answers for the rows of
   embedding, speech, transcription, realtime, moderation, audio, image and video models, which the listing holds
   as well. A block naming `models` offers only the ones it names.
+
+- **A cache read larger than the prompt draws a hit rate above 100%.** The footer divides the cache read
+  by the prompt total of the turn and does not limit the result. A reply that states a hit and no miss
+  has a prompt of zero, which draws no rate, but a `prompt_tokens` that is present and smaller than the
+  hit (`0` is such a value, and `7` beside a hit of `80`) is kept as stated, so the rate is above 100%.
+  A service that states `cached_tokens` larger than `prompt_tokens` has always drawn the same. The
+  figures are drawn as the service stated them.
 
 - **A cache write figure is stated by some of OpenAI's models and not by others.** BACKEND-31 reads
   `prompt_tokens_details.cache_write_tokens` where a reply states it. On 2026-10-27 eight of the 40 ids that answered 200 to

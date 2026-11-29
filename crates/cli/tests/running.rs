@@ -22268,6 +22268,53 @@ fn a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them() {
     assert_eq!(second["timing"]["2"]["activity"], one_request, "{second}");
 }
 
+/// A gateway that answers `reply` to every request and states DeepSeek's two top-level counts in
+/// its final usage object: 8 of the 10 prompt tokens were hits and 2 were misses. It states none of
+/// the standard fields for the prompt total or the cache.
+fn a_gateway_reporting_deepseek_cache_counts(reply: &'static str) -> Gateway {
+    a_gateway(r#"["tools"]"#, move |_| {
+        let frame = serde_json::json!({"model":"reasons-only","choices":[{
+            "index":0,"delta":{"role":"assistant","content":reply},"finish_reason":"stop"}],
+            "usage":{"completion_tokens":1,
+                     "prompt_cache_hit_tokens":8,"prompt_cache_miss_tokens":2}});
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+}
+
+/// SESSION-11, BACKEND-31: a one-shot run behind a gateway that states DeepSeek's hit and miss
+/// counts and none of the standard fields records the prompt as their sum and the hit as the cache
+/// read, in the split and in the turn's activity.
+///
+/// The fault this rejects is a reader that takes only `prompt_tokens_details`, which records a
+/// prompt of zero and no cache block for this gateway.
+#[test]
+fn a_one_shot_run_records_the_cache_counts_a_deepseek_gateway_states() {
+    let gateway = a_gateway_reporting_deepseek_cache_counts("done");
+    let scratch = Scratch::new("cli-running-deepseek-cache").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+
+    let id = a_writing_run(&scratch, &project, &["-p", "FIRST-QUESTION"]);
+    let record = the_record(&scratch, &id);
+    assert_eq!(
+        record["split"],
+        serde_json::json!({"read": 10, "written": 1,
+                           "cache": {"read_tokens": 8, "written_tokens": 0}}),
+        "{record}"
+    );
+    assert_eq!(
+        record["timing"]["1"]["activity"],
+        serde_json::json!({"requests": 1, "written_tokens": 1,
+                           "cache_read_tokens": 8, "cache_written_tokens": 0,
+                           "compactions": 0}),
+        "{record}"
+    );
+}
+
 /// SESSION-11: a one-shot run records the backend that answered it, and a run that continues the
 /// session writes the backend that answered the continued turn over the word the record held.
 ///
