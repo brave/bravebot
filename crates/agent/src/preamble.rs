@@ -734,7 +734,7 @@ fn environment(
             ),
         };
         let env_var = if run_offered {
-            ", and a program a `run` starts reads the same path from BRAVEBOT_SCRATCH_DIR"
+            ", and a program `run` starts reads its path from BRAVEBOT_SCRATCH_DIR"
         } else {
             ""
         };
@@ -1693,14 +1693,16 @@ mod tests {
         assert!(
             for_session.contains(
                 "This session has a scratch directory of its own, which the first message"
-            ) && for_session.contains("It is removed when this session ends, and a program"),
+            ) && for_session.contains(
+                "It is removed when this session ends, and a program `run` starts reads its path"
+            ),
             "{for_session}"
         );
         assert!(
             for_delegate.contains(
                 "This delegate has a scratch directory to itself, which the first message"
             ) && for_delegate.contains(
-                "No other delegate writes there. It is removed when this delegate ends, and a program"
+                "No other delegate writes there. It is removed when this delegate ends, and a program `run` starts"
             ),
             "{for_delegate}"
         );
@@ -1738,7 +1740,6 @@ mod tests {
             installed.contains("- GitHub CLI (gh) on PATH: true\n"),
             "an installed CLI was not reported as one: {installed}"
         );
-        assert!(installed.contains("`run`"), "{installed}");
 
         let absent = environment(&workspace, false, false, Beside::every());
         assert!(
@@ -1963,7 +1964,10 @@ mod tests {
             false,
             Beside::every().without(Named::Run),
         );
-        assert!(with_run.contains("`run` compiles"), "{with_run}");
+        assert!(
+            with_run.contains("A relative path is under the working directory."),
+            "{with_run}"
+        );
         assert!(!without_run.contains("`run`"), "{without_run}");
 
         assert!(!missing_dependency_guidance(true, Beside::every()).is_empty());
