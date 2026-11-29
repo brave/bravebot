@@ -993,14 +993,6 @@ fn adopt_and_say<R: Reporter + ?Sized>(
     }
 }
 
-/// The kept facts to put in front of the planner for this turn's prompt (RECALL-9), as the block
-/// for its system prompt and the set of keys injected so far.
-///
-/// Read only, so it works in an incognito session, and only for the planner: a delegate gets none.
-/// Each fact is labelled by what its own file states and read through the policy, so a turn that
-/// is given a private fact is held private from there. The turn is labelled by the facts injected
-/// into it and not by the corpus they were ranked in. The block is the driver's to place in the
-/// system prompt and is never written into the stored conversation.
 /// Notice naming unlisted skills, suggesting `search_skills` only where it is offered (TOOL-6).
 fn skills_overview_notice(others: &[&str], search_skills_offered: bool) -> String {
     let count = tools::tally(others.len(), "skill", "skills");
@@ -1020,6 +1012,14 @@ fn skills_overview_notice(others: &[&str], search_skills_offered: bool) -> Strin
     }
 }
 
+/// The kept facts to put in front of the planner for this turn's prompt (RECALL-9), as the block
+/// for its system prompt and the set of keys injected so far.
+///
+/// Read only, so it works in an incognito session, and only for the planner: a delegate gets none.
+/// Each fact is labelled by what its own file states and read through the policy, so a turn that
+/// is given a private fact is held private from there. The turn is labelled by the facts injected
+/// into it and not by the corpus they were ranked in. The block is the driver's to place in the
+/// system prompt and is never written into the stored conversation.
 fn inject_kept_facts<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,

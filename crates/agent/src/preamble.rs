@@ -1968,6 +1968,33 @@ mod tests {
             with_run.contains("A relative path is under the working directory."),
             "{with_run}"
         );
+        let scratch_root = crate::testutil::scratch_dir("preamble-scratch-without-run");
+        std::fs::remove_dir_all(&scratch_root).ok();
+        std::fs::create_dir_all(&scratch_root).expect("scratch directory");
+        let mut scratch_workspace = Workspace::new(&temp).expect("workspace");
+        scratch_workspace.open_scratch(Some(
+            crate::ScratchDirectory::observed(scratch_root).expect("a directory"),
+        ));
+        let scratch_with_run = environment(&scratch_workspace, false, false, Beside::every());
+        assert!(
+            scratch_with_run.contains("BRAVEBOT_SCRATCH_DIR"),
+            "{scratch_with_run}"
+        );
+        let scratch_without_run = environment(
+            &scratch_workspace,
+            false,
+            false,
+            Beside::every().without(Named::Run),
+        );
+        assert!(
+            !scratch_without_run.contains("`run`")
+                && !scratch_without_run.contains("BRAVEBOT_SCRATCH_DIR"),
+            "{scratch_without_run}"
+        );
+        assert!(
+            scratch_without_run.contains("It is removed when this session ends"),
+            "{scratch_without_run}"
+        );
         assert!(!without_run.contains("`run`"), "{without_run}");
 
         assert!(!missing_dependency_guidance(true, Beside::every()).is_empty());
