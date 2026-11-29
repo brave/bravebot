@@ -502,6 +502,7 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_checkout_notice_names_lsp_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_skill_download_and_ask_user_descriptions_name_only_the_tools_the_list_holds`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::a_held_back_tool_names_no_tool_the_offered_list_lacks`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::watch_file_names_schedule_next_only_in_a_turn_offered_it`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_and_run_descriptions_name_a_held_back_watch_or_schedule_through_load_tool`
 `verified-by: bravebot_agent::confine::tests::a_held_back_request_path_is_named_with_load_tool_after_a_failure`
 

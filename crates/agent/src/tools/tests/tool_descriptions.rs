@@ -1647,6 +1647,72 @@ fn a_held_back_tool_names_no_tool_the_offered_list_lacks() {
     assert!(!names_the_tool(&rule, "remember"), "{rule}");
 }
 
+/// TOOL-6, TOOL-8, SCHED-6. `watch_file` names `schedule_next` where the list holds it and nowhere
+/// else. The table writes the description for the turn's [`Scheduling`], so a state that is not
+/// offered `schedule_next` reads no sentence naming it, before any later rewrite of the list
+/// (`state_what_is_beside`), and a state that is offered it reads the sentence word for word.
+/// The regression it rejects is a table that appends the sentence to every `watch_file`, which
+/// leaves a request that was not rewritten sending the planner to a tool it was not offered.
+#[test]
+fn watch_file_names_schedule_next_only_in_a_turn_offered_it() {
+    let sentence = "Use schedule_next instead where what is being waited on is not one file, or \
+                    where they asked for their own line to be run again.";
+    for scheduling in [
+        Scheduling::TheirInterval,
+        Scheduling::UnderALoop,
+        Scheduling::UnderAGoal,
+        Scheduling::UnderAWatch,
+        Scheduling::NoLaterLook,
+    ] {
+        assert!(!scheduling.offered());
+        let table = available(
+            scheduling,
+            Arming::Allowed { free: 1 },
+            Deadlines::BUILT_IN,
+            Running::Offered,
+        );
+        assert!(
+            table
+                .iter()
+                .all(|tool| tool.function.name != "schedule_next"),
+            "{scheduling:?} is offered schedule_next"
+        );
+        let raw = description_of(&table, "watch_file");
+        assert!(
+            !names_the_tool(&raw, "schedule_next"),
+            "{scheduling:?}: the table's watch_file names schedule_next: {raw}"
+        );
+
+        // The list the turn sends, offered in full and held back for `load_tool`.
+        let mut offered = table.clone();
+        state_what_is_beside(&mut offered);
+        let sent = description_of(&offered, "watch_file");
+        assert!(!names_the_tool(&sent, "schedule_next"), "{sent}");
+        assert_eq!(sent, raw, "{scheduling:?}: the rewrite changed the text");
+        let mut offered = table.clone();
+        let mut deferred = Deferred::split(&mut offered, &[]);
+        state_what_is_beside(&mut offered);
+        deferred.state_what_is_beside(&offered);
+        let held = description_of(deferred.held(), "watch_file");
+        assert!(!names_the_tool(&held, "schedule_next"), "{held}");
+    }
+
+    for scheduling in [Scheduling::ArrangingALook, Scheduling::PacingALoop] {
+        assert!(scheduling.offered());
+        let table = available(
+            scheduling,
+            Arming::Allowed { free: 1 },
+            Deadlines::BUILT_IN,
+            Running::Offered,
+        );
+        let raw = description_of(&table, "watch_file");
+        assert!(raw.contains(sentence), "{scheduling:?}: {raw}");
+        let mut offered = table.clone();
+        state_what_is_beside(&mut offered);
+        assert_eq!(description_of(&offered, "watch_file"), raw);
+    }
+}
+
 /// TOOL-6, TOOL-8. Where `watch_file` and `schedule_next` are held back for `load_tool`,
 /// the `read_file` and `run` descriptions of the core list name neither, and the sentence that
 /// arranges the next look sends the planner to `load_tool`. Where neither is held back they name

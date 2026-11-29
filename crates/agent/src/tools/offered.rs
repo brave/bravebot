@@ -902,8 +902,10 @@ fn state_run_beside(tool: &mut Tool, beside: &dyn Fn(&str) -> bool) {
     }
 }
 
-/// What `watch_file` says about `schedule_next`, with its leading space. Dropped where the list does
-/// not hold `schedule_next` (TOOL-6), which includes a turn that holds it back for `load_tool`.
+/// What `watch_file` says about `schedule_next`, with its leading space. The table writes it only
+/// where the turn's [`Scheduling`] offers `schedule_next`, and [`state_what_is_beside`] drops it
+/// where the list does not hold the tool (TOOL-6), which includes a turn that holds it back for
+/// `load_tool` and a definition's `tools:` line that takes it off.
 const WATCH_OR_SCHEDULE: &str = " Use schedule_next instead where what is being waited on is \
      not one file, or where they asked for their own line to be run again.";
 
@@ -1956,7 +1958,11 @@ fn table(
              modification time alone does not.\n\n\
              Use this where somebody asked to be told when a file changes."
                 .to_string()
-                + WATCH_OR_SCHEDULE
+                + if scheduling.offered() {
+                    WATCH_OR_SCHEDULE
+                } else {
+                    ""
+                }
                 + "\n\n\
              One file, which may not exist yet, never a directory and never a pattern, and the \
              path cannot be changed once the watch is armed. A watch lives at most a week, at \
