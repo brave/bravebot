@@ -59,6 +59,11 @@ export function useBots({ openedLives, updateSession, setLive, setProblem }: Bot
         if (!saved) throw new Error('Could not save bot.')
         setLive((old) => old?.bot?.slug === saved.slug && !old.running
           ? { ...old, model: saved.model ?? old.model } : old)
+        // Clears whatever is on screen, including a problem with the bots file shown earlier, so the
+        // problem remembered as shown is forgotten too: the read below puts a problem that is still
+        // there back up.
+        shownProblem.current = null
+        setProblem(null)
         await readBots()
         return true
       } catch (error) { setProblem(String(error)); return false }

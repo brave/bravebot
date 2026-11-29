@@ -1765,10 +1765,12 @@ impl Workspace {
     /// For a name a person pointed at, as a click on a path does: resolved by [`Workspace::resolve`],
     /// so a `..`, an absolute path outside every open directory and a link that leads out are refused as
     /// they are for a typed `@path` (NAME-5). An absolute name that lands inside the working directory
-    /// is taken as the name relative to it, which is the same file. Answered from the path and from
-    /// `stat` and never from a byte of what the file holds, as [`Workspace::names_a_file`] is.
+    /// is taken as the name relative to it, which is the same file, whether it spells the working
+    /// directory in the form the directory has or in another Unicode form of it. Answered from the
+    /// path and from `stat` and never from a byte of what the file holds, as
+    /// [`Workspace::names_a_file`] is.
     pub fn file_named(&self, named: &str) -> Option<PathBuf> {
-        let resolved = self.resolve(self.name_inside(named)).ok()?;
+        let resolved = self.resolve(&self.name_inside(named)).ok()?;
         std::fs::metadata(&resolved)
             .ok()?
             .is_file()
@@ -1781,13 +1783,13 @@ impl Workspace {
     /// Still the text the name was given as. A caller that goes on to read the file or to ask a rule
     /// about it uses this and not a spelling of the resolved path, which is for display and gives two
     /// files that differ in bytes that are not text one name.
-    pub(crate) fn name_inside<'a>(&self, named: &'a str) -> &'a str {
-        Path::new(named)
-            .strip_prefix(&self.root)
-            .ok()
-            .and_then(Path::to_str)
+    pub(crate) fn name_inside<'a>(&self, named: &'a str) -> std::borrow::Cow<'a, str> {
+        // Below the root in either Unicode form of it, as every other rule question about an
+        // absolute name is asked (PERM-7), so a rule written against the name below the root is
+        // asked about this name.
+        self.below_root(named)
             .filter(|inside| !inside.is_empty())
-            .unwrap_or(named)
+            .map_or(std::borrow::Cow::Borrowed(named), std::borrow::Cow::Owned)
     }
 
     /// Whether `relative` resolves to something that is there and is not a file.

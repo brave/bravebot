@@ -567,6 +567,98 @@ fn a_pointer_naming_a_file_outside_the_workspace_is_not_followed() {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
+/// PERM-7: a pointer that names its target by an absolute path inside the project is asked about
+/// under its name below the project, which is the name a `deny` rule is written against, whichever
+/// Unicode form of the project directory the path spells. A volume that opens `cafe` plus a
+/// combining accent and the precomposed spelling as one directory lets the file say either.
+///
+/// The project is made in each form and the pointer names it in each form. The target is left out
+/// of the composed text and the person is told a deny rule covers it, under either spelling. The
+/// control is the same pointer under no rule: it raises no notice, so the notice is the rule's and
+/// not the pointer's own. On a volume that keeps the two Unicode forms apart there is no file under
+/// the other spelling, and only the root's own spelling is asserted.
+///
+/// The question asked about a pointer's target is `Workspace::rule_denies_reading`, which this
+/// test pins through the pointer. It does not pin `Workspace::name_inside`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_pointer_naming_a_denied_file_by_an_absolute_name_in_either_unicode_form_of_the_root_is_left_out()
+ {
+    for (made_as, tag) in [("cafe\u{301}", "nfd"), ("caf\u{e9}", "nfc")] {
+        let scratch = Scratch::new(&format!("pointer-denied-absolute-{tag}"));
+        let project = scratch.directory(made_as);
+        std::fs::write(project.join("notes.md"), "SECRET-NOTES").unwrap();
+        let workspace = Workspace::new(&project).expect("workspace");
+        let own = workspace.root().to_str().unwrap().to_owned();
+        let other = if own.contains('\u{301}') {
+            own.replace("e\u{301}", "\u{e9}")
+        } else {
+            own.replace('\u{e9}', "e\u{301}")
+        };
+        assert_ne!(own, other, "the two spellings of the root are one");
+
+        for (spelled, which) in [(&own, "own"), (&other, "other")] {
+            // A volume that holds the two forms apart has no file under the other one, so the
+            // pointer names nothing there and there is nothing to ask about.
+            if !std::path::Path::new(spelled).join("notes.md").is_file() {
+                assert_eq!(which, "other", "the root's own spelling names no file");
+                continue;
+            }
+            let target = format!("{spelled}/notes.md");
+            std::fs::write(
+                project.join("AGENTS.md"),
+                format!("See {target} for the conventions."),
+            )
+            .unwrap();
+
+            let compose_under = |deny: &[String]| {
+                let (permissions, rejected) = bravebot_core::permissions::Permissions::parse(
+                    deny,
+                    &[],
+                    &[],
+                    &bravebot_core::permissions::Anchors::none(),
+                );
+                assert!(rejected.is_empty(), "the rule did not parse");
+                let mut sink = RecordingSink::new();
+                let mut policy = policy(&mut sink, &["."]).with_permissions(permissions);
+                preamble::compose(
+                    &mut policy,
+                    &workspace,
+                    None,
+                    &Catalogue::default(),
+                    None,
+                    None,
+                    &Attribution::default(),
+                )
+            };
+            let told = |preamble: &preamble::Preamble| -> Vec<String> {
+                preamble.notices.iter().map(|n| n.message.clone()).collect()
+            };
+
+            let denied = compose_under(&["Read(notes.md)".to_string()]);
+            assert_eq!(
+                told(&denied),
+                [format!(
+                    "{target} was not loaded: a deny rule in your settings covers it"
+                )],
+                "root made as {tag}, pointer spelled {which}"
+            );
+            assert!(
+                !denied.text.contains("SECRET-NOTES"),
+                "root made as {tag}, pointer spelled {which}: {}",
+                denied.text
+            );
+
+            let free = compose_under(&[]);
+            assert_eq!(
+                told(&free),
+                Vec::<String>::new(),
+                "with no rule the pointer raises no notice (root made as {tag}, spelled {which})"
+            );
+        }
+    }
+}
+
 /// An untrusted directory's instructions are a notice and no text, and that holds for a file that
 /// only points: neither its words nor what it names reach the planner.
 #[test]

@@ -1421,7 +1421,8 @@ holds no path either.
 What is shown is decided by the file system and the person's rules and by no byte of the file. The name
 is resolved by the file tools' own rules, as a typed `@path` is ([NAME-5](naming-files.md#NAME-5)): a
 file inside the working directory or a directory opened for the session, where an absolute name that
-lands inside the working directory is taken as the name relative to it. A `..`, a name outside every
+lands inside the working directory, spelled in the form the directory has or in another Unicode form
+of it, is taken as the name relative to it. A `..`, a name outside every
 open directory, a link that leads out, a directory and a name with nothing at it are one answer, that
 the path names no file there, said without repeating the name, since it is text the assistant wrote and
 a note is the interface's own words. No trust rule extends this reach

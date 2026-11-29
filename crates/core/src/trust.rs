@@ -2352,6 +2352,50 @@ mod tests {
         );
     }
 
+    /// A distrust recorded under the root spelled in another Unicode form is held under that
+    /// absolute key, and [`TrustStore::named`] hands it back as it is because its byte prefix is not
+    /// the root's. It still decides the relative name, since a lookup compares the keys of a rule
+    /// that withholds trust in canonical form (PERM-7, TRUST-18), and it decides the same file named
+    /// in either form of the root. A trust recorded under the other form decides nothing about the
+    /// relative name.
+    ///
+    /// Fails where the distrust is missed and the file reads as trusted, and where the trust is
+    /// found and the file reads as trusted.
+    #[test]
+    fn a_rule_under_another_unicode_form_of_the_root_decides_the_relative_name() {
+        for (root, other) in [
+            ("/work/caf\u{e9}", "/work/cafe\u{301}"),
+            ("/work/cafe\u{301}", "/work/caf\u{e9}"),
+        ] {
+            let mut store = TrustStore::new(root);
+            store.trust("");
+            store.distrust(&format!("{other}/secret.md"));
+
+            assert!(
+                !store.is_trusted("secret.md"),
+                "root {root:?}, rule {other:?}"
+            );
+            assert!(!store.is_trusted(&format!("{root}/secret.md")));
+            assert!(!store.is_trusted(&format!("{other}/secret.md")));
+            assert!(store.is_trusted("open.md"));
+            assert!(
+                store
+                    .rules()
+                    .any(|(name, integrity)| name == format!("{other}/secret.md")
+                        && integrity == Some(Integrity::Untrusted)),
+                "the rule is handed back under the key it was recorded as"
+            );
+
+            let mut trusting = TrustStore::new(root);
+            trusting.trust(&format!("{other}/open.md"));
+            assert!(
+                !trusting.is_trusted("open.md"),
+                "root {root:?}: a trust under {other:?} decided the relative name"
+            );
+            assert!(trusting.is_trusted(&format!("{other}/open.md")));
+        }
+    }
+
     /// The interior spellings too, outside the project as inside it. An added directory holds
     /// files worth distrusting one at a time (TRUST-9), so a spelling that misses a per-file rule
     /// launders content here exactly as it does in the workspace.

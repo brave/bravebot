@@ -1977,6 +1977,10 @@ The Unicode comparison joins two different directories on a volume that keeps `c
 is asked about both and the weaker answer decides. That lowers trust and adds refusals and never
 raises trust, and a directory that differs in a letter, or whose name only starts like the
 workspace's, is not joined ([PATH-007](../best-practices/paths.md#PATH-007)). Case is not folded.
+A distrust or an undecided boundary the map holds under the working directory spelled in another
+Unicode form is still found for the relative name, since a lookup compares the keys of such a rule
+in canonical form and not by the bytes of the working directory. A trust held under another form is
+not found for the relative name, because a trust decides only the spelling it was written about.
 
 **Why.** Without the reduction a directory reached by a second spelling of its own name is covered
 by nothing, so a file the user vouched for is quarantined under half its names; on macOS that is
@@ -2003,6 +2007,7 @@ run whose output lands there is labelled by the answer about the project.
 `verified-by: bravebot_core::spelling::a_name_shaped_like_a_drive_is_a_file_where_a_slash_is_the_only_separator`
 `verified-by: bravebot_core::spelling::a_name_is_below_a_root_spelled_in_another_unicode_form`
 `verified-by: bravebot_core::spelling::what_is_below_the_root_is_the_name_as_spelled_whichever_comparison_found_the_root`
+`verified-by: bravebot_core::trust::a_rule_under_another_unicode_form_of_the_root_decides_the_relative_name`
 `verified-by: bravebot_core::policy::an_operand_that_holds_a_root_that_is_not_text_is_named_as_the_project`
 `verified-by: bravebot_agent::workspace::a_name_in_another_unicode_form_of_the_root_is_below_the_workspace_root`
 `verified-by: bravebot_core::policy::a_listing_of_a_distrusted_directory_on_a_drive_letter_is_untrusted`

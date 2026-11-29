@@ -1026,6 +1026,12 @@ fn only_a_read_the_run_offers_is_taken_beforehand() {
     assert!(can_read_ahead(&namespaced, None, None));
     assert!(!can_read_ahead(&search, Some(&only_reading), None));
     assert!(!can_read_ahead(&not_json, None, None));
+    // A delegate's `tools:` line that names one tool of a group leaves the others out, though its
+    // kind holds them.
+    let list = call("list_files", json!({}));
+    let only_search = ["search".to_string()];
+    assert!(can_read_ahead(&search, Some(&only_search), None));
+    assert!(!can_read_ahead(&list, Some(&only_search), None));
     for asks_or_acts in [
         "read_file",
         "read_git",

@@ -694,6 +694,7 @@ and each call in it is shown as finishing at once.
 `verified-by: bravebot_agent::tools::tests::reading_together::a_read_file_emits_nothing_while_it_holds_the_boundary`
 `verified-by: bravebot_agent::tools::tests::reading_together::a_read_is_used_only_while_the_context_is_what_it_ran_under`
 `verified-by: bravebot_agent::tools::tests::reading_together::only_a_read_the_run_offers_is_taken_beforehand`
+`verified-by: bravebot_agent::turn::a_run_of_reads_ends_at_a_read_the_tools_line_leaves_out`
 `verified-by: bravebot_core::policy::a_branch_decides_what_the_policy_it_came_from_would`
 `verified-by: bravebot_core::policy::a_branch_reads_the_file_decisions_made_after_it_began`
 `verified-by: bravebot_core::policy::what_a_branch_records_reaches_the_policy_when_it_rejoins_and_in_order`
