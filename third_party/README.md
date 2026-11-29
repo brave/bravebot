@@ -29,6 +29,13 @@ Differences from the published crate:
   tty how many bytes are queued (`FIONREAD`) and leaves for the outer poll where there are none.
   The published loop reads again, and the tty is a blocking descriptor, so that read waits for the
   next byte past the caller's timeout (INPUT-53, #3847).
+- `src/event/sys/unix/parse.rs`, `src/event.rs`, `src/event/source/unix/mio.rs`,
+  `src/event/source/unix/tty.rs`: an application program command, `ESC _ ... ESC \`, such as a
+  terminal's late reply to the Kitty graphics query, is consumed whole as `InternalEvent::Ignored`,
+  which the parser callers and `push_input()` drop, where the published parser reads it as Alt+_
+  and the keys after it. A command with no `ESC \` within 4096 bytes is read as Alt+_ and then the
+  bytes after `ESC _` as keys. One function, `parse_input()`, turns bytes into events for both
+  readers and `push_input()` (INPUT-54, #4772).
 
 To update it, replace `src/` and `Cargo.toml` with those of the new release, apply the changes
 listed above and in the commits that touch `third_party/crossterm/src`, and run `make check-deps`.

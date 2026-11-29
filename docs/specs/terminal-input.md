@@ -3522,3 +3522,27 @@ resize is ignored until the person types the rest of the sequence, seconds later
 **Known costs.** One extra `ioctl(2)` on the terminal after each read that completed no event.
 
 `verified-by: bravebot_cli::partial_sequence::a_window_resized_while_half_a_sequence_is_waiting_is_drawn_again`
+
+<a id="INPUT-54"></a>
+### INPUT-54: a reply to a start-up query that arrives late is not typed into the input box
+
+A terminal can answer a start-up query after the wait for it has ended, so the answer arrives
+among the keys. An application program command, which is the bytes from `ESC _` to the next
+`ESC \` and is how a terminal answers the graphics query (`ESC _ G i=31;OK ESC \`), is read as no
+event, however many reads it arrives in, and the keys after it are read as typed. `ESC _` alone,
+with nothing after it, is still the key Alt+_. A command with no `ESC \` within 4096 bytes is read
+as the key Alt+_ followed by each byte after `ESC _` as a key, none of them lost, so that one that
+never ends cannot take the typing that follows. This holds whether the bytes arrive in one read or
+many. The same holds for bytes handed back to the event reader by a start-up query, and they are
+not counted as lost.
+
+**Why.** The published crossterm parser reads `ESC _` as Alt held with the next key, so a late
+reply was typed into the input box as `_Gi=31;OK` and a backslash. The waits are bounded to keep
+the first frame from waiting on a slow terminal, so a late answer cannot be ruled out.
+
+**Known costs.** A terminal that sends a command ending in another way, such as the 8-bit string
+terminator, is still read as keys. The parser rescans a waiting command from its start on each
+byte, which the 4096 byte bound keeps small.
+
+`verified-by: bravebot_tui::input::a_late_reply_to_the_graphics_query_makes_no_keys`
+`verified-by: bravebot_tui::input::keys_typed_after_a_late_reply_to_the_graphics_query_are_read_in_order`
