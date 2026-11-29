@@ -1272,6 +1272,32 @@ mod tests {
         assert_eq!(std::fs::read_dir(&real).unwrap().count(), 2);
     }
 
+    /// A name that is not UTF-8 and the name its lossy rendering spells are two files, and a
+    /// replacement writes the one it was given (PATH-003). Rejects a name rendered lossily on its
+    /// way to the directory. Linux only, because other hosts refuse the bytes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_replacement_writes_the_name_given_and_not_its_lossy_rendering() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let scratch = Scratch::new("home-replace-in-bytes");
+        let bytes = std::ffi::OsStr::from_bytes(b"settings-\xff");
+        let lookalike = std::ffi::OsStr::new("settings-\u{FFFD}");
+        replace_in(&scratch.path, bytes, "bytes\n").expect("written");
+        replace_in(&scratch.path, lookalike, "lookalike\n").expect("written");
+        replace_in(&scratch.path, bytes, "bytes again\n").expect("replaced");
+        assert_eq!(
+            std::fs::read_to_string(scratch.path.join(bytes)).expect("read"),
+            "bytes again\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(scratch.path.join(lookalike)).expect("read"),
+            "lookalike\n"
+        );
+        assert_eq!(std::fs::read_dir(&scratch.path).expect("listed").count(), 2);
+    }
+
     #[test]
     fn a_replaced_file_is_whole_and_private_and_a_failed_one_leaves_nothing_beside_it() {
         let scratch = Scratch::new("home-replace");
