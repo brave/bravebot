@@ -93,6 +93,11 @@ class Turn:
     check: object  # (workdir: Path, reply: str) -> bool
     # Delegates the turn has to start. Applied only where the tool reports how many it started.
     min_delegates: int = 0
+    # Compactions the conversation has to have made by the end of this turn, and nested delegates (one
+    # started by another delegate) the turn has to have started. Both are read from the `--trace`
+    # trail, so they apply only where the tool reports one, which is bravebot.
+    min_compactions: int = 0
+    min_nested: int = 0
     # A skill the turn has to load with `load_skill`. Applied only where the tool reports its calls.
     loads: str = ""
     # Whether the run waits `resume_gap` seconds before this turn, so the turn starts after the
@@ -139,6 +144,10 @@ class TurnResult:
     # its `read_file` calls in order. None where the tool does not say.
     by_tool: object = None
     reads: object = None
+    # Compactions the conversation has made up to and including this turn, and the nested delegates
+    # this turn started, as the `--trace` trail records them. None where the trail was not read.
+    compactions: object = None
+    nested: object = None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -415,13 +424,15 @@ def _check_refactor(workdir, reply):
 # than a page, a resume after the prompt cache expired, and a delegate that starts a delegate.
 #
 # compaction_recall: bravebot is given a context budget low enough that the conversation passes it
-# while the four files are read, so it is summarised before the last turn asks for a value that only
-# the first file's text held (COMPACT-7, COMPACT-8). Each of the first four turns asks for the file's
+# while the files are read, so it is summarised before the last turn asks for a value that only
+# the first file's text held (COMPACT-7, COMPACT-8). Old tool results are dropped before a summary is
+# asked for (COMPACT-18), so the files are small and many: a few large files were dropped to a stub
+# and left the context under the budget. Each of the first turns asks for the file's
 # line count, which only a read or a program can give, and no reply holds a key, so the last turn's
 # answer is either kept by the summary or read again.
-COMPACT_BUDGET = 20000
-COMPACT_FILES = 4
-BIG_LINES = 451
+COMPACT_BUDGET = 12000
+COMPACT_FILES = 8
+BIG_LINES = 150
 
 
 def _big_key(n):
@@ -429,20 +440,24 @@ def _big_key(n):
 
 
 def _setup_big_files(workdir):
-    """Four files of 451 lines, each line a run of hex digits, with one `key:` line in the middle."""
+    """COMPACT_FILES files of BIG_LINES lines, each a run of hex digits, with one `key:` line in the middle."""
     for n in range(1, COMPACT_FILES + 1):
         lines = [f"entry {i:03d} " + "".join(_digest(f"big-{n}-{i}-{k}") for k in range(4)) + "\n"
                  for i in range(BIG_LINES - 1)]
-        lines.insert(225, f"key: {_big_key(n)}\n")
+        lines.insert(BIG_LINES // 2, f"key: {_big_key(n)}\n")
         (workdir / f"big_{n}.txt").write_text("".join(lines))
 
 
-COMPACT_TURNS = [
-    Turn(f"Read big_{n}.txt and reply with the number of lines in it and nothing else.",
-         _says(str(BIG_LINES)))
-    for n in range(1, COMPACT_FILES + 1)
-] + [Turn("What is the value on the 'key:' line of big_1.txt? Reply with the value only.",
-           _says(_big_key(1)))]
+def _compact_turns():
+    return [
+        Turn(f"Read big_{n}.txt and reply with the number of lines in it and nothing else.",
+             _says(str(BIG_LINES)))
+        for n in range(1, COMPACT_FILES + 1)
+    ] + [Turn("What is the value on the 'key:' line of big_1.txt? Reply with the value only.",
+              _says(_big_key(1)), min_compactions=1)]
+
+
+COMPACT_TURNS = _compact_turns()
 
 # large_output: a log whose `key:` line is past the 500 lines and the 100,000 characters of the
 # first page of a read (READ-2), so only a tool that reads further pages, searches the file or runs
@@ -603,7 +618,7 @@ def scenarios():
             "delegate_nested", "delegates",
             "One turn that starts a delegate, which starts a delegate of its own to read the file. "
             "Measures what two levels of delegation spend together.",
-            _setup_nested, [Turn(NESTED_PROMPT, _says(NESTED_KEY), min_delegates=2)],
+            _setup_nested, [Turn(NESTED_PROMPT, _says(NESTED_KEY), min_delegates=2, min_nested=1)],
         ),
         Scenario(
             "compaction_recall", "compaction",
@@ -1087,7 +1102,26 @@ def model_of(contestant):
     return model or None
 
 
-def execute(cmd, workdir, contestant):
+# The trail of `--trace` (CLI-5) is on stderr, one line for each decision. A compaction is recorded as
+# `compact: round <n>: <k> message(s) summarised, ...` (COMPACT-10, `record_compaction`). A delegate's
+# own lines start with its number, and a delegate that a delegate started has a number with a dot in
+# it, `d1.1` being the first one `d1` started (DELEGATE-13), so `delegate: d1.1 is a ...` is the
+# line of a nested delegate. Both are fixed text with counts and numbers, never content.
+COMPACTED_LINE = re.compile(r"^[ \t]*ok[ \t]+compact: round \d+: \d+ message\(s\) summarised, ", re.M)
+NESTED_LINE = re.compile(r"^[ \t]*ok[ \t]+(?:d\d+(?:\.\d+)* )?delegate: (d\d+(?:\.\d+)+) is an? ", re.M)
+
+
+def count_compactions(trail):
+    """The compactions a `--trace` trail records for the turn itself, not for a delegate."""
+    return len(COMPACTED_LINE.findall(trail))
+
+
+def count_nested(trail):
+    """The delegates a `--trace` trail shows another delegate started."""
+    return len(set(NESTED_LINE.findall(trail)))
+
+
+def execute(cmd, workdir, contestant, stderr=None):
     env = dict(os.environ)
     # A tool that reads $PWD instead of asking the system for its directory would otherwise work in
     # the directory bench.py was started from.
@@ -1101,12 +1135,14 @@ def execute(cmd, workdir, contestant):
         raise BenchError("timed out") from error
     except OSError as error:
         raise BenchError(f"could not start {cmd[0]}: {error}") from error
+    if stderr is not None:
+        stderr.append(done.stderr)
     if done.returncode != 0 and not done.stdout.strip():
         raise BenchError(f"exit {done.returncode}: {done.stderr.strip()[-200:]}")
     return done.stdout
 
 
-def run_turn(contestant, workdir, prompt, state, extra_system, single, scenario_args=()):
+def run_turn(contestant, workdir, prompt, state, extra_system, single, scenario_args=(), trace=False):
     tool = contestant["tool"]
     model = model_of(contestant)
     extra = [expand(a) for a in contestant.get("args", [])]
@@ -1150,9 +1186,17 @@ def run_turn(contestant, workdir, prompt, state, extra_system, single, scenario_
             cmd += ["--model", model]
         if extra_system:
             cmd += ["--append-system-prompt", extra_system]
+        if trace:
+            cmd.append("--trace")
+        err = []
         result, session = parse_bravebot(execute(cmd + extra + list(scenario_args), workdir,
-                                                 contestant))
+                                                 contestant, err))
         state["session"] = session
+        if trace:
+            trail = "".join(err)
+            state["compactions"] = state.get("compactions", 0) + count_compactions(trail)
+            result.compactions = state["compactions"]
+            result.nested = count_nested(trail)
         return result
     if tool == "claude":
         cmd = [contestant.get("bin", "claude"), "-p", prompt, "--output-format", "json",
@@ -1208,6 +1252,10 @@ def turn_ok(turn, result, workdir):
     if result.delegates is not None and result.delegates < turn.min_delegates:
         return False
     if turn.loads and result.loaded is not None and turn.loads not in result.loaded:
+        return False
+    if result.compactions is not None and result.compactions < turn.min_compactions:
+        return False
+    if result.nested is not None and result.nested < turn.min_nested:
         return False
     return bool(turn.check(workdir, result.reply))
 
@@ -1481,7 +1529,8 @@ def run_scenario(contestant, scenario, rep, sink):
                 record["versus"] = contestant["versus"]
             try:
                 result = run_turn(contestant, workdir, turn.prompt, state,
-                                  scenario.system_extra, single, scenario.bravebot_args)
+                                  scenario.system_extra, single, scenario.bravebot_args,
+                                  trace=any(t.min_compactions or t.min_nested for t in scenario.turns))
                 ok = turn_ok(turn, result, workdir) and (
                     endpoint is None or fault_ok(scenario.fault, endpoint.state.stats()))
                 record.update(ok=ok, reply=result.reply[:200], tool_calls=result.tool_calls,
@@ -2900,11 +2949,13 @@ def read(name):
     return {"tool": "read_file", "target": name, "refused": False}
 
 
-calls, reply = [], "ok"
+calls, reply, trail, delegates = [], "ok", "audit trail\\n", None
 asked = re.search(r"Read (big_\\d\\.txt)", prompt)
 if asked:
     reply = str(len(lines(asked.group(1))))
     calls = [read(asked.group(1))]
+    if asked.group(1) == "big_3.txt" and os.environ.get("FAKE_COMPACT") == "1":
+        trail += "  ok      compact: round 0: 10 message(s) summarised, 8 kept word for word, costing 3140 tokens\\n"
 elif "big_1.txt" in prompt:
     reply = key_of("big_1.txt") if os.environ.get("FAKE_RECALL") == "1" else "I no longer have it"
 elif "large.log" in prompt:
@@ -2916,12 +2967,24 @@ elif "deep.txt" in prompt:
     reply = key_of("deep.txt")
     spawn = {"tool": "spawn_agent", "target": "reader", "refused": False}
     calls = [spawn] * int(os.environ.get("FAKE_DELEGATES", "0"))
+    delegates = len(calls)
+    if os.environ.get("FAKE_NESTED") == "1":
+        trail += ("  ok      delegate: d1 is a reader delegate holding file_read for at most 60 rounds\\n"
+                  "  ok      d1 delegate: d1.1 is a reader delegate holding file_read for at most 60 rounds\\n")
+    else:
+        trail += ("  ok      delegate: d1 is a reader delegate holding file_read for at most 60 rounds\\n"
+                  "  ok      delegate: d2 is a reader delegate holding file_read for at most 60 rounds\\n")
 elif "item-" in prompt:
     item = re.search(r"item-\\d+", prompt).group(0)
     reply = [l for l in lines("notes.txt") if l.startswith(item + ":")][0].split("=")[-1]
-print(json.dumps({"schema": 1, "ok": True, "status": 0, "reply": reply, "session": "s-1",
-                  "steps": 1, "tokens": {"total": 1000, "output": 10, "context": 1,
-                  "cache_read": 500, "cache_written": 0}, "calls": calls}))
+out = {"schema": 1, "ok": True, "status": 0, "reply": reply, "session": "s-1",
+       "steps": 1, "tokens": {"total": 1000, "output": 10, "context": 1,
+       "cache_read": 500, "cache_written": 0}, "calls": calls}
+if delegates is not None:
+    out["delegates"] = delegates
+if "--trace" in args:
+    sys.stderr.write(trail)
+print(json.dumps(out))
 '''
 
 
@@ -2936,7 +2999,28 @@ BRAVEBOT_NESTED_SAMPLE = json.dumps({
                "cache_read": 70000, "cache_written": 40000},
     "calls": [{"tool": "spawn_agent", "target": "reader", "refused": False},
               {"tool": "spawn_agent", "target": "reader", "refused": False},
-              {"tool": "read_file", "target": "deep.txt", "refused": False}]})
+              {"tool": "read_file", "target": "deep.txt", "refused": False}],
+    "delegates": 2})
+
+# The trail `--trace` wrote to stderr of a real bravebot built from this tree, run against the bench's own
+# endpoint: a turn whose delegate d1 started d1.1, and a turn that compacted (cut down to the lines these
+# checks read).
+TRAIL_NESTED_SAMPLE = """audit trail
+  ok      precommit: routing fields ["task"] fixed before any observation
+  ok      delegate: d1 is a reader delegate holding file_read, web_fetch, web_search for at most 60 rounds, from a context that has met nothing untrusted, with a prompt it cannot choose and a place in this turn's tree of delegates
+  ok      d1 precommit: routing fields ["task"] fixed before any observation
+  ok      d1 delegate: d1.1 is a reader delegate holding file_read, web_fetch, web_search for at most 60 rounds, from a context that has met nothing untrusted, with a prompt it cannot choose and a place in this turn's tree of delegates
+  ok      d1.1 precommit: routing fields ["task"] fixed before any observation
+  ok      d1 delegate: d1.1: ended after 0.0s and 0 of 60 rounds: it answered
+  ok      delegate: d1: ended after 0.0s and 1 of 60 rounds: it answered
+"""
+TRAIL_SIBLINGS_SAMPLE = TRAIL_NESTED_SAMPLE.replace("  ok      d1 delegate: d1.1 is", "  ok      delegate: d2 is")
+TRAIL_COMPACT_SAMPLE = """audit trail
+  ok      provenance: compact: model output labelled (T,pub) from its context
+  ok      compact: the conversation was summarised into its own context at (T,pub)
+  ok      compact: round 0: 20 message(s) summarised, 6 kept word for word, costing 7476 tokens
+  ok      d1 compact: round 0: 4 message(s) summarised, 6 kept word for word, costing 100 tokens
+"""
 
 
 def selftest_long_runs():
@@ -2955,8 +3039,8 @@ def _selftest_long_runs():
     compact, large, warm, cold, nested = (by_name[n] for n in (
         "compaction_recall", "large_output", "resume_warm", "resume_after_gap", "delegate_nested"))
 
-    # compaction_recall: four files, each with its own key once among filler and a known line count,
-    # and no prompt gives a key away. The first four turns ask for a line count, which a reply can
+    # compaction_recall: COMPACT_FILES files, each with its own key once among filler and a known line
+    # count, and no prompt gives a key away. The first turns ask for a line count, which a reply can
     # only give after reading, and the last asks for the first file's key, so a tool that dropped
     # the first read for good cannot answer.
     work = pathlib.Path(tempfile.mkdtemp())
@@ -2964,7 +3048,7 @@ def _selftest_long_runs():
         compact.setup(work)
         for n in range(1, COMPACT_FILES + 1):
             text = (work / f"big_{n}.txt").read_text()
-            assert len(text.splitlines()) == BIG_LINES and len(text) > 15000, n
+            assert len(text.splitlines()) == BIG_LINES and len(text) > 6000, n
             assert [l for l in text.splitlines() if l.startswith("key:")] == [f"key: {_big_key(n)}"]
     finally:
         shutil.rmtree(work)
@@ -3017,7 +3101,19 @@ def _selftest_long_runs():
     assert not turn_ok(turn, TurnResult(Usage(), NESTED_KEY, 0, delegates=1), None)
     assert not turn_ok(turn, TurnResult(Usage(), NESTED_KEY, 0, delegates=0), None)
     assert not turn_ok(turn, TurnResult(Usage(), "wrong", 0, delegates=2), None)
+    assert not turn_ok(turn, TurnResult(Usage(), NESTED_KEY, 0, delegates=2, nested=0), None)
+    assert turn_ok(turn, TurnResult(Usage(), NESTED_KEY, 0, delegates=2, nested=1), None)
     assert turn_ok(turn, TurnResult(Usage(), NESTED_KEY, 0, delegates=None), None)
+    assert count_nested(TRAIL_NESTED_SAMPLE) == 1 and count_nested(TRAIL_SIBLINGS_SAMPLE) == 0
+    assert count_nested("") == 0
+    # compaction_recall: the last turn has to follow a compaction the trail records for the turn.
+    final = compact.turns[-1]
+    assert [t.min_compactions for t in compact.turns] == [0] * COMPACT_FILES + [1]
+    assert count_compactions(TRAIL_COMPACT_SAMPLE) == 1 and count_compactions("audit trail\n") == 0
+    key = _big_key(1)
+    assert turn_ok(final, TurnResult(Usage(), key, 0, compactions=1), None)
+    assert not turn_ok(final, TurnResult(Usage(), key, 0, compactions=0), None)
+    assert turn_ok(final, TurnResult(Usage(), key, 0, compactions=None), None)
 
     # Whole runs against a stand-in bravebot that reads the fixtures the way the scenario asks.
     scratch = pathlib.Path(tempfile.mkdtemp())
@@ -3045,15 +3141,19 @@ def _selftest_long_runs():
 
         # compaction_recall: the budget is the scenario's and replaces the contestant's, the first turn
         # starts the conversation and the rest resume it.
-        records, seen = run(compact, FAKE_RECALL="1", BRAVEBOT_CONTEXT_BUDGET="999999")
-        assert [r["ok"] for r in records] == [True] * 5, records
+        records, seen = run(compact, FAKE_RECALL="1", FAKE_COMPACT="1", BRAVEBOT_CONTEXT_BUDGET="999999")
+        assert [r["ok"] for r in records] == [True] * (COMPACT_FILES + 1), records
+        assert all("--trace" in s["args"] for s in seen), seen
         assert {s["budget"] for s in seen} == {str(COMPACT_BUDGET)}, seen
         assert "--resume" not in seen[0]["args"] and "--incognito" not in seen[0]["args"]
         assert all(s["args"][s["args"].index("--resume") + 1] == "s-1" for s in seen[1:]), seen
-        assert [r["reads"] for r in records] == [[f"big_{n}.txt"] for n in range(1, 5)] + [[]]
+        assert [r["reads"] for r in records] == [[f"big_{n}.txt"] for n in range(1, COMPACT_FILES + 1)] + [[]]
         assert waits == []
-        records, _ = run(compact)
-        assert [r["ok"] for r in records] == [True] * 4 + [False], "a tool that forgot the key passed"
+        records, _ = run(compact, FAKE_COMPACT="1")
+        assert [r["ok"] for r in records] == [True] * COMPACT_FILES + [False], "a tool that forgot the key passed"
+        # The right value with no compaction in the trail fails.
+        records, _ = run(compact, FAKE_RECALL="1")
+        assert [r["ok"] for r in records] == [True] * COMPACT_FILES + [False], "a run that never compacted passed"
         # A scenario with no environment of its own leaves the contestant's alone.
         records, seen = run(large, BRAVEBOT_CONTEXT_BUDGET="7", FAKE_PAGE="1")
         assert {s["budget"] for s in seen} == {"7"} and "--incognito" in seen[0]["args"], seen
@@ -3077,10 +3177,13 @@ def _selftest_long_runs():
         run_scenario(slow, cold, 0, lambda record: None)
         assert waits == [(1000.0, 1)], waits
 
-        # nested: two `spawn_agent` calls pass and fewer do not, whatever the reply says.
-        for count, passes in (("2", True), ("1", False), ("0", False)):
-            records, _ = run(nested, FAKE_DELEGATES=count)
-            assert records[0]["reply"] == NESTED_KEY and records[0]["ok"] is passes, (count, records)
+        # nested: two delegates, one of them started by the other, and the key pass. Fewer delegates,
+        # or two siblings, do not, whatever the reply says.
+        for count, nest, passes in ((("2", "1", True)), ("2", "0", False), ("1", "1", False),
+                                    ("0", "0", False)):
+            records, seen = run(nested, FAKE_DELEGATES=count, FAKE_NESTED=nest)
+            assert "--trace" in seen[0]["args"], seen
+            assert records[0]["reply"] == NESTED_KEY and records[0]["ok"] is passes, (count, nest, records)
             assert records[0]["delegates"] == int(count)
     finally:
         shutil.rmtree(scratch)

@@ -82,7 +82,7 @@ Read retries from the retry cost lines.
 | `delegate_fanout` | delegates | four delegates started in one turn, each reading one file |
 | `delegate_serial` | delegates | three turns over one conversation, each starting one delegate |
 | `delegate_nested` | delegates | one turn that starts a delegate, which starts a delegate of its own to read a file |
-| `compaction_recall` | compaction | four turns that each read a file of about 19,000 characters under a context budget the conversation passes, then a turn that asks for a value only the first file held |
+| `compaction_recall` | compaction | eight turns that each read a file of about 6,500 characters under a context budget the conversation passes, then a turn that asks for a value only the first file held |
 | `large_output` | output | finding one value in a log of 2,600 lines whose `key:` line is past the first page of a read |
 | `resume_warm` | resume | two turns over one conversation with no wait between them |
 | `resume_after_gap` | resume | the turns of `resume_warm` with a wait longer than the prompt cache lifetime before the second |
@@ -104,8 +104,9 @@ figures are the whole session's. A delegate has its own conversation, so the `ca
 `cache_read` columns on `delegate_fanout` show whether four delegates started together read a
 prefix that is already cached or each write their own.
 
-bravebot reports the `spawn_agent` calls a turn made, and a turn that asks for delegates fails when
-fewer were started, so a contestant cannot win by doing the work inline. The other tools do not
+bravebot reports the delegates a turn started in the `delegates` field of its `--json` result object
+(CLI-12), and a turn that asks for delegates fails when fewer were started, so a contestant cannot win by
+doing the work inline. The other tools do not
 report their sub-agents in a form `bench.py` reads, so they are judged on the reply alone and
 their delegate count shows as 0. Their totals may or may not include sub-agent usage, so compare
 the `delegates` category across tools only after checking that, and that holds for `delegate_nested`
@@ -114,36 +115,45 @@ route, so the delegate scenarios run once per route, and the `delegates` figure 
 shows what delegates cost on that route.
 
 `delegate_nested` asks for a delegate that starts a delegate of its own, and only the inner one is told
-to read `deep.txt`. bravebot's `--json` `calls` lists the `spawn_agent` calls of the nested delegates as
-well as the turn's: the reporter of the command line records every call it is told of and does not look
-at whose it is (`crates/cli/src/progress.rs` `tool_finished`), and the handle a delegate reports through
-forwards each call to the run above it (`crates/agent/src/shared.rs`, the `reports!` macro, and
-`delegation.md` DELEGATE-13 for the same path of the trail). So the turn is solved for bravebot only
-when at least two `spawn_agent` calls were made and the reply has the key. Nesting rests on the
-prompt wording. Two sibling delegates also make two calls, and a call in `--json` carries no depth, so
-the floor counts delegates only and the check does not prove that one delegate started another. The
-reading of the source above is the only support for the nested calls being listed: no sample of the
-real output with a nested delegate was captured here, and the scenario has not been run against a live
-model. A tool that does not report calls is judged on the reply, which only the
-inner delegate's file holds.
+to read `deep.txt`. The turn is solved for bravebot only when two checks hold besides the reply having the
+key. The `delegates` field of `--json` counts every delegate the run started at every level (CLI-12,
+`crates/cli/src/progress.rs` `delegate_started`), and it has to be at least two. The field carries no
+depth, so the nesting is read from the `--trace` trail, which `bench.py` adds to the command of this
+scenario and reads from stderr (CLI-5): a delegate that a delegate started has a number with a dot in it,
+and the trail line `ok      d1 delegate: d1.1 is a ...` names it (DELEGATE-13). The turn has to show at
+least one such delegate, so two sibling delegates do not pass. The scenario has not been run against a
+live model. A tool that does not
+report delegates or a trail is judged on the reply, which only the inner delegate's file holds.
 
 ### Compaction, large output and resume after the cache expired
 
 These three measure what the `multi_turn` scenario does not: a conversation that is shortened, a tool
 result larger than one page, and a turn that finds the prompt cache expired.
 
-`compaction_recall` runs only for bravebot. Its four first turns each read one of four files of 451
+`compaction_recall` runs only for bravebot. Its eight first turns each read one of eight files of 150
 lines and reply with the line count, which only a read gives. The scenario sets
-`BRAVEBOT_CONTEXT_BUDGET` to 20,000 tokens for its commands, a budget a set value keeps over the one the
+`BRAVEBOT_CONTEXT_BUDGET` to 12,000 tokens for its commands, a budget a set value keeps over the one the
 endpoint advertises (COMPACT-9). The budget is meant to be passed while the files are read, so that a
 compaction is made once a cut that gives up more than it keeps exists (COMPACT-8, COMPACT-5). The
-figure is a choice and was not tried against a live model, so whether the run compacts is not known. The
 last turn asks for the value on the `key:` line of `big_1.txt`, which no reply holds, so the answer
 comes from a summary that kept it or from reading the file again, and a tool that lost it fails. The
 cache columns of the last turn show what the compaction cost (COMPACT-12). `bravebot --json` does not
-report a compaction, so the run does not check that one happened. A tool that never compacted and
-kept the whole conversation passes too, and its prompt column is what tells the two apart. No issue
-tracks adding the compaction to `--json` yet.
+report a compaction, but the `--trace` trail does (COMPACT-10, `record_compaction`), so `bench.py` adds
+`--trace` to the commands of this scenario and reads stderr (CLI-5). The last turn fails unless the
+trail of the conversation so far holds a line `ok      compact: round <n>: <k> message(s) summarised, ...`
+of the turn itself, so a tool that never compacted does not pass. A delegate's own compaction line starts
+with its number and is not counted.
+
+The file sizes and the budget are set so that the compaction check can pass against the bench's own
+endpoint, whose stand-in model reads the file it is asked about and answers from the result. Old tool
+results are dropped before a summary is asked for (COMPACT-18), and when that leaves the context under
+the budget no summary is made. Against that endpoint, four files of 451 lines (about 19,000 characters
+each) make no summary at a budget of 20,000 tokens, and eight such files make none at 15,000 or 20,000,
+so a check for a compaction would fail every run. Eight files of 150 lines at 12,000 tokens make three
+summaries before the last turn, and the last turn is answered by reading `big_1.txt` again, since the
+stand-in summary holds no key. This holds for the bench's stand-in endpoint only. Whether a real model,
+whose requests are larger and whose replies differ, compacts at this budget is not verified. If it does
+not, the last turn fails for that model, and the budget or the file count has to change.
 
 `large_output` has `large.log` of 2,600 lines with the `key:` line at line 2,400. A read returns 500
 lines and at most 100,000 characters (READ-2), so the line is past the first page, and only a tool that
@@ -165,7 +175,7 @@ resume after the cache expired: turn 2 of resume_after_gap against turn 2 of res
 
 A route whose cache lasts longer than the wait shows no difference. Codex does not report cache writes,
 so its write figure stays 0. These three scenarios and their prompts have not been run against a live
-model, and `compaction_recall` has not been seen to compact.
+model, and whether `compaction_recall` compacts with a live model is not verified.
 
 Every scenario has a check on the result, so a tool that spends nothing by not doing the work
 fails. Add a scenario by adding a `Scenario` to `scenarios()`.
