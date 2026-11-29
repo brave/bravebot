@@ -7173,8 +7173,16 @@ stage may write, is never used in its place. Where the session has no state dire
 in an incognito session, the start is refused before the sandbox is created and nothing is run.
 
 **A known cost.** A session with no writable state directory cannot start a server in an OpenShell
-sandbox. The policy is passed as a file because nothing confirms that `openshell` takes `--policy`
-from standard input or a descriptor.
+sandbox, and that is the specified behaviour. `openshell` reads `--policy` only from a regular file:
+`parse_document_file` in the `openshell-policy-schema` crate of NVIDIA/OpenShell takes the path's
+metadata and refuses the source with "sandbox policy source is not a regular file" unless it is
+one, and only then opens it. That function and message were read from OpenShell's public source and
+no test here pins them. The path is used as given, so `-` names a file that does not exist, and
+standard input or a descriptor such as `/dev/fd/N` that leads to a pipe is refused. A file elsewhere
+than in the state directory is in a place a stage may write, which is what this clause rules out.
+An anonymous regular file, such as a Linux `memfd` or an unlinked file reached through `/dev/fd/N`,
+is a regular file and a stage cannot replace it. It was not evaluated, and is not used: the choice
+made here is to refuse the start where there is no state directory.
 
 OpenShell inspects the TLS of what the program sends, through a certificate authority the sandbox
 trusts by `SSL_CERT_FILE` and the variables like it. That is how its rules see the host of an HTTPS
@@ -7197,6 +7205,7 @@ such as `/usr/local/bin/python3` matches nothing, since OpenShell matches the bi
 `verified-by: bravebot_sandbox::openshell::a_program_name_that_is_not_utf8_reaches_sandbox_exec_as_its_bytes`
 `verified-by: bravebot_sandbox::openshell::a_real_path_that_is_not_utf8_is_refused_before_any_rule_is_set`
 `verified-by: bravebot_sandbox::openshell::a_start_with_no_directory_for_the_policy_is_refused_and_runs_nothing`
+`verified-by: bravebot_sandbox::openshell::the_host_rules_are_set_with_wait`
 `verified-by: bravebot_sandbox::openshell::a_policy_file_is_never_one_a_stage_planted_under_a_name_it_could_predict`
 `verified-by: bravebot_sandbox::openshell::a_stage_overwriting_the_temporary_directory_does_not_change_the_policy_openshell_reads`
 `verified-by: bravebot_sandbox::openshell::the_policy_directory_is_made_owner_only`
