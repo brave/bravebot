@@ -1767,10 +1767,11 @@ fn a_skill_that_is_not_a_link_still_names_the_files_the_map_vouches_for_in_a_dis
 
 /// LOAD-4: a link that lands in a directory whose name is not text is named no landing, and a
 /// rule about the directory whose name spells the replacement-character rendering of it decides
-/// that directory only (PATH-003). The regression it rejects: the landing being judged and named
-/// on a lossy rendering of its path, so the invalid name is handed to the planner as its
-/// lookalike, or is allowed or denied by what the rules say about the lookalike. Linux only,
-/// because the name has to exist on disk.
+/// that directory only (PATH-003). A skill that lands on a name that is not text is not offered,
+/// since the trust map reads it as untrusted (TRUST-4). The regression it rejects: the landing
+/// being judged and named on a lossy rendering of its path, so the invalid name is handed to the
+/// planner as its lookalike, or is allowed or denied by what the rules say about the lookalike.
+/// Linux only, because the name has to exist on disk.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_landing_whose_name_is_not_text_is_not_named_as_its_lookalike() {
@@ -1813,10 +1814,11 @@ fn a_landing_whose_name_is_not_text_is_not_named_as_its_lookalike() {
 
     let (invalid_landed, lookalike_landed) =
         landings(bravebot_core::permissions::Permissions::default());
+    // The trust map reads a file whose landing is not text as untrusted (TRUST-4), so a skill
+    // found there is dropped from the catalogue, with no landing and no file of it named.
     assert_eq!(
-        invalid_landed,
-        Some((None, Vec::new())),
-        "a landing that is not text was named as its lookalike, or its files were named"
+        invalid_landed, None,
+        "a skill whose landing is not text was offered, or named as its lookalike"
     );
     assert_eq!(
         lookalike_landed,
@@ -1840,9 +1842,7 @@ fn a_landing_whose_name_is_not_text_is_not_named_as_its_lookalike() {
         "a rule about the lookalike did not deny it"
     );
     assert_eq!(
-        invalid_landed,
-        Some((None, Vec::new())),
-        "a rule about the lookalike dropped the skill whose landing is not text, let the landing \
-         be named, or let its files be named"
+        invalid_landed, None,
+        "a rule about the lookalike let the skill whose landing is not text be offered"
     );
 }
