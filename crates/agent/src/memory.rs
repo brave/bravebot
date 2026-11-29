@@ -474,6 +474,7 @@ pub struct Record {
 impl Record {
     /// The record for the directory whose map key is `directory`, inside `home`.
     pub fn new(home: &Path, directory: &str) -> Self {
+        crate::home::adopt_earlier_key(&home.join(UNTRUSTED), Path::new(directory), ".jsonl");
         Self {
             path: home.join(UNTRUSTED).join(format!(
                 "{}.jsonl",

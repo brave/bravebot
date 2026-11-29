@@ -184,6 +184,8 @@ impl Store {
     /// crate takes it: a library that reached for `$HOME` behind its callers' backs would make
     /// every test that writes a file depend on whatever the developer happened to have installed.
     pub fn new(home: &Path, workspace: &Path) -> Self {
+        crate::home::adopt_earlier_key(&home.join(FINDINGS), workspace, ".jsonl");
+        crate::home::adopt_earlier_key(&home.join(FINDINGS).join(ACCEPTED), workspace, ".jsonl");
         let file = format!("{}.jsonl", crate::home::key_for(workspace));
         Self {
             path: home.join(FINDINGS).join(&file),
