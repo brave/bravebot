@@ -6788,6 +6788,80 @@ fn a_fixer_naming_the_weather(home: &Scratch) {
     .expect("write the definition");
 }
 
+/// DELEGATE-19: a `tools:` line names this program's tools and not a server's, so a delegate whose
+/// line names `read_file` and whose `mcpServers:` line names the weather server is offered the
+/// server's tool and its call is not answered as an unknown tool: it is put to the person and the
+/// server hears it. The regression it rejects is a `tools:` line that refuses by name every tool
+/// it does not list, a server's included.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_whose_tools_line_names_no_server_tool_still_calls_the_server_it_names() {
+    let scratch = Scratch::new("delegate-line-and-server");
+    let home = Scratch::new("delegate-line-and-server-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("scout.md"),
+        "---\nname: scout\ndescription: Looks things up.\nkind: worker\ntools: read_file\n\
+         mcpServers: weather\n---\n\nSCOUT-BY-DEFINITION\n",
+    )
+    .expect("write the definition");
+    let (url, server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let _ = methods(&server);
+    let spawn = format!(r#"{{"kind":"scout","task":"{DELEGATED}"}}"#);
+    let (endpoint, chat) = serve_chat_by_marker(vec![
+        (
+            PARENT,
+            vec![
+                tool_request("spawn_agent", &spawn),
+                reply_with("waiting"),
+                reply_with("the delegate reported"),
+            ],
+        ),
+        (
+            DELEGATED,
+            vec![
+                tool_request(FORECAST, r#"{"city":"Paris"}"#),
+                reply_with("looked it up"),
+            ],
+        ),
+    ]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new(PARENT)
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session)),
+        &mut asked,
+    );
+    let sent = rounds(&chat);
+    let delegate: Vec<&String> = sent
+        .iter()
+        .filter(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+        .collect();
+    assert!(
+        delegate
+            .first()
+            .is_some_and(|body| body.contains("SCOUT-BY-DEFINITION") && body.contains(FORECAST)),
+        "the delegate did not run under the definition with the server's tool offered, so this says nothing"
+    );
+    assert!(
+        !delegate.iter().any(|body| body.contains("no such tool")),
+        "the delegate's call to a server's tool was answered as an unknown tool"
+    );
+    assert_eq!(
+        asked.calls.len(),
+        1,
+        "the delegate's call was not put to the person"
+    );
+    assert_eq!(
+        methods(&server),
+        ["tools/call"],
+        "the server did not hear the call"
+    );
+}
+
 /// A delegate's definition narrows the servers its parent holds (`delegation.md` DELEGATE-24). The
 /// turn holds both servers and is offered both tools, and the worker it spawns under a definition
 /// naming the weather server is offered that one's tool and not the other's.

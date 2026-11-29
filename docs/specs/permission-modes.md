@@ -633,6 +633,8 @@ said.
 `verified-by: bravebot_agent::delegate_sandbox_lists::a_bypass_worker_is_kept_inside_the_workspace_where_the_person_asked`
 `verified-by: bravebot_agent::delegate_sandbox_lists::a_delegate_whose_definition_leaves_out_write_file_cannot_call_it`
 `verified-by: bravebot_agent::delegate_sandbox_lists::a_delegate_cannot_call_a_tool_its_tools_line_leaves_out_though_one_it_shares_a_capability_with_is_named`
+`verified-by: bravebot_agent::delegate_sandbox_lists::a_delegate_whose_line_names_read_file_is_refused_every_other_tool_of_its_group_by_name`
+`verified-by: bravebot_agent::delegate_sandbox_lists::a_delegate_whose_line_names_run_is_refused_read_output_and_job_output_by_name`
 `verified-by: bravebot_agent::turn::a_definition_names_the_delegate_a_turn_runs_and_says_what_it_is_for`
 `verified-by: bravebot_agent::turn::a_delegate_runs_its_programs_under_the_mode_of_the_turn_that_spawned_it`
 

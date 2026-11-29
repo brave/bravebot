@@ -336,6 +336,69 @@ fn a_delegate_cannot_call_a_tool_its_tools_line_leaves_out_though_one_it_shares_
     }
 }
 
+/// MODE-9, DELEGATE-19: the refusal covers every tool that shares `FileRead` with the one a `tools:`
+/// line names, not `list_files` alone. A delegate whose line names `read_file` is answered `error:
+/// no such tool '<name>'` for `search`, `read_git`, `repo_map` and `spawn_processor`, the last of
+/// which hands a file to a model that reads it. The control is the same definition without the
+/// line, whose calls are not answered as unknown tools.
+///
+/// The regression it rejects is dispatch narrowed for `list_files` and left open for the rest of the
+/// group, for example a refusal that names one tool or that compares the call's capability with the
+/// line's and not its name.
+#[test]
+fn a_delegate_whose_line_names_read_file_is_refused_every_other_tool_of_its_group_by_name() {
+    let names = ["search", "read_git", "repo_map", "spawn_processor"];
+    for (kind, line, refused) in [
+        ("wide-group", "", false),
+        ("narrow-group", "tools: read_file\n", true),
+    ] {
+        let calls: Vec<(&str, &str)> = names.iter().map(|name| (*name, "{}")).collect();
+        let (_scratch, bodies) = a_delegate_calls(kind, line, &calls);
+        for name in names {
+            assert_eq!(
+                bodies
+                    .iter()
+                    .any(|body| body.contains(&format!("no such tool '{name}'"))),
+                refused,
+                "{kind}: the delegate's {name} call did not follow its definition's tools line"
+            );
+        }
+    }
+}
+
+/// MODE-9, DELEGATE-19: a delegate whose `tools:` line names `run` and not `read_output` or
+/// `job_output` is answered `error: no such tool` for those two, though the line selects the
+/// `ShellExec` capability they gate under. The control is the same definition without the line,
+/// whose calls to them are not answered as unknown tools.
+///
+/// The regression it rejects is a line that selects a capability and so leaves every tool gated
+/// under it callable by name.
+#[test]
+fn a_delegate_whose_line_names_run_is_refused_read_output_and_job_output_by_name() {
+    for (kind, line, refused) in [
+        ("wide-shell", "", false),
+        ("narrow-shell", "tools: run\n", true),
+    ] {
+        let (_scratch, bodies) = a_delegate_calls(
+            kind,
+            line,
+            &[
+                ("read_output", r#"{"ref":"ref:0"}"#),
+                ("job_output", r#"{"job":"job-0"}"#),
+            ],
+        );
+        for name in ["read_output", "job_output"] {
+            assert_eq!(
+                bodies
+                    .iter()
+                    .any(|body| body.contains(&format!("no such tool '{name}'"))),
+                refused,
+                "{kind}: the delegate's {name} call did not follow its definition's tools line"
+            );
+        }
+    }
+}
+
 /// One delegate from a definition holding `line` of front matter, which makes `calls` in order, in
 /// a workspace holding `notes.txt` and a file only a listing names, and the requests the model was
 /// sent.

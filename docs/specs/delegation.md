@@ -1203,6 +1203,10 @@ or write files.
 `verified-by: bravebot_core::delegate::a_definition_can_only_narrow_what_its_kind_holds`
 `verified-by: bravebot_core::delegate::naming_tools_drops_the_capabilities_no_named_tool_reaches`
 `verified-by: bravebot_agent::delegate_sandbox_lists::a_delegate_cannot_call_a_tool_its_tools_line_leaves_out_though_one_it_shares_a_capability_with_is_named`
+`verified-by: bravebot_agent::delegate_sandbox_lists::a_delegate_whose_line_names_read_file_is_refused_every_other_tool_of_its_group_by_name`
+`verified-by: bravebot_agent::delegate_sandbox_lists::a_delegate_whose_line_names_run_is_refused_read_output_and_job_output_by_name`
+`verified-by: bravebot_agent::mcp::a_delegate_whose_tools_line_names_no_server_tool_still_calls_the_server_it_names`
+`verified-by: bravebot_agent::turn::a_run_of_reads_ends_at_a_read_the_tools_line_leaves_out`
 `verified-by: bravebot_core::delegate::a_definition_narrowed_to_one_tool_can_still_reach_the_endpoint`
 `verified-by: bravebot_core::delegate::a_definition_that_names_no_tools_holds_its_kinds_own_set`
 `verified-by: bravebot_core::delegate::a_name_that_is_not_a_tool_selects_no_capability`

@@ -12214,6 +12214,37 @@ mod tests {
                 0
             );
         }
+
+        /// TURN-10, DELEGATE-19: a run of reads ends at a read the turn's `tools:` line leaves out,
+        /// so a delegate whose line names `read_file` has no `list_files` or `search` read ahead,
+        /// though its kind holds them. The control is the same two calls with no line, which run
+        /// together, and a line that names both.
+        ///
+        /// The regression it rejects: a read-ahead that leaves out the delegate's line and runs a
+        /// read the dispatch then refuses.
+        #[test]
+        fn a_run_of_reads_ends_at_a_read_the_tools_line_leaves_out() {
+            let none = bravebot_config::hooks::Hooks::default();
+            let repeats = crate::repeated_call::Repeats::default();
+            let run = |confined_to: Option<&[String]>| {
+                reads_that_run_together(
+                    &calls(&["list_files", "search"]),
+                    &repeats,
+                    confined_to,
+                    None,
+                    &none,
+                    &crate::plugin_hooks::PluginHooks::default(),
+                )
+            };
+            let only_reading = ["read_file".to_string()];
+            let both = ["list_files".to_string(), "search".to_string()];
+            let one = ["search".to_string()];
+
+            assert_eq!(run(None), 2, "the control did not run together");
+            assert_eq!(run(Some(&both)), 2);
+            assert_eq!(run(Some(&only_reading)), 0);
+            assert_eq!(run(Some(&one)), 0);
+        }
     }
 
     /// The driver's sentences about how a delegate ended come from two driver-held counts and one
