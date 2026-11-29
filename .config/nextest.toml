@@ -22,3 +22,13 @@ path = "junit.xml"
 filter = 'binary(usability)'
 slow-timeout = { period = "60s", terminate-after = 15 }
 success-output = "final"
+
+# The tests in `delegate_sandbox_lists` share the directory `places()` removes and makes again on
+# first use in each process. nextest runs each test as a process of its own, so two of them
+# overlapping delete each other's directories. They run one at a time.
+[test-groups]
+delegate-lists = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'binary(delegate_sandbox_lists)'
+test-group = 'delegate-lists'
