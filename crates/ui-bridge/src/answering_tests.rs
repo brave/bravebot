@@ -196,10 +196,16 @@ fn only_the_kinds_an_attached_client_can_answer_are_asked() {
     );
     assert!(
         turn.running
-            .answer(request, Reply::Write(Decision::Approve))
+            .answer(request, Reply::Write(WriteDecision::approve()))
     );
     let reply = turn.settled(asking);
-    assert!(matches!(reply, Some(Reply::Write(Decision::Approve))));
+    assert!(matches!(
+        reply,
+        Some(Reply::Write(WriteDecision {
+            decision: Decision::Approve,
+            ..
+        }))
+    ));
 }
 
 /// The loss of every client that could answer, after a question is registered, refuses that
@@ -327,7 +333,13 @@ fn narrowing_sets_who_can_answer_before_it_looks_for_a_question_to_refuse() {
 
     let reply = turn.settled(asking);
     assert!(
-        matches!(reply, None | Some(Reply::Write(Decision::Reject))),
+        matches!(
+            reply,
+            None | Some(Reply::Write(WriteDecision {
+                decision: Decision::Reject,
+                ..
+            }))
+        ),
         "{reply:?}"
     );
     assert!(turn.waiting().is_none(), "a question waits for nobody");
@@ -883,7 +895,7 @@ fn an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it() {
             let request = shown["request"].as_u64().expect("a number");
             assert!(
                 turn.running
-                    .answer(request, Reply::Write(Decision::Approve))
+                    .answer(request, Reply::Write(WriteDecision::approve()))
             );
             decided
                 .recv_timeout(PATIENCE)
@@ -957,7 +969,7 @@ fn a_question_only_a_local_connection_may_answer_is_refused_when_the_last_one_go
             assert!(turn.waiting().is_some());
             assert!(
                 turn.running
-                    .answer(request, Reply::Write(Decision::Approve))
+                    .answer(request, Reply::Write(WriteDecision::approve()))
             );
             decided
                 .recv_timeout(PATIENCE)
@@ -1037,7 +1049,7 @@ fn a_device_cannot_answer_a_question_it_is_not_offered_however_soon_it_replies()
         let mut consumed = false;
         let from_device = turn.running.answer_from(
             1,
-            Reply::Write(Decision::Approve),
+            Reply::Write(WriteDecision::approve()),
             crate::running::Replier::Device,
             || consumed = true,
         );
@@ -1046,7 +1058,8 @@ fn a_device_cannot_answer_a_question_it_is_not_offered_however_soon_it_replies()
             assert!(!consumed, "the refused answer was recorded");
             assert!(turn.waiting().is_some(), "the question was consumed");
             assert!(
-                turn.running.answer(1, Reply::Write(Decision::Approve)),
+                turn.running
+                    .answer(1, Reply::Write(WriteDecision::approve())),
                 "a local answer was refused"
             );
         } else {
