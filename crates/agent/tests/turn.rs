@@ -14471,7 +14471,7 @@ fn a_search_may_name_one_file_as_its_target_through_the_tool() {
 /// each row as `line:text` or `line-text`. The path is not repeated in front of any row, which is
 /// what made a 107 KB result of one file 57% path.
 ///
-/// A wrong implementation prints `path:line:text` for every row as before, drops the path from the
+/// A wrong implementation prints `path:line:text` for every row, drops the path from the
 /// result altogether so the rows name no file, or applies the short form to a directory search,
 /// which is covered by the sibling case below.
 #[test]
