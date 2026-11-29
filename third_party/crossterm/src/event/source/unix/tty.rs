@@ -251,6 +251,7 @@ impl Parser {
             self.buffer.push(*byte);
 
             match parse_event(&self.buffer, more) {
+                Ok(Some(InternalEvent::Ignored)) => self.buffer.clear(),
                 Ok(Some(ie)) => {
                     self.internal_events.push_back(ie);
                     self.buffer.clear();

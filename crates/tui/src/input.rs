@@ -749,6 +749,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn keys_a_startup_query_read_are_handed_to_the_event_reader_in_order() {
+        let _queue = HAND_BACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         hand_back(b"a\x1b[A\r");
         let read: Vec<TermEvent> = (0..3)
             .map(|_| event::read().expect("a handed-back event is queued"))
@@ -770,6 +771,53 @@ mod tests {
             "a sequence cut short is said to be lost"
         );
         assert_eq!(take_lost_at_startup(), 0, "and said once");
+    }
+
+    /// The event reader's queue and the lost-at-start-up counter are process globals, so the tests
+    /// that hand bytes back and read them out take this lock and do not interleave.
+    #[cfg(unix)]
+    static HAND_BACK_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// INPUT-54. The terminal's reply to the Kitty graphics query can arrive after the wait for it
+    /// has ended, and is then read as input. It makes no key, and nothing is left for `read`.
+    /// Rejects: reading `ESC _` as Alt held with the keys after it, which types `_Gi=31;OK` and a
+    /// backslash into the input box.
+    #[cfg(unix)]
+    #[test]
+    fn a_late_reply_to_the_graphics_query_makes_no_keys() {
+        let _queue = HAND_BACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        hand_back(b"\x1b_Gi=31;OK\x1b\\");
+        assert_eq!(take_lost_at_startup(), 0, "the reply is not lost keys");
+        // `poll` would reach for a terminal a test lacks when nothing is queued, so a marker key
+        // handed back after the reply shows that nothing was queued by the reply: it reads first.
+        hand_back(b"z");
+        assert_eq!(
+            event::read().ok(),
+            Some(key(KeyCode::Char('z'))),
+            "the marker is read first"
+        );
+    }
+
+    /// INPUT-54. Keys typed after a late reply are the only events, in the order typed.
+    /// Rejects: dropping the keys that follow the reply with it, and keeping the reply's bytes
+    /// in front of them.
+    #[cfg(unix)]
+    #[test]
+    fn keys_typed_after_a_late_reply_to_the_graphics_query_are_read_in_order() {
+        let _queue = HAND_BACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        hand_back(b"\x1b_Gi=31;OK\x1b\\hi");
+        assert_eq!(take_lost_at_startup(), 0, "nothing was lost");
+        let read: Vec<Option<TermEvent>> = (0..2).map(|_| event::read().ok()).collect();
+        assert_eq!(
+            read,
+            vec![Some(key(KeyCode::Char('h'))), Some(key(KeyCode::Char('i')))]
+        );
+        hand_back(b"z");
+        assert_eq!(
+            event::read().ok(),
+            Some(key(KeyCode::Char('z'))),
+            "nothing else was queued"
+        );
     }
 
     /// The Windows form of the test above: what a start-up query read off the console comes

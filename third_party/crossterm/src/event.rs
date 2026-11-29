@@ -272,6 +272,7 @@ pub fn push_input(bytes: &[u8]) -> usize {
     for (index, byte) in bytes.iter().enumerate() {
         sequence.push(*byte);
         match parse_event(&sequence, index + 1 < bytes.len()) {
+            Ok(Some(InternalEvent::Ignored)) => sequence.clear(),
             Ok(Some(event)) => {
                 reader.push(event);
                 sequence.clear();
@@ -1581,6 +1582,10 @@ pub(crate) enum InternalEvent {
     /// Attributes and architectural class of the terminal.
     #[cfg(unix)]
     PrimaryDeviceAttributes,
+    /// Bytes that are no event, such as an application program command. The parser consumes
+    /// them and the reader never holds one.
+    #[cfg(unix)]
+    Ignored,
 }
 
 #[cfg(test)]

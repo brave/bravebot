@@ -75,17 +75,10 @@ pub(crate) fn parse_event(
                     }
                     b'[' => parse_csi(buffer),
                     b'\x1B' => Ok(Some(InternalEvent::Event(Event::Key(KeyCode::Esc.into())))),
-                    _ => parse_event(&buffer[1..], input_available).map(|event_option| {
-                        event_option.map(|event| {
-                            if let InternalEvent::Event(Event::Key(key_event)) = event {
-                                let mut alt_key_event = key_event;
-                                alt_key_event.modifiers |= KeyModifiers::ALT;
-                                InternalEvent::Event(Event::Key(alt_key_event))
-                            } else {
-                                event
-                            }
-                        })
-                    }),
+                    // An application program command, `ESC _ ... ESC \`, such as a terminal's
+                    // reply to the Kitty graphics query. Past the bound it is read as keys again.
+                    b'_' if buffer.len() <= APC_BOUND => parse_apc(buffer, input_available),
+                    _ => parse_alt(buffer, input_available),
                 }
             }
         }
@@ -122,6 +115,40 @@ pub(crate) fn parse_event(
                 .map(Event::Key)
                 .map(InternalEvent::Event)
         }),
+    }
+}
+
+/// The most bytes of an application program command that are waited for. A command that is not
+/// terminated within it is read as keys, so that it cannot take the typing that follows for ever.
+pub(crate) const APC_BOUND: usize = 4096;
+
+/// Parses the keys after `ESC` as the same keys with Alt held.
+fn parse_alt(buffer: &[u8], input_available: bool) -> io::Result<Option<InternalEvent>> {
+    parse_event(&buffer[1..], input_available).map(|event_option| {
+        event_option.map(|event| {
+            if let InternalEvent::Event(Event::Key(key_event)) = event {
+                let mut alt_key_event = key_event;
+                alt_key_event.modifiers |= KeyModifiers::ALT;
+                InternalEvent::Event(Event::Key(alt_key_event))
+            } else {
+                event
+            }
+        })
+    })
+}
+
+/// Parses an application program command, `ESC _ ... ESC \`. The whole command is consumed and
+/// produces `InternalEvent::Ignored`. Until the `ESC \` that ends it arrives the parser waits for
+/// more bytes, except that `ESC _` with nothing more waiting is Alt+_ pressed alone.
+fn parse_apc(buffer: &[u8], input_available: bool) -> io::Result<Option<InternalEvent>> {
+    assert!(buffer.starts_with(b"\x1B_")); // ESC _
+
+    if buffer[2..].windows(2).any(|pair| pair == b"\x1B\\") {
+        Ok(Some(InternalEvent::Ignored))
+    } else if buffer.len() == 2 && !input_available {
+        parse_alt(buffer, input_available)
+    } else {
+        Ok(None)
     }
 }
 
@@ -1500,6 +1527,101 @@ mod tests {
                 KeyCode::PageDown,
                 KeyModifiers::CONTROL,
                 KeyEventKind::Release,
+            )))),
+        );
+    }
+
+    /// Feeds `bytes` one at a time as `Parser::advance` does and returns the events it queues.
+    fn feed(bytes: &[u8]) -> Vec<InternalEvent> {
+        let mut buffer = Vec::new();
+        let mut events = Vec::new();
+        for (index, byte) in bytes.iter().enumerate() {
+            buffer.push(*byte);
+            match parse_event(&buffer, index + 1 < bytes.len()) {
+                Ok(Some(InternalEvent::Ignored)) => buffer.clear(),
+                Ok(Some(event)) => {
+                    events.push(event);
+                    buffer.clear();
+                }
+                Ok(None) => {}
+                Err(_) => buffer.clear(),
+            }
+        }
+        events
+    }
+
+    const KITTY_REPLY: &[u8] = b"\x1B_Gi=31;OK\x1B\\";
+
+    #[test]
+    fn test_application_program_command_is_ignored() {
+        assert_eq!(
+            parse_event(KITTY_REPLY, false).unwrap(),
+            Some(InternalEvent::Ignored),
+        );
+        assert_eq!(
+            parse_event(KITTY_REPLY, true).unwrap(),
+            Some(InternalEvent::Ignored),
+        );
+    }
+
+    #[test]
+    fn test_unterminated_application_program_command_waits() {
+        assert_eq!(parse_event(b"\x1B_Gi=31;OK", true).unwrap(), None);
+        assert_eq!(parse_event(b"\x1B_Gi=31;OK\x1B", true).unwrap(), None);
+    }
+
+    #[test]
+    fn test_every_prefix_of_a_reply_waits_or_is_alt_underscore() {
+        let alt_underscore = Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+            KeyCode::Char('_'),
+            KeyModifiers::ALT,
+        ))));
+        for end in 2..KITTY_REPLY.len() {
+            let prefix = &KITTY_REPLY[..end];
+            assert_eq!(parse_event(prefix, true).unwrap(), None, "{prefix:?}");
+            let alone = parse_event(prefix, false).unwrap();
+            if end == 2 {
+                assert_eq!(alone, alt_underscore);
+            } else {
+                assert_eq!(alone, None, "{prefix:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_alt_underscore_pressed_alone_is_a_key() {
+        assert_eq!(
+            parse_event(b"\x1B_", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Char('_'),
+                KeyModifiers::ALT
+            )))),
+        );
+        assert_eq!(parse_event(b"\x1B_", true).unwrap(), None);
+    }
+
+    #[test]
+    fn test_reply_then_typing_makes_only_the_typing() {
+        let mut bytes = KITTY_REPLY.to_vec();
+        bytes.push(b'a');
+        assert_eq!(
+            feed(&bytes),
+            vec![InternalEvent::Event(Event::Key(KeyCode::Char('a').into()))],
+        );
+        assert_eq!(feed(KITTY_REPLY), vec![]);
+    }
+
+    #[test]
+    fn test_unterminated_application_program_command_past_the_bound_is_read_as_keys() {
+        let mut buffer = b"\x1B_".to_vec();
+        buffer.resize(APC_BOUND, b'x');
+        assert_eq!(parse_event(&buffer, true).unwrap(), None);
+        buffer.push(b'x');
+        assert_eq!(
+            parse_event(&buffer, true).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Char('_'),
+                KeyModifiers::ALT
             )))),
         );
     }
