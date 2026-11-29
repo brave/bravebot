@@ -971,6 +971,9 @@ message that arrives as a separate turn.
 `verified-by: bravebot_ui_bridge::wire::a_note_sent_with_a_write_answer_is_kept`
 `verified-by: bravebot_ui_bridge::wire::a_blank_or_non_string_note_is_no_note`
 `verified-by: bravebot_ui_bridge::wire::a_note_from_the_wire_is_one_line_and_cut_at_the_limit`
+`verified-by: bravebot_ui_bridge::answering_tests::a_noted_write_answer_reaches_the_agent_with_its_note`
+`verified-by: bravebot_ui_bridge::answering_tests::a_noted_run_answer_reaches_the_agent_with_its_note`
+`verified-by: bravebot_ui_bridge::answering_tests::a_noted_call_answer_reaches_the_agent_with_its_note`
 `verified-by: bravebot_ui_bridge::wire::a_standing_run_or_call_answer_carries_no_note`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/answer-note.test.mjs holds that the write, run and call cards draw the note toggle and the other cards do not, that Enter in a card's field and its reject send the no with the note, that its plain approve sends the yes with the note, that the field takes at most 500 characters, that a standing answer is shut while the field holds text, and that the decided line repeats the note; make check-ui runs it)`
 `verified-by: bravebot_core::policy::a_note_is_the_persons_own_and_is_handed_on_once`
