@@ -1119,9 +1119,52 @@ run ends, the two stops and a clock. Nothing a delegate read and nothing a model
 prefix: one of another kind, one of another definition, and a checkout's delegate beside one in the
 working directory. Delegates started by separate calls do not wait for each other.
 
+**Not shared with the parent.** A delegate's tools and system prompt are not the parent's. The
+parent's list holds tools a delegate is not offered ([DELEGATE-4](#DELEGATE-4) fixes a delegate's
+tools by its kind's capabilities), among them the write tools that [DELEGATE-31](#DELEGATE-31) keeps
+from a reader and a checker. [DELEGATE-35](#DELEGATE-35) adds nothing to a delegate's list to make
+it like another list. The parent's system prompt is written for a person
+(`Preamble::for_a_person`), and a delegate's says it has nobody to ask.
+
+Offering a delegate the parent's whole list and refusing the calls its kind lacks would make the
+leading bytes alike, and would offer a reader a write it is then refused. The reviewing rules and
+the routing rule do not forbid that design. Under the four shapes of
+`docs/development/reviewing-for-the-rule.md` it adds no branch on untrusted bytes (shape 1) and no
+`declassify` or `Labelled` (shapes 3 and 4), because the list and the refusal read the capabilities
+the driver fixed before the run, which is what [DELEGATE-31](#DELEGATE-31) says its check reads.
+The kinds are not among the eleven places that document lists as branching on untrusted bytes.
+[ROUTE-5](routing.md#ROUTE-5) refuses an action whose capability was not granted. The design is not
+built because [DELEGATE-4](#DELEGATE-4), [DELEGATE-31](#DELEGATE-31) and
+[DELEGATE-35](#DELEGATE-35) say otherwise. Widening a delegate's list changes
+[DELEGATE-35](#DELEGATE-35) first, and then the other two clauses.
+
+**What is not known about the bench cost.** Whether the difference between a delegate's prompt and
+the parent's caused the cache writes in the token-bench rows is not known. The rows hold only
+per-turn sums, so the cache write of a delegate's first request cannot be told from the parent's.
+The test `the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_parents`
+measures one thing: on the gateway stand-in, the delegates of one call write one prefix between
+them, and that prefix is no larger than the parent's. It shows that the delegates of one call share
+one prefix in bytes on that wire. It does not show what a delegate's own prefix costs against the
+parent's in tokens on Anthropic or Bedrock. That needs a bench run that records the cache read and
+write of each request.
+
+**The known limits stay.** A delegate of another kind holds other capabilities
+([DELEGATE-4](#DELEGATE-4)), so its list differs by design. One of another definition has a
+different prompt body ([DELEGATE-5](#DELEGATE-5)), which only that file may supply. A checkout's
+delegate differs from one in the working directory because it works somewhere else. Making any pair
+alike would drop information a delegate needs or add a tool its kind does not hold. Delegates of
+separate calls that run one after the other need no wait: the earlier call's first request has
+returned, so a later delegate of the same kind reads the prefix it wrote for as long as the entry
+lives. In the token-bench run of 2026-11-26, the later turns of `delegate_serial` wrote 3,311 to
+3,864 tokens each. No test pins this. Separate calls whose delegates start together each write,
+since the wait covers one call's delegates only. That case stays a limit until a measurement shows
+it is common.
+
 `verified-by: bravebot_agent::turn::delegates_of_one_call_send_the_same_tools_and_system_prompt`
 `verified-by: bravebot_agent::turn::delegates_in_checkouts_of_one_call_are_told_their_checkout_in_the_first_message`
 `verified-by: bravebot_agent::delegate::the_others_of_a_call_wait_for_the_first_request_and_no_longer`
+`verified-by: bravebot_agent::turn::the_others_of_a_call_ask_nothing_while_the_first_delegates_first_request_is_out`
+`verified-by: bravebot_agent::turn::the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_parents`
 
 ## Definitions
 

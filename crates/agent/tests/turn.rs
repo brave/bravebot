@@ -73623,6 +73623,172 @@ fn delegates_of_one_call_send_the_same_tools_and_system_prompt() {
     }
 }
 
+/// DELEGATE-35. The other delegates of a call send no request before the first delegate's
+/// first request has been answered. The answer to the first delegate is held until the second has
+/// asked, which only a second that sent at once can have done: a second that waits for the first
+/// answer cannot ask while the first is held, so the hold ends at its bound with the second never
+/// having asked and the order flag stays false. The wait is the whole point of the order, since a
+/// second request sent while the first is out is a miss that writes the prefix again.
+///
+/// Rejects: a follower that sends its first request without waiting for the lead's answer.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_others_of_a_call_ask_nothing_while_the_first_delegates_first_request_is_out() {
+    let scratch = Scratch::new("delegate-first-request-order");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received, second_asked_while_first_was_held) = serve_by_marker_in(
+        vec![
+            (
+                "FAN-OUT-IN-ORDER",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"SHARED-HALF","each":["ENTRY-NORTH","ENTRY-SOUTH"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("both answered"),
+                    reply_with("both answered"),
+                ],
+            ),
+            ("ENTRY-NORTH", vec![reply_with("north is done")]),
+            ("ENTRY-SOUTH", vec![reply_with("south is done")]),
+        ],
+        Order::After {
+            held: "ENTRY-NORTH",
+            after: "ENTRY-SOUTH",
+            asked: 1,
+        },
+    );
+    let mut reporter = Watched::default();
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("FAN-OUT-IN-ORDER"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    assert!(
+        !second_asked_while_first_was_held.load(Ordering::SeqCst),
+        "the second delegate sent its first request while the first delegate's was still out"
+    );
+    let bodies = every_request(&received);
+    let at = |marker: &str| {
+        bodies
+            .iter()
+            .position(|body| body.contains(marker) && !body.contains("FAN-OUT-IN-ORDER"))
+    };
+    assert!(
+        at("ENTRY-NORTH").expect("the first delegate asked")
+            < at("ENTRY-SOUTH").expect("the second delegate asked"),
+        "the second delegate's request reached the service before the first's"
+    );
+}
+
+/// The bytes a prompt cache that matches from the first byte would write for each request of
+/// `prefixes`, in order: what is left of a request after the longest start it shares with any
+/// earlier request.
+fn bytes_a_cache_would_write(prefixes: &[String]) -> Vec<usize> {
+    prefixes
+        .iter()
+        .enumerate()
+        .map(|(at, prefix)| {
+            let shared = prefixes[..at]
+                .iter()
+                .map(|earlier| {
+                    prefix
+                        .bytes()
+                        .zip(earlier.bytes())
+                        .take_while(|(a, b)| a == b)
+                        .count()
+                })
+                .max()
+                .unwrap_or(0);
+            prefix.len() - shared
+        })
+        .collect()
+}
+
+/// DELEGATE-35. Four delegates of one call write no more into a prompt cache between them
+/// than the first of them would alone, and that is not more than the parent's own prefix. The
+/// cache is modelled as one that matches each request from its first byte, in the order tools then
+/// system prompt, as the services do; a request's write is what follows the longest start it shares
+/// with an earlier request.
+///
+/// Rejects: a byte that differs between the delegates of a call, in the tools or the system
+/// prompt, which makes each of them write the prefix.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_parents() {
+    let scratch = Scratch::new("delegate-call-writes");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let entries: &[&'static str] = &["ENTRY-ONE", "ENTRY-TWO", "ENTRY-THREE", "ENTRY-FOUR"];
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "FAN-OUT-THE-WRITES",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"SHARED-HALF","each":["ENTRY-ONE","ENTRY-TWO","ENTRY-THREE","ENTRY-FOUR"]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("answered"),
+                reply_with("answered"),
+                reply_with("answered"),
+                reply_with("answered"),
+                reply_with("answered"),
+            ],
+        ),
+        ("ENTRY-ONE", vec![reply_with("one is done")]),
+        ("ENTRY-TWO", vec![reply_with("two is done")]),
+        ("ENTRY-THREE", vec![reply_with("three is done")]),
+        ("ENTRY-FOUR", vec![reply_with("four is done")]),
+    ]);
+    let mut reporter = Watched::default();
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("FAN-OUT-THE-WRITES"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let bodies = every_request(&received);
+    let standing = |sent: &serde_json::Value| format!("{}{}", sent["tools"], sent["messages"][0]);
+    let parent = bodies
+        .iter()
+        .find(|body| body.contains("FAN-OUT-THE-WRITES"))
+        .map(|body| serde_json::from_str::<serde_json::Value>(body).expect("JSON"))
+        .expect("the parent asked");
+    let firsts = first_requests_of_a_fan_out(&bodies, "FAN-OUT-THE-WRITES", entries);
+    let mut prefixes = vec![standing(&parent)];
+    prefixes.extend(firsts.iter().map(|(_, first)| standing(first)));
+
+    let writes = bytes_a_cache_would_write(&prefixes);
+    let parents_prefix = writes[0];
+    let delegates: usize = writes[1..].iter().sum();
+    assert!(
+        delegates <= parents_prefix,
+        "the four delegates wrote {delegates} bytes against the parent's {parents_prefix}: {writes:?}"
+    );
+    assert!(
+        writes[2..].iter().all(|&written| written == 0),
+        "a delegate after the first wrote a prefix of its own: {writes:?}"
+    );
+}
+
 /// DELEGATE-35, CHECKOUT-7. Two workers in checkouts of their own, started by one call, send the
 /// same tools and system prompt, and each is told its own checkout's path in its first user
 /// message. The paths differ, so either one in the system prompt ends the prefix the two share.

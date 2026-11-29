@@ -21098,6 +21098,68 @@ fn a_resumed_process_sends_the_system_message_and_tools_a_new_one_does() {
     }
 }
 
+/// BACKEND-27, INSTR-9: the two requests of a turn that makes one tool call send the same
+/// tool schemas and the same system message, in a recorded session and under `--incognito`, and
+/// the two modes send the same ones. A prompt cache is matched from the first byte of a request,
+/// so a byte that differs in either between the requests of one turn, or between the modes, makes
+/// the second request write what the first one wrote. The requests as a whole differ (the second
+/// carries the call and its result), so the comparison is of the standing prefix alone.
+///
+/// Rejects: a tool list or system message that is built again for each round with something that
+/// changes between rounds, such as the number of rounds so far or a time, and one that the
+/// incognito flag changes.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn both_requests_of_a_one_read_turn_send_the_same_tools_and_system_message_in_either_mode() {
+    let (gateway, scratch, cwd) = a_project_whose_notes_the_model_reads("cli-running-two-requests");
+    let mut sent_by_mode = Vec::new();
+    for flags in [&[][..], &["--incognito"][..]] {
+        let _ = requests(&gateway);
+        let mut arguments = vec![
+            "--trust-workspace",
+            "--json",
+            "--dangerously-skip-permissions",
+        ];
+        arguments.extend_from_slice(flags);
+        arguments.extend_from_slice(&["-p", "read the notes"]);
+        let output = bravebot_started_in(&scratch.path, &cwd, AT_A_GATEWAY, &arguments);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(0), "{flags:?}: {stdout}{stderr}");
+        let bodies = requests(&gateway);
+        assert_eq!(
+            bodies.len(),
+            2,
+            "{flags:?}: a turn with one read did not make two requests: {bodies:?}"
+        );
+        assert!(
+            bodies[1].contains("THE-WORDS-IN-THE-PROJECT-NOTES"),
+            "{flags:?}: the second request does not carry the read's result: {}",
+            bodies[1]
+        );
+        let first = the_standing_prefix(&bodies[0]);
+        let second = the_standing_prefix(&bodies[1]);
+        assert_eq!(
+            first.0, second.0,
+            "{flags:?}: the system message changed between the two requests of a turn"
+        );
+        assert_eq!(
+            first.1, second.1,
+            "{flags:?}: the tool schemas changed between the two requests of a turn"
+        );
+        sent_by_mode.push(first);
+    }
+    let recorded = sent_by_mode.first().expect("the recorded run");
+    let incognito = sent_by_mode.last().expect("the incognito run");
+    assert_eq!(
+        recorded.0, incognito.0,
+        "--incognito changed the system message"
+    );
+    assert_eq!(
+        recorded.1, incognito.1,
+        "--incognito changed the tool schemas"
+    );
+}
+
 /// PLUGIN-4, CLI-31: a one-shot task opening with `/` is sent to the model as words and is not
 /// carried out as a command, so `/plugin add <directory>` as the task installs nothing: no
 /// directory or record appears under the state directory's `plugins`, and the planner's request
