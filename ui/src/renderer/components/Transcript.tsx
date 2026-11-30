@@ -45,7 +45,7 @@ import { Alert, Button, Collapse, Icon, Input, Label, ProgressRing, type IconNam
 import { middleTruncate } from '../truncate'
 import { reconnectingWords, type RetryDue } from '../retry'
 import { pointForPrompt, undoRow } from '../rewind'
-import { Answers, Approve } from './Approval'
+import { Answers, Approve, useNote, type NoteOptions } from './Approval'
 import { showToast } from '../toasts'
 import { EMPTY_STAGING, named, pasteText, stageDefinition, stageDrop, stagePaste, stageSummon, stageText, withoutMarker, type AddressedDefinition, type Staging, type SummonedBot } from '../staging'
 import { placeCards, summonedIn, summonMarker, type Placement, type Summon } from '../../shared/summons'
@@ -113,6 +113,8 @@ export type Answer = (
   request: number,
   approve: boolean,
   remember?: boolean,
+  /** Words sent with a plain yes or no to a write, a run or a call (PROMPT-12). */
+  note?: string,
 ) => void
 
 /** How a series of answers travels back up. */
@@ -2105,18 +2107,52 @@ function ThreeAnswers({
 }): React.JSX.Element {
   return (
     <>
-      <Button kind="plain-faint" size="small" className="reject" onClick={() => onDecide(kind, request, false)}>
+      <NotedReject kind={kind} request={request} onDecide={onDecide}>
         {reject}
-      </Button>
+      </NotedReject>
       {always && (
         <Approve kind="outline" className="approve always" standing tooltip={alwaysTooltip} onClick={() => onDecide(kind, request, true, true)}>
           {always}
         </Approve>
       )}
-      <Approve onClick={() => onDecide(kind, request, true)}>
+      <NotedApprove kind={kind} request={request} onDecide={onDecide}>
         {approve}
-      </Approve>
+      </NotedApprove>
     </>
+  )
+}
+
+/**
+ * The plain no, sent with the note typed in its answers row (PROMPT-12). Outside a noting row
+ * there is no note and it answers as a bare no.
+ */
+export function NotedReject({ kind, request, onDecide, children }: {
+  kind: t.Asked
+  request: number
+  onDecide: Answer
+  children: React.ReactNode
+}): React.JSX.Element {
+  const note = useNote()
+  return (
+    <Button kind="plain-faint" size="small" className="reject"
+      onClick={() => note ? onDecide(kind, request, false, false, note) : onDecide(kind, request, false)}>
+      {children}
+    </Button>
+  )
+}
+
+/** The plain yes, sent with the note typed in its answers row (PROMPT-12). It waits as `Approve` does. */
+export function NotedApprove({ kind, request, onDecide, children }: {
+  kind: t.Asked
+  request: number
+  onDecide: Answer
+  children: React.ReactNode
+}): React.JSX.Element {
+  const note = useNote()
+  return (
+    <Approve onClick={() => note ? onDecide(kind, request, true, false, note) : onDecide(kind, request, true)}>
+      {children}
+    </Approve>
   )
 }
 
@@ -2507,18 +2543,19 @@ function Card({
           className={`confirm ${request.untrusted ? 'untrusted' : ''}`}
           answerable={answerable}
           subject={request.shownPath}
-          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You approved this write' : 'You refused this write' }}
+          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You approved this write' : 'You refused this write', note: entry.note }}
           head={<CardHead icon="edit-box" intent={INTENT_WORD[request.intent]} deciding
             subject={<code className="path" data-tooltip={request.shownPath}>{request.shownPath}</code>}
             counts={<span className="counts" aria-label={`${stats.added} added, ${stats.removed} removed`}><span className="stat added">+{stats.added}</span><span className="stat removed">−{stats.removed}</span></span>}
             trust={request.untrusted && <Label mode="loud" color="yellow" className="trust-label"><Icon name="warning-triangle-filled" slot="icon-before" />Untrusted source</Label>} />}
+          noting={{ refusal: 'Don’t write', refuse: (note) => onDecide('confirm', request.request, false, false, note) }}
           actions={<>
-            <Button kind="plain-faint" size="small" className="reject" onClick={() => onDecide('confirm', request.request, false)}>
+            <NotedReject kind="confirm" request={request.request} onDecide={onDecide}>
               Don’t write
-            </Button>
-            <Approve onClick={() => onDecide('confirm', request.request, true)}>
+            </NotedReject>
+            <NotedApprove kind="confirm" request={request.request} onDecide={onDecide}>
               {request.existing ? 'Apply this change' : 'Create this file'}
-            </Approve>
+            </NotedApprove>
           </>}
         >
           {request.untrusted && (
@@ -2573,13 +2610,15 @@ function Card({
           decided={decision === null ? null : {
             tone: decision,
             text: decision === 'reject' ? 'You refused this command' : remember ? 'You ran this and vouched for the programs' : 'You ran this once',
+            note: entry.note,
           }}
           head={<CardHead icon="window-console" intent={commands === 1 ? 'Run a command' : `Run ${commands} commands`} deciding
             subject={<code className="path" data-tooltip={request.shownDirectory}>{request.shownDirectory}</code>} />}
+          noting={{ refusal: 'Don’t run', standing: request.canBeRemembered, refuse: (note) => onDecide('run', request.request, false, false, note) }}
           actions={<>
-            <Button kind="plain-faint" size="small" className="reject" onClick={() => onDecide('run', request.request, false)}>
+            <NotedReject kind="run" request={request.request} onDecide={onDecide}>
               Don’t run
-            </Button>
+            </NotedReject>
             {/* Separate from "Run once" rather than a checkbox beside it: remembering
                 answers every later question about these programs, so it should take its
                 own deliberate press. The tooltip says exactly what it would cover. */}
@@ -2592,9 +2631,9 @@ function Card({
                 Trust command and output
               </Approve>
             )}
-            <Approve onClick={() => onDecide('run', request.request, true)}>
+            <NotedApprove kind="run" request={request.request} onDecide={onDecide}>
               Run once
-            </Approve>
+            </NotedApprove>
           </>}
         >
           {/* The line the planner wrote, above the plan and as context. It is not what the
@@ -3160,10 +3199,12 @@ function Card({
               : remember
                 ? 'You allowed this call and later ones to this tool in this project'
                 : request.also.length > 0 ? 'You allowed this call and the later ones listed with it' : 'You allowed this call',
+            note: entry.note,
           }}
           head={<CardHead icon="plug" intent="Call tool" deciding
             subject={<code className="path">{request.name}</code>}
             counts={<span className="counts">MCP</span>} />}
+          noting={{ refusal: 'Don’t call', standing: request.mayStand, refuse: (note) => onDecide('mcp-call', request.request, false, false, note) }}
           actions={<ThreeAnswers
             kind="mcp-call"
             request={request.request}
@@ -3455,13 +3496,16 @@ export const AlongsideAnswers = createContext<React.ReactNode>(null)
  * put away evidence that was never settled. While it can still be answered, a row the window
  * supplies through `AlongsideAnswers` sits above the answers.
  */
-function DecisionCard({ className, head, decided, subject, answerable, actions, children }: {
+function DecisionCard({ className, head, decided, subject, answerable, actions, noting, children }: {
   className: string
   head: React.ReactNode
-  decided: { tone: 'approve' | 'reject'; text: string } | null
+  /** `note` is what went with the answer (PROMPT-12), cut to the line folded and whole opened. */
+  decided: { tone: 'approve' | 'reject'; text: string; note?: string } | null
   subject?: string
   answerable: boolean
   actions: React.ReactNode
+  /** Given only by the write, run and call cards: the note field's options (PROMPT-12). */
+  noting?: NoteOptions
   children: React.ReactNode
 }): React.JSX.Element {
   const [shown, setShown] = useState(false)
@@ -3472,6 +3516,11 @@ function DecisionCard({ className, head, decided, subject, answerable, actions, 
       <Icon name={decided.tone === 'approve' ? 'check-normal' : 'close'} />
       <span className="decided-text">{decided.text}</span>
       {subject && !shown && <code className="decided-subject" data-tooltip={subject}>{middleTruncate(subject, 56)}</code>}
+      {decided.note && (
+        <span className="decided-note" data-whole={shown} data-tooltip={shown ? undefined : decided.note}>
+          with the note “{decided.note}”
+        </span>
+      )}
       <Button kind="plain-faint" size="tiny" className="decided-toggle" aria-expanded={shown} onClick={() => setShown((open) => !open)}>
         {shown ? 'Hide' : 'Show'}
       </Button>
@@ -3482,7 +3531,7 @@ function DecisionCard({ className, head, decided, subject, answerable, actions, 
     {head}
     <div className="card-body">{children}</div>
     {answerable && decided === null && alongside}
-    {!answerable ? <Unanswered /> : decided === null ? <Answers>{actions}</Answers> : line}
+    {!answerable ? <Unanswered /> : decided === null ? <Answers noting={noting}>{actions}</Answers> : line}
   </div>
 }
 

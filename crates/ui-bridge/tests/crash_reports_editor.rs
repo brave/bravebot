@@ -2,7 +2,8 @@
 //! session, said at the first prompt of a launch that is reporting, in the marker the terminal and
 //! the window read.
 //!
-//! A test build has no submission address, so each case runs as a child of this test binary that
+//! A test build has an address only where `BACKTRACE_SUBMIT_URL` was set when it was made, so each
+//! case does not depend on the build's address: it runs as a child of this test binary that
 //! calls the shared start function with an address the case states, as `crash_reports_notice.rs`
 //! does, and then drives the adapter in process. Everything the adapter writes goes through its
 //! writer as one value, so nothing here can reach standard output outside the protocol.

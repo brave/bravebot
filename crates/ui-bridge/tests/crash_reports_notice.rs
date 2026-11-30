@@ -2,7 +2,8 @@
 //! marker the terminal's notice reads (CRASH-9), so a person told in one front end is not told in
 //! the other.
 //!
-//! A test build has no submission address, so each case runs as a child of this test binary that
+//! A test build has an address only where `BACKTRACE_SUBMIT_URL` was set when it was made, so each
+//! case does not depend on the build's address: it runs as a child of this test binary that
 //! calls the shared start function with an address the case states, as `bravebot-backtrace`'s
 //! own launch tests do. The marker's directory comes from the environment the parent sets.
 

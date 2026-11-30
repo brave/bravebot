@@ -121,7 +121,8 @@ impl ActorNotes {
 /// Not `Copy`, because [`Reply::Ask`] carries one answer per question.
 #[derive(Debug, Clone)]
 pub enum Reply {
-    Write(Decision),
+    /// A yes or a no, with the note typed beside it where there is one (PROMPT-12).
+    Write(WriteDecision),
     Run(RunDecision),
     Output(Decision),
     Vouch(Decision),
@@ -171,8 +172,8 @@ impl Reply {
     /// makes it the answer it is, so none has one here.
     pub fn decision(&self) -> Option<Decision> {
         match self {
-            Reply::Write(decision)
-            | Reply::Output(decision)
+            Reply::Write(write) => Some(write.decision),
+            Reply::Output(decision)
             | Reply::Vouch(decision)
             | Reply::Vet(decision)
             | Reply::Fetch(decision)
@@ -198,7 +199,7 @@ impl Kind {
     /// has said what refusing it looks like.
     pub fn refusal(self) -> Reply {
         match self {
-            Kind::Write => Reply::Write(Decision::Reject),
+            Kind::Write => Reply::Write(WriteDecision::reject()),
             Kind::Run => Reply::Run(RunDecision::reject()),
             Kind::Output => Reply::Output(Decision::Reject),
             Kind::Vouch => Reply::Vouch(Decision::Reject),
@@ -1292,7 +1293,7 @@ impl Confirmer for BridgeConfirmer {
         match self.ask_where(Kind::Write, local_only, "confirm.request", |id| {
             wire::write_request(id, request)
         }) {
-            Some(Reply::Write(decision)) => decision.into(),
+            Some(Reply::Write(decision)) => decision,
             _ => WriteDecision::reject(),
         }
     }

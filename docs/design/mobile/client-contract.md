@@ -209,8 +209,8 @@ The initial remote operations are target description, authorized workspace/live-
 |---|---|
 | Create | Host-issued workspace ID; no directory or settings path. A `read` grant refuses it. |
 | Send | A `read` grant refuses it. Exact session target, message ID, and text. Use the host-selected model initially. Reject `files`, `dropped`, `attachments`, `composed`, `recall`, and arbitrary model/configuration overrides. |
-| Write decision (`confirm.reply`) | Exact approval target and approve/reject, within the authorized effect scope. |
-| Command decision (`run.reply`) | Exact target and approve-once/reject; host composes `remember: false`. Reject a supplied `remember` field, including `true`. Show the full command and affected scope. |
+| Write decision (`confirm.reply`) | Exact approval target and approve/reject, within the authorized effect scope. An optional `note` string goes to the planner with the answer ([PROMPT-12](../../specs/prompting.md#PROMPT-12)); the bridge makes it one line, cuts it at 500 characters, and treats a blank or non-string `note` as none. |
+| Command decision (`run.reply`) | Exact target and approve-once/reject; host composes `remember: false`. Reject a supplied `remember` field, including `true`. Show the full command and affected scope. An optional `note` string goes with the answer as for `confirm.reply`; the bridge drops it on a standing answer. |
 | Startup trust (`trust.reply`) | From stage 6, a `control` device only ([decision 17](decisions-and-tradeoffs.md#17-a-control-device-answers-workspace-trust-for-one-session-only)). Yes or no for this session; the host composes `remember: false`, writes nothing to the kept record, and rejects a supplied `remember` field. Show the directory and what each answer does before any button works. |
 | Fetch decision (`fetch.reply`) | Exact target and approve-once/reject. Show the parsed destination host separately. |
 | User question (`ask.reply`) | Exact question target and answers validated against the offered question schema. |

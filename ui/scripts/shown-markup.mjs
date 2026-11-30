@@ -27,6 +27,7 @@ export const plainLeo = {
     build.onLoad({ filter: /.*/, namespace: 'plain' }, () => ({
       contents: `import React from "react"
         export const Button = ({ isDisabled, children, kind, size, ...rest }) => React.createElement("button", { ...rest, disabled: isDisabled }, children)
+        export const Input = ({ children, maxlength, size, autofocus, onInput, onKeyDown, ...rest }) => React.createElement("label", null, children, React.createElement("input", { ...rest, maxLength: maxlength, readOnly: true }))
         export const Alert = ({ children }) => React.createElement("div", null, children)
         export const Icon = () => null`,
       loader: 'js',

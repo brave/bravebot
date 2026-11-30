@@ -97,8 +97,9 @@ pub fn start(process: Process) {
 }
 
 /// As [`start`], with the address stated. Exists so the whole of a launch, the state directory and
-/// incognito and the switches included, can be run against a server a test owns, since a test build
-/// has no address of its own. The product has one answer for it and it is [`start`]'s.
+/// incognito and the switches included, can be run against a server a test owns, since the address
+/// a test build has depends on the environment it was made in. The product has one answer for it and
+/// it is [`start`]'s.
 #[doc(hidden)]
 pub fn start_with(process: Process, endpoint: Option<String>) {
     let environment = std::env::var(CRASH_REPORTS).ok();
