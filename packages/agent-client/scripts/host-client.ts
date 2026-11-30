@@ -297,8 +297,8 @@ lines.on('line', (line) => {
         try {
           await answer(line, question)
         } catch (error) {
-          // A refused answer, such as one naming a device that is not watching, leaves the
-          // question waiting, so the next line may answer it again.
+          // An answer the host refuses leaves the question waiting, so the next line may answer
+          // it again.
           if (asking === null && stillWaiting(question)) asking = question
           throw error
         }

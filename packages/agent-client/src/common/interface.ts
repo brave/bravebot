@@ -84,8 +84,8 @@ export interface AgentSession {
   /**
    * Answer the startup trust question. Never sent unless a caller asks; never remembered. A yes may
    * name devices from `devices`, which go on seeing the session the yes widens; the default names
-   * none, so each is stopped. A no that names a device, or a name `devices` does not hold, is
-   * refused locally.
+   * none, so each is stopped. The names are sent as given; the host passes over one that is not
+   * watching when it takes the answer, and a no keeps none (HOST-15).
    */
   answerTrust(trusted: boolean, devices?: readonly string[]): Promise<void>
   /** A failure that may have reached the bridge is an `UnknownSendError` naming the message id it was sent under. */
@@ -107,8 +107,9 @@ export interface AgentSession {
    * Approve or reject the displayed `confirm`, `run` (once, never remembered) or `fetch` question.
    * A second reply to a request while the first is being sent is refused locally. An approval of a
    * question that `asksAboutDevices` may name devices from `devices`, which go on seeing the session
-   * it widens; the default names none. A name `devices` does not hold, a name given with a
-   * rejection, and a name given for any other question, are refused locally.
+   * it widens; the default names none. The names are sent as given; the host passes over one that
+   * is not watching when it takes the answer, and names given with a rejection, or for a question
+   * that does not ask about devices, have no effect (HOST-15).
    */
   decide(request: number, decision: 'approve' | 'reject', devices?: readonly string[]): Promise<void>
   /** Answer the displayed `ask` question. */

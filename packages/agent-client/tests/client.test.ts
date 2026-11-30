@@ -645,7 +645,7 @@ function aHostAskingAboutDevices() {
   return { client, sent, watching }
 }
 
-test('an answer names only devices the host last said watch the session, and an answer that names none is sent as before', async () => {
+test('an answer sends the device names it is given, for the host to decide which count, and an answer that names none carries no field', async () => {
   const { client, sent, watching } = aHostAskingAboutDevices()
   const session = await client.attach('s7')
   assert.deepEqual(session.devices, [])
@@ -655,30 +655,25 @@ test('an answer names only devices the host last said watch the session, and an 
   assert.deepEqual(session.devices, ['kitchen-phone', 'tablet'])
   assert.equal(told, 1, 'listeners were not told the devices changed')
 
-  await assert.rejects(session.answerTrust(true, ['nobody']), UnsupportedError)
-  await assert.rejects(session.answerTrust(false, ['kitchen-phone']), UnsupportedError, 'a no to trust named a device')
-  assert.equal(sent.filter((request) => request.method === 'trust.reply').length, 0, 'a name no device has, or a no naming a device, was sent')
-  await session.answerTrust(true, ['kitchen-phone'])
-  assert.deepEqual(sent.at(-1)?.params, { session: 's7', trusted: true, devices: ['kitchen-phone'] })
+  // The host passes over a name not watching and keeps none on a no (HOST-15), so the client
+  // sends what it is given and does not decide it again.
+  await session.answerTrust(true, ['kitchen-phone', 'nobody'])
+  assert.deepEqual(sent.at(-1)?.params, { session: 's7', trusted: true, devices: ['kitchen-phone', 'nobody'] })
 
   const pending = { row: 1, request: 4, kind: 'fetch', supported: true, data: { request: 4 }, asksAboutDevices: true }
   client.receive(JSON.stringify({ event: 'session.view.update', session: 's7', data: { sequence: 2, turn: 1, target: 1, status: 'waiting', pending, rows: [], omitted: 0 } }) + '\n')
   assert.equal(session.view.pending?.asksAboutDevices, true)
   await session.decide(4, 'approve', ['tablet'])
   assert.deepEqual(sent.at(-1)?.params, { session: 's7', request: 4, decision: 'approve', devices: ['tablet'] })
-  const beforeNo = sent.length
-  await assert.rejects(session.decide(4, 'reject', ['tablet']), UnsupportedError, 'a rejection named a device')
-  assert.equal(sent.length, beforeNo, 'a rejection naming a device was sent')
   await session.decide(4, 'reject')
-  assert.deepEqual(sent.at(-1)?.params, { session: 's7', request: 4, decision: 'reject' }, 'a no named a device')
-  watching(['kitchen-phone'])
-  await assert.rejects(session.decide(4, 'approve', ['tablet']), UnsupportedError, 'a device that stopped watching was named')
+  assert.deepEqual(sent.at(-1)?.params, { session: 's7', request: 4, decision: 'reject' }, 'an answer naming none carried a devices field')
 
-  const write = { row: 2, request: 5, kind: 'confirm', supported: true, data: { request: 5 } }
-  client.receive(JSON.stringify({ event: 'session.view.update', session: 's7', data: { sequence: 3, turn: 1, target: 1, status: 'waiting', pending: write, rows: [], omitted: 0 } }) + '\n')
+  // Only a value that is not a list of names is refused, before anything is sent.
   const before = sent.length
-  await assert.rejects(session.decide(5, 'approve', ['kitchen-phone']), UnsupportedError, 'a write question named a device')
-  assert.equal(sent.length, before, 'a refused naming was sent')
+  for (const bad of ['tablet', [7], null] as unknown as string[][]) {
+    await assert.rejects(session.decide(4, 'approve', bad), UnsupportedError, `${JSON.stringify(bad)} was taken as names`)
+  }
+  assert.equal(sent.length, before, 'an answer whose names are not a list of names was sent')
 })
 
 test('a list of devices that is not a list of names, or a flag that is not a boolean, is a protocol fault', async () => {

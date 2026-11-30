@@ -186,9 +186,8 @@ class Session implements AgentSession {
 
   async answerTrust(trusted: boolean, devices: readonly string[] = []): Promise<void> {
     this.live('answer trust')
-    if (devices.length > 0 && !trusted) throw new UnsupportedError('a no to trust widens nothing a device sees, so it names no device')
     const asked = this.trust
-    await this.connection.request('trust.reply', this.params({ trusted, ...naming(devices, this.watching) }))
+    await this.connection.request('trust.reply', this.params({ trusted, ...naming(devices) }))
     // Answered questions are not offered again; a newer question that arrived meanwhile stays.
     if (this.trust === asked) this.trust = null
   }
@@ -247,13 +246,7 @@ class Session implements AgentSession {
     if (decision !== 'approve' && decision !== 'reject') {
       throw new UnsupportedError("a decision is 'approve' or 'reject'")
     }
-    if (devices.length > 0 && decision !== 'approve') {
-      throw new UnsupportedError('a rejection widens nothing a device sees, so it names no device')
-    }
-    if (devices.length > 0 && pending.asksAboutDevices !== true) {
-      throw new UnsupportedError(`a ${pending.kind} question widens nothing a device sees, so it names no device`)
-    }
-    await this.reply(request, `${pending.kind}.reply`, { decision, ...naming(devices, this.watching) })
+    await this.reply(request, `${pending.kind}.reply`, { decision, ...naming(devices) })
   }
 
   async answer(request: number, answers: AskAnswer[]): Promise<void> {
@@ -324,18 +317,14 @@ const HELD_STATES: readonly string[] = ['open', 'closing', 'closed']
 const ANSWER_KINDS: readonly string[] = ['confirm', 'run', 'fetch', 'ask', 'trust']
 
 /**
- * The `devices` field of an answer naming `devices`, each of which must be one of `watching`, the
- * devices the host last said watch the session. Nothing where none are named, so an answer that
- * names none is sent as it always was.
+ * The `devices` field of an answer naming `devices`, sent as given: the host decides which names
+ * count (HOST-15). Nothing where none are named, so the answer carries no `devices` field.
  */
-function naming(devices: readonly string[], watching: readonly string[]): { devices?: string[] } {
+function naming(devices: readonly string[]): { devices?: string[] } {
   if (!Array.isArray(devices) || !devices.every((name) => typeof name === 'string')) {
     throw new UnsupportedError('devices are a list of names')
   }
-  if (devices.length === 0) return {}
-  const unknown = devices.find((name) => !watching.includes(name))
-  if (unknown !== undefined) throw new UnsupportedError(`no device ${JSON.stringify(unknown)} is watching the session`)
-  return { devices: [...devices] }
+  return devices.length === 0 ? {} : { devices: [...devices] }
 }
 
 function readMessageStatus(value: unknown): MessageStatus {

@@ -20,8 +20,8 @@ const contract = JSON.parse(readFileSync(join(FIXTURES, 'wire-contract.json'), '
 /**
  * HOST-14: the host test client says which paired devices watch the session it joined, says how to
  * let them go on seeing it when the startup question asks about devices, and sends the names typed
- * after the yes. A yes naming a device that is not watching is refused before it is sent and leaves
- * the question to be answered again. It is driven here by a host of the test's own over its standard
+ * after the yes, as typed, for the host to decide which count. An answer the host refuses leaves the
+ * question to be answered again. It is driven here by a host of the test's own over its standard
  * input and output.
  */
 test('the host test client names the devices watching and sends the ones typed after a yes', async () => {
@@ -65,18 +65,25 @@ test('the host test client names the devices watching and sends the ones typed a
         event('trust.request', { directory: '/work', asksAboutDevices: true })
         event('session.devices', { devices: ['kitchen-phone'] })
         send({ id: request.id, ok: { version: 1, sequence: 1, omitted: 0 } })
+      } else if (request.method === 'trust.reply' && replies.filter((each) => each.method === 'trust.reply').length === 1) {
+        send({ id: request.id, error: { code: 'bad_request', message: 'refused by the host' } })
       } else send({ id: request.id, ok: { trusted: true, kept: null } })
     }
   })
   try {
     writeSync(typing, 'attach s7\n')
     await heard(/watching: kitchen-phone; a yes stops them seeing this session unless you name them, as in `yes kitchen-phone`/)
-    // A name no device watching has is refused, and the question still takes an answer typed next.
+    // The names go as typed, a mistyped one too, and an answer the host refuses leaves the question
+    // to be answered by the next line.
     writeSync(typing, 'yes kitchen-phon\n')
-    await heard(/failed: no device "kitchen-phon" is watching the session/)
+    await heard(/failed: .*refused by the host/)
     writeSync(typing, 'yes kitchen-phone\n')
     await heard(/trust answered yes/)
-    assert.deepEqual(replies.find((request) => request.method === 'trust.reply')?.params, { session: 's7', trusted: true, devices: ['kitchen-phone'] })
+    const sent = replies.filter((request) => request.method === 'trust.reply').map((request) => request.params)
+    assert.deepEqual(sent, [
+      { session: 's7', trusted: true, devices: ['kitchen-phon'] },
+      { session: 's7', trusted: true, devices: ['kitchen-phone'] },
+    ])
   } finally {
     writeSync(typing, 'quit\n')
     closeSync(typing)

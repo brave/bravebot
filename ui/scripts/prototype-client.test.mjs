@@ -279,7 +279,7 @@ test('a failure while either start-up path loads is reported and does not leave 
   assert.match(entry, /import\('\.\/index'\)\.catch\([\s\S]*?setImmediate\([\s\S]*?throw error/)
 })
 
-test('the window is told which phones watch the session, and a yes it sends names the phones it ticked that still watch', async () => {
+test('the window is told which phones watch the session, and a yes it sends names the phones it ticked', async () => {
   const host = aHost()
   await host.client.refresh()
   await host.client.act({ kind: 'new' })
@@ -295,13 +295,13 @@ test('the window is told which phones watch the session, and a yes it sends name
   assert.deepEqual(host.sent.at(-1), { method: 'fetch.reply', params: { session: 's1', request: 4, decision: 'approve', devices: ['tablet'] } })
   assert.deepEqual(await host.client.act({ kind: 'decide', session: 's1', request: 4, decision: 'approve' }), { ok: true })
   assert.deepEqual(host.sent.at(-1).params, { session: 's1', request: 4, decision: 'approve' }, 'a yes that ticked none named a phone')
-  // A phone that stopped watching since the window drew it is left out, as the host would leave it,
-  // and the yes still goes.
+  // A phone that stopped watching since the window drew it goes to the host as named, and the yes
+  // is not refused: the host passes over a name not watching (HOST-15).
   const sent = host.sent.length
   assert.deepEqual(await host.client.act({ kind: 'decide', session: 's1', request: 4, decision: 'approve', devices: ['laptop', 'tablet'] }), { ok: true })
   assert.equal(host.sent.length, sent + 1)
-  assert.deepEqual(host.sent.at(-1).params, { session: 's1', request: 4, decision: 'approve', devices: ['tablet'] })
+  assert.deepEqual(host.sent.at(-1).params, { session: 's1', request: 4, decision: 'approve', devices: ['laptop', 'tablet'] })
   // The trust answer names them the same way.
-  assert.deepEqual(await host.client.act({ kind: 'trust', session: 's1', trusted: true, devices: ['kitchen-phone', 'laptop'] }), { ok: true })
+  assert.deepEqual(await host.client.act({ kind: 'trust', session: 's1', trusted: true, devices: ['kitchen-phone'] }), { ok: true })
   assert.deepEqual(host.sent.at(-1), { method: 'trust.reply', params: { session: 's1', trusted: true, devices: ['kitchen-phone'] } })
 })
