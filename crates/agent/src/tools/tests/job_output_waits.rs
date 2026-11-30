@@ -412,6 +412,22 @@ fn a_map_says_each_way_it_fell_short_and_a_whole_one_says_nothing() {
             },
             "2 source files were left out as unreadable, too large or not safe to show",
         ),
+        (
+            "symbolic links not entered",
+            RepoMap {
+                links: 2,
+                ..whole.clone()
+            },
+            "2 symbolic links were not entered, so files behind them are not in this map",
+        ),
+        (
+            "one symbolic link not entered",
+            RepoMap {
+                links: 1,
+                ..whole.clone()
+            },
+            "1 symbolic link was not entered, so files behind it are not in this map",
+        ),
     ];
     let sentences: Vec<&str> = fell_short.iter().map(|(_, _, said)| *said).collect();
     for (how, map, said) in &fell_short {

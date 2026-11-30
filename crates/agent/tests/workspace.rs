@@ -16994,11 +16994,10 @@ fn trusting_all_but(workspace: &Workspace, distrusted: &[&str]) -> TrustStore {
     trust
 }
 
-/// MAP, the clause replacing its not-covered note (brave/bravebot#3404): `repo_map` shares
-/// `walk_filtered` with `list_files` and `search`, so it counts the symbolic links its walk meets
-/// and does not enter, the same way and under the same release rules as LIST-6. The regression it
-/// rejects: a `repo_map` that still reports zero links regardless of how many the walk skipped,
-/// which is what `walk_filtered`'s caller did before this fix.
+/// MAP-6: `repo_map` shares `walk_filtered` with `list_files` and `search`, so it counts the
+/// symbolic links its walk meets and does not enter, the same way and under the same release rules
+/// as LIST-6. The regression it rejects: a `repo_map` that reports zero links however many the
+/// walk skipped.
 #[cfg(unix)]
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]

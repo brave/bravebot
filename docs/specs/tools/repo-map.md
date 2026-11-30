@@ -127,6 +127,7 @@ and the count says a link was there instead of the map reading as an empty direc
 rather than staying quiet about it.
 
 `verified-by: bravebot_agent::workspace::a_repo_map_counts_every_symbolic_link_it_did_not_enter`
+`verified-by: bravebot_agent::tools::tests::job_output_waits::a_map_says_each_way_it_fell_short_and_a_whole_one_says_nothing`
 
 ## Known costs
 
