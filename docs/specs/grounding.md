@@ -129,6 +129,7 @@ The note you see when a delegate finishes gains the same counts: "it ran 2 comma
 
 `verified-by: bravebot_agent::turn::the_note_for_a_finished_delegate_counts_its_commands_and_writes`
 `verified-by: bravebot_agent::turn::a_delegate_that_wrote_in_the_session_directory_is_said_to_have_done_so`
+`verified-by: bravebot_ui_bridge::reporting::a_finished_delegates_note_lands_on_its_own_agent`
 
 <a id="GROUND-4"></a>
 ### GROUND-4: give the goal judge the record since the goal was set

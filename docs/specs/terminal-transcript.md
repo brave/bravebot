@@ -1255,7 +1255,9 @@ and sends the whole list in an `agents` event each time a delegate starts, each 
 when a turn or plan run ends with one still working. The event carries `agents`, one entry for each
 agent in the order started, and the counts `started` and `working`. An entry holds `id`, the
 driver's own spelling of the delegate's number (`d1`, `d2.1`), `kind`, `task`, the words the planner
-gave it, and `state`, which is `working`, `finished` or `failed`. A finish is applied to the latest
+gave it, `state`, which is `working`, `finished` or `failed`, and `note`, the note the driver wrote
+when the agent ended, with the counts [GROUND-3](grounding.md#GROUND-3) gives, or null for an agent
+still working or one its turn's end marked `failed`. A finish and its note are applied to the latest
 agent with that number that is still working, so delegates ending in any order are each marked, and
 a number used again after its first agent ended is a second agent. The list is kept for the session,
 so it lasts across turns, and is not saved: a reopened session and a fork start with none.
@@ -1264,8 +1266,9 @@ An agent still working when a turn or plan run ends did not finish, because a de
 outlive the turn that started it, so the bridge marks it `failed` and sends the list before
 `turn.done`, `turn.error`, `manifest.done` or `manifest.error`.
 
-The event carries no line a delegate printed, no thought, no tool call, no note the driver wrote
-about how it ended and nothing it reported back, and the stop token is not sent. What a delegate
+The event carries no line a delegate printed, no thought, no tool call and nothing it reported back,
+and the stop token is not sent. The note is the driver's own sentence with its counts filled in
+([GROUND-6](grounding.md#GROUND-6)), not anything the delegate wrote. What a delegate
 said reaches no screen of the window and is written to no record
 ([WATCH-12](watching.md#WATCH-12)). A window that counts or lists agents does so from this event and
 from nothing a delegate wrote.
@@ -1275,10 +1278,12 @@ or how much. The terminal draws it from the same type, so the two clients do not
 copy of when an agent starts, ends or is counted. The `task` is the planner's own line, and the
 planner holds no untrusted content, so it is words the driver already carries to a screen. What a
 delegate that met untrusted content printed is not, and no event here can carry it because the
-payload is built from the agent's number, kind, task and state alone, and nothing branches on the
-task.
+payload is built from the agent's number, kind, task, state and the driver's note alone, and
+nothing branches on the task.
 
 `verified-by: bravebot_ui_bridge::reporting::a_delegate_crosses_in_the_agents_event_carrying_none_of_its_lines`
+`verified-by: bravebot_ui_bridge::reporting::a_finished_delegates_note_lands_on_its_own_agent`
+`verified-by: bravebot_ui_bridge::reporting::an_agent_cut_off_by_the_end_of_its_turn_has_no_note`
 `verified-by: bravebot_ui_bridge::reporting::a_delegate_finishing_before_an_earlier_one_marks_its_own_agent`
 `verified-by: bravebot_ui_bridge::reporting::a_delegate_number_used_again_is_a_second_agent`
 `verified-by: bravebot_ui_bridge::reporting::an_end_of_turn_or_run_leaves_no_agent_working`
