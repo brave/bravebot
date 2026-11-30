@@ -174,15 +174,23 @@ try {
   await heard(fromPhone, '"status":"idle"')
   assert.ok(!phoneLines().some((line) => line.includes('session.suspended')), 'the phone the person ticked was stopped')
 
+  // The phone's box on the card of whichever question waits. A locator finds its element each time
+  // it is used, so this one serves every question below, in either session.
+  const phoneBox = page.locator('[data-test="device-choice"] [data-test="device-let-through"][data-device="kitchen-phone"]')
+  // Read from the element: a Leo box keeps the data attributes it was first drawn with.
+  const boxIs = (checked, disabled) => phoneBox.evaluate((element, [checked, disabled]) => new Promise((resolve) => {
+    const look = () => (element.checked === checked && element.isDisabled === disabled ? resolve() : setTimeout(look, 50))
+    look()
+  }), [checked, disabled])
+
   // 3. A fetch asks the person, under a card with the phone's box, unticked. Ticked and approved,
   // the phone is not stopped.
   await page.locator('.prototype-input').fill('plan:fetch')
   await page.locator('[data-test="prototype-send"]').click()
-  const fetchBox = page.locator('[data-test="device-choice"] [data-test="device-let-through"][data-device="kitchen-phone"]')
-  await fetchBox.waitFor()
-  assert.equal(await fetchBox.evaluate((element) => element.checked === true), false, 'the phone was ticked for the person')
+  await phoneBox.waitFor()
+  assert.equal(await phoneBox.evaluate((element) => element.checked === true), false, 'the phone was ticked for the person')
   await shots('2-fetch-question')
-  await fetchBox.click()
+  await phoneBox.click()
   await page.locator('.confirm-actions .approve:not([aria-disabled="true"])').click()
   await page.locator('[data-test="prototype-status"]').filter({ hasText: /Done|Stopped/ }).waitFor()
   await heard(fromPhone, '"status":"completed"')
@@ -191,7 +199,7 @@ try {
   // 4. The same question answered yes with the box left unticked stops the phone, which is told why.
   await page.locator('.prototype-input').fill('plan:fetch again')
   await page.locator('[data-test="prototype-send"]').click()
-  await page.locator('[data-test="device-choice"] [data-test="device-let-through"][data-device="kitchen-phone"]').waitFor()
+  await phoneBox.waitFor()
   await page.locator('.confirm-actions .approve:not([aria-disabled="true"])').click()
   const stopped = await heard(fromPhone, 'session.suspended')
   assert.match(stopped, /a fetch of a web host approved for this turn/, stopped)
@@ -204,18 +212,12 @@ try {
   await heard(hostSaid, 'approved kitchen-phone for')
   await page.locator('.prototype-input').fill('plan:fetch once more')
   await page.locator('[data-test="prototype-send"]').click()
-  const lastBox = page.locator('[data-test="device-choice"] [data-test="device-let-through"][data-device="kitchen-phone"]')
-  // Read from the element: a Leo box keeps the data attributes it was first drawn with.
-  const boxIs = (checked, disabled) => lastBox.evaluate((element, [checked, disabled]) => new Promise((resolve) => {
-    const look = () => (element.checked === checked && element.isDisabled === disabled ? resolve() : setTimeout(look, 50))
-    look()
-  }), [checked, disabled])
-  await lastBox.waitFor()
+  await phoneBox.waitFor()
   await within(boxIs(false, false), 'the phone offered again, unticked')
-  await lastBox.click()
+  await phoneBox.click()
   await within(boxIs(true, false), 'the box ticked')
   host.stdin.write('revoke kitchen-phone\n')
-  await lastBox.filter({ hasText: 'kitchen-phone is no longer watching' }).waitFor()
+  await phoneBox.filter({ hasText: 'kitchen-phone is no longer watching' }).waitFor()
   await within(boxIs(false, true), 'the row of the phone that left, unticked and disabled')
   await shots('3-phone-left')
 
@@ -239,21 +241,16 @@ try {
     joining.phone.stdin.write(`${JSON.stringify({ id, method: 'session.attach', params: { session: other } })}\n`)
     assert.doesNotMatch(await heard(joining.fromPhone, `"id":${id}`), /"error"/, 'the phone could not join the second session')
   }
-  const otherBox = page.locator('[data-test="device-choice"] [data-test="device-let-through"][data-device="kitchen-phone"]')
-  const otherBoxIs = (checked, disabled) => otherBox.evaluate((element, [checked, disabled]) => new Promise((resolve) => {
-    const look = () => (element.checked === checked && element.isDisabled === disabled ? resolve() : setTimeout(look, 50))
-    look()
-  }), [checked, disabled])
   await attach(await pairPhone(), 8)
-  await otherBox.filter({ hasText: 'Let kitchen-phone keep watching' }).waitFor()
-  await otherBox.click()
-  await within(otherBoxIs(true, false), 'the box ticked')
+  await phoneBox.filter({ hasText: 'Let kitchen-phone keep watching' }).waitFor()
+  await phoneBox.click()
+  await within(boxIs(true, false), 'the box ticked')
   host.stdin.write('revoke kitchen-phone\n')
-  await otherBox.filter({ hasText: 'kitchen-phone is no longer watching' }).waitFor()
+  await phoneBox.filter({ hasText: 'kitchen-phone is no longer watching' }).waitFor()
   const replacement = await pairPhone()
   await attach(replacement, 9)
-  await otherBox.filter({ hasText: 'Let kitchen-phone keep watching' }).waitFor()
-  await within(otherBoxIs(false, false), 'the phone paired under the name, unticked')
+  await phoneBox.filter({ hasText: 'Let kitchen-phone keep watching' }).waitFor()
+  await within(boxIs(false, false), 'the phone paired under the name, unticked')
   await page.locator('.confirm-actions .approve:not([aria-disabled="true"])').click()
   await heard(replacement.fromPhone, 'session.suspended')
   // The phone is stopped when the yes is taken, before the fetch is made, so wait for the turn.
