@@ -115,10 +115,10 @@ impl Running {
 /// `run` is also [`Running`], which the refusals read; the two always agree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Beside {
-    held: u16,
+    held: u32,
     /// The tools of [`Named`] the turn holds back for `load_tool` (TOOL-8), which a result names
     /// together with `load_tool` where the situation it is for arises. Never also in `held`.
-    loadable: u16,
+    loadable: u32,
 }
 
 /// A tool that planner-facing text names only where the turn's list holds it. [`Beside`] holds a
@@ -136,13 +136,19 @@ pub enum Named {
     VetContent,
     RequestPath,
     Search,
+    ListFiles,
     SpawnAgent,
     Lsp,
     ApplyCheckout,
+    SearchSkills,
+    LoadSkill,
+    FetchUrl,
+    AskUser,
+    TodoWrite,
 }
 
 impl Named {
-    const ALL: [Named; 14] = [
+    const ALL: [Named; 20] = [
         Named::Run,
         Named::ReadOutput,
         Named::ReadFile,
@@ -154,9 +160,15 @@ impl Named {
         Named::VetContent,
         Named::RequestPath,
         Named::Search,
+        Named::ListFiles,
         Named::SpawnAgent,
         Named::Lsp,
         Named::ApplyCheckout,
+        Named::SearchSkills,
+        Named::LoadSkill,
+        Named::FetchUrl,
+        Named::AskUser,
+        Named::TodoWrite,
     ];
 
     /// The name the tool is offered under. `run` is read as [`Running::on`] reads it, so it has
@@ -174,14 +186,20 @@ impl Named {
             Named::VetContent => Some("vet_content"),
             Named::RequestPath => Some("request_path"),
             Named::Search => Some("search"),
+            Named::ListFiles => Some("list_files"),
             Named::SpawnAgent => Some("spawn_agent"),
             Named::Lsp => Some("lsp"),
             Named::ApplyCheckout => Some("apply_checkout"),
+            Named::SearchSkills => Some("search_skills"),
+            Named::LoadSkill => Some("load_skill"),
+            Named::FetchUrl => Some("fetch_url"),
+            Named::AskUser => Some("ask_user"),
+            Named::TodoWrite => Some("todo_write"),
         }
     }
 
-    const fn bit(self) -> u16 {
-        1 << self as u16
+    const fn bit(self) -> u32 {
+        1 << self as u32
     }
 }
 
