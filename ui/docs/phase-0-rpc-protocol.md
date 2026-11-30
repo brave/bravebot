@@ -1294,7 +1294,9 @@ instead. The flag exists so the client can be written once against both.
 `{ "build": "…", "version": "0.1.0", "home": "/Users/me/.bravebot",
 "configured": true, "defaultModel": "…" }`. `version` is the bridge package
 version; `home` and `defaultModel` may be null. Sent as the
-`agent.ready` event at startup and also available as a request.
+`agent.ready` event at startup and also available as a request. The event is sent once, and the
+desktop app can start the agent before its page has a listener, so the page takes `build` and
+`configured` from the `agent.info` answer it asks for at start as well as from the event.
 
 #### `schedule.command`
 
