@@ -1193,6 +1193,7 @@ fn a_blank_or_non_string_note_is_no_note() {
 
 /// The agent tidies a note read from the wire: it is one line, and it is cut at the limit.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_note_from_the_wire_is_one_line_and_cut_at_the_limit() {
     use bravebot_agent::confirm::NOTE_LIMIT;
     let reject = json!("reject");

@@ -370,6 +370,7 @@ fn a_confirmation_for_no_running_turn_is_refused() {
 /// so a reply that carries one, or carries a note that is not a string, is routed as any answer is
 /// and refused only as an answer to nothing.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_answer_with_a_note_is_routed_as_an_answer() {
     let (mut bridge, _) = harness();
     let opened = call(
