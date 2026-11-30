@@ -25,7 +25,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { makeWorld, startModelService } from './drive-world.mjs'
+import { askedPlan, makeWorld, startModelService } from './drive-world.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const ui = join(here, '..')
@@ -42,7 +42,7 @@ const electronPath = createRequire(import.meta.url)('electron')
 
 const { service } = await startModelService(async ({ messages }) => {
   const last = messages.at(-1)
-  const asked = JSON.stringify(messages.filter((message) => message.role === 'user').at(-1) ?? '')
+  const asked = askedPlan(messages)
   if (asked.includes('plan:write')) {
     return last?.role === 'tool' ? { content: 'Wrote out.txt.' } : { tool: { name: 'write_file', arguments: { path: 'out.txt', contents: 'written after approval\n' } } }
   }

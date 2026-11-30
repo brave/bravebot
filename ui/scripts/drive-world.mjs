@@ -23,6 +23,15 @@ export const inheritedEnv = () =>
   Object.fromEntries(INHERITED.filter((key) => process.env[key]).map((key) => [key, process.env[key]]))
 
 /**
+ * The person's latest message that names a plan, as JSON text, or `""` when none does. The bridge adds
+ * notes of its own after the prompt, such as where the session's scratch directory is, and earlier
+ * turns' prompts stay above, so the latest user message is not always the one that names the plan.
+ */
+export function askedPlan(messages) {
+  return JSON.stringify(messages.filter((message) => message.role === 'user' && JSON.stringify(message.content).includes('plan:')).at(-1) ?? '')
+}
+
+/**
  * A model service on an ephemeral port. `reply({ body, messages, round })` decides each POST and
  * returns `{ content }` or `{ tool: { name, arguments } }`, where `arguments` is an object and
  * `round` counts the POSTs so far, this one included. A GET lists one model.

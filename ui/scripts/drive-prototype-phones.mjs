@@ -26,7 +26,7 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { listening, makeWorld, startModelService } from './drive-world.mjs'
+import { askedPlan, listening, makeWorld, startModelService } from './drive-world.mjs'
 import { SHOTS_DIR } from './drive-support.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -55,9 +55,7 @@ const pageUrl = `http://127.0.0.1:${site.address().port}/page`
 // `plan:fetch` asks to fetch that page, which asks the person; anything else replies.
 const { service } = await startModelService(async ({ messages }) => {
   const last = messages.at(-1)
-  // The latest message of the person's that names a plan: the bridge adds notes of its own after the
-  // prompt, such as where the session's scratch directory is, and earlier turns' prompts stay above.
-  const asked = JSON.stringify(messages.filter((message) => message.role === 'user' && JSON.stringify(message.content).includes('plan:')).at(-1) ?? '')
+  const asked = askedPlan(messages)
   if (asked.includes('plan:fetch') && last?.role !== 'tool') {
     return { tool: { name: 'fetch_url', arguments: { url: pageUrl } } }
   }
