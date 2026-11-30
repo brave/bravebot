@@ -528,7 +528,10 @@ const LONGEST_PROFILE_NAME: usize = 64;
 /// written through `encode` so the rule is checked on every platform rather than on the
 /// one whose strings are UTF-16. A name or a value with a terminator inside it is refused,
 /// since the platform reads to the first one and would hand over a different variable,
-/// and so is a name holding `=`, which the platform reads as the end of the name.
+/// and so is a name holding `=` after its first character, which the platform reads as the end
+/// of the name. A name may begin with `=`: the platform reads a name from its second character,
+/// and the per-drive working directories (`=C:`) and `=ExitCode` are named that way, so
+/// refusing them would refuse every process started from a session that inherited one.
 fn environment_block(
     environment: &crate::process::Environment,
     encode: impl Fn(&std::ffi::OsStr) -> Vec<u16>,
@@ -553,7 +556,8 @@ fn environment_block(
     for (name, value) in variables.iter() {
         let name = encode(name);
         let value = encode(value);
-        if name.is_empty() || name.contains(&u16::from(b'=')) {
+        // The first unit is skipped: a leading `=` belongs to the name.
+        if name.is_empty() || name[1..].contains(&u16::from(b'=')) {
             return Err(refused("a name the platform would not read back"));
         }
         if name.contains(&0) || value.contains(&0) {
@@ -1472,6 +1476,33 @@ mod tests {
         );
     }
 
+    /// A name beginning with `=` is how the platform names the working directory of a drive
+    /// (`=C:`) and the last exit code (`=ExitCode`). A session started from a shell holds them,
+    /// and a block without them is still a valid one, so they are carried and not refused.
+    #[test]
+    fn a_name_beginning_with_an_equals_sign_is_written_as_it_is() {
+        let written = environment_block(
+            &crate::process::Environment::Only(
+                crate::process::Variables::new()
+                    .with("PATH", r"C:\Tools")
+                    .with("=C:", r"C:\bravebot")
+                    .with("=ExitCode", "00000000"),
+            ),
+            utf16,
+        );
+        assert!(
+            matches!(written, Ok(Some(_))),
+            "named variables were not written as a block: {written:?}"
+        );
+        let block = written.ok().flatten().unwrap_or_default();
+
+        // `=` sorts before letters, and the name is written ahead of the `=` that ends it.
+        assert_eq!(
+            block_text(&block),
+            "=C:=C:\\bravebot\0=ExitCode=00000000\0PATH=C:\\Tools\0\0"
+        );
+    }
+
     /// An empty environment is a block holding nothing, and this process's own is no
     /// block at all, which is how the platform is asked to pass it on.
     #[test]
@@ -1499,7 +1530,13 @@ mod tests {
     /// the one named.
     #[test]
     fn a_variable_the_platform_would_misread_is_refused() {
-        for (name, value) in [("A=B", "value"), ("NAME", "one\0two"), ("", "value")] {
+        for (name, value) in [
+            ("A=B", "value"),
+            ("=A=B", "value"),
+            ("NAME", "one\0two"),
+            ("=NAME", "one\0two"),
+            ("", "value"),
+        ] {
             assert!(
                 environment_block(
                     &crate::process::Environment::Only(

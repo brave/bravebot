@@ -582,6 +582,7 @@ directory too.
 `verified-by: bravebot_sandbox::process::a_variables_value_is_not_in_its_debug_form`
 `verified-by: bravebot_sandbox::windows::named_variables_are_written_as_a_sorted_block_of_those_alone`
 `verified-by: bravebot_sandbox::windows::an_empty_environment_is_an_empty_block_and_an_inherited_one_is_none`
+`verified-by: bravebot_sandbox::windows::a_name_beginning_with_an_equals_sign_is_written_as_it_is`
 `verified-by: bravebot_sandbox::windows::a_variable_the_platform_would_misread_is_refused`
 `verified-by: bravebot_sandbox::macos::a_confined_process_starts_in_the_directory_its_policy_names`
 `verified-by: bravebot_sandbox::linux::a_confined_process_starts_in_the_directory_its_policy_names`
