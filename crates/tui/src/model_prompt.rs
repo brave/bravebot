@@ -1323,6 +1323,20 @@ mod tests {
         assert!(is_the_default(picker.chosen().expect("a model")));
     }
 
+    /// A listing without the default, or without any model, must not break the picker.
+    #[test]
+    fn a_listing_without_the_default_or_without_models_still_opens() {
+        let without_default: Vec<Model> = offered()
+            .into_iter()
+            .filter(|row| !is_the_default(row))
+            .collect();
+        let picker = Picker::new(without_default, None);
+        assert!(picker.chosen().is_some());
+
+        let empty = Picker::new(Vec::new(), None);
+        assert!(empty.chosen().is_none());
+    }
+
     /// A model that has stopped being offered must not leave the cursor pointing past the end.
     #[test]
     fn a_current_model_no_longer_offered_opens_at_the_top() {

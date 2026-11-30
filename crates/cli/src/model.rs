@@ -566,6 +566,20 @@ mod tests {
         (picked, String::from_utf8(shown).expect("text"))
     }
 
+    /// The default is a model like any other: answered by a different one, it is reported.
+    #[test]
+    fn the_default_answered_by_a_different_model_is_reported() {
+        assert!(model_not_served(bravebot_config::DEFAULT_MODEL, true, "other").is_some());
+        assert_eq!(
+            model_not_served(
+                bravebot_config::DEFAULT_MODEL,
+                true,
+                bravebot_config::DEFAULT_MODEL
+            ),
+            None
+        );
+    }
+
     /// BACKEND-39: the rows are numbered from one in the order they are given, each with the name a
     /// person reads and the name to give `--model`, and the number typed picks the row it numbers.
     /// The regressions it rejects are a count from zero, a row shown without the name that goes after
