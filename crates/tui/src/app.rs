@@ -1762,6 +1762,7 @@ pub fn run(
     crate::theme::sense_no_color();
     crate::indicator::sense_no_motion();
     crate::blocks::sense();
+    crate::depth::sense();
 
     // Read before the takeover, which is where capture is asked for, and again with the rest of the
     // settings once the session exists: the file is small and the session is built after the
