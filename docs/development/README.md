@@ -25,6 +25,7 @@ tests are [ui/docs/development.md](../../ui/docs/development.md).
 
 | Read | For |
 |---|---|
+| [windows.md](windows.md) | setting up native Windows development: Git Bash, GNU make, the `-gnu` Rust toolchain, `python3`, and what does not work yet |
 | [checks.md](checks.md) | what to run and when, why local clippy is not CI's, and a failure that is not yours |
 | [build-cache.md](build-cache.md) | sccache setup for a shorter first build in a new checkout or worktree, and how much it saves |
 | [commits.md](commits.md) | what one commit contains, what its message says, what closes an issue, and how to open the pull request |
