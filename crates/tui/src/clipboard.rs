@@ -21,7 +21,7 @@
 //! drawn. What is pasted is the user's own input, on the footing of the prompt it lands in, which
 //! [`bravebot_core::policy::Policy::admit_pasted_image`] states in full.
 
-use bravebot_agent::picture::downscaled;
+use bravebot_agent::picture::pasted_within_cap;
 use bravebot_agent::turn::MAX_PASTED_IMAGE_BYTES;
 use std::ffi::OsStr;
 use std::io::Write;
@@ -229,12 +229,12 @@ fn files_on_clipboard() -> Result<Vec<String>, Refused> {
 fn chosen(image: Option<(&'static str, Vec<u8>)>, text: impl FnOnce() -> Option<String>) -> Pasted {
     match image {
         Some((_, bytes)) if bytes.len() > MAX_PASTED_IMAGE_BYTES => {
-            return match downscaled(&bytes) {
-                Some(smaller) if smaller.len() <= MAX_PASTED_IMAGE_BYTES => Pasted::Image(Image {
+            return match pasted_within_cap(&bytes) {
+                Some(smaller) => Pasted::Image(Image {
                     media_type: "image/png",
                     bytes: smaller,
                 }),
-                _ => Pasted::TooLarge(bytes.len()),
+                None => Pasted::TooLarge(bytes.len()),
             };
         }
         Some((media_type, bytes)) => return Pasted::Image(Image { media_type, bytes }),
@@ -666,7 +666,7 @@ fn run_text(program: &str, arguments: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bravebot_agent::picture::{DOWNSCALED_SIDE, MAX_DECODED_SIDE};
+    use bravebot_agent::picture::{DOWNSCALED_SIDE, MAX_DECODED_SIDE, downscaled};
 
     /// The sequence has to be exactly what a terminal recognises, and a test is the only place
     /// that can say so, since a terminal that does not recognise it says nothing at all.

@@ -143,8 +143,12 @@ context in one of four ways, each ending in an explicit send:
 - A picture a person pasted into the composer. The preload acts only on a paste event the
   browser marks trusted, inside the composer, and asks the main process to stage what is on the
   clipboard. The main process reads the operating system's clipboard itself, writes the picture
-  out again as PNG, refuses one the bridge says is over the cap (`pastes.check`, 10 MiB) with the bridge's note, and keeps
-  the bytes against an opaque grant id bound to the session. The page is told the id and a small drawing, never the bytes, and a page that
+  out again as PNG, and asks the bridge whether it is over the cap (`pastes.check`, 10 MiB). A
+  picture over the cap as it came off the clipboard is not decoded by Electron: its bytes go to the
+  bridge's `pastes.scale`, which reads at most 64 MiB and scales it within the agent's decode
+  limits. The main process stages the PNG the bridge returns, or refuses the paste with the
+  bridge's note when the picture will not decode or is still over the cap. It keeps the staged
+  bytes against an opaque grant id bound to the session. The page is told the id and a small drawing, never the bytes, and a page that
   dispatches its own paste event has nothing staged (PASTE-11 in `docs/specs/pasting.md`).
 - Text a person pasted into the composer. The preload cancels a trusted text paste and sends its
   text to the main process, which asks the bridge's `pastes.clean` to remove the characters that
