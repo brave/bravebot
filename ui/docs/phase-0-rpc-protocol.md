@@ -1340,6 +1340,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 |---|---|---|
 | `agent.ready` | `{ build, version, home, configured, defaultModel }` | startup, no `session` |
 | `turn.started` | `{ turn, mode }` | `turn.send` accepted |
+| `session.mode` | `{ permissionMode }` | a running turn changed the session's mode, for example when a plan was approved (MODE-14) |
 | `turn.interjected` | `{ prompt }` | the planner was given the oldest line sent with `turn.interject` |
 | `enhance.done` | `{ status, text?, removed?, limit?, message? }` | what a `session.enhance` came back with: `ready` (`text`, and `removed` characters that draw as nothing taken out), `untrusted`, `unusable` (empty or past `limit` characters), `stopped`, or `failed` (`message`) |
 | `aside.done` | `{ status, question, recap, answer?, kept?, message? }` | what a `session.btw` or `session.recap` came back with: `answered` (`answer`, and `kept`, whether the record keeps it), `stopped`, or `failed` (`message`). `question` is the row's label: the person's question, or `/recap` for a recap |
@@ -2156,7 +2157,14 @@ Still open:
   and a fork does not take its parent's (MODE-10). The key from auto goes to `ask`, since a window has
   no bypassing. The bridge behind ACP and the one behind the local host open every session in `ask`,
   so a `session.new` reply from either says `ask` as `permissionMode` (ACP-7, HOST-2).
-- `turn.started` and `manifest.started` carry `mode`, the mode the turn or run started in.
+- `turn.started` and `manifest.started` carry `mode`, the mode the turn or run started in. The window
+  takes `turn.started`'s `mode` as the session's mode.
+- The `session.mode` event, `{ permissionMode }`, is sent whenever a running turn's mode changes, for
+  example when a plan is approved (MODE-14). It has the shape of the `session.mode` reply, and the
+  window applies it the same way. It is sent once for each change: after the `tool.finished` of the
+  call that made it, otherwise before the next `phase`, and at the latest before `turn.done` or
+  `turn.error`. A delegate's plan approval changes no mode, so it sends nothing. A `session.mode`
+  request made while a turn runs is followed by this event with the value the reply named.
 - `session.sandbox` takes `session` and `mode`, one of `strict`, `read-only` or `workspace-write`, and answers
   `{ sandboxMode }`. `off`, and any other word, is `bad_request`: a window has no line that shows
   its programs are unconfined (SANDBOX-22). A mode looser than the managed file's `sandbox.mode` pin

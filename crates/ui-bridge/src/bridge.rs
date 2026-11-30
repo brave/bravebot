@@ -5941,7 +5941,8 @@ fn work(work: Work) {
     let mut reporter = BridgeReporter::new(emitter.clone(), &session)
         .sharing(Arc::clone(&state.roster))
         .holding(Arc::clone(&reports))
-        .publishing(published.exchange_slot());
+        .publishing(published.exchange_slot())
+        .watching_mode(permission_mode.clone());
 
     // The session begins with its first turn (HOOK-10), here on the worker so the request that
     // sent the turn is answered at once, and before anything else the turn does, so a hook that

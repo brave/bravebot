@@ -952,6 +952,105 @@ fn planning_chosen_while_a_turn_runs_refuses_the_rest_of_that_turn() {
     );
 }
 
+/// A planner that proposes a plan and then writes `notes.md`.
+fn a_planner_proposing_then_writing() -> (String, mpsc::Receiver<String>) {
+    a_planner(|_, this_turn| match this_turn {
+        0 => Some(("propose_plan", json!({"plan": "1. write notes.md"}))),
+        1 => Some((
+            "write_file",
+            json!({"path": "notes.md", "contents": "# Notes\n"}),
+        )),
+        _ => None,
+    })
+}
+
+/// Start a turn in plan mode whose planner proposes a plan, answer the plan's question with
+/// `chosen`, and return the event names the bridge sent from the answer to the end of the turn.
+fn a_plan_answered(scratch: &Scratch, chosen: usize) -> (FrontEnd, String, Vec<String>) {
+    let (endpoint, _rounds) = a_planner_proposing_then_writing();
+    let mut front = FrontEnd::start(scratch, &endpoint);
+    let (session, _) = front.session(scratch, false);
+    front.mode(&session, "plan");
+    assert_eq!(front.ask(&session), "plan");
+
+    let question = front.question_or_the_end();
+    assert_eq!(question["event"], "ask.request", "{question}");
+    front.call(
+        "ask.reply",
+        json!({"session": session, "request": question["data"]["request"],
+            "answers": [{"chosen": [chosen]}]}),
+    );
+    let mut events = Vec::new();
+    loop {
+        let message = front.until(|message| message.get("event").is_some());
+        let event = message["event"].as_str().unwrap().to_string();
+        assert!(
+            !(event.ends_with(".request") && event != "trust.request"),
+            "the turn asked something after the plan's answer: {message}"
+        );
+        if event == "session.mode" {
+            assert_eq!(
+                message["data"],
+                json!({"permissionMode": "acceptEdits"}),
+                "{message}"
+            );
+        }
+        let ended = event == "turn.done" || event == "turn.error";
+        events.push(event);
+        if ended {
+            break;
+        }
+    }
+    (front, session, events)
+}
+
+/// MODE-14 with MODE-8: approving a plan with accept edits tells the window the new mode before the
+/// turn ends, the planner's write after the approval lands without a question, and the next turn
+/// starts accepting edits.
+#[test]
+fn approving_a_plan_tells_the_window_the_mode_before_the_turn_ends() {
+    let scratch = Scratch::new("bridge-plan-approved");
+    let (mut front, session, events) = a_plan_answered(&scratch, 0);
+    assert_eq!(
+        events.last().map(String::as_str),
+        Some("turn.done"),
+        "{events:?}"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| *event == "session.mode")
+            .count(),
+        1,
+        "the window was not told the mode the approval chose once: {events:?}"
+    );
+    assert_eq!(
+        scratch.written("notes.md").as_deref(),
+        Some("# Notes\n"),
+        "the write after the approval did not land"
+    );
+    assert_eq!(front.ask(&session), "acceptEdits");
+}
+
+/// MODE-14: keeping planning leaves the session in plan mode, so the window is told no new mode
+/// and the planner's write is refused.
+#[test]
+fn keeping_planning_tells_the_window_no_new_mode() {
+    let scratch = Scratch::new("bridge-plan-kept");
+    let (mut front, session, events) = a_plan_answered(&scratch, 2);
+    assert_eq!(
+        events.last().map(String::as_str),
+        Some("turn.done"),
+        "{events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| event == "session.mode"),
+        "the window was told a mode though planning was kept: {events:?}"
+    );
+    assert_eq!(scratch.written("notes.md"), None, "plan mode wrote a file");
+    assert_eq!(front.ask(&session), "plan");
+}
+
 /// RUN-5: a command vouched for in one turn runs unasked in the turns after it, and once the
 /// grant is revoked between turns the next run of it is asked about again. The failures this
 /// rejects are a vouch that lasts one turn, a vouched command refused without a question, and a
