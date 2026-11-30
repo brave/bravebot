@@ -3846,7 +3846,7 @@ impl Session {
         let said = t!(goal_set, condition = &condition);
         let goal = crate::goals::Running::begin(
             condition,
-            self.tokens + self.progress.tokens,
+            self.tokens.saturating_add(self.progress.tokens),
             self.turn_in_flight,
         );
         // One at a time. Both of these keep a session working without anybody typing, and a loop
@@ -4391,8 +4391,9 @@ impl Session {
     /// The one place both are written, so the breakdown adds up to the total. Zero is the leading
     /// entry, before the first turn: whatever is spent there is spent outside every turn.
     fn charge(&mut self, tokens: u64) {
-        self.tokens += tokens;
-        *self.spend.entry(self.turns).or_insert(0) += tokens;
+        self.tokens = self.tokens.saturating_add(tokens);
+        let row = self.spend.entry(self.turns).or_insert(0);
+        *row = row.saturating_add(tokens);
     }
 
     fn forget_cancelled_prompt(&mut self) {
@@ -16715,6 +16716,30 @@ mod tests {
                     },
                 }
             );
+        }
+
+        /// A figure a gateway states at the largest number is added to the session's total and the
+        /// turn's row without a panic and stays at that number.
+        #[test]
+        fn charging_beside_a_turn_at_the_largest_figure_saturates_the_total_and_the_row() {
+            let mut s = session();
+            s.type_char('a');
+            s.submit();
+            let huge = bravebot_aichat::protocol::Usage {
+                prompt_tokens: u64::MAX,
+                completion_tokens: 0,
+                ..Default::default()
+            };
+
+            s.charge_aside_beside_a_turn(huge);
+            s.charge_aside_beside_a_turn(bravebot_aichat::protocol::Usage {
+                prompt_tokens: 7,
+                completion_tokens: 5,
+                ..Default::default()
+            });
+
+            assert_eq!(s.tokens, u64::MAX);
+            assert!(s.spend_by_turn().values().all(|row| *row == u64::MAX));
         }
 
         /// SESSION-11. A question answered beside a running turn is charged to that turn with its

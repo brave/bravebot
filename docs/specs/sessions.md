@@ -501,7 +501,10 @@ the total there as well.
 Failed and stopped turns charge their latest cumulative progress, including completed delegate
 work. Repeated reports replace the previous total. Successful turns charge the outcome alone,
 without adding progress again. Progress resets for each turn, so a turn with no completed requests
-cannot inherit the previous turn's usage. These totals use the existing session storage.
+cannot inherit the previous turn's usage. These totals use the existing session storage. Every sum of
+them, in the record, in its breakdown and in the totals the terminal and the desktop window keep,
+stops at the largest number a count holds, since the figures come from a gateway. A sum that passes it
+neither wraps nor stops the program.
 
 The name recorded is the one that answered, not the one asked for: an endpoint may serve something
 other than the name it was given, and the record is an account of what happened. A record written
@@ -579,6 +582,10 @@ than the one in force at the time.
 
 `verified-by: bravebot_tui::sessions::sessions_are_written_read_back_and_kept_per_directory`
 `verified-by: bravebot_tui::state::each_turn_records_what_it_cost_on_its_own`
+`verified-by: bravebot_agent::breakdown::figures_at_the_largest_number_saturate_in_the_total_and_the_running_row`
+`verified-by: bravebot_session::sessions::charging_a_failed_turn_at_the_largest_figure_saturates_the_totals`
+`verified-by: bravebot_tui::state::charging_beside_a_turn_at_the_largest_figure_saturates_the_total_and_the_row`
+`verified-by: bravebot_ui_bridge::bridge::an_aside_charged_at_the_largest_count_leaves_the_count_there`
 `verified-by: bravebot_session::sessions::the_service_is_kept_as_a_fixed_word_and_an_unknown_word_reads_as_none`
 `verified-by: bravebot_tui::app::tests::sessions_records::the_service_a_turn_was_answered_by_is_what_the_record_is_given`
 `verified-by: bravebot_ui_bridge::history::a_desktop_turn_records_the_service_that_answered_it`

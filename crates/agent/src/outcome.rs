@@ -517,7 +517,7 @@ impl Spent {
     /// Add one request's usage to the cost: its total, what the model wrote and what the cache
     /// served. The context reading and the timing are left as they are.
     pub fn add_usage(&mut self, usage: Usage) {
-        self.budgeted_tokens += usage.total();
+        self.budgeted_tokens = self.budgeted_tokens.saturating_add(usage.total());
         self.add_unbudgeted(usage);
     }
 
@@ -526,8 +526,8 @@ impl Spent {
     /// read, so its size must not decide anything a delegate's planner is told or does; and a
     /// delegate's own cost, whose budgeted part is added to [`Spent::budgeted_tokens`] separately.
     pub fn add_unbudgeted(&mut self, usage: Usage) {
-        self.tokens += usage.total();
-        self.output_tokens += usage.completion_tokens;
+        self.tokens = self.tokens.saturating_add(usage.total());
+        self.output_tokens = self.output_tokens.saturating_add(usage.completion_tokens);
         self.cached.add(usage.cached);
     }
 
@@ -562,11 +562,11 @@ impl Spent {
     /// what the cache served and how many requests made it. The context reading is that run's own
     /// conversation and the timing overlaps this one's clock, so both are left as they are.
     pub fn add_spent(&mut self, other: &Spent) {
-        self.tokens += other.tokens;
-        self.budgeted_tokens += other.budgeted_tokens;
-        self.output_tokens += other.output_tokens;
+        self.tokens = self.tokens.saturating_add(other.tokens);
+        self.budgeted_tokens = self.budgeted_tokens.saturating_add(other.budgeted_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
         self.cached.add(other.cached);
-        self.requests += other.requests;
+        self.requests = self.requests.saturating_add(other.requests);
     }
 }
 
@@ -702,6 +702,76 @@ mod tests {
         spent.add_call(a_usage(10, 5, 0, 0), true);
         assert_eq!((spent.tokens, spent.budgeted_tokens), (15_115, 15));
         assert_eq!(spent.requests, 2);
+    }
+
+    /// A figure a gateway states at the largest number a count holds stops there when it is added
+    /// to the cost, rather than panicking a debug build or wrapping to a small figure in a release
+    /// one. Each adder is reached with a figure at that number on its own, so a fault in one sum
+    /// fails the test of that adder and not another.
+    ///
+    /// Rejects: an unchecked `+=` of the request's total, its completion tokens or a delegate's
+    /// figures, in `add_usage`, `add_unbudgeted` or `add_spent`.
+    #[test]
+    fn add_usage_stated_at_the_largest_number_saturates_both_totals() {
+        let mut spent = Spent {
+            tokens: 1,
+            budgeted_tokens: 1,
+            ..Spent::default()
+        };
+        spent.add_usage(a_usage(u64::MAX, 0, 0, 0));
+        assert_eq!(spent.budgeted_tokens, u64::MAX, "the budgeted figure");
+        assert_eq!(spent.tokens, u64::MAX, "the total");
+
+        let mut both = Spent::default();
+        both.add_usage(a_usage(u64::MAX, u64::MAX, 0, 0));
+        assert_eq!(
+            (both.tokens, both.budgeted_tokens),
+            (u64::MAX, u64::MAX),
+            "a total of two largest counts"
+        );
+    }
+
+    #[test]
+    fn add_unbudgeted_stated_at_the_largest_number_saturates_the_total() {
+        let mut spent = Spent {
+            tokens: 1,
+            ..Spent::default()
+        };
+        spent.add_unbudgeted(a_usage(u64::MAX, 0, 0, 0));
+        assert_eq!(spent.tokens, u64::MAX);
+        assert_eq!(spent.budgeted_tokens, 0, "it is not a budgeted figure");
+    }
+
+    #[test]
+    fn add_unbudgeted_stated_at_the_largest_number_saturates_the_output_tokens() {
+        let mut spent = Spent {
+            output_tokens: 1,
+            ..Spent::default()
+        };
+        spent.add_unbudgeted(a_usage(0, u64::MAX, 0, 0));
+        assert_eq!(spent.output_tokens, u64::MAX);
+    }
+
+    #[test]
+    fn add_spent_stated_at_the_largest_number_saturates_every_figure() {
+        let mut spent = Spent {
+            tokens: 1,
+            budgeted_tokens: 1,
+            output_tokens: 1,
+            requests: 1,
+            ..Spent::default()
+        };
+        spent.add_spent(&Spent {
+            tokens: u64::MAX,
+            budgeted_tokens: u64::MAX,
+            output_tokens: u64::MAX,
+            requests: u64::MAX,
+            ..Spent::default()
+        });
+        assert_eq!(spent.tokens, u64::MAX, "the total");
+        assert_eq!(spent.budgeted_tokens, u64::MAX, "the budgeted figure");
+        assert_eq!(spent.output_tokens, u64::MAX, "the output tokens");
+        assert_eq!(spent.requests, u64::MAX, "the requests");
     }
 
     /// A tool that made no request is given an empty usage, so counting from the usage being
