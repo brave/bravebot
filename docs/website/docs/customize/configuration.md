@@ -376,6 +376,8 @@ repository there makes a `--settings` file beneath it a project file as well: ke
 it.** Searching upward would make what configures a session depend on which directory you happened to
 change into, and the file it found could sit above the thing you are working on.
 
+## The keys a settings file reads
+
 These keys are read, and anything else in the file is ignored rather than refused, and named by
 `bravebot doctor` with the file that set it:
 
@@ -440,6 +442,8 @@ A key beside those configures nothing and restricts nothing, which is worth sayi
 not one here. `doctor` and the session as it opens name the key and the file, and never what the key
 was set to.
 
+## How the file is read and what it may name
+
 **The file is the same shape as Claude Code's `~/.claude/settings.json`**, so a block that configures
 one largely configures the other unedited. The three files resolve in the same order Claude Code's do,
 down to the name `settings.local.json`, so knowing where to put a value for one tool is knowing it for
@@ -498,6 +502,8 @@ and [`model`](#model) are too, since they decide which host receives your conver
 variables are sent to it as a credential, and so is [`advisorModel`](#advisormodel), which decides
 which model is sent the whole conversation. [`fallbackModel`](#fallbackmodel) is too, for the same reason.
 :::
+
+## Model and web search keys
 
 ### `model`
 
@@ -678,6 +684,8 @@ there.
 no other.** A `.bravebot/settings.json` or `.bravebot/settings.local.json` that names one is ignored and
 reported by `bravebot doctor`, so a repository you cloned cannot choose which file on your machine is
 sent to a host. The value must be an absolute path.
+
+## Planning, reference and effort keys
 
 ### `summaryModel`
 
@@ -877,6 +885,8 @@ A choice made with [`/config`](../reference/commands.md#config) outranks this fi
 somebody who has never made one. The style is a preference about the person rather than a property of
 a checkout, which is why a file in a repository is the weaker claim.
 
+## Limit, delegate, retention and idle keys
+
 ### `limit`
 
 ```json
@@ -1018,6 +1028,8 @@ since a question closed on a clock is one you were not asked.
 It closes the agent's questions in the terminal interface only. A plan to approve and a spend limit
 always wait for you, and so do questions in a session started with `--plain`, in a
 background session, and in the desktop app.
+
+## Notification, interface and mouse keys
 
 ### `notificationMethod` and `notificationCondition`
 
@@ -1190,6 +1202,8 @@ Unlike `model` and `provider`, this key is read from every settings file, so a c
 where a request goes or what is read, which is why it is not one of the keys held to your home
 directory.
 
+## Update, crash report, usage ping and run keys
+
 ### `updateCheck`
 
 ```json
@@ -1299,6 +1313,8 @@ Lists of paths that move what a program the agent runs reads and writes. See [Sa
 ### `sandbox.holdBackTemporaryDirectory`
 
 With `true`, no program the agent runs writes the system temporary directory. See [Sandbox settings](../security/sandbox.md#sandboxholdbacktemporarydirectory).
+
+## Git identity and command limit keys
 
 ### `git.identities`
 
@@ -1433,6 +1449,8 @@ which is why a server or a watcher is better started with `background: true` ins
 A figure of `0` leaves the built-in one in force rather than meaning "no limit": so does anything that
 is not a whole number of seconds. The agent is told both figures, so a ceiling you raise is one it
 knows it may ask for, and a delegate runs under whatever the session that started it is using.
+
+## Permission rules
 
 ### `permissions`
 
@@ -1608,7 +1626,9 @@ The rules are read **once per session**, so a file you edit while a session is o
 one. A session with no `permissions` block behaves exactly as one did before the block existed: every
 gate asks what it asked before, and nothing is refused for being unmentioned.
 
-#### Two refusals you do not have to enumerate
+## Standing refusals, automatic mode and attribution
+
+### Two refusals you do not have to enumerate
 
 | Key | What `true` does |
 |---|---|
@@ -1634,7 +1654,7 @@ parent holds whatever was refused beside the old directory, and allowing the mov
 every move outward. To work above where you are, start a session there. It is read when the session
 opens, so one that moves into a checkout asking for it is confined from the next session there.
 
-#### `permissions.startInAuto`
+### `permissions.startInAuto`
 
 ```json
 { "permissions": { "startInAuto": true } }
@@ -1685,6 +1705,8 @@ What you set here is stated to the model in front of every round of every turn, 
 did not name is not mentioned to it at all. A value is quoted as text to copy rather than written in
 as a sentence addressed to it. The block is read from your own file and the file `--settings` names
 only; a project or local file that sets it is ignored and reported by `bravebot doctor`.
+
+## Keybinding, search and vetting keys
 
 ### `keybindings`
 

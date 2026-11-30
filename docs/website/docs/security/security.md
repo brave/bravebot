@@ -472,6 +472,8 @@ services are in the list only for a stage allowed to reach the network. A stage 
 has them, and macOS fetches a certificate's issuer from its own process, so the host list does not
 bound that one request.
 
+## Processes and environment under confinement
+
 **On macOS a stage cannot list processes.** `pgrep`, `pkill`, `killall`, `lsof` and `ps` fail under
 the sandbox whether or not the program they look for is running, so their failure says nothing
 about that program. They fail for different reasons, and the refusal stays: the sandbox keeps other
@@ -554,6 +556,8 @@ a bare program name). `gcloud` is held to the same rule for its own list, which 
 [Google Vertex page](../customize/providers/google-vertex.md). `bravebot doctor --push-identity` starts
 `ssh-keygen`, `ssh` and `git` without `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `SSH_SK_PROVIDER` and
 `SSH_SK_HELPER`, with `SHELL` set to `/bin/sh`, and with `DEVELOPER_DIR` kept only if it passes that rule.
+
+## Signing, write grants and Windows
 
 **The remote scope can write `~/.ssh/known_hosts`.** A stage that carries it can add a host key or a
 `@cert-authority` line to that file, and your own ssh trusts the line afterwards. Read the
