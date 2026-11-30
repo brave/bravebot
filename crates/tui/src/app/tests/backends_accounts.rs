@@ -494,19 +494,19 @@ fn the_picker_says_why_the_xai_accounts_models_are_missing_and_says_nothing_othe
 
 /// CHATGPT-9, BACKEND-11: the picker marks the model in force, which is the pick where the
 /// session has one and otherwise the configured default, and that is the model a `model` key of
-/// the settings file names. The roster has Brave's `automatic` row beside the account's, as the
+/// the settings file names. The roster has Brave's default row beside the account's, as the
 /// roster of anybody has, and a session whose settings name an account model has not picked
-/// `automatic`. Each case holds the mark and where the cursor opens, which are two things: a
+/// the default. Each case holds the mark and where the cursor opens, which are two things: a
 /// cursor on a row that is not marked is a picker that opens on one model and says another is in
 /// use. The regressions it rejects are the pick alone read as the model in force, which marks
-/// `automatic` for a session on the settings model, a default that outranks a pick, and
-/// `automatic` left unmarked where nothing is configured and nothing is picked.
+/// the default for a session on the settings model, a default that outranks a pick, and
+/// the default left unmarked where nothing is configured and nothing is picked.
 #[test]
 fn the_picker_marks_the_model_in_force_which_is_the_default_where_nothing_is_picked() {
     use models::scripted_account::offer;
     let mut config = a_config_with_a_named_roster();
     offer(vec![
-        bravebot_aichat::models::Model::automatic(),
+        listed(bravebot_config::DEFAULT_MODEL, None),
         listed("chatgpt/gpt-5.5", Some(65_536)),
     ]);
     let in_force = |key: &str| (Some(key.to_string()), vec![key.to_string()]);
@@ -529,13 +529,13 @@ fn the_picker_marks_the_model_in_force_which_is_the_default_where_nothing_is_pic
         "the default outranked the pick"
     );
 
-    // Nothing configured and nothing picked is `automatic` in use.
+    // Nothing configured and nothing picked is the default in use.
     config.default_model = bravebot_config::DEFAULT_MODEL.to_string();
     let mut session = Session::new("none");
     assert_eq!(
         picker_opened(&mut session, &config),
         in_force(bravebot_config::DEFAULT_MODEL),
-        "`automatic` was not marked where it is the default"
+        "the default was not marked where it is the default"
     );
 }
 
@@ -1500,30 +1500,6 @@ fn a_substitution_that_carries_on_is_said_once() {
             .count(),
         1,
         "said again on a later turn: {said:?}"
-    );
-}
-
-/// The automatic entry asks the server to choose per request, so a concrete name coming back
-/// is that entry working. It is the shipped default, so a session that never touched `/model`
-/// is the ordinary way to reach this, and a warning here would be one on almost every session.
-#[test]
-fn the_configured_automatic_entry_resolving_to_a_model_says_nothing() {
-    let mut session = Session::new("none");
-    record_the_model_that_answered(
-        &mut session,
-        Asked {
-            name: bravebot_config::DEFAULT_MODEL.to_string(),
-            comparable: true,
-            configured: "test-model".to_string(),
-        },
-        "claude-3-haiku",
-        true,
-    );
-
-    assert_eq!(session.substituted_model(), None);
-    assert!(
-        said_in_the_transcript(&session).is_empty(),
-        "the automatic entry doing its job was reported as a substitution"
     );
 }
 
