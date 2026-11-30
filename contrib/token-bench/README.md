@@ -153,7 +153,8 @@ so a check for a compaction would fail every run. Eight files of 150 lines at 12
 summaries before the last turn, and the last turn is answered by reading `big_1.txt` again, since the
 stand-in summary holds no key. This holds for the bench's stand-in endpoint only. Whether a real model,
 whose requests are larger and whose replies differ, compacts at this budget is not verified. If it does
-not, the last turn fails for that model, and the budget or the file count has to change.
+not, the last turn fails for that model, and the budget or the file count has to change. The
+12,000 token budget is an unmeasured choice that a real model may need changed.
 
 `large_output` has `large.log` of 2,600 lines with the `key:` line at line 2,400. A read returns 500
 lines and at most 100,000 characters (READ-2), so the line is past the first page, and only a tool that
@@ -193,6 +194,14 @@ declaring one stdio server, and a `settings.json` that requests it. The server i
 `--safe` and with permission checks off starts it without a question, so the tool schemas are in
 every request.
 
+Bravebot starts a stdio server confined, with permission checks off as well, and starts none it cannot
+confine (MCP-3, SERVERS-10 and SERVERS-13 in `docs/specs/mcp-servers.md`). The confinement gives no
+developer directory, so on macOS a server whose program is a `/usr/bin` shim such as `python3` does
+not start. `_setup_configured_home` therefore declares the real path of the interpreter that runs
+`bench.py` and lists the script under `reads`. That the stub server starts under this confinement is
+not verified, because no run of these scenarios has started it through bravebot. If it does not start,
+`configured_hello` fails, since the reply cannot name `ledger_probe`.
+
 A contestant takes part in these scenarios when it has `"configured": true`. It has to be bravebot
 and must not pass `--safe`, and it runs only these scenarios and none of the ones that run with `--safe`.
 `"baseline"` names the `--safe` contestant of the same model and route, and the report prints the
@@ -215,6 +224,13 @@ none. `bravebot-anthropic-configured` in the example file reads a settings file 
 ```json
 {"provider": {"anthropic": {"env": ["ANTHROPIC_API_KEY"]}}}
 ```
+
+The example config passes such a file with `--settings` together with `--safe`. CLI-22 says `--safe`
+keeps what the command line names, `--settings` included, and leaves sign-in, the model and the
+permission rules as they are without the flag. `--safe` calls `bravebot_core::safe::engage()`
+(`crates/cli/src/main.rs`), and `crates/config` does not read that flag. That `--safe` keeps the
+provider block of a `--settings` file is read from the spec and the code and is not verified by a run.
+No test passes a provider block through `--settings` with `--safe`.
 
 `skill_load` has two turns. The first asks the model to load a skill, and the second asks about a
 value that is only in the skill, so a model that did not load it cannot answer either. The columns of
