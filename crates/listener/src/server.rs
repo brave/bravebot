@@ -8,8 +8,9 @@
 //! A connection is closed, with nothing written to it, at each of these: the listener is already
 //! serving as many as it may, the handshake does not finish in time or does not complete, the
 //! device is not one the person paired, a line is too long, or the device's grant does not cover the
-//! request. What an answered line says is the [`Service`]'s, which this crate gives no way to reach
-//! a session: it is handed the line and a device's record and returns lines.
+//! request. What an answered line does is the [`Service`]'s, which this crate gives no way to reach
+//! a session: it is handed a device's record and an [`Outbox`] when the device's connection begins,
+//! and each line once the registry has allowed it.
 
 use crate::identity::{Identity, KeyHash, unhex};
 use crate::invitation::{Invitations, Outcome};
@@ -58,15 +59,126 @@ impl<'a> Prepared<'a> {
     }
 }
 
-/// What answers the lines of a device the registry allowed.
+/// What serves the connections of devices the registry holds.
 pub trait Service: Send + Sync {
+    /// The connection of `device` has begun. What is returned serves its lines until the connection
+    /// ends, when it is dropped; `None` ends the connection with nothing sent. `outbox` sends the
+    /// device lines at any time, which is how what the device did not ask for, such as a session's
+    /// events, reaches it. This runs under the registry's lock, as an answer does.
+    fn open(&self, device: &Device, outbox: Outbox) -> Option<Box<dyn Serving + '_>>;
+}
+
+/// What answers the lines of one connection of a device the registry allowed.
+pub trait Serving: Send {
     /// Read `line`, taking as long as that takes, with no lock held, and say whether it asks to read
     /// or to control. This runs for a line of a device before the registry has said whether the
     /// device may ask it, and the device may have been revoked by then, so it changes nothing and
     /// decides nothing about the device. What it returns is run only if the registry then finds the
     /// device's grant covers the operation, and runs under the registry's lock, which the host's own
-    /// input waits on, so it only builds the lines to send.
+    /// input waits on, so a line the person's revoking comes after is never run.
     fn prepare<'a>(&'a self, line: &'a str) -> Prepared<'a>;
+}
+
+/// A service that answers every connection's lines itself, line by line, with nothing sent but its
+/// answers.
+pub struct PerLine<S>(pub Arc<S>);
+
+impl<S: Serving + Sync + 'static> Service for PerLine<S> {
+    fn open(&self, _device: &Device, _outbox: Outbox) -> Option<Box<dyn Serving + '_>> {
+        Some(Box::new(Borrowed(&*self.0)))
+    }
+}
+
+struct Borrowed<'s, S>(&'s S);
+
+impl<S: Serving + Sync> Serving for Borrowed<'_, S> {
+    fn prepare<'a>(&'a self, line: &'a str) -> Prepared<'a> {
+        self.0.prepare(line)
+    }
+}
+
+/// The writing half of a paired device's connection, which the listener's thread and the service
+/// share. Each line is written whole, under one lock, so two writers' lines never interleave.
+pub struct Outbox(Arc<Out>);
+
+impl Clone for Outbox {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+struct Out {
+    connection: Mutex<ServerConnection>,
+    /// The socket, for writes and to end the connection. Its write timeout is the limit's.
+    socket: TcpStream,
+    /// When a line was last written, which the heartbeat is counted from.
+    wrote: Mutex<Instant>,
+}
+
+impl Outbox {
+    fn new(connection: ServerConnection, socket: TcpStream) -> Self {
+        Self(Arc::new(Out {
+            connection: Mutex::new(connection),
+            socket,
+            wrote: Mutex::new(Instant::now()),
+        }))
+    }
+
+    fn connection(&self) -> std::sync::MutexGuard<'_, ServerConnection> {
+        // A connection whose writer panicked is ended by the write that follows failing.
+        self.0
+            .connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Write `line` and a newline to the device, a write at a time with the socket's write timeout
+    /// on each, so that a device that reads nothing ends the connection when a write makes no
+    /// progress for that time. A write that fails ends the connection.
+    pub fn send(&self, line: &str) -> io::Result<()> {
+        let sent = {
+            let mut connection = self.connection();
+            write_line(&mut connection, &self.0.socket, line)
+        };
+        match sent {
+            Ok(()) => {
+                *self.0.wrote.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+                Ok(())
+            }
+            Err(error) => {
+                self.end();
+                Err(error)
+            }
+        }
+    }
+
+    /// End the connection. Ending one that already ended is not a failure.
+    pub fn end(&self) {
+        self.0.socket.shutdown(std::net::Shutdown::Both).ok();
+    }
+
+    fn wrote(&self) -> Instant {
+        *self.0.wrote.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Write `line` and a newline through `connection` to `socket`, a write at a time. `StreamOwned`'s
+/// own write is not used: when a write times out it goes on to read the socket, which a device that
+/// has stopped talking never answers, and no limit is reached.
+fn write_line(
+    connection: &mut ServerConnection,
+    mut socket: &TcpStream,
+    line: &str,
+) -> io::Result<()> {
+    let bytes = format!("{line}\n").into_bytes();
+    let mut sent = 0;
+    while sent < bytes.len() {
+        sent += connection.writer().write(&bytes[sent..])?;
+        while connection.wants_write() {
+            connection.write_tls(&mut socket)?;
+        }
+    }
+    socket.flush()
 }
 
 /// A count that a holder of a [`Slot`] is part of.
@@ -312,10 +424,29 @@ fn serve(shared: &Shared, mut tcp: TcpStream, handshaking: Slot, _connection: &S
     let Some(live) = shared.registry.connect(&key, ending) else {
         return;
     };
-    // The listener sets this before it ends the connections it holds, so a connection that was not
-    // held yet is ended here and one that was is ended there.
-    if !shared.stopping.load(Ordering::SeqCst) {
-        serve_lines(shared, &key, stream);
+    let StreamOwned {
+        conn: connection,
+        sock: socket,
+    } = stream;
+    if let Ok(writing) = socket.try_clone()
+        && writing.set_write_timeout(Some(shared.limits.write)).is_ok()
+    {
+        let outbox = Outbox::new(connection, writing);
+        // The listener sets this before it ends the connections it holds, so a connection that was
+        // not held yet is ended here and one that was is ended there.
+        if !shared.stopping.load(Ordering::SeqCst)
+            && let Some(Some(serving)) = shared.registry.open(&key, &live, |device| {
+                shared.service.open(device, outbox.clone())
+            })
+        {
+            serve_lines(shared, &key, &outbox, socket, &*serving);
+            // Ended before what served it is let go, which may wait on the host, so nothing more
+            // reaches the device once a line of it is refused. What served it is let go before the
+            // registry hears the connection ended.
+            outbox.end();
+            drop(serving);
+        }
+        outbox.end();
     }
     shared.registry.disconnect(&key, &live);
 }
@@ -444,15 +575,7 @@ fn pair(
 /// that time. `StreamOwned`'s own write is not used: when a write times out it goes on to read the
 /// socket, which a device that has stopped talking never answers, and no limit is reached.
 fn send_line(stream: &mut StreamOwned<ServerConnection, TcpStream>, line: &str) -> io::Result<()> {
-    let bytes = format!("{line}\n").into_bytes();
-    let mut sent = 0;
-    while sent < bytes.len() {
-        sent += stream.conn.writer().write(&bytes[sent..])?;
-        while stream.conn.wants_write() {
-            stream.conn.write_tls(&mut stream.sock)?;
-        }
-    }
-    stream.sock.flush()
+    write_line(&mut stream.conn, &stream.sock, line)
 }
 
 /// What reading a line found.
@@ -470,26 +593,105 @@ enum Next {
 /// as the first line is. `StreamOwned`'s own read reads until a record is whole, with the socket's
 /// timeout starting again at each read, so a device sending a byte of a record now and then would
 /// keep the host waiting past `until`. A read that finds nothing by `until` fails with `WouldBlock`.
+///
+/// The socket is read with no lock held, and what came in is decrypted under the lock the
+/// [`Outbox`] writes under, so a write to the device never waits on the device sending something.
 struct Deadlined {
-    stream: StreamOwned<ServerConnection, TcpStream>,
+    outbox: Outbox,
+    socket: TcpStream,
+    /// Bytes read from the socket that the TLS connection has not yet taken.
+    raw: Vec<u8>,
+    /// Decrypted bytes not yet read, from `taken` on.
+    plain: Vec<u8>,
+    taken: usize,
+    /// Whether the device said it is closing.
+    closed: bool,
+    /// Whether what the connection decrypted with its handshake has been taken.
+    drained: bool,
     until: Instant,
     /// When decrypted bytes last came in.
     heard: Instant,
 }
 
+/// How much of the socket is read at a time: one record's worth.
+const READ: usize = 16 * 1024 + 256;
+
+impl Deadlined {
+    /// Give the TLS connection what was read and take what it decrypts. `false` where the
+    /// connection failed.
+    fn decrypt(&mut self) -> bool {
+        let outbox = self.outbox.clone();
+        let mut connection = outbox.connection();
+        let mut unread = &self.raw[..];
+        let taken = match connection.read_tls(&mut unread) {
+            Ok(taken) if taken > 0 => taken,
+            _ => return false,
+        };
+        self.raw.drain(..taken);
+        if connection.process_new_packets().is_err() {
+            return false;
+        }
+        self.take_plaintext(&mut connection)
+    }
+
+    /// Take what the connection holds decrypted, which includes what came in with the handshake.
+    /// `false` where the connection failed.
+    fn take_plaintext(&mut self, connection: &mut ServerConnection) -> bool {
+        let mut chunk = [0u8; READ];
+        loop {
+            match connection.reader().read(&mut chunk) {
+                Ok(0) => {
+                    self.closed = true;
+                    break;
+                }
+                Ok(read) => self.plain.extend_from_slice(&chunk[..read]),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => return false,
+            }
+        }
+        // What the connection has to say in answer, such as an alert, goes with the next write if
+        // this one cannot be made.
+        while connection.wants_write() {
+            if connection.write_tls(&mut &self.outbox.0.socket).is_err() {
+                break;
+            }
+        }
+        true
+    }
+}
+
 impl Read for Deadlined {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         loop {
-            match self.stream.conn.reader().read(buffer) {
-                // Nothing at all is the device saying it is closing.
-                Ok(read) => {
-                    if read > 0 {
-                        self.heard = Instant::now();
-                    }
-                    return Ok(read);
+            if self.taken < self.plain.len() {
+                let read = buffer.len().min(self.plain.len() - self.taken);
+                buffer[..read].copy_from_slice(&self.plain[self.taken..self.taken + read]);
+                self.taken += read;
+                if self.taken == self.plain.len() {
+                    self.plain.clear();
+                    self.taken = 0;
                 }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(error) => return Err(error),
+                self.heard = Instant::now();
+                return Ok(read);
+            }
+            // Nothing at all is the device saying it is closing.
+            if self.closed {
+                return Ok(0);
+            }
+            if !self.raw.is_empty() {
+                // A connection that failed is the end of what it sends.
+                if !self.decrypt() {
+                    return Ok(0);
+                }
+                continue;
+            }
+            if !self.drained {
+                self.drained = true;
+                let outbox = self.outbox.clone();
+                if !self.take_plaintext(&mut outbox.connection()) {
+                    return Ok(0);
+                }
+                continue;
             }
             let Some(left) = self
                 .until
@@ -498,9 +700,19 @@ impl Read for Deadlined {
             else {
                 return Err(io::ErrorKind::WouldBlock.into());
             };
-            // A connection that ended or failed is the end of what it sends.
-            if read_some(&mut self.stream.conn, &mut self.stream.sock, left).is_none() {
+            if self.socket.set_read_timeout(Some(left)).is_err() {
                 return Ok(0);
+            }
+            let mut chunk = [0u8; READ];
+            match (&self.socket).read(&mut chunk) {
+                Ok(0) => return Ok(0),
+                Ok(read) => self.raw.extend_from_slice(&chunk[..read]),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                Err(_) => return Ok(0),
             }
         }
     }
@@ -544,22 +756,26 @@ fn read_line(reader: &mut impl BufRead, pending: &mut Vec<u8>, most: usize) -> N
 /// written nothing to it for the heartbeat's time it sends [`HEARTBEAT`], and a device that has sent
 /// nothing for the silence allowed has its connection ended. Each wait for a line lasts until the
 /// sooner of the two, so the silence is held to its time and not to the next heartbeat after it.
-fn serve_lines(shared: &Shared, key: &KeyHash, stream: StreamOwned<ServerConnection, TcpStream>) {
-    if stream
-        .sock
-        .set_write_timeout(Some(shared.limits.write))
-        .is_err()
-    {
-        return;
-    }
+fn serve_lines(
+    shared: &Shared,
+    key: &KeyHash,
+    outbox: &Outbox,
+    socket: TcpStream,
+    serving: &dyn Serving,
+) {
     let started = Instant::now();
     let mut reader = BufReader::new(Deadlined {
-        stream,
+        outbox: outbox.clone(),
+        socket,
+        raw: Vec::new(),
+        plain: Vec::new(),
+        taken: 0,
+        closed: false,
+        drained: false,
         until: started,
         heard: started,
     });
     let mut pending = Vec::new();
-    let mut wrote = started;
     loop {
         let now = Instant::now();
         let Some(silence_left) = (reader.get_ref().heard + shared.limits.silence)
@@ -568,12 +784,12 @@ fn serve_lines(shared: &Shared, key: &KeyHash, stream: StreamOwned<ServerConnect
         else {
             return;
         };
-        let heartbeat_left = (wrote + shared.limits.heartbeat).saturating_duration_since(now);
+        let heartbeat_left =
+            (outbox.wrote() + shared.limits.heartbeat).saturating_duration_since(now);
         if heartbeat_left.is_zero() {
-            if send_line(&mut reader.get_mut().stream, HEARTBEAT).is_err() {
+            if outbox.send(HEARTBEAT).is_err() {
                 return;
             }
-            wrote = Instant::now();
             continue;
         }
         reader.get_mut().until = now + silence_left.min(heartbeat_left);
@@ -585,21 +801,17 @@ fn serve_lines(shared: &Shared, key: &KeyHash, stream: StreamOwned<ServerConnect
         if line.trim().is_empty() {
             continue;
         }
-        let prepared = shared.service.prepare(&line);
+        let prepared = serving.prepare(&line);
         let answered = shared
             .registry
             .answer(key, prepared.operation, prepared.answer);
         let Ok(lines) = answered else {
             return;
         };
-        let stream = &mut reader.get_mut().stream;
         for line in &lines {
-            if send_line(stream, line).is_err() {
+            if outbox.send(line).is_err() {
                 return;
             }
-        }
-        if !lines.is_empty() {
-            wrote = Instant::now();
         }
     }
 }

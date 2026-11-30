@@ -51,7 +51,7 @@ Each entry names one moment in `on`:
 
 `turn-finished` fires even when the turn was cancelled or failed on its first request, because the
 commonest thing to attach to it is telling somebody who walked away, and a turn that died is exactly
-when they want telling.
+when they want telling. The cancel that ended the turn does not stop that hook.
 
 A `tool-finished` entry may add `"tool": "write_file"` to fire for calls of that name alone. An entry
 naming no tool fires for every call. A `tool` on any other moment is about a call that does
@@ -254,6 +254,22 @@ While a hook runs, the status line says so, naming the moment and the program, f
 `Running hook: cargo (tool-finished)`. It disappears when the hook ends and leaves nothing behind in
 the transcript. It never shows anything the hook printed.
 
+## When you cancel
+
+Cancelling the turn ends a hook that is running, with every program it started, for these moments:
+`turn-started`, `tool-finished`, `prompt-shown`, `checkout-made` and `compacted`, including the one
+`/compact` fires. No later hook of that moment is started, and nothing is reported about the hook
+you stopped, since you asked for it. If the turn is already cancelled when a hook would start, it
+does not start.
+
+Stopping one delegate on its own ends that delegate's running `checkout-made` hook the same way and
+leaves the turn and the other delegates going. The checkout is kept, as one a hook ran in is, so you
+can remove it with `/checkouts remove`.
+
+Cancelling does not stop `turn-finished`, which fires after a cancel so that it can tell you the
+turn is over, nor `session-started`, `session-ended` or `file-changed`, which belong to the
+interface and not to a turn. Each of those runs until it ends or reaches its time limit.
+
 ## When one goes wrong
 
 A hook that could not be started, that ended badly, or that was still running when its time ran out
@@ -286,11 +302,13 @@ since you mistyped its path.
   that wanted to act on one file it is the feature not being there.
 - **Nothing a hook prints is kept.** Debugging one means having it write a file.
 - **A hook runs while the turn waits.** Every hook is time added to the turn, up to 30 seconds each, or the `timeout` the entry sets, at most 600. A
-  `tool-finished` hook with no `tool` pays that on every call.
+  `tool-finished` hook with no `tool` pays that on every call. Cancelling ends a running hook for
+  most moments (see [When you cancel](#when-you-cancel)); `turn-finished`, `session-started`,
+  `session-ended` and `file-changed` hooks run to their limit.
 - **`checkout-made` holds its delegate back while it runs.** The delegate sends nothing until its
   hook has ended, so a setup that installs dependencies delays the work by as long as it takes. Set
-  a `timeout` for one that needs more than 30 seconds. Stopping the turn does not stop a hook that is
-  running. Delegates given a checkout by one call run their hooks at the same time, and the status
+  a `timeout` for one that needs more than 30 seconds. Cancelling the turn, or stopping the delegate
+  on its own, ends a setup that is running. Delegates given a checkout by one call run their hooks at the same time, and the status
   line names only one of them.
 - **A hook that reaches its time limit is stopped with the programs it started.** On Unix the hook
   leads a process group of its own and the limit ends the whole group, as it does for the programs of a

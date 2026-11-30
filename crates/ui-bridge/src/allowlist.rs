@@ -82,10 +82,12 @@ pub const OFFERED: &[Operation] = &[
         access: Access::Read,
     },
     // The one answer that widens what a session may read that a client of the host gives, and only
-    // a client the person gave `trust` on the host's command line ([`Answer::Trust`]). Such a client
-    // is a program the person named, started over a channel it shares with the host alone, so its
-    // answer is the person's own (see the client contract: startup trust is a local-client
-    // capability). A client that is not that, such as one reached over a network, is not offered it.
+    // a client the person gave `trust` on the host's command line ([`Answer::Trust`]), or a paired
+    // device whose grant is `control`. Such a client is a program the person named, started over a
+    // channel it shares with the host alone, so its answer is the person's own (see the client
+    // contract: startup trust is a local-client capability). A `control` device is one the person
+    // paired and gave control, and its yes holds for that session alone and is never kept
+    // (decision 17). No other client is offered it.
     Operation {
         method: "trust.reply",
         fields: &["session", "trusted"],

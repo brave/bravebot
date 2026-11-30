@@ -526,6 +526,7 @@ pub fn compact<S: Sink, R: Reporter>(
             None,
             hooked.workspace,
             reporter,
+            Some(cancel),
         );
     }
     done
@@ -1849,6 +1850,14 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     }
                     None => (note, bound),
                 };
+                // Driver-held durations in whole minutes, told and never branched on (DELEGATE-9).
+                let bound = format!(
+                    "{bound}{}",
+                    delegate_end::time_sentences(
+                        ran.map(|(took, _)| waits.delegate_ran(took)),
+                        waits.turn_elapsed()
+                    )
+                );
                 let slot = conversation.next_reference();
                 let presented = match policy.present(
                     "delegate",
@@ -1901,6 +1910,13 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     }
                     None => (note, String::new()),
                 };
+                let done = format!(
+                    "{done}{}",
+                    delegate_end::time_sentences(
+                        ran.map(|(took, _)| waits.delegate_ran(took)),
+                        waits.turn_elapsed()
+                    )
+                );
                 (
                     note,
                     format!("{body}{told}{done}"),
@@ -2417,6 +2433,7 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
         let session = task.account_session().clone();
         let directory = workspace.root().to_path_buf();
         let notices = std::sync::Arc::clone(&prompt_notices);
+        let cancel = cancel.clone();
         confirmer.alert_when_asking(Some(std::sync::Arc::new(move || {
             // Only a plugin hook already answered yes: this fires with a question on screen.
             let joined = plugin_hooks.joined_without_asking(
@@ -2425,11 +2442,14 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
                 session.plugin_hook_answers(),
                 can_ask_about_hooks,
             );
-            let fired = crate::hooks::fire(
+            let fired = crate::hooks::fire_watched_until(
                 &joined,
                 bravebot_config::hooks::Moment::PromptShown,
                 None,
                 &directory,
+                crate::hooks::default_limit(bravebot_config::hooks::Moment::PromptShown),
+                &|| cancel.is_cancelled(),
+                &mut |_| {},
             );
             let said = trouble_sentences(fired);
             if let Ok(mut held) = notices.lock() {
@@ -2450,6 +2470,7 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
             None,
             workspace,
             reporter,
+            Some(cancel),
         ),
         false => Vec::new(),
     };
@@ -2477,6 +2498,13 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
             ),
             workspace,
             reporter,
+            &|| {
+                cancel.is_cancelled()
+                    || task
+                        .stop
+                        .as_ref()
+                        .is_some_and(bravebot_core::cancel::DelegateStop::is_requested)
+            },
         ),
         false => Vec::new(),
     };
@@ -2533,6 +2561,9 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
             None,
             workspace,
             reporter,
+            // Fired after a cancel by design, so the cancel that ended the turn does not reach it
+            // and it runs to its bound (HOOK-2, HOOK-7).
+            None,
         ),
         false => Vec::new(),
     };
@@ -3918,7 +3949,11 @@ where
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
         // what makes "a delegate does not outlive the turn that spawned it" a fact about the program
         // rather than a promise about the code.
-        let mut spawned = Spawned::default();
+        let mut spawned = Spawned {
+            delegates: Vec::new(),
+            waits: crate::timing::DelegateWait::began_at(began)
+                .reading_ahead(task.clocks_read_ahead),
+        };
         let result = run_rounds(
             scope,
             inputs,
@@ -6483,8 +6518,13 @@ mod tests {
         assert!(
             told.contains(
                 "The one-round delegate d1 has finished. It ran 2 commands and made 1 write in \
-                 the project. It reported:\n\nTHE-REPORT-WORDS"
+                 the project."
             ),
+            "{told}"
+        );
+        // The delegate's and the turn's minutes (DELEGATE-9) sit between the count and the words.
+        assert!(
+            told.contains(" since the prompt. It reported:\n\nTHE-REPORT-WORDS"),
             "{told}"
         );
     }
@@ -6530,6 +6570,14 @@ mod tests {
         let (told, note) = collected_with(Came::Lost, BUILT);
         assert!(!told.contains(" ran "), "{told}");
         assert!(!note.contains(" ran "), "{note}");
+        // DELEGATE-9. Its thread handed back no duration, so none is said, and the turn's minutes
+        // still are. Rejects a lost delegate given a duration it did not measure (`It ran for`)
+        // and one given no minutes at all.
+        assert!(!told.contains("It ran for"), "{told}");
+        assert!(
+            told.contains(" The turn has run for under a minute since the prompt."),
+            "{told}"
+        );
     }
 
     /// GROUND-2, GROUND-3. A delegate that wrote in the session's own directory is said to have, in

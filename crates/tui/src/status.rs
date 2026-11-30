@@ -1027,12 +1027,27 @@ fn usage_lines(facts: &Facts<'_>) -> Vec<Line> {
         // Only the parts that happened. A session that never ran a tool has nothing to say about
         // tool time, and a zero beside it invites the reader to work out whether it means "none" or
         // "not measured".
+        // The remainder carries its share of the wall time, drawn with the figure so the reader
+        // does not divide it. The share is rounded down and uses the same helper as /cost.
+        let overhead = facts.timing.overhead_ms();
         for (millis, note) in [
-            (facts.timing.inference_ms, t!(status_time_inference)),
-            (facts.timing.tools_ms, t!(status_time_tools)),
-            (facts.timing.stalled_ms, t!(status_time_stalled)),
-            (facts.timing.file_wait_ms, t!(status_time_file_wait)),
-            (facts.timing.overhead_ms(), t!(status_time_overhead)),
+            (
+                facts.timing.inference_ms,
+                t!(status_time_inference).to_string(),
+            ),
+            (facts.timing.tools_ms, t!(status_time_tools).to_string()),
+            (facts.timing.stalled_ms, t!(status_time_stalled).to_string()),
+            (
+                facts.timing.file_wait_ms,
+                t!(status_time_file_wait).to_string(),
+            ),
+            (
+                overhead,
+                t!(
+                    status_time_overhead,
+                    percent = bravebot_agent::breakdown::share(overhead, facts.timing.wall_ms)
+                ),
+            ),
         ] {
             if millis >= 1_000 {
                 lines.push(
@@ -4449,6 +4464,32 @@ mod tests {
         assert!(
             !shown.contains("waiting on file access"),
             "a wait that never happened was reported: {shown}"
+        );
+    }
+
+    /// The remainder says what share of the wall time it is, rounded down, so the reader sees a
+    /// turn whose delegates ran for a long time as mostly unaccounted for without dividing.
+    ///
+    /// Rejects an implementation that draws no share, one that rounds it up (67 for two thirds),
+    /// and one that takes the share of the model's time and not of the wall time (200).
+    #[test]
+    fn the_unaccounted_row_says_its_share_of_the_wall_time() {
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let mut spent = facts(&config, &trust);
+        spent.timing = bravebot_agent::timing::Timing {
+            wall_ms: 300_000,
+            inference_ms: 100_000,
+            ..Default::default()
+        };
+        let shown = rendered(&report(&spent));
+        assert!(
+            shown.contains(&t!(status_time_overhead, percent = 66)),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("unaccounted for, 66% of the time"),
+            "{shown}"
         );
     }
 

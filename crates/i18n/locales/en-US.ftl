@@ -3464,7 +3464,10 @@ status-time-stalled = waiting on you
 # only. Counted apart from the tool figure so a slow tool and a queue for the boundary are not the
 # same number.
 status-time-file-wait = waiting on file access
-status-time-overhead = unaccounted for
+# The remainder, with its share of the whole so the reader need not divide it. A turn that
+# delegated reads delegate work that was not a model request here, so a large share is a reason to
+# look at what the delegates ran.
+status-time-overhead = unaccounted for, { $percent }% of the time
 # How much of the last turn's prompt the service did not have to read. Two figures because they are
 # priced differently: a read is a fraction of what a fresh token costs and a write is above it, so a
 # breakpoint on a prefix nothing reads back is a loss that only the second figure shows.

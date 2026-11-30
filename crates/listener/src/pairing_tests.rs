@@ -12,7 +12,7 @@ use crate::limits::Limits;
 use crate::pairing;
 use crate::phone::{Connection, Phone};
 use crate::registry::{Device, Registry};
-use crate::server::{Listener, Prepared, Service};
+use crate::server::{Listener, PerLine, Prepared, Serving};
 use bravebot_core::device::{Grant, Operation, Standing};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 struct Echo;
 
-impl Service for Echo {
+impl Serving for Echo {
     fn prepare<'a>(&'a self, line: &'a str) -> Prepared<'a> {
         Prepared::new(Operation::Read, move |device| {
             vec![format!("{}:{line}", device.name)]
@@ -50,7 +50,7 @@ fn rig_with(limits: Limits) -> Rig {
         &identity,
         Arc::clone(&registry),
         Arc::clone(&invitations),
-        Arc::new(Echo),
+        Arc::new(PerLine(Arc::new(Echo))),
         limits,
     )
     .unwrap();
@@ -458,7 +458,7 @@ fn a_window_that_runs_out_is_announced_while_the_listener_runs() {
         &identity,
         Arc::clone(&registry),
         Arc::clone(&invitations),
-        Arc::new(Echo),
+        Arc::new(PerLine(Arc::new(Echo))),
         Limits::default(),
     )
     .unwrap();

@@ -755,3 +755,48 @@ fn a_devices_reply_to_a_question_it_is_not_offered_is_refused_by_the_bridge() {
         ));
     }
 }
+
+/// Decision 17: a device's yes to the startup question trusts its session alone and is never kept,
+/// though the question offered to keep it, while the same yes from a client that is not a device is
+/// kept where it was offered. The fault it rejects is a device's yes written to the record a later
+/// session honours.
+#[test]
+fn a_devices_trust_yes_is_not_kept_where_a_clients_is() {
+    for from_a_device in [true, false] {
+        let made = tempfile::tempdir().unwrap();
+        let project = made.path().join("project");
+        let home = made.path().join("home");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let identity = trusted::Identity::of(&project).unwrap();
+        let store = trusted::Store::new(&home, &project);
+        let record = store.path().to_path_buf();
+        let (mut bridge, _) = a_bridge();
+        let handle = bridge.mint(Open::opened(
+            project.clone(),
+            State::fresh(TrustStore::new(&project)),
+            false,
+            Some((store, identity)),
+            false,
+        ));
+        let line = json!({"id": 1, "method": "trust.reply", "params": {
+            "session": handle, "trusted": true}})
+        .to_string();
+        let reply = Request::parse(&line).unwrap();
+        let answered = if from_a_device {
+            bridge.dispatch_as_device("phone", &reply)
+        } else {
+            bridge.dispatch_as("window", &reply)
+        }
+        .unwrap();
+
+        assert_eq!(answered["trusted"], true);
+        if from_a_device {
+            assert!(answered["kept"].is_null(), "{answered}");
+            assert!(!record.exists(), "a device's yes was written");
+        } else {
+            assert_eq!(answered["kept"], true, "{answered}");
+            assert!(record.exists(), "a client's yes was not written");
+        }
+    }
+}
