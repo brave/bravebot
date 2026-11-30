@@ -275,10 +275,9 @@ test('packaging refuses executables for another architecture, and an architectur
   }
 })
 
-// Only Windows is packaged anywhere but on itself, because everything platform-specific about that
-// bundle is written by JavaScript. Letting any platform through would produce a macOS bundle whose
-// signature was never restored, and letting a Windows one through without prebuilt executables
-// would send whoever asked for one to `pnpm run bridge`, which cannot build for Windows.
+// Only Linux has to be packaged on itself. A Mac or Windows bundle is packaged anywhere, but only
+// from prebuilt executables, because a checkout's own build is this host's and `pnpm run bridge`
+// cannot build for another platform.
 test('packaging refuses a platform it does not build, and one this host cannot build', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'package-platform-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -288,12 +287,11 @@ test('packaging refuses a platform it does not build, and one this host cannot b
   const script = fileURLToPath(new URL('package.mjs', import.meta.url))
 
   const here = process.platform
-  const elsewhere = here === 'darwin' ? 'linux' : 'darwin'
-  const refusals = [
-    [['--platform=windows'], "--platform is darwin, linux or win32, Electron's names for them, not windows"],
-    [[`--platform=${elsewhere}`], `a ${elsewhere} bundle is built on ${elsewhere}, and this is ${here}`],
-    [['--platform=win32'], `a win32 bundle built on ${here} takes --executables=<dir>: this checkout builds for ${here}`],
-  ]
+  const refusals = [[['--platform=windows'], "--platform is darwin, linux or win32, Electron's names for them, not windows"]]
+  if (here !== 'linux') refusals.push([['--platform=linux'], `a linux bundle is built on linux, and this is ${here}`])
+  for (const platform of ['darwin', 'win32'].filter((p) => p !== here)) {
+    refusals.push([[`--platform=${platform}`], `a ${platform} bundle built on ${here} takes --executables=<dir>: this checkout builds for ${here}`])
+  }
   for (const [argv, expected] of refusals) {
     const run = spawnSync(process.execPath, [script, ...argv], { cwd: front, encoding: 'utf8' })
     assert.equal(run.status, 1)

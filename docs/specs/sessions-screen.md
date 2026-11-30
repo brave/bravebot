@@ -154,7 +154,7 @@ directory, branch, agent, the
 issue and pull request linked, the session it was handed off from, size, the whole id and the last
 prompt. A line is drawn only where its fact is known: a record that predates the start time, the
 effort, the work counts or the cache figures has no line for it, and the cache share is not drawn
-where no input was read. Where the screen is too narrow for them, a line under the list says the branch, the size and
+where no input was read. Token figures at the largest number a count holds are drawn as they are. Where the screen is too narrow for them, a line under the list says the branch, the size and
 the start of the id of the session under the cursor, and where the list is 100 columns wide the branch
 and the size are columns of every row. Details whose lines, wrapped to the width of the pane, are taller than the pane scroll. The last
 row of the pane is then the marker's and holds no line: it says that there are more lines above,
@@ -188,6 +188,7 @@ is idle or working would be a guess.
 `verified-by: bravebot_tui::render::sessions_screen::the_details_count_the_edits_and_the_commands_and_say_when_the_last_command_failed`
 `verified-by: bravebot_tui::render::sessions_screen::the_details_say_how_much_of_the_input_was_read_from_the_cache`
 `verified-by: bravebot_tui::render::sessions_screen::a_cache_share_is_a_whole_percent_and_never_past_a_hundred`
+`verified-by: bravebot_tui::render::sessions_screen::the_details_draw_the_token_line_when_the_figures_are_the_largest_number`
 `verified-by: bravebot_tui::render::sessions_screen::a_wide_list_has_the_branch_and_the_size_of_each_session_in_columns`
 `verified-by: bravebot_tui::render::sessions_screen::a_narrow_list_says_the_branch_size_and_id_of_the_cursor_row_under_it`
 `verified-by: bravebot_tui::render::sessions_screen::the_details_stand_from_ninety_four_columns`
