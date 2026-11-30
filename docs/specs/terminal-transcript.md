@@ -1296,17 +1296,20 @@ The sidebar's foot has an Agents entry beside Settings. It shows the number of a
 conversation has started, and after it the number still working while any is. With none started it
 shows the label alone. Choosing it opens a list over the conversation, one row for each agent in the
 order started, holding the agent's kind, its number, what it was asked, and whether it is working,
-finished or did not finish. The list says so when there are none, and its Done control closes it and
+finished or did not finish. Once an agent has finished, its row shows under the task the note VIEW-35
+sends for it, the driver's note with the counts
+[GROUND-3](grounding.md#GROUND-3) asks for, as plain text that wraps in a narrow row rather than
+being cut. The list says so when there are none, and its Done control closes it and
 returns focus to the entry.
 
 The window draws the list and counts VIEW-35 sends and keeps no rule of its own for when an agent
-starts, ends or is counted, and counts none itself: its number, kind and task, and its state, are the bridge's. A new
+starts, ends or is counted, and counts none itself: its number, kind and task, its state and its note, are the bridge's. The window draws the note as sent and does not translate or parse it. A new
 conversation starts with none. Nothing a delegate printed is kept
 or drawn here, as the watching spec says.
 
 The accelerator that focuses the composer is not changed by this entry.
 
-`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/agents.test.mjs pins it: it folds the agents event through the window's own event reducer and asserts that the list it carries replaces the window's, that a number sent twice is two rows, that no turn.done, turn.error, manifest.done or manifest.error changes an agent, that the sidebar counts are the two the bridge sent, and that a new conversation starts with none; it renders the real Agents view and sidebar foot through react-dom and asserts the rows, the empty sentence, the Done control, the label alone for none started, the count, and the count of those working; make check-ui runs it)`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/agents.test.mjs pins it: it folds the agents event through the window's own event reducer and asserts that the list it carries replaces the window's, that a number sent twice is two rows, that each entry's note is held as sent, that no turn.done, turn.error, manifest.done or manifest.error changes an agent, that the sidebar counts are the two the bridge sent, and that a new conversation starts with none; it renders the real Agents view and sidebar foot through react-dom and asserts the rows, the note under a finished row's task and none on a working row, the empty sentence, the Done control, the label alone for none started, the count, and the count of those working; make check-ui runs it)`
 
 <a id="VIEW-37"></a>
 ### VIEW-37: a plan printed on request is drawn whole, behind a margin its text cannot draw
