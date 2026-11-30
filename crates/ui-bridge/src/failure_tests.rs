@@ -718,6 +718,7 @@ fn a_refused_failure_names_its_backend_model_and_the_fields_it_gave_up() {
 /// The faults this rejects: sending `chosen` through unchanged, which would let a bidi, a
 /// zero-width or a control character the model name holds reach the window as it is.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_refused_failures_model_is_spelled_and_pictured() {
     let status = || bravebot_net::EgressError::Status {
         url: "https://service.example.invalid/v1/chat".to_string(),
