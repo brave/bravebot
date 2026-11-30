@@ -3481,26 +3481,33 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     tools
         .workspace
         .hold_bypass_reach(tools.reach_facts().for_call(policy, tools.workspace, &name));
-    let mut produced = match name.as_str() {
-        // A delegate is offered the parent's whole list, so a name its kind may not call is
-        // refused here, before anything runs and before anyone is asked. Decided from the held
-        // capabilities, the tools line, the delegate's place and the tool's name alone.
-        // The write tools keep their own refusal below (DELEGATE-31), which tells the delegate to
-        // put the content in its report.
-        refused
+    // The kind of the delegate whose turn this is, where its kind may not call the tool named.
+    // Computed before the match so the arm below holds a plain boolean guard.
+    let refused_to_delegate = match tools.delegate {
+        Some(delegate)
             if server_tool.is_none()
                 && !loads_a_tool
-                && !matches!(strip_namespace(refused), "write_file" | "edit_file")
-                && let Some(delegate) = tools.delegate
+                && !matches!(strip_namespace(&name), "write_file" | "edit_file")
                 && !delegate_may_call(
-                    refused,
+                    &name,
                     delegate.capabilities,
                     tools.confined_to,
                     delegate.may_delegate,
                     delegate.in_checkout,
                 ) =>
         {
-            let kind = delegate.kind;
+            Some(delegate.kind)
+        }
+        _ => None,
+    };
+    let mut produced = match name.as_str() {
+        // A delegate is offered the parent's whole list, so a name its kind may not call is
+        // refused here, before anything runs and before anyone is asked. Decided from the held
+        // capabilities, the tools line, the delegate's place and the tool's name alone.
+        // The write tools keep their own refusal below (DELEGATE-31), which tells the delegate to
+        // put the content in its report.
+        refused if refused_to_delegate.is_some() => {
+            let kind = refused_to_delegate.unwrap_or_default();
             policy.refuse_tool_outside_a_delegate(kind);
             Produced::problem(format!(
                 "error: the {kind} delegate may not call {refused}; it can call the other tools it \
