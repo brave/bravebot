@@ -8,6 +8,7 @@
 use super::*;
 use crate::turn::{Pending, Question};
 use crate::view::Acting;
+use bravebot_agent::confirm::WriteDecision;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 type Said = Arc<Mutex<Vec<Event>>>;
@@ -85,7 +86,13 @@ fn narrowing_to_kinds_without_the_waiting_question_refuses_it_and_does_not_stop_
 
     let refusal = receiver.try_recv().expect("the question was refused");
     assert!(
-        matches!(refusal, Reply::Write(Decision::Reject)),
+        matches!(
+            refusal,
+            Reply::Write(WriteDecision {
+                decision: Decision::Reject,
+                ..
+            })
+        ),
         "{refusal:?}"
     );
     assert!(pending.lock().unwrap().is_none());
@@ -705,7 +712,13 @@ fn a_hand_over_that_fails_refuses_a_question_only_the_joining_client_could_answe
 
     let refusal = receiver.try_recv().expect("the question was refused");
     assert!(
-        matches!(refusal, Reply::Write(Decision::Reject)),
+        matches!(
+            refusal,
+            Reply::Write(WriteDecision {
+                decision: Decision::Reject,
+                ..
+            })
+        ),
         "{refusal:?}"
     );
     assert!(pending.lock().unwrap().is_none());
@@ -751,7 +764,10 @@ fn a_devices_reply_to_a_question_it_is_not_offered_is_refused_by_the_bridge() {
         }
         assert!(matches!(
             receiver.try_recv(),
-            Ok(Reply::Write(Decision::Approve))
+            Ok(Reply::Write(WriteDecision {
+                decision: Decision::Approve,
+                ..
+            }))
         ));
     }
 }

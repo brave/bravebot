@@ -399,7 +399,7 @@ its temporary root with `makeWorld`, start its model service with `startModelSer
 `launchWorld` and open its project with `openProject`, all from `scripts/drive-world.mjs`, and mock or
 isolate whatever else the bridge would reach.
 
-`drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
+`drive-answer-note`, `drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
 `drive-session-list`, `drive-shown`, `drive-turn-details`, `drive-unconfined-run`,
 `drive-ux-acceptance`, `drive-visual` and `drive-window-lifecycle` replace the bridge and launch
 through `scripts/drive-mock.mjs`. `launchMocked({ profile, env, args, x11, timeout, viewport })` always

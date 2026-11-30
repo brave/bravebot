@@ -97,7 +97,7 @@ fn polling_for_interjections_leaves_approval_replies_untouched() {
     harness
         .running
         .answers
-        .send(Reply::Write(Decision::Approve))
+        .send(Reply::Write(WriteDecision::approve()))
         .expect("connected");
     assert_eq!(harness.confirmer.interjection(), None);
     assert!(harness.events.lock().expect("not poisoned").is_empty());
@@ -146,7 +146,7 @@ fn an_answered_write_gets_the_answer_that_was_sent() {
                 let waiting = *running.pending.lock().expect("not poisoned");
                 if let Some(question) = waiting {
                     assert!(
-                        running.answer(question.id, Reply::Write(sent)),
+                        running.answer(question.id, Reply::Write(sent.into())),
                         "the answer should apply"
                     );
                     return;
@@ -171,15 +171,15 @@ fn an_approval_cannot_be_replayed() {
     *running.pending.lock().expect("not poisoned") = Some(a_question(1));
 
     assert!(
-        running.answer(1, Reply::Write(Decision::Approve)),
+        running.answer(1, Reply::Write(WriteDecision::approve())),
         "the first answer applies"
     );
     assert!(
-        !running.answer(1, Reply::Write(Decision::Approve)),
+        !running.answer(1, Reply::Write(WriteDecision::approve())),
         "the same approval must not apply twice"
     );
     assert!(
-        !running.answer(2, Reply::Write(Decision::Approve)),
+        !running.answer(2, Reply::Write(WriteDecision::approve())),
         "an approval must not carry to a different write"
     );
 }
@@ -264,7 +264,7 @@ fn refusing_nothing_queues_nothing() {
     let handle = std::thread::spawn(move || confirmer.confirm_write(&a_write()));
 
     let (running, id) = answerer.join().expect("answerer");
-    assert!(running.answer(id, Reply::Write(Decision::Approve)));
+    assert!(running.answer(id, Reply::Write(WriteDecision::approve())));
     assert_eq!(
         handle.join().expect("confirmer"),
         WriteDecision::approve(),
@@ -284,7 +284,7 @@ fn the_question_is_emitted_with_the_diff_and_not_the_body() {
         while std::time::Instant::now() < deadline {
             let waiting = *pending.lock().expect("not poisoned");
             if let Some(question) = waiting {
-                running.answer(question.id, Reply::Write(Decision::Reject));
+                running.answer(question.id, Reply::Write(WriteDecision::reject()));
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -395,7 +395,7 @@ fn an_answer_to_another_question_does_not_apply() {
     });
 
     assert!(
-        !running.answer(1, Reply::Write(Decision::Approve)),
+        !running.answer(1, Reply::Write(WriteDecision::approve())),
         "a write approval must not answer a waiting run"
     );
     assert!(
@@ -661,7 +661,7 @@ fn an_mcp_question_takes_no_answer_of_another_kind() {
             local_only: false,
         });
         assert!(
-            !running.answer(1, Reply::Write(Decision::Approve)),
+            !running.answer(1, Reply::Write(WriteDecision::approve())),
             "{kind:?}"
         );
         assert!(!running.answer(1, wrong), "{kind:?}");
@@ -746,7 +746,7 @@ fn vetted_content_never_approves_itself_or_consumes_another_kind_of_reply() {
         let mut h = harness();
         h.running
             .answers
-            .send(Reply::Write(Decision::Approve))
+            .send(Reply::Write(WriteDecision::approve()))
             .unwrap();
         assert_eq!(
             h.confirmer.confirm_vetted_read(&VetRequest {
@@ -825,7 +825,7 @@ fn an_unanswerable_fetch_refuses() {
 #[test]
 fn a_fetch_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
-        Reply::Write(Decision::Approve),
+        Reply::Write(WriteDecision::approve()),
         Reply::Run(RunDecision::approve_always()),
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
@@ -977,7 +977,7 @@ fn an_unanswerable_server_refuses() {
 #[test]
 fn a_server_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
-        Reply::Write(Decision::Approve),
+        Reply::Write(WriteDecision::approve()),
         Reply::Run(RunDecision::approve_always()),
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
@@ -1098,7 +1098,7 @@ fn an_unanswerable_plan_refuses() {
 #[test]
 fn a_plan_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
-        Reply::Write(Decision::Approve),
+        Reply::Write(WriteDecision::approve()),
         Reply::Run(RunDecision::approve_always()),
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
@@ -1220,7 +1220,7 @@ fn an_unanswerable_exposure_refuses() {
 #[test]
 fn an_exposure_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
-        Reply::Write(Decision::Approve),
+        Reply::Write(WriteDecision::approve()),
         Reply::Run(RunDecision::approve_always()),
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
@@ -1350,7 +1350,7 @@ fn question_numbers_are_not_reused_by_a_later_turn_of_the_same_session() {
             while std::time::Instant::now() < deadline {
                 let waiting = *running.pending.lock().expect("not poisoned");
                 if let Some(question) = waiting {
-                    running.answer(question.id, Reply::Write(Decision::Reject));
+                    running.answer(question.id, Reply::Write(WriteDecision::reject()));
                     return;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(1));
@@ -1594,7 +1594,7 @@ fn an_unanswerable_host_request_refuses() {
 #[test]
 fn a_host_request_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
-        Reply::Write(Decision::Approve),
+        Reply::Write(WriteDecision::approve()),
         Reply::Run(RunDecision::approve_always()),
         Reply::Fetch(Decision::Approve),
         Reply::Server(Decision::Approve),

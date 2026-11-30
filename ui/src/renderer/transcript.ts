@@ -110,6 +110,8 @@ export type Entry = (
       id: string
       request: ConfirmRequest
       decision: 'approve' | 'reject' | null
+      /** The words the person sent with a plain yes or no (PROMPT-12), if they wrote any. */
+      note?: string
     }
   /**
    * A pipeline awaiting a decision, or the record of one already made.
@@ -124,6 +126,8 @@ export type Entry = (
       request: RunRequest
       decision: 'approve' | 'reject' | null
       remember: boolean
+      /** The words the person sent with a plain yes or no (PROMPT-12), if they wrote any. */
+      note?: string
     }
   /** A command's output awaiting a decision about whether the planner may read it. */
   | {
@@ -201,7 +205,7 @@ export type Entry = (
    * A call to an MCP server's tool, awaiting a decision. `remember` is the third answer: yes,
    * and stop asking about this tool in this project.
    */
-  | { kind: 'mcp-call'; id: string; request: McpCallRequest; decision: 'approve' | 'reject' | null; remember: boolean }
+  | { kind: 'mcp-call'; id: string; request: McpCallRequest; decision: 'approve' | 'reject' | null; remember: boolean; note?: string }
   /** A remote MCP server whose reply pointed somewhere else, awaiting a decision about moving it. */
   | { kind: 'mcp-move'; id: string; request: McpMoveRequest; decision: 'approve' | 'reject' | null }
   /** Hosts a confined program asked for that the allowed-hosts list does not cover, awaiting a decision. */
@@ -751,14 +755,44 @@ export function decide(
   request: number,
   decision: 'approve' | 'reject',
   remember = false,
+  note?: string,
 ): Entry[] {
+  const standing = decision === 'approve' && remember
+  // A note goes only with a plain yes or no (PROMPT-6, PROMPT-12), and only a write, a run and
+  // a call take one, so it is kept on nothing else.
+  const sent = standing ? undefined : sentNote(note)
+  const noted = sent === undefined ? {} : { note: sent }
   return entries.map((entry) =>
     isAsking(entry) && unanswered(entry) && entry.kind === kind && entry.request.request === request
-      ? entry.kind === 'run' || entry.kind === 'mcp-server' || entry.kind === 'mcp-call'
-        ? { ...entry, decision, remember: decision === 'approve' && remember }
-        : { ...entry, decision }
+      ? entry.kind === 'run' || entry.kind === 'mcp-call'
+        ? { ...entry, decision, remember: standing, ...noted }
+        : entry.kind === 'mcp-server'
+          ? { ...entry, decision, remember: standing }
+          : entry.kind === 'confirm'
+            ? { ...entry, decision, ...noted }
+            : { ...entry, decision }
       : entry,
   )
+}
+
+/**
+ * The note to send with an answer, or `undefined` when there is none.
+ *
+ * A blank note is no note. The words go as typed; the bridge tidies them (PROMPT-12).
+ */
+export const sentNote = (note: string | undefined): string | undefined =>
+  note !== undefined && note.trim() !== '' ? note : undefined
+
+/** The params of a yes-or-no reply. `note` is in them only when there is one to send. */
+export const replyParams = (
+  session: string,
+  request: number,
+  decision: 'approve' | 'reject',
+  remember: boolean,
+  note?: string,
+): { session: string; request: number; decision: 'approve' | 'reject'; remember: boolean; note?: string } => {
+  const sent = sentNote(note)
+  return { session, request, decision, remember, ...(sent === undefined ? {} : { note: sent }) }
 }
 
 /**

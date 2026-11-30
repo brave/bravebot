@@ -26,7 +26,7 @@ use bravebot_agent::PermissionMode;
 use bravebot_agent::confirm::{
     CallDecision, Decision, ExposureRequest, FetchRequest, HostRequest, Intent, ManifestRequest,
     McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest, ServerRequest,
-    ToolListRequest, VetRequest, VouchRequest, WriteRequest,
+    ToolListRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
 };
 use bravebot_agent::conversation::{Address, Composed, Said};
 use bravebot_agent::diff::Change;
@@ -206,13 +206,49 @@ pub fn decision(value: &Value) -> Decision {
 /// Anything other than a literal `true` is a no, on the same grounds as [`decision`]:
 /// remembering is nearly as consequential as approving, since it answers every later
 /// question about the same command.
-pub fn run_decision(decision_value: &Value, remember_value: &Value) -> RunDecision {
+///
+/// `note_value` goes only with the plain yes and the refusal, so a standing answer never holds a
+/// note ([PROMPT-12](../../../docs/specs/prompting.md)).
+pub fn run_decision(
+    decision_value: &Value,
+    remember_value: &Value,
+    note_value: &Value,
+) -> RunDecision {
     match decision(decision_value) {
         Decision::Approve if remember_value.as_bool() == Some(true) => {
             RunDecision::approve_always()
         }
-        Decision::Approve => RunDecision::approve(),
-        Decision::Reject => RunDecision::reject(),
+        Decision::Approve => noted(RunDecision::approve(), note_value, RunDecision::with_note),
+        Decision::Reject => noted(RunDecision::reject(), note_value, RunDecision::with_note),
+    }
+}
+
+/// Read the words a person typed beside an answer ([PROMPT-12](../../../docs/specs/prompting.md)).
+///
+/// Only a JSON string is a note. A number, a boolean, an object or null is no note, as an absent
+/// field is. The string is handed on as sent: the agent's `with_note` tidies it, and a blank one
+/// becomes no note there.
+pub fn note(value: &Value) -> Option<&str> {
+    value.as_str()
+}
+
+/// Read an answer to a write, with the note typed beside it.
+///
+/// The decision is read as [`decision`] reads it. The answers this protocol sends to a write are
+/// the plain yes and the refusal, and both may carry a note.
+pub fn write_decision(decision_value: &Value, note_value: &Value) -> WriteDecision {
+    noted(
+        WriteDecision::from(decision(decision_value)),
+        note_value,
+        WriteDecision::with_note,
+    )
+}
+
+/// `answer` with the note in `note_value` attached, where there is one.
+fn noted<T>(answer: T, note_value: &Value, with_note: fn(T, &str) -> T) -> T {
+    match note(note_value) {
+        Some(text) => with_note(answer, text),
+        None => answer,
     }
 }
 
@@ -903,13 +939,19 @@ pub fn start_answer(
 ///
 /// `remember` is answer 2, which stops asking about this one tool in this project. It is read as
 /// [`start_answer`] reads it.
-pub fn call_decision(decision_value: &Value, remember_value: &Value) -> CallDecision {
+///
+/// `note_value` goes only with the plain yes and the refusal, as in [`run_decision`].
+pub fn call_decision(
+    decision_value: &Value,
+    remember_value: &Value,
+    note_value: &Value,
+) -> CallDecision {
     match decision(decision_value) {
         Decision::Approve if remember_value.as_bool() == Some(true) => {
             CallDecision::approve_and_stand()
         }
-        Decision::Approve => CallDecision::approve(),
-        Decision::Reject => CallDecision::reject(),
+        Decision::Approve => noted(CallDecision::approve(), note_value, CallDecision::with_note),
+        Decision::Reject => noted(CallDecision::reject(), note_value, CallDecision::with_note),
     }
 }
 
