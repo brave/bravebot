@@ -20,9 +20,33 @@ pub fn sense() {
     );
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What a test on this thread has chosen for the reduction, in place of the terminal's.
+    static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// Whether frames are reduced to the 256-colour palette in this terminal.
 fn needed() -> bool {
+    #[cfg(test)]
+    if let Some(forced) = FORCED.get() {
+        return forced;
+    }
     REDUCED.load(Ordering::Relaxed)
+}
+
+/// Run `run` with the reduction on for this thread only, so a test can draw a frame as Apple's
+/// Terminal gets it without a process-wide switch under the tests running beside it.
+#[cfg(test)]
+pub(crate) fn reducing<R>(run: impl FnOnce() -> R) -> R {
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FORCED.set(self.0);
+        }
+    }
+    let _restore = Restore(FORCED.replace(Some(true)));
+    run()
 }
 
 /// Replace every shade in `buffer` with the nearest palette entry, where the terminal needs it.
