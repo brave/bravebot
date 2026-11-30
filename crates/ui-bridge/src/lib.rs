@@ -75,6 +75,7 @@ pub mod host;
 pub mod host_trust;
 mod key_entry;
 pub mod language;
+mod looking;
 mod loop_command;
 pub mod manifest;
 pub mod mentions;

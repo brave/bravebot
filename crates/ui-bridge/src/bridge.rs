@@ -5963,6 +5963,20 @@ fn work(work: Work) {
             }
             bravebot_agent::hooks::Watch::Over => reporter.hook_finished(),
         });
+    // The session's `file-changed` entries are looked at from its first turn until it is closed
+    // (HOOK-2), read once, in the session's own directory, with no plugin entry. Trouble they
+    // report while no turn is running is held, and said in the notices of the next turn that ends
+    // (HOOK-7). The held sentences are read through a handle, and the collecting thread never
+    // takes the state, which a turn holds for as long as it runs.
+    if !state.looked {
+        state.looked = true;
+        state.looking = crate::looking::Looking::begin(bravebot_agent::hooks::FileChanged::read(
+            bravebot_agent::home::directory().as_deref(),
+            &project,
+            std::time::Instant::now(),
+        ));
+    }
+    let held_by_looking = state.looking.as_ref().map(crate::looking::Looking::handle);
     // Whether this session's answerers can draw a line asked to run with no sandbox, which decides
     // whether the planner is pointed at the `unconfined` argument (SANDBOX-29).
     let asks_about_unconfined = answerers.draws_unconfined_runs();
@@ -6261,10 +6275,15 @@ fn work(work: Work) {
             let rules = rules_json(&state.answers.trust);
             // What the turn said, then each question it did not put because the person had
             // already answered it.
+            let looked_at = held_by_looking
+                .as_ref()
+                .map(crate::looking::take)
+                .unwrap_or_default();
             let notices = [
                 session_began.as_slice(),
                 outcome.notices.as_slice(),
                 confirmer.reused(),
+                looked_at.as_slice(),
             ]
             .concat();
 
@@ -6359,10 +6378,15 @@ fn work(work: Work) {
             let archived = save(&project, &mut state, turn, sink.trail());
             crate::reports::hold(&reports).turn_ended(&state, archived);
 
+            let looked_at = held_by_looking
+                .as_ref()
+                .map(crate::looking::take)
+                .unwrap_or_default();
             let notices = [
                 session_began.as_slice(),
                 reporter.notices(),
                 confirmer.reused(),
+                looked_at.as_slice(),
             ]
             .concat();
             let chosen = task.model.as_deref().unwrap_or(&config.default_model);
@@ -6416,6 +6440,10 @@ fn end_the_session(state: &Mutex<State>) {
     let mut state = state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The looks are asked to stop, and the thread that collects what the hooks said is waited for,
+    // before `session-ended` runs. A pass already under way may finish, and a hook already running
+    // ends at its bound (HOOK-7). What was held is not said.
+    state.looking = None;
     if let Some(moments) = state.moments.as_mut() {
         let _ = moments.ended();
     }

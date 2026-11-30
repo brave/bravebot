@@ -30,6 +30,7 @@ governs:
   - crates/ui-bridge/src/bridge.rs
   - crates/ui-bridge/src/workers.rs
   - crates/ui-bridge/src/running.rs
+  - crates/ui-bridge/src/looking.rs
   - crates/ui-bridge/src/acp.rs
   - crates/ui-bridge/src/bin/bravebot-rpc.rs
   - crates/ui-bridge/src/bin/bravebot-acp.rs
@@ -146,16 +147,22 @@ A `file-changed` entry names the one file it watches in `path`, written by the p
 file, so the path is trusted as the program and its arguments are (HOOK-1, HOOK-3). A path is one
 file: no glob and no directory, as [FSWATCH-2](file-watches.md#FSWATCH-2). An entry with no `path`
 declares no hook, and a `path` on any other moment fires for nothing, as a `tool` does. A relative
-path is the file in the directory the session opened in. The full-screen interface takes a first look
-when the session begins and looks again at most every 5 seconds, and runs the entry when a look
-differs from the one before it, once however many changes the window held. An entry does not run again
+path is the file in the directory the session opened in, and for a session a window, an editor or
+the local host holds it is read against that session's own directory. The full-screen interface takes
+a first look when the session begins, a session in lines once its startup questions are answered, and a
+session a window, an editor or the local host holds as its first turn begins. Each looks again at most
+every 5 seconds, and runs the entry when a look differs from the one before it, once however many
+changes the window held. An entry does not run again
 until 5 seconds after its last run ended, and a change seen in that time runs it when they are up. A
 session keeps the first 8 `file-changed` entries and no more. It begins no turn and sends the planner
 nothing, so [FSWATCH-4](file-watches.md#FSWATCH-4) and [FSWATCH-6](file-watches.md#FSWATCH-6) are
 untouched, and the looks stop with the interface, since the entries are read once when it begins
-([FSWATCH-11](file-watches.md#FSWATCH-11)). The looks and the command run on a thread of their own,
-so a slow command does not stop the interface drawing. What it says when it goes wrong reaches the
-transcript (HOOK-7).
+([FSWATCH-11](file-watches.md#FSWATCH-11)). A session in lines and a session the bridge holds look at
+the person's own entries alone: a plugin's `file-changed` entry fires in the full-screen interface
+only (HOOK-11). A session a background process holds, and a one-shot run, look at no file. The looks
+and the command run on a thread of their own, so a slow command does not stop the interface drawing
+or the session waiting for input or running a turn. What it says when it goes wrong is said where
+HOOK-7 says.
 
 **Why.** A short vocabulary in a person's own terms, rather than the events the audit trail
 records: those say which gate decided what, and somebody wanting their formatter to run should not
@@ -216,6 +223,16 @@ turn does not stop that hook: it runs to its bound (HOOK-7).
 `verified-by: bravebot_agent::hooks::an_entry_for_another_moment_watches_no_file`
 `verified-by: bravebot_agent::hooks::a_thread_looking_for_an_interface_hands_back_what_a_hook_said`
 `verified-by: bravebot_agent::hooks::no_thread_looks_where_no_entry_is_kept`
+`verified-by: bravebot_agent::hooks::no_collector_begins_where_no_entry_is_kept`
+`verified-by: bravebot_agent::hooks::the_collector_hands_what_a_hook_said_to_the_sink_and_never_an_empty_list`
+`verified-by: bravebot_agent::hooks::the_collector_has_ended_when_it_is_dropped`
+`verified-by: bravebot_cli::plain::a_file_changed_hook_runs_with_no_turn_to_carry_it`
+`verified-by: bravebot_cli::plain::no_file_changed_hook_runs_once_the_looks_have_stopped`
+`verified-by: bravebot_cli::plain::no_thread_looks_where_the_hooks_file_has_no_file_changed_entry`
+`verified-by: bravebot_ui_bridge::session_hooks::a_window_session_runs_a_file_changed_hook_between_turns`
+`verified-by: bravebot_ui_bridge::session_hooks::two_sessions_look_each_at_their_own_directory`
+`verified-by: bravebot_ui_bridge::session_hooks::an_editor_session_runs_a_file_changed_hook_between_turns`
+`verified-by: bravebot_ui_bridge::host_process::the_local_host_runs_a_file_changed_hook_between_turns`
 
 <a id="HOOK-3"></a>
 ### HOOK-3: a hook is a program and its arguments, never a line a shell parses
@@ -367,6 +384,13 @@ answer. The turn carries on in every case. A hooks file that is missing, unparse
 64 KB, or that holds an entry this build cannot use, is that much of it not applying and never a
 session that will not start.
 
+What a `file-changed` hook says when it goes wrong has no turn to ride on, so the interface that
+looks says it. A session in lines writes it to standard error within about 50 ms of its being said,
+whether the session is waiting for input or a turn is running, and writes what is left when the input
+ends. A session a window, an editor or the local host holds says it in the notices of the next turn
+that ends, by `turn.done` or `turn.error`, and holds it until then. At most 64 sentences are held,
+and later ones are dropped. What is held when that session is closed is not said (Known costs).
+
 A cancel of the turn stops a hook that is running for `turn-started`, `tool-finished`,
 `prompt-shown`, `checkout-made` and `compacted`, the one `/compact` fires included. It ends the hook
 with every program it started, as the bound does, and starts no later hook of that moment. A cancel
@@ -435,6 +459,10 @@ by hand, and the failure it most often has is a typo.
 `verified-by: bravebot_agent::hooks::a_session_end_hook_that_states_a_timeout_keeps_it`
 `verified-by: bravebot_agent::hooks::a_session_hook_that_goes_wrong_is_said_naming_the_moment_and_program`
 `verified-by: bravebot_agent::hooks::a_file_changed_hook_that_could_not_start_is_said`
+`verified-by: bravebot_cli::plain::a_file_changed_hook_that_could_not_start_is_said_while_the_session_waits`
+`verified-by: bravebot_ui_bridge::session_hooks::a_file_changed_hook_that_cannot_run_is_said_with_the_next_turn`
+`verified-by: bravebot_ui_bridge::session_hooks::a_file_changed_hook_that_cannot_run_is_said_when_the_next_turn_fails`
+`verified-by: bravebot_ui_bridge::looking::a_flood_of_sentences_is_held_up_to_a_bound_and_in_order`
 `verified-by: bravebot_cli::running::a_session_hook_that_could_not_start_is_said_whether_the_run_answered_or_failed`
 `verified-by: bravebot_ui_bridge::session_hooks::a_turn_hook_that_cannot_run_is_said_whether_the_turn_answered_or_failed`
 
@@ -564,6 +592,15 @@ somewhere to say it: in the transcript when the full-screen interface opens, on 
 interface is left, on standard error for a session in lines, and in the notices of a one-shot run's
 result.
 
+The looks for `file-changed` entries (HOOK-2) have a lifetime of their own. In a session in lines they
+begin once the startup questions are answered, and end when the input ends, before `session-ended`
+fires. The looks are asked to stop before `session-ended` runs; a pass already under way may finish,
+and a hook already running ends at its bound (HOOK-7). They run while the session waits for input and
+during turns, in the workspace root. A bridge-held session begins them with its first turn and ends
+them when it is closed, before `session-ended` fires, in the directory the session opened in. Each
+session looks for itself: a window that holds two sessions runs a hook twice for one change, and so
+do two sessions in one directory.
+
 **Why.** A session is many turns, so a command meant to run once when it opens would run at every
 turn if a turn fired it. The interface that opens a session is the one place that knows when it begins
 and when it ends, so it fires the moments and a turn never does.
@@ -575,6 +612,11 @@ keeps as written.
 The hooks are read once for the reason a turn reads them once: a file edited halfway through would
 give a session an end it did not begin with. Both moments run where the session opened, so a relative
 path in the hook that ends a session is the path its twin started from, whatever `/cd` has done since.
+
+A `file-changed` look belongs to one session for the same reason a session moment does: the session
+knows when it begins and ends, and what is looked at is relative to where it opened. The cost is that
+one change runs the hook once for each open session that looks at the file, and a process-wide look
+would have to decide which session a change belongs to.
 
 `verified-by: bravebot_agent::hooks::a_session_start_hook_fires_once_however_often_it_is_asked`
 `verified-by: bravebot_agent::hooks::a_session_end_hook_fires_once_and_only_for_a_session_that_began`
@@ -612,6 +654,9 @@ path in the hook that ends a session is the path its twin started from, whatever
 `verified-by: bravebot_ui_bridge::ending::worker::a_session_whose_turn_panicked_still_ends`
 `verified-by: bravebot_ui_bridge::closing_tests::a_session_that_never_began_has_no_end_among_the_workers_a_close_returns`
 `verified-by: bravebot_ui_bridge::workers::a_worker_that_follows_the_rest_runs_after_them_and_is_counted_while_it_waits`
+`verified-by: bravebot_ui_bridge::session_hooks::closing_a_session_stops_its_looks`
+`verified-by: bravebot_ui_bridge::session_hooks::closing_a_session_stops_its_looks_before_session_ended`
+`verified-by: bravebot_cli::plain::no_file_changed_hook_runs_once_the_looks_have_stopped`
 
 <a id="HOOK-11"></a>
 ### HOOK-11: a hook from a plugin fires only after a person answered a question about it, and only while the plugin's directory is the one that was installed
@@ -655,7 +700,10 @@ and argv share one yes, and the tree digest pins the set of hooks and every fiel
 | `file-changed` | in the full-screen interface alone, asked at the first change that would run the entry. An entry whose `path` is empty, absolute, holds `..` or has a drive prefix is not watched and says nothing; the person's own entries are not held to this. The question waits while the input box holds a draft or the Sessions screen is open, so a key typed for something else is not taken as the answer |
 
 A one-shot run, the desktop interface, an editor over ACP and the local host fire no hook of a plugin
-at any moment, since none of them can put the question. A session started with `--safe` reads none.
+at any moment, since none of them can put the question. A session in lines asks about a plugin's
+hooks, but the `file-changed` entries it looks at are the person's own alone, so a plugin's
+`file-changed` entry fires in the full-screen interface only (HOOK-2). A session started with
+`--safe` reads none.
 
 Before a hook of a plugin fires, the plugin's directory is hashed again and compared with the digest
 recorded at install, and that comes before the question and before any earlier yes is honoured. A
@@ -834,9 +882,16 @@ another moment.
 - **A conversation begun inside an open interface fires nothing.** `/resume` and `/clear` begin
   another conversation in the interface that is already open, so a command meant to run once for each
   conversation runs once for the interface.
-- **`file-changed` fires in the full-screen interface alone.** A session in lines, a one-shot run,
-  the desktop interface, an editor over ACP and the local host look at no file, so an entry for it
-  fires nowhere else.
+- **A one-shot run looks at no file.** A run is one turn, so an entry for `file-changed` fires
+  nowhere in it. A session a background process holds looks at none either. A plugin's `file-changed`
+  entry fires in the full-screen interface alone (HOOK-11).
+- **One change runs a hook once for each open session.** Each session looks for itself (HOOK-10), so a
+  window holding two sessions, or two sessions in one directory, run the same hook twice for one
+  change, and each session pays the cost of its own looks.
+- **Trouble from a `file-changed` hook in a bridge-held session is said at the end of the next turn or
+  not at all.** With no turn running it is held (HOOK-7), up to 64 sentences, and later ones are
+  dropped. What is held when the session is closed, or
+  after its last turn ended, is said to nobody. A hook that must be known to have run writes a file.
 - **`file-changed` does not say which file.** A hook is told the moment and nothing else (HOOK-5), so
   a person who wants one command for two files declares two entries. The desktop form has no field
   for `path`, so a file holding one is reported as not wholly read and is edited by hand.
