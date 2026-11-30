@@ -2161,7 +2161,10 @@ Still open:
   takes `turn.started`'s `mode` as the session's mode.
 - The `session.mode` event, `{ permissionMode }`, is sent whenever a running turn's mode changes, for
   example when a plan is approved (MODE-14). It has the shape of the `session.mode` reply, and the
-  window applies it the same way.
+  window applies it the same way. It is sent once for each change: after the `tool.finished` of the
+  call that made it, otherwise before the next `phase`, and at the latest before `turn.done` or
+  `turn.error`. A delegate's plan approval changes no mode, so it sends nothing. A `session.mode`
+  request made while a turn runs is followed by this event with the value the reply named.
 - `session.sandbox` takes `session` and `mode`, one of `strict`, `read-only` or `workspace-write`, and answers
   `{ sandboxMode }`. `off`, and any other word, is `bad_request`: a window has no line that shows
   its programs are unconfined (SANDBOX-22). A mode looser than the managed file's `sandbox.mode` pin
