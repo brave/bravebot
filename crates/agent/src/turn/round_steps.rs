@@ -537,7 +537,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
         let mut asking = crate::confirm::Timed::new(confirmer);
         let held = crate::spend_limit::hold(
             &task.spend_limit,
-            task.spent_before + state.account.tokens,
+            task.spent_before.saturating_add(state.account.tokens),
             state.steps,
             policy,
             &mut asking,

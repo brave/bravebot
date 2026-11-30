@@ -2431,9 +2431,10 @@ pub fn charge_failed_turn(
     if spent.tokens == 0 {
         return false;
     }
-    *tokens += spent.tokens;
+    *tokens = tokens.saturating_add(spent.tokens);
     split.add(Split::of_spent(spent));
-    *spend.entry(turn).or_insert(0) += spent.tokens;
+    let row = spend.entry(turn).or_insert(0);
+    *row = row.saturating_add(spent.tokens);
     let timing = timing.entry(turn).or_default();
     timing.wall_ms += u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
     timing.add_measured(spent.timing);
@@ -3394,9 +3395,10 @@ impl Handle {
             ));
         }
         record.turns = number;
-        record.tokens += next.tokens;
+        record.tokens = record.tokens.saturating_add(next.tokens);
         record.split.add(next.split);
-        *record.spend.entry(number).or_insert(0) += next.tokens;
+        let row = record.spend.entry(number).or_insert(0);
+        *row = row.saturating_add(next.tokens);
         record.timing.insert(number, next.timing);
         record.model = Some(next.model.to_string());
         record.conversation = next.conversation.clone();
@@ -4684,6 +4686,30 @@ mod tests {
                 ..Default::default()
             })
         );
+    }
+
+    /// A gateway can state a token figure at the largest number; charging a failed turn on top of
+    /// a session already at that number keeps it there and does not panic or wrap.
+    #[test]
+    fn charging_a_failed_turn_at_the_largest_figure_saturates_the_totals() {
+        let (mut split, mut timing) = Default::default();
+        let mut tokens = u64::MAX;
+        let mut spend = std::collections::BTreeMap::from([(1, u64::MAX)]);
+        let spent = bravebot_agent::Spent {
+            tokens: 5,
+            ..Default::default()
+        };
+        assert!(charge_failed_turn(
+            &mut tokens,
+            &mut split,
+            &mut spend,
+            &mut timing,
+            1,
+            spent,
+            std::time::Duration::ZERO
+        ));
+        assert_eq!(tokens, u64::MAX);
+        assert_eq!(spend.get(&1), Some(&u64::MAX));
     }
 
     /// A failed or stopped turn keeps no messages of its own, so the counts of what it did before

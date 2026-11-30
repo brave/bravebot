@@ -1021,10 +1021,11 @@ app-bundle:
 # the one beside it on the releases page, and nothing here needs a Rust toolchain.
 #
 # Two steps, because signing goes between them. `app-bundles` writes a fused, unsigned bundle per
-# architecture to ui/dist/Brave Bot-darwin-<arm64|x64>/, which a signing job signs where it lies;
-# `app-dmg` then puts each one in its disk image, beside the two licence files the packager writes
-# next to the bundle rather than into it. `app-release` is both with nothing in between. Fusing
-# has to come first because it rewrites the Electron binary, which a signature covers.
+# architecture to ui/dist/Brave Bot-darwin-<arm64|x64>/, which a signing job signs; it runs on any
+# host, so it can be built away from the machine that signs it. `app-dmg` then puts each one in its
+# disk image, beside the two licence files the packager writes next to the bundle rather than into
+# it, and needs a Mac for `hdiutil`. `app-release` is both with nothing in between. Fusing has to
+# come first because it rewrites the Electron binary, which a signature covers.
 #
 # Each pair is the architecture's name in an asset and Electron's name for it, which differ for
 # Intel, and this list is the one place that says so. Linux and Windows use the same two names for
@@ -1171,7 +1172,7 @@ app-packages-linux:
 #   reads   dist/bravebot-rpc-windows-<arch>.exe, dist/bravebot-ui-files-windows-<arch>.exe
 #   writes  ui/dist/Brave Bot-win32-<x64|arm64>/
 #
-# for <arch> arm64 and amd64 again, from `make windows-amd64 windows-arm64 strip`. Unlike
+# for <arch> arm64 and amd64 again, from `make windows-amd64 windows-arm64 strip`. Like
 # `app-bundles` this runs on any host: everything platform-specific about a Windows bundle is the
 # icon and the version resource in `Brave Bot.exe`, which `@electron/packager` writes with resedit,
 # a JavaScript library, so no Windows node and no Wine is involved. The release job then signs
