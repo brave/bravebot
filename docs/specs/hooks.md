@@ -403,6 +403,10 @@ by hand, and the failure it most often has is a typo.
 `verified-by: bravebot_agent::hooks::a_cancel_that_is_already_set_starts_no_hook`
 `verified-by: bravebot_agent::hooks::a_cancel_that_stops_one_hook_starts_none_after_it`
 `verified-by: bravebot_agent::turn::a_cancel_stops_a_turn_started_hook_that_is_running`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_tool_finished_hook_that_is_running`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_prompt_shown_hook_that_is_running`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_compacted_hook_that_is_running`
+`verified-by: bravebot_agent::turn::a_cancel_stops_the_compacted_hook_a_person_asked_for_and_keeps_the_summary`
 `verified-by: bravebot_agent::turn::a_cancel_during_the_turn_finished_hook_does_not_stop_it`
 `verified-by: bravebot_agent::turn::a_cancel_stops_a_setup_that_is_running_and_the_checkout_stays_kept`
 `verified-by: bravebot_agent::turn::stopping_a_delegate_stops_its_setup_and_does_not_cancel_the_turn`
