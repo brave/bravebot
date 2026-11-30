@@ -902,6 +902,18 @@ mutation: paging::within lets a page pass its bound by one byte
 file: crates/core/src/paging.rs
 replace: if used > most || more > most - used { => if used > most || more > most - used + 1 {
 
+mutation: counts::saturating_token_sum adds the counts without asking whether they fit, so a sum past u64 panics a debug build and wraps in a release build to a number below both counts
+file: crates/core/src/counts.rs
+replace: if a > u64::MAX - b { => if false {
+
+mutation: counts::saturating_token_sum answers zero where the sum would pass the largest number, so a count that cannot be held reads as no tokens
+file: crates/core/src/counts.rs
+replace: return u64::MAX; => return 0;
+
+mutation: counts::saturating_token_sum drops the second count where the sum would pass the largest number it holds, and answers the first
+file: crates/core/src/counts.rs
+replace: return u64::MAX; => return a;
+
 mutation: excerpt::window starts at the first character however far the position is from it, so the piece has no bound before the position
 file: crates/core/src/excerpt.rs
 replace: let start = if at > BEFORE { at - BEFORE } else { 0 }; => let start = 0;

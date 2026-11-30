@@ -19650,6 +19650,38 @@ fn output_tokens_accumulate_across_tool_rounds() {
     assert_eq!(outcome.tokens, 139);
 }
 
+/// A gateway states its own figures, so a round that states the largest number must not make the
+/// live figure of the next round overflow. The figure stays at the largest number instead.
+#[test]
+fn a_live_output_figure_past_the_largest_number_is_reported_as_the_largest() {
+    let scratch = Scratch::new("streamed-rounds-saturate");
+    std::fs::write(scratch.path.join("a.rs"), "fn main() {}\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_with_usage("read_file", r#"{"path":"a.rs"}"#, 1, u64::MAX),
+        reply_with_usage("all done now", 1, 3),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let _outcome = turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("read it"),
+        &mut bravebot_agent::Unattended,
+        &mut reporter,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+
+    assert_eq!(reporter.written.last().copied(), Some(u64::MAX));
+}
+
 /// A context file and a tool result must not be quarantined under the same name.
 ///
 /// Both used to number from zero independently, so the first untrusted tool result in a turn that
