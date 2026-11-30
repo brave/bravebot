@@ -16,7 +16,7 @@ const load = (contents) => {
   return module.exports
 }
 
-const { parseMemoryListing, standingSentence, leftSentence, listedFor } = load("export * from './src/shared/memory-listing'")
+const { parseMemoryListing, standingSentence, leftSentence, listedFor, listingProblem } = load("export * from './src/shared/memory-listing'")
 
 const entry = (name, standing, recorded = false) => ({ name, path: `/work/.bravebot/memory/${name}.md`, standing, recorded })
 
@@ -50,7 +50,7 @@ test('each standing says what the terminal says', () => {
     standingSentence(entry('b', 'withheld', true)),
     'Withheld, since a write left that path untrusted and the record of it still names the path',
   )
-  assert.equal(standingSentence(entry('c', 'notRead')), 'Not read, since it is a link, is reached through one or is not a file')
+  assert.equal(standingSentence(entry('c', 'notRead')), 'Not read: the path is a link, passes through one, or is not a file')
   assert.equal(standingSentence(entry('d', 'empty')), 'Nothing kept there yet')
   assert.equal(standingSentence(entry('e', 'kept')), 'A file is kept there')
 })
@@ -61,12 +61,30 @@ test('the record is named only where the path is withheld', () => {
   }
 })
 
-test('the definitions left without a memory are named in one note', () => {
+test('the definitions left without a memory are named first, in one note', () => {
   assert.equal(leftSentence([]), null)
   assert.equal(
-    leftSentence(['notes-keeper', 'scribe']),
-    "Definitions that keep no memory because this session's working directory is your home directory, or is ~/.bravebot or inside it: notes-keeper, scribe. Start bravebot in a project directory to give them one",
+    leftSentence(['notes', 'journal']),
+    'notes and journal keep no memory because this session runs in your home directory or in ~/.bravebot; start bravebot in a project directory to give them one',
   )
+  assert.equal(
+    leftSentence(['notes', 'journal', 'scribe']),
+    'notes, journal and scribe keep no memory because this session runs in your home directory or in ~/.bravebot; start bravebot in a project directory to give them one',
+  )
+  assert.equal(
+    leftSentence(['notes']),
+    'notes keeps no memory because this session runs in your home directory or in ~/.bravebot; start bravebot in a project directory to give it one',
+  )
+})
+
+test('a listing that cannot be shown is one sentence of what happened and what to do', () => {
+  assert.equal(listingProblem('turn_in_flight'), 'Memories cannot be listed while a turn runs; press Refresh when it ends')
+  assert.equal(listingProblem('internal'), 'Memories could not be listed; press Refresh to try again')
+  assert.equal(listingProblem(undefined), 'Memories could not be listed; press Refresh to try again')
+  assert.equal(listingProblem(null), 'This version of the agent cannot list memories; update bravebot to see them')
+  for (const code of ['turn_in_flight', 'internal', undefined, null]) {
+    assert.doesNotMatch(listingProblem(code), /\.\s/, String(code))
+  }
 })
 
 test("a bot's panel finds its own definition's entry and no other", () => {

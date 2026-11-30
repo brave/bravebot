@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { standingSentence, type ListedMemory } from '../../shared/memory-listing'
+import { standingSentence, TRUST_AGAIN, type ListedMemory } from '../../shared/memory-listing'
 import { useDelayedFlag, useFitTextArea } from '../hooks'
-import { Alert, Button, Collapse, TextArea } from '../nala'
+import { Alert, Button, Collapse, Icon, TextArea } from '../nala'
+import { FittedPath } from './FittedPath'
 import { Modal } from './Modal'
 import { Skeleton } from './Skeleton'
 
@@ -61,12 +62,17 @@ export function BotMemory({ slug, directory, listed = null }: {
     {loading && <Skeleton label="Loading…" kind="lines" count={3} delayed={!showLoading} />}
     {withheld
       ? <Alert type="warning" size="small" className="memory-withheld" data-test="memory-withheld">
-        <span>{standingSentence(withheld)}.</span>
-        <span className="memory-withheld-path">{withheld.path}</span>
+        <Icon name="warning-triangle-outline" slot="icon" />
+        <span className="memory-withheld-standing">{standingSentence(withheld)}</span>
+        <FittedPath path={withheld.path} className="memory-withheld-path" />
+        {withheld.recorded && <span className="memory-withheld-standing" data-test="memory-trust-again">{TRUST_AGAIN}</span>}
       </Alert>
       : <pre className="bot-memory"><span className="memory-excerpt">{text || (loading ? '' : 'Nothing remembered yet.')}</span></pre>}
     <div className="memory-actions">
-      <Button size="small" kind="outline" isDisabled={busy || !!withheld} onClick={() => setOpen(true)} data-test="memory-edit">Edit memory</Button>
+      {/* A disabled control shows no tooltip of its own, so the reason hangs on what holds it. */}
+      <span className="memory-edit-hold" data-tooltip={withheld ? 'Memory is withheld from this bot' : undefined}>
+        <Button size="small" kind="outline" isDisabled={busy || !!withheld} onClick={() => setOpen(true)} data-test="memory-edit">Edit memory</Button>
+      </span>
     </div>
     {open && !withheld && <MemoryDialog text={text} history={history} busy={busy} problem={problem} onSave={save} onClose={() => setOpen(false)} />}
   </section>

@@ -853,7 +853,8 @@ listing by a command and the desktop by a menu item.
 A bot's memory panel asks the same listing. When a conversation is open in the folder the panel
 shows, the panel calls `memory.list` for that session and finds the bot's definition by name. If
 the standing is withheld, the panel says so, with the record's reason where the record names the
-path, and shows the path in place of the file's text. It does not read the file and does not offer
+path, and shows the path in place of the file's text. Where the record names the path, it also says
+that naming the file with `@` trusts it again, as [MEMORY-5](#MEMORY-5) says. It does not read the file and does not offer
 to edit it. With no conversation open in that folder, no session can be asked, and the panel shows
 the file as [MEMORY-4](#MEMORY-4) says.
 
@@ -886,7 +887,7 @@ definitions keep one, where it is, or that it is withheld.
 `verified-by: bravebot_ui_bridge::memory_list_tests::a_distrusted_memory_is_withheld_with_a_file_on_disk`
 `verified-by: bravebot_ui_bridge::memory_list_tests::a_recorded_memory_is_withheld_and_said_to_be_recorded`
 `verified-by: bravebot_ui_bridge::memory_list_tests::a_definition_in_the_home_directory_is_left_without_a_memory`
-`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/memory-listing.test.mjs reads a memory.list answer, holds a malformed or older answer to no listing, holds each standing to the terminal's sentence, with the record named only where the path is withheld, holds the definitions left without a memory to one note, and holds a bot's panel to its own definition's entry, and make check-ui runs it)`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/memory-listing.test.mjs reads a memory.list answer, holds a malformed or older answer to no listing, holds each standing to its sentence, with the record named only where the path is withheld, holds the definitions left without a memory to one note, and holds a bot's panel to its own definition's entry, and make check-ui runs it)`
 
 ## Open questions
 

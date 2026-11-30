@@ -3,8 +3,9 @@
  * it, as the terminal's `/memory` lists it. The bridge builds the listing
  * (crates/ui-bridge/src/memories.rs) without reading any memory file, and nothing here reads one.
  *
- * The sentences say the same as the terminal's `memory-*` notes in crates/i18n/locales/en-US.ftl.
- * The window draws the name and the path apart, so a standing sentence starts after the path.
+ * The sentences say what the terminal's `memory-*` notes in crates/i18n/locales/en-US.ftl say. The
+ * window draws the name and the path apart, so a standing sentence starts after the path, and the
+ * Memories window and a bot's panel draw the same sentence, without a full stop.
  */
 
 /** What the map says of a memory path, as `memory.list` spells it. */
@@ -66,7 +67,7 @@ export function standingSentence(entry: Pick<ListedMemory, 'standing' | 'recorde
         ? 'Withheld, since a write left that path untrusted and the record of it still names the path'
         : 'Withheld, since the map does not trust that path'
     case 'notRead':
-      return 'Not read, since it is a link, is reached through one or is not a file'
+      return 'Not read: the path is a link, passes through one, or is not a file'
     case 'empty':
       return 'Nothing kept there yet'
     case 'kept':
@@ -74,8 +75,30 @@ export function standingSentence(entry: Pick<ListedMemory, 'standing' | 'recorde
   }
 }
 
-/** The one note naming the definitions left without a memory, or null when there are none. */
+/**
+ * What takes a recorded memory out of the record (MEMORY-5), said after its standing in a bot's
+ * panel. A memory withheld by the map alone gets no such line, since a rule can hold it there.
+ */
+export const TRUST_AGAIN = 'Naming the file with @ in a conversation in this folder trusts it again'
+
+/**
+ * The one note naming the definitions left without a memory, or null when there are none. It
+ * starts with the names, since they are what a person is looking for.
+ */
 export function leftSentence(names: readonly string[]): string | null {
   if (names.length === 0) return null
-  return `Definitions that keep no memory because this session's working directory is your home directory, or is ~/.bravebot or inside it: ${names.join(', ')}. Start bravebot in a project directory to give them one`
+  const named = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  const keep = names.length === 1 ? 'keeps' : 'keep'
+  return `${named} ${keep} no memory because this session runs in your home directory or in ~/.bravebot; start bravebot in a project directory to give ${names.length === 1 ? 'it' : 'them'} one`
+}
+
+/**
+ * The one sentence the window shows when `memory.list` gives no listing: what happened and what to
+ * do. `code` is the bridge's error code, `undefined` when the request itself failed, and null when
+ * the answer was not a listing, as from an older agent.
+ */
+export function listingProblem(code: string | null | undefined): string {
+  if (code === null) return 'This version of the agent cannot list memories; update bravebot to see them'
+  if (code === 'turn_in_flight') return 'Memories cannot be listed while a turn runs; press Refresh when it ends'
+  return 'Memories could not be listed; press Refresh to try again'
 }
