@@ -27,7 +27,7 @@ The plan asks for a comparison before building: a main-process compatibility ada
 
 **Decision.** The second. The ordinary window, its preload, its agent process and its start-up are not changed. The one edit to its code is an optional note on a settled question in the transcript's row component. The build has a second entry that loads only the prototype window when the app is given the host-client flag. The main process holds the channel and the shared TypeScript client, `packages/agent-client`, the same client the mobile app and the host test client use, and it tells the window the client's state. Nothing in the window recomputes what the Rust view says.
 
-Test implications. The main-process half is tested with a script that stands in for the host. The window's transcript is tested by rendering the ordinary cards from view rows. The whole is driven by `scripts/drive-prototype.mjs` against the real host and the real app, with the other client's side read from the host's own output, so the window is not the only witness to what it shows.
+Test implications. The main-process half is tested with a script that stands in for the host. The window's transcript is tested by rendering the ordinary cards from view rows. The whole is driven by `scripts/drive-prototype.mjs` against the real host and the real app, with the other client's side read from the host's own output, so the window is not the only witness to what it shows. `scripts/drive-prototype-phones.mjs` drives the same window with the command-line phone paired to the real host. It answers the trust question and a fetch yes with the phone ticked and checks that the phone keeps watching. It answers a second fetch yes unticked and checks that the phone is stopped. Then it revokes the phone while a ticked question waits and checks that the phone's row stays, unticked and disabled. In a second session it pairs a new phone under the same name after a ticked one is revoked, and checks that the new phone is unticked and stopped by the yes.
 
 ## Capability matrix
 
@@ -41,6 +41,7 @@ Test implications. The main-process half is tested with a script that stands in 
 | Answer a write, a command or a fetch | yes, where the host gave this client the kind | yes |
 | Answer the planner's questions | yes, typed or chosen, or declined | yes |
 | Answer startup trust | yes, where the host gave this client `trust`, and only while the view says the question is open. A yes here does not cover what a yes in the ordinary window also grants for confined commands, so the dialog does not offer it. Otherwise the window says that another client the host trusts with it answers it | yes |
+| Let a paired phone keep watching through a yes that widens the session | yes: the trust question, a fetch and a command run with no sandbox show a box for each phone watching, unticked ([HOSTCLIENT-7](../../specs/desktop-host-client.md#HOSTCLIENT-7)) | no phones |
 | See which client acted last | yes | no |
 | Close a session | no. Closing the window's view or the window closes nothing | yes |
 | Other approvals (output, vouch, checker, language server, plan, MCP, hosts, exposure) | drawn as a line to answer on another device | yes |

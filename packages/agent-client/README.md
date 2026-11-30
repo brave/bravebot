@@ -39,6 +39,11 @@ for a write, command or fetch, or `session.answer(request, answers)` for a user 
 request that is no longer on screen is refused before anything is sent. `session.cancel()` refuses the
 question and ends the turn.
 
+`session.devices` holds the paired devices watching the session, and listeners are called when it
+changes. Where `view.pending.asksAboutDevices`, or the startup question's `asksAboutDevices`, is
+true, a yes may name any of them as the last argument of `decide` or `answerTrust` to let them go on
+seeing the session it widens. By default it names none, and each is stopped.
+
 A view that has `ended` is the last state received. It is not recovered. Against `bravebot-host`, a
 new client can join the session: `instance()` lists the sessions the host holds, and `attach(id)`
 joins one, whether or not another client is attached to it, and starts its view from the host's

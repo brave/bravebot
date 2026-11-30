@@ -1,3 +1,4 @@
+import { decodeDevices } from './devices.js'
 import { describeThrown, isolate } from './isolate.js'
 import { CapabilityError, ProtocolError, RpcError, UnknownSendError, UnsupportedError } from './errors.js'
 import { RpcConnection, type Deadlines, type LineSink, type Outcome } from './connection.js'
@@ -52,6 +53,8 @@ function isAskAnswer(value: unknown): value is AskAnswer {
 class Session implements AgentSession {
   private current: ViewState | null = null
   private trust: JsonValue | null = null
+  /** The paired devices watching the session, as the host last said, which a yes may name. */
+  private watching: readonly string[] = []
   private readonly listeners = new Set<ViewListener>()
   private readonly replying = new Set<number>()
   /** Sends whose answer has not arrived, so the target of the turn they start is not yet known. */
@@ -89,6 +92,10 @@ class Session implements AgentSession {
     return this.trust
   }
 
+  get devices(): readonly string[] {
+    return this.watching
+  }
+
   subscribe(listener: ViewListener): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
@@ -101,6 +108,11 @@ class Session implements AgentSession {
     try {
       if (event.event === 'trust.request') {
         this.trust = event.data as JsonValue
+      } else if (event.event === 'session.devices') {
+        const data = isRecord(event.data) ? event.data : {}
+        this.watching = decodeDevices(data.devices ?? null, 'session.devices')
+        // Told to the listeners as a change, with the view as it stands.
+        if (this.current !== null) this.notify(this.current)
       } else if (event.event === 'session.view.initial') {
         if (this.current !== null) throw new ProtocolError('a second initial view arrived')
         this.set(startView(decodeUpdate(event.data)))
@@ -143,6 +155,12 @@ class Session implements AgentSession {
     if (this.current !== null) this.set(endView(this.current, reason, detail))
   }
 
+  private notify(view: ViewState): void {
+    for (const listener of [...this.listeners]) {
+      isolate(() => listener(view), (error) => this.report(describeThrown('a view listener threw', error)))
+    }
+  }
+
   private set(next: ViewState): void {
     if (next === this.current) return
     // A view that arrives detached means the session closed, whichever attached client closed it,
@@ -166,10 +184,10 @@ class Session implements AgentSession {
     return view
   }
 
-  async answerTrust(trusted: boolean): Promise<void> {
+  async answerTrust(trusted: boolean, devices: readonly string[] = []): Promise<void> {
     this.live('answer trust')
     const asked = this.trust
-    await this.connection.request('trust.reply', this.params({ trusted }))
+    await this.connection.request('trust.reply', this.params({ trusted, ...naming(devices) }))
     // Answered questions are not offered again; a newer question that arrived meanwhile stays.
     if (this.trust === asked) this.trust = null
   }
@@ -220,7 +238,7 @@ class Session implements AgentSession {
     return pending
   }
 
-  async decide(request: number, decision: 'approve' | 'reject'): Promise<void> {
+  async decide(request: number, decision: 'approve' | 'reject', devices: readonly string[] = []): Promise<void> {
     const pending = this.target(request)
     if (!DECISION_KINDS.includes(pending.kind)) {
       throw new UnsupportedError(`a ${pending.kind} question is not an approval to approve or reject`)
@@ -228,7 +246,7 @@ class Session implements AgentSession {
     if (decision !== 'approve' && decision !== 'reject') {
       throw new UnsupportedError("a decision is 'approve' or 'reject'")
     }
-    await this.reply(request, `${pending.kind}.reply`, { decision })
+    await this.reply(request, `${pending.kind}.reply`, { decision, ...naming(devices) })
   }
 
   async answer(request: number, answers: AskAnswer[]): Promise<void> {
@@ -297,6 +315,17 @@ function newMessageId(): string {
 
 const HELD_STATES: readonly string[] = ['open', 'closing', 'closed']
 const ANSWER_KINDS: readonly string[] = ['confirm', 'run', 'fetch', 'ask', 'trust']
+
+/**
+ * The `devices` field of an answer naming `devices`, sent as given: the host decides which names
+ * count (HOST-15). Nothing where none are named, so the answer carries no `devices` field.
+ */
+function naming(devices: readonly string[]): { devices?: string[] } {
+  if (!Array.isArray(devices) || !devices.every((name) => typeof name === 'string')) {
+    throw new UnsupportedError('devices are a list of names')
+  }
+  return devices.length === 0 ? {} : { devices: [...devices] }
+}
 
 function readMessageStatus(value: unknown): MessageStatus {
   if (isRecord(value)) {

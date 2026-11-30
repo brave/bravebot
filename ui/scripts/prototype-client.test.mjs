@@ -55,6 +55,9 @@ test('the window may ask for these actions and no others, and a field it should 
   assert.deepEqual(parseAction({ kind: 'answer', session: 's1', request: 2, answers: [null, { typed: 'x' }, { chosen: [0, 2] }] }), { kind: 'answer', session: 's1', request: 2, answers: [null, { typed: 'x' }, { chosen: [0, 2] }] })
   assert.deepEqual(parseAction({ kind: 'trust', session: 's1', trusted: false }), { kind: 'trust', session: 's1', trusted: false })
   assert.deepEqual(parseAction({ kind: 'cancel', session: 's1' }), { kind: 'cancel', session: 's1' })
+  // A yes may name the phones it lets keep watching; an empty list names none and is left out.
+  assert.deepEqual(parseAction({ kind: 'decide', session: 's1', request: 4, decision: 'approve', devices: ['kitchen-phone'] }), { kind: 'decide', session: 's1', request: 4, decision: 'approve', devices: ['kitchen-phone'] })
+  assert.deepEqual(parseAction({ kind: 'trust', session: 's1', trusted: true, devices: [] }), { kind: 'trust', session: 's1', trusted: true })
   for (const refused of [
     null, 'new', [], {}, { kind: 'close' }, { kind: 'new', session: 's1' }, { kind: 'attach' }, { kind: 'attach', session: '' },
     { kind: 'send', session: 's1', text: '   ' }, { kind: 'send', session: 's1', text: 3 }, { kind: 'send', session: 's1', text: 'x'.repeat(LONGEST_MESSAGE + 1) }, { kind: 'send', session: 's1', text: 'hi', messageId: 'a' },
@@ -62,6 +65,10 @@ test('the window may ask for these actions and no others, and a field it should 
     { kind: 'decide', session: 's1', request: -1, decision: 'approve' }, { kind: 'decide', session: 's1', request: 1.5, decision: 'approve' }, { kind: 'decide', session: 's1', request: 1, decision: 'yes' },
     { kind: 'answer', session: 's1', request: 1, answers: [{ typed: 1 }] }, { kind: 'answer', session: 's1', request: 1, answers: [{ typed: 'a', chosen: [] }] },
     { kind: 'trust', session: 's1', trusted: 'yes' },
+    { kind: 'decide', session: 's1', request: 1, decision: 'approve', devices: 'phone' },
+    { kind: 'decide', session: 's1', request: 1, decision: 'approve', devices: [''] },
+    { kind: 'decide', session: 's1', request: 1, decision: 'approve', devices: [7] },
+    { kind: 'trust', session: 's1', trusted: true, devices: Array.from({ length: 33 }, (_, at) => `phone-${at}`) },
   ]) {
     assert.equal(parseAction(refused), null, JSON.stringify(refused))
   }
@@ -112,6 +119,8 @@ function aHost({ held = [], answers = ['confirm', 'run', 'fetch', 'ask', 'trust'
             : reply({ ok: { turn: 1, target: 3 } })
         case 'trust.reply':
           return reply({ ok: { trusted: request.params.trusted, kept: null } })
+        case 'fetch.reply':
+          return reply({ ok: {} })
         case 'turn.cancel':
           return reply({ ok: { cancelled: true } })
         default:
@@ -268,4 +277,31 @@ test('a failure while either start-up path loads is reported and does not leave 
   const entry = readFileSync('src/main/entry.ts', 'utf8')
   assert.match(entry, /import\('\.\/prototype\/main'\)[\s\S]*?\.catch\([\s\S]*?process\.exit\(1\)/)
   assert.match(entry, /import\('\.\/index'\)\.catch\([\s\S]*?setImmediate\([\s\S]*?throw error/)
+})
+
+test('the window is told which phones watch the session, and a yes it sends names the phones it ticked', async () => {
+  const host = aHost()
+  await host.client.refresh()
+  await host.client.act({ kind: 'new' })
+  assert.deepEqual(host.client.state().session.devices, [])
+  const changes = host.changes
+  host.deliver(JSON.stringify({ event: 'session.devices', session: 's1', data: { devices: ['kitchen-phone', 'tablet'] } }) + '\n')
+  assert.deepEqual(host.client.state().session.devices, ['kitchen-phone', 'tablet'])
+  assert.ok(host.changes > changes, 'the window was not told the phones changed')
+
+  host.update('s1', { sequence: 1, turn: 1, target: 3, status: 'waiting', rows: [], actor: null,
+    pending: { row: 1, request: 4, kind: 'fetch', supported: true, data: { request: 4 }, asksAboutDevices: true } })
+  assert.deepEqual(await host.client.act({ kind: 'decide', session: 's1', request: 4, decision: 'approve', devices: ['tablet'] }), { ok: true })
+  assert.deepEqual(host.sent.at(-1), { method: 'fetch.reply', params: { session: 's1', request: 4, decision: 'approve', devices: ['tablet'] } })
+  assert.deepEqual(await host.client.act({ kind: 'decide', session: 's1', request: 4, decision: 'approve' }), { ok: true })
+  assert.deepEqual(host.sent.at(-1).params, { session: 's1', request: 4, decision: 'approve' }, 'a yes that ticked none named a phone')
+  // A phone that stopped watching since the window drew it goes to the host as named, and the yes
+  // is not refused: the host passes over a name not watching (HOST-15).
+  const sent = host.sent.length
+  assert.deepEqual(await host.client.act({ kind: 'decide', session: 's1', request: 4, decision: 'approve', devices: ['laptop', 'tablet'] }), { ok: true })
+  assert.equal(host.sent.length, sent + 1)
+  assert.deepEqual(host.sent.at(-1).params, { session: 's1', request: 4, decision: 'approve', devices: ['laptop', 'tablet'] })
+  // The trust answer names them the same way.
+  assert.deepEqual(await host.client.act({ kind: 'trust', session: 's1', trusted: true, devices: ['kitchen-phone'] }), { ok: true })
+  assert.deepEqual(host.sent.at(-1), { method: 'trust.reply', params: { session: 's1', trusted: true, devices: ['kitchen-phone'] } })
 })

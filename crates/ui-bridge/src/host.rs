@@ -69,6 +69,12 @@ struct Attached {
     /// The questions, by session and number, a connection held to a ceiling was not offered because
     /// their body came from somewhere nobody vouched for, which it may not answer.
     withheld: HashSet<(String, u64)>,
+    /// The name the person gave the connection's client or device.
+    name: String,
+    /// The answers, by session and question number, or `None` for the trust question, that the
+    /// person gave letting this connection held to a ceiling go on seeing the session, which the
+    /// widening that answer makes does not stop it for (decision 18).
+    let_through: HashSet<(String, Option<u64>)>,
     lines: mpsc::SyncSender<String>,
     /// The bytes of the lines in `lines` that the writer has not yet taken.
     waiting: Arc<AtomicUsize>,
@@ -122,6 +128,8 @@ impl Attached {
             approved: HashMap::new(),
             suspended: HashSet::new(),
             withheld: HashSet::new(),
+            name: String::new(),
+            let_through: HashSet::new(),
             lines,
             waiting,
             channel: channel.try_clone()?,
@@ -233,6 +241,10 @@ pub enum Approved {
     /// The connection was not attached to the session, and may now join it.
     MayJoin,
 }
+
+/// A device's connection, and the session and question whose answer lets it through the widening
+/// that answer makes: `None` for the trust question.
+type LetThrough = (u64, (String, Option<u64>));
 
 /// How a connection ended.
 #[derive(Debug, PartialEq, Eq)]
@@ -385,6 +397,8 @@ impl Host {
         )?;
         served.answers.insert(connection, answers.to_vec());
         served.names.insert(connection, name.to_string());
+        let mut attached = attached;
+        attached.name = name.to_string();
         if let Ok(mut output) = self.output.lock() {
             output.insert(connection, attached);
         }
@@ -605,6 +619,133 @@ impl Served {
             self.not_stopped(connection, handle)?;
             self.not_withheld(connection, handle, request)?;
         }
+        let through = match (&handle, operation.method) {
+            (Some(handle), "fetch.reply" | "run.reply" | "trust.reply") => {
+                Some(self.let_devices_through(connection, handle, request)?)
+            }
+            _ => None,
+        };
+        let request = through.as_ref().map_or(request, |(request, _)| request);
+        if let Some((_, marks)) = &through
+            && !marks.is_empty()
+        {
+            // Marked only when the bridge takes the answer, so an answer it refuses, or one another
+            // connection's answer came before, marks nothing.
+            let (output, marks) = (Arc::clone(&self.output), marks.clone());
+            self.bridge.when_answered(Some(Box::new(move || {
+                if let Ok(mut output) = output.lock() {
+                    for (device, key) in marks {
+                        if let Some(attached) = output.get_mut(&device) {
+                            attached.let_through.insert(key);
+                        }
+                    }
+                }
+            })));
+        }
+        let outcome = self.dispatch_checked(connection, handle, operation, request);
+        self.bridge.when_answered(None);
+        if let Some((_, marks)) = through {
+            self.settle_let_through(&marks, outcome.is_err());
+        }
+        outcome
+    }
+
+    /// The paired devices `request`, an answer from `connection` in the session `handle`, names as
+    /// ones the person lets go on seeing the session past their ceiling, with the mark each is to be
+    /// given when the answer is taken, and the request without them, which the bridge is not given.
+    /// Refused where a device names any, since a device never widens what it sees, and where the
+    /// names are not a list of names. A name that is no device watching the session now, such as
+    /// one that left since it was named, is passed over, as it would widen nothing. Only a yes,
+    /// which is all that widens, marks any.
+    fn let_devices_through(
+        &self,
+        connection: u64,
+        handle: &str,
+        request: &Request,
+    ) -> Result<(Request, Vec<LetThrough>), Failure> {
+        let Some(named) = request.params.get("devices") else {
+            return Ok((request.clone(), Vec::new()));
+        };
+        if self.ceiling_of(connection).is_some() {
+            return Err(Failure::new(
+                ErrorCode::NotAllowed,
+                "a device cannot let a device see a session",
+            ));
+        }
+        let names: Vec<&str> = named
+            .as_array()
+            .and_then(|names| names.iter().map(Value::as_str).collect())
+            .ok_or_else(|| Failure::bad_request("`devices` must be a list of names"))?;
+        let yes = match request.method.as_str() {
+            "trust.reply" => request.params.get("trusted") == Some(&Value::Bool(true)),
+            _ => request.params.get("decision").and_then(Value::as_str) == Some("approve"),
+        };
+        let question = match request.method.as_str() {
+            "trust.reply" => None,
+            _ => Some(request.number("request")?),
+        };
+        let attached = self.attached_to(handle);
+        let marks = if yes {
+            let output = self
+                .output
+                .lock()
+                .map_err(|_| Failure::new(ErrorCode::Internal, "the host serves no more"))?;
+            attached
+                .iter()
+                .copied()
+                .filter(|device| {
+                    output.get(device).is_some_and(|attached| {
+                        attached.ceiling.is_some()
+                            && names.contains(&attached.name.as_str())
+                            && !attached.suspended.contains(handle)
+                    })
+                })
+                .map(|device| (device, (handle.to_string(), question)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut params = request.params.clone();
+        if let Some(params) = params.as_object_mut() {
+            params.remove("devices");
+        }
+        Ok((
+            Request {
+                id: request.id,
+                method: request.method.clone(),
+                params,
+            },
+            marks,
+        ))
+    }
+
+    /// Drop the marks an answer gave that nothing will use: every one where the answer was refused,
+    /// as one taken and then not delivered because the turn had ended is, and the trust question's
+    /// once its answer is handled, since the widening that yes makes is made while it is. A fetch's
+    /// or a line's mark is used on the turn's thread once the yes reaches it, and is named by a
+    /// question number nothing is asked under again.
+    fn settle_let_through(&self, marks: &[LetThrough], refused: bool) {
+        let Ok(mut output) = self.output.lock() else {
+            return;
+        };
+        for (device, key) in marks {
+            if (refused || key.1.is_none())
+                && let Some(attached) = output.get_mut(device)
+            {
+                attached.let_through.remove(key);
+            }
+        }
+    }
+
+    /// Answer `request` from `connection`, once the checks every request naming a session goes
+    /// through have passed.
+    fn dispatch_checked(
+        &mut self,
+        connection: u64,
+        handle: Option<String>,
+        operation: &allowlist::Operation,
+        request: &Request,
+    ) -> Result<Value, Failure> {
         match operation.method {
             "session.new" => self.new_session(connection, request),
             "session.attach" => {
@@ -853,7 +994,9 @@ impl Served {
             .lock()
             .is_ok_and(|viewed| viewed.contains(handle))
         {
-            return lift().map(|()| Approved::SentAgain);
+            let lifted = lift().map(|()| Approved::SentAgain);
+            self.tell_watching(handle);
+            return lifted;
         }
         let seen = self.stops.load(Ordering::SeqCst);
         let attached = self.attached_to(handle);
@@ -873,6 +1016,7 @@ impl Served {
         let rejoined = self.bridge.attach_view(handle, &kinds, &before, lift);
         self.dispatching.store(0, Ordering::SeqCst);
         self.settle_kinds(handle, seen);
+        self.tell_watching(handle);
         rejoined.map(|_| Approved::SentAgain)
     }
 
@@ -1058,7 +1202,19 @@ impl Served {
             Ok(())
         });
         self.settle_kinds(handle, seen);
+        if joined.is_ok() {
+            self.tell_watching(handle);
+        }
         joined
+    }
+
+    /// Tell the clients attached to `handle` that are no device which devices watch it now
+    /// ([`tell_who_is_watching`]).
+    fn tell_watching(&self, handle: &str) {
+        let attached = self.attached_to(handle);
+        if let Ok(mut output) = self.output.lock() {
+            tell_who_is_watching(&mut output, &attached, handle);
+        }
     }
 
     fn close(&mut self, connection: u64, handle: &str) -> Result<Value, Failure> {
@@ -1098,6 +1254,7 @@ impl Served {
                     attached.suspended.remove(&session);
                     attached.approved.remove(&session);
                     attached.withheld.retain(|(held, _)| *held != session);
+                    attached.let_through.retain(|(held, _)| *held != session);
                 }
             }
             if let Ok(mut latest) = latest.lock() {
@@ -1185,6 +1342,7 @@ impl Served {
                 // A question a device is not offered waits only on a connection that is not one.
                 let local = self.answerable_locally(&handle);
                 self.bridge.refuse_local_only_unless(&handle, &local);
+                self.tell_watching(&handle);
             }
         }
     }
@@ -1245,6 +1403,9 @@ fn write_event(output: &Sink, owners: &Owners, dispatching: &AtomicU64, event: &
         return;
     };
     let line = event.to_value().to_string();
+    // A copy for connections that are no device, saying that a yes may name devices watching the
+    // session to let them go on seeing it (decision 18), which `session.devices` names.
+    let for_clients = asking_about_devices(event).unwrap_or_else(|| line.clone());
     // A device's copy, made once for every connection held to a ceiling.
     let mut for_devices: Option<Option<(String, Option<u64>)>> = None;
     for connection in connections {
@@ -1257,7 +1418,7 @@ fn write_event(output: &Sink, owners: &Owners, dispatching: &AtomicU64, event: &
             continue;
         }
         if attached.ceiling.is_none() {
-            queue(&mut output, connection, line.clone());
+            queue(&mut output, connection, for_clients.clone());
             continue;
         }
         let Some((shown, question)) = for_devices
@@ -1272,6 +1433,69 @@ fn write_event(output: &Sink, owners: &Owners, dispatching: &AtomicU64, event: &
             attached.withheld.insert((session.clone(), question));
         }
         queue(&mut output, connection, shown);
+    }
+}
+
+/// Whether `event` asks the person something a yes to would take its session past what a device's
+/// ceiling holds: the startup question, and a view waiting on a fetch or on a line to run with no
+/// sandbox. Only the bridge's own event names, question kinds and flag are read.
+fn asks_about_devices(event: &Event) -> bool {
+    if event.name == "trust.request" {
+        return true;
+    }
+    if !crate::device_view::VIEWS.contains(&event.name) {
+        return false;
+    }
+    let pending = &event.data["pending"];
+    pending["kind"] == "fetch"
+        || (pending["kind"] == "run" && pending["data"]["unconfined"] == true)
+}
+
+/// `event` as a connection that is no device is sent it where it asks something a yes to would take
+/// its session past a device's ceiling, marked so: the startup question with `asksAboutDevices`,
+/// and a view with `pending.asksAboutDevices`. `None` for any other event.
+fn asking_about_devices(event: &Event) -> Option<String> {
+    if !asks_about_devices(event) {
+        return None;
+    }
+    let mut shown = event.clone();
+    if event.name == "trust.request" {
+        shown.data["asksAboutDevices"] = json!(true);
+    } else {
+        shown.data["pending"]["asksAboutDevices"] = json!(true);
+    }
+    Some(shown.to_value().to_string())
+}
+
+/// Tell each connection attached to `handle` that is no device which devices are watching the
+/// session now: those attached that are not stopped for it, by the names the person gave them, as
+/// `session.devices`. A yes to a question that asks about devices may name them.
+fn tell_who_is_watching(
+    output: &mut HashMap<u64, Attached>,
+    attached: &BTreeSet<u64>,
+    handle: &str,
+) {
+    let mut names: Vec<&str> = attached
+        .iter()
+        .filter_map(|connection| output.get(connection))
+        .filter(|attached| attached.ceiling.is_some() && !attached.suspended.contains(handle))
+        .map(|attached| attached.name.as_str())
+        .collect();
+    names.sort_unstable();
+    let line = Event::new("session.devices", handle, json!({ "devices": names }))
+        .to_value()
+        .to_string();
+    let clients: Vec<u64> = attached
+        .iter()
+        .copied()
+        .filter(|connection| {
+            output
+                .get(connection)
+                .is_some_and(|attached| attached.ceiling.is_none())
+        })
+        .collect();
+    for client in clients {
+        queue(output, client, line.clone());
     }
 }
 
@@ -1339,7 +1563,7 @@ fn within_ceiling(held: Option<Scope>, standing: Seen) -> Result<(), Failure> {
     };
     let mut reasons = past(&ceiling, &Widening::TurnStarting(standing.scope)).unwrap_or_default();
     for grant in standing.granted {
-        reasons.extend(past(&ceiling, &Widening::Granted(grant)).unwrap_or_default());
+        reasons.extend(past(&ceiling, &Widening::Granted(grant, None)).unwrap_or_default());
     }
     match reasons.is_empty() {
         true => Ok(()),
@@ -1377,10 +1601,10 @@ fn past(ceiling: &Scope, widening: &Widening) -> Option<Vec<&'static str>> {
         Widening::TurnStarting(None) | Widening::TrustAnswered(None) => {
             Some(vec!["a scope that could not be read"])
         }
-        Widening::Granted(Grant::Fetch) => {
+        Widening::Granted(Grant::Fetch, _) => {
             Some(vec!["a fetch of a web host approved for this turn"])
         }
-        Widening::Granted(Grant::UnconfinedRun) => {
+        Widening::Granted(Grant::UnconfinedRun, _) => {
             Some(vec!["a line approved to run with no sandbox"])
         }
     }
@@ -1439,8 +1663,10 @@ fn on_widening(
             Widening::TurnStarting(scope) | Widening::TrustAnswered(scope) => {
                 seen.scope = scope.clone();
             }
-            Widening::Granted(grant) if !seen.granted.contains(grant) => seen.granted.push(*grant),
-            Widening::Granted(_) => {}
+            Widening::Granted(grant, _) if !seen.granted.contains(grant) => {
+                seen.granted.push(*grant);
+            }
+            Widening::Granted(..) => {}
         }
     }
     let attached = owners.get(handle).cloned().unwrap_or_default();
@@ -1456,10 +1682,25 @@ fn on_widening(
         if served.suspended.contains(handle) {
             continue;
         }
-        if let Some(reasons) = past(ceiling, widening) {
-            served.suspended.insert(handle.to_string());
-            stopped.push((*connection, reasons));
+        let Some(reasons) = past(ceiling, widening) else {
+            continue;
+        };
+        // The person let this connection go on seeing the session with the answer that made this
+        // widening, which approves it for the session as the widening leaves it. A scope that could
+        // not be read is let through nowhere.
+        let through = match widening {
+            Widening::TrustAnswered(Some(_)) => Some((handle.to_string(), None)),
+            Widening::Granted(_, Some(question)) => Some((handle.to_string(), Some(*question))),
+            _ => None,
+        };
+        if through.is_some_and(|through| served.let_through.remove(&through)) {
+            if let Widening::TrustAnswered(Some(scope)) = widening {
+                served.approved.insert(handle.to_string(), scope.clone());
+            }
+            continue;
         }
+        served.suspended.insert(handle.to_string());
+        stopped.push((*connection, reasons));
     }
     if stopped.is_empty() {
         return None;
@@ -1472,6 +1713,8 @@ fn on_widening(
         let notice = Event::new("session.suspended", handle, json!({ "widened": reasons }));
         queue(&mut output, connection, notice.to_value().to_string());
     }
+    // The devices stopped no longer watch it, which the clients that may let them are told.
+    tell_who_is_watching(&mut output, &attached, handle);
     if !viewed.lock().is_ok_and(|viewed| viewed.contains(handle)) {
         return None;
     }
@@ -2157,10 +2400,12 @@ mod tests {
             held[1]["data"]["widened"],
             json!(["the programs vouched for", "the permission mode"])
         );
+        // The connection that is no device is told the stopped one no longer watches.
         assert_eq!(
             names(&free),
             [
                 "session.view.update",
+                "session.devices",
                 "session.view.update",
                 "session.closed"
             ]
@@ -2215,14 +2460,19 @@ mod tests {
             let (_, wider) = a_ceiling_and_a_wider_scope();
             let mut watched = watched(wider);
             assert_eq!(
-                watched.widen(&Widening::Granted(grant)),
+                watched.widen(&Widening::Granted(grant, None)),
                 Some(vec![Kind::Run])
             );
             watched.event("session.view.update");
             let (held, free) = watched.sent();
             assert_eq!(names(&held), ["session.suspended"], "{grant:?}");
             assert_eq!(held[0]["data"]["widened"], json!([said]));
-            assert_eq!(names(&free), ["session.view.update"], "{grant:?}");
+            assert_eq!(
+                names(&free),
+                ["session.devices", "session.view.update"],
+                "{grant:?}"
+            );
+            assert_eq!(free[0]["data"]["devices"], json!([]), "{grant:?}");
         }
     }
 
@@ -2412,7 +2662,7 @@ mod tests {
             &host.latest,
             &host.stops,
             &handle,
-            &Widening::Granted(Grant::Fetch),
+            &Widening::Granted(Grant::Fetch, None),
         );
         let attached = host.attached_to(&handle);
         assert_eq!(host.answerable_by(&handle, &attached), [Kind::Run]);
@@ -2467,7 +2717,7 @@ mod tests {
             &host.latest,
             &host.stops,
             &handle,
-            &Widening::Granted(Grant::Fetch),
+            &Widening::Granted(Grant::Fetch, None),
         );
 
         let refused = host.attach(1, &handle).unwrap_err();
@@ -2605,7 +2855,7 @@ mod tests {
             &host.latest,
             &host.stops,
             &handle,
-            &Widening::Granted(Grant::Fetch),
+            &Widening::Granted(Grant::Fetch, None),
         );
         host.bridge.set_answerable(&handle, &stale).unwrap();
         assert!(
@@ -2804,6 +3054,33 @@ mod tests {
     }
 
     fn a_host_waiting_on_a_local_only_write() -> Waiting {
+        a_host_waiting_on(crate::turn::Question {
+            id: 3,
+            kind: Kind::Write,
+            local_only: true,
+        })
+    }
+
+    /// As [`a_host_waiting_on_a_local_only_write`], waiting on question 3, a fetch, with connection
+    /// 1 named `phone`.
+    fn a_host_waiting_on_a_fetch() -> Waiting {
+        let waiting = a_host_waiting_on(crate::turn::Question {
+            id: 3,
+            kind: Kind::Fetch,
+            local_only: false,
+        });
+        waiting
+            .host
+            .output
+            .lock()
+            .unwrap()
+            .get_mut(&1)
+            .unwrap()
+            .name = "phone".into();
+        waiting
+    }
+
+    fn a_host_waiting_on(question: crate::turn::Question) -> Waiting {
         let (mut ceiling, _) = a_ceiling_and_a_wider_scope();
         let directory = tempfile::tempdir().unwrap();
         let mut host = Served::new(Setup {
@@ -2812,11 +3089,7 @@ mod tests {
             inspection: "refused",
         });
         let (answers, receiver) = std::sync::mpsc::channel();
-        let pending: crate::turn::Pending = Arc::new(Mutex::new(Some(crate::turn::Question {
-            id: 3,
-            kind: Kind::Write,
-            local_only: true,
-        })));
+        let pending: crate::turn::Pending = Arc::new(Mutex::new(Some(question)));
         let handle = host.bridge.open_running_for_test(
             directory.path(),
             crate::running::Running {
@@ -3004,6 +3277,302 @@ mod tests {
         ));
         assert!(waiting.pending.lock().unwrap().is_none());
         host.responded();
+    }
+
+    /// A host with session `s1` attached to connection 2, held to no ceiling, and to connections 1
+    /// and 3, paired devices named `kitchen-phone` and `tablet`, and the ends each reads.
+    fn a_session_two_devices_watch() -> (Served, Vec<BufReader<UnixStream>>) {
+        let (ceiling, _) = a_ceiling_and_a_wider_scope();
+        let host = a_host_with_a_session_attached_to_connection_one();
+        let clients = vec![
+            a_reading_client(&host.output, 1, &Answer::ALL, Some(ceiling.clone())),
+            a_reading_client(&host.output, 2, &Answer::ALL, None),
+            a_reading_client(&host.output, 3, &Answer::ALL, Some(ceiling)),
+        ];
+        host.owners
+            .lock()
+            .unwrap()
+            .get_mut("s1")
+            .unwrap()
+            .extend([2, 3]);
+        {
+            let mut output = host.output.lock().unwrap();
+            output.get_mut(&1).unwrap().name = "kitchen-phone".into();
+            output.get_mut(&3).unwrap().name = "tablet".into();
+        }
+        (host, clients)
+    }
+
+    /// A view waiting on a fetch, or on a line to run with no sandbox, and the startup question, are
+    /// marked for a connection held to no ceiling as asking about devices, since a yes to them would
+    /// stop the devices watching. A device's own copy is not marked, and neither is a view waiting
+    /// on a line run confined or on a write, which widen nothing a ceiling holds.
+    #[test]
+    fn a_question_that_would_stop_a_device_is_marked_for_the_person_as_asking_about_devices() {
+        let (host, mut clients) = a_session_two_devices_watch();
+        let waiting = |kind: &str, data: Value| {
+            json!({"sequence": 3, "turn": 1, "target": 1, "status": "waiting", "omitted": 0,
+                "actor": null, "rows": [],
+                "pending": {"row": 1, "request": 4, "kind": kind, "supported": true, "data": data}})
+        };
+        for (data, marked) in [
+            (
+                waiting("fetch", json!({"request": 4, "url": "https://a.example/"})),
+                true,
+            ),
+            (
+                waiting("run", json!({"request": 4, "unconfined": true})),
+                true,
+            ),
+            (
+                waiting("run", json!({"request": 4, "unconfined": false})),
+                false,
+            ),
+            (
+                waiting("confirm", json!({"request": 4, "path": "a.md"})),
+                false,
+            ),
+        ] {
+            write_event(
+                &host.output,
+                &host.owners,
+                &AtomicU64::new(0),
+                &Event::new("session.view.update", "s1", data.clone()),
+            );
+            let free = sent_so_far(&host.output, 2, &mut clients[1]);
+            let held = sent_so_far(&host.output, 1, &mut clients[0]);
+            assert_eq!(
+                free[0]["data"]["pending"].get("asksAboutDevices").cloned(),
+                marked.then_some(json!(true)),
+                "{data}"
+            );
+            assert!(
+                held[0]["data"]["pending"].get("asksAboutDevices").is_none(),
+                "a device's copy was marked: {}",
+                held[0]
+            );
+        }
+        let dispatching = AtomicU64::new(2);
+        write_event(
+            &host.output,
+            &host.owners,
+            &dispatching,
+            &Event::new("trust.request", "s1", json!({"directory": "/work"})),
+        );
+        let free = sent_so_far(&host.output, 2, &mut clients[1]);
+        assert_eq!(free[0]["data"]["asksAboutDevices"], true);
+    }
+
+    /// The clients attached to a session that are no device are told which devices watch it, by name,
+    /// leaving out one stopped for it, and the devices are told nothing of it.
+    #[test]
+    fn the_clients_are_told_which_devices_watch_a_session_and_the_devices_are_not() {
+        let (host, mut clients) = a_session_two_devices_watch();
+        host.tell_watching("s1");
+        let free = sent_so_far(&host.output, 2, &mut clients[1]);
+        assert_eq!(names(&free), ["session.devices"]);
+        assert_eq!(
+            free[0]["data"]["devices"],
+            json!(["kitchen-phone", "tablet"])
+        );
+        assert!(sent_so_far(&host.output, 1, &mut clients[0]).is_empty());
+        assert!(sent_so_far(&host.output, 3, &mut clients[2]).is_empty());
+        host.output
+            .lock()
+            .unwrap()
+            .get_mut(&3)
+            .unwrap()
+            .suspended
+            .insert("s1".into());
+        host.tell_watching("s1");
+        let free = sent_so_far(&host.output, 2, &mut clients[1]);
+        assert_eq!(free[0]["data"]["devices"], json!(["kitchen-phone"]));
+    }
+
+    /// An answer that names devices is refused from a device, which never widens what it sees, and
+    /// where the names are not a list of names. A yes gives each device named that is watching the
+    /// session a mark for the question it answers, or for the startup question, and passes over a
+    /// name that is no device watching now, a stopped one included. A no marks none. The bridge is
+    /// given the answer without the names. Nothing is marked yet: that is done when the answer is
+    /// taken.
+    #[test]
+    fn an_answer_names_only_devices_watching_and_never_from_a_device() {
+        let (host, _clients) = a_session_two_devices_watch();
+        host.output
+            .lock()
+            .unwrap()
+            .get_mut(&3)
+            .unwrap()
+            .suspended
+            .insert("s1".into());
+        let fetch = |decision: &str, devices: Value| Request {
+            id: 1,
+            method: "fetch.reply".into(),
+            params: json!({"session": "s1", "request": 4, "decision": decision,
+                "devices": devices}),
+        };
+        let from_a_device = host
+            .let_devices_through(1, "s1", &fetch("approve", json!(["tablet"])))
+            .unwrap_err();
+        assert_eq!(from_a_device.code, ErrorCode::NotAllowed);
+        for named in [json!("kitchen-phone"), json!([1])] {
+            let refused = host
+                .let_devices_through(2, "s1", &fetch("approve", named.clone()))
+                .unwrap_err();
+            assert_eq!(refused.code, ErrorCode::BadRequest, "{named}");
+        }
+
+        let (passed, marks) = host
+            .let_devices_through(
+                2,
+                "s1",
+                &fetch("approve", json!(["kitchen-phone", "tablet", "nobody"])),
+            )
+            .unwrap();
+        assert!(passed.params.get("devices").is_none(), "{}", passed.params);
+        assert_eq!(marks, [(1, ("s1".to_string(), Some(4)))]);
+        assert!(
+            host.output.lock().unwrap()[&1].let_through.is_empty(),
+            "marked before the answer was taken"
+        );
+
+        let (_, none) = host
+            .let_devices_through(2, "s1", &fetch("reject", json!(["kitchen-phone"])))
+            .unwrap();
+        assert!(none.is_empty(), "a no marked a device");
+
+        let trust = Request {
+            id: 1,
+            method: "trust.reply".into(),
+            params: json!({"session": "s1", "trusted": true, "devices": ["kitchen-phone"]}),
+        };
+        let (_, marks) = host.let_devices_through(2, "s1", &trust).unwrap();
+        assert_eq!(marks, [(1, ("s1".to_string(), None))]);
+    }
+
+    /// A mark is given only when the bridge takes the answer: an answer to a question that is not
+    /// waiting is refused and marks nothing, and one that is taken marks each device named. The
+    /// startup question's marks go once its answer is handled, and a fetch's stay for the turn.
+    #[test]
+    fn a_device_is_marked_only_when_the_answer_that_names_it_is_taken() {
+        let mut waiting = a_host_waiting_on_a_fetch();
+        let host = &mut waiting.host;
+        host.names.insert(2, "window".into());
+        let reply = |request: u64| Request {
+            id: 1,
+            method: "fetch.reply".into(),
+            params: json!({"session": waiting.handle, "request": request, "decision": "approve",
+                "devices": ["phone"]}),
+        };
+        let marks = |host: &Served| host.output.lock().unwrap()[&1].let_through.clone();
+        let refused = host.dispatch(2, &Answer::ALL, &reply(9)).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::NoSuchRequest);
+        assert!(marks(host).is_empty(), "a refused answer marked a device");
+        host.dispatch(2, &Answer::ALL, &reply(3)).unwrap();
+        assert_eq!(
+            marks(host),
+            HashSet::from([(waiting.handle.clone(), Some(3))])
+        );
+
+        host.output
+            .lock()
+            .unwrap()
+            .get_mut(&1)
+            .unwrap()
+            .let_through
+            .insert((waiting.handle.clone(), None));
+        host.settle_let_through(
+            &[
+                (1, (waiting.handle.clone(), Some(3))),
+                (1, (waiting.handle.clone(), None)),
+            ],
+            false,
+        );
+        assert_eq!(
+            marks(host),
+            HashSet::from([(waiting.handle.clone(), Some(3))]),
+            "a fetch's mark went, or the trust question's stayed"
+        );
+        // An answer taken and then refused, as one the ended turn was not given is, keeps no mark.
+        host.settle_let_through(&[(1, (waiting.handle.clone(), Some(3)))], true);
+        assert!(marks(host).is_empty(), "a refused answer kept its mark");
+        host.responded();
+    }
+
+    /// A widening a device was let through by the answer that made it does not stop the device, and
+    /// the mark is spent; a widening from another answer, a turn's start, an unreadable scope or
+    /// another session's question stops it as before.
+    /// A trust yes it was let through holds it to the scope the yes leaves in that session.
+    #[test]
+    fn a_device_let_through_by_an_answer_is_not_stopped_by_the_widening_it_makes() {
+        let (host, _clients) = a_session_two_devices_watch();
+        let (_, wider) = a_ceiling_and_a_wider_scope();
+        let mark = |connection: u64, key: (&str, Option<u64>)| {
+            host.output
+                .lock()
+                .unwrap()
+                .get_mut(&connection)
+                .unwrap()
+                .let_through
+                .insert((key.0.to_string(), key.1));
+        };
+        let stopped = |connection: u64| {
+            host.output.lock().unwrap()[&connection]
+                .suspended
+                .contains("s1")
+        };
+        mark(1, ("s1", Some(4)));
+        mark(3, ("s1", Some(9)));
+        widen(&host, "s1", &Widening::Granted(Grant::Fetch, Some(4)));
+        assert!(!stopped(1), "the device let through was stopped");
+        assert!(
+            stopped(3),
+            "a device let through another answer was not stopped"
+        );
+        assert!(host.output.lock().unwrap()[&1].let_through.is_empty());
+        widen(&host, "s1", &Widening::Granted(Grant::Fetch, Some(5)));
+        assert!(stopped(1), "a spent mark let the device through again");
+
+        let (host, _clients) = a_session_two_devices_watch();
+        host.output
+            .lock()
+            .unwrap()
+            .get_mut(&1)
+            .unwrap()
+            .let_through
+            .insert(("s1".to_string(), None));
+        widen(&host, "s1", &Widening::TrustAnswered(Some(wider.clone())));
+        {
+            let output = host.output.lock().unwrap();
+            assert!(!output[&1].suspended.contains("s1"));
+            assert_eq!(output[&1].approved.get("s1"), Some(&wider));
+            assert!(output[&3].suspended.contains("s1"));
+        }
+
+        // A turn that starts past the ceiling, a trust answer whose scope cannot be read, and the
+        // same question number in another session use no mark, and stop the device.
+        for (key, widening) in [
+            (("s1", None), Widening::TurnStarting(Some(wider.clone()))),
+            (("s1", None), Widening::TrustAnswered(None)),
+            (("s2", Some(4)), Widening::Granted(Grant::Fetch, Some(4))),
+        ] {
+            let (host, _clients) = a_session_two_devices_watch();
+            host.output
+                .lock()
+                .unwrap()
+                .get_mut(&1)
+                .unwrap()
+                .let_through
+                .insert((key.0.to_string(), key.1));
+            widen(&host, "s1", &widening);
+            let output = host.output.lock().unwrap();
+            assert!(output[&1].suspended.contains("s1"), "{widening:?}");
+            assert_eq!(
+                output[&1].let_through.len(),
+                1,
+                "{widening:?} used the mark"
+            );
+        }
     }
 
     /// Only a connection held to no ceiling, attached to the session, with the answer, and once the

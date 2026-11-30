@@ -23,8 +23,9 @@ pub enum Widening {
     /// The trust question was answered: the scope the session holds now, or `None` where it could
     /// not be read.
     TrustAnswered(Option<Scope>),
-    /// A person approved, for this turn, a grant that no ceiling holds.
-    Granted(Grant),
+    /// A person approved, for this turn, a grant that no ceiling holds, in answer to the question
+    /// numbered as given, or `None` for a grant the host recorded and names no question of.
+    Granted(Grant, Option<u64>),
 }
 
 /// A grant for one turn that a ceiling has no field for, so no ceiling covers it.

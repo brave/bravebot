@@ -619,3 +619,72 @@ test('a resend goes out under the same id and text only once after a lookup that
   }
   assert.equal(of('turn.send').length, 1)
 })
+
+/**
+ * A host holding session `s7` with its startup question waiting and marked as asking about devices,
+ * which then says two devices watch the session, and that answers every reply as done.
+ */
+function aHostAskingAboutDevices() {
+  const sent: { method: string; params: Record<string, unknown> }[] = []
+  const client: RpcAgentClient = new RpcAgentClient({
+    write(line) {
+      const request = JSON.parse(line) as { id: number; method: string; params: Record<string, unknown> }
+      sent.push({ method: request.method, params: request.params })
+      const reply = (body: Record<string, unknown>): void => client.receive(JSON.stringify({ id: request.id, ...body }) + '\n')
+      const event = (name: string, data: unknown): void => client.receive(JSON.stringify({ event: name, session: 's7', data }) + '\n')
+      if (request.method === 'agent.info') return reply({ ok: { capabilities: { sessionView: contract.capability } } })
+      if (request.method === 'session.attach') {
+        event('session.view.snapshot', { sequence: 1, turn: 1, target: 1, status: 'awaiting_trust', pending: null, rows: [], omitted: 0 })
+        event('trust.request', { directory: '/work', asksAboutDevices: true })
+        return reply({ ok: { version: 1, sequence: 1, omitted: 0 } })
+      }
+      reply({ ok: {} })
+    },
+  })
+  const watching = (devices: unknown): void => client.receive(JSON.stringify({ event: 'session.devices', session: 's7', data: { devices } }) + '\n')
+  return { client, sent, watching }
+}
+
+test('an answer sends the device names it is given, for the host to decide which count, and an answer that names none carries no field', async () => {
+  const { client, sent, watching } = aHostAskingAboutDevices()
+  const session = await client.attach('s7')
+  assert.deepEqual(session.devices, [])
+  let told = 0
+  session.subscribe(() => told++)
+  watching(['kitchen-phone', 'tablet'])
+  assert.deepEqual(session.devices, ['kitchen-phone', 'tablet'])
+  assert.equal(told, 1, 'listeners were not told the devices changed')
+
+  // The host passes over a name not watching and keeps none on a no (HOST-15), so the client
+  // sends what it is given and does not decide it again.
+  await session.answerTrust(true, ['kitchen-phone', 'nobody'])
+  assert.deepEqual(sent.at(-1)?.params, { session: 's7', trusted: true, devices: ['kitchen-phone', 'nobody'] })
+
+  const pending = { row: 1, request: 4, kind: 'fetch', supported: true, data: { request: 4 }, asksAboutDevices: true }
+  client.receive(JSON.stringify({ event: 'session.view.update', session: 's7', data: { sequence: 2, turn: 1, target: 1, status: 'waiting', pending, rows: [], omitted: 0 } }) + '\n')
+  assert.equal(session.view.pending?.asksAboutDevices, true)
+  await session.decide(4, 'approve', ['tablet'])
+  assert.deepEqual(sent.at(-1)?.params, { session: 's7', request: 4, decision: 'approve', devices: ['tablet'] })
+  await session.decide(4, 'reject')
+  assert.deepEqual(sent.at(-1)?.params, { session: 's7', request: 4, decision: 'reject' }, 'an answer naming none carried a devices field')
+
+  // Only a value that is not a list of names is refused, before anything is sent.
+  const before = sent.length
+  for (const bad of ['tablet', [7], null] as unknown as string[][]) {
+    await assert.rejects(session.decide(4, 'approve', bad), UnsupportedError, `${JSON.stringify(bad)} was taken as names`)
+  }
+  assert.equal(sent.length, before, 'an answer whose names are not a list of names was sent')
+})
+
+test('a list of devices that is not a list of names, or a flag that is not a boolean, is a protocol fault', async () => {
+  for (const fault of ['devices', 'flag'] as const) {
+    const { client, watching } = aHostAskingAboutDevices()
+    const session = await client.attach('s7')
+    if (fault === 'devices') watching([7])
+    else {
+      const pending = { row: 1, request: 4, kind: 'fetch', supported: true, data: {}, asksAboutDevices: 'yes' }
+      client.receive(JSON.stringify({ event: 'session.view.update', session: 's7', data: { sequence: 2, turn: 1, target: 1, status: 'waiting', pending, rows: [], omitted: 0 } }) + '\n')
+    }
+    assert.notEqual(session.view.ended, null, `a malformed ${fault} was taken`)
+  }
+})

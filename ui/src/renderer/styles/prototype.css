@@ -155,3 +155,39 @@
   font: var(--leo-font-default-regular);
   resize: vertical;
 }
+
+/* The phones a yes would stop, under the question that asks (decision 18). */
+.device-choice {
+  margin: var(--leo-spacing-l) 0;
+}
+
+/* Set as the trust dialog's own rows are, which a paragraph rule of the dialog would otherwise override. */
+.device-choice .device-choice-head {
+  display: flex;
+  align-items: center;
+  gap: var(--leo-spacing-l);
+  margin: 0;
+  color: var(--ink-secondary);
+  font: var(--type-meta);
+}
+
+.device-choice-head leo-icon {
+  --leo-icon-size: var(--icon-control);
+  flex: none;
+}
+
+.device-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--leo-spacing-s);
+  margin: var(--leo-spacing-m) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each phone's row is a whole hit target, though its box is small. */
+.device-choice-list li {
+  display: flex;
+  align-items: center;
+  min-height: var(--hit);
+}

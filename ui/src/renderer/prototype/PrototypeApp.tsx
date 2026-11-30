@@ -12,8 +12,9 @@ import { Component, useEffect, useMemo, useRef, useState, type ErrorInfo, type R
 import type { AskAnswer } from '../../shared/protocol'
 import type { AskAnswer as SentAnswer, PrototypeAction, PrototypeOutcome, PrototypeSession, PrototypeState } from '../../shared/prototype'
 import { TrustPrompt } from '../components/TrustPrompt'
-import { Row } from '../components/Transcript'
+import { AlongsideAnswers, Row } from '../components/Transcript'
 import { Button, Icon } from '../nala'
+import { DeviceChoice, keptWatching, namedBy, shownWith, ticksFor, withTick, type Ticks } from './DeviceChoice'
 import { ENDED, entriesFromRows, SETTLED, type AnsweredHere } from './entries'
 import { withAnswerOut, withDraft, withSending } from './keyed'
 
@@ -83,7 +84,7 @@ class DrawnRow extends Component<{ children: ReactNode }, { failed: boolean }> {
  * The startup question to put to the person, if this client may answer it and the view says it is
  * still open. Another client may have answered it, which only the view's status says.
  */
-export function trustOf(state: PrototypeState, session: PrototypeSession): { directory: string; keeping: string | null; confinedLines: string | null } | null {
+export function trustOf(state: PrototypeState, session: PrototypeSession): { directory: string; keeping: string | null; confinedLines: string | null; asksAboutDevices: boolean } | null {
   const asked = session.startupTrust
   if (session.view.status !== 'awaiting_trust' || typeof asked !== 'object' || asked === null || !state.answers.includes('trust')) return null
   const data = asked as Record<string, unknown>
@@ -92,7 +93,7 @@ export function trustOf(state: PrototypeState, session: PrototypeSession): { dir
   // The sentence about what a yes also grants (RUN-5) is not drawn: the host's client cannot say it
   // was shown, so the host takes a yes from it as not covering confined lines, and the dialog
   // must not say it does.
-  return directory === null ? null : { directory, keeping: text(data.shownKeeping), confinedLines: null }
+  return directory === null ? null : { directory, keeping: text(data.shownKeeping), confinedLines: null, asksAboutDevices: data.asksAboutDevices === true }
 }
 
 interface Answered {
@@ -128,6 +129,26 @@ function SessionView({ state, session, api, answered, draft, setDraft, inFlight 
   const { sending, setSending, trusting, setTrusting, answers: outstanding, setAnswer: outstandingFor } = inFlight
   const end = useRef<HTMLDivElement>(null)
   const view = session.view
+  // The phones the person ticked to keep watching, for the question they were ticked for, so a
+  // tick never carries over to the next question. None is ticked until the person ticks it.
+  const [keepWatching, setKeepWatching] = useState<Ticks>({ question: -1, devices: new Set() })
+  // A phone that stops watching loses its tick here, before this render is drawn, so if it comes
+  // back while the question waits it is unticked.
+  const kept = keptWatching(keepWatching, session.devices)
+  if (kept !== keepWatching) setKeepWatching(kept)
+  const tickedFor = (question: number | 'trust'): ReadonlySet<string> => ticksFor(kept, question)
+  const tick = (question: number | 'trust') => (device: string, on: boolean): void =>
+    setKeepWatching((now) => withTick(now, question, device, on))
+  // Every phone shown for a question, which keeps its row once drawn (DeviceChoice).
+  const shownFor = useRef<{ question: number | 'trust'; devices: readonly string[] }>({ question: -1, devices: [] })
+  const shownDevices = (question: number | 'trust'): readonly string[] => {
+    const held = shownFor.current.question === question ? shownFor.current.devices : []
+    const next = shownWith(held, session.devices)
+    shownFor.current = { question, devices: next }
+    return next
+  }
+  const pending = view.pending
+  const asksAboutDevices = pending !== null && pending.asksAboutDevices === true && (state.answers as readonly string[]).includes(pending.kind)
 
   const entries = useMemo(
     () => entriesFromRows(view.rows, { here: answered.here, answers: state.answers, ended: view.ended !== null }),
@@ -172,6 +193,15 @@ function SessionView({ state, session, api, answered, draft, setDraft, inFlight 
       <main className="transcript prototype-transcript" data-test="prototype-transcript">
         {entries.map((entry, at) => (
           <DrawnRow key={entry.id}>
+            <AlongsideAnswers.Provider value={asksAboutDevices && !ended && pending !== null && view.rows[at]?.id === pending.row ? (
+              <DeviceChoice
+                devices={shownDevices(pending.request)}
+                watching={session.devices}
+                chosen={tickedFor(pending.request)}
+                onChange={tick(pending.request)}
+                disabled={outstanding.has(pending.request)}
+              />
+            ) : null}>
             <Row
               entry={entry}
               forkable={false}
@@ -183,7 +213,9 @@ function SessionView({ state, session, api, answered, draft, setDraft, inFlight 
                   // another client answered first is refused, and is not this window's.
                   if (outstanding.has(request)) return
                   outstandingFor(request, true)
-                  void act({ kind: 'decide', session: session.id, request, decision }).then((taken) => {
+                  // Only a yes names phones, and only the ones ticked for this question.
+                  const devices = namedBy(approve, session.devices, tickedFor(request))
+                  void act({ kind: 'decide', session: session.id, request, decision, devices }).then((taken) => {
                     outstandingFor(request, false)
                     if (taken) answered.record(request, decision)
                   })
@@ -201,17 +233,27 @@ function SessionView({ state, session, api, answered, draft, setDraft, inFlight 
               }}
               interruptedNote={noteFor(view.rows[at], outstanding, view.ended !== null)}
             />
+            </AlongsideAnswers.Provider>
           </DrawnRow>
         ))}
         <div ref={end} />
       </main>
       {trust && !ended && (
-        <TrustPrompt directory={trust.directory} keeping={trust.keeping} confinedLines={trust.confinedLines} onAnswer={(trusted) => {
-          // The dialog stays until the view says the question is closed, and a second answer is not sent.
-          if (trusting) return
-          setTrusting(true)
-          void act({ kind: 'trust', session: session.id, trusted }).then(() => setTrusting(false))
-        }} />
+        <TrustPrompt
+          directory={trust.directory}
+          keeping={trust.keeping}
+          confinedLines={trust.confinedLines}
+          alongside={trust.asksAboutDevices && (
+            <DeviceChoice devices={shownDevices('trust')} watching={session.devices} chosen={tickedFor('trust')} onChange={tick('trust')} disabled={trusting} />
+          )}
+          onAnswer={(trusted) => {
+            // The dialog stays until the view says the question is closed, and a second answer is not sent.
+            if (trusting) return
+            setTrusting(true)
+            const devices = namedBy(trusted, session.devices, tickedFor('trust'))
+            void act({ kind: 'trust', session: session.id, trusted, devices }).then(() => setTrusting(false))
+          }}
+        />
       )}
       <footer className="composer prototype-composer">
         {ended && <p className="prototype-note" role="status" data-test="prototype-ended">This session's view has ended{view.ended?.detail ? `: ${view.ended.detail}` : ''}.</p>}
