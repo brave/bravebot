@@ -1,10 +1,14 @@
 //! Colour in a terminal that cannot draw 24-bit colour.
 //!
-//! Apple's Terminal does not read the `38;2;r;g;b` form: it takes pieces of it as other
-//! attributes, so shades come out as the wrong colours and a picture drawn in half blocks is a
-//! scatter of them. It does draw the 256-colour palette, so every shade in a frame is replaced
-//! with the nearest entry of it ([`reduce`]) before the frame is written.
+//! Apple's Terminal up to build 455 (macOS 15) does not read the `38;2;r;g;b` form: it takes
+//! pieces of it as other attributes, so shades come out as the wrong colours and a picture drawn
+//! in half blocks is a scatter of them. It does draw the 256-colour palette, so every shade in a
+//! frame is replaced with the nearest entry of it ([`reduce`]) before the frame is written.
+//!
+//! Builds after 455 and any terminal that sets `COLORTERM` to `truecolor` or `24bit` keep their
+//! shades.
 
+use std::ffi::OsStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ratatui::buffer::Buffer;
@@ -12,12 +16,45 @@ use ratatui::style::Color;
 
 static REDUCED: AtomicBool = AtomicBool::new(false);
 
+/// The newest Terminal build known to draw 24-bit colour wrongly: `TERM_PROGRAM_VERSION` 455.1 on
+/// macOS 15. A later build is left as it is, which is what every earlier release of this program did.
+const NEWEST_WITHOUT_24_BIT: u32 = 455;
+
 /// Read which terminal this is, once, before anything is drawn.
 pub fn sense() {
     REDUCED.store(
-        crate::apple_terminal(std::env::var_os("TERM_PROGRAM").as_deref()),
+        needed_for(
+            std::env::var_os("TERM_PROGRAM").as_deref(),
+            std::env::var_os("TERM_PROGRAM_VERSION").as_deref(),
+            std::env::var_os("COLORTERM").as_deref(),
+        ),
         Ordering::Relaxed,
     );
+}
+
+/// Whether a terminal with these variables cannot draw 24-bit colour: Apple's Terminal at or below
+/// [`NEWEST_WITHOUT_24_BIT`] that does not say it can. A build number that is missing or does not
+/// parse is reduced, since a terminal that sets none is one that was never seen drawing shades.
+fn needed_for(
+    term_program: Option<&OsStr>,
+    version: Option<&OsStr>,
+    colorterm: Option<&OsStr>,
+) -> bool {
+    if !crate::apple_terminal(term_program) {
+        return false;
+    }
+    if matches!(
+        colorterm.and_then(OsStr::to_str),
+        Some("truecolor" | "24bit")
+    ) {
+        return false;
+    }
+    build_of(version).is_none_or(|build| build <= NEWEST_WITHOUT_24_BIT)
+}
+
+/// The build number in a `TERM_PROGRAM_VERSION` such as `455.1`.
+fn build_of(version: Option<&OsStr>) -> Option<u32> {
+    version?.to_str()?.split('.').next()?.parse().ok()
 }
 
 #[cfg(test)]
@@ -127,6 +164,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn os(text: &str) -> Option<&OsStr> {
+        Some(OsStr::new(text))
+    }
+
+    /// Rejects: reducing on a terminal that draws 24-bit colour, which costs it exact shades, and
+    /// not reducing on the build that does not, which is the wrong-colour screen this exists for.
+    #[test]
+    fn only_apple_terminal_builds_up_to_455_without_a_truecolor_claim_are_reduced() {
+        let apple = os("Apple_Terminal");
+        assert!(
+            needed_for(apple, os("455.1"), None),
+            "455.1 is the build seen failing"
+        );
+        assert!(needed_for(apple, os("453"), None));
+        assert!(
+            !needed_for(apple, os("456"), None),
+            "a later build keeps its shades"
+        );
+        assert!(!needed_for(apple, os("470.2"), None));
+        assert!(!needed_for(apple, os("455.1"), os("truecolor")));
+        assert!(!needed_for(apple, os("455.1"), os("24bit")));
+        assert!(
+            needed_for(apple, os("455.1"), os("")),
+            "an empty COLORTERM claims nothing"
+        );
+        assert!(needed_for(apple, None, None), "no build is reduced");
+        assert!(
+            needed_for(apple, os("x"), None),
+            "an unreadable build is reduced"
+        );
+        for other in ["iTerm.app", "ghostty", "WezTerm", "tmux"] {
+            assert!(!needed_for(os(other), os("455.1"), None), "{other}");
+        }
+        assert!(!needed_for(None, os("455.1"), None));
     }
 
     /// Named and indexed colours are the terminal's own and are left alone.
