@@ -141,7 +141,9 @@ requests without showing them, or that has been set to approve every request, an
 later question for the person, and nothing here can tell that from a person choosing. Which
 requests an editor passes on to its user is the editor's setting, and the person who turns that on
 has turned the confirmations off. The mode `acceptEdits` likewise answers writes inside the
-directory before they reach the editor ([MODE-2](permission-modes.md#MODE-2)).
+directory before they reach the editor ([MODE-2](permission-modes.md#MODE-2)), so no question is
+put for them. The editor is still sent the diff of such a write once it has landed
+([ACP-12](#ACP-12)).
 
 `verified-by: bravebot_ui_bridge::acp::no_turn_starts_before_the_trust_question_is_answered`
 `verified-by: bravebot_ui_bridge::acp::a_session_asks_about_trust_once`
@@ -264,3 +266,55 @@ which would tell the editor work is going on, and not as completed. Any other st
 not name is sent as pending.
 
 `verified-by: bravebot_ui_bridge::acp::a_waiting_task_is_sent_to_the_editor_as_pending`
+
+<a id="ACP-12"></a>
+### ACP-12: a finished call sends the editor the diff of its write and the output of its command
+
+The `tool_call_update` that closes a call carries `content` where the call has something to show.
+
+A write that landed carries one `diff` item: the path, the text of the file before the write
+(`oldText`, null for a file the write created) and the text after (`newText`). The path is the
+session's directory joined with the name as the terminal spells it ([PROMPT-1](prompting.md#PROMPT-1)),
+so a name that draws as another is visible. The two texts are the whole file as the write found
+it and left it, for the editor's diff, and are sent as they are. The terminal draws condensed hunks
+of the same comparison, so this is more than the terminal showed, and it is sent whether or not a
+person was asked about the write. The item is sent whatever answered the write, so a write that
+`acceptEdits` answered ([MODE-2](permission-modes.md#MODE-2)) sends it as one the editor approved
+does. A write that failed, was refused or changed nothing, a write over a file that was not valid
+UTF-8 (its earlier text is not known), and a write whose text is over 256 KiB on either side,
+carries none.
+
+A command that finished carries one `content` item of type `text`, whether it succeeded or failed.
+The text is the rows the output prompt draws for the same lines ([OUTPUT-1](tools/read-output.md#OUTPUT-1)):
+each line behind the margin with its control characters pictured, and a sentence for the lines the
+engine did not keep. It is cut as a reply is ([ACP-6](#ACP-6)). A command that printed nothing
+carries none. A call that holds both sends the diff first.
+
+The whole text of a file the agent wrote and the lines of a command's output are released to the
+editor for its screen only, and none of it reaches the model. This is more than the terminal draws:
+the file texts are whole, bounded by the 256 KiB figure above and not by the hunks the terminal
+condenses to. [ACP-3](#ACP-3) keeps whole files out of a permission request, which is the other
+direction of the same traffic: that is what the agent asks a person to approve, and this is what it
+sends about a write that already landed. The output lines are the last 2000, each cut to 400
+characters as the terminal's view of them is, and then cut as a reply is. The bridge does not read
+the texts: it measures the length of each file text against the bound and moves them into the item.
+That measurement is a length and not a branch on content
+([reviewing-for-the-rule.md](../development/reviewing-for-the-rule.md)). No terminal is created
+and no item of type `terminal` is sent. The note of a call is not sent
+([DOWNLOAD-3](tools/download-url.md#DOWNLOAD-3)). A finish is paired to its start by the call's id, and
+a finish for a call the editor was not told of sends nothing.
+
+`verified-by: bravebot_ui_bridge::acp::a_landed_write_sends_the_editor_a_diff_of_the_file`
+`verified-by: bravebot_ui_bridge::acp::a_created_file_is_sent_as_a_diff_with_no_old_text`
+`verified-by: bravebot_ui_bridge::acp::the_diff_path_is_the_file_as_spelled`
+`verified-by: bravebot_ui_bridge::acp::a_write_that_did_not_land_sends_no_diff`
+`verified-by: bravebot_ui_bridge::acp::a_diff_for_an_unknown_call_is_not_sent_and_none_is_a_terminal`
+`verified-by: bravebot_ui_bridge::acp::a_finished_command_sends_its_output_behind_the_margin`
+`verified-by: bravebot_ui_bridge::acp::a_failed_command_sends_its_output_and_a_diff_keeps_its_place`
+`verified-by: bravebot_ui_bridge::acp::a_command_with_no_output_sends_no_item_and_an_unknown_call_sends_nothing`
+`verified-by: bravebot_ui_bridge::written_tests::a_written_text_is_sent_within_its_bound_and_kept_out_of_the_view`
+`verified-by: bravebot_ui_bridge::written_tests::a_commands_output_is_sent_and_kept_out_of_the_view`
+`verified-by: bravebot_agent::turn::a_write_file_call_carries_the_old_and_new_text_of_the_file`
+`verified-by: bravebot_agent::turn::a_write_over_a_file_that_is_not_text_carries_no_text`
+`verified-by: bravebot_agent::turn::a_finished_command_carries_what_it_printed_and_another_call_carries_none`
+`verified-by: bravebot_agent::turn::a_command_that_printed_more_than_the_kept_lines_carries_the_last_of_them_and_the_count`

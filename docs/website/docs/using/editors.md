@@ -95,10 +95,27 @@ side, as it is in the terminal. A question the editor integration has no lines f
 without being shown. A picture, an HTML tag with an attribute, and a `<script>` or `<style>` tag even with none, in a message is cut by a space, so the editor shows its
 address and does not load it.
 
+## What the editor draws for a finished call
+
+When a write has landed, the editor is sent the file's text from before and after as a diff, under
+the path as Brave Bot spells it, so a name that draws as another is visible. This holds whether you
+approved the write or the mode `acceptEdits` answered it. The texts are the whole file, not the
+condensed hunks the terminal draws, so the editor is sent more than the terminal showed. A write
+that failed, was refused or changed
+nothing sends no diff, and neither does one over a file that was not valid UTF-8 or one whose text
+is over 256 KiB on either side. A file the
+write created is a diff with no earlier text.
+
+When a command has finished, the editor is sent what it printed, in the form the terminal shows it: each
+line behind a bar with its control characters made visible, and a line saying how many were left out.
+That holds for a failed command too. A command that printed nothing sends nothing. Nothing is
+sent to the model by this, and no terminal is created in the editor.
+
 ## Settings that approve for you
 
 Whether you are asked is partly the editor's setting. If you configure the editor to allow every
 permission request, or requests of one kind, it answers for you, including the trust question and
 each later one, and Brave Bot cannot tell that from you choosing. The mode `acceptEdits` also
-answers writes inside the directory before they reach the editor. Leave both off in a directory you
+answers writes inside the directory before they reach the editor, so no question is put for them,
+and the editor is still sent the diff once the write has landed. Leave both off in a directory you
 have not read.

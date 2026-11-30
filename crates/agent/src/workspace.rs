@@ -1914,11 +1914,21 @@ impl Workspace {
     /// The third value is whether the file is text in an encoding other than UTF-8 (READ-3), from
     /// the same bytes and labelled as the trust map holds the path. It is read only through
     /// [`holds_another_encoding`], which asks the label first.
+    ///
+    /// The fourth is whether the first two hold the file as it is: false where the bytes were not
+    /// valid UTF-8 or could not be read, so that the texts are empty and say nothing about the
+    /// file. Labelled as the first is and handed only to [`crate::tools::review_a_write`], which
+    /// leaves it inside the reshape.
     pub fn peek_labelled_for_write<S: Sink>(
         &self,
         policy: &Policy<'_, S>,
         relative: &str,
-    ) -> (Labelled<String>, Labelled<String>, Labelled<bool>) {
+    ) -> (
+        Labelled<String>,
+        Labelled<String>,
+        Labelled<bool>,
+        Labelled<bool>,
+    ) {
         let bytes = self
             .resolve(relative)
             .ok()
@@ -1926,9 +1936,13 @@ impl Workspace {
         let other_encoding = bytes.as_deref().is_some_and(|bytes| {
             std::str::from_utf8(bytes).is_err() && decode_text(bytes.to_vec()).is_some()
         });
+        let bytes_were_text = bytes
+            .as_deref()
+            .is_some_and(|bytes| std::str::from_utf8(bytes).is_ok());
         let text = bytes
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .unwrap_or_default();
+        let whole = bytes_were_text;
         let others = self.other_trust_keys(relative);
         let own = self.trust_key(relative);
         let label = if policy.read_is_quarantined_under_names(&own, &others.keys, others.complete) {
@@ -1940,6 +1954,7 @@ impl Workspace {
             Labelled::new(text.clone(), read_label()),
             Labelled::new(text, label),
             Labelled::new(other_encoding, label),
+            Labelled::new(whole, read_label()),
         )
     }
 

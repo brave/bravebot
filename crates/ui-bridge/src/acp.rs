@@ -837,14 +837,65 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 return;
             };
             let tool = held.tools.remove(at);
-            shared.notify(
-                &session,
-                json!({
-                    "sessionUpdate": "tool_call_update",
-                    "toolCallId": tool.id,
-                    "status": status,
-                }),
-            );
+            // ACP wants an absolute path. The name is joined onto the session's directory, which
+            // leaves an absolute name as it is and puts a relative one under the directory. No
+            // decision is made from the name here.
+            let directory = held.directory.clone();
+            let mut update = json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": tool.id,
+                "status": status,
+            });
+            // The diff of a write that landed, as the agent released it for a screen. `writtenText`
+            // is set by the bridge for a landed write only, and only when it fits its bound, so
+            // there is no diff for a write that failed, was refused or changed nothing. The two
+            // texts are file content for the editor's diff view, not markdown, and are carried as
+            // they are: pictured, a line ending or a control character in the file would change
+            // what the diff says the file holds. Nothing here reads them. The path is the name as
+            // `shownFile` spells it, so a name that draws as another is visible. The note of the
+            // call is not part of it.
+            let mut content: Vec<Value> = Vec::new();
+            if let (Some(texts), Some(name)) = (data.get("writtenText"), data["shownFile"].as_str())
+            {
+                let path = Path::new(&directory).join(name);
+                content.push(json!({
+                    "type": "diff",
+                    "path": path.to_string_lossy(),
+                    "oldText": texts["old"],
+                    "newText": texts["new"],
+                }));
+            }
+            // What a command printed, as the terminal draws it: each line behind the margin with
+            // its control characters pictured, and a sentence for the lines left out, from the one
+            // function the output prompt uses (`bravebot_approval::printed_rows`), then cut as ACP-6
+            // cuts a reply. The lines are the agent's own release for a screen, already bounded, and
+            // are carried here and not read: only how many rows there are decides whether there is
+            // an item to send. A failed command sends its output too, since an error is most of
+            // what an editor's person would open the call for. Nothing is released to the planner by
+            // this, and no terminal is created (#3480).
+            if let Some(output) = data.get("output") {
+                let lines: Vec<String> = output["lines"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|line| line.as_str().map(str::to_string))
+                    .collect();
+                let total = output["total"]
+                    .as_u64()
+                    .and_then(|total| usize::try_from(total).ok())
+                    .unwrap_or_default();
+                let rows = bravebot_approval::printed_rows(&lines, total);
+                if !rows.is_empty() {
+                    content.push(json!({
+                        "type": "content",
+                        "content": { "type": "text", "text": plain(&rows.join("\n")) },
+                    }));
+                }
+            }
+            if !content.is_empty() {
+                update["content"] = Value::Array(content);
+            }
+            shared.notify(&session, update);
         }
         "turn.done" => {
             if let Some(text) = data["reply"].as_str() {
@@ -2411,6 +2462,212 @@ mod tests {
                 .contains("sentinel"),
             "the note reached the editor"
         );
+    }
+
+    /// A shared state with one session in `/work`, and the lines it wrote.
+    fn editor_in_work() -> (Arc<Mutex<Shared>>, Arc<Mutex<Vec<Value>>>) {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let session = Session {
+            directory: "/work".to_string(),
+            ..Session::default()
+        };
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), session)]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+        }));
+        (shared, written)
+    }
+
+    /// Issue 3477: a write that landed sends the editor its diff as protocol diff content, with the
+    /// path under the session's directory and the old and new text as the agent released them,
+    /// carried unchanged (a control character in the file is not pictured, a markdown image is not
+    /// cut: the editor draws a diff of file text, not a message). No question was put for the write
+    /// (acceptEdits answers it), and the update is still paired to its start. The regression it
+    /// rejects is an update with the status alone, which is what the editor was sent before.
+    #[test]
+    fn a_landed_write_sends_the_editor_a_diff_of_the_file() {
+        let (shared, written) = editor_in_work();
+        let started = json!({"call": 1, "verb": "Update", "target": "notes.md",
+            "shownTarget": "notes.md", "shownFile": "notes.md"});
+        let finished = json!({"call": 1, "verb": "Update", "target": "notes.md",
+            "shownTarget": "notes.md", "shownFile": "notes.md", "failed": false,
+            "note": "added 1 line",
+            "writtenText": {"old": "one\n", "new": "one\n![](x)\ttwo\u{1b}\n"}});
+        on_event(&shared, Event::new("tool.started", "s", started));
+        on_event(&shared, Event::new("tool.finished", "s", finished));
+
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 2);
+        assert_eq!(
+            written[1]["params"]["update"],
+            json!({"sessionUpdate": "tool_call_update",
+                "toolCallId": written[0]["params"]["update"]["toolCallId"],
+                "status": "completed",
+                "content": [{"type": "diff", "path": "/work/notes.md",
+                    "oldText": "one\n", "newText": "one\n![](x)\ttwo\u{1b}\n"}]})
+        );
+        assert!(
+            !serde_json::to_string(&written[1])
+                .unwrap()
+                .contains("added 1 line"),
+            "the note reached the editor"
+        );
+    }
+
+    /// A created file has no old text, and the diff says so with a null `oldText`, which is how the
+    /// protocol draws a new file. The regression it rejects is an empty string for it, which draws
+    /// as an existing empty file replaced.
+    #[test]
+    fn a_created_file_is_sent_as_a_diff_with_no_old_text() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 1, "verb": "Write", "target": "/work/new.md",
+            "shownFile": "/work/new.md", "failed": false,
+            "writtenText": {"old": null, "new": "hi\n"}});
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+
+        let written = written.lock().unwrap();
+        let item = &written[1]["params"]["update"]["content"][0];
+        assert_eq!(item["path"], "/work/new.md");
+        assert_eq!(item["oldText"], Value::Null);
+        assert_eq!(item["newText"], "hi\n");
+    }
+
+    /// PROMPT-1: the path of the diff is the name as `shownFile` spells it, so a name that ends in
+    /// a space is not drawn as the one without. The regression it rejects is a path built from the
+    /// raw `target`.
+    #[test]
+    fn the_diff_path_is_the_file_as_spelled() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 1, "verb": "Write", "target": "note.md ",
+            "shownTarget": "\"note.md\u{2423}\"", "shownFile": "\"note.md\u{2423}\"",
+            "failed": false, "writtenText": {"old": "a", "new": "b"}});
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+
+        let written = written.lock().unwrap();
+        let path = written[1]["params"]["update"]["content"][0]["path"]
+            .as_str()
+            .unwrap();
+        assert!(path.contains("note.md\u{2423}"), "{path}");
+        assert!(!path.ends_with("note.md "), "{path}");
+    }
+
+    /// A write that failed, was refused or changed nothing carries no `writtenText`, and the editor
+    /// is sent no content for it. The regression it rejects is a diff built from anything but the
+    /// released text, such as an empty one for a call that wrote nothing.
+    #[test]
+    fn a_write_that_did_not_land_sends_no_diff() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 1, "verb": "Write", "target": "a.md",
+            "shownFile": "a.md", "failed": true, "note": "refused"});
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+
+        let written = written.lock().unwrap();
+        assert_eq!(written[1]["params"]["update"]["status"], "failed");
+        assert!(written[1]["params"]["update"].get("content").is_none());
+    }
+
+    /// A finish for a call the editor was not told of sends nothing even when it carries a diff,
+    /// and a diff is never a terminal item.
+    #[test]
+    fn a_diff_for_an_unknown_call_is_not_sent_and_none_is_a_terminal() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 4, "verb": "Write", "target": "a.md", "shownFile": "a.md",
+            "failed": false, "writtenText": {"old": "a", "new": "b"}});
+        on_event(&shared, Event::new("tool.finished", "s", data.clone()));
+        assert!(written.lock().unwrap().is_empty());
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+        let written = written.lock().unwrap();
+        let text = serde_json::to_string(&written[1]).unwrap();
+        assert!(!text.contains("terminal"), "{text}");
+    }
+
+    /// Issue 3477: a finished command sends the editor what it printed as a text content item, the
+    /// lines behind the margin with their escapes pictured, from the same rows the terminal's output
+    /// prompt draws, and the lines the agent left out are counted in a closing row. A call with a
+    /// diff and output sends both items, the diff first. The regressions it rejects are an update
+    /// with the status alone, text without the margin, an escape or a markdown image carried
+    /// through, and the output replacing the diff.
+    #[test]
+    fn a_finished_command_sends_its_output_behind_the_margin() {
+        let (shared, written) = editor_in_work();
+        let bar = bravebot_approval::QUARANTINE_BAR;
+        let started = json!({"call": 1, "verb": "Run", "target": "make"});
+        let finished = json!({"call": 1, "verb": "Run", "target": "make", "failed": false,
+            "output": {"lines": ["ok", "\u{1b}[31mred\u{1b}[0m ![](x)"], "total": 5}});
+        on_event(&shared, Event::new("tool.started", "s", started));
+        on_event(&shared, Event::new("tool.finished", "s", finished));
+
+        let written = written.lock().unwrap();
+        let content = &written[1]["params"]["update"]["content"];
+        assert_eq!(content.as_array().unwrap().len(), 1, "{content}");
+        assert_eq!(content[0]["type"], "content");
+        assert_eq!(content[0]["content"]["type"], "text");
+        let text = content[0]["content"]["text"].as_str().unwrap();
+        let rows: Vec<&str> = text.lines().collect();
+        assert_eq!(rows.len(), 3, "{text}");
+        assert_eq!(rows[0], format!("{bar} ok"));
+        assert_eq!(rows[1], format!("{bar} \u{241b}[31mred\u{241b}[0m ! [](x)"));
+        assert!(
+            rows[2].contains('3'),
+            "the lines left out are not counted: {text}"
+        );
+        assert!(!text.contains('\u{1b}'), "{text}");
+    }
+
+    /// A failed command sends its output too (R15), and a call that carries a diff and output sends
+    /// both, the diff first. The regressions it rejects are output dropped for a failed call and
+    /// either item overwriting the other.
+    #[test]
+    fn a_failed_command_sends_its_output_and_a_diff_keeps_its_place() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 1, "verb": "Run", "target": "make", "failed": true,
+            "output": {"lines": ["error: boom"], "total": 1}});
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+        let both = json!({"call": 2, "verb": "Write", "target": "a.md", "shownFile": "a.md",
+            "failed": false, "writtenText": {"old": "a", "new": "b"},
+            "output": {"lines": ["x"], "total": 1}});
+        on_event(&shared, Event::new("tool.started", "s", both.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", both));
+
+        let written = written.lock().unwrap();
+        let failed = &written[1]["params"]["update"];
+        assert_eq!(failed["status"], "failed");
+        assert!(
+            failed["content"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("error: boom"),
+            "{failed}"
+        );
+        let both = &written[3]["params"]["update"]["content"];
+        assert_eq!(both[0]["type"], "diff");
+        assert_eq!(both[1]["type"], "content");
+    }
+
+    /// A command that printed nothing sends no empty text item, and a finish for a call the editor
+    /// was not told of sends nothing even when it carries output.
+    #[test]
+    fn a_command_with_no_output_sends_no_item_and_an_unknown_call_sends_nothing() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 3, "verb": "Run", "target": "true", "failed": false,
+            "output": {"lines": [], "total": 0}});
+        on_event(&shared, Event::new("tool.finished", "s", data.clone()));
+        assert!(written.lock().unwrap().is_empty());
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+        let written = written.lock().unwrap();
+        assert!(written[1]["params"]["update"].get("content").is_none());
     }
 
     /// Three calls with the same verb and target, where the middle one finishes first, each
