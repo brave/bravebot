@@ -941,7 +941,7 @@ fn running_lines(facts: &Facts<'_>) -> Vec<Line> {
             status_goal_usage,
             note = note,
             elapsed = crate::indicator::format_elapsed(goal.elapsed(std::time::Instant::now())),
-            tokens = tokens(goal.spent(facts.tokens + facts.tokens_in_flight))
+            tokens = tokens(goal.spent(facts.tokens.saturating_add(facts.tokens_in_flight)))
         );
         lines.push(Line::new(t!(status_goal), goal.condition()).with_note(note));
     }

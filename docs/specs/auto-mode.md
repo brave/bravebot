@@ -274,7 +274,8 @@ text.
 ### AUTO-8: the trail names the classifier and its model, and tells its answer from a person's
 
 Each question put to the classifier writes an `auto_mode` entry naming the model, the kind of question
-(`run` or `fetch`), the word, and what the call cost. It holds no word of what the classifier was
+(`run` or `fetch`), the word, and what the call cost, which stops at the largest number a count holds where the gateway states
+the prompt and completion counts at that number. It holds no word of what the classifier was
 shown or wrote. The `approval` entry after it reads "answered by auto mode, nobody was asked" where
 the classifier's word answered the question, and "no mode answered, left to the confirmer" where it
 did not, so a question left with the person is not credited to the mode
@@ -287,6 +288,7 @@ question about a URL.
 `verified-by: bravebot_agent::turn::auto_answers_a_confined_run_on_the_classifiers_allow_word_and_asks_the_person_otherwise`
 `verified-by: bravebot_agent::turn::auto_answers_a_fetch_on_the_classifiers_allow_word_and_asks_the_person_otherwise`
 `verified-by: bravebot_agent::permission_mode::the_record_credits_auto_only_for_a_question_the_classifier_answered`
+`verified-by: bravebot_agent::classifier::a_cost_stated_at_the_largest_number_is_recorded_as_that_number`
 
 <a id="AUTO-9"></a>
 ### AUTO-9: a delegate is answered as the turn that spawned it, and the classifier is not consulted for it

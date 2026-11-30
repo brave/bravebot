@@ -1138,10 +1138,11 @@ impl Kept {
         programs: &TrustedPrograms,
     ) {
         self.turns += 1;
-        self.tokens += outcome.tokens;
+        self.tokens = self.tokens.saturating_add(outcome.tokens);
         self.split
             .add(bravebot_session::sessions::Split::of_outcome(outcome));
-        *self.spend.entry(self.turns).or_insert(0) += outcome.tokens;
+        let spent = self.spend.entry(self.turns).or_insert(0);
+        *spent = spent.saturating_add(outcome.tokens);
         self.timing
             .entry(self.turns)
             .or_default()

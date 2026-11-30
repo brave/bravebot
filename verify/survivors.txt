@@ -71,3 +71,8 @@ survivor: A position exactly AFTER characters from the end ends the window at le
 in: crates/core/src/excerpt.rs::window
 was: let end = if len - at > AFTER { at + AFTER } else { len };
 now: let end = if len - at >= AFTER { at + AFTER } else { len };
+
+survivor: Counts that add up to exactly the largest number are answered with it from the saturating branch instead of the sum, and both are that number.
+in: crates/core/src/counts.rs::saturating_token_sum
+was: if a > u64::MAX - b {
+now: if a >= u64::MAX - b {
