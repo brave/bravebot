@@ -11,7 +11,7 @@ use crate::invitation::{Invitations, Terms};
 use crate::limits::Limits;
 use crate::phone::Phone;
 use crate::registry::{Device, NoSuchDevice, Registry};
-use crate::server::{Listener, Prepared, Service};
+use crate::server::{Listener, PerLine, Prepared, Serving};
 use bravebot_core::device::{Grant, Operation, Standing};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -26,7 +26,7 @@ struct Held {
     release: Mutex<Receiver<()>>,
 }
 
-impl Service for Held {
+impl Serving for Held {
     fn prepare<'a>(&'a self, line: &'a str) -> Prepared<'a> {
         Prepared::new(Operation::Read, move |_device| {
             self.heard.lock().unwrap().push(line.to_string());
@@ -69,7 +69,7 @@ fn rig() -> Rig {
         &identity,
         Arc::clone(&registry),
         Arc::clone(&invitations),
-        service.clone(),
+        Arc::new(PerLine(service.clone())),
         Limits::default(),
     )
     .unwrap();
@@ -262,7 +262,7 @@ impl Drop for Decided {
     }
 }
 
-impl Service for Slow {
+impl Serving for Slow {
     fn prepare<'a>(&'a self, line: &'a str) -> Prepared<'a> {
         if line == "slow" {
             self.reading.lock().unwrap().send(()).unwrap();
@@ -304,7 +304,7 @@ fn a_line_is_read_before_the_lock_so_revoking_does_not_wait_for_it() {
         &identity,
         Arc::clone(&registry),
         Arc::new(Invitations::system(Arc::clone(&registry), Arc::new(|_| {}))),
-        service.clone(),
+        Arc::new(PerLine(service.clone())),
         Limits::default(),
     )
     .unwrap();

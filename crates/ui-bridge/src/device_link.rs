@@ -21,7 +21,7 @@ use bravebot_listener::identity::{Identity, KeyHash};
 use bravebot_listener::invitation::{self, Announcement, Invitations, Terms};
 use bravebot_listener::limits::Limits;
 use bravebot_listener::registry::{Device, Registry};
-use bravebot_listener::server::{Listener, Prepared, Service};
+use bravebot_listener::server::{Listener, PerLine, Prepared, Serving};
 use serde_json::{Value, json};
 use std::io;
 use std::net::SocketAddr;
@@ -43,7 +43,7 @@ fn grant_word(grant: Grant) -> &'static str {
     }
 }
 
-impl Service for Synthetic {
+impl Serving for Synthetic {
     /// The line is read here, with no lock held, and what is returned only builds the answer. A line
     /// that is not a request asks to control, so a `read` device is let through only with a request
     /// the allowlist says reads.
@@ -181,7 +181,7 @@ impl Link {
             &identity,
             Arc::clone(&registry),
             Arc::clone(&invitations),
-            Arc::new(Synthetic),
+            Arc::new(PerLine(Arc::new(Synthetic))),
             Limits::default(),
         )
         .map_err(StartError::Bind)?;
