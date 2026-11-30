@@ -1385,9 +1385,12 @@ mod tests {
         );
         // The bound compares with the build only where the build is far longer than the deadline,
         // so that a host building quickly does not make the comparison a matter of scheduling.
+        // A query that builds its body before the deadline starts takes at least the whole build.
+        // The bound is the whole build: before the deadline ends, the query copies its input and
+        // starts a thread, and on a loaded host that has taken half the build.
         if build >= Duration::from_millis(200) {
             assert!(
-                took < build / 2,
+                took < build,
                 "gave up after {took:?}, with a deadline of {deadline:?} and a body that takes {build:?} to build"
             );
         }
