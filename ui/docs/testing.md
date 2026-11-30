@@ -59,6 +59,16 @@ matter:
   refused as busy and the draft stays in the box; and closing the window leaves the session and its
   turn running. No paid inference. Not run in CI yet. See
   [desktop prototype mode](../../docs/design/mobile/desktop-prototype.md).
+- `pnpm run drive:prototype-phones`: the desktop as a client of `bravebot-host` listening on
+  loopback, with the command-line phone paired through the host's input and watching the desktop's
+  session. The trust question and a fetch each show a box for the phone, unticked; the script ticks
+  it, answers yes and reads off the phone that it was not stopped. A second fetch answered yes with
+  the box left unticked stops the phone, which the script reads off the phone. The phone is then
+  approved again on the host, ticked on a third fetch and revoked while that question waits, and its
+  row stays, unticked and disabled. In a second session a new phone is ticked on a fetch and
+  revoked, and another phone paired under the same name joins: its box is unticked and the yes stops
+  it. Pictures of the questions are kept in light and dark. No paid
+  inference. Not run in CI yet.
 - After building, `node scripts/drive-agent-settings.mjs`: 0.9 settings, hook forms and
   conflicts, watch controls, approval evidence, background cancellation, context/failure
   states, focus restoration and narrow layouts. Uses deterministic IPC fixtures.

@@ -39,6 +39,13 @@ function viewOf(session: AgentSession): PrototypeView {
   }
 }
 
+/**
+ * The devices an action names that still watch `session`. The window names those it last drew, and
+ * one that has stopped watching since would widen nothing, so it is left out, as the host would.
+ */
+const stillWatching = (session: AgentSession, devices: readonly string[] | undefined): string[] =>
+  (devices ?? []).filter((device) => session.devices.includes(device))
+
 const refused = (error: unknown): PrototypeOutcome => {
   if (error instanceof RpcError) return { ok: false, code: error.code, message: error.message }
   if (error instanceof StaleActionError) return { ok: false, code: 'stale', message: error.message }
@@ -95,7 +102,7 @@ export class HostClient {
       answers: this.answers,
       held: this.held,
       session: this.selected
-        ? { id: this.selected.id, view: viewOf(this.selected), startupTrust: this.selected.startupTrust }
+        ? { id: this.selected.id, view: viewOf(this.selected), startupTrust: this.selected.startupTrust, devices: this.selected.devices }
         : null,
     }
   }
@@ -195,11 +202,11 @@ export class HostClient {
         await this.session(action.session).cancel()
         return
       case 'decide':
-        return this.session(action.session).decide(action.request, action.decision)
+        return this.session(action.session).decide(action.request, action.decision, stillWatching(this.session(action.session), action.devices))
       case 'answer':
         return this.session(action.session).answer(action.request, action.answers)
       case 'trust':
-        return this.session(action.session).answerTrust(action.trusted)
+        return this.session(action.session).answerTrust(action.trusted, stillWatching(this.session(action.session), action.devices))
     }
   }
 }

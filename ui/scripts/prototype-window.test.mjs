@@ -105,7 +105,7 @@ test('a row whose payload is not an object, and a kind this window cannot draw, 
 test('the startup question is put only while the view says it is open and this client may answer it', () => {
   const asked = { directory: '/work', shownDirectory: '/work', shownKeeping: null, confinedLines: null }
   const session = (status, startupTrust = asked) => ({ id: 's1', startupTrust, view: { status } })
-  assert.deepEqual(trustOf({ answers: ALL }, session('awaiting_trust')), { directory: '/work', keeping: null, confinedLines: null })
+  assert.deepEqual(trustOf({ answers: ALL }, session('awaiting_trust')), { directory: '/work', keeping: null, confinedLines: null, asksAboutDevices: false })
   // Another client that may answer it did, so the view moved on while this client still holds the question.
   assert.equal(trustOf({ answers: ALL }, session('idle')), null)
   assert.equal(trustOf({ answers: ['confirm'] }, session('awaiting_trust')), null, 'a client that may not answer it is not asked')
@@ -148,4 +148,62 @@ test('what was typed, and what was sent and not yet answered, is kept for each s
   out = withAnswerOut(out, 's1', 1, false)
   assert.deepEqual([...out.get('s1')], [])
   assert.deepEqual([...out.get('s2')], [1])
+})
+
+const { DeviceChoice, keptWatching, namedBy, shownWith, ticked, ticksFor, withDevice, withTick } = load('src/renderer/prototype/DeviceChoice.tsx')
+
+test('the phones a yes would stop are drawn with a box each, none ticked, and a yes names only those ticked', () => {
+  const html = renderToStaticMarkup(React.createElement(DeviceChoice, { devices: ['kitchen-phone', 'tablet'], watching: ['kitchen-phone', 'tablet'], chosen: new Set(), onChange: () => {}, disabled: false }))
+  assert.match(html, /A yes stops the phones watching this session/)
+  assert.match(html, /Let kitchen-phone keep watching/)
+  assert.match(html, /Let tablet keep watching/)
+  assert.equal((html.match(/data-ticked="false"/g) ?? []).length, 2, `a phone was ticked before the person ticked it: ${html}`)
+  assert.match(renderToStaticMarkup(React.createElement(DeviceChoice, { devices: ['tablet'], watching: ['tablet'], chosen: new Set(['tablet']), onChange: () => {}, disabled: false })), /data-ticked="true"/)
+  assert.equal(renderToStaticMarkup(React.createElement(DeviceChoice, { devices: [], watching: [], chosen: new Set(), onChange: () => {}, disabled: false })), '')
+
+  const chosen = withDevice(withDevice(new Set(), 'tablet', true), 'kitchen-phone', true)
+  assert.deepEqual(ticked(['kitchen-phone', 'tablet'], chosen), ['kitchen-phone', 'tablet'], 'not in the order the host gave')
+  assert.deepEqual(ticked(['kitchen-phone'], withDevice(chosen, 'kitchen-phone', false)), [], 'a phone unticked, or no longer watching, was named')
+})
+
+test('the startup question says whether it asks about phones', () => {
+  const state = { answers: ['trust'] }
+  const session = (asked) => ({ view: { status: 'awaiting_trust' }, startupTrust: asked })
+  assert.equal(trustOf(state, session({ directory: '/work', asksAboutDevices: true })).asksAboutDevices, true)
+  assert.equal(trustOf(state, session({ directory: '/work' })).asksAboutDevices, false)
+})
+
+test('a phone that stops watching keeps its row, unticked and disabled, so the answers below do not move', () => {
+  const html = renderToStaticMarkup(React.createElement(DeviceChoice, { devices: ['kitchen-phone', 'tablet'], watching: ['tablet'], chosen: new Set(['kitchen-phone', 'tablet']), onChange: () => {}, disabled: false }))
+  assert.match(html, /kitchen-phone is no longer watching/)
+  assert.match(html, /data-device="kitchen-phone" data-ticked="false" data-disabled="true"/, `the phone that left can still be ticked: ${html}`)
+  assert.match(html, /data-device="tablet" data-ticked="true" data-disabled="false"/, `a phone still watching cannot be ticked: ${html}`)
+  assert.match(html, /data-deciding="all"/, 'the yes does not wait on the group being seen')
+  assert.deepEqual(shownWith(['kitchen-phone', 'tablet'], ['tablet', 'laptop']), ['kitchen-phone', 'tablet', 'laptop'], 'a row once drawn went, or a phone that joined was not added')
+  const same = ['tablet']
+  assert.equal(shownWith(same, ['tablet']), same, 'an unchanged list was rebuilt')
+})
+
+test('the boxes cannot be changed while an answer is out', () => {
+  const html = renderToStaticMarkup(React.createElement(DeviceChoice, { devices: ['kitchen-phone'], watching: ['kitchen-phone'], chosen: new Set(), onChange: () => {}, disabled: true }))
+  assert.match(html, /data-device="kitchen-phone" data-ticked="false" data-disabled="true"/, html)
+})
+
+test('a tick is for one question, a phone that leaves loses it, and only a yes names phones', () => {
+  let ticks = { question: -1, devices: new Set() }
+  ticks = withTick(ticks, 4, 'kitchen-phone', true)
+  assert.deepEqual([...ticksFor(ticks, 4)], ['kitchen-phone'])
+  assert.deepEqual([...ticksFor(ticks, 5)], [], 'a tick carried over to the next question')
+  assert.deepEqual([...ticksFor(ticks, 'trust')], [], 'a tick carried over to the trust question')
+  assert.deepEqual([...withTick(ticks, 5, 'tablet', true).devices], ['tablet'], 'a tick for the last question stayed when a new one was ticked')
+
+  assert.equal(keptWatching(ticks, ['kitchen-phone', 'tablet']), ticks, 'the ticks were rebuilt with every phone still watching')
+  const left = keptWatching(ticks, ['tablet'])
+  assert.equal(left.question, 4)
+  assert.deepEqual([...left.devices], [], 'a phone that left kept its tick')
+  // It comes back, or another device is paired under its name, while the question waits.
+  assert.deepEqual(namedBy(true, ['kitchen-phone', 'tablet'], ticksFor(left, 4)), [], 'a phone that left and came back was named without being ticked again')
+
+  assert.deepEqual(namedBy(true, ['kitchen-phone'], ticksFor(ticks, 4)), ['kitchen-phone'])
+  assert.deepEqual(namedBy(false, ['kitchen-phone'], ticksFor(ticks, 4)), [], 'a no named a phone')
 })

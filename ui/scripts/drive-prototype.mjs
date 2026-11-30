@@ -50,7 +50,9 @@ const gate = (name) => {
 }
 const { service, rounds } = await startModelService(async ({ messages }) => {
   const last = messages.at(-1)
-  const asked = JSON.stringify(messages.filter((message) => message.role === 'user').at(-1) ?? '')
+  // The latest message of the person's that names a plan: the bridge adds notes of its own after the
+  // prompt, such as where the session's scratch directory is, and earlier turns' prompts stay above.
+  const asked = JSON.stringify(messages.filter((message) => message.role === 'user' && JSON.stringify(message.content).includes('plan:')).at(-1) ?? '')
   if (asked.includes('plan:write')) {
     return last?.role === 'tool' ? { content: 'wrote it' } : { tool: { name: 'write_file', arguments: { path: 'out.txt', contents: 'written after approval\n' } } }
   }

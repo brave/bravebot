@@ -268,6 +268,15 @@ Compose from these before inventing a new pattern.
   small plain Copy button `--leo-spacing-xl` from it, and notes in secondary ink. Cancel (plain-faint)
   and the filled primary action sit at the right of the foot. Padding is `--leo-spacing-3xl`, and the
   page reports its height so the window fits it.
+- **Phones a yes would stop** (`prototype/DeviceChoice.tsx`, `prototype.css`): in the desktop as a
+  client of the host, a question whose yes would stop the paired phones watching shows a group of
+  them, a notice row (a 16px `smartphone` icon and one sentence in meta type and secondary ink) over
+  one unticked Leo `Checkbox` per phone. On a decision card it sits above the answers, through
+  `AlongsideAnswers`, which draws nothing elsewhere; in the trust dialog it sits under the rows
+  saying what each answer does. Nothing is ticked for the person. A phone that stops watching keeps
+  its row, disabled, so nothing moves. A phone that starts watching while the question waits adds a
+  row and moves the answers down, because there is no way to hold room for a phone not yet there; a
+  box that lands under the pointer only ticks, and the yes still waits on the group being seen.
 - **Popover editor** (`AvatarEditor.tsx`, `dialogs.css`): a manual `popover` in the top layer,
   placed under the control that opens it and kept inside the window. A title row with at most one
   plain tiny action, then groups of option cells named by `aria-label` rather than a visible

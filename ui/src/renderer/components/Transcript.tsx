@@ -4,7 +4,7 @@ import type { Enhancement } from '../enhancing'
 import type { Handoff } from '../handoff'
 import type { FileAttachment } from '../../shared/files'
 import { Permissions } from './Permissions'
-import { Fragment, memo, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, Fragment, memo, useContext, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { useEvent } from '../hooks'
 import { IconButton } from './IconButton'
 import { DroppedChip } from './DroppedChip'
@@ -3441,12 +3441,19 @@ function CardHead({ icon, intent, subject, counts, trust, deciding = false }: {
 }
 
 /**
+ * What a window draws above the answers of the question waiting, if anything: the desktop as a
+ * client of the host puts the phones a yes would stop there. Nothing by default.
+ */
+export const AlongsideAnswers = createContext<React.ReactNode>(null)
+
+/**
  * The frame of a decision card.
  *
  * Undecided, it shows the whole question and its answers. Decided, it folds to the one line that
  * says what became of it, and can be opened again to see what was agreed to. A question whose
  * turn ended keeps the whole card with `Unanswered` in the answers' place, because a fold would
- * put away evidence that was never settled.
+ * put away evidence that was never settled. While it can still be answered, a row the window
+ * supplies through `AlongsideAnswers` sits above the answers.
  */
 function DecisionCard({ className, head, decided, subject, answerable, actions, children }: {
   className: string
@@ -3458,6 +3465,7 @@ function DecisionCard({ className, head, decided, subject, answerable, actions, 
   children: React.ReactNode
 }): React.JSX.Element {
   const [shown, setShown] = useState(false)
+  const alongside = useContext(AlongsideAnswers)
   const settled = answerable && decided !== null
   const line = settled && decided && (
     <div className={`decided ${decided.tone}`}>
@@ -3473,6 +3481,7 @@ function DecisionCard({ className, head, decided, subject, answerable, actions, 
   return <div className={className}>
     {head}
     <div className="card-body">{children}</div>
+    {answerable && decided === null && alongside}
     {!answerable ? <Unanswered /> : decided === null ? <Answers>{actions}</Answers> : line}
   </div>
 }
