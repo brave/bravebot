@@ -1401,6 +1401,9 @@ if (primary) app.whenReady().then(() => {
     return stagePaste(session, await clipboardPng(), async (bytes) => {
       if (!bridge) throw new Error('the agent is not running')
       return bridge.request('pastes.check', { bytes })
+    }, async (data) => {
+      if (!bridge) throw new Error('the agent is not running')
+      return bridge.request('pastes.scale', { data })
     })
   })
   // Pasted text, with the characters that draw as nothing removed by the bridge (PASTE-10).
