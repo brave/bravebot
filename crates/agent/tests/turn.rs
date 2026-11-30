@@ -64205,21 +64205,35 @@ fn a_delegate_that_failed_leaves_its_fixed_cause_in_the_trail_and_none_of_the_re
     );
 }
 
-/// DELEGATE-9, TRACE-8: the driver's count of a delegate's rounds and time and the fixed name of
-/// how it failed go to the trail and to the person's note, and none of them is in a request the
-/// planner sends. A delegate that answered, one that did not finish, one held to its bound and one
-/// the person stopped are all run, since each builds the planner's message in a different place.
-/// A delegate whose thread was lost has no count to carry and is pinned beside the sentence it is
-/// told in, in `delegate_end.rs`.
+/// DELEGATE-9, TRACE-8: the driver's count of a delegate's rounds and the fixed name of how it
+/// failed go to the trail and to the person's note, and none of them is in a request the planner
+/// sends. The delegate's time reaches the planner as whole minutes in fixed words, beside the
+/// minutes the turn has run, and the trail's own figure in seconds does not. A delegate that
+/// answered, one that did not finish, one held to its bound and one the person stopped are all
+/// run, since each builds the planner's message in a different place. A delegate whose thread was
+/// lost has no count or duration to carry and is pinned beside the sentence it is told in, in
+/// `delegate_end.rs`.
 ///
 /// Rejects: a planner message that repeats the person's `answered after 1 round` note, one that
-/// carries the trail's `ended after Ns and N of 60 rounds` line or only its elapsed time, one that
-/// carries the `(refused)` name or the `could not finish (` note the person is shown, and one that
-/// says `after N rounds` in any wording for an answer, a failure, a bound or a stop. The bound
+/// carries the trail's `ended after Ns and N of 60 rounds` line or its seconds figure, one that
+/// carries the `(refused)` name or the `could not finish (` note the person is shown, one that
+/// says `after N rounds` in any wording for an answer, a failure, a bound or a stop, and one that
+/// leaves the delegate's minutes or the turn's minutes out of any of the four endings. The bound
 /// sentence (DELEGATE-26), the stop sentence and the four named categories (BACKEND-37) are told to
 /// the planner, and each is asserted present where it is run, so the absence is not vacuous.
 #[test]
-fn a_delegates_rounds_time_and_cause_in_the_trail_never_reach_the_planner() {
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_time_reaches_the_planner_in_whole_minutes_and_its_rounds_and_cause_do_not() {
+    // What every ending tells the planner of time. A delegate that ran for milliseconds in a turn
+    // that has run for seconds is under a minute on both counts.
+    let told_the_minutes = |requests: &[String], what: &str| {
+        assert!(
+            requests.iter().any(|body| body.contains(
+                " It ran for under a minute. The turn has run for under a minute since the prompt."
+            )),
+            "{what} was told without the delegate's and the turn's minutes: {requests:?}"
+        );
+    };
     let elapsed = |detail: &str| -> String {
         let (seconds, _) = detail
             .strip_prefix("d1: ended after ")
@@ -64318,6 +64332,7 @@ fn a_delegates_rounds_time_and_cause_in_the_trail_never_reach_the_planner() {
             .any(|body| body.contains("WHAT-THE-NOTES-HELD")),
         "the report was never put in front of the planner: {planner:?}"
     );
+    told_the_minutes(&planner, "an answered delegate");
     let seconds = elapsed(trail);
     never_in(
         &planner,
@@ -64391,6 +64406,7 @@ fn a_delegates_rounds_time_and_cause_in_the_trail_never_reach_the_planner() {
             .any(|body| body.contains("The delegate d1 did not finish.")),
         "the planner was never told the delegate did not finish: {planner:?}"
     );
+    told_the_minutes(&planner, "a failed delegate");
     let seconds = elapsed(trail);
     never_in(
         &planner,
@@ -64477,6 +64493,7 @@ fn a_delegates_rounds_time_and_cause_in_the_trail_never_reach_the_planner() {
         ),
         "the planner was never told the delegate reached its bound: {planner:?}"
     );
+    told_the_minutes(&planner, "a bound-reached delegate");
     let seconds = elapsed(trail);
     never_in(
         &planner,
@@ -64557,6 +64574,7 @@ fn a_delegates_rounds_time_and_cause_in_the_trail_never_reach_the_planner() {
                 .contains("The person stopped the reader delegate d1 before it reported.")),
         "the planner was never told the person stopped the delegate: {planner:?}"
     );
+    told_the_minutes(&planner, "a stopped delegate");
     let seconds = elapsed(trail);
     never_in(
         &planner,
@@ -64568,6 +64586,125 @@ fn a_delegates_rounds_time_and_cause_in_the_trail_never_reach_the_planner() {
             "answered with what it had",
         ],
         "a stopped delegate's rounds, time or note",
+    );
+}
+
+/// DELEGATE-9: the planner is told how many whole minutes the delegate ran and, apart from it, how
+/// many the turn has run, and each figure is the right one. The delegate is read as having run 3
+/// minutes and the turn as having run 9, so the two differ, neither is under a minute and neither
+/// is on a minute boundary, whatever the few milliseconds really measured. Both an answered delegate
+/// and one that did not finish are run, since each builds the planner's message in its own place.
+///
+/// Rejects: the delegate's and the turn's figures swapped (`ran for 9 minutes`), the turn's figure
+/// said for both, one rounded up from a measured fraction (`4 minutes`), a figure left in seconds,
+/// and a notice that carries one of the two and not the other.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_planner_is_told_the_delegates_minutes_apart_from_the_turns() {
+    let said = " It ran for 3 minutes. The turn has run for 9 minutes since the prompt.";
+    let ahead = |task: Task| {
+        task.with_clocks_read_ahead(
+            std::time::Duration::from_secs(9 * 60),
+            std::time::Duration::from_secs(3 * 60),
+        )
+    };
+    let notices = |received: &MockRequests, marker: &str| -> Vec<String> {
+        every_request(received)
+            .into_iter()
+            .filter(|body| body.contains(marker) && body.contains("delegate d1"))
+            .collect()
+    };
+
+    // A delegate that answered.
+    let scratch = Scratch::new("delegate-minutes-answered");
+    std::fs::write(scratch.path.join("notes.txt"), "a line\n").expect("write the file");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "SEND-ONE-THAT-TOOK-MINUTES",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"LOOK-AT-THE-NOTES-SLOWLY"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("relayed"),
+            ],
+        ),
+        (
+            "LOOK-AT-THE-NOTES-SLOWLY",
+            vec![
+                tool_request("read_file", r#"{"path":"notes.txt"}"#),
+                reply_with("WHAT-THE-SLOW-NOTES-HELD"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &ahead(Task::new("SEND-ONE-THAT-TOOK-MINUTES")),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let told = notices(&received, "SEND-ONE-THAT-TOOK-MINUTES");
+    assert!(
+        told.iter()
+            .any(|body| body.contains("WHAT-THE-SLOW-NOTES-HELD") && body.contains(said)),
+        "an answered delegate was not told as {said:?}: {told:?}"
+    );
+
+    // A delegate whose request the service refuses.
+    let scratch = Scratch::new("delegate-minutes-failed");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut script = vec![
+        tool_request(
+            "spawn_agent",
+            r#"{"kind":"reader","task":"NOTHING-WILL-REPLY-TO-THIS-EITHER"}"#,
+        ),
+        reply_with("waiting"),
+        reply_with("it failed"),
+    ]
+    .into_iter();
+    let (endpoint, received) = serve_rounds(Vec::new(), false, move |body| {
+        match body.contains("SEND-ONE-THAT-FAILS-AFTER-MINUTES") {
+            true => script.next().map(Some),
+            false => None,
+        }
+    });
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &ahead(Task::new("SEND-ONE-THAT-FAILS-AFTER-MINUTES")),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("the turn survives a delegate that did not");
+
+    let told = notices(&received, "SEND-ONE-THAT-FAILS-AFTER-MINUTES");
+    assert!(
+        told.iter()
+            .any(|body| body.contains("did not finish") && body.contains(said)),
+        "a delegate that did not finish was not told as {said:?}: {told:?}"
     );
 }
 

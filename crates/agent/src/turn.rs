@@ -1849,6 +1849,14 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     }
                     None => (note, bound),
                 };
+                // Driver-held durations in whole minutes, told and never branched on (DELEGATE-9).
+                let bound = format!(
+                    "{bound}{}",
+                    delegate_end::time_sentences(
+                        ran.map(|(took, _)| waits.delegate_ran(took)),
+                        waits.turn_elapsed()
+                    )
+                );
                 let slot = conversation.next_reference();
                 let presented = match policy.present(
                     "delegate",
@@ -1901,6 +1909,13 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     }
                     None => (note, String::new()),
                 };
+                let done = format!(
+                    "{done}{}",
+                    delegate_end::time_sentences(
+                        ran.map(|(took, _)| waits.delegate_ran(took)),
+                        waits.turn_elapsed()
+                    )
+                );
                 (
                     note,
                     format!("{body}{told}{done}"),
@@ -3918,7 +3933,11 @@ where
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
         // what makes "a delegate does not outlive the turn that spawned it" a fact about the program
         // rather than a promise about the code.
-        let mut spawned = Spawned::default();
+        let mut spawned = Spawned {
+            delegates: Vec::new(),
+            waits: crate::timing::DelegateWait::began_at(began)
+                .reading_ahead(task.clocks_read_ahead),
+        };
         let result = run_rounds(
             scope,
             inputs,
@@ -6483,8 +6502,13 @@ mod tests {
         assert!(
             told.contains(
                 "The one-round delegate d1 has finished. It ran 2 commands and made 1 write in \
-                 the project. It reported:\n\nTHE-REPORT-WORDS"
+                 the project."
             ),
+            "{told}"
+        );
+        // The delegate's and the turn's minutes (DELEGATE-9) sit between the count and the words.
+        assert!(
+            told.contains(" since the prompt. It reported:\n\nTHE-REPORT-WORDS"),
             "{told}"
         );
     }
@@ -6530,6 +6554,14 @@ mod tests {
         let (told, note) = collected_with(Came::Lost, BUILT);
         assert!(!told.contains(" ran "), "{told}");
         assert!(!note.contains(" ran "), "{note}");
+        // DELEGATE-9. Its thread handed back no duration, so none is said, and the turn's minutes
+        // still are. Rejects a lost delegate given a duration it did not measure (`It ran for`)
+        // and one given no minutes at all.
+        assert!(!told.contains("It ran for"), "{told}");
+        assert!(
+            told.contains(" The turn has run for under a minute since the prompt."),
+            "{told}"
+        );
     }
 
     /// GROUND-2, GROUND-3. A delegate that wrote in the session's own directory is said to have, in

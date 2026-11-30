@@ -334,7 +334,9 @@ page and a whole read of the same file carry the same token and asking for less 
 mistaken for the file changing.
 
 **Opaque, because the planner has no clock.** It is told today's date and told not to ask a program
-for the time, which [run.md](run.md#RUN-18) states, so a token an hour could be read out of would
+for the time, which [run.md](run.md#RUN-18) states. The minutes a delegate's notice gives are
+durations the driver measured ([DELEGATE-9](../delegation.md#DELEGATE-9)) and no time of day, so
+this still holds. A token an hour could be read out of would
 invite exactly the invented time that rule exists to prevent. Two tokens can be compared and neither
 can be read.
 

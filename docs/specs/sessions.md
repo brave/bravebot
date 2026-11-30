@@ -661,7 +661,11 @@ A turn that failed or stopped records its elapsed wall time and the timing break
 its progress on the same footing as one that succeeded. A `/compact` asked for mid-turn is charged
 to the turn it interrupted, as its tokens are; one asked for before the first turn is charged to
 the leading entry its tokens go to. `/status` reports the session total and each part that actually
-happened; a part that did not happen is left out rather than shown as zero. A record written before
+happened; a part that did not happen is left out rather than shown as zero. The remainder row also
+says what share of the session's total it is, as a whole percentage rounded down, so a turn whose
+delegates ran for a long time without a model request reads as mostly unaccounted for without the
+reader dividing. `/status` shows no figure per delegate: how long each delegate ran is in the
+trail ([TRACE-8](trace.md#TRACE-8)) and in the notice the planner is given. A record written before
 this was kept reads as an empty breakdown, which is not the same as a session that took no time, and
 one written before the file-wait figure existed reads that figure as zero.
 
@@ -683,6 +687,7 @@ harness's own overhead.
 `verified-by: bravebot_tui::status::the_panel_says_where_the_session_spent_its_time`
 `verified-by: bravebot_tui::status::a_part_that_never_happened_is_not_reported_as_zero`
 `verified-by: bravebot_tui::status::the_panel_says_how_long_the_session_waited_for_file_access`
+`verified-by: bravebot_tui::status::the_unaccounted_row_says_its_share_of_the_wall_time`
 `verified-by: bravebot_core::file_authority::a_blocked_capture_records_its_wait_and_a_free_one_does_not`
 `verified-by: bravebot_core::file_authority::a_handle_with_its_own_log_keeps_its_waits_apart`
 `verified-by: bravebot_agent::turn::time_blocked_at_the_file_boundary_is_charged_to_file_wait_and_not_to_the_tool`

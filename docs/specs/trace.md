@@ -452,7 +452,8 @@ The note the person sees when the delegate finishes names the same cause. The wo
 the delegate ended, which part of the request ended, the round limit it reached, the token budget,
 what it ran and wrote, what became of its checkout, and the punctuation that joins these parts are
 read from the catalog the person chose ([LOCALE-1](localization.md#LOCALE-1)). The planner's message beside them
-is written in the source and is the same in every language. The planner is told only
+is written in the source and is the same in every language. The planner is told how long the delegate ran, and how long the turn has run, only in whole
+minutes ([DELEGATE-9](delegation.md#DELEGATE-9)), and none of its rounds. It is told only
 that the delegate did not finish, except for a rate-limited, unavailable, transport or incomplete
 ending, which it is told by name and with the sentence that starting the same delegate again meets
 the same limit, silence or stop
