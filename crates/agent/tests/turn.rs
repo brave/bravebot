@@ -87803,6 +87803,128 @@ fn a_hook_fires_when_the_turn_is_over_though_it_was_cancelled() {
     assert_eq!(fired, "ended\n");
 }
 
+/// Whether a process with this number is still there to be signalled.
+#[cfg(unix)]
+fn a_process_is_alive(pid: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// HOOK-7: a turn that is cancelled does not wait for a running hook. The `turn-started` hook
+/// would run for eight seconds and holds a sixty second bound, and the cancel comes half a second
+/// in: the turn is back about then, and the program the hook became is gone.
+///
+/// Rejects: a wait that reads only its own time limit, which returns after the eight seconds, and
+/// a cancel that ends the turn without ending the hook's process, which leaves `sleep` running.
+#[cfg(unix)]
+#[test]
+fn a_cancel_stops_a_turn_started_hook_that_is_running() {
+    let scratch = Scratch::new("hooks-cancel-started");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let home = a_home_declaring(
+        &scratch.path,
+        r#"{"on": "turn-started", "run": ["/bin/sh", "-c", "echo $$ > hook.pid; exec sleep 8"], "timeout": 60}"#,
+    );
+
+    let (endpoint, _received) = serve_sequence(vec![reply_with("never reached")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let person = cancel.clone();
+    let pressing = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        person.cancel();
+    });
+
+    let began = std::time::Instant::now();
+    let outcome = turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("anything").with_home(Some(home)),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        &cancel,
+    );
+    let waited = began.elapsed();
+    assert!(pressing.join().is_ok(), "the thread that cancels panicked");
+
+    assert!(
+        outcome.is_err(),
+        "a cancelled turn does not produce an answer"
+    );
+    assert!(
+        waited < std::time::Duration::from_secs(3),
+        "the cancelled turn waited {waited:?} for a hook that runs for eight seconds"
+    );
+    let pid = std::fs::read_to_string(scratch.path.join("hook.pid")).unwrap();
+    assert!(
+        !a_process_is_alive(pid.trim()),
+        "the program the hook became is still running after the cancel"
+    );
+}
+
+/// HOOK-2, HOOK-7: `turn-finished` is fired after a cancel by design, so a cancel that arrives
+/// while it runs does not stop it. The hook takes a second, the cancel comes during it, and the
+/// hook still writes what it was to write.
+///
+/// Rejects: handing the turn's token to the hook that fires when the turn is over, which ends this
+/// one at the cancel before it has written anything.
+#[cfg(unix)]
+#[test]
+fn a_cancel_during_the_turn_finished_hook_does_not_stop_it() {
+    let scratch = Scratch::new("hooks-cancel-finished");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let slow = a_hook_script(
+        &scratch.path,
+        "slow",
+        "#!/bin/sh\nsleep 1\necho finished >> fired.txt\n",
+    );
+    let home = a_home_declaring(
+        &scratch.path,
+        &format!("{{\"on\": \"turn-finished\", \"run\": [{slow}]}}"),
+    );
+
+    let (endpoint, _received) = serve(&reply_with("the answer"));
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let cancel = bravebot_core::cancel::Cancel::new();
+    // The reply comes at once, so the hook is running when this lands.
+    let person = cancel.clone();
+    let pressing = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        person.cancel();
+    });
+
+    let outcome = turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("anything").with_home(Some(home)),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        &cancel,
+    );
+    assert!(pressing.join().is_ok(), "the thread that cancels panicked");
+
+    assert!(cancel.is_cancelled());
+    assert!(
+        outcome.is_ok(),
+        "the turn had answered before the cancel came"
+    );
+    let fired = std::fs::read_to_string(scratch.path.join("fired.txt")).unwrap();
+    assert_eq!(fired, "finished\n");
+}
+
 /// HOOK-6: a hook that ended badly is said out loud and changes nothing about the turn.
 #[cfg(unix)]
 #[test]
@@ -89535,6 +89657,248 @@ fn a_setup_that_cannot_start_or_outstays_its_bound_leaves_the_delegate_running_i
             "the checkout was removed after a setup that went wrong ({tag})"
         );
     }
+}
+
+/// The working directory of a repository the test made, trusted as a person would have vouched for it.
+#[cfg(unix)]
+fn trust_of(workspace: &Workspace) -> bravebot_core::trust::TrustStore {
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    trust
+}
+
+/// The pieces of a turn that has a worker delegate in its own checkout whose `checkout-made` hook
+/// writes its process number to `hook.pid` and then becomes `sleep 8`, under a sixty second bound.
+#[cfg(unix)]
+struct LingeringSetup {
+    scratch: Scratch,
+    home: Scratch,
+    workspace: Workspace,
+    endpoint: String,
+    received: MockRequests,
+}
+
+#[cfg(unix)]
+fn a_delegate_whose_setup_lingers(tag: &str) -> LingeringSetup {
+    let scratch = Scratch::new(&format!("hooks-setup-{tag}"));
+    let home = Scratch::new(&format!("hooks-setup-{tag}-home"));
+    repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    hooks_in_the_state_directory(
+        &home.path,
+        r#"{"on": "checkout-made", "run": ["/bin/sh", "-c", "echo $$ > hook.pid; exec sleep 8"], "timeout": 60}"#,
+    );
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "HAVE-A-DELEGATE-WITH-A-SLOW-SETUP",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"LOOK-AFTER-THE-SLOW-SETUP","isolation":"checkout"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("the delegate was left to go on"),
+            ],
+        ),
+        (
+            "LOOK-AFTER-THE-SLOW-SETUP",
+            vec![reply_with("the delegate looked")],
+        ),
+    ]);
+    LingeringSetup {
+        scratch,
+        home,
+        workspace,
+        endpoint,
+        received,
+    }
+}
+
+/// HOOK-7, CHECKOUT-22. Cancelling the turn while the setup for a delegate's checkout runs ends the
+/// setup and the program it became, and the turn returns about when the key was pressed. The setup
+/// was for a checkout nobody will use. The display is told the hook is over, the checkout stays
+/// kept and marked as worked in, and the session's rewind is told a program ran in a checkout.
+///
+/// Rejects a setup the cancel does not reach (the turn returns after the eight seconds, or the
+/// `sleep` is left running), a stop that leaves the display saying a hook runs, and one that removes
+/// the checkout or leaves the rewind gap unrecorded because the hook did not end by itself.
+#[cfg(unix)]
+#[test]
+fn a_cancel_stops_a_setup_that_is_running_and_the_checkout_stays_kept() {
+    let LingeringSetup {
+        scratch,
+        home,
+        workspace,
+        endpoint,
+        received,
+    } = a_delegate_whose_setup_lingers("cancelled");
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let coverage = workspace.rewind_coverage();
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let person = cancel.clone();
+    let pressing = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        person.cancel();
+    });
+
+    let began = std::time::Instant::now();
+    let _outcome = turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("HAVE-A-DELEGATE-WITH-A-SLOW-SETUP")
+            .offering_every_tool_in_full()
+            .with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trust_of(&workspace),
+        &cancel,
+    );
+    let waited = began.elapsed();
+    assert!(pressing.join().is_ok(), "the thread that cancels panicked");
+    drop(received);
+
+    assert!(
+        waited < std::time::Duration::from_secs(4),
+        "the cancelled turn waited {waited:?} for a setup that runs for eight seconds"
+    );
+    let made = checkouts_under(&home.path);
+    assert_eq!(
+        made.len(),
+        1,
+        "the checkout was removed after its setup was stopped: {made:?}"
+    );
+    let pid = std::fs::read_to_string(made[0].join("hook.pid")).unwrap();
+    assert!(
+        !a_process_is_alive(pid.trim()),
+        "the program the setup became is still running after the cancel"
+    );
+    assert_eq!(
+        reporter.hooks_started.len(),
+        1,
+        "{:?}",
+        reporter.hooks_started
+    );
+    assert_eq!(reporter.hooks_started[0].0, "checkout-made");
+    assert_eq!(
+        reporter.hooks_finished, 1,
+        "the display was not told the stopped setup is over"
+    );
+    let gaps = coverage.gaps();
+    assert!(
+        gaps.contains(&bravebot_agent::rewind::CoverageGap::Checkout),
+        "a rewind was not told a program ran in a checkout: {gaps:?}"
+    );
+    drop(scratch);
+}
+
+/// Asks the delegate to stop half a second after its setup hook is announced, as a person pressing
+/// its stop key while the setup runs would, and counts the hooks the display was told about.
+#[cfg(unix)]
+#[derive(Default)]
+struct StopsItsSetup {
+    stop: Option<bravebot_core::cancel::DelegateStop>,
+    started: usize,
+    finished: usize,
+}
+
+#[cfg(unix)]
+impl bravebot_agent::report::Reporter for StopsItsSetup {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
+        self.stop = Some(delegation.stop);
+    }
+
+    fn hook_started(&mut self, _moment: &'static str, _program: String) {
+        self.started += 1;
+        if let Some(stop) = self.stop.clone() {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                stop.request();
+            });
+        }
+    }
+
+    fn hook_finished(&mut self) {
+        self.finished += 1;
+    }
+}
+
+/// DELEGATE-25, HOOK-7, CHECKOUT-22. Stopping one delegate while its setup runs ends that setup and
+/// the program it became, and leaves the turn that started the delegate alone: the turn is not
+/// cancelled, the delegate goes on to its answer, and the turn that asked for it answers too.
+///
+/// Rejects a setup that only the turn's own cancel reaches (it runs its eight seconds), and a stop
+/// of the delegate that cancels the turn as well.
+#[cfg(unix)]
+#[test]
+fn stopping_a_delegate_stops_its_setup_and_does_not_cancel_the_turn() {
+    let LingeringSetup {
+        scratch,
+        home,
+        workspace,
+        endpoint,
+        received,
+    } = a_delegate_whose_setup_lingers("delegate-stopped");
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = StopsItsSetup::default();
+    let cancel = bravebot_core::cancel::Cancel::new();
+
+    let began = std::time::Instant::now();
+    let outcome = turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("HAVE-A-DELEGATE-WITH-A-SLOW-SETUP")
+            .offering_every_tool_in_full()
+            .with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trust_of(&workspace),
+        &cancel,
+    );
+    let waited = began.elapsed();
+    let asked = every_request(&received);
+
+    assert!(
+        waited < std::time::Duration::from_secs(4),
+        "the stopped delegate's setup held the turn for {waited:?}"
+    );
+    assert!(
+        !cancel.is_cancelled(),
+        "stopping one delegate cancelled the turn"
+    );
+    assert!(
+        outcome.is_ok(),
+        "stopping one delegate failed the turn that started it"
+    );
+    let made = checkouts_under(&home.path);
+    assert_eq!(made.len(), 1, "the checkout was removed: {made:?}");
+    let pid = std::fs::read_to_string(made[0].join("hook.pid")).unwrap();
+    assert!(
+        !a_process_is_alive(pid.trim()),
+        "the program the setup became is still running after the delegate was stopped"
+    );
+    assert!(
+        asked
+            .iter()
+            .any(|body| body.contains("LOOK-AFTER-THE-SLOW-SETUP")),
+        "the delegate did not go on to ask the model after its setup was stopped"
+    );
+    assert_eq!(reporter.started, 1);
+    assert_eq!(
+        reporter.finished, 1,
+        "the display was not told the stopped setup is over"
+    );
+    drop(scratch);
 }
 
 /// HOOK-7: a turn that fails produces no account of itself, so a sentence that reached only the

@@ -587,6 +587,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
                 asker: &mut *confirmer,
                 workspace,
                 said: &mut *state.hook_notices,
+                cancel,
             }),
             Some(_) => None,
         },
@@ -1691,6 +1692,8 @@ pub(super) struct AfterCompacting<'a> {
     pub workspace: &'a Workspace,
     /// The sentences the hooks said went wrong, for the turn's account of itself (HOOK-7).
     pub said: &'a mut Vec<String>,
+    /// The turn's cancel, which ends a hook that is running (HOOK-7).
+    pub cancel: &'a Cancel,
 }
 
 /// What a turn that may retrieve retrieves with, and for what.
@@ -1981,6 +1984,7 @@ fn fire_compacted<R: Reporter>(
         None,
         after.workspace,
         reporter,
+        Some(after.cancel),
     ));
     after.said.extend(super::say_stopped_plugins(
         session.plugin_hook_answers(),
@@ -2453,6 +2457,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         Some(&call.function.name),
         workspace,
         reporter,
+        Some(cancel),
     ));
     state.hook_notices.extend(super::say_stopped_plugins(
         task.account_session().plugin_hook_answers(),

@@ -1240,6 +1240,13 @@ as one a delegate started a program in is ([CHECKOUT-15](#CHECKOUT-15)), and a r
 ([CHECKOUT-17](#CHECKOUT-17)). A delegate started inside a checkout works in the checkout its parent
 was given ([CHECKOUT-3](#CHECKOUT-3)), which is not made again, so it runs no setup.
 
+A cancel of the turn, or a stop of that delegate alone ([DELEGATE-25](delegation.md#DELEGATE-25)),
+ends a setup that is running with every program it started ([HOOK-7](hooks.md#HOOK-7)), and no later
+setup hook is begun. The checkout stays kept and marked as one a program ran in, since the setup had
+already begun to write in it. The session's rewind coverage after a stopped setup holds
+`CoverageGap::Checkout` and not `CoverageGap::Hook`, so a rewind reports the checkout and not the
+hook.
+
 **Why a person's declaration and not the project's.** A setup command read from a file in the
 repository would be a program that arrived with a clone, run unconfined with the person's access
 ([HOOK-1](hooks.md#HOOK-1), [HOOK-4](hooks.md#HOOK-4)).
@@ -1253,6 +1260,8 @@ Built.
 `verified-by: bravebot_agent::turn::a_checkout_a_hook_ran_in_is_kept_and_one_nothing_ran_in_is_not`
 `verified-by: bravebot_agent::turn::a_checkout_hook_that_fails_is_said_and_its_delegate_still_runs`
 `verified-by: bravebot_agent::turn::a_setup_that_cannot_start_or_outstays_its_bound_leaves_the_delegate_running_in_a_kept_checkout`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_setup_that_is_running_and_the_checkout_stays_kept`
+`verified-by: bravebot_agent::turn::stopping_a_delegate_stops_its_setup_and_does_not_cancel_the_turn`
 
 ## Roads not taken
 

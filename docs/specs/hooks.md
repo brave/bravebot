@@ -164,7 +164,8 @@ session that has happened.
 
 `turn-finished` fires however the turn ended, including one that was cancelled or that failed on
 its first request, because the commonest thing to attach to it is telling somebody who walked away,
-and a turn that died is exactly when they want telling.
+and a turn that died is exactly when they want telling. For the same reason the cancel that ended the
+turn does not stop that hook: it runs to its bound (HOOK-7).
 
 `verified-by: bravebot_config::hooks::each_moment_is_named_by_the_word_a_file_spells_it_with`
 `verified-by: bravebot_config::hooks::a_moment_this_build_does_not_fire_is_not_a_hook`
@@ -178,6 +179,7 @@ and a turn that died is exactly when they want telling.
 `verified-by: bravebot_agent::turn::a_hook_fires_for_a_call_that_was_refused`
 `verified-by: bravebot_agent::turn::a_delegate_fires_neither_turn_moment`
 `verified-by: bravebot_agent::turn::a_hook_fires_when_the_turn_is_over_though_it_was_cancelled`
+`verified-by: bravebot_agent::turn::a_cancel_during_the_turn_finished_hook_does_not_stop_it`
 `verified-by: bravebot_agent::turn::a_delegate_does_not_fire_the_turn_s_own_moments`
 `verified-by: bravebot_agent::turn::a_hook_fires_when_a_question_is_put_to_a_person`
 `verified-by: bravebot_agent::turn::an_unattended_run_fires_no_prompt_hook`
@@ -365,10 +367,25 @@ answer. The turn carries on in every case. A hooks file that is missing, unparse
 64 KB, or that holds an entry this build cannot use, is that much of it not applying and never a
 session that will not start.
 
+A cancel of the turn stops a hook that is running for `turn-started`, `tool-finished`,
+`prompt-shown`, `checkout-made` and `compacted`, the one `/compact` fires included. It ends the hook
+with every program it started, as the bound does, and starts no later hook of that moment. A cancel
+that is already set when one of these hooks would start leaves it unstarted, and the display is told
+nothing of it. Nothing is said to the person about a hook a cancel stopped: the person pressed the
+key, so the stop is not a hook that failed, and the sentence above is for a hook that outstayed its
+bound. Stopping one delegate alone ([DELEGATE-25](delegation.md#DELEGATE-25)) ends that delegate's
+running `checkout-made` hook the same way and does not cancel the turn. A summary adopted before the
+cancel is kept. A cancel does not reach `turn-finished`, which fires after a cancel by design
+(HOOK-2), nor `session-started`, `session-ended` or `file-changed`, which belong to the interface
+and not to a turn: each runs to its bound. What stops a hook is the person's key. Nothing a hook
+printed or how it ended is read for it (HOOK-6).
+
 **Why.** A hook holds the turn open while it runs, and a person watching cannot tell a slow hook
-from a slow model, so one that does not finish is stopped rather than waited on. Nothing a hook
-prints is read, so the report is the only way anybody learns their formatter has not run since they
-mistyped its path, and silence there is a hook that quietly stopped working.
+from a slow model, so one that does not finish is stopped rather than waited on. A person who
+cancels is not kept waiting on work the cancel makes pointless, such as a setup for a checkout nobody
+will use. Nothing a hook prints is read, so the report is the only way anybody learns their
+formatter has not run since they mistyped its path, and silence there is a hook that quietly stopped
+working.
 
 The ceiling on `timeout` is there for the same reason as the default: every hook is time added to
 the turn, and a typo of an extra zero must not hold one open for hours. A `timeout` outside the range
@@ -382,6 +399,13 @@ by hand, and the failure it most often has is a typo.
 `verified-by: bravebot_agent::hooks::a_hook_whose_program_is_not_there_is_reported`
 `verified-by: bravebot_agent::hooks::a_hook_that_outstays_the_bound_is_stopped`
 `verified-by: bravebot_agent::hooks::a_stopped_hook_ends_the_programs_it_started`
+`verified-by: bravebot_agent::hooks::a_cancel_stops_a_running_hook_and_the_programs_it_started`
+`verified-by: bravebot_agent::hooks::a_cancel_that_is_already_set_starts_no_hook`
+`verified-by: bravebot_agent::hooks::a_cancel_that_stops_one_hook_starts_none_after_it`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_turn_started_hook_that_is_running`
+`verified-by: bravebot_agent::turn::a_cancel_during_the_turn_finished_hook_does_not_stop_it`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_setup_that_is_running_and_the_checkout_stays_kept`
+`verified-by: bravebot_agent::turn::stopping_a_delegate_stops_its_setup_and_does_not_cancel_the_turn`
 `verified-by: bravebot_agent::hooks::a_hook_is_stopped_at_the_timeout_it_declared`
 `verified-by: bravebot_agent::hooks::a_hook_may_outlive_the_default_bound_by_declaring_more`
 `verified-by: bravebot_agent::turn::a_stopped_hook_says_the_timeout_it_declared`
@@ -454,7 +478,9 @@ From just before a hook is started until it has ended, a display is told that a 
 which moment and which program. The moment is the word the hooks file spells it with and the program
 is the first word of the command the person wrote there, so every byte is the driver's own or the
 person's own and none is read from anything untrusted. The end is told however the hook ended: one
-that finished, one that failed, one that could not be started and one stopped at its bound. Two hooks
+that finished, one that failed, one that could not be started, one stopped at its bound and one a
+cancel stopped, which is told over once the hook and the programs it started have ended. A hook a
+cancel left unstarted is told nothing, since none began. Two hooks
 on one moment are two pairs, one after the other. It is a transient status and not a notice: it
 leaves no line behind, and a hook that went well is still said nothing about (HOOK-7). Nothing the
 hook printed is part of it (HOOK-6), and nothing branches on it.
@@ -470,6 +496,7 @@ A check is announced the same way, for the same reason.
 `verified-by: bravebot_agent::hooks::a_hook_is_announced_before_it_starts_and_over_after_it_exits`
 `verified-by: bravebot_agent::hooks::a_stopped_hook_is_over_only_after_it_was_stopped`
 `verified-by: bravebot_agent::hooks::a_hook_that_never_started_is_still_closed`
+`verified-by: bravebot_agent::hooks::a_hook_a_cancel_stopped_is_over_only_after_it_was_ended_and_reaped`
 `verified-by: bravebot_agent::hooks::two_hooks_are_two_pairs_in_order`
 `verified-by: bravebot_agent::hooks::a_moment_with_no_hook_announces_nothing`
 `verified-by: bravebot_agent::turn::a_reporter_is_told_which_hook_holds_the_turn`
@@ -713,7 +740,10 @@ another moment.
   arrangement is about which bytes reach which reader, and collecting it would mean holding output
   that nothing is allowed to read.
 - **A hook runs while the turn waits.** Every hook is time added to the turn, up to the bound in
-  HOOK-7 per hook, which is 30 seconds or the entry's own `timeout` up to 600. A `tool-finished` hook on every call pays that on every call. Running one
+  HOOK-7 per hook, which is 30 seconds or the entry's own `timeout` up to 600. A `tool-finished`
+  hook on every call pays that on every call. A cancel ends one that is running for the moments
+  HOOK-7 names, and a hook for `turn-finished`, `session-started`, `session-ended` or `file-changed`
+  runs to its bound however the person cancels. Running one
   without waiting is not offered, because then a formatter and the next tool call would be reading
   and writing the same file at once.
 - **A hook named by a relative path runs what a stage may have written.** A name with a separator
@@ -744,14 +774,12 @@ another moment.
   finds it closed fires it once.
 - **`checkout-made` holds its delegate back while it runs.** The delegate makes no request until its
   hook has ended, up to the bound in HOOK-7, so a setup that installs dependencies delays the work
-  by as long as it takes, and one that needs longer than 30 seconds states a `timeout`. Stopping
-  the turn or the delegate does not reach a hook that is running, which ends or reaches its bound.
-  A call that gives several delegates a checkout runs the hooks at the same time, so they share the
+  by as long as it takes, and one that needs longer than 30 seconds states a `timeout`. Cancelling
+  the turn, or stopping the delegate alone, ends a setup that is running with every program it
+  started (HOOK-7), and the checkout stays kept ([CHECKOUT-22](checkouts.md#CHECKOUT-22)). A
+  call that gives several delegates a checkout runs the hooks at the same time, so they share the
   machine and a package manager's cache, and the status that names a running hook (HOOK-9) names
   the one that began last and clears when the first of them ends.
-- **A hook stopped at its bound is stopped alone.** The program it started is killed and the
-  programs that one started are not, so a setup script stopped in the middle of an install leaves
-  the install running while the delegate starts.
 - **`compacted` does not say who asked.** A compaction a person asked for and one the budget forced
   fire the same hooks with the same line, because HOOK-5 hands a hook the moment and nothing else. A
   hook that must tell them apart has no way to, and widening what a hook is told is a decision to
@@ -761,10 +789,6 @@ another moment.
   that has to save something while the full history is still in the request has nowhere to attach.
   Firing before would be advisory only (HOOK-6) and would fire for a summary the gate then refuses
   ([COMPACT-1](compaction.md#COMPACT-1)) or that fails, which leaves the conversation as it was.
-- **A stop key does not reach a `compacted` hook.** A summary that came back is kept however late the
-  stop landed, and the hook then runs to its bound (HOOK-7), as `turn-finished` does after a turn
-  that was cancelled. After `/compact` the screen is held by it, with its program named (HOOK-9),
-  for up to that long.
 - **A delegate's compaction fires nothing.** The delegate's conversation is its own, so a person
   whose delegates compact does not hear of it.
 - **A bridge-held session begins with its first turn.** A session a window, an editor or the local
