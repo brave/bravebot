@@ -363,7 +363,10 @@ stays a link, as the repository's own `.bravebot/settings.json` that points at `
 does. A link that ends in the checkout's `.git`, in the state directory where the checkout holds it,
 or at nothing is refused. A file in the state directory is written through a link,
 as an import writes it, whichever scope named it. The links are looked at again just before the
-write, so one made while the question waited is refused too.
+write, so one made while the question waited is refused too. The landing is then resolved once,
+judged by those rules, and written through a directory opened without following a link at any
+level, with the temporary file and the rename made relative to that open directory. A link made
+after the landing was judged therefore fails the write, and the file it names is left as it was.
 
 `verified-by: bravebot_config::settings::every_layers_request_is_read_and_each_alias_is_kept_once`
 `verified-by: bravebot_agent::servers::a_request_nobody_declared_is_reported_and_nothing_is_started_for_it`
@@ -379,6 +382,8 @@ write, so one made while the question waited is refused too.
 `verified-by: bravebot_cli::mcp::disable_where_the_state_directory_is_writes_its_file_once`
 `verified-by: bravebot_cli::mcp::a_linked_state_directory_is_written_through_from_the_directory_it_is_in`
 `verified-by: bravebot_cli::mcp::a_link_made_while_the_question_waits_is_not_written_through`
+`verified-by: bravebot_cli::mcp::a_link_made_after_the_check_and_before_the_write_is_not_written_through`
+`verified-by: bravebot_agent::home::a_replacement_in_a_judged_directory_follows_no_link_to_it`
 `verified-by: bravebot_config::import::a_destination_requests_a_server_once_and_withdraws_only_it`
 `verified-by: bravebot_cli::running::a_server_enabled_in_a_checkout_is_requested_there_until_disabled`
 `verified-by: bravebot_agent::servers::a_requested_name_that_is_not_an_alias_is_shown_quoted_with_its_escapes`
@@ -2197,6 +2202,9 @@ This spec cannot land without these. Each is named by what the clause says rathe
   checkout, or its settings file, is a link that ends outside the checkout, in its `.git` or at
   nothing, `enable` and `disable` refuse it, and the request is written by hand in the file it
   leads to.
+- **Where the platform has no directory to open without following links, the window remains.** On
+  Windows and other platforms that are not Unix, the directory is resolved by name at the write, so
+  a link made between the check and the write is followed there.
 - **A file `mcp` writes in a checkout is the person's own.** On Unix it is written readable by its
   owner alone, as the state directory's files are, an existing one included, and a `.bravebot` it
   creates there is too, so a file other accounts on the machine read is set readable again by hand.

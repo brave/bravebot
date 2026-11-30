@@ -111,7 +111,8 @@ there is code that runs later with the person's own rights, such as a git hook t
 starts. The mode is not the person, so it does not answer it; where nobody is there to ask, the
 write is refused ([PROMPT-9](prompting.md#PROMPT-9)). The match is on the path the planner named and
 on the path it lands on once links are followed, so a write through a link to `.git` asks. A file
-with a hard link is matched on each of its other names. The decision reads no byte of the body.
+with a hard link is matched on each of its other names, and one whose name lands on a name that is
+not UTF-8 asks. The decision reads no byte of the body.
 The file `--settings` named is in the protected set, wherever it sits and also where it does not
 exist yet, so accepting edits does not answer a write to it and an `Edit` allow rule does not
 either; where nobody can ask, the write is refused. Bypassing answers it as it answers any protected
@@ -151,6 +152,7 @@ mode cannot be what answers it. Bypassing is that statement (MODE-4).
 `verified-by: bravebot_agent::permission_mode::accepting_edits_puts_a_protected_write_to_the_person_and_bypassing_answers_it`
 `verified-by: bravebot_agent::turn::accepting_edits_and_an_allow_rule_do_not_answer_a_write_that_runs_code_later`
 `verified-by: bravebot_agent::turn::a_write_through_a_hard_link_to_a_hook_is_put_to_the_person`
+`verified-by: bravebot_agent::tools::tests::confinement::a_name_that_lands_on_a_name_that_is_not_text_is_held_by_every_file_tool_predicate`
 `verified-by: bravebot_agent::turn::accepting_edits_puts_an_edit_of_a_hook_to_the_person`
 `verified-by: bravebot_agent::workspace::accepting_edits_does_not_answer_a_restore_onto_a_protected_name`
 `verified-by: bravebot_agent::turn::accepting_edits_puts_a_download_into_a_hook_to_the_person`

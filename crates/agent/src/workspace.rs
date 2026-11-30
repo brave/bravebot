@@ -130,6 +130,8 @@ pub(crate) use other_names::{Aimed, OtherKeys};
 type DirectoryIdentity = fn(&Path) -> Option<(u64, u64)>;
 pub(crate) use resolve::destination;
 pub use resolve::expand_home;
+#[cfg(all(test, unix))]
+pub(crate) use resolve::landing_is_not_text_for;
 use resolve::{named_home, refuse_unkeyable, written_below};
 pub use results::{
     ContextLine, FileTally, Listing, MAX_SEARCH_CONTEXT, MAX_SEARCH_FILES, Match, Matches, Page,
@@ -995,12 +997,16 @@ impl Workspace {
     }
 
     /// Whether a `deny` rule covers reading `name`, as written or as the file lands once its links
-    /// are followed.
+    /// are followed. A landing that is not text is covered, since no rule can be written about it
+    /// and its lossy rendering is the name of a different file (PATH-001). Called only while a rule
+    /// about reading is in force.
     fn name_or_landing_is_denied<S: Sink>(&self, policy: &Policy<'_, S>, name: &str) -> bool {
+        let landing = self.landing(name);
         policy.read_is_denied(name)
-            || self
-                .landing(name)
-                .is_some_and(|landed| policy.read_is_denied(&landed))
+            || landing.is_not_text()
+            || landing
+                .name()
+                .is_some_and(|landed| policy.read_is_denied(landed))
     }
 
     /// Whether a `deny` rule covers reading the file a drop lands on, asked under its name below
@@ -7784,17 +7790,19 @@ mod tests {
     #[test]
     fn a_link_lands_on_the_name_of_the_file_it_points_at() {
         let (path, workspace) = tree("file");
-        assert_eq!(workspace.landing("alias.txt").as_deref(), Some(".env"));
-        assert_eq!(workspace.landing("./alias.txt").as_deref(), Some(".env"));
+        assert_eq!(workspace.landing("alias.txt").name(), Some(".env"));
+        assert_eq!(workspace.landing("./alias.txt").name(), Some(".env"));
         let _ = std::fs::remove_dir_all(path);
     }
 
     /// A link that leads into a directory whose name is not text lands on no name a rule is about
-    /// (PATH-003). The regression it rejects: the landing spelled with a lossy rendering, which is
-    /// the name of a different directory. Linux only, because the name has to exist on disk.
+    /// (PATH-003), and says so, so that a caller does not read it as a name that lands on itself.
+    /// The regressions it rejects: the landing spelled with a lossy rendering, which is the name of a
+    /// different directory, and `None` or `Itself` for it, which a caller reads as no second name.
+    /// Linux only, because the name has to exist on disk.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_link_into_a_directory_whose_name_is_not_text_has_no_landing() {
+    fn a_link_into_a_directory_whose_name_is_not_text_lands_on_a_name_that_is_not_text() {
         use std::os::unix::ffi::OsStrExt;
 
         let (path, workspace) = tree("not-text");
@@ -7802,9 +7810,85 @@ mod tests {
         std::fs::create_dir(&invalid).unwrap();
         std::fs::write(invalid.join("a.md"), "a").unwrap();
         std::os::unix::fs::symlink(&invalid, path.join("shared")).unwrap();
-        assert_eq!(workspace.landing("shared/a.md"), None);
-        assert_eq!(workspace.landing("shared"), None);
+        assert_eq!(workspace.landing("shared/a.md"), resolve::LandsOn::NotText);
+        assert_eq!(workspace.landing("shared"), resolve::LandsOn::NotText);
         let _ = std::fs::remove_dir_all(path);
+    }
+
+    /// A listing or status asks the rules about a name whose landing is not text, and a `deny` rule
+    /// about reading covers it, since no rule can be written about it (PERM-7, PATH-001). Rejects
+    /// reading `landing()` as no second name, and covering every name. The landing is declared, so
+    /// this runs on a host whose volume refuses the bytes.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_landing_on_a_name_that_is_not_text_is_covered_by_a_read_deny_rule() {
+        let (path, workspace) = tree("deny-not-text-landing");
+        let _declared = landing_is_not_text_for("alias.txt");
+        let mut sink = bravebot_core::RecordingSink::new();
+        let policy = denying_reads(&mut sink, "docs/**");
+        assert!(workspace.rule_denies_reading(&policy, "alias.txt"));
+        assert!(!workspace.rule_denies_reading(&policy, "plain.txt"));
+        std::fs::remove_dir_all(path).ok();
+    }
+
+    /// The lookup a walk makes for the other names of an entry reads a landing that is not text as a
+    /// lookup that did not finish, as the lookup for one call does (TRUST-4, PATH-003). Rejects a walk
+    /// that leaves `complete` true there, which reads the entry as having no other name. The landing
+    /// is declared, so this runs on a host whose volume refuses the bytes.
+    #[cfg(unix)]
+    #[test]
+    fn a_walk_reads_a_landing_that_is_not_text_as_a_lookup_that_did_not_finish() {
+        let (path, workspace) = tree("walk-not-text");
+        let _declared = landing_is_not_text_for("alias.txt");
+        let names = other_names::WalkNames::of(&workspace);
+        assert!(
+            !workspace
+                .other_trust_keys_with(&names, "alias.txt")
+                .complete
+        );
+        assert!(
+            workspace
+                .other_trust_keys_with(&names, "plain.txt")
+                .complete
+        );
+        std::fs::remove_dir_all(path).ok();
+    }
+
+    /// A destination that is not text is not a name a rule is about, and neither is its lossy
+    /// rendering (PATH-003). Built from bytes and not made on disk, so it runs on a host whose volume
+    /// refuses such a name. Rejects a landing that spells the destination lossily or reports it as
+    /// landing on itself, which a caller reads as no second name. A destination that is text is
+    /// still told apart: another name, or the same one.
+    #[cfg(unix)]
+    #[test]
+    fn a_destination_that_is_not_text_is_its_own_landing_and_is_no_name() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let (path, workspace) = tree("not-text-bytes");
+        let root = workspace.root().to_path_buf();
+        let bytes = root.join(OsStr::from_bytes(b"vendor/caf\xe9/secret"));
+        let lookalike = root.join("vendor/caf\u{fffd}/secret");
+        assert_eq!(
+            workspace.landing_on("link/secret", &bytes),
+            resolve::LandsOn::NotText
+        );
+        assert_eq!(workspace.landing_on("link/secret", &bytes).name(), None);
+        assert!(workspace.landing_on("link/secret", &bytes).is_not_text());
+        assert_eq!(
+            workspace.landing_on("link/secret", &lookalike),
+            resolve::LandsOn::Elsewhere("vendor/caf\u{fffd}/secret".to_string())
+        );
+        assert!(
+            !workspace
+                .landing_on("link/secret", &lookalike)
+                .is_not_text()
+        );
+        assert_eq!(
+            workspace.landing_on("vendor/caf\u{fffd}/secret", &lookalike),
+            resolve::LandsOn::Itself
+        );
+        std::fs::remove_dir_all(path).ok();
     }
 
     /// A hard link is another name for the file a rule is about, and nothing in its name says so
@@ -8385,7 +8469,7 @@ mod tests {
     fn a_new_file_below_a_linked_directory_lands_below_the_real_one() {
         let (path, workspace) = tree("directory");
         assert_eq!(
-            workspace.landing("docs/new.yml").as_deref(),
+            workspace.landing("docs/new.yml").name(),
             Some(".github/new.yml")
         );
         let _ = std::fs::remove_dir_all(path);
@@ -8397,13 +8481,19 @@ mod tests {
     #[test]
     fn a_name_landing_on_itself_or_nowhere_has_no_second_name() {
         let (path, workspace) = tree("itself");
-        assert_eq!(workspace.landing("plain.txt"), None);
-        assert_eq!(workspace.landing("./plain.txt"), None);
-        assert_eq!(workspace.landing("not-yet.txt"), None);
-        assert_eq!(workspace.landing("../plain.txt"), None);
-        assert_eq!(workspace.landing(".github//new.yml"), None);
-        assert_eq!(workspace.landing("./.github/./new.yml"), None);
-        assert_eq!(workspace.landing("."), None);
+        assert_eq!(workspace.landing("plain.txt"), resolve::LandsOn::Itself);
+        assert_eq!(workspace.landing("./plain.txt"), resolve::LandsOn::Itself);
+        assert_eq!(workspace.landing("not-yet.txt"), resolve::LandsOn::Itself);
+        assert_eq!(workspace.landing("../plain.txt"), resolve::LandsOn::Itself);
+        assert_eq!(
+            workspace.landing(".github//new.yml"),
+            resolve::LandsOn::Itself
+        );
+        assert_eq!(
+            workspace.landing("./.github/./new.yml"),
+            resolve::LandsOn::Itself
+        );
+        assert_eq!(workspace.landing("."), resolve::LandsOn::Itself);
         let _ = std::fs::remove_dir_all(path);
     }
 

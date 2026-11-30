@@ -5405,9 +5405,15 @@ fn refuse_denied_path_as<S: Sink>(
     if expanded != path {
         ask(policy, &expanded)?;
     }
+    // A landing that is not text has no spelling a rule can be written about, and its lossy
+    // rendering is the name of a different file, so a rule about a path is refused rather than
+    // passed, as for the hard links below (PERM-7, PATH-003).
     let landing = workspace.landing(path);
-    if let Some(landed) = &landing {
+    if let Some(landed) = landing.name() {
         ask(policy, landed)?;
+    }
+    if landing.is_not_text() && policy.any_path_is_denied() {
+        return Err(denied_by_rule(shown, None));
     }
     // A hard link opens the file under a name no rule spells, and nothing in the name says which.
     // Where the walk for the file's other names gave up, a rule about a path may be about
@@ -5441,11 +5447,7 @@ fn refuse_denied_path_as<S: Sink>(
     // that points inside it is outside.
     if purpose == Purpose::Effect {
         let given = workspace.spelled_in_workspace(path);
-        let mut judged: Vec<&str> = given
-            .as_deref()
-            .into_iter()
-            .chain(landing.as_deref())
-            .collect();
+        let mut judged: Vec<&str> = given.as_deref().into_iter().chain(landing.name()).collect();
         if judged.is_empty() {
             judged.push(path);
         }
@@ -5456,7 +5458,11 @@ fn refuse_denied_path_as<S: Sink>(
         }
         // A hard link inside the limit to a file outside it is the same file, so every name the
         // file has is judged and one outside refuses the write. Where the walk for the names gave
-        // up, a name outside may exist, so a limit in force refuses (DELEGATE-28).
+        // up, a name outside may exist, so a limit in force refuses (DELEGATE-28). So does a file
+        // that lands on a name that is not text, which no limit can cover.
+        if landing.is_not_text() && policy.has_write_limits() {
+            return Err(outside_write_limit(shown));
+        }
         match &hard_links {
             Some(names) => {
                 for name in names {
@@ -5784,9 +5790,11 @@ pub(crate) fn write_needs_approval<S: Sink>(
 ) -> bool {
     policy.write_needs_approval(path, contents, destination)
         || workspace.is_the_named_settings_file(path)
-        || workspace.landing(path).is_some_and(|landed| {
-            policy.write_needs_approval(&landed, contents, Destination::Named)
-        })
+        || workspace.landing(path).is_not_text()
+        || workspace
+            .landing(path)
+            .name()
+            .is_some_and(|landed| policy.write_needs_approval(landed, contents, Destination::Named))
         || workspace.hard_links(path).is_none_or(|names| {
             names
                 .iter()
@@ -5812,10 +5820,10 @@ pub(crate) fn put_where_nobody_can_be_asked<S: Sink>(
     let allowed = |name: &str| {
         policy.permissions().for_path(Subject::Edit, name) == Decision::Ruled(Ruling::Allow)
     };
+    let landing = workspace.landing(path);
     !(allowed(path)
-        && workspace
-            .landing(path)
-            .is_none_or(|landed| allowed(&landed))
+        && !landing.is_not_text()
+        && landing.name().is_none_or(allowed)
         && workspace
             .hard_links(path)
             .is_some_and(|names| names.iter().all(|name| allowed(name))))
@@ -5828,9 +5836,11 @@ pub(crate) fn put_where_nobody_can_be_asked<S: Sink>(
 pub(crate) fn write_is_protected(workspace: &Workspace, path: &str) -> bool {
     bravebot_core::protected::is_protected(path)
         || workspace.is_the_named_settings_file(path)
+        || workspace.landing(path).is_not_text()
         || workspace
             .landing(path)
-            .is_some_and(|landed| bravebot_core::protected::is_protected(&landed))
+            .name()
+            .is_some_and(bravebot_core::protected::is_protected)
         || workspace.hard_links(path).is_none_or(|names| {
             names
                 .iter()

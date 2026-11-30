@@ -439,7 +439,8 @@ pub struct Skill {
     /// Where `directory` lands in the workspace when it is a symbolic link to another directory
     /// inside it, spelled as a read spells it. `None` where `directory` is not a link, or lands
     /// outside the workspace, or lands somewhere the trust map or a rule does not allow a name for:
-    /// nothing outside the workspace is named (LOAD-4).
+    /// nothing outside the workspace is named (LOAD-4). A link whose landing is not named has no
+    /// `files` either.
     pub landed: Option<String>,
     /// The directory on disk where a read may reach it once the skill is loaded, which is set only
     /// for the user's own skills: they are trusted by provenance (SKILL-3), so a read there takes
@@ -1742,22 +1743,33 @@ fn discover_workspace_root<S: Sink>(
                 let directory = format!("{skills_root}/{name}");
                 // Where a link at that name lands inside the workspace, so a planner told where the
                 // files are kept is told a path a listing can show (LOAD-4).
-                let landed =
+                let landing =
                     landing_in_the_workspace(policy, workspace, &root.join(&name), &directory);
                 // A file name is content, so each is asked of the rules and of the trust map as the
                 // file itself would be before it is named (SKILL-4), under the name it is reached
                 // by and under the one it lands on.
-                let files = if list_files {
+                // The files are listed from where the directory lands, so a landing nobody could
+                // be asked about leaves nothing to name: judged under the link's name alone, the
+                // names of a directory the person distrusts would be offered.
+                let files = if list_files && !matches!(landing, Landing::Withheld) {
                     files_beside(&root.join(&name), |beside| {
                         let allowed = |directory: &str| {
                             let named = format!("{directory}/{beside}");
                             !workspace.rule_denies_reading(policy, &named)
                                 && policy.trusts_path(&named)
                         };
-                        allowed(&directory) && landed.as_deref().is_none_or(allowed)
+                        allowed(&directory)
+                            && match &landing {
+                                Landing::At(landed) => allowed(landed),
+                                Landing::NotALink | Landing::Withheld => true,
+                            }
                     })
                 } else {
                     Vec::new()
+                };
+                let landed = match landing {
+                    Landing::At(landed) => Some(landed),
+                    Landing::NotALink | Landing::Withheld => None,
                 };
                 catalogue.insert(Skill {
                     name: front.name,
@@ -1795,35 +1807,77 @@ fn discover_workspace_root<S: Sink>(
     None
 }
 
+/// Where a project skill's directory lands, for [`landing_in_the_workspace`].
+enum Landing {
+    /// The directory is the one it is found under, with no link to another place.
+    NotALink,
+    /// It lands somewhere that cannot be named: outside the workspace, in a directory whose name is
+    /// not text or holds a control character, at the workspace root, or where a rule or the trust
+    /// map does not let the planner read. The files under it are not named either, since they
+    /// would be listed from there.
+    Withheld,
+    /// The workspace-relative path it lands on inside the workspace, which a read allows.
+    At(String),
+}
+
 /// The workspace-relative path a skill directory lands on when the name it is found under is a
-/// link, or has a link above it, to another directory inside the workspace. `None` where it is
-/// not reached through a link, lands outside the workspace, or lands where a rule or the trust map
-/// does not let the planner read: a path is named only where a read of it would be allowed, and
-/// nothing outside the workspace is named at all (LOAD-4).
+/// link, or has a link above it, to another directory inside the workspace. A path is named only
+/// where a read of it would be allowed, and nothing outside the workspace is named at all
+/// (LOAD-4). A landing that cannot be named is [`Landing::Withheld`], which is not the same as
+/// [`Landing::NotALink`]: the files of a withheld landing are not named.
 ///
-/// The rules and the trust map decide first. Only a path they let the planner read is examined
-/// further, for being the name the skill is already found under and for a control character, which
-/// is the filter [`files_beside`] applies to the name of each file (SKILL-4). A path they refuse is
-/// never compared or searched for a character.
+/// The rules and the trust map decide first about a landing. Only a path they let the planner read
+/// is compared with the name the skill is found under, which is no landing, and searched for a
+/// control character, which is the filter [`files_beside`] applies to the name of each file
+/// (SKILL-4).
 fn landing_in_the_workspace<S: Sink>(
     policy: &Policy<'_, S>,
     workspace: &Workspace,
     found_at: &Path,
     named: &str,
-) -> Option<String> {
-    let landed = found_at.canonicalize().ok()?;
+) -> Landing {
+    // Whether a link is on the way is a fact about file types and no name is read for it, so it is
+    // known before the rules or the map are asked about where the link lands.
+    if !reached_through_a_link(workspace.root(), found_at) {
+        return Landing::NotALink;
+    }
+    let Ok(landed) = found_at.canonicalize() else {
+        return Landing::Withheld;
+    };
     // A landing whose name is not text is refused before the rules or the map are asked, because
     // both take text and a lossy rendering would give two different directories one string.
     // What follows is the rendering of a path that is text, so it loses nothing (PATH-001).
-    landed.strip_prefix(workspace.root()).ok()?.to_str()?;
+    let Some(Some(_)) = landed
+        .strip_prefix(workspace.root())
+        .ok()
+        .map(|inside| inside.to_str())
+    else {
+        return Landing::Withheld;
+    };
     let relative = workspace.relative_display(&landed);
     if workspace.rule_denies_reading(policy, &relative) || !policy.trusts_path(&relative) {
-        return None;
+        return Landing::Withheld;
     }
-    if relative.is_empty() || relative == named || relative.chars().any(char::is_control) {
-        return None;
+    if relative == named {
+        return Landing::NotALink;
     }
-    Some(relative)
+    if relative.is_empty() || relative.chars().any(char::is_control) {
+        return Landing::Withheld;
+    }
+    Landing::At(relative)
+}
+
+/// Whether `found_at`, a path under `root`, is a symbolic link or has one among the directories
+/// between `root` and it. Only each component's file type is read.
+fn reached_through_a_link(root: &Path, found_at: &Path) -> bool {
+    let Ok(below) = found_at.strip_prefix(root) else {
+        return true;
+    };
+    let mut walked = root.to_path_buf();
+    below.components().any(|component| {
+        walked.push(component);
+        std::fs::symlink_metadata(&walked).map_or(true, |meta| meta.file_type().is_symlink())
+    })
 }
 
 /// The most files a skill's listing names, and the deepest a directory under it is searched.

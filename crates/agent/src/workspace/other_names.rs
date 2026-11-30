@@ -273,9 +273,13 @@ impl Workspace {
     pub(crate) fn other_trust_keys(&self, named: &str) -> OtherKeys {
         let mut keys = Vec::new();
         let mut complete = true;
-        if let Some(landed) = self.landing(named) {
-            keys.push(self.trust_key(&landed));
+        let landing = self.landing(named);
+        if let Some(landed) = landing.name() {
+            keys.push(self.trust_key(landed));
         }
+        // A landing that is not text has no key a rule is held under, and its lossy spelling is
+        // the key of a different file, so the lookup did not finish (PATH-003).
+        complete &= !landing.is_not_text();
         for lookup in [self.hard_links(named), self.same_tree_names(named)] {
             match lookup {
                 Some(names) => keys.extend(names.iter().map(|name| self.trust_key(name))),
@@ -301,16 +305,16 @@ impl Workspace {
     /// and never from a file's bytes, and it can only add keys.
     pub(super) fn other_trust_keys_with(&self, names: &WalkNames, named: &str) -> OtherKeys {
         let mut keys = Vec::new();
-        #[cfg(unix)]
         let mut complete = true;
         #[cfg(not(unix))]
-        let complete = {
-            let _ = names;
-            true
-        };
-        if let Some(landed) = self.landing(named) {
-            keys.push(self.trust_key(&landed));
+        let _ = names;
+        let landing = self.landing(named);
+        if let Some(landed) = landing.name() {
+            keys.push(self.trust_key(landed));
         }
+        // A landing that is not text has no key a rule is held under, and its lossy spelling is
+        // the key of a different file, so the lookup did not finish (PATH-003).
+        complete &= !landing.is_not_text();
         #[cfg(unix)]
         {
             if let Ok(resolved) = self.resolve(named) {

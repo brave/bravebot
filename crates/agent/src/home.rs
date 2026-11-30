@@ -484,10 +484,8 @@ pub fn write_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 /// would otherwise write into one file and rename whatever the pair of them left there. It is
 /// removed when the write or the rename fails.
 pub fn replace(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
-    static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut temporary = path.as_os_str().to_owned();
-    temporary.push(format!(".{}.{write}.tmp", std::process::id()));
+    temporary.push(temporary_suffix());
     let temporary = std::path::PathBuf::from(temporary);
     let written =
         write_file(&temporary, text.as_ref()).and_then(|()| std::fs::rename(&temporary, path));
@@ -495,6 +493,88 @@ pub fn replace(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&temporary);
     }
     written
+}
+
+/// The end of a temporary file's name for the next write by [`replace`] or [`replace_in`]: this
+/// process and a count shared by both, so no two writes of one file in this process pick one name.
+fn temporary_suffix() -> String {
+    static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!(".{}.{write}.tmp", std::process::id())
+}
+
+/// Write `text` as `name` in `directory` as [`replace`] does, where `directory` is a directory
+/// somebody already judged and no link may lead the write anywhere else.
+///
+/// On a Unix platform `directory` is opened once, one component at a time with a link refused at
+/// each, and the temporary file, the rename and the clean-up are all made relative to that open
+/// directory. A link made at any level of `directory` after the judgement therefore fails the write
+/// rather than redirecting it, and nothing resolves the directory a second time. `directory` is
+/// expected to be a resolved path. Elsewhere the path is resolved by each call, as [`replace`]
+/// does.
+pub fn replace_in(
+    directory: &Path,
+    name: &std::ffi::OsStr,
+    text: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags};
+        let held = open_without_links(directory)?;
+        let mut temporary = name.to_owned();
+        temporary.push(temporary_suffix());
+        let file = rustix::fs::openat(
+            &held,
+            &temporary,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )?;
+        let written = std::fs::File::from(file)
+            .write_all(text.as_ref())
+            .and_then(|()| {
+                rustix::fs::renameat(&held, &temporary, &held, name).map_err(Into::into)
+            });
+        if written.is_err() {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the write's own error is returned, and the temporary file may not exist"
+            )]
+            let _ = rustix::fs::unlinkat(&held, &temporary, rustix::fs::AtFlags::empty());
+        }
+        written
+    }
+    #[cfg(not(unix))]
+    {
+        replace(&directory.join(name), text)
+    }
+}
+
+/// Open `directory` for a write relative to it, refusing a link at every component.
+#[cfg(unix)]
+fn open_without_links(directory: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
+    use rustix::fs::{Mode, OFlags};
+    use std::path::Component;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut held = rustix::fs::open(
+        if directory.is_absolute() { "/" } else { "." },
+        flags,
+        Mode::empty(),
+    )?;
+    for part in directory.components() {
+        match part {
+            Component::Normal(name) => {
+                held = rustix::fs::openat(&held, name, flags, Mode::empty())?;
+            }
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+            Component::ParentDir => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "a directory to write in is named without `..`",
+                ));
+            }
+        }
+    }
+    Ok(held)
 }
 
 /// Write `text` as `file` in `directory`, for a file holding a secret, through a temporary file
@@ -1152,6 +1232,70 @@ mod tests {
 
         assert_eq!(mode_of(&file), 0o600);
         assert_eq!(std::fs::read_to_string(&file).expect("read"), "a prompt\n");
+    }
+
+    /// A write relative to a directory refuses a link at any level of it, so the directory a caller
+    /// judged is the one written, and it writes whole, private and leaves nothing beside it where
+    /// the rename fails. A write that resolves the directory by name follows the link.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_replacement_in_a_judged_directory_follows_no_link_to_it() {
+        let scratch = Scratch::new("home-replace-in");
+        let real = scratch.path.join("real");
+        std::fs::create_dir_all(&real).expect("directory");
+        let name = std::ffi::OsStr::new("settings.json");
+        replace_in(&real, name, "one\n").expect("written");
+        replace_in(&real, name, "two\n").expect("replaced");
+        assert_eq!(std::fs::read_to_string(real.join(name)).unwrap(), "two\n");
+        assert_eq!(mode_of(&real.join(name)), 0o600);
+        assert_eq!(std::fs::read_dir(&real).unwrap().count(), 1);
+
+        let elsewhere = scratch.path.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).expect("directory");
+        std::fs::write(elsewhere.join(name), "theirs\n").expect("file");
+        let last = scratch.path.join("last");
+        let above = scratch.path.join("above");
+        std::os::unix::fs::symlink(&elsewhere, &last).expect("link");
+        std::os::unix::fs::symlink(&scratch.path, &above).expect("link");
+        for through in [last, above.join("elsewhere")] {
+            assert!(replace_in(&through, name, "mine\n").is_err(), "{through:?}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(elsewhere.join(name)).unwrap(),
+            "theirs\n"
+        );
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 1);
+
+        // A directory in the way makes the rename fail, after the temporary file was written.
+        std::fs::create_dir_all(real.join("blocked").join("inside")).expect("blocker");
+        assert!(replace_in(&real, std::ffi::OsStr::new("blocked"), "x").is_err());
+        assert_eq!(std::fs::read_dir(&real).unwrap().count(), 2);
+    }
+
+    /// A name that is not UTF-8 and the name its lossy rendering spells are two files, and a
+    /// replacement writes the one it was given (PATH-003). Rejects a name rendered lossily on its
+    /// way to the directory. Linux only, because other hosts refuse the bytes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_replacement_writes_the_name_given_and_not_its_lossy_rendering() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let scratch = Scratch::new("home-replace-in-bytes");
+        let bytes = std::ffi::OsStr::from_bytes(b"settings-\xff");
+        let lookalike = std::ffi::OsStr::new("settings-\u{FFFD}");
+        replace_in(&scratch.path, bytes, "bytes\n").expect("written");
+        replace_in(&scratch.path, lookalike, "lookalike\n").expect("written");
+        replace_in(&scratch.path, bytes, "bytes again\n").expect("replaced");
+        assert_eq!(
+            std::fs::read_to_string(scratch.path.join(bytes)).expect("read"),
+            "bytes again\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(scratch.path.join(lookalike)).expect("read"),
+            "lookalike\n"
+        );
+        assert_eq!(std::fs::read_dir(&scratch.path).expect("listed").count(), 2);
     }
 
     #[test]
