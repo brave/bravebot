@@ -1109,31 +1109,147 @@ fn only_an_approval_can_remember() {
     let no = json!(false);
     let absent = Value::Null;
 
-    let once = wire::run_decision(&approve, &no);
+    let once = wire::run_decision(&approve, &no, &Value::Null);
     assert_eq!(once.decision, Decision::Approve);
     assert!(!once.remember, "approving once must not vouch for anything");
 
-    let always = wire::run_decision(&approve, &yes);
+    let always = wire::run_decision(&approve, &yes, &Value::Null);
     assert_eq!(always.decision, Decision::Approve);
     assert!(always.remember, "approve-and-remember is the second answer");
 
     // The incoherent case: a client saying no and also saying stop asking. Forgetting
     // costs one question later; remembering would be a standing permission arrived at
     // through a refusal.
-    let refused = wire::run_decision(&reject, &yes);
+    let refused = wire::run_decision(&reject, &yes, &Value::Null);
     assert_eq!(refused.decision, Decision::Reject);
     assert!(!refused.remember, "a refusal must never remember");
 
     // Absent, and every shape that is not a literal `true`. Remembering answers every
     // later question about the same command, so it gets no benefit of the doubt either.
     for value in [absent, json!("true"), json!(1), json!({}), json!([])] {
-        let decision = wire::run_decision(&approve, &value);
+        let decision = wire::run_decision(&approve, &value, &Value::Null);
         assert_eq!(decision.decision, Decision::Approve);
         assert!(
             !decision.remember,
             "only a literal true remembers, not {value}"
         );
     }
+}
+
+// ---------------------------------------------------------------- a note beside an answer
+
+/// A note typed at a write is read from the reply and kept on the plain yes and the refusal
+/// (PROMPT-12).
+#[test]
+fn a_note_sent_with_a_write_answer_is_kept() {
+    let note = json!("use config.toml");
+    let refused = wire::write_decision(&json!("reject"), &note);
+    assert_eq!(refused.decision, Decision::Reject);
+    assert_eq!(refused.note(), Some("use config.toml"));
+
+    let approved = wire::write_decision(&json!("approve"), &note);
+    assert_eq!(approved.decision, Decision::Approve);
+    assert_eq!(approved.note(), Some("use config.toml"));
+
+    assert_eq!(
+        wire::write_decision(&json!("reject"), &Value::Null).note(),
+        None
+    );
+}
+
+/// Only a string is a note, and a blank one is no note.
+#[test]
+fn a_blank_or_non_string_note_is_no_note() {
+    for value in [
+        json!(""),
+        json!("  "),
+        json!(7),
+        json!(true),
+        json!({ "text": "x" }),
+        json!(["x"]),
+        Value::Null,
+    ] {
+        let wanted = value.as_str();
+        assert_eq!(wire::note(&value), wanted, "{value}");
+        let reject = json!("reject");
+        let none = Value::Null;
+        assert_eq!(
+            wire::write_decision(&reject, &value).note(),
+            None,
+            "{value}"
+        );
+        assert_eq!(
+            wire::run_decision(&reject, &none, &value).note(),
+            None,
+            "{value}"
+        );
+        assert_eq!(
+            wire::call_decision(&reject, &none, &value).note(),
+            None,
+            "{value}"
+        );
+    }
+}
+
+/// The agent tidies a note read from the wire: it is one line, and it is cut at the limit.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_note_from_the_wire_is_one_line_and_cut_at_the_limit() {
+    use bravebot_agent::confirm::NOTE_LIMIT;
+    let reject = json!("reject");
+    let split = wire::write_decision(&reject, &json!("first\nsecond\u{2028}third"));
+    let note = split.note().expect("a note");
+    assert!(!note.contains(['\n', '\u{2028}']), "{note:?}");
+    assert!(note.contains("first") && note.contains("third"), "{note:?}");
+
+    let long = "x".repeat(NOTE_LIMIT + 50);
+    let cut = wire::write_decision(&reject, &json!(long));
+    assert_eq!(
+        cut.note().map(|note| note.chars().count()),
+        Some(NOTE_LIMIT)
+    );
+}
+
+/// A run's or a call's plain yes and refusal keep a note, and the standing answer holds none
+/// (PROMPT-6, PROMPT-12).
+#[test]
+fn a_standing_run_or_call_answer_carries_no_note() {
+    let approve = json!("approve");
+    let reject = json!("reject");
+    let yes = json!(true);
+    let no = json!(false);
+    let note = json!("only the tests");
+
+    assert_eq!(
+        wire::run_decision(&approve, &no, &note).note(),
+        Some("only the tests")
+    );
+    assert_eq!(
+        wire::run_decision(&reject, &no, &note).note(),
+        Some("only the tests")
+    );
+    let always = wire::run_decision(&approve, &yes, &note);
+    assert!(always.remember);
+    assert_eq!(
+        always.note, None,
+        "the wire holds no note on a standing run"
+    );
+
+    assert_eq!(
+        wire::call_decision(&approve, &no, &note).note(),
+        Some("only the tests")
+    );
+    assert_eq!(
+        wire::call_decision(&reject, &no, &note).note(),
+        Some("only the tests")
+    );
+    let standing = wire::call_decision(&approve, &yes, &note);
+    assert_eq!(standing.note(), None);
+    assert_eq!(
+        standing,
+        bravebot_agent::confirm::CallDecision::approve_and_stand(),
+        "the wire holds no note on a standing call"
+    );
 }
 
 // ---------------------------------------------------------------- answering questions
@@ -2414,12 +2530,19 @@ fn a_standing_mcp_answer_takes_an_approval_and_a_literal_true() {
     assert_eq!(wire::start_answer(&approve, &no), Answer::Once);
     assert_eq!(wire::start_answer(&approve, &yes), Answer::Project);
     assert_eq!(wire::start_answer(&reject, &yes), Answer::No);
-    assert_eq!(wire::call_decision(&approve, &no), CallDecision::approve());
+    let none = Value::Null;
     assert_eq!(
-        wire::call_decision(&approve, &yes),
+        wire::call_decision(&approve, &no, &none),
+        CallDecision::approve()
+    );
+    assert_eq!(
+        wire::call_decision(&approve, &yes, &none),
         CallDecision::approve_and_stand()
     );
-    assert_eq!(wire::call_decision(&reject, &yes), CallDecision::reject());
+    assert_eq!(
+        wire::call_decision(&reject, &yes, &none),
+        CallDecision::reject()
+    );
     for value in [Value::Null, json!("true"), json!(1), json!({})] {
         assert_eq!(
             wire::start_answer(&approve, &value),
@@ -2427,7 +2550,7 @@ fn a_standing_mcp_answer_takes_an_approval_and_a_literal_true() {
             "{value}"
         );
         assert_eq!(
-            wire::call_decision(&approve, &value),
+            wire::call_decision(&approve, &value, &none),
             CallDecision::approve(),
             "{value}"
         );
@@ -2435,7 +2558,7 @@ fn a_standing_mcp_answer_takes_an_approval_and_a_literal_true() {
     for value in [Value::Null, json!("APPROVE"), json!(true)] {
         assert_eq!(wire::start_answer(&value, &yes), Answer::No, "{value}");
         assert_eq!(
-            wire::call_decision(&value, &yes),
+            wire::call_decision(&value, &yes, &none),
             CallDecision::reject(),
             "{value}"
         );

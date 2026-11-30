@@ -649,6 +649,7 @@ impl Bridge {
                 Reply::McpCall(wire::call_decision(
                     request.param("decision"),
                     request.param("remember"),
+                    request.param("note"),
                 )),
             ),
             "mcp-move.reply" => self.reply_decision(request, Reply::McpMove),
@@ -3711,7 +3712,10 @@ impl Bridge {
 
     /// Carry an answer back to the write that is waiting for it.
     fn reply_confirm(&mut self, request: &Request) -> Result<Value, Failure> {
-        let reply = Reply::Write(wire::decision(request.param("decision")));
+        let reply = Reply::Write(wire::write_decision(
+            request.param("decision"),
+            request.param("note"),
+        ));
         self.deliver(request, reply)
     }
 
@@ -3720,6 +3724,7 @@ impl Bridge {
         let reply = Reply::Run(wire::run_decision(
             request.param("decision"),
             request.param("remember"),
+            request.param("note"),
         ));
         self.deliver(request, reply)
     }

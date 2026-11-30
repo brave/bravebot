@@ -24,6 +24,7 @@ governs:
   - ui/scripts/shown-name.test.mjs
   - ui/scripts/shown.test.mjs
   - ui/scripts/unconfined-run.test.mjs
+  - ui/scripts/answer-note.test.mjs
 documented-by:
   - docs/website/docs/security/permissions.md
   - docs/website/docs/security/permission-modes.md
@@ -920,9 +921,18 @@ others does nothing, so text another program writes into the terminal can neithe
 send one. Typing into an open field is taken however it arrived, since filling it decides nothing
 and the person reads it before sending.
 
+**The desktop window's write, run and call cards offer the same note.** It has no Tab key, so
+an "Add a note" button opens the one-line field, and nothing else opens it, so stray typing never
+lands in it. Esc closes the field, clears it and answers nothing. Enter in the field sends the
+plain no with the note, as the terminal's field starts as no. The yes with a note is the card's
+own plain approve button, which waits on what has been on the screen as it always does
+([PROMPT-4](#PROMPT-4)). While the field holds text, the card's standing answers are shut and say
+that a note goes only with a plain yes or no. The bridge reads the note from `confirm.reply`,
+`run.reply` and `mcp-call.reply` and puts it only on a plain yes or no.
+
 The prompts that offer no field give a refusal that ends on the question what the person would prefer: the trust question, the
-other questions a session opens with, and every other prompt here; the desktop window; a
-session in lines; and a one-shot run, which declines every question ([PROMPT-9](#PROMPT-9)). A step of a
+other questions a session opens with, and every other prompt here; the desktop window's other
+cards; a session in lines; and a one-shot run, which declines every question ([PROMPT-9](#PROMPT-9)). A step of a
 manifest run is put with the same write prompt and draws the field, but no planner is in that run's
 control path to be told ([manifest.md](manifest.md#MANIFEST-10)), so a note typed there is dropped.
 
@@ -957,6 +967,15 @@ message that arrives as a separate turn.
 `verified-by: bravebot_tui::confirm::note::a_run_and_a_call_take_a_note_with_the_plain_answers_only`
 `verified-by: bravebot_agent::confirm::a_note_is_one_bounded_line`
 `verified-by: bravebot_agent::confirm::a_standing_answer_gives_no_note`
+`verified-by: bravebot_ui_bridge::dispatch::an_answer_with_a_note_is_routed_as_an_answer`
+`verified-by: bravebot_ui_bridge::wire::a_note_sent_with_a_write_answer_is_kept`
+`verified-by: bravebot_ui_bridge::wire::a_blank_or_non_string_note_is_no_note`
+`verified-by: bravebot_ui_bridge::wire::a_note_from_the_wire_is_one_line_and_cut_at_the_limit`
+`verified-by: bravebot_ui_bridge::answering_tests::a_noted_write_answer_reaches_the_agent_with_its_note`
+`verified-by: bravebot_ui_bridge::answering_tests::a_noted_run_answer_reaches_the_agent_with_its_note`
+`verified-by: bravebot_ui_bridge::answering_tests::a_noted_call_answer_reaches_the_agent_with_its_note`
+`verified-by: bravebot_ui_bridge::wire::a_standing_run_or_call_answer_carries_no_note`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/answer-note.test.mjs holds that the write, run and call cards draw the note toggle and the other cards do not, that Enter in a card's field and its reject send the no with the note, that its plain approve sends the yes with the note, that the field takes at most 500 characters, that a standing answer is shut while the field holds text, and that the decided line repeats the note; make check-ui runs it)`
 `verified-by: bravebot_core::policy::a_note_is_the_persons_own_and_is_handed_on_once`
 `verified-by: bravebot_agent::turn::a_note_beside_a_refused_write_is_told_to_the_planner`
 `verified-by: bravebot_agent::turn::a_refused_write_without_a_note_still_ends_on_the_question`

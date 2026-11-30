@@ -1809,6 +1809,7 @@ fn read_line(reader: &mut BufReader<UnixStream>) -> io::Result<Next> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bravebot_agent::confirm::WriteDecision;
     use bravebot_sandbox::inspection::Inspection;
     use std::io::Read;
     use std::sync::atomic::AtomicBool;
@@ -3240,7 +3241,10 @@ mod tests {
         host.dispatch(2, &Answer::ALL, &reply).unwrap();
         assert!(matches!(
             waiting.receiver.try_recv(),
-            Ok(Reply::Write(Decision::Approve))
+            Ok(Reply::Write(WriteDecision {
+                decision: Decision::Approve,
+                ..
+            }))
         ));
         host.responded();
     }
@@ -3273,7 +3277,10 @@ mod tests {
         host.lose(3);
         assert!(matches!(
             waiting.receiver.try_recv(),
-            Ok(Reply::Write(Decision::Reject))
+            Ok(Reply::Write(WriteDecision {
+                decision: Decision::Reject,
+                ..
+            }))
         ));
         assert!(waiting.pending.lock().unwrap().is_none());
         host.responded();

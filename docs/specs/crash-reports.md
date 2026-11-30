@@ -428,10 +428,13 @@ the next start, the cost the desktop switch has too.
 - **A message built at run time is lost.** `expect("...")` and `unwrap()` on an `Err` arrive as
   built strings, so the file and line are what say what failed.
 
-- **No test runs an executable with an address baked in.** A test build has none, so the shared
-  start function is run in child processes with an address a test states, and the executables are
-  held to calling it by reading their sources. What an executable does with a baked address once
-  it has called the function is what the child processes show.
+- **A test run may or may not have an address baked in.** A test build has an address only where the
+  environment that made it had `BACKTRACE_SUBMIT_URL`, so a developer's shell that exports it builds
+  test binaries that report. The shared start function is run in child processes with an address a
+  test states, and the executables are held to calling it by reading their sources. A test that
+  starts `bravebot-rpc` itself is held to the answer of a launch that is not reporting only where the
+  build has no address, and `BRAVEBOT_CRASH_REPORTS=0` is held in every build. What an executable
+  does with a baked address once it has called the function is what the child processes show.
 
 - **`bravebot-host`, `-p` and `--plain` send without saying so.** The terminal, the window and the
   editor integration say it once ([CRASH-12](#CRASH-12)). `bravebot-host` has no screen, and the
