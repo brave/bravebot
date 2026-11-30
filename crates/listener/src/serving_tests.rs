@@ -10,7 +10,7 @@ use crate::invitation::Invitations;
 use crate::limits::Limits;
 use crate::phone::Phone;
 use crate::registry::{Device, Registry};
-use crate::server::{HEARTBEAT, Listener, Prepared, Service};
+use crate::server::{HEARTBEAT, Listener, Outbox, PerLine, Prepared, Service, Serving};
 use bravebot_core::device::{Grant, Operation};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -26,7 +26,7 @@ struct Recorder {
     heard: Mutex<Vec<(String, String)>>,
 }
 
-impl Service for Recorder {
+impl Serving for Recorder {
     fn prepare<'a>(&'a self, line: &'a str) -> Prepared<'a> {
         let operation = if line.starts_with("control") {
             Operation::Control
@@ -70,7 +70,7 @@ fn empty_host_with(limits: Limits) -> Host {
         &identity,
         Arc::clone(&registry),
         Arc::clone(&invitations),
-        service.clone(),
+        Arc::new(PerLine(service.clone())),
         limits,
     )
     .unwrap();
@@ -488,7 +488,7 @@ fn an_address_already_in_use_is_reported() {
         &identity,
         Arc::clone(&registry),
         Arc::new(Invitations::system(registry, Arc::new(|_| {}))),
-        Arc::new(Recorder::default()),
+        Arc::new(PerLine(Arc::new(Recorder::default()))),
         Limits::default(),
     )
     .err()
@@ -659,7 +659,7 @@ fn stopping_ends_a_connection_still_in_its_handshake() {
 #[test]
 fn a_device_that_stops_reading_has_its_connection_ended_when_a_write_makes_no_progress() {
     struct Big;
-    impl Service for Big {
+    impl Serving for Big {
         fn prepare<'a>(&'a self, _line: &'a str) -> Prepared<'a> {
             Prepared::new(Operation::Read, |_| vec!["x".repeat(48 << 20)])
         }
@@ -671,7 +671,7 @@ fn a_device_that_stops_reading_has_its_connection_ended_when_a_write_makes_no_pr
         &identity,
         Arc::clone(&registry),
         Arc::new(Invitations::system(Arc::clone(&registry), Arc::new(|_| {}))),
-        Arc::new(Big),
+        Arc::new(PerLine(Arc::new(Big))),
         Limits {
             write: Duration::from_millis(300),
             ..Limits::default()
@@ -721,4 +721,181 @@ fn stopping_ends_every_connection_and_accepts_no_more() {
     host.listener.stop();
     assert!(connection.ended());
     assert!(phone.connect(address, key).is_err());
+}
+
+/// Keeps the outbox each connection is opened with, and answers each line with its name. What it
+/// serves a connection with, once let go, waits until `release` is sent, as a service that ends its
+/// side of the connection with a host might.
+struct Pushing {
+    outbox: Mutex<Option<Outbox>>,
+    letting_go: Mutex<std::sync::mpsc::Sender<()>>,
+    release: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
+}
+
+struct Echoing {
+    letting_go: std::sync::mpsc::Sender<()>,
+    release: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl Serving for Echoing {
+    fn prepare<'a>(&'a self, line: &'a str) -> Prepared<'a> {
+        let operation = if line.starts_with("control") {
+            Operation::Control
+        } else {
+            Operation::Read
+        };
+        Prepared::new(operation, move |_| vec![format!("answer:{line}")])
+    }
+}
+
+impl Drop for Echoing {
+    fn drop(&mut self) {
+        self.letting_go.send(()).ok();
+        // Bounded, so a test that never releases it fails and does not hang.
+        self.release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5))
+            .ok();
+    }
+}
+
+impl Service for Pushing {
+    fn open(&self, _device: &Device, outbox: Outbox) -> Option<Box<dyn Serving + '_>> {
+        *self.outbox.lock().unwrap() = Some(outbox);
+        Some(Box::new(Echoing {
+            letting_go: self.letting_go.lock().unwrap().clone(),
+            release: Arc::clone(&self.release),
+        }))
+    }
+}
+
+/// A listener serving `Pushing` with `limits`, a `read` phone paired with it, the phone's
+/// connection, the service, and what says it is being let go and lets it go.
+fn pushing_to_a_phone(
+    limits: Limits,
+) -> (
+    Host,
+    crate::phone::Connection,
+    Arc<Pushing>,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let identity = Identity::generate("bravebot-host").unwrap();
+    let registry = Arc::new(Registry::new());
+    let (letting_go, let_go) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let service = Arc::new(Pushing {
+        outbox: Mutex::new(None),
+        letting_go: Mutex::new(letting_go),
+        release: Arc::new(Mutex::new(released)),
+    });
+    let listener = Listener::start(
+        loopback(),
+        &identity,
+        Arc::clone(&registry),
+        Arc::new(Invitations::system(Arc::clone(&registry), Arc::new(|_| {}))),
+        Arc::clone(&service) as Arc<dyn Service>,
+        limits,
+    )
+    .unwrap();
+    let phone = Phone::new().unwrap();
+    let host = Host {
+        listener,
+        registry,
+        service: Arc::new(Recorder::default()),
+    };
+    pair(&host, &phone, "kitchen-phone", Grant::Read);
+    let mut connection = phone
+        .connect(host.listener.address(), host.listener.key_hash())
+        .unwrap();
+    connection.send("first").unwrap();
+    assert_eq!(
+        connection.receive().unwrap().as_deref(),
+        Some("answer:first")
+    );
+    eventually("the service was given an outbox", || {
+        service.outbox.lock().unwrap().is_some()
+    });
+    (host, connection, service, let_go, release)
+}
+
+/// A service sends a device lines it did not ask for through the outbox it was given, from two
+/// threads at once, while the listener waits for the device to send something, so a write never
+/// waits on the device. Each line reaches the device whole, none cut into another, and each
+/// thread's lines in the order it sent them. A write through the outbox counts for the heartbeat,
+/// so a device kept busy that way for longer than the heartbeat's time is sent none.
+#[test]
+fn a_service_sends_a_device_lines_it_did_not_ask_for_while_the_listener_waits_on_it() {
+    let (_host, mut connection, service, _let_go, release) = pushing_to_a_phone(Limits {
+        heartbeat: Duration::from_secs(1),
+        ..Limits::default()
+    });
+    let outbox = service.outbox.lock().unwrap().clone().unwrap();
+    // Twelve lines from each thread, one each 150 ms, take longer than the heartbeat's time, which
+    // a heartbeat would interrupt if the writes did not count.
+    let pushers: Vec<_> = ["a", "b"]
+        .into_iter()
+        .map(|who| {
+            let outbox = outbox.clone();
+            std::thread::spawn(move || {
+                for at in 0..12 {
+                    outbox
+                        .send(&format!("{who}:{at}:{}", who.repeat(40_000)))
+                        .unwrap();
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+            })
+        })
+        .collect();
+    let mut next = std::collections::HashMap::from([("a", 0), ("b", 0)]);
+    for _ in 0..24 {
+        let line = connection.receive().unwrap().unwrap();
+        let mut parts = line.splitn(3, ':');
+        let (who, at, body) = (
+            parts.next().unwrap(),
+            parts.next().unwrap(),
+            parts.next().unwrap_or_default(),
+        );
+        assert!(
+            who == "a" || who == "b",
+            "{}",
+            line.chars().take(20).collect::<String>()
+        );
+        assert_eq!(at.parse::<usize>().unwrap(), next[who]);
+        assert_eq!(body, who.repeat(40_000), "a line was cut into");
+        *next.get_mut(who).unwrap() += 1;
+    }
+    for pusher in pushers {
+        pusher.join().unwrap();
+    }
+    connection.send("second").unwrap();
+    // A heartbeat may come first where the machine is slow, since nothing was pushed since.
+    let answer = loop {
+        let line = connection.receive().unwrap().unwrap();
+        if line != HEARTBEAT {
+            break line;
+        }
+    };
+    assert_eq!(answer, "answer:second");
+    release.send(()).ok();
+}
+
+/// A line the gate refuses ends the connection before what served it is let go, which may wait,
+/// so nothing the service sends after it reaches the device.
+#[test]
+fn nothing_reaches_a_device_once_a_line_of_it_is_refused() {
+    let (_host, mut connection, service, let_go, release) = pushing_to_a_phone(Limits::default());
+    let outbox = service.outbox.lock().unwrap().clone().unwrap();
+    connection.send("control this").unwrap();
+    let_go.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        outbox.send("after the refusal").is_err(),
+        "the service could still write to the device"
+    );
+    release.send(()).unwrap();
+    assert!(
+        connection.ended(),
+        "the device was sent a line after it was refused"
+    );
 }

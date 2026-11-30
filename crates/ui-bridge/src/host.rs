@@ -136,6 +136,8 @@ impl Attached {
 /// A thread that holds more than one of these takes them in this order, and holds none of the
 /// later ones while it takes an earlier one:
 ///
+/// 0. the listener's registry, which a paired device's line is answered under
+///    ([`crate::device_host`]), and which nothing below takes;
 /// 1. [`Served`], the lock a request is answered under;
 /// 2. a session's pending question, which a turn's thread holds while it calls
 ///    [`answered_locally`] through [`crate::device_view::Locally`] and while it sends the question,
@@ -223,6 +225,15 @@ pub struct Setup {
     pub inspection: &'static str,
 }
 
+/// What an approval did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Approved {
+    /// The connection was stopped for the session, and is sent the session's view again.
+    SentAgain,
+    /// The connection was not attached to the session, and may now join it.
+    MayJoin,
+}
+
 /// How a connection ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ended {
@@ -271,6 +282,9 @@ struct Served {
     owners: Owners,
     dispatching: Dispatching,
     sessions: Sessions,
+    /// The project of each session the host opened, as its scope names it, kept while the session is
+    /// listed, so a connection held to a ceiling is told only of the sessions in its workspace.
+    projects: HashMap<String, String>,
     connections: u64,
     /// Told when the answer to a request has been written, so a `session.closed` that follows a
     /// close is never sent before the answer to it.
@@ -319,7 +333,8 @@ impl Host {
     /// As [`Host::serve`], with the connection held to `ceiling`: a session it is attached to that
     /// comes to reach more than the ceiling covers is not shown to it, and cannot be acted on by it,
     /// until the person approves it again ([`Host::approve`]). No client the host starts is held to
-    /// a ceiling; this is the path a paired device's connection takes.
+    /// a ceiling. A paired device's connection is held to one too, and is served through
+    /// [`Host::open_connection`], since the listener reads its lines.
     pub fn serve_held_to(
         &self,
         channel: UnixStream,
@@ -327,30 +342,7 @@ impl Host {
         answers: &[Answer],
         ceiling: Option<Scope>,
     ) -> io::Result<Ended> {
-        let connection = {
-            let mut served = self.lock()?;
-            served.connections += 1;
-            let connection = served.connections;
-            let attached = Attached::start(
-                &self.output,
-                connection,
-                answers,
-                ceiling,
-                &channel,
-                WRITE_PATIENCE,
-            )?;
-            served.answers.insert(connection, answers.to_vec());
-            served.names.insert(connection, name.to_string());
-            if let Ok(mut output) = self.output.lock() {
-                output.insert(connection, attached);
-            }
-            // The ready event names no session, so it goes to this connection alone.
-            self.dispatching.store(connection, Ordering::SeqCst);
-            served.bridge.ready();
-            self.dispatching.store(0, Ordering::SeqCst);
-            connection
-        };
-
+        let connection = self.open_connection(&channel, name, answers, ceiling)?;
         // Read without the lock, so a client that sends nothing holds up no other.
         let mut reader = BufReader::new(channel);
         let ended = loop {
@@ -361,42 +353,119 @@ impl Host {
                 Ok(Next::End) | Err(_) => break Ended::Closed,
                 Ok(Next::Oversized) => break Ended::Oversized,
             };
-            if line.trim().is_empty() {
-                continue;
-            }
-            if !self.attached(connection) {
+            if !self.answer_line(connection, answers, &line)? {
                 break Ended::Unwritable;
             }
-            // The answer is queued and the closes it answers are let go in the same hold of the
-            // lock, so no other connection's answer lets a `session.closed` out before it.
-            let mut served = self.lock()?;
-            match Request::parse(&line) {
-                Ok(request) => {
-                    self.dispatching.store(connection, Ordering::SeqCst);
-                    let outcome = served.dispatch(connection, answers, &request);
-                    self.dispatching.store(0, Ordering::SeqCst);
-                    write_line(&self.output, connection, &response(request.id, outcome));
-                    served.responded();
-                }
-                Err(Unreadable::Answerable { id, failure }) => {
-                    write_line(&self.output, connection, &response(id, Err(failure)));
-                    served.responded();
-                }
-                Err(Unreadable::Unanswerable { .. }) => {}
-            }
         };
-        self.lock()?.lose(connection);
+        self.end_connection(connection)?;
         Ok(ended)
+    }
+
+    /// Begin serving a connection whose lines are written to `channel`, as [`Host::serve_held_to`]
+    /// does, and return its number. Its lines are given to [`Host::answer_line`], and
+    /// [`Host::end_connection`] ends it. This is how a paired device's connection, whose lines the
+    /// listener reads, is served.
+    pub fn open_connection(
+        &self,
+        channel: &UnixStream,
+        name: &str,
+        answers: &[Answer],
+        ceiling: Option<Scope>,
+    ) -> io::Result<u64> {
+        let mut served = self.lock()?;
+        served.connections += 1;
+        let connection = served.connections;
+        let attached = Attached::start(
+            &self.output,
+            connection,
+            answers,
+            ceiling,
+            channel,
+            WRITE_PATIENCE,
+        )?;
+        served.answers.insert(connection, answers.to_vec());
+        served.names.insert(connection, name.to_string());
+        if let Ok(mut output) = self.output.lock() {
+            output.insert(connection, attached);
+        }
+        // The ready event names no session, so it goes to this connection alone.
+        self.dispatching.store(connection, Ordering::SeqCst);
+        served.bridge.ready();
+        self.dispatching.store(0, Ordering::SeqCst);
+        Ok(connection)
+    }
+
+    /// Answer one line `connection` sent, which may give only `answers`. `false` where the host has
+    /// given up on writing to the connection, which is then to end.
+    pub fn answer_line(&self, connection: u64, answers: &[Answer], line: &str) -> io::Result<bool> {
+        if line.trim().is_empty() {
+            return Ok(true);
+        }
+        if !self.attached(connection) {
+            return Ok(false);
+        }
+        // The answer is queued and the closes it answers are let go in the same hold of the lock,
+        // so no other connection's answer lets a `session.closed` out before it.
+        let mut served = self.lock()?;
+        match Request::parse(line) {
+            Ok(request) => {
+                self.dispatching.store(connection, Ordering::SeqCst);
+                let outcome = served.dispatch(connection, answers, &request);
+                self.dispatching.store(0, Ordering::SeqCst);
+                write_line(&self.output, connection, &response(request.id, outcome));
+                served.responded();
+            }
+            Err(Unreadable::Answerable { id, failure }) => {
+                write_line(&self.output, connection, &response(id, Err(failure)));
+                served.responded();
+            }
+            Err(Unreadable::Unanswerable { .. }) => {}
+        }
+        Ok(true)
+    }
+
+    /// The connection numbered `connection` has ended: it leaves every session it was attached to,
+    /// and what each of them asks is put only to the connections still attached that can answer it.
+    pub fn end_connection(&self, connection: u64) -> io::Result<()> {
+        self.lock()?.lose(connection);
+        Ok(())
+    }
+
+    /// The sessions the connection numbered `connection` is stopped for, which it sees nothing of
+    /// until the person approves it ([`Host::approve`]).
+    pub fn stopped_in(&self, connection: u64) -> Vec<String> {
+        let mut stopped: Vec<String> = self
+            .output
+            .lock()
+            .ok()
+            .and_then(|output| {
+                output
+                    .get(&connection)
+                    .map(|attached| attached.suspended.iter().cloned().collect())
+            })
+            .unwrap_or_default();
+        stopped.sort();
+        stopped
     }
 
     /// The person approved, on the host, the session `handle` as it stands for the connection
     /// numbered `connection`, which it went past the ceiling of. The connection's ceiling becomes
     /// what the session holds now, it is sent the session's view again, and it can act on it and
     /// answer in it as before.
-    pub fn approve(&self, connection: u64, handle: &str) -> Result<(), Failure> {
+    pub fn approve(&self, connection: u64, handle: &str) -> Result<Approved, Failure> {
         self.lock()
             .map_err(|_| Failure::new(ErrorCode::Internal, "the host serves no more"))?
             .approve(connection, handle)
+    }
+
+    /// The sessions in the workspace of the connection numbered `connection`, which is held to a
+    /// ceiling, that it is not attached to and may not join because they go past what it is held to
+    /// there, and that the person's approval would let it join, as a device that connected again
+    /// after it was stopped may be kept out of them.
+    pub fn kept_out_of(&self, connection: u64) -> Vec<String> {
+        self.lock()
+            .map(|served| served.kept_out_of(connection))
+            .unwrap_or_default()
     }
 
     /// The scope a new session in `directory` would hold now, which is what a device paired on it
@@ -505,6 +574,7 @@ impl Served {
             owners,
             dispatching,
             sessions: HashMap::new(),
+            projects: HashMap::new(),
             connections: 0,
             after_response: Vec::new(),
             answers: HashMap::new(),
@@ -530,6 +600,7 @@ impl Served {
         }
         let handle = request.optional_string("session");
         if let Some(handle) = &handle {
+            self.in_its_workspace(connection, handle)?;
             self.may_act(connection, handle, operation.method)?;
             self.not_stopped(connection, handle)?;
             self.not_withheld(connection, handle, request)?;
@@ -676,12 +747,80 @@ impl Served {
             .cloned()
     }
 
+    /// Approve `connection`, which is not attached to `handle`, for it as it stands, so it may join
+    /// it: a device that connected again after it was stopped for the session is refused joining it
+    /// until the person approves it there. Refused for a connection held to no ceiling, one that is
+    /// attached, a session outside its workspace, and one its ceiling already lets it join.
+    fn approve_to_join(
+        &mut self,
+        connection: u64,
+        handle: &str,
+        scope: Scope,
+    ) -> Result<Approved, Failure> {
+        let not_stopped =
+            || Failure::bad_request("that connection is not stopped for that session");
+        if self.ceiling_of(connection).is_none() || self.attached_to(handle).contains(&connection) {
+            return Err(not_stopped());
+        }
+        self.in_its_workspace(connection, handle)?;
+        let standing = self.standing_of(handle);
+        // A join is refused while a grant for one turn holds in the session, whatever the
+        // connection is held to, so an approval would let it in nowhere.
+        if !standing.granted.is_empty() {
+            return Err(Failure::new(
+                ErrorCode::NotAllowed,
+                "a fetch or a line run with no sandbox was approved for a turn in that session, so it may not be joined while it is open",
+            ));
+        }
+        if within_ceiling(self.held_in(connection, handle), standing).is_ok() {
+            return Err(Failure::bad_request(
+                "that connection may join that session already",
+            ));
+        }
+        let mut output = self
+            .output
+            .lock()
+            .map_err(|_| Failure::new(ErrorCode::Internal, "the host serves no more"))?;
+        let attached = output
+            .get_mut(&connection)
+            .ok_or_else(|| Failure::new(ErrorCode::NotAllowed, "no connection has that number"))?;
+        attached.approved.insert(handle.to_string(), scope);
+        Ok(Approved::MayJoin)
+    }
+
+    fn kept_out_of(&self, connection: u64) -> Vec<String> {
+        let Some(ceiling) = self.ceiling_of(connection) else {
+            return Vec::new();
+        };
+        let mut kept: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(handle, closing)| {
+                if closing.is_some()
+                    || self.projects.get(*handle) != Some(&ceiling.project)
+                    || self.attached_to(handle).contains(&connection)
+                {
+                    return false;
+                }
+                // Only a session an approval would let it join: not one a grant for one turn holds
+                // in, or one whose scope cannot be read, which `approve` refuses.
+                let standing = self.standing_of(handle);
+                standing.scope.is_some()
+                    && standing.granted.is_empty()
+                    && within_ceiling(self.held_in(connection, handle), standing).is_err()
+            })
+            .map(|(handle, _)| handle.clone())
+            .collect();
+        kept.sort();
+        kept
+    }
+
     /// Lift the stop on `connection` for `handle`, which the person approved on the host. The
     /// connection is held in that session alone to the session's scope now, or the one the host was
     /// last told of while a turn holds the session's state; its ceiling, which holds it in every
     /// other session, does not change. The connection is sent the session's view again and counts again
     /// among those that can answer in it.
-    fn approve(&mut self, connection: u64, handle: &str) -> Result<(), Failure> {
+    fn approve(&mut self, connection: u64, handle: &str) -> Result<Approved, Failure> {
         let scope = self.standing_of(handle).scope.ok_or_else(|| {
             Failure::new(
                 ErrorCode::NotAllowed,
@@ -694,9 +833,7 @@ impl Served {
                 .is_some_and(|attached| attached.suspended.contains(handle))
         });
         if !stopped {
-            return Err(Failure::bad_request(
-                "that connection is not stopped for that session",
-            ));
+            return self.approve_to_join(connection, handle, scope);
         }
         let output = Arc::clone(&self.output);
         let session = handle.to_string();
@@ -716,7 +853,7 @@ impl Served {
             .lock()
             .is_ok_and(|viewed| viewed.contains(handle))
         {
-            return lift();
+            return lift().map(|()| Approved::SentAgain);
         }
         let seen = self.stops.load(Ordering::SeqCst);
         let attached = self.attached_to(handle);
@@ -736,7 +873,7 @@ impl Served {
         let rejoined = self.bridge.attach_view(handle, &kinds, &before, lift);
         self.dispatching.store(0, Ordering::SeqCst);
         self.settle_kinds(handle, seen);
-        rejoined.map(|_| ())
+        rejoined.map(|_| Approved::SentAgain)
     }
 
     /// Kinds this thread worked out for `handle` and set may name those of a connection a turn's
@@ -867,9 +1004,28 @@ impl Served {
             if let Ok(mut owners) = self.owners.lock() {
                 owners.insert(handle.clone(), BTreeSet::from([connection]));
             }
+            if let Some(project) = self.bridge.project_key_of(&handle) {
+                self.projects.insert(handle.clone(), project);
+            }
             self.sessions.insert(handle, None);
         }
+        let mut opened = opened;
+        if self.ceiling_of(connection).is_some() {
+            crate::device_view::opening_for_a_device(&mut opened);
+        }
         Ok(opened)
+    }
+
+    /// Refuse a connection held to a ceiling a request naming a session outside the workspace its
+    /// ceiling names, as a session that does not exist is refused, so a device learns of no session
+    /// in another workspace and has no effect on one.
+    fn in_its_workspace(&self, connection: u64, handle: &str) -> Result<(), Failure> {
+        match self.ceiling_of(connection) {
+            Some(ceiling) if self.projects.get(handle) != Some(&ceiling.project) => {
+                Err(Failure::no_such_session())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Attach `connection` to a session beside any connections already attached.
@@ -953,9 +1109,16 @@ impl Served {
 
     fn describe(&self, connection: u64, answers: &[Answer]) -> Value {
         let owners = self.owners.lock().ok();
+        // A connection held to a ceiling is shown only the sessions in the workspace it covers.
+        let workspace = self.ceiling_of(connection).map(|ceiling| ceiling.project);
         let mut sessions: Vec<_> = self
             .sessions
             .iter()
+            .filter(|(handle, _)| {
+                workspace
+                    .as_ref()
+                    .is_none_or(|workspace| self.projects.get(*handle) == Some(workspace))
+            })
             .map(|(handle, closing)| {
                 let (state, working) = match closing {
                     None => ("open", self.bridge.is_working(handle)),
@@ -1147,6 +1310,11 @@ fn answered_locally(
 fn as_a_device_sees_it(event: &Event) -> Option<(String, Option<u64>)> {
     if !crate::device_view::EVENTS.contains(&event.name) {
         return None;
+    }
+    if event.name == "trust.request" {
+        let mut asked = event.clone();
+        crate::device_view::trust_question_for_a_device(&mut asked.data);
+        return Some((asked.to_value().to_string(), None));
     }
     if !crate::device_view::VIEWS.contains(&event.name) {
         return Some((event.to_value().to_string(), None));
@@ -2312,6 +2480,26 @@ mod tests {
             refused.message
         );
         assert!(!host.attached_to(&handle).contains(&1));
+
+        // Approving the connection there is refused with the reason, since no approval lets a
+        // connection join it while the grant holds, and so the session is not listed as one it
+        // could be approved for.
+        host.projects
+            .insert(handle.clone(), format!("{directory:?}"));
+        if let Some(attached) = host.output.lock().unwrap().get_mut(&1) {
+            attached.ceiling.as_mut().unwrap().project = format!("{directory:?}");
+        }
+        assert!(host.kept_out_of(1).is_empty(), "{:?}", host.kept_out_of(1));
+        let not_approved = host.approve(1, &handle).unwrap_err();
+        assert_eq!(not_approved.code, ErrorCode::NotAllowed);
+        assert!(
+            not_approved
+                .message
+                .contains("may not be joined while it is open"),
+            "{}",
+            not_approved.message
+        );
+        assert!(host.attach(1, &handle).is_err());
     }
 
     /// Where the only scope the host has of a session is one that could not be read, approving a
@@ -2616,7 +2804,7 @@ mod tests {
     }
 
     fn a_host_waiting_on_a_local_only_write() -> Waiting {
-        let (ceiling, _) = a_ceiling_and_a_wider_scope();
+        let (mut ceiling, _) = a_ceiling_and_a_wider_scope();
         let directory = tempfile::tempdir().unwrap();
         let mut host = Served::new(Setup {
             workspaces: Vec::new(),
@@ -2641,6 +2829,10 @@ mod tests {
                 actors: Default::default(),
             },
         );
+        // The session is in the workspace the connection held to a ceiling was paired on.
+        let project = format!("{:?}", directory.path());
+        ceiling.project.clone_from(&project);
+        host.projects.insert(handle.clone(), project);
         host.sessions.insert(handle.clone(), None);
         host.owners
             .lock()
@@ -2667,6 +2859,74 @@ mod tests {
             _clients: clients,
             _directory: directory,
         }
+    }
+
+    /// `instance.info` lists a connection held to a ceiling only the sessions in the workspace its
+    /// ceiling covers, so a device paired on one workspace learns of no session in another, and lists
+    /// a connection held to none every session.
+    #[test]
+    fn a_held_connection_is_listed_only_the_sessions_in_its_workspace() {
+        let waiting = a_host_waiting_on_a_local_only_write();
+        let listed = |connection: u64| -> Vec<Value> {
+            waiting.host.describe(connection, &[])["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|session| session["session"].clone())
+                .collect()
+        };
+        let held_to = |project: String| {
+            let mut output = waiting.host.output.lock().unwrap();
+            output
+                .get_mut(&1)
+                .unwrap()
+                .ceiling
+                .as_mut()
+                .unwrap()
+                .project = project;
+        };
+        held_to(format!("{:?}", waiting._directory.path()));
+        assert_eq!(listed(1), [json!(waiting.handle)]);
+        held_to("\"/elsewhere\"".into());
+        assert!(listed(1).is_empty(), "{:?}", listed(1));
+        assert_eq!(listed(2), [json!(waiting.handle)]);
+    }
+
+    /// A connection held to a ceiling that names a session in another workspace is refused as one
+    /// that names no session is, whatever it asks, so it can neither close nor join such a session
+    /// and cannot tell it exists. A connection held to none is not refused this way.
+    #[test]
+    fn a_held_connection_naming_a_session_in_another_workspace_is_told_there_is_none() {
+        let mut waiting = a_host_waiting_on_a_local_only_write();
+        let host = &mut waiting.host;
+        host.projects
+            .insert(waiting.handle.clone(), "\"/elsewhere\"".into());
+        for method in ["session.close", "session.attach", "session.view.resync"] {
+            let request = Request {
+                id: 1,
+                method: method.into(),
+                params: json!({"session": waiting.handle}),
+            };
+            let refused = host.dispatch(1, &Answer::ALL, &request).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::NoSuchSession, "{method}");
+        }
+        let missing = Request {
+            id: 1,
+            method: "session.close".into(),
+            params: json!({"session": "s99"}),
+        };
+        assert_eq!(
+            host.dispatch(1, &Answer::ALL, &missing).unwrap_err().code,
+            ErrorCode::NoSuchSession
+        );
+        assert!(
+            host.sessions
+                .get(&waiting.handle)
+                .is_some_and(Option::is_none),
+            "the session was closed"
+        );
+        assert!(host.in_its_workspace(2, &waiting.handle).is_ok());
+        host.responded();
     }
 
     /// A held connection's reply to a question it is not offered is refused even when the host has

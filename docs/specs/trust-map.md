@@ -2190,7 +2190,7 @@ answers at every draw. Until then the question says how many rows are left. Wher
 the yes may not be kept, the question says that the answer cannot be kept and that a session started
 here later asks again, names no file, and `y` in the terminal interface trusts this session only and is taken at once; the desktop interface's yes
 there waits on the rows it shows, as above. A no
-writes nothing, and the question once answered offers nothing more.
+writes nothing, and the question once answered offers nothing more. A paired device that answers through the local host is asked as where the yes may not be kept: its question names no file, and its yes trusts that session only and is never kept ([local-host.md](local-host.md#HOST-16)).
 
 **Kept.** A yes writes the rule a yes writes, for this session, and appends one line to
 `~/.bravebot/trusted/<key>.jsonl`, keyed as the other per-directory records are. The key is the
@@ -2257,6 +2257,7 @@ is not read. The narrowing is to what a yes could mean in that directory and not
 grant elsewhere: this directory, this one of the directories that has had that name, and the rule a
 yes writes rather than everything the session went on to record.
 
+`verified-by: bravebot_ui_bridge::device_listener::a_phones_trust_yes_holds_for_its_session_alone_and_stops_it_until_the_person_approves`
 `verified-by: bravebot_agent::trusted::a_kept_answer_is_read_back_by_the_next_session_there`
 `verified-by: bravebot_agent::trusted::an_answer_about_a_directory_with_a_very_long_path_is_kept_read_back_and_forgotten`
 `verified-by: bravebot_agent::trusted::a_long_directory_is_not_answered_by_a_record_kept_for_another_long_directory`

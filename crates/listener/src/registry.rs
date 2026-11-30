@@ -246,6 +246,25 @@ impl Registry {
         }
     }
 
+    /// Run `open` for the device with this key if, at this moment, it is paired and `connection` is
+    /// still its connection, so a connection a newer one replaced is never served. `None` where
+    /// either is not so.
+    pub(crate) fn open<T>(
+        &self,
+        key: &KeyHash,
+        connection: &Connection,
+        open: impl FnOnce(&Device) -> T,
+    ) -> Option<T> {
+        let inner = self.lock();
+        if inner.live.get(key).map(|live| live.id) != Some(connection.0) {
+            return None;
+        }
+        match Self::standing_in(&inner, key).authorizes(Operation::Read) {
+            Verdict::Allowed => inner.devices.get(key).map(open),
+            _ => None,
+        }
+    }
+
     /// Run `answer` for the device with this key if, at this moment, it may do `operation`.
     ///
     /// The check and the answer are made under one lock, so a request is either answered while the
@@ -454,5 +473,31 @@ mod tests {
             .admit([1; 32], device("phone", Grant::Read))
             .unwrap();
         assert_eq!(registry.standing(&[1; 32]), Standing::Paired(Grant::Read));
+    }
+
+    /// A connection a newer one of the same device replaced is not opened, whichever reaches the
+    /// registry first, and the newer one is; a device that is not paired opens none.
+    #[test]
+    fn only_the_connection_a_device_holds_is_opened() {
+        let registry = Registry::new();
+        registry
+            .admit([1; 32], device("phone", Grant::Read))
+            .unwrap();
+        let socket = || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            TcpStream::connect(listener.local_addr().unwrap()).unwrap()
+        };
+        let first = registry.connect(&[1; 32], socket()).unwrap();
+        let second = registry.connect(&[1; 32], socket()).unwrap();
+        assert_eq!(
+            registry.open(&[1; 32], &first, |device| device.name.clone()),
+            None
+        );
+        assert_eq!(
+            registry.open(&[1; 32], &second, |device| device.name.clone()),
+            Some("phone".to_string())
+        );
+        registry.revoke("phone").unwrap();
+        assert_eq!(registry.open(&[1; 32], &second, |_| ()), None);
     }
 }

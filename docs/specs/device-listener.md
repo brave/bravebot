@@ -24,15 +24,16 @@ governs:
   - crates/listener/src/serving_tests.rs
   - crates/listener/src/tls.rs
   - crates/ui-bridge/src/device_link.rs
+  - crates/ui-bridge/src/device_host.rs
   - crates/ui-bridge/tests/device_listener.rs
 documented-by: none (internal: the listener is started by a person from the host's command line and no page says how a phone reaches it yet)
 ---
 
 ## Scope
 
-How the host accepts a connection from a phone: the keys each end names the other by, which connection is served and which is closed, what is decided before anything a device sent is read, and how a phone is paired and what it is answered. The listener is a library the host starts and gives a service to answer with. It depends on no crate that opens a session, so a device is answered only what that service says.
+How the host accepts a connection from a phone: the keys each end names the other by, which connection is served and which is closed, what is decided before anything a device sent is read, how a phone is paired, and how its connection reaches the host. The listener is a library the host starts and gives a service to answer with. It depends on no crate that opens a session, so a device is answered only what that service says.
 
-Not here: which lines a device may send once a real session is shown to it, and what a session shows a device.
+Not here: what the host lets a connection held to a ceiling ask and answer, when it is stopped for a session, and what a session shows it, which are in [local-host.md](local-host.md).
 
 ## Clauses
 
@@ -41,10 +42,11 @@ Not here: which lines a device may send once a real session is shown to it, and 
 
 The listener binds one address that its caller names, and serves each connection on a thread of its own. A connection is TLS 1.3 and no other version. The host shows a self-signed certificate for a P-256 key that it made in memory when it started, and writes that key nowhere. The listener asks the device for a certificate and requires one, and takes any that holds a P-256 key, whoever signed it. A key is named by the SHA-256 hash of its SubjectPublicKeyInfo. That is how a device tells the host's key from another program's, since the person's invitation gives it the hash, and how the host tells one device from another. A certificate that holds another key type, another curve or a point that is not in uncompressed form names no key, and its connection ends. A certificate that is cut short or has a byte changed is read without a panic, and names no key or names the key it holds.
 
-Whether a key is a device is the registry's answer, asked once the handshake is over. The registry is in this process's memory and nowhere else, and a host that restarts has no devices. The listener sends no session ticket and keeps no session, so every connection is a full handshake, and a device that was never paired, or was revoked, cannot return on a ticket it kept. A device has one connection. A connection it makes ends the one it had. Stopping the listener ends every connection, including one that has not finished its handshake or sent its first line, and accepts no more.
+Whether a key is a device is the registry's answer, asked once the handshake is over. The registry is in this process's memory and nowhere else, and a host that restarts has no devices. The listener sends no session ticket and keeps no session, so every connection is a full handshake, and a device that was never paired, or was revoked, cannot return on a ticket it kept. A device has one connection. A connection it makes ends the one it had, and a connection a newer one replaced is not served, whichever reaches the registry first. Stopping the listener ends every connection, including one that has not finished its handshake or sent its first line, and accepts no more.
 
 The certificate is written by this crate, a few dozen bytes of DER, so no certificate library is a dependency of the host. The certificate's own validity dates are not read by either side, since a certificate here stands for a key.
 
+`verified-by: bravebot_listener::registry::only_the_connection_a_device_holds_is_opened`
 `verified-by: bravebot_listener::serving_tests::a_paired_phone_is_answered_and_the_service_is_given_its_record`
 `verified-by: bravebot_listener::serving_tests::a_phone_pinned_to_another_key_refuses_the_host`
 `verified-by: bravebot_listener::serving_tests::a_second_connection_is_a_full_handshake_and_not_a_resumed_session`
@@ -82,8 +84,9 @@ A connection whose key the registry does not hold, one that shows no certificate
 
 The service reads a line first, taking as long as that takes with no lock held, and what it returns is run only if the registry then says the device may do what the line asks. The registry decides that from what the person did on the host and from no byte of the line. A device the registry holds as paired with a grant that covers the operation is allowed. A device with no record, a revoked device whatever grant it held, and a `read` grant asked to control are refused, and the connection ends with nothing sent. The service says, for each line it reads, whether the line asks to read or to control, and the registry is asked about that operation. Which requests are which is decided where requests are offered to a device ([LISTEN-6](#LISTEN-6)), and not by the listener.
 
-The check and the answer, which only builds the lines to send, are made in one hold of the registry's lock. A change the person makes on the host, such as pairing a device again with another grant, waits for a request being answered and so falls before it or after it, never between its check and its answer. The decision is `Standing::authorizes` in `bravebot-core`, which Verus proves equal to its statement. That statement says a request is allowed only for a paired device whose grant covers it.
+The check and the answer, which runs the line on the host ([LISTEN-6](#LISTEN-6)), are made in one hold of the registry's lock. A change the person makes on the host, such as pairing a device again with another grant or revoking it, waits for a request being answered and so falls before it or after it, never between its check and its answer. The service is given the device's record and a way to send the device lines when its connection begins, under the same lock, and lines it sends that way, such as a session's events, need no request. Each line is written whole under one lock, so lines from the service and the host's heartbeat never interleave, and the socket is read with no lock held, so a write to the device never waits on the device sending something. The decision is `Standing::authorizes` in `bravebot-core`, which Verus proves equal to its statement. That statement says a request is allowed only for a paired device whose grant covers it.
 
+`verified-by: bravebot_listener::serving_tests::a_service_sends_a_device_lines_it_did_not_ask_for_while_the_listener_waits_on_it`
 `verified-by: bravebot_core::device::each_standing_gets_the_verdict_the_table_gives`
 `verified-by: bravebot_core::device::a_device_the_host_holds_no_grant_for_is_never_allowed`
 `verified-by: bravebot_core::device::a_read_grant_never_allows_control`
@@ -166,27 +169,31 @@ The window ends when its device is paired, after two minutes, when another is op
 `verified-by: bravebot_listener::pairing_tests::stopping_ends_a_phone_that_has_not_sent_its_first_line`
 `verified-by: bravebot_listener::pairing_tests::stopping_closes_the_window_and_releases_a_phone_waiting_for_its_code`
 `verified-by: bravebot_ui_bridge::device_link::what_the_host_says_of_a_phone_is_drawn_escaped`
-`verified-by: bravebot_ui_bridge::device_listener::a_phone_pairs_through_the_hosts_input_and_is_shown_synthetic_data`
+`verified-by: bravebot_ui_bridge::device_listener::a_phone_pairs_through_the_hosts_input_and_is_served_by_the_host`
 
 <a id="LISTEN-6"></a>
-### LISTEN-6: a paired device is answered with a session that is not real
+### LISTEN-6: a paired device is served by the host as a connection held to its ceiling
 
-A device the person paired is answered by a service that holds no way to a session, a bridge or a tool. Each request asks to read or to control as the host's allowlist says for its method: `session.new`, `session.close`, `turn.send`, `turn.cancel`, `trust.reply` and every other reply the host offers control, the other methods the host offers read, and a method the host does not offer controls, so a method nobody classified is never taken for a read. A line that is not a request the host can read, such as one with no number to answer under, controls too, whatever method it names. A `read` device that sends anything that controls has its connection ended with nothing sent ([LISTEN-3](#LISTEN-3)), and is still paired. `instance.info` reports one session, `synthetic-1`, and says that the connection serves synthetic data, with the device's name and grant. `session.attach` of that session answers an empty view, and any other session is refused with `no_such_session`. For a `control` device, `session.new` answers `synthetic-1` whatever directory it names, and every other control the host offers, with the parameters the host offers it with, is answered `{"synthetic":true}` for `synthetic-1` and `no_such_session` for any other session. None of them changes anything. For a `control` device, every other method, which includes the other reads the host offers, a control with a parameter the host does not offer it with, and `pair.begin`, is refused with `not_allowed`, and a line that is not a request is answered `bad_request` where it has a number to answer under and not answered where it has none. A `read` device asking one of the other reads is refused with `not_allowed` in the same way. A device is therefore shown nothing of what the host's sessions hold, and can start nothing. A line a device sends is never read as something the person typed on the host.
+When a paired device's connection begins, the host opens a connection for it as it does for a client it starts, named with the device's name and held to the ceiling the person approved at pairing ([HOST-15](local-host.md#HOST-15)), and from then on the device is a client of the host under every rule of [local-host.md](local-host.md) and the ones there for a connection held to a ceiling. A `read` device gives no answer, and a `control` device gives every answer the host offers a client: `confirm`, `run`, `fetch`, `ask` and `trust` ([HOST-10](local-host.md#HOST-10)). The host sends the device `agent.ready` when it connects, the answer to each request it allows, and the events of each session the device is attached to, as a device is sent them ([HOST-16](local-host.md#HOST-16)). The host's answer to a line follows each event the host sent before it.
 
-`verified-by: bravebot_ui_bridge::device_link::a_device_is_shown_one_synthetic_session_and_told_it_is_not_real`
-`verified-by: bravebot_ui_bridge::device_link::every_other_method_is_refused`
-`verified-by: bravebot_ui_bridge::device_link::each_request_asks_the_gate_for_the_access_its_method_has`
-`verified-by: bravebot_ui_bridge::device_link::a_control_is_answered_for_the_synthetic_session_and_changes_nothing`
+Each request asks to read or to control as the host's allowlist says for its method: `session.new`, `session.close`, `turn.send`, `turn.cancel`, `trust.reply` and every other reply the host offers control, the other methods the host offers read, and a method the host does not offer controls, so a method nobody classified is never taken for a read. A line that is not a request the host can read, such as one with no number to answer under, controls too, whatever method it names. A `read` device that sends anything that controls has its connection ended with nothing sent ([LISTEN-3](#LISTEN-3)), and the line reaches no session; the device is still paired. A line the gate allows is run on the host while the registry still holds its lock, so a line the person's revoke comes after is not run.
+
+The device's connection on the host ends when its connection to the listener ends, for any reason, and the host then takes the device's answers out of each session it was attached to ([HOST-7](local-host.md#HOST-7)). The connection to the listener ends when the host gives up writing to the device. Where the host listens, the person types `approve NAME SESSION` on the host to let a connected device see a session it was stopped for ([HOST-15](local-host.md#HOST-15)). A device that connected again after it was stopped is approved the same way for the session it may no longer join, except one a grant for one turn holds in ([HOST-15](local-host.md#HOST-15)). A name no device has, a device that is not connected, and a session the device is neither stopped for nor kept out of are refused, with a reason, and change nothing. `devices` lists, under each connected device, the sessions it is stopped for, and the sessions in its workspace it is not attached to, may not join and would be let join by an approval, as a device that connected again after it was stopped may be. The host says whether an approved device is sent the session again or may now join it. A line a device sends is never read as something the person typed on the host.
+
+`verified-by: bravebot_ui_bridge::device_host::each_line_asks_the_gate_for_the_access_its_method_has`
+`verified-by: bravebot_ui_bridge::device_host::a_read_grant_gives_no_answer_and_a_control_grant_gives_each`
 `verified-by: bravebot_ui_bridge::allowlist::each_offered_method_reads_or_controls_as_written_here`
 `verified-by: bravebot_ui_bridge::allowlist::a_method_the_host_does_not_offer_needs_control`
+`verified-by: bravebot_ui_bridge::device_link::approve_reaches_the_devices_and_devices_lists_where_each_is_stopped`
+`verified-by: bravebot_ui_bridge::device_listener::a_phone_pairs_through_the_hosts_input_and_is_served_by_the_host`
 `verified-by: bravebot_ui_bridge::device_listener::a_read_phones_raw_controls_end_its_connection_and_a_control_phones_are_answered`
-`verified-by: bravebot_ui_bridge::device_link::a_line_that_cannot_be_answered_gets_no_answer_and_one_that_can_gets_a_failure`
-`verified-by: bravebot_ui_bridge::device_listener::a_phone_pairs_through_the_hosts_input_and_is_shown_synthetic_data`
+`verified-by: bravebot_ui_bridge::device_listener::a_control_phone_runs_a_turn_and_answers_its_question_and_a_read_phone_watches`
+`verified-by: bravebot_ui_bridge::device_listener::a_phones_trust_yes_holds_for_its_session_alone_and_stops_it_until_the_person_approves`
 
 <a id="LISTEN-7"></a>
 ### LISTEN-7: a device the person revokes is gone at once and is not let back
 
-The person types `revoke NAME` on the host. The host removes the device, ends its connection and says so. The removal and the end of the connection are made in one hold of the registry's lock, which a request being answered also holds, so a request of the device that is being answered finishes, and a request the host has read and not yet run, or has not yet read, is not run: the device is no longer held when it is asked. A device that connects again completes the handshake, since that is how the host learns who it is, and is closed with nothing sent. It is held as revoked and not as a device nobody paired, until the person pairs it again with a new window ([LISTEN-5](#LISTEN-5)), when it is a device again with the grant and workspace that window gave. A name no device has is refused and changes nothing. Pairing, and revoking, are the person's alone: nothing a device sends is read as either.
+The person types `revoke NAME` on the host. The host removes the device, ends its connection and says so. The removal and the end of the connection are made in one hold of the registry's lock, which a request being answered also holds, so a request of the device that is being answered finishes, and a request the host has read and not yet run, or has not yet read, is not run: the device is no longer held when it is asked. A device that connects again completes the handshake, since that is how the host learns who it is, and is closed with nothing sent. It is held as revoked and not as a device nobody paired, until the person pairs it again with a new window ([LISTEN-5](#LISTEN-5)), when it is a device again with the grant and workspace that window gave. Its connection on the host ends too, so a question waiting that only it could answer is refused ([HOST-10](local-host.md#HOST-10)). A name no device has is refused and changes nothing. Pairing, and revoking, are the person's alone: nothing a device sends is read as either.
 
 `verified-by: bravebot_listener::revocation_tests::revoking_a_device_ends_its_connection_and_removes_it`
 `verified-by: bravebot_listener::revocation_tests::a_name_no_device_has_is_not_revoked`
@@ -196,6 +203,7 @@ The person types `revoke NAME` on the host. The host removes the device, ends it
 `verified-by: bravebot_listener::revocation_tests::a_revoked_device_can_be_paired_again_by_the_person`
 `verified-by: bravebot_listener::registry::a_revoked_device_is_not_answered_until_the_person_pairs_it_again`
 `verified-by: bravebot_ui_bridge::device_listener::revoke_on_the_hosts_input_ends_the_phones_connection_and_removes_the_device`
+`verified-by: bravebot_ui_bridge::device_listener::revoking_the_only_phone_that_can_answer_refuses_the_question_waiting`
 
 <a id="LISTEN-8"></a>
 ### LISTEN-8: a command-line phone pairs with a host from its link, for trying the host by hand
