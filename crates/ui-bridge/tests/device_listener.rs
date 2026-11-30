@@ -423,7 +423,8 @@ fn control_frames(project: &std::path::Path, session: &str) -> Vec<(&'static str
 /// connection ended with nothing sent, for each control and for a line that is not a request, and is
 /// still paired and served reads when it connects again. None of them reached the host: the session
 /// the client opened is not closed, nothing is sent in it, and the phone opened no session. A
-/// `control` phone's same frames are each answered by the host.
+/// `control` phone's same frames reach the host, which opens its session and refuses each control
+/// of a session it never opened with `no_such_session`.
 #[test]
 fn a_read_phones_raw_controls_end_its_connection_and_a_control_phones_are_answered() {
     let scratch = Scratch::new();
@@ -490,10 +491,16 @@ fn a_read_phones_raw_controls_end_its_connection_and_a_control_phones_are_answer
     let mut connection = controller.connect(address, key).unwrap();
     for (method, params) in control_frames(&project, "a-session-nobody-opened") {
         let answer = say(&mut connection, method, &params);
-        assert!(
-            answer.get("ok").is_some() || answer.get("error").is_some(),
-            "{method}: {answer}"
-        );
+        // A `control` phone's controls reach the host: it opens a session in its workspace, and a
+        // control of a session the host never opened is refused as one naming no session.
+        if method == "session.new" {
+            assert!(answer["ok"]["session"].is_string(), "{method}: {answer}");
+        } else {
+            assert_eq!(
+                answer["error"]["code"], "no_such_session",
+                "{method}: {answer}"
+            );
+        }
     }
 }
 
