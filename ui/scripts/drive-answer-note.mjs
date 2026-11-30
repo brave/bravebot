@@ -80,8 +80,10 @@ try {
   await shoot(write, 'write-note')
   const before = await sent()
   await write.locator(FIELD).press('Escape')
+  await write.locator(FIELD).waitFor({ state: 'detached', timeout: 5000 })
+  // Waits for a confirm.reply that should never be sent: no event marks a reply that does not
+  // come. The Enter step below shows the counter does count a reply.
   await page.waitForTimeout(200)
-  assert.equal(await write.locator(FIELD).count(), 0, 'Esc closes the field')
   assert.equal(await sent(), before, 'Esc answers nothing')
 
   // Enter refuses the write with the note.
