@@ -98,6 +98,13 @@ pub fn default_limit(moment: Moment) -> Duration {
 /// How often the wait looks up to see whether the process is done.
 const TICK: Duration = Duration::from_millis(50);
 
+/// Whether the person has asked for the work a hook runs beside to stop, read each [`TICK`] while
+/// the hook runs.
+///
+/// A person's own key, set from the interface and read here, so what it decides is the person's.
+/// It is never a function of what a hook printed or how it ended (HOOK-6).
+pub type Stop<'a> = &'a dyn Fn() -> bool;
+
 /// The variable naming the checkout a `checkout-made` hook is run for.
 pub const CHECKOUT_VARIABLE: &str = "BRAVEBOT_CHECKOUT";
 
@@ -574,6 +581,7 @@ impl FileChanged {
                     &self.directory,
                     default_limit(Moment::FileChanged),
                     None,
+                    None,
                 );
                 entry.not_before = now + began.elapsed() + BETWEEN_RUNS;
                 fired.push(Fired {
@@ -721,7 +729,33 @@ pub fn fire_watched(
     limit: Duration,
     watch: &mut dyn FnMut(Watch<'_>),
 ) -> Vec<Fired> {
-    fire_each(hooks, moment, tool, directory, limit, None, watch)
+    fire_each(hooks, moment, tool, directory, limit, None, None, watch)
+}
+
+/// [`fire_watched`], ending the hook that is running once `stop` reads true, and starting no later
+/// one (HOOK-7).
+///
+/// `stop` is the person's own key. A hook the person stopped is ended with every program it started,
+/// as one at its bound is, and is not reported as having failed.
+pub fn fire_watched_until(
+    hooks: &Hooks,
+    moment: Moment,
+    tool: Option<&str>,
+    directory: &Path,
+    limit: Duration,
+    stop: Stop<'_>,
+    watch: &mut dyn FnMut(Watch<'_>),
+) -> Vec<Fired> {
+    fire_each(
+        hooks,
+        moment,
+        tool,
+        directory,
+        limit,
+        None,
+        Some(stop),
+        watch,
+    )
 }
 
 /// Run the hooks attached to [`Moment::CheckoutMade`], in the checkout, each handed the two
@@ -735,6 +769,18 @@ pub fn fire_checkout_made(
     limit: Duration,
     watch: &mut dyn FnMut(Watch<'_>),
 ) -> Vec<Fired> {
+    fire_checkout_made_until(hooks, made, limit, None, watch)
+}
+
+/// [`fire_checkout_made`], ending the hook that is running once `stop` reads true, when there is
+/// one, and starting no later one (HOOK-7).
+pub fn fire_checkout_made_until(
+    hooks: &Hooks,
+    made: Made<'_>,
+    limit: Duration,
+    stop: Option<Stop<'_>>,
+    watch: &mut dyn FnMut(Watch<'_>),
+) -> Vec<Fired> {
     fire_each(
         hooks,
         Moment::CheckoutMade,
@@ -742,11 +788,19 @@ pub fn fire_checkout_made(
         made.checkout,
         limit,
         Some(made),
+        stop,
         watch,
     )
 }
 
 /// Run each hook `moment` selects, one after the other, handing `made` to each where there is any.
+///
+/// Once `stop` reads true, the hook running is ended and no later one is started: the display is
+/// not told about a hook that never began.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the moment's selection, the hook's directory, bound and handed directories, the stop and the display's watcher are each a caller's"
+)]
 fn fire_each(
     hooks: &Hooks,
     moment: Moment,
@@ -754,6 +808,7 @@ fn fire_each(
     directory: &Path,
     limit: Duration,
     made: Option<Made<'_>>,
+    stop: Option<Stop<'_>>,
     watch: &mut dyn FnMut(Watch<'_>),
 ) -> Vec<Fired> {
     if hooks.is_empty() {
@@ -762,19 +817,22 @@ fn fire_each(
     let said = announcement(moment);
     hooks
         .firing(moment, tool)
-        .map(|hook| {
+        .filter_map(|hook| {
+            if stop.is_some_and(|stopped| stopped()) {
+                return None;
+            }
             let program = hook.run().first().cloned().unwrap_or_default();
             watch(Watch::Starting {
                 moment: moment.as_str(),
                 program: &program,
             });
-            let trouble = run(hook, &said, directory, limit, made);
+            let trouble = run(hook, &said, directory, limit, made, stop);
             watch(Watch::Over);
-            Fired {
+            Some(Fired {
                 program,
                 moment: moment.as_str(),
                 trouble,
-            }
+            })
         })
         .collect()
 }
@@ -812,6 +870,7 @@ fn run(
     directory: &Path,
     default: Duration,
     made: Option<Made<'_>>,
+    stop: Option<Stop<'_>>,
 ) -> Option<Trouble> {
     let limit = hook.timeout().unwrap_or(default);
     let (program, arguments) = hook.run().split_first()?;
@@ -886,24 +945,36 @@ fn run(
             Err(problem) => return Some(Trouble::Ended(problem.to_string())),
             Ok(None) => {}
         }
+        // The person's own key. Read the same way the limit is, and ending the hook the same way,
+        // so the programs it started end with it. Nothing is said about it: a stop the person asked
+        // for is not the hook failing.
+        if stop.is_some_and(|stopped| stopped()) {
+            end(&mut child);
+            return None;
+        }
         if started.elapsed() >= limit {
-            // The group first. The child has not been waited for, so its number still names its
-            // group and cannot belong to anything else.
-            #[cfg(unix)]
-            if let Some(group) = i32::try_from(child.id())
-                .ok()
-                .and_then(rustix::process::Pid::from_raw)
-            {
-                rustix::process::kill_process_group(group, rustix::process::Signal::KILL).ok();
-            }
-            let _ = child.kill();
-            // Reaped rather than left. The turn goes on for as long as the session does, and a
-            // hook firing every round would otherwise leave one zombie per round behind it.
-            let _ = child.wait();
+            end(&mut child);
             return Some(Trouble::Stopped(limit));
         }
         std::thread::sleep(TICK);
     }
+}
+
+/// End a hook that is still running, with every program it started, and reap it.
+fn end(child: &mut std::process::Child) {
+    // The group first. The child has not been waited for, so its number still names its group and
+    // cannot belong to anything else.
+    #[cfg(unix)]
+    if let Some(group) = i32::try_from(child.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        rustix::process::kill_process_group(group, rustix::process::Signal::KILL).ok();
+    }
+    let _ = child.kill();
+    // Reaped rather than left. The turn goes on for as long as the session does, and a hook firing
+    // every round would otherwise leave one zombie per round behind it.
+    let _ = child.wait();
 }
 
 #[cfg(test)]

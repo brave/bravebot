@@ -526,6 +526,7 @@ pub fn compact<S: Sink, R: Reporter>(
             None,
             hooked.workspace,
             reporter,
+            Some(cancel),
         );
     }
     done
@@ -2432,6 +2433,7 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
         let session = task.account_session().clone();
         let directory = workspace.root().to_path_buf();
         let notices = std::sync::Arc::clone(&prompt_notices);
+        let cancel = cancel.clone();
         confirmer.alert_when_asking(Some(std::sync::Arc::new(move || {
             // Only a plugin hook already answered yes: this fires with a question on screen.
             let joined = plugin_hooks.joined_without_asking(
@@ -2440,11 +2442,14 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
                 session.plugin_hook_answers(),
                 can_ask_about_hooks,
             );
-            let fired = crate::hooks::fire(
+            let fired = crate::hooks::fire_watched_until(
                 &joined,
                 bravebot_config::hooks::Moment::PromptShown,
                 None,
                 &directory,
+                crate::hooks::default_limit(bravebot_config::hooks::Moment::PromptShown),
+                &|| cancel.is_cancelled(),
+                &mut |_| {},
             );
             let said = trouble_sentences(fired);
             if let Ok(mut held) = notices.lock() {
@@ -2465,6 +2470,7 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
             None,
             workspace,
             reporter,
+            Some(cancel),
         ),
         false => Vec::new(),
     };
@@ -2492,6 +2498,13 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
             ),
             workspace,
             reporter,
+            &|| {
+                cancel.is_cancelled()
+                    || task
+                        .stop
+                        .as_ref()
+                        .is_some_and(bravebot_core::cancel::DelegateStop::is_requested)
+            },
         ),
         false => Vec::new(),
     };
@@ -2548,6 +2561,9 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
             None,
             workspace,
             reporter,
+            // Fired after a cancel by design, so the cancel that ended the turn does not reach it
+            // and it runs to its bound (HOOK-2, HOOK-7).
+            None,
         ),
         false => Vec::new(),
     };
