@@ -201,6 +201,9 @@ pub(super) fn offered_tools<S: Sink>(
         }
         return Ok((addressed, offered));
     };
+    if let Some(inherited) = &task.inherited {
+        return Ok((None, inherited.tools.clone()));
+    }
     let mut offered = tools::for_delegate(
         spec.capabilities(),
         spec.tools(),
@@ -217,7 +220,7 @@ pub(super) fn offered_tools<S: Sink>(
 /// of the tree, its definition did not leave the tool out, and the set its `spawns:` line left
 /// holds a delegate to start. A line whose every name resolved to nothing leaves none, and the
 /// tool's `kind` would then be an empty enumeration (DELEGATE-30).
-fn delegate_may_delegate(
+pub(super) fn delegate_may_delegate(
     spec: &bravebot_core::delegate::DelegateSpec,
     delegates: &Definitions,
 ) -> bool {
@@ -425,6 +428,9 @@ pub(super) fn system_prompt(
     memory: impl Fn(bool, &str) -> String,
 ) -> Prompt {
     let mode = started_in.instruction().unwrap_or_default();
+    if let (Some(_), Some(inherited)) = (&task.delegate, &task.inherited) {
+        return inherited.system.clone();
+    }
     let mut system = Prompt::default();
     match &task.delegate {
         Some(spec) => {

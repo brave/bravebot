@@ -24529,7 +24529,7 @@ fn a_limited_delegate_asked_for_a_program(
 }
 
 /// CLI-26: a delegate is offered the tools the flags left, and a call of its own to one they took
-/// away is refused as an unknown name.
+/// away is refused by the driver as a tool its kind may not call (DELEGATE-35).
 #[cfg(unix)]
 #[test]
 fn a_delegate_is_limited_by_the_flags_the_run_was_given() {
@@ -24561,8 +24561,8 @@ fn a_delegate_is_limited_by_the_flags_the_run_was_given() {
         }
         let answered = answered.expect("the delegate's call was answered with a second request");
         assert!(
-            answered.contains("no such tool 'run'"),
-            "{flags:?}: the delegate's call to run was not refused as an unknown name: {answered}"
+            answered.contains("the checker delegate may not call run;"),
+            "{flags:?}: the delegate's call to run was not refused as one its kind may not call: {answered}"
         );
         assert!(!made, "{flags:?}: the delegate ran a program");
     }

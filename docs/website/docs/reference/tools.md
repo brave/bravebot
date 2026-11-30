@@ -356,7 +356,7 @@ A result touching several files is trusted only if **every one of them** is. Whe
 for make the result quarantined and a mode or a check answers `vet_content` for you, the result says that
 repeating the same search with `read: true` returns it in one call. It says nothing of this where you
 answer `vet_content`, where the call already asked, or where the result is empty or past the output cap.
-A delegate is not offered `read`, and its quarantined result says instead that `read_file` of a path
+A delegate cannot call `read`, and its quarantined result says instead that `read_file` of a path
 offers to vouch for a file nobody vouched for, except where nobody can be asked and the mode does
 not answer the offer.
 A truncated search tells
@@ -664,7 +664,7 @@ Only a file the driver recorded a write to, by the name the delegate typed, can 
 written through a reference or by a program other than through a redirection is not found, a link in
 a file's place is not followed, and a file over 16 MiB or that is not text is left. The file keeps
 the trust label it had in the checkout, so a file written from content nobody vouched for is still
-untrusted in your tree. A delegate is never offered this tool.
+untrusted in your tree. A call to this tool from a delegate is refused.
 
 ## `run`
 
@@ -1030,7 +1030,7 @@ only once the whole body has arrived, so a dropped connection, a stop or a body 
 leaves what was there and no partial file.
 
 The cap is 100 MiB per call and is the [`download.maxBytes`](../customize/configuration.md#downloadmaxbytes)
-setting. A delegate is never offered the tool, and plan mode and the
+setting. A call to the tool from a delegate is refused, and plan mode and the
 [sandbox mode](../security/security.md#confinement) `read-only` refuse it, since it writes a file.
 
 ## `spawn_processor`
@@ -1143,7 +1143,7 @@ A delegate started after the planner has been shown private content (by `read_ou
 `vet_content`, or in a delegate's report) starts holding it too, so what it writes is private. It is
 offered `spawn_processor` as any delegate is.
 
-A delegate is never offered `vet_content`, `ask_user`, `fetch_url` or `download_url`, and the
+A delegate cannot call `vet_content`, `ask_user`, `fetch_url` or `download_url`, and the
 description of `spawn_agent` tells the planner so. Work that needs one of them, such as reading a
 reference whole with `vet_content`, is done by the planner before it delegates or instead of
 delegating. A tool the session does not offer is not named in that sentence.
@@ -1229,15 +1229,15 @@ question about the output, or to you vouching for the command. A quarantined run
 and so does the account the turn gives of a background job that has ended.
 
 Nothing but the report crosses back: the exchange, the tool results and the quarantine end with the
-delegate, and a reference minted inside one names nothing afterwards. A delegate is offered none of
+delegate, and a reference minted inside one names nothing afterwards. A delegate cannot call
 [`ask_user`](#ask_user), a task list, or [`fetch_url`](#fetch_url), so it puts no question of its own
 to you, replaces nothing on your screen, and reaches no host.
-Naming one of those tools anyway is refused rather than run, since a model naming a tool it was never offered
-is ordinary. What it could not settle goes in the report, and the planner asks.
+A call to one of those tools is refused before anything runs or anyone is asked. What it could not
+settle goes in the report, and the planner asks.
 
-A delegate is offered this tool itself, down to three levels below the turn. One at the bottom is
-not offered it, and nor is one whose [definition](../customize/agents.md) names its tools and
-leaves this one out. A call from either anyway is refused. Every delegate in the tree counts against the
+A delegate can call this tool itself, down to three levels below the turn. One at the bottom
+cannot, and nor can one whose [definition](../customize/agents.md) names its tools and
+leaves this one out. A call from either is refused. Every delegate in the tree counts against the
 turn's one ceiling, and each is approved and narrowed by the run that started it.
 
 Fetching is out because a delegate reaching a website would stop you to approve a host for a sub-task

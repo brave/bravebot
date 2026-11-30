@@ -1901,7 +1901,9 @@ removed. The names are those of the tools a turn is offered, and `advisor`.
 The flags only remove. A tool the settings, a definition or a delegate's kind already removed is not
 offered, whatever the flag names. A call to a tool taken away is answered as a name nobody offered
 is, whoever asks and whatever permission mode is in force, so `--dangerously-skip-permissions` does
-not bring one back. The description of `read_git` does not send the planner to `run` where it is gone. `--tools`
+not bring one back. A delegate is sent its parent's tool list, which the flags already limited, and a
+call of its own to a tool taken away is refused by name as one its kind may not call
+([DELEGATE-35](delegation.md#DELEGATE-35)). The description of `read_git` does not send the planner to `run` where it is gone. `--tools`
 offers no tool of an MCP server, and no question about a server's tool list is put to the person.
 
 Both are taken out of the arguments before anything dispatches on them. `--tools` is refused, with

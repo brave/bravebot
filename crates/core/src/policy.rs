@@ -10770,6 +10770,22 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that a delegate named a tool its kind may not call and the call was refused at
+    /// dispatch, before anything ran and before anyone was asked.
+    ///
+    /// The refusal is answered before any other gate sees the call, for the reason
+    /// [`Policy::refuse_write_in_mode`] gives. `kind` is the delegate's kind, fixed by the driver.
+    /// The tool's name is the model's own text, so the reason holds fixed words and the kind only.
+    pub fn refuse_tool_outside_a_delegate(&mut self, kind: &str) {
+        let _ = self.deny(
+            "delegate_tools",
+            Principle::Capability,
+            format!(
+                "the {kind} delegate called a tool its kind may not call, so nothing ran and nobody was asked"
+            ),
+        );
+    }
+
     /// Record that a `run` call asked for reach past the session's profile and the session
     /// refused it (SANDBOX-26, SANDBOX-29).
     ///

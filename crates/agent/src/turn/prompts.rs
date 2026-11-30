@@ -467,7 +467,7 @@ mod tests {
         }
     }
 
-    /// A delegate is never offered `vet_content` (VET-2), so pointing it at that tool sends it to
+    /// A delegate cannot call `vet_content` (VET-2), so pointing it at that tool sends it to
     /// a tool it lacks. A regression that names the tool without checking the list does that.
     #[test]
     fn a_run_not_offered_vet_content_is_not_sent_to_it() {

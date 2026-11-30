@@ -453,7 +453,9 @@ well as the one a person's turn does.
 
 `--system-prompt` replaces the opening of the system prompt, which is the paragraph saying what kind
 of assistant this is, and leaves the rest of the prompt as it is: the instructions for reading a
-tool's output, the facts of INSTR-9, the mode, the goal and every source above.
+tool's output, the facts of INSTR-9, the mode, the goal and every source above. A delegate shares its
+parent's system message ([DELEGATE-35](delegation.md#DELEGATE-35)), so the replaced opening and the
+appended words both reach it in that message.
 
 Both are held by the running process and resolved into each turn's system prompt like every other
 source, so INSTR-5 holds for them: they are not put in the stored conversation, and a session
@@ -559,8 +561,9 @@ A style's words stand in for the opening of the system prompt, as `--system-prom
 ([CLI-19](cli.md#CLI-19), [INSTR-10](#INSTR-10)), and for nothing after it. Where both are present
 the words of `--system-prompt` are used and the style's are not, because a person who typed the flag
 for this run has given the more specific instruction. Every turn of the session carries the style
-in force when it begins, `/loop` ticks and `/goal` rounds included. A delegate is not given one,
-and nothing else reads it: not the aside, the summariser, the goal judge, the classifier that vets
+in force when it begins, `/loop` ticks and `/goal` rounds included. A delegate shares its parent's
+system message ([DELEGATE-35](delegation.md#DELEGATE-35)), so it carries the parent's style words
+there. Nothing else reads it: not the aside, the summariser, the goal judge, the classifier that vets
 a slot, a processor or the planner of a manifest run. A pick made under `--system-prompt` is held and
 the person is told it does not show.
 
@@ -709,6 +712,13 @@ the root adds nothing. The text of the files they name is read on the first turn
 session as on any other, through the trust map. A fork carries the names with the conversation it
 copies ([SESSION-3](sessions.md#SESSION-3)). [INSTR-16](#INSTR-16) reads the files of the same
 record.
+
+A delegate carries a nested `AGENTS.md` only as its parent's system message held it at the start of
+the round that spawned it ([DELEGATE-35](delegation.md#DELEGATE-35)): the delegate's system message is
+the parent's, so a file the parent read earlier in the session is in it where the parent's turn
+began after the read, and a file read in the round that spawned the delegate is in neither. The
+delegate's own reads add nothing to its system message either. The spelling rule above holds for a
+delegate as for its parent.
 
 **Why.** A package in a monorepo has conventions the project's root file cannot state without
 every turn carrying every package's. Reading downward only into directories the planner chose, and

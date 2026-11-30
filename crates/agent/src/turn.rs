@@ -621,6 +621,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             found: Vec::new(),
             delegated: false,
             confined_to: None,
+            delegate: None,
             offered: None,
             servers: None,
             mcp: None,
@@ -2329,6 +2330,7 @@ fn reads_that_run_together(
     repeats: &crate::repeated_call::Repeats,
     confined_to: Option<&[String]>,
     offered: Option<&[bravebot_aichat::protocol::Tool]>,
+    delegate: Option<tools::DelegateCall<'_>>,
     hooks: &bravebot_config::hooks::Hooks,
     plugin_hooks: &crate::plugin_hooks::PluginHooks,
 ) -> usize {
@@ -2337,7 +2339,7 @@ fn reads_that_run_together(
     for call in calls {
         // A `job_output` wait that the hold lets through (TURN-9) is never a read-ahead call, so
         // the loop has already stopped at it before `is_held` is asked, and the two agree.
-        if !tools::can_read_ahead(call, confined_to, offered)
+        if !tools::can_read_ahead(call, confined_to, offered, delegate)
             || hooks
                 .firing(
                     bravebot_config::hooks::Moment::ToolFinished,
@@ -3240,6 +3242,9 @@ where
             return Err(TurnError::Precommit(denial.to_string()));
         }
     };
+    // What a delegate sharing its parent's list may call of it, so each decision below about what
+    // the run holds is made from its own kind and not from the parent's list.
+    let reach = reachable_by_delegate(task, &delegates, workspace, &offered);
 
     // Every built-in outside the fixed core list is held back and offered by name under
     // `load_tool` (TOOL-8). Decided here, before anything is written from the list, so the
@@ -3277,7 +3282,7 @@ where
             .then(|| "propose_plan".to_string()),
     )
     .collect();
-    let mut deferred = match task.every_tool_in_full {
+    let mut deferred = match task.every_tool_in_full || task.inherited.is_some() {
         true => tools::Deferred::default(),
         false => tools::Deferred::split(&mut offered, &named_in_full),
     };
@@ -3288,19 +3293,24 @@ where
     // mode is read once, so the description and the record of what the planner has been told are of
     // the same one; a mode chosen later in the turn is told to the planner as it is chosen
     // (SANDBOX-22).
+    // A delegate that inherited its parent's list sends it as it was, so none of the sections below
+    // is written into it again (DELEGATE-35).
+    let sections = task.inherited.is_none();
     let sandbox_at_start = task.sandbox.get();
-    tools::state_confinement(
-        &mut offered,
-        task.confine_runs,
-        sandbox_at_start,
-        tools::requests_are_accepted(
+    if sections {
+        tools::state_confinement(
+            &mut offered,
             task.confine_runs,
             sandbox_at_start,
-            tools::workspace_is_trusted(policy, workspace),
-        ) && task.permission_mode.answers_requests(),
-        task.permission_mode.nobody_to_ask(),
-    );
-    tools::state_withheld_variables(&mut offered);
+            tools::requests_are_accepted(
+                task.confine_runs,
+                sandbox_at_start,
+                tools::workspace_is_trusted(policy, workspace),
+            ) && task.permission_mode.answers_requests(),
+            task.permission_mode.nobody_to_ask(),
+        );
+        tools::state_withheld_variables(&mut offered);
+    }
 
     // Who answers a read of what a run printed: nobody in a bypass with no screening, a check's
     // word wherever screening is asked for, and a person elsewhere. The first two hold only in a
@@ -3308,31 +3318,32 @@ where
     // `read` to make a round early, and making one would widen what it was confined to, and it
     // has no tool to be pointed at. The mode is read once for each answer and asked again
     // wherever it is used, since the person can leave bypassing while the turn runs.
-    let offers_read_output = offered
-        .iter()
-        .any(|tool| tool.function.name == "read_output");
+    let offers_read_output = offered_names(held_tools(&reach, &offered), "read_output");
     // The same for `vet_content`: it decides whether `fetch_url` and a server's tools are offered
     // a `read` argument, and who answers one.
-    let offers_vet_content = offered_names(&offered, "vet_content");
+    let offers_vet_content = offered_names(held_tools(&reach, &offered), "vet_content");
 
     // A reference sends its holder to `vet_content`, `spawn_processor`, `write_file` and
     // `read_output` only where the list holds them, and so do the descriptions of the tools that
-    // name others. A delegate is never offered the first and a reader the third, and a
+    // name others. A delegate cannot call the first and a reader the third, and a
     // definition's tools line or the command line can leave any of them out of a turn's.
-    let processors = crate::delegate::Processors::of(offered_names(&offered, "spawn_processor"));
+    let processors = crate::delegate::Processors::of(offered_names(
+        held_tools(&reach, &offered),
+        "spawn_processor",
+    ));
     if !offers_vet_content {
         policy.without_vetting();
     }
-    if !offered_names(&offered, "spawn_processor") {
+    if !offered_names(held_tools(&reach, &offered), "spawn_processor") {
         policy.without_spawning();
     }
-    if !offered_names(&offered, "write_file") {
+    if !offered_names(held_tools(&reach, &offered), "write_file") {
         policy.without_writing();
     }
-    if !offered_names(&offered, "run") {
+    if !offered_names(held_tools(&reach, &offered), "run") {
         policy.without_running();
     }
-    if !offered_names(&offered, "read_file") {
+    if !offered_names(held_tools(&reach, &offered), "read_file") {
         policy.without_reading_files();
     }
     if task.permission_mode.nobody_to_ask() {
@@ -3347,19 +3358,25 @@ where
     if !offers_read_output {
         policy.without_reading();
     }
-    tools::state_what_is_beside(&mut offered);
+    if sections {
+        tools::state_what_is_beside(&mut offered);
+    }
     deferred.state_what_is_beside(&offered);
-    tools::state_what_is_held(&mut offered, &deferred.names());
+    if sections {
+        tools::state_what_is_held(&mut offered, &deferred.names());
+    }
     // `run` sends a request to watch something to the built-in skill `watching` (RUN-18); a turn
     // whose catalogue lacks it, or holds a skill of the person's or the project's under that name in
     // its place, or that is offered no `load_skill`, is told the paragraph instead. Decided from
     // where the catalogue's entry came from, which discovery set, and never from its text.
-    tools::state_watching_route(
-        &mut offered,
-        catalogue
-            .get(crate::skills::WATCHING_SKILL)
-            .is_some_and(|skill| skill.source == crate::skills::Source::BuiltIn),
-    );
+    if sections {
+        tools::state_watching_route(
+            &mut offered,
+            catalogue
+                .get(crate::skills::WATCHING_SKILL)
+                .is_some_and(|skill| skill.source == crate::skills::Source::BuiltIn),
+        );
+    }
 
     let setup::ModelForTheTurn {
         pinned_by,
@@ -3405,6 +3422,12 @@ where
         memory,
     );
     let system_text = system.text();
+    let delegate_memory = task
+        .delegate
+        .as_ref()
+        .filter(|_| task.inherited.is_some())
+        .map(|spec| memory(spec.keeps_memory(), spec.definition()))
+        .unwrap_or_default();
 
     // Read context files. Paths come from precommitted routing, so a path is trusted by
     // construction and the read gate can only pass for files the user named.
@@ -3522,6 +3545,42 @@ where
                 );
             }
         }
+    }
+
+    // A delegate that shares its parent's system prompt and tool list is told its kind, its
+    // limits and the tools it cannot call in a message of the driver's, ahead of its task. A
+    // message of its own, so the task's words keep the label they are pushed with. The names are
+    // found from the inputs the dispatch refusal uses.
+    if let (Some(spec), Some(_)) = (&task.delegate, &task.inherited) {
+        let may_delegate = setup::delegate_may_delegate(spec, &delegates);
+        let in_checkout = workspace.checkout().is_some();
+        let cannot_call: Vec<String> = offered
+            .iter()
+            .map(|tool| tool.function.name.clone())
+            .filter(|name| {
+                !tools::delegate_may_call(
+                    name,
+                    spec.capabilities(),
+                    spec.tools(),
+                    may_delegate,
+                    in_checkout,
+                )
+            })
+            .collect();
+        conversation.push_composed_from(
+            Message::user(crate::delegate::brief_for(
+                spec.capabilities(),
+                spec.prompt(),
+                &delegate_memory,
+                may_delegate,
+                processors,
+                spec.budget().is_some(),
+                &cannot_call,
+            )),
+            Composed::Written,
+            Provenance::Driver,
+        );
+        conversation.brief_given();
     }
 
     // The prompt and what came with it are one message, because that is what the user did: they
@@ -3810,7 +3869,7 @@ where
             ..account
         });
     }
-    if let Some((offer, _)) = &mcp {
+    if let Some((offer, _)) = mcp.as_ref().filter(|_| sections) {
         offered.extend(offer.functions());
     }
     // One loader for the built-ins held back and the server tools offered by name (TOOL-8,
@@ -3821,7 +3880,7 @@ where
         .filter(|(offer, _)| offer.is_deferred())
         .map(|(offer, _)| offer.unloaded())
         .unwrap_or_default();
-    if deferred.holds_any() || !servers_unloaded.is_empty() {
+    if sections && (deferred.holds_any() || !servers_unloaded.is_empty()) {
         tools::offer_tool_loader(&mut offered, &deferred.names(), &servers_unloaded);
     }
 
@@ -3832,16 +3891,16 @@ where
     // `--tools` offers in full what it names, so the answer is the same after a load. A server's
     // tool loaded later is never one of these. The mode can change while the turn runs, and is
     // read where the nudge is decided.
-    let may_write = tools::offer_writes(&offered);
-    let may_run = tools::offer_runs(&offered);
+    let may_write = tools::offer_writes(held_tools(&reach, &offered));
+    let may_run = tools::offer_runs(held_tools(&reach, &offered));
     // The same question in the form the refusals read it in: a tool that will not answer may say
     // to use `run` only where this turn has one to use.
-    let running = tools::Running::on(&offered);
+    let running = tools::Running::on(held_tools(&reach, &offered));
     // Which of the tools that results and refusals name this turn's list holds, so none of that
     // text names one the list lacks (TOOL-6). What the turn holds back for `load_tool` is named
     // only beside `load_tool`, in a result whose situation is the held tool's (TOOL-8). Kept on
     // the rounds' state, since a load moves a tool from the second set to the first.
-    let beside = tools::Beside::on(&offered).with_loadable(&deferred.names());
+    let beside = tools::Beside::on(held_tools(&reach, &offered)).with_loadable(&deferred.names());
     // The pipelines this turn leaves running. Held here so they end here: dropping this kills
     // whatever is still going, which is what keeps a background job from outliving the turn that
     // started it and becoming an effect nobody is watching.
@@ -4097,23 +4156,71 @@ fn offered_names(offered: &[bravebot_aichat::protocol::Tool], name: &str) -> boo
     offered.iter().any(|tool| tool.function.name == name)
 }
 
+/// The tools of a delegate that shares its parent's list which its own kind may call, found from
+/// the same fixed inputs the dispatch refusal uses ([`tools::delegate_may_call`]), or `None` for
+/// any other turn, whose list is what it can call.
+fn reachable_by_delegate(
+    task: &Task,
+    delegates: &bravebot_core::delegate::Definitions,
+    workspace: &Workspace,
+    offered: &[bravebot_aichat::protocol::Tool],
+) -> Option<Vec<bravebot_aichat::protocol::Tool>> {
+    let spec = task.delegate.as_ref()?;
+    task.inherited.as_ref()?;
+    let may_delegate = setup::delegate_may_delegate(spec, delegates);
+    let in_checkout = workspace.checkout().is_some();
+    Some(
+        offered
+            .iter()
+            .filter(|tool| {
+                tools::delegate_may_call(
+                    &tool.function.name,
+                    spec.capabilities(),
+                    spec.tools(),
+                    may_delegate,
+                    in_checkout,
+                )
+            })
+            .cloned()
+            .collect(),
+    )
+}
+
+/// What a decision about the tools a run holds reads: the list a delegate may call where it shares
+/// its parent's list, and the offered list otherwise.
+fn held_tools<'a>(
+    reach: &'a Option<Vec<bravebot_aichat::protocol::Tool>>,
+    offered: &'a [bravebot_aichat::protocol::Tool],
+) -> &'a [bravebot_aichat::protocol::Tool] {
+    reach.as_deref().unwrap_or(offered)
+}
+
 /// Who holds a picture this run has just been handed, for the rows its person is shown about it.
 ///
 /// Decided from whether the run is a delegate and from the tools it was offered, which are the
 /// driver's own, and from nothing the picture holds. The rows can say only what those tools can do
-/// about looking at the picture: a delegate is never offered `vet_content`, and a turn addressed to
+/// about looking at the picture: a delegate cannot call `vet_content`, and a turn addressed to
 /// a definition or limited by the command line may be offered neither it nor `write_file`.
 fn holder_of_a_picture(
     task: &Task,
     offered: &[bravebot_aichat::protocol::Tool],
 ) -> crate::report::Holder {
     let writes = offered_names(offered, "write_file");
-    match task.delegate {
+    match &task.delegate {
         None => crate::report::Holder::Session {
             vets: offered_names(offered, "vet_content"),
             writes,
         },
-        Some(_) => crate::report::Holder::Delegate { writes },
+        Some(spec) => crate::report::Holder::Delegate {
+            writes: writes
+                && tools::delegate_may_call(
+                    "write_file",
+                    spec.capabilities(),
+                    spec.tools(),
+                    false,
+                    false,
+                ),
+        },
     }
 }
 
@@ -4486,11 +4593,21 @@ where
             // is read at once. The calls before it have finished and the ones after it have
             // not started, so this is the only place the run can be told apart from the rest.
             if index >= examined {
+                let may_delegate = task
+                    .delegate
+                    .as_ref()
+                    .is_some_and(|spec| setup::delegate_may_delegate(spec, policy.delegates()));
                 let reads = reads_that_run_together(
                     &completion.calls[index..],
                     &state.repeats,
                     task.confined_to(addressed.as_ref()),
                     Some(&state.offered),
+                    task.delegate.as_ref().map(|spec| tools::DelegateCall {
+                        capabilities: spec.capabilities(),
+                        may_delegate,
+                        in_checkout: workspace.checkout().is_some(),
+                        kind: spec.kind().as_str(),
+                    }),
                     hooks,
                     plugin_hooks,
                 );
@@ -4575,6 +4692,10 @@ where
                 false => Vec::new(),
             };
             let (quarantine, reads) = conversation.for_a_tool();
+            let delegate_may_delegate = task
+                .delegate
+                .as_ref()
+                .is_some_and(|spec| setup::delegate_may_delegate(spec, policy.delegates()));
             // Used only while the context is what it was when the read ran. A call after one
             // whose result the planner was shown runs under the context that result left, and
             // the read was taken under the one before it.
@@ -4597,6 +4718,7 @@ where
                         &request.messages,
                         &typed,
                         &arrival,
+                        delegate_may_delegate,
                     ),
                     &mut asking,
                     reporter,
@@ -4624,6 +4746,10 @@ where
                 inputs,
                 plan,
                 state,
+                match &grown {
+                    Some((system, _)) => system,
+                    None => &plan.system,
+                },
                 reporter,
                 delegates,
                 confirming,
@@ -12267,6 +12393,7 @@ mod tests {
                     &repeats,
                     None,
                     None,
+                    None,
                     hooks,
                     &crate::plugin_hooks::PluginHooks::default(),
                 )
@@ -12306,6 +12433,7 @@ mod tests {
                     &repeats,
                     None,
                     None,
+                    None,
                     &none,
                     &crate::plugin_hooks::PluginHooks::default(),
                 ),
@@ -12318,6 +12446,7 @@ mod tests {
                 reads_that_run_together(
                     &same(3),
                     &after_two,
+                    None,
                     None,
                     None,
                     &none,
@@ -12343,6 +12472,7 @@ mod tests {
                     &calls(&["list_files", "search"]),
                     &repeats,
                     confined_to,
+                    None,
                     None,
                     &none,
                     &crate::plugin_hooks::PluginHooks::default(),

@@ -889,7 +889,8 @@ write in the checkout has distrusted it since, and written to the same path in t
 directory through the gate a `write_file` takes: the credential scan, the permission rules and the
 single question per path. The question is asked wherever the trust map's table would ask nothing,
 and the person is shown the difference from their file as it is now. The trail records an apply
-that brought a file back ([CHECKOUT-19](#CHECKOUT-19)), and a delegate is not offered the tool.
+that brought a file back ([CHECKOUT-19](#CHECKOUT-19)), and a call to the tool from a delegate is
+refused at dispatch ([DELEGATE-35](delegation.md#DELEGATE-35)).
 
 The driver records the names the session wrote in the working directory, by the spelling the
 planner typed, in the order the writes were made, and a checkout remembers how many there had been
@@ -1178,18 +1179,20 @@ once for each `apply_checkout` call that brought a file back, and not for one th
 `verified-by: bravebot_agent::turn::declining_the_question_brings_nothing_back`
 
 <a id="CHECKOUT-20"></a>
-### CHECKOUT-20: a delegate in a checkout is offered no `lsp`
+### CHECKOUT-20: a delegate in a checkout is listed `lsp` and cannot call it
 
 The session's language servers are rooted at the working directory and shared with its delegates
 ([LSP-9](tools/lsp.md#LSP-9)), so a path in a checkout is outside the workspace for them
-([LSP-4](tools/lsp.md#LSP-4)). A delegate in a checkout is not offered `lsp`, and the answer to the
-spawn says so.
+([LSP-4](tools/lsp.md#LSP-4)). A delegate in a checkout is sent `lsp` in its tool list, as it is sent its
+parent's whole list, and a call to it is refused at dispatch ([DELEGATE-35](delegation.md#DELEGATE-35)); its
+brief names it among the tools it cannot call. The answer to the spawn says it is not offered `lsp`.
 
 **Why not a server per checkout.** It costs a second index and a second approval
 ([LSP-5](tools/lsp.md#LSP-5)), and is left for a later change.
 
-Built. A delegate in a checkout is given no language servers, is not offered the `lsp` tool
-whatever its kind holds, and the answer to the spawn says so.
+Built. A delegate in a checkout is given no language servers, and a call it makes to the `lsp` tool
+whatever its kind holds is refused at dispatch, since the tool is listed and not callable there.
+The answer to the spawn says it is not offered `lsp`.
 
 `verified-by: bravebot_agent::turn::a_delegate_given_a_checkout_writes_there_and_not_in_the_working_directory`
 `verified-by: bravebot_agent::turn::a_delegate_in_a_checkout_is_offered_no_lsp`

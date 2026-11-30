@@ -55,7 +55,7 @@ the planner and nothing at all to the person being asked about it.
 <a id="VET-2"></a>
 ### VET-2: what it refuses
 
-A reference to nothing, since there is nothing to check or to show. A call from a delegate, which is neither offered the tool nor answered when it names it anyway. And
+A reference to nothing, since there is nothing to check or to show. A call from a delegate, which has the tool in its list and is refused at dispatch ([DELEGATE-35](../delegation.md#DELEGATE-35)). And
 a picture, a PDF included, in the cases [VET-4](#VET-4) lists and in no others: otherwise a check
 looks at the file itself ([CHECK-15](../vetting.md#CHECK-15)) and the person is handed a copy of it.
 
@@ -66,7 +66,7 @@ an attachment.
 A reference to a file nothing has read yet is opened rather than refused: naming one is the
 ordinary way for the planner to ask about a file it may not read.
 
-**Why a delegate is not offered it.** The prompt belongs to the person who set the sub-task going,
+**Why a delegate cannot call it.** The prompt belongs to the person who set the sub-task going,
 about content they never asked to see, in the middle of work they are not reading. What crosses
 back from a delegate is [delegation.md](../delegation.md)'s question, and this would put bytes
 into a context nobody at the keyboard is watching. The rows a person is shown for a picture a
@@ -168,8 +168,8 @@ check made, as it answers yes, unshown, to the same prompt about text
 ([MODE-4](../permission-modes.md#MODE-4)). That mode is somebody saying in advance that nothing is
 to be asked, and a picture is not an exception they were offered.
 
-**Where it is refused, whatever a check would say.** A delegate is still neither offered the tool
-nor answered. A session whose model the gateway's roster lists inputs for, and not the one this file
+**Where it is refused, whatever a check would say.** A call from a delegate is still refused
+at dispatch. A session whose model the gateway's roster lists inputs for, and not the one this file
 needs, refuses before a check is made: `image` for a raster picture and `file` for a PDF, in the
 roster's own words. The check runs on that model, and a promotion would put the file into every
 request after it. That roster is the only place this is known from: one that says nothing about a

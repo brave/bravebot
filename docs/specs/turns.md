@@ -1037,8 +1037,8 @@ whether the run was started where a question reaches nobody.
 **`vet_content` is named only where it is offered.** A turn offered `vet_content` is told to call it
 for a reference the task needs read, and to say a file needs vouching for only where it was refused.
 A turn not offered it, because a definition's `tools:` line or the command line left it out, is told
-nothing about it. A delegate is never offered it ([VET-2](tools/vet-content.md)) and is given none
-of this text.
+nothing about it. A delegate holds its parent's system message ([DELEGATE-35](delegation.md#DELEGATE-35)),
+so it holds this text where its parent does, and a call it makes to `vet_content` is refused at dispatch.
 
 **A run nobody answers is told what to write.** A one-shot run that is not reading lines
 ([ASK-7](tools/ask-user.md#ASK-7)) is told not to end its reply on a question, and to say in its
