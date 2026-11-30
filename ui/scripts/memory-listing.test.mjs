@@ -1,0 +1,70 @@
+// The answer to `memory.list` (MEMORY-12) as the desktop window reads and words it. The faults
+// these reject are a standing worded unlike the terminal's `/memory`, a withheld path whose record
+// is not mentioned, a malformed or older answer taken for a listing, and the left-in-home note lost.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { buildSync } from 'esbuild'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+
+const require = createRequire(import.meta.url)
+const ui = fileURLToPath(new URL('..', import.meta.url))
+const load = (contents) => {
+  const source = buildSync({ stdin: { contents, resolveDir: ui, loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'cjs' }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  return module.exports
+}
+
+const { parseMemoryListing, standingSentence, leftSentence } = load("export * from './src/shared/memory-listing'")
+
+const entry = (name, standing, recorded = false) => ({ name, path: `/work/.bravebot/memory/${name}.md`, standing, recorded })
+
+test('a full answer is read as it is', () => {
+  const answer = {
+    memories: [entry('a', 'withheld'), entry('b', 'withheld', true), entry('c', 'notRead'), entry('d', 'empty'), entry('e', 'kept')],
+    left: ['f'],
+  }
+  assert.deepEqual(parseMemoryListing(answer), answer)
+  assert.deepEqual(parseMemoryListing({ memories: [], left: [] }), { memories: [], left: [] })
+})
+
+test('a malformed or older answer is no listing', () => {
+  for (const value of [null, undefined, 'memories', 3, [], {}, { memories: [] }, { left: [] }, { memories: {}, left: [] }, { memories: [], left: 'f' }]) {
+    assert.equal(parseMemoryListing(value), null, JSON.stringify(value))
+  }
+})
+
+test('an entry with an unknown standing or a wrong field is dropped', () => {
+  const kept = entry('e', 'kept')
+  const listing = parseMemoryListing({
+    memories: [entry('x', 'trusted'), { ...entry('y', 'kept'), recorded: 'no' }, { ...entry('z', 'kept'), path: 4 }, null, kept],
+    left: ['f', 7],
+  })
+  assert.deepEqual(listing, { memories: [kept], left: ['f'] })
+})
+
+test('each standing says what the terminal says', () => {
+  assert.equal(standingSentence(entry('a', 'withheld')), 'Withheld, since the map does not trust that path')
+  assert.equal(
+    standingSentence(entry('b', 'withheld', true)),
+    'Withheld, since a write left that path untrusted and the record of it still names the path',
+  )
+  assert.equal(standingSentence(entry('c', 'notRead')), 'Not read, since it is a link, is reached through one or is not a file')
+  assert.equal(standingSentence(entry('d', 'empty')), 'Nothing kept there yet')
+  assert.equal(standingSentence(entry('e', 'kept')), 'A file is kept there')
+})
+
+test('the record is named only where the path is withheld', () => {
+  for (const standing of ['notRead', 'empty', 'kept']) {
+    assert.equal(standingSentence(entry('a', standing, true)), standingSentence(entry('a', standing)), standing)
+  }
+})
+
+test('the definitions left without a memory are named in one note', () => {
+  assert.equal(leftSentence([]), null)
+  assert.equal(
+    leftSentence(['notes-keeper', 'scribe']),
+    "Definitions that keep no memory because this session's working directory is your home directory, or is ~/.bravebot or inside it: notes-keeper, scribe. Start bravebot in a project directory to give them one",
+  )
+})
