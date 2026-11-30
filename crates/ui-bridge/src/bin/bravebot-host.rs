@@ -309,6 +309,10 @@ fn start_link(
     use std::io::IsTerminal;
     let say: bravebot_ui_bridge::device_link::Say =
         std::sync::Arc::new(|line| eprintln!("bravebot-host: {line}"));
+    // Each paired device's connection is served by the host, held to the ceiling its pairing set.
+    let devices = std::sync::Arc::new(bravebot_ui_bridge::device_host::Hosted::new(
+        std::sync::Arc::clone(host),
+    ));
     let host = std::sync::Arc::clone(host);
     let ceiling_of: bravebot_ui_bridge::device_link::CeilingOf =
         std::sync::Arc::new(move |workspace| host.scope_of_a_new_session(workspace));
@@ -318,6 +322,7 @@ fn start_link(
         std::io::stderr().is_terminal(),
         say,
         ceiling_of,
+        devices,
     ) {
         Ok(link) => {
             eprintln!("bravebot-host: {}", link.listening());
@@ -346,13 +351,13 @@ fn say_in_answer(link: Option<&bravebot_ui_bridge::device_link::Link>, line: &st
         }
         None if matches!(
             line.split_whitespace().next(),
-            Some("pair" | "confirm" | "devices" | "revoke")
+            Some("pair" | "confirm" | "devices" | "approve" | "revoke")
         ) =>
         {
             eprintln!("bravebot-host: start the host with --listen ADDR:PORT to pair a device");
         }
         None => eprintln!(
-            "bravebot-host: type `launch NAME` or `quit`, or where it listens `pair`, `confirm`, `devices` or `revoke`"
+            "bravebot-host: type `launch NAME` or `quit`, or where it listens `pair`, `confirm`, `devices`, `approve` or `revoke`"
         ),
     }
 }

@@ -399,6 +399,12 @@ impl Bridge {
         }
     }
 
+    /// The project of the session `handle`, as a scope names it ([`bravebot_core::scope::Scope`]'s
+    /// `project`), or `None` for a session that is not open.
+    pub fn project_key_of(&self, handle: &str) -> Option<String> {
+        self.open.get(handle).map(|open| scope::key(&open.project))
+    }
+
     /// The scope the open session `handle` holds now, read under the settings its next turn reads,
     /// or `None` where it is not open or a turn holds its state.
     pub fn scope_of_session(
@@ -3855,8 +3861,12 @@ impl Bridge {
         self.emitter
             .view_trusted(&handle, Acting::from(actor.as_deref()));
         // The question is answered, so what it offered is spent. Offered only where the answer may
-        // be written and later honoured, so a directory it may not be kept about writes nothing.
-        let keeping = open.keeping.take();
+        // be written and later honoured, so a directory it may not be kept about writes nothing. A
+        // device's yes holds for this session alone and is never kept (decision 17).
+        let keeping = open
+            .keeping
+            .take()
+            .filter(|_| self.replier == crate::running::Replier::Local);
         // The entry says what the question said (RUN-5): a yes to a window that did not show the
         // sentence is kept without it.
         let kept = trusted::keep_a_yes(keeping.as_ref(), trusted, &named, said_confined_lines);

@@ -4,37 +4,23 @@
 // You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The host's network listener as the host process runs it: started with `--listen`, driven by what
-//! the person types on the host, and answering a device with synthetic data.
+//! the person types on the host, and serving each paired device's connection through [`Devices`],
+//! which the host process gives it.
 //!
-//! Nothing here reaches [`crate::host::Host`] or a bridge. A paired device is given a session that
-//! does not exist, which says so, so the transport, the pairing and the grants can be used before the
-//! decisions that let a device see a real session are built (LISTEN-6). Whether a request reads or
-//! controls is the host's allowlist's answer for its method ([`allowlist::access_of`]). What the
-//! person types on the host is the only way a device is paired or removed, and what a device sends is
-//! never read as a command.
+//! What the person types on the host is the only way a device is paired, approved for a session or
+//! removed, and what a device sends is never read as a command.
 
-use crate::allowlist::{self, Access};
-use crate::protocol::{ErrorCode, Failure, Request, Unreadable, response};
 use bravebot_core::device::Grant;
 use bravebot_core::scope::{Approvals, Confinement, Field, Reads, Scope, Writes};
 use bravebot_listener::identity::{Identity, KeyHash};
 use bravebot_listener::invitation::{self, Announcement, Invitations, Terms};
 use bravebot_listener::limits::Limits;
-use bravebot_listener::registry::{Device, Registry};
-use bravebot_listener::server::{Listener, PerLine, Prepared, Serving};
-use serde_json::{Value, json};
+use bravebot_listener::registry::Registry;
+use bravebot_listener::server::{Listener, Service};
 use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// The one session a device is shown.
-const SESSION: &str = "synthetic-1";
-
-/// Answers a device from nothing but its own record and the request: a session that is not real, a
-/// fixed answer to each control the host offers, which changes nothing, and a refusal of everything
-/// else.
-pub struct Synthetic;
 
 fn grant_word(grant: Grant) -> &'static str {
     match grant {
@@ -43,71 +29,27 @@ fn grant_word(grant: Grant) -> &'static str {
     }
 }
 
-impl Serving for Synthetic {
-    /// The line is read here, with no lock held, and what is returned only builds the answer. A line
-    /// that is not a request asks to control, so a `read` device is let through only with a request
-    /// the allowlist says reads.
-    fn prepare<'a>(&'a self, line: &'a str) -> Prepared<'a> {
-        let request = match Request::parse(line) {
-            Ok(request) => request,
-            Err(Unreadable::Answerable { id, failure }) => {
-                return Prepared::new(Access::Control, move |_| {
-                    vec![response(id, Err(failure)).to_string()]
-                });
-            }
-            Err(Unreadable::Unanswerable { .. }) => {
-                return Prepared::new(Access::Control, |_| Vec::new());
-            }
-        };
-        let access = allowlist::access_of(&request.method);
-        Prepared::new(access, move |device| answer(device, &request))
-    }
+/// What serves a paired device's connections, and what the person's `approve` reaches. The host
+/// process gives the host's own ([`crate::device_host::Hosted`]).
+pub trait Devices: Service {
+    /// Let the connected device named `device` see the session `session` again, which went past its
+    /// ceiling, or say why not.
+    fn approve(&self, device: &str, session: &str) -> Result<Approval, String>;
+    /// The sessions the connected device named `device` is stopped for. None for a device that is
+    /// not connected.
+    fn stopped_in(&self, device: &str) -> Vec<String>;
+    /// The sessions in its workspace that the connected device named `device` is not attached to
+    /// and may not join, as a device that connected again after it was stopped is kept out of them.
+    fn kept_out_of(&self, device: &str) -> Vec<String>;
 }
 
-/// The answer to a request from `device`.
-fn answer(device: &Device, request: &Request) -> Vec<String> {
-    let session = request.params.get("session").and_then(Value::as_str);
-    let outcome = match request.method.as_str() {
-        "instance.info" => Ok(json!({
-            "synthetic": true,
-            "device": {"name": device.name, "grant": grant_word(device.grant)},
-            "sessions": [{"handle": SESSION, "state": "open", "attached": false}],
-        })),
-        "session.attach" if session == Some(SESSION) => {
-            Ok(json!({"version": 1, "sequence": 1, "omitted": 0}))
-        }
-        "session.attach" => Err(no_such_session()),
-        method if allowlist::access_of(method) == Access::Control => controlled(request, session),
-        _ => Err(synthetic_only()),
-    };
-    vec![response(request.id, outcome).to_string()]
-}
-
-/// A control the host offers, with the parameters it offers it with, answered without doing anything:
-/// `session.new` names the synthetic session, whatever directory it names, and every other control of
-/// the synthetic session is answered as done. A control of another session has no session, and a
-/// method the host does not offer is refused.
-fn controlled(request: &Request, session: Option<&str>) -> Result<Value, Failure> {
-    allowlist::check(request).map_err(|_| synthetic_only())?;
-    match request.method.as_str() {
-        "session.new" => Ok(json!({"session": SESSION, "synthetic": true})),
-        _ if session == Some(SESSION) => Ok(json!({"synthetic": true})),
-        _ => Err(no_such_session()),
-    }
-}
-
-fn no_such_session() -> Failure {
-    Failure::new(
-        ErrorCode::NoSuchSession,
-        "this connection serves one synthetic session",
-    )
-}
-
-fn synthetic_only() -> Failure {
-    Failure::new(
-        ErrorCode::NotAllowed,
-        "this connection serves synthetic data only",
-    )
+/// What approving a device for a session did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Approval {
+    /// It was stopped there, and is sent the session again.
+    SentAgain,
+    /// It was kept out, and may join the session now.
+    MayJoin,
 }
 
 /// Where the host's words about a pairing go.
@@ -130,6 +72,7 @@ pub struct Link {
     workspaces: Vec<PathBuf>,
     draws_codes: bool,
     ceiling_of: CeilingOf,
+    devices: Arc<dyn Devices>,
 }
 
 /// The scope a new session in a workspace would hold now, which a device paired on it is approved
@@ -161,13 +104,15 @@ impl Link {
     /// Listen on `address`, which names one interface. `workspaces` are the directories a device
     /// may be given a grant on. `draws_codes` is whether the person's terminal can show a QR code.
     /// What the host has to say about a pairing as it goes is given to `say`. `ceiling_of` gives
-    /// the limits a device paired on a workspace is approved for.
+    /// the limits a device paired on a workspace is approved for, and `devices` serves each paired
+    /// device's connection.
     pub fn start(
         address: SocketAddr,
         workspaces: &[PathBuf],
         draws_codes: bool,
         say: Say,
         ceiling_of: CeilingOf,
+        devices: Arc<dyn Devices>,
     ) -> Result<Self, StartError> {
         if address.ip().is_unspecified() {
             return Err(StartError::Unspecified);
@@ -181,7 +126,7 @@ impl Link {
             &identity,
             Arc::clone(&registry),
             Arc::clone(&invitations),
-            Arc::new(PerLine(Arc::new(Synthetic))),
+            Arc::clone(&devices) as Arc<dyn Service>,
             Limits::default(),
         )
         .map_err(StartError::Bind)?;
@@ -195,6 +140,7 @@ impl Link {
                 .collect(),
             draws_codes,
             ceiling_of,
+            devices,
         })
     }
 
@@ -232,6 +178,7 @@ impl Link {
             "confirm" => Some(vec![Said::Line(self.confirm(&rest))]),
             "devices" => Some(self.devices().into_iter().map(Said::Line).collect()),
             "revoke" => Some(vec![Said::Line(self.revoke(&rest))]),
+            "approve" => Some(vec![Said::Line(self.approve(&rest))]),
             _ => None,
         }
     }
@@ -337,6 +284,34 @@ impl Link {
         }
     }
 
+    /// `approve NAME SESSION`: let the device see a session that went past its ceiling. It is held to
+    /// what the session reaches now in that session alone, and every other session is still measured
+    /// against its ceiling.
+    fn approve(&self, arguments: &[&str]) -> String {
+        let [name, session] = arguments else {
+            return "type `approve NAME SESSION`, with the name of a device and a session `devices` lists it as stopped in or kept out of".to_string();
+        };
+        if !self
+            .registry
+            .devices()
+            .iter()
+            .any(|(_, device)| device.name == *name)
+        {
+            return format!("no device has that name: {name}");
+        }
+        match self.devices.approve(name, session) {
+            Ok(Approval::SentAgain) => format!(
+                "approved {name} for {} as it stands; {name} is sent the session again",
+                drawn(session)
+            ),
+            Ok(Approval::MayJoin) => format!(
+                "approved {name} for {} as it stands; {name} may join it now",
+                drawn(session)
+            ),
+            Err(why) => format!("{name} is not approved for {}: {why}", drawn(session)),
+        }
+    }
+
     /// `devices`: each device paired, with its grant and whether it is connected.
     fn devices(&self) -> Vec<String> {
         let devices = self.registry.devices();
@@ -358,7 +333,18 @@ impl Link {
                     },
                     invitation::spoken(key)
                 );
-                std::iter::once(about).chain(
+                let held_back = |sessions: Vec<String>, how: &str| {
+                    (!sessions.is_empty()).then(|| {
+                        format!(
+                            "  {how} {}, until you type `approve {} SESSION`",
+                            sessions.join(", "),
+                            device.name
+                        )
+                    })
+                };
+                let stopped = held_back(self.devices.stopped_in(&device.name), "stopped in");
+                let kept_out = held_back(self.devices.kept_out_of(&device.name), "kept out of");
+                std::iter::once(about).chain(stopped).chain(kept_out).chain(
                     limits(&device.ceiling)
                         .into_iter()
                         .map(|limit| format!("  {limit}")),
@@ -536,6 +522,9 @@ fn announced(announcement: &Announcement) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bravebot_listener::registry::Device;
+    use bravebot_listener::server::{Outbox, Serving};
+    use std::sync::Mutex;
 
     fn device(grant: Grant) -> Device {
         Device {
@@ -546,155 +535,43 @@ mod tests {
         }
     }
 
-    /// What the service answers `line` from a device with `grant`, in the two steps it is run in. The
-    /// gate is not asked here, so a test of what a `read` device is answered asks only for a read.
-    fn answered(grant: Grant, line: &str) -> Vec<String> {
-        (Synthetic.prepare(line).answer)(&device(grant))
+    /// Serves no connection, says each device is stopped in `stopped`, and records each approval.
+    #[derive(Default)]
+    struct Stub {
+        stopped: Vec<String>,
+        kept_out: Vec<String>,
+        approved: Mutex<Vec<(String, String)>>,
     }
 
-    /// What a `control` device is answered, which is every device the gate lets ask anything.
-    fn asked(method: &str, params: &Value) -> Value {
-        let lines = answered(
-            Grant::Control,
-            &json!({"id": 7, "method": method, "params": params}).to_string(),
-        );
-        assert_eq!(lines.len(), 1);
-        serde_json::from_str(&lines[0]).unwrap()
-    }
-
-    /// What a device is shown is a session that is not real, and it says so, whatever grant it has.
-    #[test]
-    fn a_device_is_shown_one_synthetic_session_and_told_it_is_not_real() {
-        for grant in [Grant::Read, Grant::Control] {
-            let lines = answered(grant, r#"{"id":1,"method":"instance.info","params":{}}"#);
-            let info: Value = serde_json::from_str(&lines[0]).unwrap();
-            assert_eq!(info["id"], 1);
-            assert_eq!(info["ok"]["synthetic"], true);
-            assert_eq!(info["ok"]["device"]["name"], "kitchen-phone");
-            assert_eq!(info["ok"]["device"]["grant"], grant_word(grant));
-            assert_eq!(info["ok"]["sessions"][0]["handle"], SESSION);
-        }
-        let attached = asked("session.attach", &json!({"session": SESSION}));
-        assert_eq!(attached["ok"]["sequence"], 1);
-        let missing = asked("session.attach", &json!({"session": "another"}));
-        assert_eq!(missing["error"]["code"], "no_such_session");
-    }
-
-    /// The reads the host offers a client it started, other than `instance.info` and
-    /// `session.attach`, and every method it does not offer are refused for a `control` device, and
-    /// none reaches a session: this service holds no way to one. A `read` device that asks one of
-    /// them that needs control is ended by the gate before this answer is made.
-    #[test]
-    fn every_other_method_is_refused() {
-        for method in [
-            "agent.info",
-            "changelog.read",
-            "session.view.start",
-            "session.view.resync",
-            "turn.lookup",
-            "session.list",
-            "output.reply",
-            "pair.begin",
-            "anything-else",
-        ] {
-            let answer = asked(method, &json!({"session": SESSION}));
-            assert_eq!(answer["error"]["code"], "not_allowed", "{method}");
-            assert_eq!(answer["id"], 7);
+    impl Service for Stub {
+        fn open(&self, _device: &Device, _outbox: Outbox) -> Option<Box<dyn Serving + '_>> {
+            None
         }
     }
 
-    /// Each request is prepared with the access the host's allowlist gives its method, so a control
-    /// is asked of the gate as a control. A line the host cannot read as a request is a control too,
-    /// whatever method it names, so a line with a control's name and no number to answer under is not
-    /// let through as a read.
-    #[test]
-    fn each_request_asks_the_gate_for_the_access_its_method_has() {
-        for operation in allowlist::OFFERED {
-            let line = json!({"id": 1, "method": operation.method, "params": {}}).to_string();
-            assert_eq!(
-                Synthetic.prepare(&line).operation,
-                operation.access,
-                "{}",
-                operation.method
-            );
+    impl Devices for Stub {
+        fn approve(&self, device: &str, session: &str) -> Result<Approval, String> {
+            let approval = if self.stopped.iter().any(|stopped| stopped == session) {
+                Approval::SentAgain
+            } else if self.kept_out.iter().any(|kept| kept == session) {
+                Approval::MayJoin
+            } else {
+                return Err("that connection is not stopped for that session".into());
+            };
+            self.approved
+                .lock()
+                .unwrap()
+                .push((device.to_string(), session.to_string()));
+            Ok(approval)
         }
-        for method in ["session.list", "pair.begin", "anything-else"] {
-            let line = json!({"id": 1, "method": method, "params": {}}).to_string();
-            assert_eq!(
-                Synthetic.prepare(&line).operation,
-                Access::Control,
-                "{method}"
-            );
-        }
-        for line in [
-            "not json",
-            r#"{"id":3}"#,
-            r#"{"method":"turn.send","params":{"session":"synthetic-1"}}"#,
-            r#"{"id":-1,"method":"session.close"}"#,
-        ] {
-            assert_eq!(Synthetic.prepare(line).operation, Access::Control, "{line}");
-        }
-    }
 
-    /// A control the host offers is answered for the synthetic session as done, and changes nothing:
-    /// a second `instance.info` shows the same one session. A control of another session has none,
-    /// and one with a parameter the host does not offer is refused.
-    #[test]
-    fn a_control_is_answered_for_the_synthetic_session_and_changes_nothing() {
-        let before = asked("instance.info", &json!({}));
-        let opened = asked("session.new", &json!({"directory": "/anywhere"}));
-        assert_eq!(opened["ok"], json!({"session": SESSION, "synthetic": true}));
-        for (method, params) in [
-            (
-                "turn.send",
-                json!({"session": SESSION, "prompt": "hi", "messageId": "m1"}),
-            ),
-            ("turn.cancel", json!({"session": SESSION, "target": "t1"})),
-            (
-                "confirm.reply",
-                json!({"session": SESSION, "request": 1, "decision": "approve"}),
-            ),
-            (
-                "run.reply",
-                json!({"session": SESSION, "request": 1, "decision": "approve"}),
-            ),
-            (
-                "fetch.reply",
-                json!({"session": SESSION, "request": 1, "decision": "approve"}),
-            ),
-            (
-                "ask.reply",
-                json!({"session": SESSION, "request": 1, "answers": []}),
-            ),
-            ("trust.reply", json!({"session": SESSION, "trusted": true})),
-            ("session.close", json!({"session": SESSION})),
-        ] {
-            let done = asked(method, &params);
-            assert_eq!(done["ok"], json!({"synthetic": true}), "{method}");
-            let mut elsewhere = params.clone();
-            elsewhere["session"] = json!("another");
-            assert_eq!(
-                asked(method, &elsewhere)["error"]["code"],
-                "no_such_session",
-                "{method}"
-            );
+        fn stopped_in(&self, _device: &str) -> Vec<String> {
+            self.stopped.clone()
         }
-        let with_files = asked(
-            "turn.send",
-            &json!({"session": SESSION, "prompt": "hi", "files": ["/etc/passwd"]}),
-        );
-        assert_eq!(with_files["error"]["code"], "not_allowed");
-        assert_eq!(asked("instance.info", &json!({})), before);
-    }
 
-    /// For a `control` device, the only one the gate lets send a line that is not a request.
-    #[test]
-    fn a_line_that_cannot_be_answered_gets_no_answer_and_one_that_can_gets_a_failure() {
-        assert!(answered(Grant::Control, "not json").is_empty());
-        assert!(answered(Grant::Control, r#"{"method":"instance.info"}"#).is_empty());
-        let lines = answered(Grant::Control, r#"{"id":3}"#);
-        let failure: Value = serde_json::from_str(&lines[0]).unwrap();
-        assert_eq!(failure["error"]["code"], "bad_request");
+        fn kept_out_of(&self, _device: &str) -> Vec<String> {
+            self.kept_out.clone()
+        }
     }
 
     /// A phone's own words are drawn so they cannot rewrite the host's line, and the host says what
@@ -729,6 +606,7 @@ mod tests {
                     &workspace.display().to_string(),
                 ))
             }),
+            Arc::new(Stub::default()),
         )
         .unwrap()
     }
@@ -799,6 +677,7 @@ mod tests {
             false,
             Arc::new(|_| {}),
             ceiling_of,
+            Arc::new(Stub::default()),
         )
         .unwrap()
     }
@@ -954,5 +833,67 @@ mod tests {
             "{said:?}"
         );
         assert!(!link.invitations.is_open());
+    }
+
+    /// `approve NAME SESSION` reaches what serves the devices for a device the person paired, and
+    /// says what came of it; a name no device has, and a line without both words, change nothing.
+    /// `devices` lists the sessions a device is stopped in, with what to type.
+    #[test]
+    fn approve_reaches_the_devices_and_devices_lists_where_each_is_stopped() {
+        let workspace = tempfile::tempdir().unwrap();
+        let stub = Arc::new(Stub {
+            stopped: vec!["s3".into()],
+            kept_out: vec!["s5".into()],
+            ..Stub::default()
+        });
+        let link = Link::start(
+            "127.0.0.1:0".parse().unwrap(),
+            &[workspace.path().to_path_buf()],
+            false,
+            Arc::new(|_| {}),
+            Arc::new(|_: &Path| None),
+            Arc::clone(&stub) as Arc<dyn Devices>,
+        )
+        .unwrap();
+        link.registry.admit([7; 32], device(Grant::Read)).unwrap();
+
+        let listed = link.devices().join("\n");
+        assert!(
+            listed.contains("  stopped in s3, until you type `approve kitchen-phone SESSION`"),
+            "{listed}"
+        );
+        assert!(
+            listed.contains("  kept out of s5, until you type `approve kitchen-phone SESSION`"),
+            "{listed}"
+        );
+        assert_eq!(
+            said_lines(link.command("approve kitchen-phone s3").unwrap()),
+            ["approved kitchen-phone for s3 as it stands; kitchen-phone is sent the session again"]
+        );
+        assert_eq!(
+            said_lines(link.command("approve kitchen-phone s5").unwrap()),
+            ["approved kitchen-phone for s5 as it stands; kitchen-phone may join it now"]
+        );
+        let refused = said_lines(link.command("approve kitchen-phone s4").unwrap());
+        assert_eq!(
+            refused,
+            [
+                "kitchen-phone is not approved for s4: that connection is not stopped for that session"
+            ]
+        );
+        let unknown = said_lines(link.command("approve nobody s3").unwrap());
+        assert_eq!(unknown, ["no device has that name: nobody"]);
+        let usage = said_lines(link.command("approve kitchen-phone").unwrap());
+        assert!(
+            usage[0].starts_with("type `approve NAME SESSION`"),
+            "{usage:?}"
+        );
+        assert_eq!(
+            *stub.approved.lock().unwrap(),
+            [
+                ("kitchen-phone".to_string(), "s3".to_string()),
+                ("kitchen-phone".to_string(), "s5".to_string())
+            ]
+        );
     }
 }

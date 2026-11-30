@@ -80,6 +80,31 @@ fn withheld(row: &Row) -> bool {
     }
 }
 
+/// The startup question as a device is asked it (decision 17). A device's yes holds for the session
+/// alone and is never kept, so the question offers it no record to keep the yes in. A device cannot
+/// say it was shown that confined lines would run unasked, so it is not told that a yes grants it.
+pub fn trust_question_for_a_device(data: &mut Value) {
+    if let Some(question) = data.as_object_mut() {
+        for field in ["keeping", "shownKeeping", "confinedLines"] {
+            if question.contains_key(field) {
+                question.insert(field.to_string(), Value::Null);
+            }
+        }
+    }
+}
+
+/// What a device is told of a session it opened (`session.new`'s answer), with nothing about keeping a
+/// yes to the startup question: a device's yes is never kept (decision 17), so it is offered no record
+/// and not told a yes runs confined lines unasked, and it is not told where a kept yes is written. That
+/// a kept yes answered for the session, and where it reaches, are kept.
+pub fn opening_for_a_device(opened: &mut Value) {
+    trust_question_for_a_device(opened);
+    if let Some(remembered) = opened.get_mut("remembered").and_then(Value::as_object_mut) {
+        remembered.remove("path");
+        remembered.remove("shownPath");
+    }
+}
+
 /// The placeholder a withheld row is shown as: its place and kind, and none of its content. A
 /// question's says it is answered on the computer.
 fn placeholder(row: &Row) -> Value {
@@ -334,5 +359,59 @@ mod tests {
             let sent = serde_json::to_string(&update).unwrap();
             assert!(!sent.contains(SENTINEL), "{event}: {sent}");
         }
+    }
+
+    /// A device is asked the startup question with no record to keep a yes in and without the
+    /// sentence about confined lines, which its yes does not grant, and is shown the directory as
+    /// any client is. A field the question does not hold is not added.
+    #[test]
+    fn a_device_is_asked_about_trust_with_nothing_to_keep_the_yes_in() {
+        let mut question = json!({
+            "directory": "/work",
+            "shownDirectory": "/work",
+            "keeping": "/home/.bravebot/trusted/work.jsonl",
+            "shownKeeping": "~/.bravebot/trusted/work.jsonl",
+            "confinedLines": "a yes also runs confined lines unasked",
+        });
+        trust_question_for_a_device(&mut question);
+        assert_eq!(
+            question,
+            json!({
+                "directory": "/work",
+                "shownDirectory": "/work",
+                "keeping": null,
+                "shownKeeping": null,
+                "confinedLines": null,
+            })
+        );
+        let mut bare = json!({"directory": "/work"});
+        trust_question_for_a_device(&mut bare);
+        assert_eq!(bare, json!({"directory": "/work"}));
+    }
+
+    /// What a device is told of a session it opened offers it no record to keep a yes in, does not
+    /// say a yes runs confined lines unasked, and does not say where a kept yes was written, while
+    /// it still says a kept yes answered for the session and where that yes reaches.
+    #[test]
+    fn a_device_is_told_of_a_session_it_opened_with_nothing_about_keeping_a_yes() {
+        let mut opened = json!({
+            "session": "s1",
+            "keeping": "/home/.bravebot/trusted/work.jsonl",
+            "shownKeeping": "~/.bravebot/trusted/work.jsonl",
+            "confinedLines": "a yes also runs confined lines unasked",
+            "remembered": {"at": 1, "path": "/home/.bravebot/trusted/work.jsonl",
+                "shownPath": "~/.bravebot/trusted/work.jsonl", "root": "/work", "shownRoot": "/work"},
+        });
+        opening_for_a_device(&mut opened);
+        assert_eq!(
+            opened,
+            json!({
+                "session": "s1",
+                "keeping": null,
+                "shownKeeping": null,
+                "confinedLines": null,
+                "remembered": {"at": 1, "root": "/work", "shownRoot": "/work"},
+            })
+        );
     }
 }
