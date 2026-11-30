@@ -263,21 +263,38 @@ choose, and say nothing of the file.
 `verified-by: bravebot_cli::google_bearer::a_turn_takes_its_google_token_from_the_stored_sign_in_and_otherwise_from_the_cli`
 
 <a id="GOOGLE-11"></a>
-### GOOGLE-11: `auth login google` refuses in a fixed order, then asks for the client
+### GOOGLE-11: `auth login google` refuses in a fixed order, then asks for the client only where it applies
 
 The command refuses, before it asks anything and with nothing started or recorded, in this order: an incognito
 session ([INCOG-7](incognito.md#INCOG-7)), a machine-level layer that names other gateways, no terminal, and no
-state directory. Whether the Google Cloud CLI is installed is not one of these refusals. It then asks for the
-OAuth client id. An empty id with the CLI installed runs the CLI sign-in of
-[BACKEND-74](backends.md#BACKEND-74). An empty id with no CLI is refused in words that name a client of the
-person's own and the CLI. A given id is followed by the question for the secret, and by the project, before the
-browser opens. A client the program does not take is refused with nothing started.
+state directory. Whether the Google Cloud CLI is installed is not one of these refusals. It then decides
+whether to ask for the OAuth client from two facts about the machine, whether a usable `gcloud` is on `PATH` and
+whether `google-account.json` is held, and never from anything a reply, a page or a model said:
+
+- Where `gcloud` is on `PATH` and no file is held, no client question is asked and the CLI sign-in of
+  [BACKEND-74](backends.md#BACKEND-74) runs with its own steps.
+- Where no usable `gcloud` is on `PATH` and no file is held, the client id is asked for first, and an empty answer
+  is refused in words that name a client of the person's own and the CLI, with nothing started.
+- Where a file is held, the command says which client it was made under (the id, and that the secret kept with it
+  stays) and offers it. An empty answer signs in again under the stored client and asks for no secret. Another id
+  replaces the stored client and is followed by the question for the secret. A file that cannot be read has no
+  client to offer, so the id is asked for as where no file is held, and an empty answer is refused.
+
+A given id is followed by the question for the secret, and by the project, before the browser opens. A client the
+program does not take is refused with nothing started.
 
 **Why.** Each refusal that needs no answer comes before a question, so a person is not asked for a client
-that a refusal would then throw away.
+that a refusal would then throw away. A person who can use the CLI route has the steps it had before, and is
+not asked a question that does not apply to them (USE-001).
+
+**Cost.** A person with `gcloud` on `PATH` and no held file cannot reach the own-client sign-in through
+`auth login google`. They reach it where `gcloud` is not on `PATH` for the command, or after a sign-in file is held.
 
 `verified-by: bravebot_cli::auth::the_google_sign_in_refuses_before_asking_or_starting_anything`
 `verified-by: bravebot_cli::google_sign_in::no_client_and_no_cli_is_refused_with_nothing_started`
+`verified-by: bravebot_cli::google_sign_in::a_held_sign_in_offers_its_client_and_nothing_typed_signs_in_under_it`
+`verified-by: bravebot_cli::google_sign_in::a_held_sign_in_is_replaced_by_another_client_typed_at_the_offer`
+`verified-by: bravebot_cli::google_sign_in::with_gcloud_and_no_sign_in_held_no_client_is_asked_for`
 `verified-by: bravebot_cli::google_sign_in::a_sign_in_with_a_client_of_the_persons_own_is_stored_with_the_client`
 `verified-by: bravebot_cli::running::auth_login_google_is_refused_without_a_terminal_and_while_incognito_before_the_cli_starts`
 
@@ -286,13 +303,17 @@ that a refusal would then throw away.
 
 Where a sign-in file is held, `auth status google` lists the sign-in of bravebot's own and omits the Google
 Cloud CLI row, and its exit status is 0 only if that sign-in is usable. Where none is held, the status is the
-CLI's, as [CLI-23](cli.md#CLI-23) states. A held sign-in is listed without the CLI row in the list of ways
-too, and the CLI is not asked for it.
+CLI's, as [CLI-23](cli.md#CLI-23) states. A held sign-in marks the Google line of the list of ways as held
+without asking the CLI, and the CLI is asked only where no file is held. A file that cannot be read marks the
+line as unreadable and does not fall back to the CLI. Where the file cannot be read, `auth status google` says
+why it cannot, in the words the ChatGPT and xAI rows use, and not by naming the command that was run.
 
 **Why.** A status that also asked the CLI could report success for an account a turn will not use.
 
 `verified-by: bravebot_cli::google_sign_in::status_reports_the_held_sign_in_and_logout_removes_it`
 `verified-by: bravebot_agent::accounts::a_held_google_sign_in_is_listed_without_the_cli_row`
+`verified-by: bravebot_cli::google_sign_in::the_way_list_marks_a_held_sign_in_without_asking_gcloud`
+`verified-by: bravebot_cli::google_sign_in::status_says_why_an_unreadable_sign_in_file_cannot_be_read`
 `verified-by: bravebot_agent::accounts::the_google_cloud_sign_in_stands_as_the_cli_answers_and_only_where_a_turn_asks_it`
 
 <a id="GOOGLE-13"></a>
@@ -360,5 +381,8 @@ out of it. The sign-in is made and ended at a terminal.
 - The desktop window has no Google row ([GOOGLE-16](#GOOGLE-16)). Signing in and out of Google needs a terminal.
 - The client secret, where the client has one, is kept in `google-account.json` beside the refresh token
   ([GOOGLE-4](#GOOGLE-4)). The file is readable by its owner alone, and whoever can read it has both.
+- A person with `gcloud` on `PATH` and no held file is not asked for a client by `auth login google`, so
+  they cannot reach the own-client sign-in through it ([GOOGLE-11](#GOOGLE-11)). The question would add a step
+  for everyone who uses the CLI route.
 - Removing the file ends nothing at Google ([GOOGLE-13](#GOOGLE-13)). A copy of the refresh token keeps working
   until access is removed on the Google account's permissions page.

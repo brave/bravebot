@@ -5414,12 +5414,18 @@ with the failure status. A missing `gcloud` is not among them, since the CLI is 
 
 The OAuth client id is then asked for, at the terminal and nowhere else: no setting, environment variable,
 model or workspace names a client, and the program ships none. The person creates a Desktop-type OAuth client
-in their own Google Cloud project and types its id. A client secret is asked for next, with nothing drawn as
-it is typed, where the client has one, and nothing typed means none. Nothing typed at the id, or the end of
-the input, is read as follows: the end of the input ends the command successfully having run nothing, and an
-empty id runs the Google Cloud CLI sign-in below where `gcloud` is on the usable part of `PATH`, and is refused
-with the failure status where it is not, saying that a client of the person's own or the CLI is needed and that
-a key is the other route. An id or secret that is not one printable word of bounded length is refused with the
+in their own Google Cloud project and types its id. Whether it is asked for depends on two facts about the
+machine, and on nothing a reply, a page or a model said: whether `gcloud` is on the usable part of `PATH`, and
+whether `google-account.json` is held. Where `gcloud` is on `PATH` and no file is held, no client is asked for
+and the Google Cloud CLI sign-in below runs. Where `gcloud` is not on `PATH` and no file is held, the id is asked
+first, and an empty id is refused with the failure status, saying that a client of the person's own or the CLI is
+needed and that a key is the other route. Where a file is held, the client it was made under is said (its id, and
+that the secret kept with it stays) and offered: an empty answer signs in again under it with no secret asked for,
+and another id replaces it. A file that cannot be read has no client to offer, so the id is asked for and an empty
+answer is refused. A person with `gcloud` on `PATH` and no file held therefore cannot reach the own-client sign-in
+through this command. A client secret is asked for next, where an id was typed, with nothing drawn as
+it is typed, and nothing typed means none. The end of the input at the id question ends the command successfully
+having run nothing. An id or secret that is not one printable word of bounded length is refused with the
 argument status before anything is started or recorded.
 
 The project is asked for at the terminal where no block or variable configures `google-vertex`, whichever way

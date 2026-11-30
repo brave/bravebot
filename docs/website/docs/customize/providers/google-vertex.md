@@ -84,10 +84,13 @@ project, in the Google Cloud console under APIs & Services, Credentials. Then ru
 bravebot auth login google
 ```
 
-It asks three questions at the terminal:
+It asks three questions at the terminal, the first only where it applies:
 
-- The OAuth client id of your client, such as `test-client.apps.googleusercontent.com`. Typing nothing runs
-  the Google Cloud CLI route below where `gcloud` is installed, and is refused where it is not.
+- The OAuth client id of your client, such as `test-client.apps.googleusercontent.com`. It is asked for where
+  `gcloud` is not installed, and an empty answer is refused there. Where `gcloud` is installed and no sign-in is
+  stored it is not asked for, and the Google Cloud CLI route below runs. Where a sign-in is stored, the command
+  names the client it was made under and asks for an id to use instead: typing nothing signs in again under the
+  stored client. With `gcloud` installed and nothing stored, this route cannot be reached through the command.
 - The client secret, with nothing shown as you type. Typing nothing means the client has none.
 - The Google Cloud project, unless a block or `GOOGLE_CLOUD_PROJECT` already configures the service. No
   location is asked for, and the block records `global`.
@@ -126,7 +129,7 @@ has the full description.
 ### With the Google Cloud CLI
 
 This route needs [`gcloud`](https://cloud.google.com/sdk/docs/install) and uses its Application Default
-Credentials. Run `bravebot auth login google` and type nothing at the client id question.
+Credentials. Run `bravebot auth login google`: where no sign-in of bravebot's own is stored, no client id is asked for.
 
 It asks for the project at the terminal, unless a block or `GOOGLE_CLOUD_PROJECT` already configures the
 service, runs `gcloud auth application-default login` and shows the address

@@ -1067,7 +1067,7 @@ auth-way-import = Un service de modèle de Claude Code, opencode, Ollama, LM Stu
 auth-way-gateway = Une clé pour { $services } ou pour une passerelle nommée par un bloc provider des réglages, saisie ici et gardée par bravebot
 auth-way-chatgpt = Un compte ChatGPT Plus ou Pro, auquel se connecter dans un navigateur
 auth-way-xai = Un abonnement SuperGrok de xAI, auquel se connecter avec un code saisi sur n'importe quel appareil
-auth-way-google = Google, pour Gemini sur Vertex AI, auquel se connecter avec la CLI Google Cloud dans un navigateur et un projet nommé ici, sans clé gardée par bravebot
+auth-way-google = Google, pour Gemini sur Vertex AI, auquel se connecter dans un navigateur avec un client OAuth qui vous appartient ou avec la CLI Google Cloud, et un projet nommé ici, sans clé d'API gardée par bravebot
 auth-gateway-held = une clé enregistrée pour { $ids }
 auth-gateway-held-unreadable = le fichier des clés de passerelle ne peut pas être lu
 auth-way-held = { $description } ({ $status })
@@ -1099,7 +1099,14 @@ auth-google-not-recorded =
     la connexion a fonctionné, et aucune session ne l'utilise tant qu'un bloc provider ne nomme pas le projet : ajoutez { $entry } à { $file } ({ $problem })
 # Dit par bravebot auth login google lorsque le client OAuth de la personne est utilisé. Le client est saisi ici et
 # n'est jamais lu depuis un réglage, une variable ou un fichier.
-auth-google-client-question = Identifiant de client OAuth qui vous appartient (un client de type Desktop dans votre propre projet Google Cloud), ou rien pour vous connecter avec la CLI Google Cloud :
+auth-google-client-question = Identifiant de client OAuth qui vous appartient (un client de type Desktop dans votre propre projet Google Cloud) :
+auth-google-client-held =
+    une connexion Google est enregistrée, faite avec le client OAuth { $id }, et le secret du client gardé avec elle reste
+auth-google-client-held-no-secret =
+    une connexion Google est enregistrée, faite avec le client OAuth { $id }, qui n'a pas de secret de client
+auth-google-client-keep-question = Identifiant de client OAuth à utiliser à la place (un client de type Desktop dans votre propre projet Google Cloud), ou rien pour vous reconnecter avec le client enregistré :
+auth-google-file-needs-client =
+    la connexion Google enregistrée ne peut pas être lue, donc les sessions n'utilisent pas la CLI Google Cloud tant qu'elle est là : relancez bravebot auth login google et saisissez un identifiant de client OAuth qui vous appartient, ou lancez bravebot auth logout google pour l'oublier
 auth-google-secret-question = Secret du client, ou rien si le client n'en a pas (non affiché pendant la saisie) :
 auth-google-secret-not-read = le secret du client n'a pas pu être lu depuis le terminal : { $error }
 auth-google-client-id-refused =
@@ -1379,6 +1386,9 @@ xai-needs-a-terminal =
 xai-name-is-a-gateway =
     un bloc provider nommé xai est une passerelle, et un même nom ne peut pas choisir deux services : renommez le bloc, puis relancez bravebot auth login xai
 xai-held-unusable = une connexion enregistrée ne peut pas être lue
+# Dit sur la ligne Google de la liste lorsque google-account.json ne peut pas être lu, ce dont un tour ne se
+# rabat pas sur la CLI Google Cloud.
+google-held-unusable = une connexion enregistrée ne peut pas être lue
 xai-open-this = Ouvrez cette adresse sur n'importe quel appareil pour vous connecter à xAI :
 xai-enter-code = Le code à saisir, si la page en demande un : { $code }
 xai-waiting =

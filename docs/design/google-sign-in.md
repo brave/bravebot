@@ -16,6 +16,14 @@ Route 2: `auth login google` also signs in with OAuth and PKCE on a loopback red
 person gives, and keeps the result in `google-account.json` in the state directory. A turn uses a held
 sign-in first and the Google Cloud CLI otherwise.
 
+`auth login google` asks for the client only where it applies, from two facts about the machine and never from
+content: where `gcloud` is on `PATH` and no sign-in file is held it runs the Google Cloud CLI route with its own
+steps and asks no client question; where `gcloud` is not on `PATH` it asks for the client id first and refuses an
+empty answer; where a sign-in file is held it offers the stored client, and nothing typed signs in again under it.
+The cost is that a person with `gcloud` installed and no stored sign-in cannot reach route 2 through this command.
+Asking everyone would add a step to the route most people have, which
+[usability.md](../best-practices/usability.md) (USE-001) counts against a change.
+
 ## The OAuth client
 
 The program does not ship an OAuth client. A person creates a Desktop-type OAuth client in their own Google

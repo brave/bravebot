@@ -1354,7 +1354,7 @@ auth-way-gateway = A key for { $services } or a gateway a provider block in sett
 auth-way-chatgpt = A ChatGPT Plus or Pro account, signed in to in a browser
 auth-way-xai = An xAI SuperGrok subscription, signed in to with a code entered on any device
 # The way that signs in to Google with the Google Cloud CLI and keeps no key.
-auth-way-google = Google, for Gemini on Vertex AI, signed in to with the Google Cloud CLI in a browser and a project named here, with no key kept by bravebot
+auth-way-google = Google, for Gemini on Vertex AI, signed in to in a browser with an OAuth client of your own or with the Google Cloud CLI, and a project named here, with no API key kept by bravebot
 # The status of the gateway way where keys are stored. The ids are provider ids.
 auth-gateway-held = a key stored for { $ids }
 auth-gateway-held-unreadable = the file of gateway keys cannot be read
@@ -1397,7 +1397,16 @@ auth-google-not-recorded =
     the sign-in worked, and no session uses it until a provider block names the project: add { $entry } to { $file } ({ $problem })
 # Said by bravebot auth login google where the person's own OAuth client is used. The client is typed here and
 # is never read from a setting, a variable or a file.
-auth-google-client-question = OAuth client id of your own (a Desktop client in your own Google Cloud project), or nothing to sign in with the Google Cloud CLI:
+auth-google-client-question = OAuth client id of your own (a Desktop client in your own Google Cloud project):
+# Said where a sign-in of bravebot's own is stored, before the question that offers its client. The id is the stored
+# client id, which is not a secret.
+auth-google-client-held =
+    a Google sign-in is stored that was made under the OAuth client { $id }, and the client secret kept with it stays
+auth-google-client-held-no-secret =
+    a Google sign-in is stored that was made under the OAuth client { $id }, which has no client secret
+auth-google-client-keep-question = OAuth client id to sign in under instead (a Desktop client in your own Google Cloud project), or nothing to sign in again under the stored client:
+auth-google-file-needs-client =
+    the stored Google sign-in cannot be read, so sessions do not use the Google Cloud CLI while it is there: run bravebot auth login google again and type an OAuth client id of your own, or run bravebot auth logout google to forget it
 auth-google-secret-question = Client secret, or nothing if the client has none (not shown as you type):
 # The error is what the operating system said about reading the terminal.
 auth-google-secret-not-read = the client secret could not be read from the terminal: { $error }
@@ -1749,6 +1758,9 @@ xai-needs-a-terminal =
 xai-name-is-a-gateway =
     a provider block named xai is a gateway, and one name cannot select two services: rename the block, then run bravebot auth login xai again
 xai-held-unusable = a stored sign-in cannot be read
+# Said on the Google line of the list where google-account.json cannot be read, which a turn does not fall back
+# from to the Google Cloud CLI.
+google-held-unusable = a stored sign-in cannot be read
 # Said in four lines as the code arrives: this, the address, the code and the wait. The address and the
 # code are the ones xAI's reply gave, shown only where they are printable and the address is https.
 xai-open-this = Open this address on any device to sign in to xAI:

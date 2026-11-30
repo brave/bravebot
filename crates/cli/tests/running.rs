@@ -11353,7 +11353,7 @@ fn auth_login_google_signs_in_with_the_cli_and_records_the_project_and_no_key() 
         )
     };
 
-    let output = answering(&["auth", "login"], "google\n\nexample-project-1\n");
+    let output = answering(&["auth", "login"], "google\nexample-project-1\n");
     let (transcript, _) = said(&output);
     if cfg!(target_os = "linux") {
         assert_eq!(output.status.code(), Some(0), "{transcript}");
@@ -11392,7 +11392,7 @@ fn auth_login_google_signs_in_with_the_cli_and_records_the_project_and_no_key() 
         assert!(!text.contains("placeholder-gcloud-token"), "{text}");
     }
 
-    let again = answering(&["auth", "login", "google"], "\n");
+    let again = answering(&["auth", "login", "google"], "");
     let (transcript, _) = said(&again);
     if cfg!(target_os = "linux") {
         assert_eq!(again.status.code(), Some(0), "{transcript}");
@@ -11441,7 +11441,7 @@ fn auth_login_google_records_nothing_when_the_login_fails_or_the_project_is_refu
         )
     };
 
-    let output = answering("\nexample-project-1\n");
+    let output = answering("example-project-1\n");
     let (transcript, _) = said(&output);
     if cfg!(target_os = "linux") {
         assert_eq!(output.status.code(), Some(1), "{transcript}");
@@ -11465,7 +11465,7 @@ fn auth_login_google_records_nothing_when_the_login_fails_or_the_project_is_refu
     );
 
     let before = gcloud_starts(&scratch).len();
-    let output = answering("\na/b\n");
+    let output = answering("a/b\n");
     let (transcript, _) = said(&output);
     if cfg!(target_os = "linux") {
         assert_eq!(output.status.code(), Some(2), "{transcript}");

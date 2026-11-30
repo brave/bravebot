@@ -21,16 +21,17 @@ Ways to sign in to a model service:
   4. gateway  A key for openrouter, openai, anthropic, google-vertex (Gemini on Google Vertex AI) or a gateway a provider block in settings names, typed here and kept by bravebot
   5. chatgpt  A ChatGPT Plus or Pro account, signed in to in a browser
   6. xai      An xAI SuperGrok subscription, signed in to with a code entered on any device
-  7. google   Google, for Gemini on Vertex AI, signed in to with the Google Cloud CLI in a browser and a project named here, with no key kept by bravebot
+  7. google   Google, for Gemini on Vertex AI, signed in to in a browser with an OAuth client of your own or with the Google Cloud CLI, and a project named here, with no API key kept by bravebot
 Which one? Type its number or its name, or nothing to stop:
 ```
 
 A way that already holds a sign-in says so at the end of its line. For xAI that is what `auth status xai` says:
 when the access token expires, that it is sent to `api.x.ai` alone, and that the refresh token is sent to
-`auth.x.ai` alone. For Google it is `(signed in)`, shown where the Google Cloud CLI gives an access token for
-a project your settings name; drawing the list asks the CLI for a token and never starts a sign-in or a
-browser, and waits at most five seconds for it. A sign-in made with an OAuth client of your own is not marked
-in the list: `bravebot auth status google` reports it.
+`auth.x.ai` alone. For Google it is `(signed in)`, shown where a sign-in made with an OAuth client of your own is
+stored, which is read from its file and does not ask `gcloud`, or, where none is stored, where the Google Cloud CLI
+gives an access token for a project your settings name. Drawing the list asks the CLI for a token only in the second
+case and never starts a sign-in or a browser, and waits at most five seconds for it. A stored sign-in that cannot
+be read is marked `(a stored sign-in cannot be read)`, and `bravebot auth status google` says why.
 
 Each way is the command it was before, run for you:
 
@@ -127,7 +128,7 @@ APIs & Services, Credentials. Then run:
 
 ```
 $ bravebot auth login google
-OAuth client id of your own (a Desktop client in your own Google Cloud project), or nothing to sign in with the Google Cloud CLI: test-client.apps.googleusercontent.com
+OAuth client id of your own (a Desktop client in your own Google Cloud project): test-client.apps.googleusercontent.com
 Client secret, or nothing if the client has none (not shown as you type):
 Google Cloud project that has the Vertex AI API enabled, or nothing to stop: example-project-1
 Open this address in a browser to sign in to Google:
@@ -137,14 +138,19 @@ signed in to Google with the OAuth client you gave; the access token expires 202
 
 The command checks what needs no answer first: that you are not in an incognito session, that a terminal is there,
 and that the settings file can take the block. It then asks for the client id, the client secret and the project.
+The client id is asked for only where it applies. Where `gcloud` is not installed it is asked for first. Where
+`gcloud` is installed and no sign-in is stored it is not asked for, and the Google Cloud CLI route below runs, so a
+person with `gcloud` installed reaches this route through `auth login google` only where a sign-in is already stored.
+Where a sign-in is stored, the command says which client it was made under (the id, and that the secret kept with it
+stays) and asks for an id to sign in under instead. Typing nothing signs in again under the stored client and asks
+for no secret, and typing another id replaces the stored client.
 No location is asked for, and the block records `global`. Where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT`
 already configures the service, no project is asked for and nothing is written.
 
 The client id and the secret are typed here. bravebot never reads them from a setting, an environment variable,
 a model or the workspace. An id or a secret that is not one word of at most 256 printable characters is refused
-with exit status 2, and nothing is started or recorded. Typing nothing for the client id runs the Google Cloud CLI
-route below where `gcloud` is installed, and is refused, with nothing started, where it is not. Typing nothing for
-the secret means the client has none. The client is yours, so you are responsible for using it under Google's terms.
+with exit status 2, and nothing is started or recorded. Typing nothing for the client id where no sign-in is stored
+is refused, with nothing started. Typing nothing for the secret means the client has none. The client is yours, so you are responsible for using it under Google's terms.
 
 bravebot then prints an address on `accounts.google.com` on standard error and opens it in a browser, and waits five
 minutes for the browser to return to a port on `127.0.0.1`. The sign-in stores nothing where no code comes back,
@@ -164,12 +170,11 @@ permissions page. The desktop window shows no Google row, so this sign-in is mad
 
 ### With the Google Cloud CLI
 
-Type nothing at the client id question. This route needs [`gcloud`](https://cloud.google.com/sdk/docs/install)
-installed:
+This route needs [`gcloud`](https://cloud.google.com/sdk/docs/install) installed. It runs where `gcloud` is
+installed and no sign-in of bravebot's own is stored, and asks no client id:
 
 ```
 $ bravebot auth login google
-OAuth client id of your own (a Desktop client in your own Google Cloud project), or nothing to sign in with the Google Cloud CLI:
 Google Cloud project that has the Vertex AI API enabled, or nothing to stop: example-project-1
 Go to the following link in your browser: https://accounts.google.com/o/oauth2/auth?...
 signed in to Google with the Google Cloud CLI
@@ -177,9 +182,7 @@ signed in to Google with the Google Cloud CLI
 ```
 
 The command checks everything that needs no answer first: that you are not in an incognito session, that a
-terminal is there, and that the settings file can take the block. It asks for the client id, and a nothing answer
-checks that
-`gcloud` is installed (it says where to get it if not). It then asks for the project, except where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` already
+terminal is there, and that the settings file can take the block. It asks for the project, except where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` already
 configures the service, which names its own project and is signed in as it is. A project holds letters, digits, `_`, `.`, `:` and `-` and starts
 with a letter or a digit. Anything else is refused with exit status 2, without being repeated, before `gcloud`
 starts. Typing nothing stops without running anything.

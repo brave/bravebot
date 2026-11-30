@@ -1135,7 +1135,9 @@ each by a number and by the word that names it:
 - `chatgpt` signs in to a ChatGPT Plus or Pro account in a browser ([CHATGPT-1](chatgpt-sign-in.md#CHATGPT-1)).
 - `xai` signs in to an xAI SuperGrok subscription with a code entered on any device ([XAI-7](xai-sign-in.md#XAI-7)).
 - `google` signs in to Gemini on Vertex AI in a browser with an OAuth client the person types at the prompt,
-  or with the Google Cloud CLI where none is typed and the CLI is installed. It asks for a project where
+  or with the Google Cloud CLI where it is installed and no sign-in of bravebot's own is held. The client is
+  asked for only where no CLI is installed, or where a sign-in is held and its client is offered. It asks for a
+  project where
   no block or variable configures the service and records it, and keeps no key ([BACKEND-74](backends.md#BACKEND-74)).
 
 A way that already holds a sign-in says so on its line. For Brave it is that a key is stored. For

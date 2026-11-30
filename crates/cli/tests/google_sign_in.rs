@@ -151,12 +151,23 @@ impl Home {
             .join("../../target/test-scratch")
             .join(name);
         let _ = std::fs::remove_dir_all(&path);
-        for directory in [".bravebot", "work", "no-programs"] {
-            std::fs::create_dir_all(path.join(directory)).expect("create scratch");
-        }
-        Self {
-            path: path.canonicalize().expect("canonical scratch"),
-        }
+        let me = Self {
+            path: {
+                for directory in [".bravebot", "work/.git"] {
+                    std::fs::create_dir_all(path.join(directory)).expect("create scratch");
+                }
+                path.canonicalize().expect("canonical scratch")
+            },
+        };
+        let _ = std::fs::remove_dir_all(me.programs());
+        std::fs::create_dir_all(me.programs()).expect("create the programs directory");
+        me
+    }
+
+    /// The directory a run takes as its `PATH`, a `bin` in the home as the stand-ins of `running.rs`
+    /// are.
+    fn programs(&self) -> PathBuf {
+        self.path.join("bin")
     }
 
     fn account(&self) -> PathBuf {
@@ -171,11 +182,64 @@ impl Home {
         let text = std::fs::read_to_string(self.account()).ok()?;
         Some(serde_json::from_str(&text).expect("a sign-in file that is JSON"))
     }
+
+    /// Hold a sign-in made under `client_id` and `client_secret`, as a sign-in leaves it.
+    fn hold(&self, client_id: &str, client_secret: &str) {
+        let text = serde_json::json!({
+            "version": 1,
+            "access_token": ACCESS,
+            "refresh_token": REFRESH,
+            "expires_at": 4_102_444_800u64,
+            "client_id": client_id,
+            "client_secret": client_secret,
+        });
+        self.write_account(&text.to_string());
+    }
+
+    /// Put `text` in the sign-in file, readable by its owner alone.
+    fn write_account(&self, text: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(self.account(), text).expect("write the sign-in file");
+        std::fs::set_permissions(self.account(), std::fs::Permissions::from_mode(0o600))
+            .expect("restrict the sign-in file");
+    }
+
+    /// Put a Google Cloud CLI on the `PATH` of a run. It logs every start to `$HOME/gcloud-log`, gives
+    /// no token until its login has run, and its login writes one line and signs in.
+    fn with_gcloud(&self) {
+        use std::os::unix::fs::PermissionsExt;
+        let program = self.programs().join("gcloud");
+        std::fs::write(
+            &program,
+            concat!(
+                "#!/bin/sh\n",
+                "echo \"$*\" >> \"$HOME/gcloud-log\"\n",
+                "case \"$3\" in\n",
+                "  print-access-token) if [ -e \"$HOME/gcloud-signed\" ]; then echo placeholder-gcloud-token; else exit 1; fi ;;\n",
+                "  login) echo 'Go to the following link in your browser: https://accounts.example.invalid/placeholder'; : > \"$HOME/gcloud-signed\" ;;\n",
+                "  *) exit 2 ;;\n",
+                "esac\n"
+            ),
+        )
+        .expect("write the stand-in gcloud");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("make the stand-in gcloud runnable");
+    }
+
+    /// What the stand-in Google Cloud CLI was started with, one start a line.
+    fn gcloud_starts(&self) -> Vec<String> {
+        std::fs::read_to_string(self.path.join("gcloud-log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
 }
 
 impl Drop for Home {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
+        let _ = std::fs::remove_dir_all(self.programs());
     }
 }
 
@@ -183,7 +247,7 @@ fn environment(command: &mut Command, home: &Home, stand_in: &StandIn) {
     command
         .env_clear()
         .env("HOME", &home.path)
-        .env("PATH", home.path.join("no-programs"))
+        .env("PATH", home.programs())
         .env("BRAVEBOT_LOCALE", "en-US")
         .env("OLLAMA_HOST", "127.0.0.1:1")
         .env("BRAVEBOT_LM_STUDIO_HOST", "127.0.0.1:1")
@@ -249,6 +313,16 @@ fn sign_in_as_the_browser(mut terminal: Terminal, stand_in: &StandIn) -> (String
         terminal.shown.text()
     );
     terminal.type_line(PROJECT);
+    as_the_browser(terminal, stand_in, CLIENT_ID)
+}
+
+/// From the address on: act as the browser, and return what the terminal showed and the status.
+/// The address must carry `client_id`.
+fn as_the_browser(
+    terminal: Terminal,
+    stand_in: &StandIn,
+    client_id: &str,
+) -> (String, Option<i32>) {
     assert!(
         terminal.shows("Waiting for the browser", BOUND),
         "{}",
@@ -261,7 +335,7 @@ fn sign_in_as_the_browser(mut terminal: Terminal, stand_in: &StandIn) -> (String
         "the sign-in was not pointed at the stand-in: {address}"
     );
     assert!(
-        address.contains(&format!("client_id={CLIENT_ID}")),
+        address.contains(&format!("client_id={client_id}")),
         "{address}"
     );
     assert!(!address.contains(CLIENT_SECRET), "{address}");
@@ -389,6 +463,12 @@ fn no_client_and_no_cli_is_refused_with_nothing_started() {
     let ran = terminal.finish(BOUND);
 
     assert_eq!(ran.code, Some(1), "{}", ran.shown);
+    // The question is the plain one: nothing typed is not a way to the Google Cloud CLI here.
+    assert!(
+        !ran.shown.contains("or nothing to sign in with"),
+        "{}",
+        ran.shown
+    );
     assert!(
         ran.shown.contains("needs an OAuth client id of your own"),
         "{}",
@@ -398,4 +478,205 @@ fn no_client_and_no_cli_is_refused_with_nothing_started() {
     assert!(stand_in.bodies().is_empty(), "the stand-in was asked");
     assert!(!home.account().exists());
     assert!(home.settings().is_none());
+}
+
+const STORED_ID: &str = "stored-client.apps.googleusercontent.com";
+const STORED_SECRET: &str = "PLACEHOLDER-GOOGLE-CLIENT-SECRET-s2";
+
+/// GOOGLE-11: where a sign-in is held, the command says which client it was made under, does not
+/// ask for the client again, and signs in again under it when nothing is typed at the offer: no secret
+/// is asked for, the browser address carries the stored id, the exchange carries the stored secret,
+/// and the stored client is kept.
+///
+/// Rejects a command that asks the plain client question again (the id and the secret), one that
+/// drops the stored secret, and one that signs in under another client.
+#[test]
+fn a_held_sign_in_offers_its_client_and_nothing_typed_signs_in_under_it() {
+    let home = Home::new("google-sign-in-offers-client");
+    let stand_in = StandIn::new();
+    home.hold(STORED_ID, STORED_SECRET);
+    let mut terminal = login(&home, &stand_in);
+    assert!(
+        terminal.shows("OAuth client id to sign in under instead", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    let offered = terminal.shown.text();
+    assert!(offered.contains(STORED_ID), "{offered}");
+    assert!(
+        offered.contains("client secret kept with it stays"),
+        "{offered}"
+    );
+    assert!(!offered.contains(STORED_SECRET), "{offered}");
+    terminal.type_line("");
+    assert!(
+        terminal.shows("Vertex AI API enabled", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    assert!(
+        !terminal.shown.text().contains("Client secret, or nothing"),
+        "the secret was asked for: {}",
+        terminal.shown.text()
+    );
+    terminal.type_line(PROJECT);
+
+    let (shown, code) = as_the_browser(terminal, &stand_in, STORED_ID);
+
+    assert_eq!(code, Some(0), "{shown}");
+    let stored = home.stored().expect("the sign-in was kept");
+    assert_eq!(stored["client_id"], STORED_ID);
+    assert_eq!(stored["client_secret"], STORED_SECRET);
+    let bodies = stand_in.bodies();
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    for part in [
+        format!("client_id={STORED_ID}"),
+        format!("client_secret={STORED_SECRET}"),
+    ] {
+        assert!(bodies[0].contains(&part), "{part} is not in {}", bodies[0]);
+    }
+    assert!(!shown.contains(STORED_SECRET), "{shown}");
+}
+
+/// GOOGLE-11: where a sign-in is held, an id typed at the offer replaces the stored client, is
+/// followed by the question for the secret, and is the client the new sign-in is stored under.
+///
+/// Rejects an offer that cannot be answered with another client.
+#[test]
+fn a_held_sign_in_is_replaced_by_another_client_typed_at_the_offer() {
+    let home = Home::new("google-sign-in-replaces-client");
+    let stand_in = StandIn::new();
+    home.hold(STORED_ID, STORED_SECRET);
+    let mut terminal = login(&home, &stand_in);
+    assert!(
+        terminal.shows("OAuth client id to sign in under instead", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    terminal.type_line(CLIENT_ID);
+    assert!(
+        terminal.shows("Client secret", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    terminal.press(&format!("{CLIENT_SECRET}\r"));
+    assert!(
+        terminal.shows("Vertex AI API enabled", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    terminal.type_line(PROJECT);
+
+    let (shown, code) = as_the_browser(terminal, &stand_in, CLIENT_ID);
+
+    assert_eq!(code, Some(0), "{shown}");
+    let stored = home.stored().expect("the sign-in was stored");
+    assert_eq!(stored["client_id"], CLIENT_ID);
+    assert_eq!(stored["client_secret"], CLIENT_SECRET);
+}
+
+/// GOOGLE-11: where a Google Cloud CLI is on `PATH` and no sign-in is held, no client question is
+/// asked and the CLI route runs with its own steps: the project is the first question, the CLI is
+/// started, and nothing is stored by bravebot.
+///
+/// Rejects a command that asks for the client before the CLI route.
+#[test]
+fn with_gcloud_and_no_sign_in_held_no_client_is_asked_for() {
+    let home = Home::new("google-sign-in-cli-route");
+    let stand_in = StandIn::new();
+    home.with_gcloud();
+    let mut terminal = login(&home, &stand_in);
+    assert!(
+        terminal.shows("Google Cloud project that has", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    assert!(
+        !terminal.shown.text().contains("OAuth client id"),
+        "the client was asked for: {}",
+        terminal.shown.text()
+    );
+    terminal.type_line(PROJECT);
+
+    let ran = terminal.finish(BOUND);
+
+    assert!(
+        ran.shown
+            .contains("signed in to Google with the Google Cloud CLI"),
+        "{}",
+        ran.shown
+    );
+    assert!(!ran.shown.contains("OAuth client id"), "{}", ran.shown);
+    assert!(
+        home.gcloud_starts()
+            .iter()
+            .any(|start| start.contains("login")),
+        "{:?}",
+        home.gcloud_starts()
+    );
+    assert!(stand_in.bodies().is_empty(), "the stand-in was asked");
+    assert!(!home.account().exists());
+}
+
+/// GOOGLE-12: the list of ways marks Google as held where a sign-in file is held, without starting the
+/// Google Cloud CLI, even where a block names a project the CLI would be asked about. The stand-in CLI
+/// gives no token, so a list that asked it would not mark the line, and would log a start.
+///
+/// Rejects a list that asks the CLI before looking at the file.
+#[test]
+fn the_way_list_marks_a_held_sign_in_without_asking_gcloud() {
+    let home = Home::new("google-sign-in-list-held");
+    let stand_in = StandIn::new();
+    home.with_gcloud();
+    home.hold(STORED_ID, STORED_SECRET);
+    std::fs::write(
+        home.path.join(".bravebot/settings.json"),
+        format!(
+            r#"{{"provider": {{"google-vertex": {{"options": {{"project": "{PROJECT}", "location": "global"}}}}}}}}"#
+        ),
+    )
+    .expect("write settings");
+    let mut command = in_a_sized_terminal(&["auth", "login"]);
+    environment(&mut command, &home, &stand_in);
+    let mut terminal = Terminal::start(command);
+    assert!(
+        terminal.shows("Which one?", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    terminal.end_input();
+
+    let ran = terminal.finish(BOUND);
+
+    let line = ran
+        .shown
+        .lines()
+        .find(|line| line.contains("7. google"))
+        .unwrap_or_default();
+    assert!(line.contains("(signed in)"), "{}", ran.shown);
+    assert!(
+        home.gcloud_starts().is_empty(),
+        "the CLI was started: {:?}",
+        home.gcloud_starts()
+    );
+}
+
+/// CLI-23: a stored sign-in that cannot be read is reported by `auth status google` with what is
+/// wrong with it, and not with the sentence that sends the person to this command.
+///
+/// Rejects a status that says only to run `auth status google`.
+#[test]
+fn status_says_why_an_unreadable_sign_in_file_cannot_be_read() {
+    let home = Home::new("google-sign-in-status-unreadable");
+    let stand_in = StandIn::new();
+    home.write_account("this is not JSON");
+
+    let (output, said) = bravebot(&home, &stand_in, &["auth", "status", "google"]);
+
+    assert_ne!(output.status.code(), Some(0), "{said}");
+    assert!(said.contains("the file is not valid JSON"), "{said}");
+    assert!(
+        !said.contains("auth status google"),
+        "the sentence names the command that was run: {said}"
+    );
 }

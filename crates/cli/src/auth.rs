@@ -253,11 +253,26 @@ fn held(way: Way, directory: Option<&Path>) -> Option<String> {
             Standing::Unusable(_) => Some(t!(xai_held_unusable).to_string()),
             _ => None,
         },
-        // Asked only where a project is configured that the CLI signs in, with a time limit and
-        // no browser, so a list drawn on a machine that never used Google starts nothing.
-        Way::Google => google_held(accounts::google_cloud_now(GOOGLE_LIST_WAIT)),
+        // The sign-in file of bravebot's own decides first, as it does for a turn (GOOGLE-10), and the
+        // CLI is asked only where none is held: where a project is configured that the CLI signs in,
+        // with a time limit and no browser, so a list drawn on a machine that never used Google
+        // starts nothing.
+        Way::Google => google_listed(&accounts::google_account_loaded(), || {
+            google_held(accounts::google_cloud_now(GOOGLE_LIST_WAIT))
+        }),
         // The ids alone. Which host each key goes to is the provider block's to say.
         Way::Gateway => gateways_held(Keys::read(directory?)),
+    }
+}
+
+/// What the Google line of the list says where the sign-in file of bravebot's own is `own`: that a
+/// sign-in is held, without asking the Google Cloud CLI, or that the file cannot be read, which a
+/// turn also does not fall back from (GOOGLE-10). `cli` is called only where no file is held.
+fn google_listed(own: &accounts::Loaded, cli: impl FnOnce() -> Option<String>) -> Option<String> {
+    match own {
+        Ok(Some(_)) => Some(t!(auth_signed_in).to_string()),
+        Ok(None) | Err(google_own::AccountError::Nowhere { .. }) => cli(),
+        Err(_) => Some(t!(google_held_unusable).to_string()),
     }
 }
 
@@ -1022,10 +1037,34 @@ struct GoogleTask<'a> {
     terminal: bool,
     /// Whether the Google Cloud CLI is on the usable part of `PATH`.
     installed: bool,
+    /// What the sign-in file of bravebot's own holds, which decides whether the client is asked for.
+    own: OwnFile,
     /// The state directory, `None` where nothing may be written.
     directory: Option<&'a Path>,
     /// Where a variable the configuration reads is looked up.
     lookup: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// What `google-account.json` is on this machine, a fact about the file and not a branch on what a
+/// reply or a page said: the client in it is the person's own, written by a sign-in they made.
+enum OwnFile {
+    /// No sign-in is held.
+    Nothing,
+    /// A sign-in is held, made under this client.
+    Client(google_own::Client),
+    /// A file is held that cannot be read or holds a client this version does not take.
+    Unusable,
+}
+
+impl OwnFile {
+    /// The file as a turn would find it now.
+    fn read() -> Self {
+        match google_own::Account::load() {
+            Ok(Some(account)) => account.client().map_or(OwnFile::Unusable, OwnFile::Client),
+            Ok(None) | Err(google_own::AccountError::Nowhere { .. }) => OwnFile::Nothing,
+            Err(_) => OwnFile::Unusable,
+        }
+    }
 }
 
 /// The block a Google sign-in adds, with the project typed for it.
@@ -1065,6 +1104,7 @@ fn google() -> ExitCode {
         // Both ends, as `import-providers` asks for them.
         terminal: at_a_terminal(),
         installed: gcloud::is_installed(),
+        own: OwnFile::read(),
         directory: directory.as_deref(),
         lookup: &|name| std::env::var(name).ok(),
     };
@@ -1117,11 +1157,20 @@ fn announce_google(announcement: &google_own::Announcement<'_>) {
 /// is given.
 ///
 /// The refusals that need no answer come first, in the order of [`refusals_before_asking`]. The
-/// client id is then asked for with a plain question, and the client secret, where an id is given,
-/// with nothing drawn as it is typed. Both are only ever typed: no setting, variable, model or
-/// workspace names a client. No id is the Google Cloud CLI route, which is refused where the CLI is
-/// not installed, since nothing else is left to sign in with. Where the id is refused, nothing is
-/// started and nothing is recorded.
+/// client is asked for only where it applies, from facts about this machine and never from
+/// untrusted bytes:
+///
+/// - Where a usable Google Cloud CLI is installed and no sign-in file is held, the client is not
+///   asked for and the Google Cloud CLI route runs with its own steps.
+/// - Where no usable CLI is installed, the client id is asked for first with a plain question, and
+///   an empty answer is refused, since nothing else is left to sign in with.
+/// - Where a sign-in file is held, its client is offered: nothing typed signs in again under it, and
+///   another id replaces it. A file that cannot be read has no client to offer, so the id is asked
+///   for as where no CLI is installed.
+///
+/// The client secret, where an id is typed, is read with nothing drawn as it is typed. Both are only
+/// ever typed: no setting, variable, model or workspace names a client. Where the id is refused,
+/// nothing is started and nothing is recorded.
 fn choose_google_sign_in<R: BufRead, W: Write>(
     task: &GoogleTask<'_>,
     mut open_questions: impl FnMut() -> Prompting<R, W>,
@@ -1135,33 +1184,55 @@ fn choose_google_sign_in<R: BufRead, W: Write>(
         Ok(found) => found,
         Err(ending) => return ending,
     };
-    // The lock on stdin is let go before the secret is read, as the gateway key's is.
-    let Some(id) = open_questions().answer(t!(auth_google_client_question)) else {
-        return Ending::Done;
-    };
-    if id.is_empty() {
-        if !task.installed {
-            return refused(err, Ending::Failed, t!(auth_google_no_client_no_cli));
-        }
+    if matches!(task.own, OwnFile::Nothing) && task.installed {
         return sign_in_google(task, open_questions, cli_login, out, err);
     }
-    let secret = match read_secret(t!(auth_google_secret_question)) {
-        Ok(secret) => secret,
-        Err(error) => {
-            return refused(
-                err,
-                Ending::Failed,
-                t!(auth_google_secret_not_read, error = error.to_string()),
-            );
+    // The lock on stdin is let go before the secret is read, as the gateway key's is.
+    let answered = {
+        let mut asking = open_questions();
+        match &task.own {
+            OwnFile::Client(stored) => {
+                let id = printable(stored.id());
+                asking.say(&match stored.secret() {
+                    Some(_) => t!(auth_google_client_held, id = id),
+                    None => t!(auth_google_client_held_no_secret, id = id),
+                });
+                asking.answer(t!(auth_google_client_keep_question))
+            }
+            OwnFile::Nothing | OwnFile::Unusable => asking.answer(t!(auth_google_client_question)),
         }
     };
-    let client = match google_own::Client::new(&id, secret.as_ref().map(Secret::expose)) {
-        Ok(client) => client,
-        Err(google_own::NotAClient::Id) => {
-            return refused(err, Ending::Argument, t!(auth_google_client_id_refused));
+    let Some(id) = answered else {
+        return Ending::Done;
+    };
+    let client = match (id.is_empty(), &task.own) {
+        (true, OwnFile::Client(stored)) => stored.clone(),
+        (true, OwnFile::Unusable) => {
+            return refused(err, Ending::Failed, t!(auth_google_file_needs_client));
         }
-        Err(google_own::NotAClient::Secret) => {
-            return refused(err, Ending::Argument, t!(auth_google_client_secret_refused));
+        (true, OwnFile::Nothing) => {
+            return refused(err, Ending::Failed, t!(auth_google_no_client_no_cli));
+        }
+        (false, _) => {
+            let secret = match read_secret(t!(auth_google_secret_question)) {
+                Ok(secret) => secret,
+                Err(error) => {
+                    return refused(
+                        err,
+                        Ending::Failed,
+                        t!(auth_google_secret_not_read, error = error.to_string()),
+                    );
+                }
+            };
+            match google_own::Client::new(&id, secret.as_ref().map(Secret::expose)) {
+                Ok(client) => client,
+                Err(google_own::NotAClient::Id) => {
+                    return refused(err, Ending::Argument, t!(auth_google_client_id_refused));
+                }
+                Err(google_own::NotAClient::Secret) => {
+                    return refused(err, Ending::Argument, t!(auth_google_client_secret_refused));
+                }
+            }
         }
     };
     let settings = bravebot_config::user_settings_file(directory);
@@ -1712,7 +1783,7 @@ fn worded(row: accounts::Row) -> Line {
             (Why::Nowhere, Of::Xai) => t!(auth_status_xai_nowhere).into(),
             (Why::Nowhere, Of::Google) => t!(auth_status_google_account_nowhere).into(),
             (Why::NothingStored, Of::Google) => t!(auth_status_google_account_none).into(),
-            (Why::Google(_), _) => t!(google_unusable).into(),
+            (Why::Google(failure), _) => said_of_google_account(&failure),
             (Why::Nowhere, _) => t!(auth_status_chatgpt_nowhere).into(),
             (Why::NothingStored, Of::Brave) => t!(auth_status_brave_none).into(),
             (Why::NothingStored, Of::ChatGpt) => t!(auth_status_chatgpt_none).into(),
@@ -4710,6 +4781,7 @@ mod tests {
             managed: &managed,
             terminal: !given.no_terminal,
             installed: !given.not_installed,
+            own: OwnFile::Nothing,
             directory: Some(&directory),
             lookup: &exported,
         };
