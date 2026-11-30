@@ -16,7 +16,7 @@ const load = (contents) => {
   return module.exports
 }
 
-const { parseMemoryListing, standingSentence, leftSentence } = load("export * from './src/shared/memory-listing'")
+const { parseMemoryListing, standingSentence, leftSentence, listedFor } = load("export * from './src/shared/memory-listing'")
 
 const entry = (name, standing, recorded = false) => ({ name, path: `/work/.bravebot/memory/${name}.md`, standing, recorded })
 
@@ -67,4 +67,14 @@ test('the definitions left without a memory are named in one note', () => {
     leftSentence(['notes-keeper', 'scribe']),
     "Definitions that keep no memory because this session's working directory is your home directory, or is ~/.bravebot or inside it: notes-keeper, scribe. Start bravebot in a project directory to give them one",
   )
+})
+
+test("a bot's panel finds its own definition's entry and no other", () => {
+  const withheld = entry('review-bot', 'withheld', true)
+  const listing = { memories: [entry('review-bot-2', 'kept'), withheld, entry('other', 'kept')], left: [] }
+  assert.equal(listedFor(listing, 'review-bot'), withheld)
+  assert.equal(listedFor(listing, 'missing'), null)
+  // A bot made before definitions has none to look up, and no listing means no session was asked.
+  assert.equal(listedFor(listing, null), null)
+  assert.equal(listedFor(null, 'review-bot'), null)
 })

@@ -49,6 +49,15 @@ export function parseMemoryListing(value: unknown): MemoryListing | null {
   return { memories: listed, left: left.filter((name): name is string => typeof name === 'string') }
 }
 
+/**
+ * The entry `listing` holds for the definition named `definition`, or null when there is no
+ * listing, no definition, or no entry for it. A bot's panel uses it to learn its memory's standing.
+ */
+export function listedFor(listing: MemoryListing | null, definition: string | null): ListedMemory | null {
+  if (!listing || definition === null) return null
+  return listing.memories.find((entry) => entry.name === definition) ?? null
+}
+
 /** What the map says of `entry`'s path, in the terminal's five cases. */
 export function standingSentence(entry: Pick<ListedMemory, 'standing' | 'recorded'>): string {
   switch (entry.standing) {

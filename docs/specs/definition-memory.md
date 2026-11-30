@@ -255,7 +255,9 @@ the prompt or the conversation, and nothing keeps a copy of them under another p
 
 In the desktop front end, which nothing yet builds this for, the history of earlier versions is
 retired, and restoring one with it. Its panel still shows the file to the person, and a change they
-save there is written as a program they run writes a file.
+save there is written as a program they run writes a file. Where a conversation is open in the
+folder, the panel asks that session's listing ([MEMORY-12](#MEMORY-12)) first, and a memory the map
+withholds is neither shown nor offered for editing.
 
 **Why the path and not the bytes.** A delegate's prompt holds the driver's words and its
 definition's body, and no word a planner wrote ([DELEGATE-5](delegation.md#DELEGATE-5)). A memory
@@ -848,6 +850,13 @@ calls the function `/memory` calls, with the session's map and rules, so the two
 a memory differently. The notice of MEMORY-2 points at neither, since the terminal reaches the
 listing by a command and the desktop by a menu item.
 
+A bot's memory panel asks the same listing. When a conversation is open in the folder the panel
+shows, the panel calls `memory.list` for that session and finds the bot's definition by name. If
+the standing is withheld, the panel says so, with the record's reason where the record names the
+path, and shows the path in place of the file's text. It does not read the file and does not offer
+to edit it. With no conversation open in that folder, no session can be asked, and the panel shows
+the file as [MEMORY-4](#MEMORY-4) says.
+
 The set is resolved afresh, as a turn starting now resolves it, and the map is the one that turn
 works from: the session's, with every path the record names distrusted. The standing is the one a
 run is told, from the same function, so the listing and the run cannot disagree about a path.
@@ -877,7 +886,7 @@ definitions keep one, where it is, or that it is withheld.
 `verified-by: bravebot_ui_bridge::memory_list_tests::a_distrusted_memory_is_withheld_with_a_file_on_disk`
 `verified-by: bravebot_ui_bridge::memory_list_tests::a_recorded_memory_is_withheld_and_said_to_be_recorded`
 `verified-by: bravebot_ui_bridge::memory_list_tests::a_definition_in_the_home_directory_is_left_without_a_memory`
-`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/memory-listing.test.mjs reads a memory.list answer, holds a malformed or older answer to no listing, holds each standing to the terminal's sentence, with the record named only where the path is withheld, and holds the definitions left without a memory to one note, and make check-ui runs it)`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/memory-listing.test.mjs reads a memory.list answer, holds a malformed or older answer to no listing, holds each standing to the terminal's sentence, with the record named only where the path is withheld, holds the definitions left without a memory to one note, and holds a bot's panel to its own definition's entry, and make check-ui runs it)`
 
 ## Open questions
 

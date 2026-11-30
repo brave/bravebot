@@ -1225,9 +1225,21 @@ export function App(): React.JSX.Element {
   // The right column of a bot's own page and of its home conversation holds the bot, since a home
   // folder has no project to inspect.
   const detailed = viewedBot ?? (noProject ? openBotRecord : null)
+  // The handle of a conversation open in each folder, the one on screen first, so a bot's panel
+  // can ask what the map says of its memory there (MEMORY-12).
+  const sessionsByFolder = useMemo(() => {
+    const found = new Map<string, string>()
+    if (live) found.set(live.summary.directory, live.handle)
+    for (const each of openedLives.current.values()) {
+      if (!found.has(each.summary.directory)) found.set(each.summary.directory, each.handle)
+    }
+    return found
+    // `openedLives` is a ref; `livesRevision` and the open handle are what say it changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live?.handle, live?.summary.directory, livesRevision])
   const details = useMemo(() => detailed
-    ? <BotDetails bot={detailed} onSave={saveBot} onArchive={() => void retireBot(detailed.slug, true)} />
-    : null, [detailed, saveBot, retireBot])
+    ? <BotDetails bot={detailed} sessions={sessionsByFolder} onSave={saveBot} onArchive={() => void retireBot(detailed.slug, true)} />
+    : null, [detailed, sessionsByFolder, saveBot, retireBot])
   const [recents, setRecents] = useState<string[]>([])
   useEffect(() => { void window.bravebot.readRecents().then(setRecents).catch(() => undefined) }, [live?.handle])
   const fresh = !!live && live.entries.length === 0 && !live.running

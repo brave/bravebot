@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { standingSentence, type ListedMemory } from '../../shared/memory-listing'
 import { useDelayedFlag, useFitTextArea } from '../hooks'
 import { Alert, Button, Collapse, TextArea } from '../nala'
 import { Modal } from './Modal'
@@ -11,16 +12,28 @@ type Revision = { at: number; text: string; source: string }
  *
  * The text is shown raw rather than rendered, because it is the bot's own file and what is in it
  * is what the next conversation reads. The dialog holds the editor, earlier versions and reset.
+ *
+ * `listed` is what a session open in this folder lists for the bot's definition (MEMORY-12):
+ * `'asking'` while it is asked, and null when no session is known. A memory the map withholds is
+ * neither read nor shown nor edited here; the panel says why instead.
  */
-export function BotMemory({ slug, directory }: { slug: string; directory: string }): React.JSX.Element {
+export function BotMemory({ slug, directory, listed = null }: {
+  slug: string
+  directory: string
+  listed?: ListedMemory | null | 'asking'
+}): React.JSX.Element {
   const [text, setText] = useState<string | null>(null)
   const [history, setHistory] = useState<Revision[]>([])
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(true)
   const [open, setOpen] = useState(false)
+  const withheld = listed !== null && listed !== 'asking' && listed.standing === 'withheld' ? listed : null
+  const reading = listed === 'asking' ? 'asking' : withheld ? 'withheld' : 'read'
   const loading = busy && !open
   const showLoading = useDelayedFlag(loading)
   useEffect(() => {
+    if (reading === 'asking') return
+    if (reading === 'withheld') { setText(null); setHistory([]); setOpen(false); setBusy(false); return }
     let gone = false
     // In turn, because reading the memory may tidy it, and the version that replaces is in the history.
     void window.bravebot.readBotMemory(slug, directory).then(async (memory) => {
@@ -28,7 +41,7 @@ export function BotMemory({ slug, directory }: { slug: string; directory: string
       if (!gone) { setText(memory); setHistory(revisions) }
     }).catch(() => { if (!gone) setProblem('Memory could not be loaded.') }).finally(() => { if (!gone) setBusy(false) })
     return () => { gone = true }
-  }, [slug, directory])
+  }, [slug, directory, reading])
   const save = async (value: string): Promise<boolean> => {
     setBusy(true); setProblem('')
     try {
@@ -46,11 +59,16 @@ export function BotMemory({ slug, directory }: { slug: string; directory: string
     <span className="bot-field-label" id={`memory-${slug}`}>Memory</span>
     {problem && !open && <Alert type="error" size="small" role="alert">{problem}</Alert>}
     {loading && <Skeleton label="Loading…" kind="lines" count={3} delayed={!showLoading} />}
-    <pre className="bot-memory"><span className="memory-excerpt">{text || (loading ? '' : 'Nothing remembered yet.')}</span></pre>
+    {withheld
+      ? <Alert type="warning" size="small" className="memory-withheld" data-test="memory-withheld">
+        <span>{standingSentence(withheld)}.</span>
+        <span className="memory-withheld-path">{withheld.path}</span>
+      </Alert>
+      : <pre className="bot-memory"><span className="memory-excerpt">{text || (loading ? '' : 'Nothing remembered yet.')}</span></pre>}
     <div className="memory-actions">
-      <Button size="small" kind="outline" isDisabled={busy} onClick={() => setOpen(true)} data-test="memory-edit">Edit memory</Button>
+      <Button size="small" kind="outline" isDisabled={busy || !!withheld} onClick={() => setOpen(true)} data-test="memory-edit">Edit memory</Button>
     </div>
-    {open && <MemoryDialog text={text} history={history} busy={busy} problem={problem} onSave={save} onClose={() => setOpen(false)} />}
+    {open && !withheld && <MemoryDialog text={text} history={history} busy={busy} problem={problem} onSave={save} onClose={() => setOpen(false)} />}
   </section>
 }
 

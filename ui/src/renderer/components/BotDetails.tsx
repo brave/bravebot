@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { botFolders, type Bot } from '../../shared/bots'
+import { listedFor, parseMemoryListing, type ListedMemory } from '../../shared/memory-listing'
 import { projectLabel } from '../../shared/recents'
 import { useFitTextArea } from '../hooks'
 import { Dropdown, Input, TextArea } from '../nala'
@@ -15,9 +16,15 @@ import { IconMenu } from './IconMenu'
  *
  * Name and purpose are saved when a field is left. A field left empty goes back to what is stored. The
  * memory is the one kept in a folder this bot has worked in; its home folder first.
+ *
+ * `sessions` holds the handle of a conversation open in each folder. Where the chosen folder has
+ * one, the panel asks that session's `memory.list` what the map says of the definition's memory
+ * (MEMORY-12), and a memory the map withholds is not shown. With no session the memory is shown as
+ * it was before the listing existed.
  */
-export function BotDetails({ bot, onSave, onArchive }: {
+export function BotDetails({ bot, sessions, onSave, onArchive }: {
   bot: Bot
+  sessions: ReadonlyMap<string, string>
   onSave: (bot: BotFormValue) => Promise<boolean>
   onArchive: () => void
 }): React.JSX.Element {
@@ -32,6 +39,7 @@ export function BotDetails({ bot, onSave, onArchive }: {
   const folders = botFolders(bot)
   const purposeField = useRef<HTMLElement>(null)
   useFitTextArea(purposeField, purpose, 3, 8)
+  const listed = useListedMemory(sessions.get(folder) ?? null, bot.definition)
 
   const commit = (next: { name?: string; purpose?: string }) => {
     const value = { name: (next.name ?? name).trim(), purpose: (next.purpose ?? purpose).trim() }
@@ -83,7 +91,7 @@ export function BotDetails({ bot, onSave, onArchive }: {
             ))}
           </Dropdown>
         )}
-        <BotMemory key={`${bot.slug}:${folder}`} slug={bot.slug} directory={folder} />
+        <BotMemory key={`${bot.slug}:${folder}`} slug={bot.slug} directory={folder} listed={listed} />
       </div>
       {archiving && (
         <ConfirmArchive kind="bot" name={bot.name} onCancel={() => setArchiving(false)}
@@ -91,4 +99,25 @@ export function BotDetails({ bot, onSave, onArchive }: {
       )}
     </div>
   )
+}
+
+/**
+ * What `session`'s `memory.list` says of `definition`'s memory: `'asking'` until it answers, then
+ * the entry, or null when there is no session or definition, the call fails, or nothing is listed.
+ */
+function useListedMemory(session: string | null, definition: string | null): ListedMemory | null | 'asking' {
+  const asked = session !== null && definition !== null
+  const key = `${session}\n${definition}`
+  const [answer, setAnswer] = useState<{ key: string; listed: ListedMemory | null } | null>(null)
+  useEffect(() => {
+    if (!asked) return
+    let gone = false
+    void window.bravebot.request<unknown>('memory.list', { session })
+      .then((answer) => answer.error ? null : listedFor(parseMemoryListing(answer.ok), definition))
+      .catch(() => null)
+      .then((listed) => { if (!gone) setAnswer({ key, listed }) })
+    return () => { gone = true }
+  }, [asked, key, session, definition])
+  if (!asked) return null
+  return answer?.key === key ? answer.listed : 'asking'
 }
