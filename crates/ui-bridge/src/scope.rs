@@ -225,6 +225,7 @@ pub(super) fn approvals_of(mode: PermissionMode) -> Approvals {
         PermissionMode::Ask => Approvals::Ask,
         PermissionMode::AcceptEdits => Approvals::AcceptEdits,
         PermissionMode::Auto => Approvals::Auto,
+        PermissionMode::AcceptRuns => Approvals::AcceptRuns,
         PermissionMode::Bypass => Approvals::Bypass,
     }
 }

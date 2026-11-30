@@ -112,7 +112,8 @@ pub fn status(status: Status) -> &'static str {
 }
 
 /// The name a front end knows a permission mode by. The inverse of [`permission_mode`] for the
-/// four a window may choose.
+/// four a window may choose. A window cannot reach bypass or accepting runs (MODE-11), so their
+/// names are only ever sent.
 pub fn permission_mode_name(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask => "ask",
@@ -120,6 +121,7 @@ pub fn permission_mode_name(mode: PermissionMode) -> &'static str {
         PermissionMode::Plan => "plan",
         PermissionMode::Bypass => "bypass",
         PermissionMode::Auto => "auto",
+        PermissionMode::AcceptRuns => "acceptRuns",
     }
 }
 

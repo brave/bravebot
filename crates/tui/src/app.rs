@@ -2010,6 +2010,7 @@ fn handed_to_the_background(
         Refusal::Unsupported => t!(bg_unsupported).to_string(),
         Refusal::Auto => t!(session_bg_auto).to_string(),
         Refusal::Bypass => t!(session_bg_bypass).to_string(),
+        Refusal::AcceptRuns => t!(session_bg_accept_runs).to_string(),
         Refusal::SandboxMoved { mode, settled } => t!(
             session_bg_sandbox_moved,
             mode = mode.name(),

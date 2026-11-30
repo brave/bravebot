@@ -121027,3 +121027,102 @@ fn a_credential_written_in_a_form_that_would_authenticate_in_its_place_is_kept_o
         "the percent-escaped control was not written, so the refusal above proves nothing"
     );
 }
+
+/// MODE-15: under the sandbox mode `off` accepting runs starts a line nobody was asked about, which
+/// the trail credits to the mode, and what the line printed stays behind its reference: the planner
+/// is handed a name and not the bytes, and the person is not asked to read it. An `ask` rule that
+/// names the line makes it a question and the mode answers that too, as bypassing does, and a `deny`
+/// rule refuses it. Under asking the same line is put to the person. The faults it rejects are the
+/// mode not answering an unconfined line, the trail crediting a person, the mode releasing the
+/// output as bypass would, and a `deny` rule the mode answered.
+#[test]
+fn accepting_runs_starts_an_unconfined_line_unasked_and_keeps_its_output_quarantined() {
+    use bravebot_agent::PermissionMode;
+    let turn_under = |mode: PermissionMode,
+                      permissions: bravebot_core::permissions::Permissions| {
+        let scratch = Scratch::new("accepting-runs-unconfined");
+        std::fs::write(scratch.path.join("where.txt"), "SENTINEL-PLUGH\n").unwrap();
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request_2("run", r#"{"command":"sed -n p where.txt"}"#),
+            reply_with("done"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut asked = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+        let seen = asked.seen.clone();
+        let mut confirmer = bravebot_agent::Confining::new(&mut asked, mode, false)
+            .with_sandbox_mode(bravebot_sandbox::SandboxMode::Off);
+        turns::run_with_trust(
+            &config,
+            &egress,
+            &workspace,
+            &Task::new("look")
+                .with_permissions(permissions)
+                .with_permission_mode(mode)
+                .with_confined_runs(true)
+                .with_sandbox_mode(bravebot_sandbox::SandboxMode::Off),
+            &mut confirmer,
+            &mut sink,
+            trusting_the_workspace(),
+        )
+        .unwrap();
+        let answered: Vec<String> = sink
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                Event::GatePassed {
+                    gate: "approval",
+                    detail,
+                } if detail.starts_with("answered by")
+                    || detail.starts_with("no mode answered") =>
+                {
+                    Some(detail.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        let sent: Vec<String> = received.try_iter().collect();
+        let asked = seen.lock().unwrap().len();
+        (answered, asked, sent.last().cloned().unwrap_or_default())
+    };
+    let turn_in = |mode| turn_under(mode, rules(&[], &[], &[]));
+
+    let (answered, asked, last) = turn_in(PermissionMode::AcceptRuns);
+    assert_eq!(asked, 0, "the line was put to the person");
+    assert_eq!(answered, ["answered by accept-runs mode, nobody was asked"]);
+    assert!(
+        last.contains("ref:"),
+        "the planner was not given a reference: {last}"
+    );
+    assert!(
+        !last.contains("SENTINEL-PLUGH"),
+        "what the line printed reached the planner unasked: {last}"
+    );
+
+    let (answered, asked, _) = turn_in(PermissionMode::Ask);
+    assert_eq!(asked, 1, "the control did not ask about the line");
+    assert_eq!(answered, ["no mode answered, left to the confirmer"]);
+
+    let (answered, asked, _) = turn_under(
+        PermissionMode::AcceptRuns,
+        rules(&[], &["Bash(sed *)"], &[]),
+    );
+    assert_eq!(asked, 0, "an ask rule put the line to the person");
+    assert_eq!(answered, ["answered by accept-runs mode, nobody was asked"]);
+
+    let (answered, asked, last) = turn_under(
+        PermissionMode::AcceptRuns,
+        rules(&["Bash(sed *)"], &[], &[]),
+    );
+    assert_eq!(asked, 0, "a denied line was put to the person");
+    assert!(
+        answered.is_empty(),
+        "a mode answered a denied line: {answered:?}"
+    );
+    assert!(
+        last.contains("deny"),
+        "the planner was not told a rule refused: {last}"
+    );
+}

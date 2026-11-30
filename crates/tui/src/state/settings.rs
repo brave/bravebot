@@ -37,9 +37,22 @@ impl Session {
 
     /// Move the mode for the rest of the process. A turn running now follows it from its next
     /// call, and a program already started keeps the profile it started under.
+    ///
+    /// A session accepting runs is put back to asking by a move away from `off`, and told so: the
+    /// mode answers only lines the sandbox does not confine, so under another sandbox mode it would
+    /// be named under the box while answering nothing (MODE-15).
     pub fn set_sandbox_mode(&mut self, mode: bravebot_sandbox::SandboxMode) {
         self.sandbox = crate::sandbox_command::Sandboxed::typed(mode);
         self.live_sandbox.set(mode);
+        if mode != bravebot_sandbox::SandboxMode::Off
+            && self.permission_mode.get() == bravebot_agent::PermissionMode::AcceptRuns
+        {
+            self.permission_mode.set_by(
+                bravebot_agent::PermissionMode::Ask,
+                bravebot_agent::ModeCause::SandboxConfines,
+            );
+            self.note(t!(session_accept_runs_left_for_the_sandbox));
+        }
     }
 
     /// Say what the configuration allows, for the opening screen to draw.
@@ -94,6 +107,12 @@ impl Session {
         }
     }
 
+    /// Whether programs `run` starts have no profile, which is what puts accepting runs on the
+    /// ladder (MODE-15).
+    fn sandbox_off(&self) -> bool {
+        self.sandbox.choice.mode == bravebot_sandbox::SandboxMode::Off
+    }
+
     /// How much this session asks before it acts.
     pub fn permission_mode(&self) -> bravebot_agent::PermissionMode {
         self.permission_mode.get()
@@ -120,7 +139,7 @@ impl Session {
     /// enters it, not on the others and not on leaving.
     pub fn cycle_permission_mode(&mut self) {
         let was = self.permission_mode.get();
-        let next = was.cycle(self.bypass_reachable);
+        let next = was.cycle(self.bypass_reachable, self.sandbox_off());
         self.permission_mode
             .set_by(next, bravebot_agent::ModeCause::Key);
         self.say_bypass_screens(was, next);
@@ -160,9 +179,10 @@ impl Session {
     /// the mode, and from either of them both come back to the first mode.
     pub fn cycle_permission_mode_by_click(&mut self) {
         use bravebot_agent::PermissionMode;
-        let next = self.permission_mode.get().cycle(false);
+        // Neither bypass nor accepting runs is on the ladder a click walks, and auto is passed by.
+        let next = self.permission_mode.get().cycle(false, false);
         let next = match next {
-            PermissionMode::Auto => next.cycle(false),
+            PermissionMode::Auto => next.cycle(false, false),
             _ => next,
         };
         self.permission_mode

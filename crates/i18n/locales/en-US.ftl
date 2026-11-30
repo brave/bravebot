@@ -153,6 +153,7 @@ mode-accept-edits = ⏵ accept edits on
 mode-plan = ⏸ plan mode on
 mode-bypass = ⏵⏵ bypass permissions on
 mode-auto = ⏵⏵ auto mode on
+mode-accept-runs = ⏵⏵ accept edits and runs on
 
 cli-options-heading = Options:
 cli-option-file = Include a workspace file as context (repeatable)
@@ -4443,8 +4444,12 @@ session-cd-needs-a-path = /cd needs a directory, as in /cd ~/projects/other
 session-directory-changed = now working in { $directory }, and trusting it for this session
 # The mode the person was in, taken away by a settings layer of the directory they moved into.
 session-bypass-made-unreachable = permissions.bypassUnreachable is set here, so bypassing is off and the session is asking again
+# Said when /sandbox moved away from off while the session was accepting runs, which answers only
+# lines the sandbox does not confine.
+session-accept-runs-left-for-the-sandbox = programs are confined again, so the session stopped accepting runs and is asking again
 session-bg-auto = /bg is refused in auto, because a session nobody is watching has no one to put a question to when the classifier does not allow it. Switch to another mode first, or use a one-shot run.
 session-bg-bypass = /bg is refused in bypass, because a session nobody is watching does not run in a mode that answers every question. Switch to another mode first, or use a one-shot run.
+session-bg-accept-runs = /bg is refused while accepting runs, because nobody would see the commands a session nobody is watching ran without asking. Switch to another mode first, or use a one-shot run.
 session-bg-option-lost = /bg is refused because this session was started with { $flag }, which a background session does not receive. Start a session without that option to use /bg.
 session-bg-sandbox-moved = /bg is refused because /sandbox moved this session to { $mode }, and a background session starts in { $settled }. Run /sandbox { $settled } first to use /bg.
 session-bg-keeps-nothing-running = /bg is refused while a loop, a goal or a watch is running, because the background session would not run it. Stop it first.
