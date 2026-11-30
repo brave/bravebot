@@ -1228,6 +1228,30 @@ pub open spec fn after_segments(key: Seq<char>, n: nat) -> Seq<char>
     }
 }
 
+/// What a figure a gateway states is added up to: the exact sum where a count can hold it, and the
+/// largest number a count holds where it cannot. The sum of two counts is a number, so it is read
+/// as an integer here, where nothing wraps.
+pub open spec fn held_at_the_largest(a: int, b: int) -> int {
+    if a + b <= u64::MAX as int {
+        a + b
+    } else {
+        u64::MAX as int
+    }
+}
+
+/// Adding a count never lowers the figure, and a figure that cannot be held is held at the largest
+/// number, which no count passes. A wrapped sum breaks the first: it is below both counts.
+pub proof fn a_held_sum_is_never_below_a_count(a: int, b: int)
+    requires
+        0 <= a <= u64::MAX as int,
+        0 <= b <= u64::MAX as int,
+    ensures
+        held_at_the_largest(a, b) >= a,
+        held_at_the_largest(a, b) >= b,
+        held_at_the_largest(a, b) <= u64::MAX as int,
+{
+}
+
 /// What is left of `key` beneath a key `prefix` covers it under: `key`, past the `/`s it starts
 /// with, without as many of its segments as `prefix` has that are not empty. The segments are
 /// counted and not matched, so the tail is in `key`'s own spelling, whichever spelling of `prefix`

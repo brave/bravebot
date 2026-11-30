@@ -2691,7 +2691,7 @@ impl Bridge {
             if tokens > 0
                 && let Ok(mut state) = state.lock()
             {
-                state.tokens += tokens;
+                state.tokens = state.tokens.saturating_add(tokens);
             }
             emitter.send(Event::new("enhance.done", &session, event));
         });
@@ -2800,7 +2800,9 @@ impl Bridge {
                 state.conversation = conversation;
                 // Charged as the terminal charges it: the request was made and spent what it
                 // spent, whether or not a summary was adopted.
-                state.tokens += event.as_ref().map_or(0, |(_, tokens)| *tokens);
+                state.tokens = state
+                    .tokens
+                    .saturating_add(event.as_ref().map_or(0, |(_, tokens)| *tokens));
                 // The last undo point holds the conversation as it was before it was shortened and
                 // the spend before this request, so it is closed as the terminal closes it.
                 state.rewind.close();
@@ -2878,7 +2880,7 @@ impl Bridge {
             if tokens > 0
                 && let Ok(mut state) = state.lock()
             {
-                state.tokens += tokens;
+                state.tokens = state.tokens.saturating_add(tokens);
             }
             emitter.send(Event::new("handoff.done", &session, event));
         });
@@ -4494,7 +4496,7 @@ impl Bridge {
             let spent = done.as_ref().map_or(0, |assessed| assessed.usage.total());
             let tokens = match state.lock() {
                 Ok(mut state) => {
-                    state.tokens += spent;
+                    state.tokens = state.tokens.saturating_add(spent);
                     state.tokens
                 }
                 Err(_) => 0,
@@ -6232,13 +6234,14 @@ fn work(work: Work) {
                     std::time::Instant::now(),
                 );
             }
-            state.tokens += outcome.tokens;
+            state.tokens = state.tokens.saturating_add(outcome.tokens);
             state
                 .split
                 .add(bravebot_session::sessions::Split::of_outcome(&outcome));
             // Added to rather than set: a turn that compacted part way through has already put
             // that cost here under the same number, and the breakdown has to add up to the total.
-            *state.spend.entry(turn).or_insert(0) += outcome.tokens;
+            let spent = state.spend.entry(turn).or_insert(0);
+            *spent = spent.saturating_add(outcome.tokens);
             state.timing.entry(turn).or_default().add(outcome.timing);
             // Left as it was when a turn never reached a server, so a record keeps the last model
             // that actually answered rather than forgetting it to a turn that failed early.
@@ -6911,7 +6914,7 @@ fn keep_aside(
     }
     // Charged to the session as an aside is in the terminal: the request was made and spent what
     // it spent.
-    state.tokens += tokens;
+    state.tokens = state.tokens.saturating_add(tokens);
     if let Some(aside) = aside {
         state.asides.push(aside);
     }
@@ -7158,6 +7161,20 @@ pub(crate) mod test_profile;
 #[cfg(test)]
 mod coverage_tests {
     use super::*;
+
+    /// An aside charged to a session that already holds the largest count the gateway can state
+    /// leaves the count there, where an unchecked sum panics in a debug build and wraps to a small
+    /// count in a release one.
+    #[test]
+    fn an_aside_charged_at_the_largest_count_leaves_the_count_there() {
+        let directory = std::path::Path::new("/nonexistent-aside-charge");
+        let mut state = State::fresh(TrustStore::new(directory));
+        state.tokens = u64::MAX;
+
+        keep_aside(directory, &mut state, None, 7);
+
+        assert_eq!(state.tokens, u64::MAX);
+    }
 
     /// A command approval revoked after a turn stays revoked when that turn is undone, though the
     /// point the turn opened was taken while the approval held.

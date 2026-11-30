@@ -73,10 +73,14 @@ impl Spend {
     pub fn of(charged: u64, spend: &BTreeMap<usize, u64>, turns: usize, running: u64) -> Self {
         let mut rows = spend.clone();
         if running > 0 {
-            *rows.entry(turns).or_default() += running;
+            let row = rows.entry(turns).or_default();
+            *row = row.saturating_add(running);
         }
-        let total = charged + running;
-        let unattributed = total.saturating_sub(rows.values().sum());
+        let total = charged.saturating_add(running);
+        let attributed = rows
+            .values()
+            .fold(0u64, |sum, row| sum.saturating_add(*row));
+        let unattributed = total.saturating_sub(attributed);
         Self {
             total,
             rows,
@@ -166,6 +170,18 @@ mod tests {
                 unattributed: 0,
             }
         );
+    }
+
+    #[test]
+    fn figures_at_the_largest_number_saturate_in_the_total_and_the_running_row() {
+        let spend = BTreeMap::from([(1, u64::MAX), (2, u64::MAX)]);
+        let breakdown = Spend::of(u64::MAX, &spend, 2, 25);
+        assert_eq!(breakdown.total, u64::MAX);
+        assert_eq!(
+            breakdown.rows,
+            BTreeMap::from([(1, u64::MAX), (2, u64::MAX)])
+        );
+        assert_eq!(breakdown.unattributed, 0);
     }
 
     #[test]

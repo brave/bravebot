@@ -14,7 +14,7 @@ const MOBILE = new URL('../../mobile/', import.meta.url).pathname
 
 // The iOS project keeps its own copy, because Xcode reads an icon from inside the project.
 test('the iOS app icon is the same document as the desktop one', () => {
-  const desktop = join(UI_BUILD, 'icon.icon')
+  const desktop = join(UI_BUILD, 'icon-composer', 'icon.icon')
   const ios = join(MOBILE, 'ios/Bravebot/AppIcon.icon')
   assert.deepEqual(files(ios), files(desktop))
   for (const file of files(desktop)) assert.ok(readFileSync(join(ios, file)).equals(readFileSync(join(desktop, file))), `${file} differs`)

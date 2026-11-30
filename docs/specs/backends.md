@@ -2203,8 +2203,11 @@ is never replaced, whatever it holds.
   does not fit) records no usage for the call, and the reply is still returned.
 
 A turn sums them over its rounds, as it sums the total, and a delegate's are added to the turn that
-spawned it, and the sum is stated where any of them was. A sum of the two figures stops at the largest number a count holds, since a gateway states them and
-one may state that number.
+spawned it, and the sum is stated where any of them was. A sum of the two figures stops at the largest
+number a count holds, since a gateway states them and one may state that number. The same holds for the prompt and completion counts of a usage when two
+are added, for the total of those two, and in the Bedrock reader for the prompt, which is the sum of
+the input, cache read and cache written figures, and for the output figure shown while a reply is
+still streaming. A sum that passes the largest number neither wraps nor stops the program.
 
 **What OpenAI's own API reports.**
 
@@ -2337,6 +2340,12 @@ says which turn it speaks for, the counts beside it being the session's.
 `verified-by: bravebot_aichat::protocol::a_cache_write_is_read_with_no_cached_figure_beside_it`
 `verified-by: bravebot_aichat::protocol::a_cache_write_not_written_as_an_unsigned_integer_reads_as_silence_and_does_not_fail_the_reply`
 `verified-by: bravebot_aichat::protocol::cache_figures_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_aichat::protocol::prompt_counts_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_aichat::protocol::completion_counts_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_aichat::protocol::a_total_of_counts_stated_at_the_largest_number_saturates`
+`verified-by: bravebot_core::spec::a_held_sum_is_never_below_a_count`
+`verified-by: bravebot_bedrock::protocol::prompt_figures_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_bedrock::lib::live_output_figure_at_the_largest_number_saturates`
 `verified-by: bravebot_aichat::protocol::a_cache_write_in_the_usage_chunk_is_what_the_stream_reports`
 `verified-by: bravebot_aichat::protocol::a_whole_reply_as_openai_sends_it_reports_the_cache_figures_it_states`
 `verified-by: bravebot_aichat::protocol::the_usage_chunk_with_no_choices_after_the_finish_reason_is_the_usage_the_stream_reports`

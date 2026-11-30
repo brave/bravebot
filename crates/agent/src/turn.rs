@@ -1813,8 +1813,10 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 // The whole of what the delegate cost is the turn's spend. Only what its own budget
                 // counted is added to what this run's budget counts (DELEGATE-29).
                 account.add_unbudgeted(delegated.usage);
-                account.budgeted_tokens += delegated.budgeted_tokens;
-                account.requests += delegated.requests;
+                account.budgeted_tokens = account
+                    .budgeted_tokens
+                    .saturating_add(delegated.budgeted_tokens);
+                account.requests = account.requests.saturating_add(delegated.requests);
 
                 let kind = delegated.kind;
                 let rounds = ran.map_or(0, |(_, rounds)| rounds);
@@ -4257,7 +4259,7 @@ where
                 // Prose is being read as it arrives, until the model starts a call: the sentence
                 // before a call is over by then, and what the person is waiting on is the call.
                 cuttable.note(progress.prose && progress.calling.is_none());
-                reporter.output_tokens(written_before + round_shown);
+                reporter.output_tokens(written_before.saturating_add(round_shown));
                 // Straight through to the screen. Sent whether or not there is anything in it:
                 // asking would be a question about untrusted text, and the interface is the side
                 // allowed to ask that one.
@@ -4287,7 +4289,7 @@ where
         // is news either way, and nothing is said unless one was (CHATGPT-7).
         crate::chatgpt::say_an_unsaved_renewal(reporter);
         crate::xai::say_an_unsaved_renewal(reporter);
-        state.shown_before = written_before + round_shown;
+        state.shown_before = written_before.saturating_add(round_shown);
         // Retries included, because a round that had to reconnect really did keep the turn waiting
         // that long. The count is what the turn spent, not what the endpoint would have taken had
         // the connection held.
@@ -7539,6 +7541,50 @@ mod tests {
     /// requests than were made (#3841).
     #[test]
     fn a_delegate_taken_back_at_the_start_of_a_round_is_counted_once() {
+        // The planner's two requests, made before the round that takes the delegate back.
+        let mut account = crate::outcome::Spent {
+            requests: 2,
+            ..Default::default()
+        };
+        let collected = take_back_an_ended_delegate(
+            &mut account,
+            bravebot_aichat::protocol::Usage {
+                prompt_tokens: 1200,
+                completion_tokens: 30,
+                cached: bravebot_aichat::protocol::Cached {
+                    read_tokens: 1100,
+                    stated: true,
+                    ..Default::default()
+                },
+            },
+            1230,
+            1,
+        );
+
+        assert_eq!(collected, 1, "the ended delegate was not collected once");
+        assert_eq!(
+            account.requests, 3,
+            "the planner's two requests and the delegate's one were not all counted"
+        );
+        assert_eq!(
+            account.cached.read_tokens, 1100,
+            "what the delegate read out of the cache was not counted"
+        );
+        assert_eq!(
+            account.output_tokens, 30,
+            "what the delegate wrote was not counted"
+        );
+    }
+
+    /// Take back, at the start of a round, a delegate whose thread has already ended with a reply
+    /// stating `usage`, `budgeted_tokens` and `requests`, adding it to `account`. Returns how many
+    /// delegates were collected.
+    fn take_back_an_ended_delegate(
+        account: &mut crate::outcome::Spent,
+        usage: bravebot_aichat::protocol::Usage,
+        budgeted_tokens: u64,
+        requests: u64,
+    ) -> usize {
         type Joined = (
             crate::delegate::Ended,
             crate::outcome::Spent,
@@ -7560,12 +7606,7 @@ mod tests {
         let mut conversation = Conversation::new();
         let mut reporter = crate::report::RecordingReporter::default();
         let report = policy.label_piped_input("REPORTED BACK".to_string());
-        // The planner's two requests, made before the round that takes the delegate back.
-        let mut account = crate::outcome::Spent {
-            requests: 2,
-            ..Default::default()
-        };
-        let collected = std::thread::scope(|scope| {
+        std::thread::scope(|scope| {
             let handed = seeded.clone();
             let answered = scope.spawn(move || -> Joined {
                 (
@@ -7573,17 +7614,9 @@ mod tests {
                         delegated: Ok(crate::delegate::Delegated {
                             report,
                             kind: "one-round".to_string(),
-                            usage: bravebot_aichat::protocol::Usage {
-                                prompt_tokens: 1200,
-                                completion_tokens: 30,
-                                cached: bravebot_aichat::protocol::Cached {
-                                    read_tokens: 1100,
-                                    stated: true,
-                                    ..Default::default()
-                                },
-                            },
-                            budgeted_tokens: 1230,
-                            requests: 1,
+                            usage,
+                            budgeted_tokens,
+                            requests,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -7618,7 +7651,7 @@ mod tests {
                 &mut policy,
                 &mut conversation,
                 &mut reporter,
-                &mut account,
+                &mut *account,
                 false,
                 &mut crate::timing::DelegateWait::default(),
                 &mut Elapsed::default(),
@@ -7633,21 +7666,32 @@ mod tests {
                 "a delegate whose thread had ended was left uncollected"
             );
             collected
-        });
+        })
+    }
+
+    /// A delegate's own counts of what its budget counted and of its requests are added to the
+    /// turn's, and a figure at the largest number stops there rather than panicking or wrapping to
+    /// a small one.
+    ///
+    /// Rejects: the unchecked `+=` of a delegate's budgeted tokens or requests, which panics a
+    /// debug build and leaves a wrapped figure in a release one.
+    #[test]
+    fn a_delegates_figures_stated_at_the_largest_number_saturate_in_the_turns_account() {
+        let mut account = crate::outcome::Spent {
+            budgeted_tokens: 1,
+            requests: 2,
+            ..Default::default()
+        };
+        let collected = take_back_an_ended_delegate(
+            &mut account,
+            bravebot_aichat::protocol::Usage::default(),
+            u64::MAX,
+            u64::MAX,
+        );
 
         assert_eq!(collected, 1, "the ended delegate was not collected once");
-        assert_eq!(
-            account.requests, 3,
-            "the planner's two requests and the delegate's one were not all counted"
-        );
-        assert_eq!(
-            account.cached.read_tokens, 1100,
-            "what the delegate read out of the cache was not counted"
-        );
-        assert_eq!(
-            account.output_tokens, 30,
-            "what the delegate wrote was not counted"
-        );
+        assert_eq!(account.budgeted_tokens, u64::MAX);
+        assert_eq!(account.requests, u64::MAX);
     }
 
     /// RUN-26. Every finish found between rounds is reported, and a stop the person asked for is
