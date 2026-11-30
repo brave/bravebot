@@ -704,12 +704,12 @@ bound, a stop and a failure. They are `It ran for N minutes.` and `The turn has 
 since the prompt.` in fixed words in the source, not the catalog, so a translation cannot change
 what the model is told. A duration under a minute is `under a minute`, one minute is `1 minute`,
 and a fraction of a minute is dropped, never rounded up. A delegate whose thread was lost has no
-duration, so the first sentence is left out and the second is still said. The notice is a message in
+duration, so the first sentence is left out and the second is said. The notice is a message in
 the conversation, so the minutes change no earlier message, the system prompt or the tool list
-([DELEGATE-35](#DELEGATE-35)); the preamble's date line is unchanged. The `spawn_agent` tool
-description is unchanged too: the notice names its own figures, and a description that told the
-planner what to do with them would be part of the shared prefix. The person's note is unchanged,
-since the trail already shows how long the delegate ran.
+([DELEGATE-35](#DELEGATE-35)). The preamble's date line, the `spawn_agent` tool description and
+the person's note carry no minutes. The notice names its own figures, and a description that told
+the planner what to do with them would be part of the shared prefix. The trail shows how long the
+delegate ran.
 
 **What the figures read.** Each is the driver's own reading of a monotonic clock: the delegate's
 run, measured around its thread, and the turn's, from the instant the turn began. Neither reads a
@@ -1907,11 +1907,11 @@ the directory prevents is a collision of names and not a delegate that goes look
   the parent did not spend there, which is the double count the partition exists to avoid.
 
 - **The delegate's own time is said to the planner as a figure of its own.** The remainder above
-  is still not charged to the parent's tool or stalled figures. The planner is told how long each
+  is not charged to the parent's tool or stalled figures. The planner is told how long each
   delegate ran in whole minutes ([DELEGATE-9](#DELEGATE-9)), and `/status` shows the remainder as a
   share of the session's time ([SESSION-12](sessions.md#SESSION-12)), so a turn that spent most of
   its time on a delegate's build reads as unaccounted for and the planner can tell which delegate
-  it was. DELEGATE-18's accounting is unchanged.
+  it was.
 
 - **Delegates that end close together but not inside one poll wake the planner once each.**
   [DELEGATE-17](#DELEGATE-17) wakes the turn when a call reaches its `wake_after`, so a call left
