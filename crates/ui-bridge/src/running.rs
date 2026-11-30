@@ -164,6 +164,13 @@ pub struct State {
     /// state so that the end waits for the turn that is running, which holds the state for as long as
     /// it runs. Not saved: a reopened session and a fork begin their own.
     pub moments: Option<bravebot_agent::hooks::SessionMoments>,
+    /// The session's `file-changed` entries, looked at on a thread of their own from the first
+    /// turn until the session ends (HOOK-2). `None` where no entry is kept and before `looked`.
+    /// Dropped before `session-ended` fires, which stops and joins the thread. Not saved.
+    pub(crate) looking: Option<crate::looking::Looking>,
+    /// Whether the hooks were read for `looking`, so they are read once per session and a session
+    /// with no `file-changed` entry does not read them again each turn.
+    pub(crate) looked: bool,
     /// The agents this session has started and where each stands. The reporter of every turn and
     /// run reports into it, so the list lasts across them, and the window is sent the whole of it
     /// each time it changes (VIEW-35). Not saved: a reopened session and a fork start with none.
@@ -323,6 +330,8 @@ impl State {
             question_ids: Arc::new(AtomicU64::new(0)),
             question_answers: Arc::default(),
             moments: None,
+            looking: None,
+            looked: false,
             roster: Arc::default(),
             // The ChatGPT account is sent one level for the whole of a session (BACKEND-22). The
             // bridge replaces this with the level the session's project settles on when it opens
