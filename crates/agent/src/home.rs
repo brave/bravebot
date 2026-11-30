@@ -196,8 +196,8 @@ fn platform_cache() -> Option<PathBuf> {
 /// The most bytes a key from [`key_for`] has.
 ///
 /// A key is one file name or one directory name, and a file system takes at most 255 bytes of a
-/// name. A caller adds `.jsonl` to it, and [`replace`] adds `.<process>.<write>.tmp` beside the file
-/// while it rewrites it, which together are at most 42 bytes, so a key of this length leaves a name
+/// name. A caller adds `.jsonl` to it, and [`replace`] adds `.<32 hex digits>.tmp` beside the file
+/// while it rewrites it, which together are 43 bytes, so a key of this length leaves a name
 /// with all of them under the limit.
 const MOST_KEY_BYTES: usize = 200;
 
@@ -480,27 +480,27 @@ pub fn write_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 /// Write `text` over `path` through a temporary file beside it, so an interrupted write leaves the
 /// file as it was and a reader never sees half of it.
 ///
-/// The temporary file is named for this process and this write, since two sessions writing at once
-/// would otherwise write into one file and rename whatever the pair of them left there. It is
-/// removed when the write or the rename fails.
+/// The temporary file is made by [`create_temporary`]: a name of its own that this write created,
+/// so two sessions writing at once never write into one file and a name another process planted
+/// is never written through. It is removed when the write or the rename fails.
 pub fn replace(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(temporary_suffix());
-    let temporary = std::path::PathBuf::from(temporary);
-    let written =
-        write_file(&temporary, text.as_ref()).and_then(|()| std::fs::rename(&temporary, path));
+    replace_through(path, path, text.as_ref())
+}
+
+/// [`replace`] for a file whose temporary is named for `stem` and not for the file: `target` is
+/// replaced by what is written to a file [`create_temporary`] makes beside `stem`, which has to be
+/// on the same file system as `target`.
+pub(crate) fn replace_through(stem: &Path, target: &Path, text: &[u8]) -> std::io::Result<()> {
+    let (temporary, mut file) = create_temporary(stem)?;
+    let written = file.write_all(text).and_then(|()| {
+        // Closed before the rename, which Windows refuses while a handle is open on either name.
+        drop(file);
+        std::fs::rename(&temporary, target)
+    });
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
     written
-}
-
-/// The end of a temporary file's name for the next write by [`replace`] or [`replace_in`]: this
-/// process and a count shared by both, so no two writes of one file in this process pick one name.
-fn temporary_suffix() -> String {
-    static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!(".{}.{write}.tmp", std::process::id())
 }
 
 /// Write `text` as `name` in `directory` as [`replace`] does, where `directory` is a directory
@@ -508,8 +508,10 @@ fn temporary_suffix() -> String {
 ///
 /// On a Unix platform `directory` is opened once, one component at a time with a link refused at
 /// each, and the temporary file, the rename and the clean-up are all made relative to that open
-/// directory. A link made at any level of `directory` after the judgement therefore fails the write
-/// rather than redirecting it, and nothing resolves the directory a second time. `directory` is
+/// directory. The temporary file is created exclusively under a name from [`temporary_name`], and
+/// a taken name is replaced by another as [`create_temporary`] does. A link made at any level of
+/// `directory` after the judgement therefore fails the write rather than redirecting it, and
+/// nothing resolves the directory a second time. `directory` is
 /// expected to be a resolved path. Elsewhere the path is resolved by each call, as [`replace`]
 /// does.
 pub fn replace_in(
@@ -519,16 +521,8 @@ pub fn replace_in(
 ) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use rustix::fs::{Mode, OFlags};
         let held = open_without_links(directory)?;
-        let mut temporary = name.to_owned();
-        temporary.push(temporary_suffix());
-        let file = rustix::fs::openat(
-            &held,
-            &temporary,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::RUSR | Mode::WUSR,
-        )?;
+        let (temporary, file) = create_temporary_in(&held, name)?;
         let written = std::fs::File::from(file)
             .write_all(text.as_ref())
             .and_then(|()| {
@@ -547,6 +541,31 @@ pub fn replace_in(
     {
         replace(&directory.join(name), text)
     }
+}
+
+/// [`create_temporary`] relative to the open directory `held`: a file beside `name` that no other
+/// process had made, created exclusively and never through a link, readable only by this user.
+#[cfg(unix)]
+fn create_temporary_in(
+    held: &rustix::fd::OwnedFd,
+    name: &std::ffi::OsStr,
+) -> std::io::Result<(std::ffi::OsString, rustix::fd::OwnedFd)> {
+    use rustix::fs::{Mode, OFlags};
+    let mut last = None;
+    for _ in 0..TEMPORARY_ATTEMPTS {
+        let temporary = temporary_name(name);
+        match rustix::fs::openat(
+            held,
+            &temporary,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        ) {
+            Ok(file) => return Ok((temporary, file)),
+            Err(err) if err == rustix::io::Errno::EXIST => last = Some(err.into()),
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
 }
 
 /// Open `directory` for a write relative to it, refusing a link at every component.
@@ -577,27 +596,116 @@ fn open_without_links(directory: &Path) -> std::io::Result<rustix::fd::OwnedFd> 
     Ok(held)
 }
 
+/// How many names [`create_temporary`] tries before it gives up.
+///
+/// A name's component comes from [`unpredictable`], so a taken name is one another process
+/// planted on purpose, not a collision. Giving up after a few costs a stage that fills names with
+/// links a failed write and nothing else.
+const TEMPORARY_ATTEMPTS: usize = 16;
+
+/// Create a file beside `stem`, named `stem`, a component from [`unpredictable`] and `.tmp`, that
+/// no other process had made, and return its name with the file open for writing, readable only by
+/// this user.
+///
+/// The file is created exclusively (`O_CREAT | O_EXCL`), which refuses a name that is taken and
+/// does not follow a link standing there, a dangling one included. A directory a confined stage may
+/// write lets it plant names, so the name must not be one the stage can compute: a name made from
+/// the process number and a counter can be, since the process number is readable from `/proc`. The
+/// component is not derived from either, and the exclusive creation makes a name that was planted
+/// fail the attempt rather than be written through. A taken name is replaced by another up to
+/// [`TEMPORARY_ATTEMPTS`] times, and then the `AlreadyExists` is returned.
+pub(crate) fn create_temporary(stem: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    create_named(stem, exclusively)
+}
+
+/// [`create_temporary`] with the way the file is opened chosen by the caller, for a platform whose
+/// private file is made another way.
+fn create_named(
+    stem: &Path,
+    open: fn(&Path) -> std::io::Result<std::fs::File>,
+) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let mut last = None;
+    for _ in 0..TEMPORARY_ATTEMPTS {
+        let name = PathBuf::from(temporary_name(stem.as_os_str()));
+        match open(&name) {
+            Ok(file) => return Ok((name, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => last = Some(err),
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
+}
+
+/// `stem`, a component from [`unpredictable`] and `.tmp`: the name of the next temporary file.
+fn temporary_name(stem: &std::ffi::OsStr) -> std::ffi::OsString {
+    let mut name = stem.to_owned();
+    name.push(format!(".{:032x}.tmp", unpredictable()));
+    name
+}
+
+/// Create `path` readable only by this user, refusing a name that is taken.
+fn exclusively(path: &Path) -> std::io::Result<std::fs::File> {
+    open_private(
+        std::fs::OpenOptions::new().write(true).create_new(true),
+        path,
+    )
+}
+
+/// A 128-bit value for a file name, as two 64-bit hashes.
+///
+/// Each half is a SipHash output under the keys of a new `RandomState`, which the standard library
+/// takes from the operating system once per thread and steps on each call, over a counter, the
+/// clock and the process number. It is not a cryptographic random number generator and is not
+/// claimed to hold against a process that reads this one's memory. It needs no dependency, and two
+/// calls in one process differ. `vet::random_name` and `plugin_git::Scratch::under` each hash into
+/// a 64-bit name of 16 hexadecimal digits; a name here is 128 bits, 32 digits, so it is made from
+/// two hashes.
+fn unpredictable() -> u128 {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let half = |half: u64| {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u64(half);
+        hasher.write_u64(call);
+        hasher.write_u128(nanos);
+        hasher.write_u32(std::process::id());
+        u128::from(hasher.finish())
+    };
+    (half(0) << 64) | half(1)
+}
+
+/// Write `text` to `file` and sync it to disk, then close it.
+fn write_synced(mut file: std::fs::File, text: &[u8]) -> std::io::Result<()> {
+    file.write_all(text)?;
+    // On disk before the rename, or a crash just after it can leave the name on an empty
+    // file where a filesystem orders the rename first.
+    file.sync_all()
+}
+
 /// Write `text` as `file` in `directory`, for a file holding a secret, through a temporary file
 /// beside it that is private to this account (STATE-1), as [`replace`] writes one. It differs from
 /// [`replace`] in creating `directory` first and in syncing the temporary file to disk before the
 /// rename.
 ///
-/// The temporary file is named for this process and removed when any step fails, so a failed
-/// write leaves the file that was there and no copy of the secret beside it.
+/// The temporary file is made by [`create_temporary`] and removed when any step fails, so a failed
+/// write leaves the file that was there and no copy of the secret beside it. Windows creates it
+/// granted to this account only, under a random name that is not made exclusively.
 pub(crate) fn replace_private(directory: &Path, file: &str, text: &str) -> std::io::Result<()> {
     create_directory(directory)?;
     let path = directory.join(file);
-    let temporary = directory.join(format!("{file}.{}.tmp", std::process::id()));
-    // The file is closed at the end of the closure, before the rename, which Windows refuses while
+    #[cfg(unix)]
+    let created = create_temporary(&path);
+    #[cfg(not(unix))]
+    let created = create_named(&path, bravebot_skus::store::create_private);
+    let (temporary, handle) = created?;
+    // The file is closed when `write_synced` returns, before the rename, which Windows refuses while
     // a handle is still open on either name.
-    let written = bravebot_skus::store::create_private(&temporary)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
-            // On disk before the rename, or a crash just after it can leave the name on an empty
-            // file where a filesystem orders the rename first.
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&temporary, &path));
+    let written =
+        write_synced(handle, text.as_bytes()).and_then(|()| std::fs::rename(&temporary, &path));
     if written.is_err() {
         std::fs::remove_file(&temporary).unwrap_or_default();
     }
@@ -899,10 +1007,9 @@ mod tests {
     }
 
     /// The longest a file name beside a key can get: the key, `.jsonl`, and the temporary name
-    /// [`replace`] gives the file while it rewrites it, with the largest process number and write
-    /// count it can print.
+    /// [`replace`] gives the file while it rewrites it.
     fn longest_name_for(key: &str) -> String {
-        format!("{key}.jsonl.{}.{}.tmp", u32::MAX, u64::MAX)
+        format!("{key}.jsonl.{:032x}.tmp", u128::MAX)
     }
 
     /// TRUST-23: a directory three components of 255 bytes deep has a name no file system takes as
@@ -1441,6 +1548,149 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, held.join("linked")).expect("link");
 
         assert!(directories_in(&held).is_empty());
+    }
+
+    /// STATE-1: a link another process planted where the temporary file of a replacement could be
+    /// named from the process number and the write count is not written through. A process that can
+    /// read this one's number from `/proc` and guess the write count would otherwise have the
+    /// replacement truncate any file this account can write, and leave the real name as a link to it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_replacement_writes_through_no_link_planted_at_a_guessable_temporary_name() {
+        let scratch = Scratch::new("home-replace-planted");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        loosen(&victim, 0o644);
+        for write in 0..4096 {
+            let name = format!("file.{}.{write}.tmp", std::process::id());
+            std::os::unix::fs::symlink(&victim, scratch.path.join(name)).expect("plant");
+        }
+        let file = scratch.path.join("file");
+
+        replace(&file, "new").expect("written");
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(
+            mode_of(&victim),
+            0o644,
+            "the mode of the file the link led to"
+        );
+        assert!(!is_link(&file), "the real name became a link");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "new");
+    }
+
+    /// STATE-1: the same for a key file, at a name made from the process number alone.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_private_replacement_writes_through_no_link_planted_at_a_predictable_temporary_name() {
+        let scratch = Scratch::new("home-replace-private-planted");
+        let directory = scratch.path.join("state");
+        std::fs::create_dir_all(&directory).expect("directory");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        loosen(&victim, 0o644);
+        let name = format!("key.{}.tmp", std::process::id());
+        std::os::unix::fs::symlink(&victim, directory.join(name)).expect("plant");
+
+        replace_private(&directory, "key", "secret").expect("written");
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(
+            mode_of(&victim),
+            0o644,
+            "the mode of the file the link led to"
+        );
+        let file = directory.join("key");
+        assert!(!is_link(&file), "the key became a link");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "secret");
+    }
+
+    /// STATE-1: a temporary file is created exclusively. A link standing at the name, whether it
+    /// leads to a file or to nothing, makes the creation fail and the file it leads to is not
+    /// opened. A creation that followed it would truncate the first and make the second.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_temporary_file_is_not_created_through_a_link_standing_at_its_name() {
+        let scratch = Scratch::new("home-exclusive");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        let to_a_file = scratch.path.join("to-a-file");
+        let to_nothing = scratch.path.join("to-nothing");
+        std::os::unix::fs::symlink(&victim, &to_a_file).expect("link");
+        std::os::unix::fs::symlink(scratch.path.join("absent"), &to_nothing).expect("link");
+
+        for planted in [&to_a_file, &to_nothing] {
+            let refused = exclusively(planted).expect_err("a taken name was opened");
+            assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        }
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert!(!scratch.path.join("absent").exists(), "a link was followed");
+    }
+
+    /// STATE-1: a name that is taken makes the write try another, and a stage that takes every name
+    /// it is offered costs a failed write with `AlreadyExists` after a bounded number of tries.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_taken_temporary_name_is_replaced_by_another_up_to_a_bound() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static TAKEN_ONCE: AtomicUsize = AtomicUsize::new(0);
+        static TAKEN_ALWAYS: AtomicUsize = AtomicUsize::new(0);
+        let scratch = Scratch::new("home-retry");
+        let stem = scratch.path.join("file");
+
+        let (name, _) = create_named(&stem, |path| {
+            if TAKEN_ONCE.fetch_add(1, Ordering::Relaxed) == 0 {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            exclusively(path)
+        })
+        .expect("a second name was not tried");
+        assert_eq!(TAKEN_ONCE.load(Ordering::Relaxed), 2);
+        assert!(name.exists());
+
+        let refused = create_named(&stem, |_| {
+            TAKEN_ALWAYS.fetch_add(1, Ordering::Relaxed);
+            Err(std::io::ErrorKind::AlreadyExists.into())
+        })
+        .expect_err("every name was taken");
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(TAKEN_ALWAYS.load(Ordering::Relaxed), TEMPORARY_ATTEMPTS);
+    }
+
+    /// STATE-1: no name of a temporary file is made from the process number and a count, which
+    /// another process can compute. Many temporaries for one file are all distinct, each is `.tmp`
+    /// after 32 hexadecimal digits, and none starts with the process number.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_temporary_name_is_not_derived_from_the_process_number() {
+        let scratch = Scratch::new("home-random-name");
+        let stem = scratch.path.join("file");
+        let pid = std::process::id().to_string();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..64 {
+            let (name, _) = create_temporary(&stem).expect("a temporary");
+            let name = name
+                .file_name()
+                .expect("a name")
+                .to_string_lossy()
+                .into_owned();
+            let component = name
+                .strip_prefix("file.")
+                .and_then(|rest| rest.strip_suffix(".tmp"))
+                .unwrap_or_else(|| panic!("{name} is not file.<component>.tmp"));
+            assert_eq!(component.len(), 32, "{name}");
+            assert!(
+                component.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "{name} is not 32 hexadecimal digits"
+            );
+            assert!(
+                !name.starts_with(&format!("file.{pid}.")),
+                "{name} is made from the process number"
+            );
+            assert!(seen.insert(name.clone()), "{name} was made twice");
+        }
     }
 
     #[test]

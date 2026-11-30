@@ -356,7 +356,11 @@ the request for its servers, so no `mcp.request` is written.
 
 A hook from a plugin fires only after the person has answered a question naming its moment and its
 argv as [PLUGIN-13](#PLUGIN-13) expands it. The question is asked at the first moment the hook would
-fire, in a session a person is watching, and at most once in a session. A yes is recorded in
+fire, in a session a person is watching, and at most once in a session. The question draws the
+plugin's name and each word of the argv behind the margin, writes out each character that draws as
+nothing as `‹U+XXXX›`, and says in a sentence above the rows how many it wrote out and that the hook
+starts with them as they are ([PROMPT-13](prompting.md#PROMPT-13)). The digest and the program that
+runs are over the words as the plugin wrote them. A yes is recorded in
 `~/.bravebot/hooks-approved` as a digest of the plugin's name, the hook's moment, its expanded argv and
 the plugin's tree digest. A no records nothing, the hook does not fire, and the question is asked again
 in a later session. Where nobody can be asked, the hook does not fire. No permission mode, bypassing
@@ -384,6 +388,11 @@ the script changed.
 `verified-by: bravebot_agent::plugin_hooks::where_nobody_can_be_asked_no_plugin_hook_fires`
 `verified-by: bravebot_agent::plugin_hooks::a_script_edited_after_a_yes_stops_the_hook_and_names_the_plugin_once`
 `verified-by: bravebot_agent::plugin_hooks::a_tree_that_differs_is_not_asked_about`
+`verified-by: bravebot_approval::lib::the_hook_question_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_cli::plain::a_plugin_hook_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_tui::confirm::hook::the_question_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_tui::confirm::hook::both_front_ends_give_the_same_words_and_the_same_count`
+`verified-by: bravebot_agent::plugin_hooks::the_approval_and_the_program_keep_the_words_the_plugin_wrote`
 `verified-by: bravebot_agent::permission_mode::no_mode_answers_the_question_about_a_plugins_hook`
 `verified-by: bravebot_tui::confirm::hook::a_yes_that_will_not_be_written_says_so`
 `verified-by: bravebot_agent::plugins::an_install_records_no_answer_for_a_hook_or_a_server`

@@ -1002,6 +1002,18 @@ waits on. A write's body is the planner's own words or a processor's, so the sen
 the model reads them. The terminal, a session in lines, the editor bridge and the desktop window
 draw the same rows and the same sentence, and the file keeps the bytes it was given.
 
+The question put before a plugin's hook first fires does the same for the plugin's name and each
+word of the argv ([HOOK-11](hooks.md#HOOK-11), [PLUGIN-7](plugins.md#PLUGIN-7)). Each word is drawn
+behind the margin with every such character written out, and a sentence above the rows counts the
+characters written out in the name and the words together, says the hook starts with them as they
+are, and is one of the rows the answer waits on. An argv with none has no such sentence. A C1
+control in a word is written out in the row as `‹U+XXXX›` and is not counted, since the count is of
+the characters that draw as nothing. The terminal and a session in lines draw the same rows and the
+same sentence. The editor bridge and the desktop window do not put the question, so they have none
+to draw. The approval is over the words as
+the plugin wrote them: the digest a yes is recorded against and the program that runs are taken from
+the words and not from the drawing.
+
 The planner receives the bytes the slot holds, without the spelling. The spelling and the count are
 made where the text is released for the screen, in the reshape that counts its lines
 ([labels.md](labels.md)), so the driver reads the text for neither and no front end has to.
@@ -1067,6 +1079,11 @@ the person there is more.
 `verified-by: bravebot_ui_bridge::wire::an_output_and_a_vet_request_carry_how_many_characters_drew_as_nothing`
 `verified-by: bravebot_ui_bridge::wire::a_write_request_carries_how_many_characters_drew_as_nothing`
 `verified-by: bravebot_agent::turn::a_vouch_prompt_writes_out_what_draws_as_nothing_and_the_planner_gets_the_bytes`
+`verified-by: bravebot_approval::lib::the_hook_question_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_cli::plain::a_plugin_hook_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_tui::confirm::hook::the_question_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_tui::confirm::hook::both_front_ends_give_the_same_words_and_the_same_count`
+`verified-by: bravebot_agent::plugin_hooks::the_approval_and_the_program_keep_the_words_the_plugin_wrote`
 `verified-by: bravebot_tui::confirm::vet::the_vouch_prompt_says_how_many_characters_draw_as_nothing_and_shows_each`
 `verified-by: bravebot_approval::lib::the_vouch_lines_say_how_many_characters_draw_as_nothing_above_the_preview`
 `verified-by: bravebot_approval::lib::the_vouch_lines_say_the_file_continues_below_a_preview_that_is_its_head`

@@ -86,7 +86,7 @@ jobs:
           git fetch --no-tags origin "refs/pull/${PR_NUMBER}/head"
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
           base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
-          python3 contrib/check-verus-weakened.py --base "$base" --head "$HEAD_SHA" \
+          python3 -I contrib/check-verus-weakened.py --base "$base" --head "$HEAD_SHA" \
             --summary "$GITHUB_STEP_SUMMARY" --report "$RUNNER_TEMP/report.md" \
             --github-output "$GITHUB_OUTPUT"
 

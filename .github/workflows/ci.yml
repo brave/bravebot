@@ -68,7 +68,7 @@ jobs:
 
       - name: Decide which checks this change needs
         id: affected
-        run: python3 contrib/affected-checks.py --github-output
+        run: python3 -I contrib/affected-checks.py --github-output
 
   check:
     name: Format, lint, and test

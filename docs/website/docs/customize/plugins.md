@@ -209,7 +209,10 @@ and its arguments, told only the moment, and they decide nothing.
 
 The question is asked at the first moment the hook would fire, in a session you are watching. It
 names the plugin, the moment and the full program and arguments, each word behind the untrusted
-content margin, and it is asked at most once per session.
+content margin, and it is asked at most once per session. A character in the plugin's name or in a
+word that draws as nothing, such as a right-to-left override or a zero-width space, is written out
+as `‹U+XXXX›`, and a sentence above the words says how many were written out. The hook starts with
+the words as they are.
 
 - `y` runs the hook and writes one line to `~/.bravebot/hooks-approved`: a digest of the plugin
   name, the moment, the program and arguments (with `${PLUGIN_ROOT}` already replaced) and the

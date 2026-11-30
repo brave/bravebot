@@ -128,6 +128,19 @@ One write through the file helper lands outside the directory: an export
 ([SESSION-17](sessions.md#SESSION-17)) writes a transcript into the working directory and asks for
 the same mode, because what it holds is what the record holds.
 
+A file that is replaced is written to a temporary file beside it and renamed over it. The temporary
+file is created exclusively (`O_CREAT | O_EXCL`), so a name that is taken, a link included and one
+that leads to nothing, makes the attempt fail and is never written through. Its name has a
+component of 32 hexadecimal digits made from two hashes under keys the operating system supplied,
+over a counter, the clock and the process number, so a process that has only the process number
+and a guess at the count cannot name it before it is made. A taken name is replaced by
+another a bounded number of times, and then the write fails. A program a stage runs may be able to
+write into the directory, and a name made from the process number and a counter, which `/proc`
+shows, would let it plant a link there and have the write truncate any file this account can
+write. On Windows a temporary holding a secret is made by the file helper of the crate holding the
+sign-ins, which grants it to one account, under the same form of name and without the exclusive
+creation.
+
 `verified-by: bravebot_agent::home::a_directory_is_created_reachable_only_by_its_owner`
 `verified-by: bravebot_agent::home::a_directory_left_open_by_an_older_build_is_narrowed`
 `verified-by: bravebot_agent::home::narrowing_stops_at_the_state_directory`
@@ -135,6 +148,11 @@ the same mode, because what it holds is what the record holds.
 `verified-by: bravebot_agent::home::a_file_is_written_readable_only_by_its_owner`
 `verified-by: bravebot_agent::home::a_file_left_readable_by_an_older_build_is_narrowed`
 `verified-by: bravebot_agent::home::an_appended_file_is_readable_only_by_its_owner`
+`verified-by: bravebot_agent::home::a_temporary_file_is_not_created_through_a_link_standing_at_its_name`
+`verified-by: bravebot_agent::home::a_taken_temporary_name_is_replaced_by_another_up_to_a_bound`
+`verified-by: bravebot_agent::home::a_temporary_name_is_not_derived_from_the_process_number`
+`verified-by: bravebot_agent::home::a_replacement_writes_through_no_link_planted_at_a_guessable_temporary_name`
+`verified-by: bravebot_agent::home::a_private_replacement_writes_through_no_link_planted_at_a_predictable_temporary_name`
 `verified-by: bravebot_tui::state_directory::the_prompt_history_is_readable_only_by_its_owner`
 `verified-by: bravebot_tui::state_directory::a_rewritten_history_is_readable_only_by_its_owner`
 `verified-by: bravebot_tui::state_directory::a_recorded_choice_is_readable_only_by_its_owner`

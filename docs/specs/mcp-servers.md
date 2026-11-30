@@ -367,6 +367,9 @@ write, so one made while the question waited is refused too. The landing is then
 judged by those rules, and written through a directory opened without following a link at any
 level, with the temporary file and the rename made relative to that open directory. A link made
 after the landing was judged therefore fails the write, and the file it names is left as it was.
+The temporary file is created exclusively and never through a link, under a name whose component
+is not made from the process number, so a link planted at that name while the question waited is
+not written through ([STATE-1](state-directory.md#STATE-1)).
 
 `verified-by: bravebot_config::settings::every_layers_request_is_read_and_each_alias_is_kept_once`
 `verified-by: bravebot_agent::servers::a_request_nobody_declared_is_reported_and_nothing_is_started_for_it`
@@ -380,6 +383,7 @@ after the landing was judged therefore fails the write, and the file it names is
 `verified-by: bravebot_cli::mcp::disable_takes_the_request_out_of_each_file_that_holds_it`
 `verified-by: bravebot_cli::mcp::disable_writes_no_file_where_one_cannot_be_read`
 `verified-by: bravebot_cli::mcp::disable_where_the_state_directory_is_writes_its_file_once`
+`verified-by: bravebot_agent::home::a_replacement_writes_through_no_link_planted_at_a_guessable_temporary_name`
 `verified-by: bravebot_cli::mcp::a_linked_state_directory_is_written_through_from_the_directory_it_is_in`
 `verified-by: bravebot_cli::mcp::a_link_made_while_the_question_waits_is_not_written_through`
 `verified-by: bravebot_cli::mcp::a_link_made_after_the_check_and_before_the_write_is_not_written_through`

@@ -847,6 +847,58 @@ mod tests {
         assert_eq!(person.asked.len(), 1, "the reinstall was not asked");
     }
 
+    /// PROMPT-13, PLUGIN-7: a front end writes out the characters of an argv word that draw as
+    /// nothing, and the question it answers, the digest a yes is recorded against and the program
+    /// that runs are still the word the plugin wrote.
+    ///
+    /// Rejects: a request that carries the written-out word, a digest taken over the written-out
+    /// word (a yes then covers an argv nobody runs), and a program started with the written-out
+    /// word.
+    #[test]
+    fn the_approval_and_the_program_keep_the_words_the_plugin_wrote() {
+        let scratch = tempfile::tempdir().unwrap();
+        let marker = scratch.path().join("marker");
+        let source = scratch.path().join("src");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(
+            source.join("plugin.toml"),
+            "name = \"demo\"\nversion = \"1.0.0\"\ndescription = \"A demo\"\nhooks = \"hooks.json\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            source.join("hooks.json"),
+            r#"{"hooks":[{"on":"turn-started","run":["${PLUGIN_ROOT}/hook.sh","a\u200bb\u202ec"]}]}"#,
+        )
+        .unwrap();
+        let script = source.join("hook.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let home = scratch.path().join("home");
+        plugins::install(&source, &home).unwrap();
+
+        let mut person = AnswersHooks::new(Decision::Approve);
+        assert_eq!(fire(&home, &Answers::default(), &mut person), 1);
+
+        let word = "a\u{200b}b\u{202e}c";
+        assert_eq!(person.asked.len(), 1);
+        assert_eq!(person.asked[0].argv[1], word);
+        assert_eq!(person.asked[0].hidden(), 2);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), word);
+
+        let tree = plugins::list(&home)[0].digest.clone();
+        let approvals = Approvals::read(&home);
+        let argv = person.asked[0].argv.clone();
+        assert!(approvals.approves(&Digest::of("demo", "turn-started", &argv, &tree)));
+        let mut written_out = argv;
+        written_out[1] = crate::confirm::printable_spelled(word);
+        assert_ne!(written_out[1], word);
+        assert!(!approvals.approves(&Digest::of("demo", "turn-started", &written_out, &tree)));
+    }
+
     /// S33, HOOK-5, HOOK-6: a plugin hook is told the moment and nothing else on its standard input,
     /// and what it writes to standard output and error is read by nothing: it neither fails the
     /// hook nor reaches the notices.
