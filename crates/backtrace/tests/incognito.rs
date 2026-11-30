@@ -3,8 +3,9 @@
 //!
 //! The decision about where a report goes, and whether it goes at all, is made from the environment,
 //! the person's settings file and incognito mode, so each case runs as a child of this test binary
-//! with exactly that state. A test build has no address of its own, so the child is handed one that
-//! points at a socket this test holds, which is how a request that should not have been made shows.
+//! with exactly that state. The address a build has depends on the environment it was made in
+//! (CRASH-3), so the child is handed one that points at a socket this test holds, which is how a
+//! request that should not have been made shows.
 
 #![forbid(unsafe_code)]
 #![allow(
