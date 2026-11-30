@@ -2404,12 +2404,12 @@ mod tests {
     /// and a read row. The same rows without the judgement follow the link. The rejected
     /// implementation opens every row by following links, and fails the first assertion by
     /// returning `Ok`. Linux only.
-    #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[expect(
         clippy::let_underscore_must_use,
         reason = "cleanup of a directory the test made, in a test that fails by panicking"
     )]
+    #[test]
     fn opened_rows_refuses_a_declared_directory_that_became_a_link() {
         let top = a_temporary_directory("bravebot-landlock-relinked-declared");
         let declared = top.join("declared");
