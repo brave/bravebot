@@ -218,6 +218,9 @@ leaves the box as it was.
 `verified-by: bravebot_agent::picture::a_paste_over_the_cap_is_scaled_to_a_png_within_it`
 `verified-by: bravebot_agent::picture::a_paste_that_will_not_decode_is_not_kept`
 `verified-by: bravebot_agent::picture::a_paste_still_over_the_cap_once_scaled_is_not_kept`
+`verified-by: bravebot_ui_bridge::attaching::a_window_asks_the_bridge_to_scale_an_oversized_paste_and_is_given_the_terminals_result`
+`verified-by: bravebot_ui_bridge::attaching::a_paste_the_bridge_cannot_scale_within_the_cap_is_refused_with_its_pasted_size`
+`verified-by: bravebot_ui_bridge::attached::tests::a_paste_past_the_scalable_ceiling_is_refused_before_it_is_decoded`
 `verified-by: bravebot_tui::state::the_first_tick_of_a_loop_carries_the_picture_pasted_into_it`
 `verified-by: bravebot_tui::state::a_later_tick_of_a_loop_says_the_picture_went_with_the_first`
 `verified-by: bravebot_tui::loops::a_pasted_picture_goes_to_one_tick_and_the_settled_line_to_every_other`

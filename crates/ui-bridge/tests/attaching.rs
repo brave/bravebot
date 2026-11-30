@@ -458,9 +458,37 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 /// bridge test needs no image codec to make a picture over the cap.
 fn stored_png(width: u32, height: u32) -> Vec<u8> {
     let row = 1 + usize::try_from(width.div_ceil(8)).unwrap();
-    let raw = vec![0u8; row * usize::try_from(height).unwrap()];
+    stored_png_of(
+        width,
+        height,
+        [1, 0],
+        &vec![0u8; row * usize::try_from(height).unwrap()],
+    )
+}
+
+/// An eight-bit RGBA PNG of `side` pixels square, every byte noise from the generator the agent's
+/// `incompressible_png` uses, written with stored deflate blocks. Scaled to 2048 pixels it is still
+/// over the paste cap.
+fn noise_png(side: u32) -> Vec<u8> {
+    let across = usize::try_from(side).unwrap() * 4;
+    let mut state = 0x9e37_79b9_u32;
+    let mut raw = Vec::with_capacity((1 + across) * usize::try_from(side).unwrap());
+    for _ in 0..side {
+        // Each row starts with its filter type, none.
+        raw.extend_from_slice(&[0]);
+        raw.extend((0..across).map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16).to_le_bytes()[0]
+        }));
+    }
+    stored_png_of(side, side, [8, 6], &raw)
+}
+
+/// A PNG of `width` by `height` at `[bit depth, colour type]` whose filtered rows are `raw`,
+/// written with stored deflate blocks.
+fn stored_png_of(width: u32, height: u32, format: [u8; 2], raw: &[u8]) -> Vec<u8> {
     let (mut a, mut b) = (1u32, 0u32);
-    for byte in &raw {
+    for byte in raw {
         a = (a + u32::from(*byte)) % 65521;
         b = (b + a) % 65521;
     }
@@ -477,7 +505,7 @@ fn stored_png(width: u32, height: u32) -> Vec<u8> {
     let mut header = Vec::new();
     header.extend_from_slice(&width.to_be_bytes());
     header.extend_from_slice(&height.to_be_bytes());
-    header.extend_from_slice(&[1, 0, 0, 0, 0]);
+    header.extend_from_slice(&[format[0], format[1], 0, 0, 0]);
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     chunk(&mut out, b"IHDR", &header);
     chunk(&mut out, b"IDAT", &zlib);
@@ -653,6 +681,98 @@ fn a_window_asks_the_bridge_whether_a_paste_fits_and_is_told_the_terminals_note(
     for params in [json!({}), json!({"bytes": "big"}), json!({"bytes": -1})] {
         let refused = window.dispatch("pastes.check", params).unwrap_err();
         assert_eq!(refused.code, ErrorCode::BadRequest);
+    }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// The window asks the bridge to scale a pasted picture over the cap, and is given what the
+/// terminal stages for it: a PNG within the cap whose longest side is 2048 pixels, named by a type
+/// `turn.send` takes and the terminal's noun (PASTE-6, PASTE-11). The scaled picture is accepted by
+/// `turn.send` and reaches the model as it was given.
+#[test]
+fn a_window_asks_the_bridge_to_scale_an_oversized_paste_and_is_given_the_terminals_result() {
+    use base64::Engine;
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let cap = bravebot_agent::turn::MAX_PASTED_IMAGE_BYTES;
+    let original = stored_png(16000, 5600);
+    assert!(original.len() > cap, "the fixture must be over the cap");
+    let project = project("paste-scale");
+    let (config, requests, server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let (mut window, session) = Window::on(&project, &config.endpoint);
+
+    let scaled = window.call("pastes.scale", json!({"data": base64(&original)}));
+
+    assert_eq!(scaled["ok"], true, "{scaled}");
+    let media = scaled["media"].as_str().unwrap();
+    assert_eq!(media, "image/png");
+    assert!(bravebot_agent::turn::PASTED_IMAGE_MEDIA.contains(&media));
+    assert_eq!(scaled["noun"], "Image");
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(scaled["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(scaled["bytes"], png.len());
+    assert!(png.len() <= cap);
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    assert_eq!(
+        side(16).max(side(20)),
+        2048,
+        "the longest side of the scaled paste"
+    );
+
+    let done = window.turn(
+        &session,
+        "what is in this paste?",
+        json!({"images": [{"media": media, "data": scaled["data"]}]}),
+    );
+    server.join().unwrap();
+    assert_eq!(done.name, "turn.done", "{:?}", done.data);
+    let message = user_message(&requests.recv().unwrap(), "what is in this paste?");
+    assert_eq!(pictures(&message), [data_url("image/png", &png)]);
+}
+
+/// A pasted picture that is still over the cap once scaled, or that will not decode, is refused
+/// with the terminal's note at the size it was pasted at (PASTE-6). Params that are not base64 data
+/// are a bad request.
+#[test]
+fn a_paste_the_bridge_cannot_scale_within_the_cap_is_refused_with_its_pasted_size() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let cap = bravebot_agent::turn::MAX_PASTED_IMAGE_BYTES;
+    let project = project("paste-scale-refused");
+    let mut window = Window::with_settings(project.join("no-settings.json"));
+    let noisy = noise_png(2400);
+    let undecodable = vec![0u8; cap + 1];
+    for pasted in [noisy, undecodable] {
+        assert!(pasted.len() > cap, "the fixture must be over the cap");
+        assert_eq!(
+            window.call("pastes.scale", json!({"data": base64(&pasted)})),
+            json!({
+                "ok": false,
+                "note": bravebot_i18n::sizes::paste_too_large(pasted.len() as u64, cap as u64),
+            })
+        );
+    }
+    assert_eq!(
+        window.call("pastes.scale", json!({"data": base64(&vec![0u8; cap * 2])}))["note"],
+        "that picture is 20.0 MB, and a paste carries at most 10.0 MB"
+    );
+    for params in [
+        json!({}),
+        json!({"data": 7}),
+        json!({"data": null}),
+        json!({"data": "not base64!"}),
+        json!({"data": ""}),
+    ] {
+        let refused = window.dispatch("pastes.scale", params.clone()).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::BadRequest, "{params}");
     }
 }
 

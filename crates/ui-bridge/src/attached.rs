@@ -8,7 +8,7 @@
 use crate::protocol::{Failure, Request};
 use base64::Engine;
 use bravebot_agent::turn::{MAX_PASTED_IMAGE_BYTES, PASTED_IMAGE_MEDIA, PastedImage};
-use bravebot_agent::workspace::dropped_size_limit;
+use bravebot_agent::workspace::{MAX_SCALABLE_PICTURE_BYTES, dropped_size_limit};
 use bravebot_filetype::by_name::{Kind, kind_of, media_for};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -80,6 +80,47 @@ pub fn paste_check(request: &Request) -> Result<Value, Failure> {
         json!({ "ok": false, "note": bravebot_i18n::sizes::paste_too_large(bytes, most) })
     } else {
         json!({ "ok": true, "media": REENCODED, "noun": Kind::Attachment(REENCODED).noun() })
+    })
+}
+
+/// A pasted picture over the cap, scaled down the way the terminal scales one (PASTE-6, PASTE-11).
+///
+/// `data` is the picture as it came off the clipboard, standard base64. The answer is
+/// `{ "ok": true }` with the type, the marker's noun, the scaled picture as base64 and its length,
+/// or `{ "ok": false }` with the terminal's note at the size the picture was pasted at, for one
+/// that will not decode or is still over the cap. The scaling and the cap are
+/// [`bravebot_agent::picture::pasted_within_cap`]'s, the function the terminal's clipboard reader
+/// calls. Data longer than [`MAX_SCALABLE_PICTURE_BYTES`] would decode to is refused before it is
+/// decoded, so the bridge holds no more than a dropped picture is read to. Data that is not a
+/// string, not base64 or holds no bytes is `bad_request`.
+pub fn paste_scale(request: &Request) -> Result<Value, Failure> {
+    let Some(data) = request.param("data").as_str() else {
+        return Err(Failure::bad_request("`data` must be a string"));
+    };
+    let too_large = |pasted: usize| {
+        json!({
+            "ok": false,
+            "note": bravebot_i18n::sizes::paste_too_large(pasted as u64, MAX_PASTED_IMAGE_BYTES as u64),
+        })
+    };
+    if data.len() > MAX_SCALABLE_PICTURE_BYTES.div_ceil(3) * 4 {
+        return Ok(too_large(data.len() / 4 * 3));
+    }
+    let pasted = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| Failure::bad_request("`data` is not standard base64"))?;
+    if pasted.is_empty() {
+        return Err(Failure::bad_request("`data` holds no bytes"));
+    }
+    Ok(match bravebot_agent::picture::pasted_within_cap(&pasted) {
+        Some(png) => json!({
+            "ok": true,
+            "media": REENCODED,
+            "noun": Kind::Attachment(REENCODED).noun(),
+            "bytes": png.len(),
+            "data": base64::engine::general_purpose::STANDARD.encode(&png),
+        }),
+        None => too_large(pasted.len()),
     })
 }
 
@@ -350,6 +391,48 @@ mod tests {
                 )
             )
         );
+    }
+
+    /// Rejects a `pastes.scale` that decodes data longer than the ceiling a dropped picture is read
+    /// to. The data is not base64, so decoding it would answer a bad request rather than the note.
+    #[test]
+    fn a_paste_past_the_scalable_ceiling_is_refused_before_it_is_decoded() {
+        let length = MAX_SCALABLE_PICTURE_BYTES.div_ceil(3) * 4 + 4;
+        let answer = paste_scale(&request(json!({ "data": "!".repeat(length) }))).unwrap();
+        assert_eq!(
+            answer,
+            json!({
+                "ok": false,
+                "note": bravebot_i18n::sizes::paste_too_large(
+                    (length / 4 * 3) as u64,
+                    MAX_PASTED_IMAGE_BYTES as u64
+                ),
+            })
+        );
+        // At the ceiling the data is decoded, and so refused for not being base64.
+        let at = MAX_SCALABLE_PICTURE_BYTES.div_ceil(3) * 4;
+        let failure = paste_scale(&request(json!({ "data": "!".repeat(at) }))).unwrap_err();
+        assert_eq!(failure.code, crate::protocol::ErrorCode::BadRequest);
+    }
+
+    /// Rejects a `pastes.scale` whose `data` is missing, not a string, not base64 or empty, and is
+    /// answered as anything but a bad request.
+    #[test]
+    fn malformed_data_refuses_a_paste_scale() {
+        for params in [
+            json!({}),
+            json!({ "data": 7 }),
+            json!({ "data": ["iVBORw=="] }),
+            json!({ "data": "not base64!" }),
+            json!({ "data": "" }),
+        ] {
+            let failure = paste_scale(&request(params.clone())).unwrap_err();
+            assert_eq!(
+                failure.code,
+                crate::protocol::ErrorCode::BadRequest,
+                "{params}"
+            );
+        }
     }
 
     /// Rejects a command line carried out with `files` or `pictures` of the wrong shape.
