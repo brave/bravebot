@@ -70,6 +70,11 @@ pub fn pasted_within_cap(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the fixtures cut a generator's state to a byte of noise on purpose"
+)]
 mod tests {
     use super::*;
     use crate::turn::MAX_PASTED_IMAGE_BYTES;
