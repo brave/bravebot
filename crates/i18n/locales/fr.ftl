@@ -1466,6 +1466,14 @@ mcp-dir-not-text = { $path } ne peut pas être écrit dans mcp.json, qui contien
 mcp-dir-in-a-repository =
     { $path } est dans le dépôt git { $repository }, et un serveur peut écrire dans son répertoire,
     où git trouve des commandes à exécuter : donnez-lui un répertoire hors de tout dépôt
+# Le répertoire déclaré pour un serveur est jugé là où il mène, et c'est là que le serveur démarre.
+servers-directory-not-found = { $path } n'est pas un répertoire qui existe maintenant
+servers-directory-linked =
+    { $path } mène à { $resolved }, et un serveur reçoit l'endroit lui-même : déclarez plutôt { $resolved }
+servers-directory-credentials =
+    { $path } est dans { $location }, où des identifiants sont conservés, et un serveur peut écrire dans son répertoire : donnez-lui un répertoire ailleurs
+servers-directory-moved =
+    { $path } n'est pas le répertoire qu'il était lors de la vérification : un lien a peut-être été mis à sa place
 mcp-not-added = { $alias } n'a pas été déclaré : { $problem }
 mcp-not-declared = aucun serveur MCP n'est déclaré sous le nom { $alias }
 mcp-problem-alias =

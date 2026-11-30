@@ -1826,6 +1826,14 @@ mcp-dir-not-text = { $path } cannot be written into mcp.json, which holds text
 mcp-dir-in-a-repository =
     { $path } is in the git repository at { $repository }, and a server may write its directory,
     where git finds commands to run: give it a directory outside any repository
+# The directory a server was declared in is judged where it leads, and is the place it is started in.
+servers-directory-not-found = { $path } is not a directory that exists now
+servers-directory-linked =
+    { $path } leads to { $resolved }, and a server is given the place itself: declare { $resolved } instead
+servers-directory-credentials =
+    { $path } is in { $location }, where credentials are kept, and a server may write its directory: give it a directory elsewhere
+servers-directory-moved =
+    { $path } is not the directory it was when it was checked: a link may have been put in its place
 mcp-not-added = { $alias } was not declared: { $problem }
 mcp-not-declared = no MCP server is declared as { $alias }
 # What is wrong with a declaration, from a flag or from mcp.json. None of these repeats a value: the

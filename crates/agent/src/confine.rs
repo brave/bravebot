@@ -3690,7 +3690,7 @@ fn lookup(environment: &[(String, String)], name: &str, fold_case: bool) -> Opti
 
 /// The first of `directories` that is or lies inside a credential location, or on Windows holds
 /// one, and that location (SANDBOX-18). See [`Confinement::root_reaching_credentials`].
-fn reaching_credentials<'a>(
+pub(crate) fn reaching_credentials<'a>(
     prelude: Prelude,
     home: Option<&Path>,
     moved: Option<&Path>,

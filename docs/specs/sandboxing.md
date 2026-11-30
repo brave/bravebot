@@ -4165,7 +4165,8 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   until the person asks again. The check is made when the policy is built, so a name changed after
   that and before the program opens it is not caught by this clause; the backend opens a row by the
   path it was given. On Linux that is a handle that follows links, so a row opened after its name
-  became a link is attached to the link's target, except a toolchain row (a cache, an install or a configuration file), which the policy
+  became a link is attached to the link's target, except a toolchain row (a cache, an install or a configuration file) and the directory
+  a local MCP server declared ([SERVERS-10](mcp-servers.md#SERVERS-10)), which the policy
   marks as judged and the backend opens without following a link in its last component
   ([SANDBOX-15](#SANDBOX-15)); a link above the last component is still followed. On macOS the profile matches the path a process
   ends up opening, so a row whose name became a link gives the target nothing. Both are recorded
@@ -4187,6 +4188,7 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   `verified-by: bravebot_sandbox::macos::a_granted_row_replaced_by_a_link_gives_its_target_nothing`
   `verified-by: bravebot_sandbox::linux::a_granted_row_replaced_by_a_link_is_attached_to_what_the_name_leads_to_when_opened`
   `verified-by: bravebot_sandbox::linux::a_judged_row_that_became_a_link_is_refused_and_one_not_judged_is_followed`
+  `verified-by: bravebot_sandbox::linux::opened_rows_refuses_a_declared_directory_that_became_a_link`
   `verified-by: bravebot_sandbox::policy::a_row_marked_as_judged_stays_marked_through_the_resolution`
   `verified-by: bravebot_agent::confine::tests::a_cache_relinked_to_a_credential_or_a_startup_file_is_given_no_row`
   `verified-by: bravebot_agent::confine::tests::a_cache_relinked_between_two_stages_is_judged_again_on_every_route_to_its_row`
