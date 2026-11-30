@@ -29,7 +29,8 @@ A way that already holds a sign-in says so at the end of its line. For xAI that 
 when the access token expires, that it is sent to `api.x.ai` alone, and that the refresh token is sent to
 `auth.x.ai` alone. For Google it is `(signed in)`, shown where the Google Cloud CLI gives an access token for
 a project your settings name; drawing the list asks the CLI for a token and never starts a sign-in or a
-browser, and waits at most five seconds for it.
+browser, and waits at most five seconds for it. A sign-in made with an OAuth client of your own is not marked
+in the list: `bravebot auth status google` reports it.
 
 Each way is the command it was before, run for you:
 
@@ -41,7 +42,7 @@ Each way is the command it was before, run for you:
 | `gateway` | nothing before it: the key used to go in a variable or a settings file | [below](#gateway) |
 | `chatgpt` | nothing before it: a sign-in in a browser | [ChatGPT](providers/chatgpt.md) |
 | `xai` | no other command: a sign-in with a code entered on any device | [below](#xai) |
-| `google` | nothing before it: the Google Cloud CLI's sign-in, run for you, and the project recorded | [below](#google) |
+| `google` | nothing before it: a sign-in with an OAuth client of your own, or the Google Cloud CLI's sign-in run for you, and the project recorded | [below](#google) |
 
 A script names the way, so nothing is asked: `bravebot auth login brave`,
 `bravebot auth login bedrock`, `bravebot auth login import`, `bravebot auth login chatgpt`,
@@ -115,21 +116,70 @@ the sign-in and says what would end each token. See [xAI](providers/xai.md).
 
 ## Google
 
-`google` signs in to Gemini on Google Vertex AI with the Google Cloud CLI, so no key is stored. It needs
-[`gcloud`](https://cloud.google.com/sdk/docs/install) installed, a terminal, a Google Cloud project that has the
-Vertex AI API enabled, and a role on it that may call the API, such as Vertex AI User:
+`google` signs in to Gemini on Google Vertex AI and stores no key. There are two routes: an OAuth client of your
+own, which needs no Google Cloud CLI, and the Google Cloud CLI. Both need a terminal, a Google Cloud project that
+has the Vertex AI API enabled, and a role on it that may call the API, such as Vertex AI User.
+
+### With an OAuth client of your own
+
+Create an OAuth client of the Desktop type in your own Google Cloud project, in the Google Cloud console under
+APIs & Services, Credentials. Then run:
 
 ```
 $ bravebot auth login google
+OAuth client id of your own (a Desktop client in your own Google Cloud project), or nothing to sign in with the Google Cloud CLI: test-client.apps.googleusercontent.com
+Client secret, or nothing if the client has none (not shown as you type):
+Google Cloud project that has the Vertex AI API enabled, or nothing to stop: example-project-1
+Open this address in a browser to sign in to Google:
+https://accounts.google.com/o/oauth2/v2/auth?...
+signed in to Google with the OAuth client you gave; the access token expires 2026-10-26T14:08:44Z. The sign-in and the client are stored in /home/you/.bravebot/google-account.json
+```
+
+The command checks what needs no answer first: that you are not in an incognito session, that a terminal is there,
+and that the settings file can take the block. It then asks for the client id, the client secret and the project.
+No location is asked for, and the block records `global`. Where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT`
+already configures the service, no project is asked for and nothing is written.
+
+The client id and the secret are typed here. bravebot never reads them from a setting, an environment variable,
+a model or the workspace. An id or a secret that is not one word of at most 256 printable characters is refused
+with exit status 2, and nothing is started or recorded. Typing nothing for the client id runs the Google Cloud CLI
+route below where `gcloud` is installed, and is refused, with nothing started, where it is not. Typing nothing for
+the secret means the client has none. The client is yours, so you are responsible for using it under Google's terms.
+
+bravebot then prints an address on `accounts.google.com` on standard error and opens it in a browser, and waits five
+minutes for the browser to return to a port on `127.0.0.1`. The sign-in stores nothing where no code comes back,
+the exchange is refused, the scope is not granted, Google returns no refresh token or the clock cannot be read.
+On success `~/.bravebot/settings.json` gains the block shown under the Google Cloud CLI route, as for that route.
+
+The sign-in and the client are kept in `google-account.json` in the state directory, readable only by your account.
+The file is not available to the commands bravebot runs. A session sends the access token only to the Vertex AI
+host built from your project and location, never to another host or to an entry with an `authorization` header
+of its own, and renews it before it expires. While the file is held a session does not start `gcloud`, and a file
+that cannot be read is an error and does not fall back to it.
+
+`bravebot auth status google` says the sign-in is usable and exits 0 only if it is. While a sign-in is stored it
+lists only that row. `bravebot auth logout google` removes the stored sign-in and the client from this machine
+and then the block, as described below. It ends nothing at Google: remove the access on your Google account's
+permissions page. The desktop window shows no Google row, so this sign-in is made and removed with these commands.
+
+### With the Google Cloud CLI
+
+Type nothing at the client id question. This route needs [`gcloud`](https://cloud.google.com/sdk/docs/install)
+installed:
+
+```
+$ bravebot auth login google
+OAuth client id of your own (a Desktop client in your own Google Cloud project), or nothing to sign in with the Google Cloud CLI:
 Google Cloud project that has the Vertex AI API enabled, or nothing to stop: example-project-1
 Go to the following link in your browser: https://accounts.google.com/o/oauth2/auth?...
 signed in to Google with the Google Cloud CLI
 /home/you/.bravebot/settings.json names example-project-1 under provider.google-vertex now, so sessions started from now on reach aiplatform.googleapis.com with the Google Cloud CLI's access token and no key
 ```
 
-The command checks everything that needs no answer first: that you are not in an incognito session, that
-`gcloud` is installed (it says where to get it if not), that a terminal is there, and that the settings file can
-take the block. It then asks for the project, except where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` already
+The command checks everything that needs no answer first: that you are not in an incognito session, that a
+terminal is there, and that the settings file can take the block. It asks for the client id, and a nothing answer
+checks that
+`gcloud` is installed (it says where to get it if not). It then asks for the project, except where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` already
 configures the service, which names its own project and is signed in as it is. A project holds letters, digits, `_`, `.`, `:` and `-` and starts
 with a letter or a digit. Anything else is refused with exit status 2, without being repeated, before `gcloud`
 starts. Typing nothing stops without running anything.
@@ -153,7 +203,8 @@ The next session answers a `google-vertex/google/...` model with the CLI's token
 It says not signed in where no block or variable names a project, and unusable where `gcloud` is missing or
 does not answer within twenty seconds. The token and the account are never printed.
 
-`bravebot auth logout google` removes the block `auth login google` wrote, only where it still holds exactly
+`bravebot auth logout google` first removes the stored sign-in and the client, if one is held, and says it ends
+nothing at Google. It then removes the block `auth login google` wrote, only where it still holds exactly
 that, and leaves any other `google-vertex` block, and a block a stored key is sent to, as they are. It does not end
 the CLI's sign-in by default, because other programs on the machine read the same Application Default
 Credentials, and it says the sign-in still works. At a terminal it then asks whether to end it too. Only a yes

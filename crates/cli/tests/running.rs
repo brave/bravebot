@@ -11353,7 +11353,7 @@ fn auth_login_google_signs_in_with_the_cli_and_records_the_project_and_no_key() 
         )
     };
 
-    let output = answering(&["auth", "login"], "google\nexample-project-1\n");
+    let output = answering(&["auth", "login"], "google\n\nexample-project-1\n");
     let (transcript, _) = said(&output);
     if cfg!(target_os = "linux") {
         assert_eq!(output.status.code(), Some(0), "{transcript}");
@@ -11392,7 +11392,7 @@ fn auth_login_google_signs_in_with_the_cli_and_records_the_project_and_no_key() 
         assert!(!text.contains("placeholder-gcloud-token"), "{text}");
     }
 
-    let again = answering(&["auth", "login", "google"], "");
+    let again = answering(&["auth", "login", "google"], "\n");
     let (transcript, _) = said(&again);
     if cfg!(target_os = "linux") {
         assert_eq!(again.status.code(), Some(0), "{transcript}");
@@ -11441,7 +11441,7 @@ fn auth_login_google_records_nothing_when_the_login_fails_or_the_project_is_refu
         )
     };
 
-    let output = answering("example-project-1\n");
+    let output = answering("\nexample-project-1\n");
     let (transcript, _) = said(&output);
     if cfg!(target_os = "linux") {
         assert_eq!(output.status.code(), Some(1), "{transcript}");
@@ -11465,7 +11465,7 @@ fn auth_login_google_records_nothing_when_the_login_fails_or_the_project_is_refu
     );
 
     let before = gcloud_starts(&scratch).len();
-    let output = answering("a/b\n");
+    let output = answering("\na/b\n");
     let (transcript, _) = said(&output);
     if cfg!(target_os = "linux") {
         assert_eq!(output.status.code(), Some(2), "{transcript}");
@@ -11505,7 +11505,7 @@ fn auth_login_google_says_where_to_get_the_cli_when_it_is_missing() {
         Some(&cwd),
         &environment,
         &["auth", "login", "google"],
-        "example-project-1\n",
+        "\nexample-project-1\n",
     );
 
     let (transcript, _) = said(&output);
@@ -26063,6 +26063,7 @@ fn a_sign_in_that_cannot_be_forgotten_draws_its_path_as_pictures() {
     for (service, file) in [
         ("chatgpt", "chatgpt-account.json"),
         ("xai", "xai-account.json"),
+        ("google", "google-account.json"),
     ] {
         let scratch = Scratch::new(&format!("cli-running-logout-{service}-\u{1b}[2Jescapes"))
             .with_state(&format!("{file}/inside"), "not a sign-in");

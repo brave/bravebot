@@ -1873,6 +1873,7 @@ pub(crate) fn what_would_end(held: bravebot_config::Held<'_>) -> String {
         bravebot_config::Held::SearchKey => t!(doctor_ends_search_key).to_string(),
         bravebot_config::Held::ChatgptAccount => t!(doctor_ends_chatgpt_account).to_string(),
         bravebot_config::Held::XaiAccount => t!(doctor_ends_xai_account).to_string(),
+        bravebot_config::Held::GoogleAccount => t!(doctor_ends_google_account).to_string(),
     }
 }
 
@@ -1923,7 +1924,8 @@ pub(crate) fn how_soon_a_leak_is_noticed(held: bravebot_config::Held<'_>) -> Opt
         | bravebot_config::Held::PremiumKey
         | bravebot_config::Held::SearchKey
         | bravebot_config::Held::ChatgptAccount
-        | bravebot_config::Held::XaiAccount => None,
+        | bravebot_config::Held::XaiAccount
+        | bravebot_config::Held::GoogleAccount => None,
     }
 }
 
@@ -2094,6 +2096,21 @@ pub(crate) fn why_it_dropped(
             gate = gate,
             answer = answer
         ),
+        (Held::GoogleAccount, Condition::NothingDecidesEachUse) => t!(
+            doctor_dropped_google_account_nothing_decides_each_use,
+            gate = gate,
+            answer = answer
+        ),
+        (Held::GoogleAccount, Condition::NoBoundFixedBeforeIssue) => t!(
+            doctor_dropped_google_account_no_bound_fixed_before_issue,
+            gate = gate,
+            answer = answer
+        ),
+        (Held::GoogleAccount, Condition::RenewableWithoutAuthority) => t!(
+            doctor_dropped_google_account_renewable_without_authority,
+            gate = gate,
+            answer = answer
+        ),
         // The conditions each credential's walk does not hold: the other conditions of the gates
         // each credential does drop at, and a drop recorded on one of them is an account nobody
         // has written.
@@ -2118,7 +2135,7 @@ pub(crate) fn why_it_dropped(
             | Condition::IssuerEndsNothing,
         )
         | (
-            Held::ChatgptAccount | Held::XaiAccount,
+            Held::ChatgptAccount | Held::XaiAccount | Held::GoogleAccount,
             Condition::NothingCanRefuseAUse
             | Condition::BoundEnforcedWithinReach
             | Condition::BoundWithNoEnd
@@ -2158,6 +2175,7 @@ pub(crate) fn what_outlives_revoking(held: bravebot_config::Held<'_>) -> Option<
         bravebot_config::Held::AwsAccessKey => Some(t!(doctor_outlives_aws_access_key)),
         bravebot_config::Held::ChatgptAccount => Some(t!(doctor_outlives_chatgpt_account)),
         bravebot_config::Held::XaiAccount => Some(t!(doctor_outlives_xai_account)),
+        bravebot_config::Held::GoogleAccount => Some(t!(doctor_outlives_google_account)),
         bravebot_config::Held::SigningKey
         | bravebot_config::Held::AwsSession
         | bravebot_config::Held::GatewayToken { .. }

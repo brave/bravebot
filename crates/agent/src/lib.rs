@@ -40,6 +40,7 @@ pub mod gcloud;
 pub mod git;
 pub mod glob;
 pub mod goal;
+pub mod google;
 pub mod granted;
 pub mod help;
 pub mod home;
