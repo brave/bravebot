@@ -787,6 +787,8 @@ invented (MODE-7), so no mode answers it for the person.
 `verified-by: bravebot_agent::plan_approval::no_answer_selects_bypassing_or_leaves_plan_mode_without_a_choice`
 `verified-by: bravebot_tui::ask::a_long_plan_leaves_every_choice_and_the_keys_on_screen`
 `verified-by: bravebot_tui::ask::page_keys_scroll_a_long_question_to_its_last_line_and_back`
+`verified-by: bravebot_ui_bridge::permission_mode::approving_a_plan_tells_the_window_the_mode_before_the_turn_ends`
+`verified-by: bravebot_ui_bridge::permission_mode::keeping_planning_tells_the_window_no_new_mode`
 
 ## Known costs
 
