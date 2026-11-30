@@ -404,8 +404,8 @@ impl<R: Read, W: Write> Confirmer for OneShot<R, W> {
 mod tests {
     use super::*;
     use crate::lines::Channel;
-    use bravebot_agent::confirm::Confined;
-    use bravebot_sandbox::scope::{Requested, Scope};
+    use bravebot_agent::confirm::{Asked, Confined};
+    use bravebot_sandbox::scope::Scope;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Duration;
@@ -560,7 +560,7 @@ mod tests {
         }
     }
 
-    fn confined_asking_for(requested: Vec<(String, Requested)>) -> Confined {
+    fn confined_asking_for(requested: Vec<(String, Asked)>) -> Confined {
         Confined {
             reads_the_machine: false,
             directories: Vec::new(),
@@ -706,7 +706,7 @@ mod tests {
         let mut with_scopes = a_run();
         with_scopes.confined = Some(confined_asking_for(vec![(
             "git".to_string(),
-            Requested::Scope(Scope::Remote),
+            Asked::Scope(Scope::Remote),
         )]));
         assert!(with_scopes.asks_for_scopes());
         let mut unconfined = a_run();
