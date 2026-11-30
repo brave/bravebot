@@ -764,7 +764,9 @@ time: an answer to it is not remembered for the session as an answer to a planne
 plan mode is asked again.
 
 The mode applies to the rest of the turn as any change of mode does (MODE-8), so the planner starts
-the work in the same turn and the person types nothing.
+the work in the same turn and the person types nothing. A desktop window is told the mode the
+approval chose before the turn ends, and its mode control shows that mode and its mode key moves on
+from it.
 
 **Why.** Without it the planner cannot say a plan is finished, and the person has to press the mode
 key and type a request to carry it out. The routing field is the mode, picked from a list of fixed
@@ -789,6 +791,7 @@ invented (MODE-7), so no mode answers it for the person.
 `verified-by: bravebot_tui::ask::page_keys_scroll_a_long_question_to_its_last_line_and_back`
 `verified-by: bravebot_ui_bridge::permission_mode::approving_a_plan_tells_the_window_the_mode_before_the_turn_ends`
 `verified-by: bravebot_ui_bridge::permission_mode::keeping_planning_tells_the_window_no_new_mode`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/plan-approval-mode.test.mjs holds the window's reducer to taking the mode a session.mode event or a turn.started carries as the session's mode, to keeping the mode it had when turn.started carries none, and the mode key's next mode to following from the mode the approval chose; make check-ui runs it)`
 
 ## Known costs
 
