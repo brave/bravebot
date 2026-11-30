@@ -106,6 +106,8 @@ The sentence sits beside the report, not inside it: after any sentence about a l
 
 It is said however the delegate ended: answered, stopped or failed. If the delegate's thread died, nothing came back and nothing is said.
 
+Two sentences about time follow it, as [DELEGATE-9](delegation.md#DELEGATE-9) says: how long the delegate ran and how long the turn has run, each in whole minutes. They come before the report and are not part of the count.
+
 **Why.** It answers "I ran the tests and they pass" from a delegate that ran nothing. The planner is about to build on the report, and to repeat it to you.
 
 `verified-by: bravebot_agent::turn::a_delegates_report_is_put_beside_how_many_commands_it_ran_and_writes_it_made`
@@ -191,6 +193,7 @@ No new row is needed in [LABEL-8](labels.md#LABEL-8). The counts are bravebot's 
 - **A kept job that ends with the session is not counted.** No turn learns of its end, so no record takes its write.
 - **A build that writes outside the skipped directories counts as a write.** Object files next to the sources, `.coverage`, `out/` and `bin/` are listed, so a line that produces them is a write and "a command ran after the last write" is false until another command runs.
 - **A compromised delegate controls its own counts.** A delegate that read untrusted content picks how many commands and writes it makes, and how many of its writes land in the session directory, and the planner sees those numbers. The judge sees the first two. Each of those calls still passed a gate or a person. Kept checkout paths, which carry much more, already reach the planner.
+- **A compromised delegate picks how long it runs.** The planner is told the delegate's duration in whole minutes ([DELEGATE-9](delegation.md#DELEGATE-9)), and a delegate that read untrusted content can stall or hurry to choose that figure. It is a count of minutes the driver measured, carries no text, and is the coarsest figure that still lets the planner estimate how long more delegates will take.
 - **A write through a link that lands in the session's own directory is not counted**
   ([GROUND-1](#GROUND-1)), so it is hidden from the unbuilt-changes warning
   ([open-loops.md](open-loops.md#known-costs)).

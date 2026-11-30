@@ -2714,7 +2714,8 @@ status-time-inference = sur le modèle
 status-time-tools = exécution des outils
 status-time-stalled = en attente de vous
 status-time-file-wait = en attente d'accès aux fichiers
-status-time-overhead = non attribué
+# Le français sépare le nombre du signe pour cent.
+status-time-overhead = non attribué, { $percent } % du temps
 status-cache = Cache du prompt, dernier tour
 status-cache-read = servi depuis le cache
 status-cache-written = écrit dans le cache pour le tour suivant

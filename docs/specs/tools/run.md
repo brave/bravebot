@@ -1586,7 +1586,8 @@ session's loop is about to take one, and waits in the foreground in place of tha
 **The window, never a time of day.** The body must have the answer name the window it watched,
 or the looks it compared, rather than date either, and must say why: the planner has no clock. It is told today's date and told not
 to ask a program for the time, so an instruction to say when it looked is an invitation to invent an
-hour, which is worse than the sample it was reporting.
+hour, which is worse than the sample it was reporting. The minutes a delegate's notice gives
+([DELEGATE-9](../delegation.md#DELEGATE-9)) are durations and not a time of day, so they do not change this.
 
 **Why a clause about wording.** A tool's description is the only instruction the planner reliably
 reads, so wording that changes behaviour is behaviour; [command-line.md](command-line.md) states that

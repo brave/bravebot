@@ -687,22 +687,46 @@ back too, and a parent whose workspace the delegate worked in counts both as its
 [TURN-4](turns.md#TURN-4)'s question and closing line.
 
 The driver's own record of how long the delegate ran, how many rounds it made and how it ended goes
-to the trail and to the person's note ([trace.md](trace.md)). The planner is told none of the time
-and none of the rounds made. It is told only: the sentence naming the round bound or the token
-budget a delegate reached ([DELEGATE-26](#DELEGATE-26), [DELEGATE-29](#DELEGATE-29)); that the
-person stopped the delegate before it reported; that a delegate that did not finish did not finish,
-and for a rate-limited, unavailable, transport or incomplete ending the driver's own sentence for
-that category and no other word of the cause ([backends.md](backends.md)); for a delegate that ran
-in a checkout, the checkout's id and either that it was removed because nothing was done in it, or
-its commit and path, with the advice to apply the files of a kept one ([checkouts.md](checkouts.md));
-and how many commands it ran and writes it made ([grounding.md](grounding.md)).
+to the trail and to the person's note ([trace.md](trace.md)). The planner is told none of the
+rounds made, and the time only in whole minutes. It is told only: the sentence naming the round
+bound or the token budget a delegate reached ([DELEGATE-26](#DELEGATE-26),
+[DELEGATE-29](#DELEGATE-29)); that the person stopped the delegate before it reported; that a
+delegate that did not finish did not finish, and for a rate-limited, unavailable, transport or
+incomplete ending the driver's own sentence for that category and no other word of the cause
+([backends.md](backends.md)); for a delegate that ran in a checkout, the checkout's id and either
+that it was removed because nothing was done in it, or its commit and path, with the advice to
+apply the files of a kept one ([checkouts.md](checkouts.md)); how many commands it ran and writes it
+made ([grounding.md](grounding.md)); and how long the delegate ran and how long the turn has run
+since the prompt, each in whole minutes.
+
+The two durations are said at the end of the notice for every ending that has them: an answer, a
+bound, a stop and a failure. They are `It ran for N minutes.` and `The turn has run for N minutes
+since the prompt.` in fixed words in the source, not the catalog, so a translation cannot change
+what the model is told. A duration under a minute is `under a minute`, one minute is `1 minute`,
+and a fraction of a minute is dropped, never rounded up. A delegate whose thread was lost has no
+duration, so the first sentence is left out and the second is said. The notice is a message in
+the conversation, so the minutes change no earlier message, the system prompt or the tool list
+([DELEGATE-35](#DELEGATE-35)). The preamble's date line, the `spawn_agent` tool description and
+the person's note carry no minutes. The notice names its own figures, and a description that told
+the planner what to do with them would be part of the shared prefix. The trail shows how long the
+delegate ran.
+
+**What the figures read.** Each is the driver's own reading of a monotonic clock: the delegate's
+run, measured around its thread, and the turn's, from the instant the turn began. Neither reads a
+report, a path, a command or an error, and nothing in the driver branches on either. The planner
+may use them to estimate how long more delegates will take. A delegate that read something
+untrusted chooses how long it runs, so it picks the minutes the planner sees; whole minutes are the
+least precise figure that still serves an estimate.
 
 **Why.** This is the feature rather than a restriction on it. A delegate whose reading reached
 its parent's context would have moved the log rather than absorbed it.
 
 `verified-by: bravebot_agent::turn::what_a_delegate_read_never_reaches_the_planner_that_asked`
 `verified-by: bravebot_agent::turn::a_program_a_delegate_ran_in_the_workspace_counts_as_the_turns_own`
-`verified-by: bravebot_agent::turn::a_delegates_rounds_time_and_cause_in_the_trail_never_reach_the_planner`
+`verified-by: bravebot_agent::turn::a_delegates_time_reaches_the_planner_in_whole_minutes_and_its_rounds_and_cause_do_not`
+`verified-by: bravebot_agent::turn::the_planner_is_told_the_delegates_minutes_apart_from_the_turns`
+`verified-by: bravebot_agent::turn::delegate_end::a_duration_is_said_in_whole_minutes_rounded_down`
+`verified-by: bravebot_agent::turn::delegate_end::the_time_sentences_hold_the_delegates_minutes_only_where_it_has_a_duration`
 `verified-by: bravebot_agent::turn::a_delegate_that_ended_on_a_limit_an_outage_a_silence_or_a_stopped_reply_is_told_to_the_planner`
 `verified-by: bravebot_agent::turn::a_delegate_held_to_its_bound_says_so_to_the_planner_and_the_person`
 `verified-by: bravebot_agent::turn::a_quarantined_report_carries_the_same_sentence_about_the_bound`
@@ -1881,6 +1905,13 @@ the directory prevents is a collision of names and not a delegate that goes look
   delegate that figure is the harness's own time and is read as such, and on one that delegated it
   is not. Charging the rest to the parent's tool or stalled figures would put seconds there that
   the parent did not spend there, which is the double count the partition exists to avoid.
+
+- **The delegate's own time is said to the planner as a figure of its own.** The remainder above
+  is not charged to the parent's tool or stalled figures. The planner is told how long each
+  delegate ran in whole minutes ([DELEGATE-9](#DELEGATE-9)), and `/status` shows the remainder as a
+  share of the session's time ([SESSION-12](sessions.md#SESSION-12)), so a turn that spent most of
+  its time on a delegate's build reads as unaccounted for and the planner can tell which delegate
+  it was.
 
 - **Delegates that end close together but not inside one poll wake the planner once each.**
   [DELEGATE-17](#DELEGATE-17) wakes the turn when a call reaches its `wake_after`, so a call left

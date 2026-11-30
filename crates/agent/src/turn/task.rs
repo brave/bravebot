@@ -652,6 +652,20 @@ pub struct Task {
     /// `None` for a caller that reached none. A delegate is handed its parent's and offered the
     /// tools of the servers its spec holds, which for a kind that holds no servers is none.
     pub mcp: Option<crate::mcp::Session>,
+    /// How much longer than they were measured the turn and each of its delegates are read as
+    /// having run, in the minutes the planner is told (DELEGATE-9). Zero for every caller but a
+    /// test, which has no other way to have run three minutes without waiting them out.
+    #[doc(hidden)]
+    pub clocks_read_ahead: ClocksReadAhead,
+}
+
+/// The time added to the turn's own measured duration and to each delegate's, for a test of the
+/// minutes the planner is told.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClocksReadAhead {
+    pub turn: std::time::Duration,
+    pub delegate: std::time::Duration,
 }
 
 /// One tick of a loop, as the turn running it needs to know about it.
@@ -812,6 +826,7 @@ impl Task {
             model_outranks_a_definition: false,
             servers: Vec::new(),
             mcp: None,
+            clocks_read_ahead: ClocksReadAhead::default(),
         }
     }
 
@@ -1367,6 +1382,20 @@ impl Task {
     /// delegate's grant comes from its spec, so this says nothing to one.
     pub fn with_servers(mut self, servers: Vec<bravebot_core::capability::ServerAlias>) -> Self {
         self.servers = servers;
+        self
+    }
+
+    /// Read the turn as having run `turn` longer than it was measured to, and each delegate it
+    /// starts as having run `delegate` longer, in the minutes the planner is told (DELEGATE-9).
+    /// For a test: three minutes cannot be waited out.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_clocks_read_ahead(
+        mut self,
+        turn: std::time::Duration,
+        delegate: std::time::Duration,
+    ) -> Self {
+        self.clocks_read_ahead = ClocksReadAhead { turn, delegate };
         self
     }
 

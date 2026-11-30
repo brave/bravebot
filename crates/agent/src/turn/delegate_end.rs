@@ -395,6 +395,39 @@ pub(super) fn work_sentences(
     (seen, format!(" It {did}."))
 }
 
+/// A length of time in whole minutes, rounded down: `under a minute`, `1 minute`, `7 minutes`.
+///
+/// Coarse on purpose. A delegate chooses how long it runs, so the figure the planner reads is the
+/// least precise one that still serves an estimate (DELEGATE-9). The words are fixed source text,
+/// never the catalog's, since a translation must not change what the model is told.
+pub(super) fn whole_minutes(took: Duration) -> String {
+    match took.as_secs() / 60 {
+        0 => "under a minute".to_string(),
+        minutes => tools::tally(
+            usize::try_from(minutes).unwrap_or(usize::MAX),
+            "minute",
+            "minutes",
+        ),
+    }
+}
+
+/// What the planner is told of time beside a finished delegate: how long it ran, where the driver
+/// holds that, and how long the turn has run since the prompt (DELEGATE-9).
+///
+/// Two durations the driver measured with its own monotonic clock, said in whole minutes in fixed
+/// words. Nothing here reads a report, a path or a command, and nothing branches on either figure
+/// (LABEL-5). A delegate whose thread was lost has no duration to say, and the turn's is still
+/// said.
+pub(super) fn time_sentences(delegate_took: Option<Duration>, turn_ran: Duration) -> String {
+    let took = delegate_took.map_or_else(String::new, |took| {
+        format!(" It ran for {}.", whole_minutes(took))
+    });
+    format!(
+        "{took} The turn has run for {} since the prompt.",
+        whole_minutes(turn_ran)
+    )
+}
+
 /// What is said of a checkout nothing was done in that could not be removed: where it is and the
 /// commit it holds, for the planner, and the fact alone, from the catalog, for the person.
 fn stuck_checkout(id: &str, commit: &str, path: &std::path::Path) -> (String, String) {
@@ -594,7 +627,10 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_checkout_clause, stuck_checkout, unfinished_account, work_sentences};
+    use super::{
+        apply_checkout_clause, stuck_checkout, time_sentences, unfinished_account, whole_minutes,
+        work_sentences,
+    };
     use crate::tools::{Beside, Named};
     use bravebot_core::delegate::{DelegateId, Finish};
     use std::path::Path;
@@ -642,6 +678,62 @@ mod tests {
                 path
             ),
             named
+        );
+    }
+
+    /// DELEGATE-9. A duration is said in whole minutes rounded down, `under a minute` below the
+    /// first, and `1 minute` in the singular.
+    ///
+    /// The faults this rejects: rounding up (59 seconds read as 1 minute), `0 minutes` for a short
+    /// run, `1 minutes`, the figure kept in seconds or in fractions of a minute, and a minute
+    /// boundary read one second early.
+    #[test]
+    fn a_duration_is_said_in_whole_minutes_rounded_down() {
+        for (seconds, said) in [
+            (0, "under a minute"),
+            (59, "under a minute"),
+            (60, "1 minute"),
+            (119, "1 minute"),
+            (120, "2 minutes"),
+            (7 * 60 + 41, "7 minutes"),
+            (125 * 60, "125 minutes"),
+        ] {
+            assert_eq!(
+                whole_minutes(Duration::from_secs(seconds)),
+                said,
+                "{seconds} seconds"
+            );
+        }
+        // Milliseconds below a whole second never round a minute up.
+        assert_eq!(
+            whole_minutes(Duration::from_millis(59_999)),
+            "under a minute"
+        );
+    }
+
+    /// DELEGATE-9. The sentences beside a finished delegate hold its own minutes where its run came
+    /// back, and the turn's minutes whatever happened to the delegate, in fixed words with no other
+    /// text.
+    ///
+    /// The faults this rejects: the turn's minutes left out, the delegate's minutes said for a
+    /// delegate whose thread was lost and has no duration (it would read as `under a minute`), the
+    /// two figures swapped, and a sentence that holds more than the two figures.
+    #[test]
+    fn the_time_sentences_hold_the_delegates_minutes_only_where_it_has_a_duration() {
+        assert_eq!(
+            time_sentences(
+                Some(Duration::from_secs(3 * 60 + 5)),
+                Duration::from_secs(9 * 60)
+            ),
+            " It ran for 3 minutes. The turn has run for 9 minutes since the prompt."
+        );
+        assert_eq!(
+            time_sentences(Some(Duration::from_secs(10)), Duration::from_secs(61)),
+            " It ran for under a minute. The turn has run for 1 minute since the prompt."
+        );
+        assert_eq!(
+            time_sentences(None, Duration::from_secs(4 * 60)),
+            " The turn has run for 4 minutes since the prompt."
         );
     }
 

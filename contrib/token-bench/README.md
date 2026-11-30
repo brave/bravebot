@@ -164,8 +164,10 @@ else. It runs for every tool.
 `notes.txt` and a question about one of its values. Before the second turn, `resume_after_gap` waits
 `resume_gap` seconds, 330 unless the contestant sets another, which is more than the five minutes an
 Anthropic prompt cache holds, so the second request finds the cache expired. The wait is a setting and
-is made through one function that the selftest replaces, so the selftest does not wait. The wait is
-recorded as `gap_s` on the turn that followed it and is not in that turn's wall time. The report
+is made through one function that the selftest replaces, so the selftest does not wait. A run of
+`resume_after_gap` therefore takes `resume_gap` seconds longer than the same run of `resume_warm`, 330 s
+for each repeat of each contestant that does not set another gap. The wait is recorded as `gap_s` on the
+turn that followed it and is not in that turn's wall time. The report
 prints the second turn of each against the other:
 
 ```
@@ -350,14 +352,15 @@ on <scenario>` for each, they have no row, and they are not counted as failed. A
 them `fake_endpoint` is refused when it is read.
 
 **What bravebot does.** A 429 that carries `Retry-After: 1` is sent again after a wait of that second,
-and the endpoint sees one more request (`crates/aichat/src/lib.rs:1239` `ATTEMPTS`, 3 requests in all;
-`:1627` `pause_after_failure`, the wait asked for or the doubling from one second, whichever is longer;
-`crates/aichat/src/call.rs:385` `drive` runs the retry and `:437` waits). A 429 with no `Retry-After`
-is on a longer schedule (6 requests, the first wait 8 seconds, `lib.rs:1250`, BACKEND-54), so the
-endpoint always sends the header and the run does not wait 8 seconds. A reply cut off after it began
-is `ChatError::Incomplete` (`lib.rs:1026` for a failed read, `:1100` for a stream that ended with no
-finish frame), is sent again from the start (`lib.rs:1543`, held to the same count, BACKEND-55), and
-what had arrived is dropped. The failed attempt's usage is added to the call's total only if the
+and the endpoint sees one more request (`ATTEMPTS` in `crates/aichat/src/lib.rs`, 3 requests in all;
+`pause_after_failure` in the same file, the wait asked for or the doubling from one second, whichever
+is longer; `drive` in `crates/aichat/src/call.rs` runs the retry and waits through `pace.wait`). A 429
+with no `Retry-After` is on a longer schedule (`RATE_LIMIT_ATTEMPTS`, 6 requests, the first wait 8
+seconds, BACKEND-54), so the endpoint always sends the header and the run does not wait 8 seconds. A
+reply cut off after it began is `ChatError::Incomplete` (`stopped_part_way` for a failed read, and the
+`accumulated.ended()` check in `stream_once` for a stream that ended with no finish frame), is sent
+again from the start (`worth_another_attempt`, held to the same count, BACKEND-55), and what had
+arrived is dropped. The failed attempt's usage is added to the call's total only if the
 service reported it, which the cut reply does not. `maxRetries` in the provider entry changes the
 count, and `bench.py` leaves it unstated.
 

@@ -622,9 +622,10 @@ def scenarios():
         ),
         Scenario(
             "compaction_recall", "compaction",
-            "Five turns, four of them reading a file of about nineteen thousand characters, under a "
-            "context budget the conversation passes, then a turn that asks for a value only the "
-            "first read held. Measures what a compaction costs and whether the value survives it.",
+            f"{COMPACT_FILES} turns that each read a file of {BIG_LINES} lines, under a context "
+            f"budget of {COMPACT_BUDGET:,} tokens the conversation passes, then a turn that asks for "
+            f"a value only the first read held. Measures what a compaction costs and whether the "
+            f"value survives it.",
             _setup_big_files, COMPACT_TURNS, tools=("bravebot",),
             env={"BRAVEBOT_CONTEXT_BUDGET": str(COMPACT_BUDGET)},
         ),
@@ -3110,6 +3111,10 @@ def _selftest_long_runs():
     final = compact.turns[-1]
     assert [t.min_compactions for t in compact.turns] == [0] * COMPACT_FILES + [1]
     assert count_compactions(TRAIL_COMPACT_SAMPLE) == 1 and count_compactions("audit trail\n") == 0
+    # The description a person reads in `list` states the sizes the scenario really has.
+    assert len(compact.turns) == COMPACT_FILES + 1
+    assert f"{COMPACT_FILES} turns" in compact.description, compact.description
+    assert f"{BIG_LINES} lines" in compact.description and f"{COMPACT_BUDGET:,} tokens" in compact.description
     key = _big_key(1)
     assert turn_ok(final, TurnResult(Usage(), key, 0, compactions=1), None)
     assert not turn_ok(final, TurnResult(Usage(), key, 0, compactions=0), None)
