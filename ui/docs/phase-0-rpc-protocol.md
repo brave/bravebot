@@ -1182,6 +1182,28 @@ session record is edited. The alternative is to match a rendering of the tree, w
 revoke for one tree remove the entry for another that renders alike
 ([RUN-9](../../docs/specs/tools/run.md#RUN-9)).
 
+#### Memories
+
+`memory.list` takes `session` and returns `{ memories, left }`, the listing the terminal's
+`/memory` draws ([MEMORY-12](../../docs/specs/definition-memory.md#MEMORY-12)), from the same
+function, `bravebot_agent::agents::memories_with_left`. The definitions are resolved as a turn
+starting now resolves them, and the map is the session's with the untrusted-memory record applied.
+No memory file is read.
+- Each `memories` entry is `{ name, path, standing, recorded }` for a definition that keeps a
+  memory. `path` is absolute, under the resolved working directory, spelled as `permissions.list`
+  spells a path, with no `~` for the home directory.
+- `standing` is `withheld` where the map does not trust the path, whatever is on disk; `notRead`
+  where the path is trusted and is a link, is reached through one or is not a file; `empty` where
+  it is trusted and nothing is there; and `kept` where it is trusted and a file is there.
+- `recorded` is true where the record of memories a write left untrusted names the path, which is
+  then the reason a `withheld` memory is withheld.
+- `left` names the definitions that keep no memory because the working directory is the home
+  directory, so their memory would be under the state directory.
+
+It refuses with `no_such_session` for an unknown handle, and with `turn_in_flight` while a turn
+holds the session's state. It reads, writes, grants and revokes nothing. A client of the host may
+not call it.
+
 ### 7.3 Trust and diagnostics
 
 #### Connectors

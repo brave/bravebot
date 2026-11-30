@@ -280,6 +280,9 @@ pub const DENIED: &[&str] = &[
     "permissions.list",
     "permissions.check",
     "permissions.revoke",
+    // Each definition's memory path and its standing in the session's map, which names absolute
+    // paths under the project as `permissions.list` does.
+    "memory.list",
     "hooks.inspect",
     "language.get",
     "language.set",
