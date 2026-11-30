@@ -305,6 +305,13 @@
   color: var(--ink-tertiary);
   --leo-icon-size: var(--icon-meta);
 }
+.memory-row { align-items: flex-start; }
+.memory-row > leo-icon { margin-top: var(--leo-spacing-xs); }
+.memory-name { font: var(--type-meta); font-weight: 600; color: var(--ink-primary); overflow-wrap: anywhere; }
+.memory-standing { font: var(--type-caption); color: var(--ink-tertiary); overflow-wrap: anywhere; }
+.memory-row.withheld > leo-icon { color: var(--status-warning); }
+.memory-row.withheld .memory-standing { color: var(--status-warning-ink); }
+.modal .memory-left { margin-top: var(--leo-spacing-l); }
 .watch-add { display: flex; align-items: flex-end; gap: var(--leo-spacing-m); margin-top: var(--leo-spacing-xl); }
 .watch-add leo-input { flex: 1; min-width: 0; }
 .rule-check-form { display: flex; align-items: flex-end; gap: var(--leo-spacing-m); }

@@ -4,6 +4,7 @@ import type { Enhancement } from '../enhancing'
 import type { Handoff } from '../handoff'
 import type { FileAttachment } from '../../shared/files'
 import { Permissions } from './Permissions'
+import { Memories } from './Memories'
 import { createContext, Fragment, memo, useContext, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { useEvent } from '../hooks'
 import { IconButton } from './IconButton'
@@ -405,6 +406,7 @@ export function Transcript({
   const scrollSave = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [watches, setWatches] = useState(false)
   const [permissions, setPermissions] = useState(false)
+  const [memories, setMemories] = useState(false)
   const [previewPath, setPreviewPath] = useState<string | null>(null)
   const [peeking, setPeeking] = useState<PastedText | null>(null)
   useEffect(() => {
@@ -780,6 +782,9 @@ export function Transcript({
             <leo-menu-item onClick={() => afterMenu(() => setPermissions(true))}>
               <span className="menu-icon-row"><Icon name="shield-done" />Permissions…</span>
             </leo-menu-item>
+            <leo-menu-item data-test="memories-open" onClick={() => afterMenu(() => setMemories(true))}>
+              <span className="menu-icon-row"><Icon name="file-text" />Memories…</span>
+            </leo-menu-item>
             <leo-menu-item onClick={() => afterMenu(() => setWatches(true))}>
               <span className="menu-icon-row"><Icon name="eye-on" />File watches…</span>
             </leo-menu-item>
@@ -1072,6 +1077,7 @@ export function Transcript({
       <div className="composer-spacer" aria-hidden="true" />
       {watches && <Watches session={live.handle} onClose={() => setWatches(false)} />}
       {permissions && <Permissions session={live.handle} onClose={() => setPermissions(false)} onRemembered={(kept) => onTrustRemembered(live.handle, kept)} />}
+      {memories && <Memories session={live.handle} onClose={() => setMemories(false)} />}
       {previewPath && <FilePreview session={live.handle} path={previewPath} onClose={() => setPreviewPath(null)} />}
       {peeking && <PastedTextPreview pasted={peeking} onClose={() => setPeeking(null)} />}
     </main>
