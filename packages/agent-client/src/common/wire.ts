@@ -1,9 +1,10 @@
 /**
  * The wire contract of `bravebot-rpc` that this client depends on.
  *
- * The shapes mirror `crates/ui-bridge/src/view.rs`. `test-fixtures/wire-contract.json` is written
- * from the Rust types by a Rust test, and `tests/wire.test.ts` compares these constants and the
- * decoders against it, so a variant added in Rust fails a test here rather than going unnoticed.
+ * The shapes mirror `crates/view-wire/src/lib.rs`. `test-fixtures/wire-contract.json` is written
+ * from the Rust types by a test in `crates/ui-bridge/src/view.rs`, and `tests/wire.test.ts`
+ * compares these constants and the decoders against it, so a variant added in Rust fails a test
+ * here rather than going unnoticed.
  */
 
 import { ProtocolError } from './errors.js'
