@@ -522,7 +522,13 @@ mod tests {
             .without(Named::TodoWrite);
 
         let p = planning(read_only);
-        for omitted in ["edit_file", "write_file", "spawn_processor"] {
+        for omitted in [
+            "edit_file",
+            "write_file",
+            "spawn_processor",
+            "never write a file",
+            "Never write a file",
+        ] {
             assert!(!p.contains(omitted), "planning named {omitted}: {p}");
         }
         assert!(
@@ -534,15 +540,108 @@ mod tests {
             p.contains("Quarantined content comes as a reference such as ref:0"),
             "{p}"
         );
-        assert!(!p.contains("never write a file"), "{p}");
 
         let person = for_a_person(read_only);
-        for omitted in ["run", "ask_user", "todo_write", "spawn_agent"] {
+        for omitted in [
+            "run",
+            "ask_user",
+            "todo_write",
+            "spawn_agent",
+            "Where the task is to change something",
+        ] {
             assert!(
                 !person.contains(omitted),
                 "for_a_person named {omitted}: {person}"
             );
         }
         assert!(person.contains("Decide what you can decide"), "{person}");
+        for only_one in [
+            Beside::every()
+                .without(Named::WriteFile)
+                .without(Named::EditFile),
+            Beside::every()
+                .without(Named::Run)
+                .without(Named::WriteFile),
+            Beside::every().without(Named::Run).without(Named::EditFile),
+        ] {
+            assert!(for_a_person(only_one).contains("Where the task is to change something"));
+        }
+    }
+
+    /// TOOL-6: mixed `Beside` subsets in `planning` exercise each combined gate independently.
+    #[test]
+    fn planning_mixed_tool_lists_gate_combined_clauses() {
+        use super::planning;
+        use crate::tools::{Beside, Named};
+
+        let without_write = planning(Beside::every().without(Named::WriteFile));
+        for omitted in [
+            "write_file",
+            "call spawn_processor with every reference",
+            "Where the result becomes a file",
+            "Make one call per file you will write.",
+            "Never write a file from a guess",
+        ] {
+            assert!(
+                !without_write.contains(omitted),
+                "planning without WriteFile kept {omitted}: {without_write}"
+            );
+        }
+        assert!(
+            without_write.contains("never write a file from a guess")
+                && without_write.contains("Give the processor the file's name"),
+            "{without_write}"
+        );
+
+        let without_processor = planning(Beside::every().without(Named::SpawnProcessor));
+        assert!(
+            without_processor
+                .contains("Never write a file from a guess about what a quarantined one contains."),
+            "{without_processor}"
+        );
+        for omitted in ["spawn_processor", "Give the processor"] {
+            assert!(
+                !without_processor.contains(omitted),
+                "planning without SpawnProcessor kept {omitted}: {without_processor}"
+            );
+        }
+        assert!(
+            planning(
+                Beside::every()
+                    .without(Named::SpawnProcessor)
+                    .without(Named::WriteFile),
+            )
+            .contains("Never write a file from a guess about what a quarantined one contains.")
+        );
+
+        let without_read = planning(Beside::every().without(Named::ReadFile));
+        assert!(
+            without_read.contains("When you have changed code, build it and run its tests"),
+            "{without_read}"
+        );
+        assert!(
+            !without_read.contains("Read files with read_file")
+                && !without_read.contains("Read a whole file"),
+            "planning without ReadFile kept read_file: {without_read}"
+        );
+
+        let no_list = planning(Beside::every().without(Named::ListFiles));
+        assert!(
+            no_list.contains("Narrow searches with an include.")
+                && !no_list.contains("A listing gives one reference per file"),
+            "{no_list}"
+        );
+        assert!(
+            planning(Beside::every().without(Named::Search))
+                .contains("Narrow searches with a glob.")
+        );
+        assert!(
+            !planning(
+                Beside::every()
+                    .without(Named::ListFiles)
+                    .without(Named::Search)
+            )
+            .contains("Narrow searches")
+        );
     }
 }
