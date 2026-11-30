@@ -425,17 +425,29 @@ try {
   assert.deepEqual(errors, [])
 
   // ---- a picture over 10 MiB that scales under it is staged and sent at 2048 pixels (PASTE-6) ---
-  // Low-entropy noise from a fixed generator, as the bridge's own tests use: over the cap as PNG,
-  // and under it once its longest side is 2048. The bridge scales it; this process never decodes it.
+  // Eight coloured blocks, four across and two down, each with low-entropy noise from a fixed
+  // generator on top, as the bridge's own tests use. The noise puts it over the cap as PNG and
+  // under it once its longest side is 2048; the blocks make its thumbnail recognisable. The bridge
+  // scales it; this process never decodes it.
   const oversized = await app.evaluate(({ nativeImage }, [width, height]) => {
+    // Each channel stays at or under 0xc0, so adding noise up to 0x3f cannot overflow.
+    const blocks = [
+      [0xc0, 0x40, 0x30], [0xc0, 0x90, 0x10], [0x30, 0xa0, 0x50], [0x20, 0x70, 0xc0],
+      [0x80, 0x40, 0xb0], [0x10, 0xa0, 0xa0], [0xc0, 0xc0, 0xc0], [0xc0, 0x60, 0x90],
+    ]
+    // nativeImage bitmaps are BGRA.
     const pixels = Buffer.alloc(width * height * 4)
     let state = 0x2545f491
-    for (let i = 0; i < width * height; i++) {
-      state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-      pixels[i * 4] = (state >>> 20) & 0x3f
-      pixels[i * 4 + 1] = (state >>> 12) & 0x3f
-      pixels[i * 4 + 2] = (state >>> 4) & 0x3f
-      pixels[i * 4 + 3] = 0xff
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x
+        const [r, g, b] = blocks[Math.floor(y * 2 / height) * 4 + Math.floor(x * 4 / width)]
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+        pixels[i * 4] = b + ((state >>> 4) & 0x3f)
+        pixels[i * 4 + 1] = g + ((state >>> 12) & 0x3f)
+        pixels[i * 4 + 2] = r + ((state >>> 20) & 0x3f)
+        pixels[i * 4 + 3] = 0xff
+      }
     }
     return nativeImage.createFromBitmap(pixels, { width, height }).toPNG().toString('base64')
   }, [5120, 2880])
@@ -454,7 +466,25 @@ try {
   assert.match(await scaledChips.first().innerText(), new RegExp(`Pasted image[\\s\\S]*\\[Image #${lastMarker + 1}\\]`))
   assert.equal(await page.locator('[data-test="pasted-chip"] img.attachment-thumb').count(), 1, 'the scaled picture has a thumbnail')
   assert.equal(await page.locator('[data-test="status-toast"]').filter({ hasText: 'Too large to paste' }).count(), 0, 'and is not refused')
-  await page.screenshot({ path: join(output, 'paste-scaled.png') })
+  // The thumbnail shows the blocks: its top-left corner is red and its bottom-right is pink, not black.
+  const corners = await page.locator('[data-test="pasted-chip"] img.attachment-thumb').evaluate(async (img) => {
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const context = canvas.getContext('2d')
+    context.drawImage(img, 0, 0)
+    const at = (x, y) => [...context.getImageData(x, y, 1, 1).data.subarray(0, 3)]
+    return { topLeft: at(2, 2), bottomRight: at(canvas.width - 3, canvas.height - 3) }
+  })
+  const [red, pink] = [corners.topLeft, corners.bottomRight]
+  assert.ok(red[0] > 0xb0 && red[1] < 0x90 && red[2] < 0x80, `the thumbnail's top-left block is red (${red})`)
+  assert.ok(pink[0] > 0xb0 && pink[1] < 0xb0 && pink[2] > 0x80, `the thumbnail's bottom-right block is pink (${pink})`)
+  await page.screenshot({ path: join(output, 'paste-scaled-light.png') })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: join(output, 'paste-scaled-dark.png') })
+  await page.emulateMedia({ colorScheme: 'light' })
   const scaledBefore = requests.length
   await reopened.press('End')
   await reopened.pressSequentially('Look at this')
