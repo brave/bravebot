@@ -54066,6 +54066,9 @@ fn a_quarantined_read_tells_the_planner_the_user_can_vouch() {
 struct VouchesForFiles {
     allow: bool,
     offered: std::sync::Arc<std::sync::Mutex<Vec<bravebot_agent::confirm::VouchRequest>>>,
+    /// Run once, when the first offer is put, as something else on the machine can while a person
+    /// reads the prompt.
+    on_first_offer: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl VouchesForFiles {
@@ -54073,7 +54076,18 @@ impl VouchesForFiles {
         Self {
             allow,
             offered: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            on_first_offer: None,
         }
+    }
+
+    /// Starts a `run` line on `authority` while the first offer is open, as a sibling delegate
+    /// sharing the authority does.
+    fn starting_a_program_on_the_first_offer(
+        mut self,
+        authority: bravebot_core::file_authority::FileAuthority,
+    ) -> Self {
+        self.on_first_offer = Some(Box::new(move || authority.note_program_started()));
+        self
     }
 }
 
@@ -54135,6 +54149,9 @@ impl bravebot_agent::Confirmer for VouchesForFiles {
         request: &bravebot_agent::confirm::VouchRequest,
     ) -> bravebot_agent::Decision {
         self.offered.lock().unwrap().push(request.clone());
+        if let Some(change) = self.on_first_offer.take() {
+            change();
+        }
         if self.allow {
             bravebot_agent::Decision::Approve
         } else {
@@ -95733,6 +95750,141 @@ fn output_of_on_a_reference_nobody_vouched_for_is_answered_whatever_the_name_is(
     assert_eq!(
         told[0], told[1],
         "the answer depended on the name behind the reference"
+    );
+}
+
+/// TRUST-4: a delegate whose person's yes was thrown away because a `run` line started on the
+/// shared file authority while the person was asked has its next read of the same file put the
+/// question again, and the yes to that trusts the file.
+///
+/// The regression it rejects: keeping the path marked as asked about after the thrown-away
+/// answer, so the delegate's second read is held back with no question.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+fn a_delegate_whose_vouch_was_thrown_away_is_asked_again_and_reports() {
+    let scratch = Scratch::new("vouch-thrown-away-delegate");
+    std::fs::write(scratch.path.join("note.txt"), "DELEGATE-NOTE-TEXT\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "DELEGATE-THE-TWICE-READ",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"READ-THE-NOTE-TWICE"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "READ-THE-NOTE-TWICE",
+            vec![
+                tool_request("read_file", r#"{"path":"note.txt"}"#),
+                tool_request("read_file", r#"{"path":"note.txt"}"#),
+                reply_with("READ-THE-NOTE-REPORT"),
+            ],
+        ),
+    ]);
+    let authority = bravebot_core::file_authority::FileAuthority::new(
+        bravebot_core::trust::TrustStore::new("/work"),
+    );
+    let mut person =
+        VouchesForFiles::new(true).starting_a_program_on_the_first_offer(authority.clone());
+    let offered = person.offered.clone();
+    let mut sink = RecordingSink::new();
+    let mut reporter = Watched::default();
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("DELEGATE-THE-TWICE-READ").with_file_authority(authority),
+        &mut person,
+        &mut reporter,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let asked = offered.lock().unwrap().len();
+    let requests = every_request(&received);
+    let delegate: Vec<&String> = requests
+        .iter()
+        .filter(|body| !body.contains("DELEGATE-THE-TWICE-READ"))
+        .collect();
+    let delegate_told: Vec<String> = delegate
+        .last()
+        .map(|body| {
+            let parsed: serde_json::Value = serde_json::from_str(body).expect("a request");
+            parsed["messages"]
+                .as_array()
+                .expect("messages")
+                .iter()
+                .filter(|message| message["role"] == "tool")
+                .filter_map(|message| message["content"].as_str().map(str::to_string))
+                .collect()
+        })
+        .expect("the delegate made requests");
+    assert!(
+        delegate_told
+            .iter()
+            .any(|told| told.contains("changed while the user was being asked about it")),
+        "the first answer was not thrown away, so this proves nothing: {delegate_told:?}"
+    );
+    assert_eq!(
+        asked, 2,
+        "the delegate's second read did not put the question again: {delegate_told:?}"
+    );
+    assert!(
+        delegate_told
+            .last()
+            .is_some_and(|told| told.contains("DELEGATE-NOTE-TEXT")),
+        "the delegate was not shown the file after the second yes: {delegate_told:?}"
+    );
+    assert_eq!(
+        trail_entries(&sink, "approval", "note.txt"),
+        [OFFERED_LINE, OFFERED_LINE],
+        "the trail does not show the question put twice"
+    );
+    assert_eq!(
+        trail_entries(&sink, "trust", "note.txt trusted:"),
+        [USER_NAMED_LINE],
+        "the second yes did not trust the file, or the first one did"
+    );
+
+    // The delegate came back with its report, and the planner was handed it.
+    assert!(
+        reporter
+            .position("delegate d1 finished failed=false")
+            .is_some(),
+        "the delegate did not come back as finished: {:?}",
+        reporter.lines()
+    );
+    let ends = delegate_ends(&sink);
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert!(
+        ends[0].1.contains("it answered"),
+        "the trail does not say the delegate answered: {ends:?}"
+    );
+    let collected = requests
+        .iter()
+        .find(|body| body.contains("READ-THE-NOTE-REPORT"))
+        .expect("the delegate's report never reached the planner");
+    let collected = newest_tool_result_text(collected);
+    assert!(
+        !collected.contains("did not finish"),
+        "the planner was told the delegate did not finish: {collected}"
+    );
+    // The person was asked about this file twice, so the delegate is not told to have the person
+    // vouch for it.
+    assert!(
+        delegate_told
+            .iter()
+            .all(|told| !told.contains("ask the person to vouch")),
+        "a file the person was asked about was offered to them again as something to vouch for: \
+         {delegate_told:?}"
     );
 }
 
