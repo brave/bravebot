@@ -220,7 +220,7 @@ leaves the box as it was.
 `verified-by: bravebot_agent::picture::a_paste_still_over_the_cap_once_scaled_is_not_kept`
 `verified-by: bravebot_ui_bridge::attaching::a_window_asks_the_bridge_to_scale_an_oversized_paste_and_is_given_the_terminals_result`
 `verified-by: bravebot_ui_bridge::attaching::a_paste_the_bridge_cannot_scale_within_the_cap_is_refused_with_its_pasted_size`
-`verified-by: bravebot_ui_bridge::attached::tests::a_paste_past_the_scalable_ceiling_is_refused_before_it_is_decoded`
+`verified-by: bravebot_ui_bridge::attached::a_paste_past_the_scalable_ceiling_is_refused_before_it_is_decoded`
 `verified-by: bravebot_tui::state::the_first_tick_of_a_loop_carries_the_picture_pasted_into_it`
 `verified-by: bravebot_tui::state::a_later_tick_of_a_loop_says_the_picture_went_with_the_first`
 `verified-by: bravebot_tui::loops::a_pasted_picture_goes_to_one_tick_and_the_settled_line_to_every_other`
@@ -394,8 +394,15 @@ size, as it came off the clipboard and again once re-encoded. The bridge holds i
 `turn.send` and the terminal's clipboard reader hold a paste to, and answers with that type and the
 noun the terminal writes, or with the terminal's note for a picture too large, built from the same
 catalog message in `en-US` because the window is in English only. The window holds no cap, type or
-wording of its own. A picture over the cap is refused with that note, which gives its size and the
-limit, and nothing is staged. An empty
+wording of its own. A picture over the cap as it came off the clipboard is not decoded by the main
+process. Its bytes go to the bridge's `pastes.scale`, and so do the re-encoded PNG's when the
+re-encode comes out over the cap. The bridge scales the picture with [PASTE-6](#PASTE-6)'s function,
+within the same decode limits and to the same cap, and the main process stages the PNG it returns
+with the type and noun it answers. The bridge refuses the picture only when it will not decode or
+is still over the cap once scaled, with the terminal's note at the size it was pasted at, and
+nothing is staged. The bridge reads at most 64 MiB (`MAX_SCALABLE_PICTURE_BYTES`, the most a
+dropped picture is read to) and refuses a larger picture with that note without decoding it; the
+terminal has no bound but the decode limits. An empty
 clipboard stages nothing, and so does a bridge that does not answer. The bytes stay in the main
 process against an opaque grant bound to the session, and the page is told the grant and a small
 drawing of the picture. A page that dispatches its own paste event, whatever it puts in it, has
@@ -418,8 +425,15 @@ its own turn when the running one ends, as a dropped file does
 running turn.
 
 `verified-by: bravebot_ui_bridge::attaching::a_window_asks_the_bridge_whether_a_paste_fits_and_is_told_the_terminals_note`
+`verified-by: bravebot_ui_bridge::attaching::a_window_asks_the_bridge_to_scale_an_oversized_paste_and_is_given_the_terminals_result`
+`verified-by: bravebot_ui_bridge::attaching::a_paste_the_bridge_cannot_scale_within_the_cap_is_refused_with_its_pasted_size`
+`verified-by: bravebot_ui_bridge::attached::a_paste_past_the_scalable_ceiling_is_refused_before_it_is_decoded`
+`verified-by: bravebot_ui_bridge::attached::malformed_data_refuses_a_paste_scale`
+`verified-by: bravebot_agent::picture::a_paste_over_the_cap_is_scaled_to_a_png_within_it`
+`verified-by: bravebot_agent::picture::a_paste_that_will_not_decode_is_not_kept`
+`verified-by: bravebot_agent::picture::a_paste_still_over_the_cap_once_scaled_is_not_kept`
 `verified-by: bravebot_ui_bridge::english_notes::a_note_for_the_window_is_in_english_whatever_the_machine_says`
-`verified-by: by-construction (the preload and the renderer are not crates this workspace compiles, so ui/scripts/pastes.test.mjs pins the shared counter, the markers, and the main process's grants, its re-encode, its stripping of a window's images, and its use of the answer, type, noun and note a stub bridge gives with values the agent does not use, and fails if any file under ui/src says a size in megabytes; ui/scripts/drive-paste.mjs pastes from the real clipboard into the real app and bridge against a stub model, asserts an oversized picture is refused with the bridge's note, and asserts a page-dispatched paste stages nothing; make check-ui runs the tests)`
+`verified-by: by-construction (the preload and the renderer are not crates this workspace compiles, so ui/scripts/pastes.test.mjs pins the shared counter, the markers, and the main process's grants, its re-encode, its stripping of a window's images, and its use of the answer, type, noun and note a stub bridge gives with values the agent does not use, that a picture over the cap is staged from a stub pastes.scale's PNG, is refused with its note, and stages nothing when it fails or answers malformed, that pastes.scale is not asked about a picture within the cap, and fails if any file under ui/src says a size in megabytes; ui/scripts/drive-paste.mjs pastes from the real clipboard into the real app and bridge against a stub model, asserts a 5120x2880 picture over the cap is staged and reaches the model as a PNG within the cap with its longest side 2048 pixels, asserts a picture still over the cap once scaled is refused with the bridge's note, and asserts a page-dispatched paste stages nothing; make check-ui runs the tests)`
 
 <a id="PASTE-12"></a>
 ### PASTE-12: a file the clipboard names is treated as a drop
@@ -628,8 +642,9 @@ opened. It sends nothing to a model and adds nothing to the transcript.
 - **The desktop decodes a pasted picture in its main process.** The clipboard's bytes come from
   whatever application copied them, and the main process decodes them to write them out again as
   PNG and to draw the chip's drawing. A dropped picture is decoded in the sandboxed renderer
-  instead. The decode is the one Electron's clipboard image read always did, and one over the cap
-  as it came off the clipboard is refused before it is decoded.
+  instead. The decode is the one Electron's clipboard image read always did. One over the cap as
+  it came off the clipboard is not decoded there; its bytes go to the bridge, which decodes them
+  within the agent's limits ([PASTE-11](#PASTE-11)).
 
 - **Two ways out of the desktop box do not unfold a paste.** Handing a draft off to a new chat
   sends the draft as it stands, so a folded marker in it is sent as the marker
