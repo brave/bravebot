@@ -923,9 +923,9 @@ impl BridgeConfirmer {
         self
     }
 
-    /// The person approved `grant` for this turn: tell the scope watch, before anything that
-    /// follows from it is sent.
-    fn granted(&mut self, grant: crate::widening::Grant) {
+    /// The person approved `grant` for this turn in answer to the question numbered `question`:
+    /// tell the scope watch, before anything that follows from it is sent.
+    fn granted(&mut self, grant: crate::widening::Grant, question: Option<u64>) {
         let Some(watch) = &self.scope_watch else {
             return;
         };
@@ -934,7 +934,12 @@ impl BridgeConfirmer {
         // host's thread meanwhile is not overwritten. A set that cannot be written is left as it
         // was; the host refuses an answer from a connection it stopped either way.
         self.answerers
-            .set_by(|| watch(session, &crate::widening::Widening::Granted(grant)))
+            .set_by(|| {
+                watch(
+                    session,
+                    &crate::widening::Widening::Granted(grant, question),
+                )
+            })
             .ok();
     }
 
@@ -1126,18 +1131,22 @@ impl Confirmer for BridgeConfirmer {
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
         // A redirect's address is a remote server's choice, which a device is not shown, so the
         // question waits only on a connection that is not one.
+        let mut asked = None;
         let decision = self
             .ask_where(
                 Kind::Fetch,
                 request.redirected_from.is_some(),
                 "fetch.request",
-                |id| wire::fetch_request(id, request),
+                |id| {
+                    asked = Some(id);
+                    wire::fetch_request(id, request)
+                },
             )
             .filter(|reply| reply.kind() == Kind::Fetch)
             .and_then(|reply| reply.decision())
             .unwrap_or(Decision::Reject);
         if decision == Decision::Approve {
-            self.granted(crate::widening::Grant::Fetch);
+            self.granted(crate::widening::Grant::Fetch, asked);
         }
         decision
     }
@@ -1302,14 +1311,16 @@ impl Confirmer for BridgeConfirmer {
         if request.unconfined && !self.answerers.draws_unconfined_runs() {
             return RunDecision::reject();
         }
+        let mut asked = None;
         match self.ask(Kind::Run, "run.request", |id| {
+            asked = Some(id);
             wire::run_request(id, request)
         }) {
             // Rebuilt from whether it approved, so no standing answer survives and a no stays a no.
             // A note is kept where the answer could carry one.
             Some(Reply::Run(decision)) if request.unconfined => {
                 let once = if decision.approved() {
-                    self.granted(crate::widening::Grant::UnconfinedRun);
+                    self.granted(crate::widening::Grant::UnconfinedRun, asked);
                     RunDecision::approve()
                 } else {
                     RunDecision::reject()

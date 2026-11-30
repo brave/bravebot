@@ -735,15 +735,7 @@ fn an_approved_fetch_tells_the_scope_watch_before_the_yes_is_acted_on() {
         redirected_from: None,
         classified: Default::default(),
     };
-    for (answer, told_of) in [
-        (
-            Decision::Approve,
-            vec![crate::widening::Widening::Granted(
-                crate::widening::Grant::Fetch,
-            )],
-        ),
-        (Decision::Reject, vec![]),
-    ] {
+    for (answer, grants) in [(Decision::Approve, true), (Decision::Reject, false)] {
         let answerers = Answerers::default();
         let mut turn = a_turn(&answerers);
         let (watch, told) = a_watch(Some(vec![Kind::Run]));
@@ -768,8 +760,16 @@ fn an_approved_fetch_tells_the_scope_watch_before_the_yes_is_acted_on() {
             .recv_timeout(PATIENCE)
             .expect("the fetch was left waiting");
         assert_eq!(decision, answer);
+        // The grant names the question it answers, so the host can tell it from another's.
+        let told_of: Vec<_> = grants
+            .then_some(crate::widening::Widening::Granted(
+                crate::widening::Grant::Fetch,
+                Some(request),
+            ))
+            .into_iter()
+            .collect();
         assert_eq!(*told.lock().unwrap(), told_of);
-        let narrowed = !told_of.is_empty();
+        let narrowed = grants;
         assert_eq!(answerers.can_answer(Kind::Fetch), !narrowed, "{answer:?}");
         assert!(answerers.can_answer(Kind::Run));
     }
@@ -792,15 +792,7 @@ fn an_approved_unconfined_run_tells_the_scope_watch_and_a_confined_one_does_not(
             "/tmp",
         )
     };
-    for (unconfined, told_of) in [
-        (
-            true,
-            vec![crate::widening::Widening::Granted(
-                crate::widening::Grant::UnconfinedRun,
-            )],
-        ),
-        (false, vec![]),
-    ] {
+    for unconfined in [true, false] {
         let answerers = Answerers::default();
         let mut turn = a_turn(&answerers);
         let (watch, told) = a_watch(None);
@@ -824,6 +816,13 @@ fn an_approved_unconfined_run_tells_the_scope_watch_and_a_confined_one_does_not(
             .recv_timeout(PATIENCE)
             .expect("the run was left waiting");
         assert!(decision.approved());
+        let told_of: Vec<_> = unconfined
+            .then_some(crate::widening::Widening::Granted(
+                crate::widening::Grant::UnconfinedRun,
+                Some(request),
+            ))
+            .into_iter()
+            .collect();
         assert_eq!(*told.lock().unwrap(), told_of, "unconfined: {unconfined}");
     }
 }

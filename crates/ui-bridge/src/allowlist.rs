@@ -88,9 +88,11 @@ pub const OFFERED: &[Operation] = &[
     // contract: startup trust is a local-client capability). A `control` device is one the person
     // paired and gave control, and its yes holds for that session alone and is never kept
     // (decision 17). No other client is offered it.
+    // `devices` names the paired devices watching the session that the person lets go on seeing it
+    // past what their ceiling holds, which a device itself may not name (decision 18).
     Operation {
         method: "trust.reply",
-        fields: &["session", "trusted"],
+        fields: &["session", "trusted", "devices"],
         access: Access::Control,
     },
     Operation {
@@ -115,12 +117,12 @@ pub const OFFERED: &[Operation] = &[
     },
     Operation {
         method: "run.reply",
-        fields: &["session", "request", "decision"],
+        fields: &["session", "request", "decision", "devices"],
         access: Access::Control,
     },
     Operation {
         method: "fetch.reply",
-        fields: &["session", "request", "decision"],
+        fields: &["session", "request", "decision", "devices"],
         access: Access::Control,
     },
     Operation {

@@ -344,6 +344,11 @@ pub struct Bridge {
     /// Who sent the request being dispatched. A device only for the duration of
     /// [`Bridge::dispatch_as_device`].
     replier: crate::running::Replier,
+    /// Run once, when the answer being dispatched is taken: for a turn's question once the question
+    /// is cleared and before the turn is woken with the answer, and before the widening the trust
+    /// question's yes makes. Dropped unrun where the answer is refused before it is taken. Set only
+    /// for the duration of one dispatch ([`Bridge::when_answered`]).
+    answered: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Bridge {
@@ -369,6 +374,7 @@ impl Bridge {
             scope_watch: None,
             locally: None,
             replier: crate::running::Replier::Local,
+            answered: None,
         }
     }
 
@@ -468,6 +474,13 @@ impl Bridge {
         let outcome = self.dispatch(request);
         self.acting = None;
         outcome
+    }
+
+    /// Run `hook` once when the answer the next dispatch carries is taken, and not at all where it
+    /// is refused or the dispatch is no answer. Cleared after that dispatch by the caller passing
+    /// `None`.
+    pub fn when_answered(&mut self, hook: Option<Box<dyn FnOnce() + Send>>) {
+        self.answered = hook;
     }
 
     /// As [`Bridge::dispatch_as`], for a device: its answer to a question a device is not offered is
@@ -3750,6 +3763,8 @@ impl Bridge {
     /// outstanding. That is [`Running::answer`]'s job, and it is left there so there is one
     /// place where an id and a kind are compared against the question that was asked.
     fn deliver(&mut self, request: &Request, reply: Reply) -> Result<Value, Failure> {
+        // Taken first, so an answer refused on any path below drops it unrun.
+        let answered_hook = self.answered.take();
         let handle = request.string("session")?;
         let id = request.number("request")?;
 
@@ -3774,6 +3789,9 @@ impl Bridge {
         }
         let acting = self.acting();
         let answered = running.answer_from(id, reply, self.replier, || {
+            if let Some(hook) = answered_hook {
+                hook();
+            }
             // Noted before the worker is woken, so the entry that records the answer follows it.
             if let Some(client) = &self.acting {
                 running
@@ -3848,6 +3866,9 @@ impl Bridge {
             }
         }
         open.answered_trust = true;
+        if let Some(hook) = self.answered.take() {
+            hook();
+        }
         // Before the view says the question was answered, so a connection held to a ceiling the
         // answer took the session past is stopped before that reaches it.
         if self.scope_watch.is_some() {

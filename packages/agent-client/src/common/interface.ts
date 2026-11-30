@@ -73,10 +73,21 @@ export interface AgentSession {
   readonly view: ViewState
   /** The startup trust question as the bridge sent it, or null if none was asked or it has been answered. Opaque. */
   readonly startupTrust: JsonValue | null
+  /**
+   * The paired devices watching the session, by the names the person gave them, as the host last
+   * said; listeners are called when it changes. A yes to a question that `asksAboutDevices` may name
+   * them. Empty for a device's session, which the host does not tell.
+   */
+  readonly devices: readonly string[]
   /** Called on every change, including when the view ends. Returns an unsubscribe function. */
   subscribe(listener: ViewListener): () => void
-  /** Answer the startup trust question. Never sent unless a caller asks; never remembered. */
-  answerTrust(trusted: boolean): Promise<void>
+  /**
+   * Answer the startup trust question. Never sent unless a caller asks; never remembered. A yes may
+   * name devices from `devices`, which go on seeing the session the yes widens; the default names
+   * none, so each is stopped. A no that names a device, or a name `devices` does not hold, is
+   * refused locally.
+   */
+  answerTrust(trusted: boolean, devices?: readonly string[]): Promise<void>
   /** A failure that may have reached the bridge is an `UnknownSendError` naming the message id it was sent under. */
   send(text: string): Promise<SendResult>
   /**
@@ -94,9 +105,12 @@ export interface AgentSession {
   resend(messageId: string, text: string): Promise<SendResult>
   /**
    * Approve or reject the displayed `confirm`, `run` (once, never remembered) or `fetch` question.
-   * A second reply to a request while the first is being sent is refused locally.
+   * A second reply to a request while the first is being sent is refused locally. An approval of a
+   * question that `asksAboutDevices` may name devices from `devices`, which go on seeing the session
+   * it widens; the default names none. A name `devices` does not hold, a name given with a
+   * rejection, and a name given for any other question, are refused locally.
    */
-  decide(request: number, decision: 'approve' | 'reject'): Promise<void>
+  decide(request: number, decision: 'approve' | 'reject', devices?: readonly string[]): Promise<void>
   /** Answer the displayed `ask` question. */
   answer(request: number, answers: AskAnswer[]): Promise<void>
   /**

@@ -52,6 +52,7 @@ export class FakeSession implements AgentSession {
   readonly workspace: string
   firstPrompt: string | null
   startupTrust: JsonValue | null
+  readonly devices: readonly string[] = []
   private current: ViewState
   private readonly listeners = new Set<ViewListener>()
 

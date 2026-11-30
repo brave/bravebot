@@ -52,6 +52,12 @@ export interface Pending {
   kind: string
   supported: boolean
   data: JsonValue
+  /**
+   * Whether a yes to this question would stop the paired devices watching the session, which the
+   * answer may then name from the session's `devices` to let them go on seeing it. The host says so
+   * only to a client that is no device; absent is no.
+   */
+  asksAboutDevices?: boolean
 }
 
 /** The initial view (sequence 0) or one patch: replace the listed rows and every status field. */
@@ -152,6 +158,11 @@ function decodeRow(value: unknown): Row {
   }
 }
 
+function decodeFlag(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new ProtocolError('pending.asksAboutDevices must be a boolean')
+  return value
+}
+
 function decodePending(value: unknown): Pending | null {
   if (value === null) return null
   if (!isObject(value)) throw new ProtocolError('pending must be an object or null')
@@ -159,7 +170,15 @@ function decodePending(value: unknown): Pending | null {
   if (typeof value.kind !== 'string' || typeof value.supported !== 'boolean' || !('data' in value)) {
     throw new ProtocolError('pending needs kind, supported and data')
   }
-  return { row: value.row, request: value.request, kind: value.kind, supported: value.supported, data: value.data as JsonValue }
+  return {
+    row: value.row,
+    request: value.request,
+    kind: value.kind,
+    supported: value.supported,
+    data: value.data as JsonValue,
+    // Only where the host said so, so a view from a runtime that does not decodes as before.
+    ...(value.asksAboutDevices === undefined ? {} : { asksAboutDevices: decodeFlag(value.asksAboutDevices) }),
+  }
 }
 
 /** Read `session.view.initial` or `session.view.update` data. */

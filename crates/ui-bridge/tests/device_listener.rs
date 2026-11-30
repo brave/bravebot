@@ -1043,3 +1043,61 @@ fn a_phone_that_connects_again_after_it_was_stopped_joins_once_the_person_approv
     let info = say(&mut again, "instance.info", &json!({}));
     assert_eq!(info["ok"]["sessions"][0]["session"], session, "{info}");
 }
+
+/// Decision 18: the person who answers yes to the startup question on the computer may let each
+/// paired phone watching the session go on seeing it in the same step. A phone named in the yes is
+/// not stopped and is sent the session as it goes on; one not named is stopped as before. The client
+/// on the computer is told which phones watch as they join and as one is stopped.
+#[test]
+fn a_trust_yes_on_the_computer_lets_the_phones_it_names_go_on_seeing_the_session() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let mut host = listening_host(&scratch, &kept);
+    let mut client = host.client();
+    host.says("listening on");
+    let session =
+        client.call("session.new", json!({"directory": scratch.path("project")}))["session"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    client.call(
+        "session.view.start",
+        json!({"session": session, "version": 1}),
+    );
+    let (named, address, key) = paired_phone(&mut host, &scratch, "named", "read");
+    let (other, _, _) = paired_phone(&mut host, &scratch, "other", "read");
+    let mut named = named.connect(address, key).unwrap();
+    let mut other = other.connect(address, key).unwrap();
+    // `other` joins first, so no list the client is told before the stop is `named` alone.
+    for phone in [&mut other, &mut named] {
+        let joined = say(phone, "session.attach", &json!({"session": session}));
+        assert!(joined.get("ok").is_some(), "{joined}");
+    }
+    // The client on the computer is told which phones watch, as each joins.
+    client.until(|message| {
+        message["event"] == "session.devices"
+            && message["data"]["devices"] == json!(["named", "other"])
+    });
+
+    let answered = client.answered(
+        "trust.reply",
+        json!({"session": session, "trusted": true, "devices": ["named"]}),
+    );
+    assert_eq!(answered["ok"]["trusted"], true, "{answered}");
+    event(&mut other, "session.suspended", |_| true);
+    let shown = event(&mut named, "session.view.update", |_| true);
+    assert_ne!(shown["data"]["status"], "awaiting_trust", "{shown}");
+
+    // The stopped phone no longer watches, which the client is told when it is stopped. Waited on
+    // for less than the 45 seconds after which the silent phone's connection would end and tell it
+    // the same.
+    assert!(
+        client
+            .within(Duration::from_secs(10), |message| {
+                message["event"] == "session.devices"
+                    && message["data"]["devices"] == json!(["named"])
+            })
+            .is_some(),
+        "the client was not told the stopped phone no longer watches"
+    );
+}
