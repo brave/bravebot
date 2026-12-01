@@ -47,6 +47,14 @@ pub enum Declined {
         is: &'static str,
     },
     TagsTakeNoPath,
+    /// A revision given to branches or stashes, which list the whole repository's.
+    ListTakesNoRevision(Query),
+    /// A path given to branches, resolve or stashes, none of which reads a file's history.
+    ListTakesNoPath(Query),
+    /// Resolve given no revision.
+    ResolveNeedsRevision,
+    /// Resolve given `<revision>:<path>`, which show answers.
+    ResolveTakesNoPath,
     /// An argument given to a query that does not take it, which would otherwise be dropped.
     NotTaken {
         argument: &'static str,
@@ -190,6 +198,21 @@ impl Declined {
             Declined::TagsTakeNoPath => "tags lists the repository's tags and takes no path; to \
                  find the commits that changed a file, use log with the path."
                 .to_owned(),
+            Declined::ListTakesNoRevision(query) => format!(
+                "{} lists the whole repository's and takes no revision; to see what one revision \
+                 is, use resolve.",
+                query.word()
+            ),
+            Declined::ListTakesNoPath(query) => format!(
+                "{} takes no path; to find the commits that changed a file, use log with the path.",
+                query.word()
+            ),
+            Declined::ResolveNeedsRevision => {
+                "resolve names the commit one revision is, so it needs a revision.".to_owned()
+            }
+            Declined::ResolveTakesNoPath => "resolve names a revision's commit and takes no \
+                 path; to see a file at a revision, use show with <revision>:<path>."
+                .to_owned(),
             Declined::NotTaken { argument, query } => format!(
                 "{argument} is for {}, and {} takes none.",
                 Query::takers(argument),
@@ -280,6 +303,10 @@ impl Declined {
             | Declined::LinesAreForShow(_)
             | Declined::LinesAreForAFile { .. }
             | Declined::TagsTakeNoPath
+            | Declined::ListTakesNoRevision(_)
+            | Declined::ListTakesNoPath(_)
+            | Declined::ResolveNeedsRevision
+            | Declined::ResolveTakesNoPath
             | Declined::NotTaken { .. }
             | Declined::PairIsForDiff(_)
             | Declined::NoMergeBase(_)

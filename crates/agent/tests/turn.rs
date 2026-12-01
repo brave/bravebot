@@ -100076,7 +100076,10 @@ fn read_git_answers_status_and_refuses_a_query_off_the_list() {
     );
     let blame = tool_results(&received.recv().expect("third request"));
     assert!(
-        blame.contains("answers log, show, diff, status, tags and search, not blame"),
+        blame.contains(
+            "answers log, show, diff, status, tags, search, branches, resolve and stashes, not \
+             blame"
+        ),
         "a query off the list was not refused by name: {blame}"
     );
 }
@@ -122150,4 +122153,100 @@ fn accepting_runs_starts_an_unconfined_line_unasked_and_keeps_its_output_quarant
         "a line was answered where the sandbox mode is not off"
     );
     assert_eq!(answered, ["no mode answered, left to the confirmer"]);
+}
+
+/// GIT-16. A turn in a trusted repository lists its branches with nobody asked, the current one
+/// marked, and a revision given to branches is refused by name.
+#[test]
+fn read_git_lists_the_branches_of_a_trusted_repository() {
+    let scratch = Scratch::new("read-git-branches");
+    let git = scratch.path.join(".git");
+    repository::commit_files(&scratch.path, &[("README", "hello\n")], "BRANCH-TIP");
+    std::fs::copy(git.join("refs/heads/main"), git.join("refs/heads/feature")).unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("read_git", r#"{"query":"branches"}"#),
+        tool_request_2("read_git", r#"{"query":"branches","revision":"HEAD"}"#),
+        reply_with("understood"),
+    ]);
+    let mut sink = RecordingSink::new();
+    turns::run_with_trust(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("which branch am I on"),
+        &mut bravebot_agent::Unattended,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .unwrap();
+
+    let _first = received.recv().unwrap();
+    let listed = newest_tool_result(received.recv().unwrap());
+    assert!(
+        listed.contains("* main ")
+            && listed.contains("  feature ")
+            && listed.contains("BRANCH-TIP"),
+        "the branches were not listed with the current one marked: {listed}"
+    );
+    let refused = newest_tool_result(received.recv().unwrap());
+    assert!(
+        refused.contains("branches lists the whole repository's and takes no revision"),
+        "a revision given to branches was not refused: {refused}"
+    );
+}
+
+/// GIT-18, GIT-4. The stash's reflog is a file a list of stashes reads, so a deny rule over it
+/// keeps the repository closed for that query, and a log, which does not read it, is answered.
+/// The fault it rejects is the reflog opened without being held against the rules.
+#[test]
+fn a_withheld_stash_reflog_keeps_the_repository_closed_for_stashes() {
+    const SUBJECT: &str = "SUBJECT-BESIDE-A-DENIED-STASH";
+    let scratch = Scratch::new("read-git-stash-fenced");
+    repository::commit_files(&scratch.path, &[("README", "hello\n")], SUBJECT);
+    let git = scratch.path.join(".git");
+    let head = std::fs::read_to_string(git.join("refs/heads/main")).unwrap();
+    std::fs::create_dir_all(git.join("logs/refs")).unwrap();
+    std::fs::write(
+        git.join("logs/refs/stash"),
+        format!(
+            "{} {} t <t@t> 1700000000 +0000\tOn main: STASHED-WORK\n",
+            "0".repeat(40),
+            head.trim()
+        ),
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("read_git", r#"{"query":"stashes"}"#),
+        tool_request_2("read_git", r#"{"query":"log"}"#),
+        reply_with("understood"),
+    ]);
+    let mut sink = RecordingSink::new();
+    turns::run_with_trust(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("what is stashed").with_permissions(rules(
+            &["Read(./.git/logs/refs/stash)"],
+            &[],
+            &[],
+        )),
+        &mut bravebot_agent::Unattended,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .unwrap();
+
+    let _first = received.recv().unwrap();
+    let stashes = tool_results(&received.recv().unwrap());
+    assert!(
+        !stashes.contains("STASHED-WORK") && stashes.contains("a deny rule covers"),
+        "a denied stash reflog was read: {stashes}"
+    );
+    let log = newest_tool_result(received.recv().unwrap());
+    assert!(
+        log.contains(SUBJECT),
+        "a log, which reads no reflog, was closed by a rule over the reflog: {log}"
+    );
 }

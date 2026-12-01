@@ -73,8 +73,21 @@ impl Repository {
 
     /// Every tag's full name, loose or packed, spelled as the ref store finds it.
     fn tag_names(&self, deadline: Instant) -> Result<BTreeSet<String>, Declined> {
+        self.ref_names("refs/tags/", deadline)
+    }
+
+    /// Every full ref name under `prefix`, which ends `/`, loose or packed, spelled as the ref
+    /// store finds it, and only where it is a name a ref may have.
+    pub(super) fn ref_names(
+        &self,
+        prefix: &str,
+        deadline: Instant,
+    ) -> Result<BTreeSet<String>, Declined> {
         let mut names = BTreeSet::new();
-        let root = self.git_dir.join("refs").join("tags");
+        let root = prefix
+            .trim_end_matches('/')
+            .split('/')
+            .fold(self.git_dir.clone(), |dir, part| dir.join(part));
         let mut files = Vec::new();
         walk(&root, &mut files, deadline)?;
         for file in files {
@@ -85,7 +98,7 @@ impl Repository {
             let Some(parts) = parts else {
                 continue;
             };
-            let name = format!("refs/tags/{}", parts.join("/"));
+            let name = format!("{prefix}{}", parts.join("/"));
             if plausible_ref(&name) {
                 names.insert(name);
             }
@@ -99,7 +112,7 @@ impl Repository {
                 let reference = reference.map_err(|_| Declined::Unreadable)?;
                 let name: &[u8] = reference.name.as_bstr();
                 if let Ok(name) = std::str::from_utf8(name)
-                    && name.starts_with("refs/tags/")
+                    && name.starts_with(prefix)
                     && plausible_ref(name)
                 {
                     names.insert(name.to_owned());
