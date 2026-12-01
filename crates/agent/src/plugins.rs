@@ -1072,22 +1072,57 @@ fn checked_name(name: &str) -> Result<(), ManageRefusal> {
     }
 }
 
+/// Test-only: records whose write a test made fail.
+#[cfg(test)]
+mod refused {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    thread_local! {
+        static RECORDS: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Whether a test made writing the record at `path` fail. The temporary file has a name no
+    /// test can stand something at, so a failing write is had by refusing the record it is for.
+    pub(super) fn record(path: &Path) -> bool {
+        RECORDS.with(|held| held.borrow().iter().any(|refused| refused == path))
+    }
+
+    /// Writes of the record at `path` fail on this thread until the guard is dropped.
+    pub(super) fn refuse(path: &Path) -> Guard {
+        RECORDS.with(|held| held.borrow_mut().push(path.to_path_buf()));
+        Guard(path.to_path_buf())
+    }
+
+    pub(super) struct Guard(PathBuf);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            RECORDS.with(|held| held.borrow_mut().retain(|refused| *refused != self.0));
+        }
+    }
+}
+
 /// Writes the record beside an installed plugin through a temporary file and a rename, so a
 /// reader sees the old record or the new one and never half of one.
+///
+/// The temporary file is created by `home::replace_through`: exclusively, readable only by this
+/// user, under a name with an unpredictable component, and removed when the write or the rename
+/// fails. A link planted at a guessable name is therefore not written through.
 fn write_record(home: &Path, installed: &Installed) -> Result<(), ManageRefusal> {
-    let temporary = plugins_dir(home).join(format!(".{}.record.tmp", installed.name));
+    #[cfg(test)]
+    if refused::record(&record_path(home, &installed.name)) {
+        return Err(ManageRefusal::Io(io::ErrorKind::PermissionDenied));
+    }
+    let stem = plugins_dir(home).join(format!(".{}{RECORD_SUFFIX}", installed.name));
     let text = record_text(
         &installed.source,
         &installed.version,
         installed.enabled,
         &installed.digest,
     );
-    let write = std::fs::write(&temporary, text)
-        .and_then(|()| std::fs::rename(&temporary, record_path(home, &installed.name)));
-    write.map_err(|error| {
-        std::fs::remove_file(&temporary).ok();
-        ManageRefusal::Io(error.kind())
-    })
+    crate::home::replace_through(&stem, &record_path(home, &installed.name), text.as_bytes())
+        .map_err(|error| ManageRefusal::Io(error.kind()))
 }
 
 /// The installed plugins in name order, from their records alone (PLUGIN-9). No manifest, skill
@@ -1733,6 +1768,51 @@ mod tests {
             remove(&home, "one"),
             Err(ManageRefusal::NotInstalled("one".to_string()))
         );
+    }
+
+    /// STATE-1: the record is written through a temporary file that is created, not opened, so a
+    /// link standing at the name the temporary used to have (one a stage that may write the plugins
+    /// directory could plant) is not written through, a dangling one included, and no temporary
+    /// file is left. The record is private to this account.
+    ///
+    /// Rejects: a temporary opened with create and truncate, which empties the file the link leads
+    /// to, and one that keeps the fixed name `.<name>.record.tmp`, which a planted entry blocks or
+    /// redirects.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_is_not_written_through_a_link_planted_at_its_old_temporary_name() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        install(&offering(scratch.path(), "demo", "a", None), &home).unwrap();
+        let victim = scratch.path().join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        let old_name = plugins_dir(&home).join(".demo.record.tmp");
+
+        symlink(&victim, &old_name).unwrap();
+        set_enabled(&home, "demo", false).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        assert!(!read_record(&home, "demo").unwrap().enabled);
+        std::fs::remove_file(&old_name).unwrap();
+
+        let absent = scratch.path().join("absent");
+        symlink(&absent, &old_name).unwrap();
+        set_enabled(&home, "demo", true).unwrap();
+        assert!(!absent.exists(), "a dangling link was followed");
+        assert!(read_record(&home, "demo").unwrap().enabled);
+        std::fs::remove_file(&old_name).unwrap();
+
+        let leftovers: Vec<String> = std::fs::read_dir(plugins_dir(&home))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let mode = std::fs::metadata(record_path(&home, "demo"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
@@ -3301,7 +3381,7 @@ mod tests {
             let leftovers: Vec<String> = std::fs::read_dir(plugins_dir(home))
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-                .filter(|name| name.starts_with('.') && !name.ends_with(".tmp"))
+                .filter(|name| name.starts_with('.'))
                 .collect();
             assert!(leftovers.is_empty(), "{leftovers:?}");
         };
@@ -3315,8 +3395,9 @@ mod tests {
         intact(&home);
         std::fs::remove_dir(home.join("hooks-approved")).unwrap();
 
-        // A record that cannot be written: the temporary name it is written through is a directory.
-        std::fs::create_dir(plugins_dir(&home).join(".demo.record.tmp")).unwrap();
+        // A record that cannot be written. The temporary file has a name no test can stand
+        // something at, so the write of the record is refused by its destination.
+        let refusal = refused::refuse(&record_path(&home, "demo"));
         assert!(matches!(
             update_typed("demo", &home, &mut Updating::new(true, true)),
             Err(Refusal::Io(_))
@@ -3325,7 +3406,7 @@ mod tests {
         assert_eq!(read_record(&home, "demo").unwrap().version, "1.0.0");
 
         // A no changes nothing either, and the same source updates once the obstacle is gone.
-        std::fs::remove_dir(plugins_dir(&home).join(".demo.record.tmp")).unwrap();
+        drop(refusal);
         assert_eq!(
             update_typed("demo", &home, &mut Updating::new(true, false)),
             Err(Refusal::Declined)

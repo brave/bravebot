@@ -156,6 +156,49 @@ mod tests {
         );
     }
 
+    /// STATE-1: the renewal's write goes through no link planted at the name its temporary used to
+    /// have, which is the file's name and this process's number. A link to a file and a link to
+    /// nothing are both left as they were, and the renewal is still written and the token handed out.
+    ///
+    /// Rejects: `create_new` under the old name, which fails the write while the link stands, and a
+    /// temporary named from this process's number again. A temporary opened with create and
+    /// truncate under a random name is rejected by
+    /// `store::tests::a_private_file_is_not_created_through_a_link_standing_at_its_name`, since no
+    /// test can stand a link at a random name.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_renewal_writes_through_no_link_planted_at_the_name_a_temporary_used_to_have() {
+        let path = scratch("planted");
+        let directory = path.parent().expect("a directory").to_path_buf();
+        let old_name = directory.join(format!("chatgpt-account.json.{}.tmp", std::process::id()));
+        let victim = directory.join("victim");
+        let absent = directory.join("absent");
+
+        for (round, target) in [&victim, &absent].into_iter().enumerate() {
+            account::save_at(&path, &stored("old", "r0", -5)).expect("a stored account");
+            std::fs::write(&victim, "keep").expect("a victim");
+            std::os::unix::fs::symlink(target, &old_name).expect("a link");
+            let server = serve(vec![reply("new", Some("r1"), 1800)]);
+
+            let access = renewer(&server.base, &path)
+                .access_token()
+                .expect("a token");
+
+            assert_eq!(access.token.expose(), "new", "{round}");
+            assert!(access.unwritten.is_none(), "{round}");
+            assert_eq!(on_disk(&path).access_token.expose(), "new", "{round}");
+            assert_eq!(
+                std::fs::read_to_string(&victim).expect("the victim"),
+                "keep",
+                "the renewal was written through a link at the old temporary name"
+            );
+            assert!(!absent.exists(), "a link to nothing was followed");
+            std::fs::remove_file(&old_name).expect("the link");
+            server.finish();
+        }
+    }
+
     /// A refresh reply's `earliest_refresh_at` is not read: the renewal replaces a token within a
     /// minute of its expiry and stores the expiry the reply's `expires_in` gives, whether the field
     /// is absent, an instant far in the future or one far in the past. A renewal that took its
@@ -556,14 +599,10 @@ mod tests {
         assert!(server.finish().is_empty());
     }
 
-    /// Stands a directory where the renewal's temporary would go, so the write fails and the file
-    /// is left as it was. The name is the one `write_through` makes.
-    fn block_writes(path: &Path) -> PathBuf {
-        let mut name = path.file_name().expect("a name").to_os_string();
-        name.push(format!(".{}.tmp", std::process::id()));
-        let blocker = path.with_file_name(name);
-        std::fs::create_dir(&blocker).expect("a blocker");
-        blocker
+    /// Refuses the renewal's write, so the file is left as it was. A temporary has a name no test can
+    /// stand something at, so the file it is for is refused until the guard is dropped.
+    fn block_writes(path: &Path) -> crate::store::refused::Guard {
+        crate::store::refused::destination(path)
     }
 
     use std::time::Duration;
@@ -589,7 +628,7 @@ mod tests {
         assert_eq!(second.token.expose(), "new");
         assert!(second.unwritten.is_some());
 
-        std::fs::remove_dir(&blocker).expect("a removed blocker");
+        drop(blocker);
         let third = renewer.access_token().expect("a token");
 
         assert_eq!(third.token.expose(), "new");
@@ -610,7 +649,7 @@ mod tests {
         let mut renewer = renewer(&server.base, &path);
         let blocker = block_writes(&path);
         renewer.access_token().expect("a token");
-        std::fs::remove_dir(&blocker).expect("a removed blocker");
+        drop(blocker);
         account::save_at(&path, &stored("theirs", "r9", 3000)).expect("another sign-in");
 
         let access = renewer.access_token().expect("a token");

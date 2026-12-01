@@ -797,7 +797,9 @@ what keeps an edited file from putting an unrecognised level into a request fiel
 
 On Unix platforms, session directories are created with mode 0700, and session files (records,
 temporary files, and audit trails) are written with mode 0600. Existing files and directories
-are tightened on write.
+are tightened on write. A record's temporary file is created exclusively, as `<id>.<32 hexadecimal
+digits>.tmp`, so a link planted at a name another process could guess is not written through
+([STATE-1](state-directory.md#STATE-1)).
 
 **Why.** Per SESSION-3, session records hold the full conversation history, prompts, model
 responses, file snippets shown to the planner, and accumulated standing permissions. Without
@@ -808,6 +810,9 @@ any local account on multi-user machines and shared hosts.
 `verified-by: bravebot_tui::sessions::session_records_and_audit_trails_are_written_mode_0600`
 `verified-by: bravebot_tui::sessions::pre_existing_session_files_and_directories_are_tightened_on_write`
 `verified-by: bravebot_tui::sessions::forking_narrows_the_session_directory_it_writes_into`
+`verified-by: bravebot_session::sessions::a_save_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_session::sessions::an_amendment_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_session::sessions::a_stored_rename_is_not_written_through_a_link_at_the_old_temporary_name`
 
 <a id="SESSION-17"></a>
 ### SESSION-17: a transcript can be written out as markdown, inside the working directory

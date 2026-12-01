@@ -452,6 +452,8 @@ again. The answers the live session holds about the plugin's hooks, a yes and a 
 where the interface keeps them, after an add, an update that replaced the plugin and a remove. The
 directory is replaced through `.<name>.updating` and `.<name>.previous` and the record
 through a temporary file and a rename, and a failure after the swap puts the old directory back. The
+record's temporary file is created exclusively under a name that cannot be guessed, so a link planted
+at a name a process could guess is not written through ([STATE-1](state-directory.md#STATE-1)). The
 record keeps whether the plugin is enabled and takes the new version, source, commit and digest. A
 plugin whose directory no longer matches its record is still updated, since the record is the baseline.
 No plugin updates on its own and no session start checks for one or makes a request for one.
@@ -490,6 +492,9 @@ nobody saw.
 `verified-by: bravebot_agent::plugins::an_update_that_cannot_be_completed_leaves_the_old_plugin_working`
 `verified-by: bravebot_agent::plugins::an_update_after_a_crash_between_its_renames_puts_the_old_copy_back_first`
 `verified-by: bravebot_agent::plugins::a_staged_tree_that_cannot_be_renamed_is_copied_into_place`
+`verified-by: bravebot_agent::plugins::a_record_is_not_written_through_a_link_planted_at_its_old_temporary_name`
+`verified-by: bravebot_config::hooks_approved::a_withdrawal_writes_through_no_link_planted_at_the_old_temporary_name`
+`verified-by: bravebot_config::mcp::a_plugins_withdrawal_writes_through_no_link_at_the_old_temporary_name`
 `verified-by: bravebot_agent::plugins::a_git_record_whose_url_no_longer_reads_as_a_git_source_is_unreadable`
 `verified-by: bravebot_agent::plugins::the_files_that_differ_list_removed_files_and_directories_as_well_as_added_ones`
 `verified-by: bravebot_agent::plugins::names_that_differ_only_in_invalid_bytes_stay_two_paths_in_the_file_map`

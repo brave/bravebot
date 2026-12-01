@@ -718,7 +718,10 @@ directory that differs, cannot be read or has no record stops every hook of the 
 asked, nothing fires, and a notice names the plugin once in the session. The recorded yes stays in the
 file. A plugin turned off after a yes fires nothing from the next moment on, with its yes unchanged,
 and turned on again it asks nothing for a directory that still matches. Removing a plugin takes its
-lines out of `hooks-approved`, so installing the same files again is asked about again. A hook of a
+lines out of `hooks-approved`, so installing the same files again is asked about again. The file is
+rewritten through a temporary file beside it, created exclusively under a name that cannot be guessed,
+so a link planted at a name a process could guess is not written through
+([STATE-1](state-directory.md#STATE-1)). A hook of a
 plugin is told the moment and nothing else, its output is not read and it decides nothing, as HOOK-5
 and HOOK-6 say of every hook.
 
@@ -770,6 +773,8 @@ another moment.
 `verified-by: bravebot_agent::plugin_hooks::a_turn_nobody_can_ask_about_fires_no_plugin_hook`
 `verified-by: bravebot_agent::plugin_hooks::a_script_edited_after_a_yes_stops_the_hook_and_the_turn_names_the_plugin_once`
 `verified-by: bravebot_agent::plugin_hooks::a_hook_on_tool_finished_asks_through_the_lent_confirmer_and_fires_after_a_yes`
+`verified-by: bravebot_config::hooks_approved::a_withdrawal_writes_through_no_link_planted_at_the_old_temporary_name`
+`verified-by: bravebot_config::hooks_approved::a_withdrawal_leaves_no_temporary_and_uses_no_fixed_name`
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_hook_on_session_started_fires_only_after_a_yes_in_a_watched_session`
 `verified-by: bravebot_agent::plugin_hooks::a_no_at_session_started_is_asked_again_in_a_later_session`
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_hook_on_session_ended_fires_only_one_already_answered_and_never_asks`
