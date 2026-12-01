@@ -125,7 +125,31 @@ impl<B: Backend> Asker for TerminalAsker<'_, B> {
     }
 }
 
+/// What a `/plugin` command changed, for a caller that holds something read from the plugins
+/// before it ran: the hooks a watcher carries and the answers a session gave about them
+/// (PLUGIN-7, PLUGIN-9). A command that was refused, declined or found nothing to do changed
+/// nothing and has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changed {
+    /// The plugin's directory and record were written or removed by an add, an update that replaced
+    /// it, or a remove. A hook read before is for a tree that may no longer be there.
+    Files(String),
+    /// Only the plugin's enabled flag changed, by an enable or a disable. Its files are as they
+    /// were (PLUGIN-11).
+    Enabled(String),
+}
+
+impl Changed {
+    /// The name of the plugin the command acted on.
+    pub fn plugin(&self) -> &str {
+        match self {
+            Self::Files(name) | Self::Enabled(name) => name,
+        }
+    }
+}
+
 /// Carry out `argument`, the words typed after `/plugin`, saying what happened in the transcript.
+/// Answers what the command changed, if it changed anything.
 ///
 /// `home` is the state directory (`~/.bravebot`) and `root` the directory a relative path is read
 /// from. Where there is no state directory nothing is read or written.
@@ -135,37 +159,49 @@ pub fn run<A: Asker + ?Sized>(
     root: &Path,
     argument: &str,
     asker: &mut A,
-) {
+) -> Option<Changed> {
     let typed = parse(argument);
     if let Typed::Usage = typed {
-        return session.note(t!(plugin_command_usage));
+        session.note(t!(plugin_command_usage));
+        return None;
     }
     if let Typed::NeedsAnArgument(word) = typed {
-        return session.note(t!(plugin_command_needs_an_argument, command = word));
+        session.note(t!(plugin_command_needs_an_argument, command = word));
+        return None;
     }
     let Some(home) = home else {
-        return session.note(t!(plugin_command_no_home));
+        session.note(t!(plugin_command_no_home));
+        return None;
     };
     match typed {
         Typed::Add(path) => add(session, home, root, path, asker),
-        Typed::List => list(session, home),
+        Typed::List => {
+            list(session, home);
+            None
+        }
         Typed::Update(name) => update(session, home, name, asker),
-        Typed::Remove(name) => managed(session, name, &plugins::remove(home, name), |name| {
-            t!(plugin_removed, name = name)
-        }),
+        Typed::Remove(name) => managed(
+            session,
+            name,
+            &plugins::remove(home, name),
+            |name| t!(plugin_removed, name = name),
+            Changed::Files,
+        ),
         Typed::Enable(name) => managed(
             session,
             name,
             &plugins::set_enabled(home, name, true),
             |name| t!(plugin_enabled, name = name),
+            Changed::Enabled,
         ),
         Typed::Disable(name) => managed(
             session,
             name,
             &plugins::set_enabled(home, name, false),
             |name| t!(plugin_disabled, name = name),
+            Changed::Enabled,
         ),
-        Typed::Usage | Typed::NeedsAnArgument(_) => {}
+        Typed::Usage | Typed::NeedsAnArgument(_) => None,
     }
 }
 
@@ -175,16 +211,24 @@ fn add<A: Asker + ?Sized>(
     root: &Path,
     path: &str,
     asker: &mut A,
-) {
+) -> Option<Changed> {
     let result = plugins::install_typed(path, root, home, asker);
     session.note(plugin_said::added(path, &result, printable));
+    result.ok().map(Changed::Files)
 }
 
 /// `/plugin update <name>` (PLUGIN-9): says what the update did. The refusal is said in words that
-/// carry no byte of the source: a name is drawn through [`printable`].
-fn update<A: Asker + ?Sized>(session: &mut Session, home: &Path, name: &str, asker: &mut A) {
+/// carry no byte of the source: a name is drawn through [`printable`]. Only an update that replaced
+/// the plugin changed anything.
+fn update<A: Asker + ?Sized>(
+    session: &mut Session,
+    home: &Path,
+    name: &str,
+    asker: &mut A,
+) -> Option<Changed> {
     let result = plugins::update_typed(name, home, asker);
     session.note(plugin_said::updated(name, &result, printable));
+    matches!(result, Ok(plugins::Updated::Replaced)).then(|| Changed::Files(name.to_string()))
 }
 
 fn list(session: &mut Session, home: &Path) {
@@ -233,11 +277,13 @@ fn managed(
     name: &str,
     result: &Result<(), ManageRefusal>,
     done: impl FnOnce(String) -> String,
-) {
+    changed: impl FnOnce(String) -> Changed,
+) -> Option<Changed> {
     session.note(match result {
         Ok(()) => done(printable(name)),
         Err(refusal) => plugin_said::manage_refused(name, refusal, printable),
     });
+    result.is_ok().then(|| changed(name.to_string()))
 }
 
 #[cfg(test)]

@@ -798,6 +798,136 @@ impl bravebot_agent::plugins::Asker for UpdateYes {
     }
 }
 
+/// PLUGIN-7, PLUGIN-9, HOOK-11 at `file-changed`: one watcher kept across `/plugin update` does not
+/// run the updated plugin's script on the yes given before the update, even with the same argv and
+/// a tree that matches its new record. It stops with no question and no notice, since no file
+/// changed on disk, and asks nothing until the entries are read again; then the hook is asked about
+/// again and a yes to the new tree runs it once.
+///
+/// Rejects: a gate that compares the directory with the record that exists now and not with the
+/// digest the entry was read at (the old yes runs the new script), a stop that queues the "files
+/// no longer match" notice, a stale entry that asks, and a rebuild that does not ask again.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_watcher_kept_across_an_update_neither_runs_nor_asks_until_it_is_read_again() {
+    let scratch = Scratch::new("plugin-hook-file-changed-update");
+    let (home, marker) = a_home_with_file_changed_entry(&scratch.path, "update");
+    let session = AccountSession::begin();
+    let (watching, watched) = watching_for_the_plugin(&home, &scratch.path, &session);
+    let mut person = AnswersHooks::new(Decision::Approve);
+
+    // A yes to version one runs it once.
+    std::fs::write(&watched, "changed").expect("change it");
+    served_until_ran(&watching, &mut person, &marker, 1, "version one never ran");
+    assert_eq!(person.asked.len(), 1, "{:?}", person.asked);
+    assert_eq!(ran(&marker), 1);
+
+    // Version two: the same hooks file and argv, another script. The update is accepted.
+    write_script(
+        &scratch.path.join("plugin-source").join("hook.sh"),
+        &format!("#!/bin/sh\necho v2 >> '{}'\n", marker.display()),
+    );
+    assert_eq!(
+        bravebot_agent::plugins::update_typed("demo", &home, &mut UpdateYes),
+        Ok(bravebot_agent::plugins::Updated::Replaced)
+    );
+    assert!(bravebot_agent::plugins::tree_matches_record(&home, "demo").is_ok());
+
+    // The same watcher sees another change: nothing runs, nothing is asked, nothing is said. The
+    // entry takes no event until `BETWEEN_RUNS` after its last run, so the wait is out first, and a
+    // wait that is longer than needed only makes the check later.
+    std::thread::sleep(bravebot_agent::hooks::BETWEEN_RUNS + std::time::Duration::from_millis(500));
+    std::fs::write(&watched, "changed after the update").expect("change it again");
+    let said = std::cell::RefCell::new(Vec::new());
+    let ran_again = served_until(&watching, &mut person, MUST_NOT_HAPPEN_WITHIN, |_| {
+        said.borrow_mut().extend(watching.said());
+        ran(&marker) >= 2
+    });
+    let said = said.into_inner();
+    assert!(!ran_again, "the updated script ran on the earlier yes");
+    assert_eq!(ran(&marker), 1);
+    assert_eq!(person.asked.len(), 1, "a stale entry was asked about");
+    assert!(said.is_empty(), "the stale entry was named: {said:?}");
+    drop(watching);
+
+    // The entries read again, in the same session: asked about again, and a yes runs it once.
+    let (watching, watched) = watching_for_the_plugin(&home, &scratch.path, &session);
+    std::fs::write(&watched, "changed once more, and longer").expect("change it a third time");
+    served_until_ran(&watching, &mut person, &marker, 2, "version two never ran");
+    assert_eq!(person.asked.len(), 2, "{:?}", person.asked);
+    assert!(!served_until(
+        &watching,
+        &mut person,
+        MUST_NOT_HAPPEN_WITHIN,
+        |_| ran(&marker) >= 3
+    ));
+    assert_eq!(
+        std::fs::read_to_string(&marker).expect("marker"),
+        "ran\nv2\n"
+    );
+}
+
+/// PLUGIN-7, PLUGIN-9, HOOK-11 at `file-changed`, the variant of the update: one watcher kept across
+/// `/plugin remove` and then `/plugin add` of the same name from the same source, whose script is
+/// now another. While the plugin is gone, and after it is back, a change runs nothing and asks
+/// nothing and says nothing; once the entries are read again the hook is asked about, and a yes
+/// runs the new script once.
+///
+/// Rejects: a gate that stops only for a missing record (the add writes one again, so the old yes
+/// would run the new script), a stale entry that asks, and one that queues the "files no longer
+/// match" notice.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_watcher_kept_across_a_remove_and_an_add_neither_runs_nor_asks_until_it_is_read_again() {
+    let scratch = Scratch::new("plugin-hook-file-changed-remove-add");
+    let (home, marker) = a_home_with_file_changed_entry(&scratch.path, "remove-add");
+    let session = AccountSession::begin();
+    let (watching, watched) = watching_for_the_plugin(&home, &scratch.path, &session);
+    let mut person = AnswersHooks::new(Decision::Approve);
+
+    std::fs::write(&watched, "changed").expect("change it");
+    served_until_ran(&watching, &mut person, &marker, 1, "version one never ran");
+    assert_eq!(person.asked.len(), 1, "{:?}", person.asked);
+
+    // Removed, then added again from the same source with another script.
+    bravebot_agent::plugins::remove(&home, "demo").expect("remove");
+    write_script(
+        &scratch.path.join("plugin-source").join("hook.sh"),
+        &format!("#!/bin/sh\necho v2 >> '{}'\n", marker.display()),
+    );
+    install_plugin(&scratch.path.join("plugin-source"), &home);
+    assert!(bravebot_agent::plugins::tree_matches_record(&home, "demo").is_ok());
+
+    std::thread::sleep(bravebot_agent::hooks::BETWEEN_RUNS + std::time::Duration::from_millis(500));
+    std::fs::write(&watched, "changed after the add").expect("change it again");
+    let said = std::cell::RefCell::new(Vec::new());
+    let ran_again = served_until(&watching, &mut person, MUST_NOT_HAPPEN_WITHIN, |_| {
+        said.borrow_mut().extend(watching.said());
+        ran(&marker) >= 2
+    });
+    let said = said.into_inner();
+    assert!(!ran_again, "the added script ran on the earlier yes");
+    assert_eq!(ran(&marker), 1);
+    assert_eq!(person.asked.len(), 1, "a stale entry was asked about");
+    assert!(said.is_empty(), "the stale entry was named: {said:?}");
+    drop(watching);
+
+    let (watching, watched) = watching_for_the_plugin(&home, &scratch.path, &session);
+    std::fs::write(&watched, "changed once more, and longer").expect("change it a third time");
+    served_until_ran(&watching, &mut person, &marker, 2, "version two never ran");
+    assert_eq!(person.asked.len(), 2, "{:?}", person.asked);
+    assert!(!served_until(
+        &watching,
+        &mut person,
+        MUST_NOT_HAPPEN_WITHIN,
+        |_| ran(&marker) >= 3
+    ));
+    assert_eq!(
+        std::fs::read_to_string(&marker).expect("marker"),
+        "ran\nv2\n"
+    );
+}
+
 /// PLUGIN-7, PLUGIN-9: after an accepted update every hook of the plugin is asked about
 /// again, the one whose argv changed and the one whose hook entry did not change, because the
 /// approval is a digest that includes the plugin's tree. Before the update the same turn asks
