@@ -138,8 +138,13 @@ another a bounded number of times, and then the write fails. A program a stage r
 write into the directory, and a name made from the process number and a counter, which `/proc`
 shows, would let it plant a link there and have the write truncate any file this account can
 write. On Windows a temporary holding a secret is made by the file helper of the crate holding the
-sign-ins, which grants it to one account, under the same form of name and without the exclusive
-creation.
+sign-ins, which grants it to one account, under the same form of name. That file is created in two
+opens: the first creates the name exclusively (`CREATE_NEW`) and closes it, and the second opens the
+name that was made, sets the list that grants it to one account and empties it, before anything is
+written. A name that is taken before the first open fails the attempt and is replaced as above. A
+process that can write into the directory and replaces the name between the two opens is not
+stopped, since the second open does not refuse an existing name, so the Windows temporary is
+exclusive against a planted name and not against a replacement made in that interval.
 
 `verified-by: bravebot_agent::home::a_directory_is_created_reachable_only_by_its_owner`
 `verified-by: bravebot_agent::home::a_directory_left_open_by_an_older_build_is_narrowed`
@@ -150,6 +155,7 @@ creation.
 `verified-by: bravebot_agent::home::an_appended_file_is_readable_only_by_its_owner`
 `verified-by: bravebot_agent::home::a_temporary_file_is_not_created_through_a_link_standing_at_its_name`
 `verified-by: bravebot_agent::home::a_taken_temporary_name_is_replaced_by_another_up_to_a_bound`
+`verified-by: bravebot_agent::home::a_private_file_made_in_two_steps_is_not_created_at_a_taken_name`
 `verified-by: bravebot_agent::home::a_temporary_name_is_not_derived_from_the_process_number`
 `verified-by: bravebot_agent::home::a_replacement_writes_through_no_link_planted_at_a_guessable_temporary_name`
 `verified-by: bravebot_agent::home::a_private_replacement_writes_through_no_link_planted_at_a_predictable_temporary_name`

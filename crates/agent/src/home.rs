@@ -550,10 +550,20 @@ fn create_temporary_in(
     held: &rustix::fd::OwnedFd,
     name: &std::ffi::OsStr,
 ) -> std::io::Result<(std::ffi::OsString, rustix::fd::OwnedFd)> {
+    create_temporary_in_named(held, || temporary_name(name))
+}
+
+/// [`create_temporary_in`] with the names to try chosen by the caller, so a test can offer names
+/// that are taken.
+#[cfg(unix)]
+fn create_temporary_in_named(
+    held: &rustix::fd::OwnedFd,
+    mut next: impl FnMut() -> std::ffi::OsString,
+) -> std::io::Result<(std::ffi::OsString, rustix::fd::OwnedFd)> {
     use rustix::fs::{Mode, OFlags};
     let mut last = None;
     for _ in 0..TEMPORARY_ATTEMPTS {
-        let temporary = temporary_name(name);
+        let temporary = next();
         match rustix::fs::openat(
             held,
             &temporary,
@@ -651,6 +661,35 @@ fn exclusively(path: &Path) -> std::io::Result<std::fs::File> {
     )
 }
 
+/// Create `path` granted to this account only, refusing a name that is taken, for a platform where
+/// the private file is made by [`bravebot_skus::store::create_private`].
+///
+/// That function opens a name that is already there (on Windows `CreateFileW` with `OPEN_ALWAYS`)
+/// and the sign-in store relies on that to reuse the temporary a killed write left, so it is not
+/// changed. This first creates the name with `create_new` (`CREATE_NEW` on Windows), which fails
+/// with `AlreadyExists` for any name that exists, a link included, and [`create_named`] answers
+/// that with another name. The empty file is closed and
+/// [`bravebot_skus::store::create_private`] opens the name again, sets the list that grants it to
+/// this account only and empties it, all before a byte is written.
+///
+/// The two opens are not one operation. A process that can list the directory sees the name after
+/// the first open, and if it replaces the name with a link or another file before the second open,
+/// that open follows the link or opens the other file and the secret is written there. This call
+/// closes the case of a name planted before the creation, and not that one. When the second open
+/// fails, the empty file the first made is removed.
+#[cfg(any(not(unix), test))]
+fn exclusively_private(path: &Path) -> std::io::Result<std::fs::File> {
+    drop(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?,
+    );
+    bravebot_skus::store::create_private(path).inspect_err(|_| {
+        std::fs::remove_file(path).unwrap_or_default();
+    })
+}
+
 /// A 128-bit value for a file name, as two 64-bit hashes.
 ///
 /// Each half is a SipHash output under the keys of a new `RandomState`, which the standard library
@@ -693,14 +732,16 @@ fn write_synced(mut file: std::fs::File, text: &[u8]) -> std::io::Result<()> {
 ///
 /// The temporary file is made by [`create_temporary`] and removed when any step fails, so a failed
 /// write leaves the file that was there and no copy of the secret beside it. Windows creates it
-/// granted to this account only, under a random name that is not made exclusively.
+/// through [`exclusively_private`], granted to this account only: a taken name is refused there as
+/// it is on Unix, but the grant is made by a second open of the name, so the creation is not one
+/// operation.
 pub(crate) fn replace_private(directory: &Path, file: &str, text: &str) -> std::io::Result<()> {
     create_directory(directory)?;
     let path = directory.join(file);
     #[cfg(unix)]
     let created = create_temporary(&path);
     #[cfg(not(unix))]
-    let created = create_named(&path, bravebot_skus::store::create_private);
+    let created = create_named(&path, exclusively_private);
     let (temporary, handle) = created?;
     // The file is closed when `write_synced` returns, before the rename, which Windows refuses while
     // a handle is still open on either name.
@@ -1628,6 +1669,39 @@ mod tests {
         assert!(!scratch.path.join("absent").exists(), "a link was followed");
     }
 
+    /// STATE-1: the file a platform without a mode makes private is created exclusively too. A name
+    /// that is taken, a link to a file or to nothing included, fails with `AlreadyExists` and is not
+    /// opened, truncated or made, and a free name gives an empty file only this user can reach. A
+    /// creation that went straight to the shared private open would truncate the file at a link's
+    /// end, which `create_private` does for a name already there.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_private_file_made_in_two_steps_is_not_created_at_a_taken_name() {
+        let scratch = Scratch::new("home-exclusive-private");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        let plain = scratch.path.join("plain");
+        std::fs::write(&plain, "theirs").expect("plain");
+        let to_a_file = scratch.path.join("to-a-file");
+        let to_nothing = scratch.path.join("to-nothing");
+        std::os::unix::fs::symlink(&victim, &to_a_file).expect("link");
+        std::os::unix::fs::symlink(scratch.path.join("absent"), &to_nothing).expect("link");
+
+        for planted in [&to_a_file, &to_nothing, &plain] {
+            let refused = exclusively_private(planted).expect_err("a taken name was opened");
+            assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        }
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(std::fs::read_to_string(&plain).expect("read"), "theirs");
+        assert!(!scratch.path.join("absent").exists(), "a link was followed");
+
+        let fresh = scratch.path.join("fresh");
+        let file = exclusively_private(&fresh).expect("a free name was refused");
+        drop(file);
+        assert_eq!(std::fs::read(&fresh).expect("read"), b"");
+        assert_eq!(mode_of(&fresh), 0o600);
+    }
+
     /// STATE-1: a name that is taken makes the write try another, and a stage that takes every name
     /// it is offered costs a failed write with `AlreadyExists` after a bounded number of tries.
     #[test]
@@ -1656,6 +1730,93 @@ mod tests {
         .expect_err("every name was taken");
         assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(TAKEN_ALWAYS.load(Ordering::Relaxed), TEMPORARY_ATTEMPTS);
+    }
+
+    /// STATE-1 and MCP-SERVERS: the temporary file of a write relative to a judged directory is
+    /// created exclusively there. A name that is taken, whether by a link to a file, a link to
+    /// nothing or a plain file, makes the creation fail and is not opened, truncated or made, and
+    /// the write goes on to the next name. A creation that opened a taken name for writing would
+    /// truncate the file at a link's end, make the file a dangling link names, or write over a plain
+    /// file another process made.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_temporary_file_in_a_judged_directory_is_not_created_at_a_taken_name() {
+        let scratch = Scratch::new("home-exclusive-in");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        let plain = scratch.path.join("plain");
+        std::fs::write(&plain, "theirs").expect("plain");
+        std::os::unix::fs::symlink(&victim, scratch.path.join("to-a-file")).expect("link");
+        std::os::unix::fs::symlink(scratch.path.join("absent"), scratch.path.join("to-nothing"))
+            .expect("link");
+        let held = open_without_links(&scratch.path).expect("directory");
+
+        let mut offered = ["to-a-file", "to-nothing", "plain", "fresh"].into_iter();
+        let (name, file) = create_temporary_in_named(&held, || {
+            std::ffi::OsString::from(offered.next().expect("a name was offered"))
+        })
+        .expect("a fresh name was not tried after the taken ones");
+        assert_eq!(name, "fresh");
+        drop(file);
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(std::fs::read_to_string(&plain).expect("read"), "theirs");
+        assert!(!scratch.path.join("absent").exists(), "a link was followed");
+        assert!(scratch.path.join("fresh").exists());
+    }
+
+    /// STATE-1: a stage that takes every name offered costs a failed write with `AlreadyExists`
+    /// after [`TEMPORARY_ATTEMPTS`] names, with the file at the taken name untouched.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_judged_directory_with_every_temporary_name_taken_fails_the_write() {
+        let scratch = Scratch::new("home-exclusive-in-bound");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        std::os::unix::fs::symlink(&victim, scratch.path.join("taken")).expect("link");
+        let held = open_without_links(&scratch.path).expect("directory");
+
+        let mut tried = 0;
+        let refused = create_temporary_in_named(&held, || {
+            tried += 1;
+            std::ffi::OsString::from("taken")
+        })
+        .expect_err("a taken name was opened");
+
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(tried, TEMPORARY_ATTEMPTS);
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+    }
+
+    /// STATE-1 and MCP-SERVERS: the replacement `mcp enable` and `mcp disable` make is not written
+    /// through a link planted at a name made from the process number and a count. Rejects a
+    /// temporary in a judged directory that is named for the process and opened without
+    /// `O_EXCL`, which truncates the file at the link's end and renames the link over the file.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_replacement_in_a_judged_directory_writes_through_no_link_planted_at_a_guessable_name() {
+        let scratch = Scratch::new("home-replace-in-planted");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        loosen(&victim, 0o644);
+        for write in 0..4096 {
+            let name = format!("file.{}.{write}.tmp", std::process::id());
+            std::os::unix::fs::symlink(&victim, scratch.path.join(name)).expect("plant");
+        }
+        let name = std::ffi::OsStr::new("file");
+
+        replace_in(&scratch.path, name, "new").expect("written");
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(
+            mode_of(&victim),
+            0o644,
+            "the mode of the file the link led to"
+        );
+        let file = scratch.path.join(name);
+        assert!(!is_link(&file), "the real name became a link");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "new");
+        assert_eq!(mode_of(&file), 0o600);
     }
 
     /// STATE-1: no name of a temporary file is made from the process number and a count, which
