@@ -206,13 +206,15 @@ column resizes the panel ([MOUSE-2](#MOUSE-2)). A selection that begins on the s
 first column of the text, and the highlight stops at the end of each row's
 text. The copy takes the text alone, with no border, indent or trailing blanks. The session id is
 drawn over two rows because it does not fit on one, and a copy that spans both rows reads it as one
-line. Only a selection of the panel reads them so: the transcript is drawn beside the panel on the
+line. The directory in the Worktree section is drawn over as many rows as it needs and is read the
+same way, as one path. Only a selection of the panel reads them so: the transcript is drawn beside the panel on the
 same rows, and its lines are not joined by it.
 
 `verified-by: bravebot_tui::select::a_panel_selection_takes_the_text_and_not_the_border_or_indent`
 `verified-by: bravebot_tui::select::a_panel_highlight_covers_the_text_and_not_the_chrome_or_padding`
 `verified-by: bravebot_tui::select::a_joined_row_runs_on_into_the_next_without_a_break`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_drag_over_the_session_id_copies_the_id_alone`
+`verified-by: bravebot_tui::app::tests::mouse_selection::a_selection_over_the_wrapped_worktree_path_copies_one_path`
 `verified-by: bravebot_tui::select::the_rows_the_panel_joins_are_joined_only_in_a_selection_of_the_panel`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_copy_of_the_transcript_beside_the_session_id_keeps_its_lines_apart`
 
@@ -935,7 +937,8 @@ replaced. While a turn runs the note is said as a command's answer is, so stoppi
 prompt back as it does when nothing was clicked ([CMD-8](commands.md#CMD-8)). As for
 [MOUSE-12](#MOUSE-12), the press and the release
 are on one cell and the press is a single click, so a drag is a selection, and a click over the scroller or a history search puts nothing in the box. The heading,
-the directory, the branch and the id are not targets. `/rename` stays the way to do it without a
+the branch and the id are not targets, and neither are the heading and the rows of the Worktree
+section ([PANEL-9](info-panel.md#PANEL-9)). `/rename` stays the way to do it without a
 mouse.
 
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_session_name_puts_rename_and_the_name_in_the_box`

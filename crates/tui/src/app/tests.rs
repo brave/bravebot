@@ -612,6 +612,11 @@ fn on_the_hide_row(buffer: &ratatui::buffer::Buffer) -> (u16, u16) {
 /// the session or not. The frame is drawn last so the rows recorded are the ones on the screen.
 fn panel_of_command_rows(turn_running: bool) -> (Session, ratatui::buffer::Buffer) {
     let (mut session, _) = panel_with_a_context();
+    // The Worktree section is turned off so that the panel keeps the room these rows need on a
+    // screen 24 rows high.
+    session.set_panel_sections(
+        crate::panel::Sections::default().toggled(crate::panel::Section::Worktree),
+    );
     let config = bravebot_config::Config::from_lookup(|key| match key {
         "SERVICES_KEY_AICHAT" => Some("a-signing-key".into()),
         "BRAVE_SERVICES_KEY_ID" => Some("a-key-id".into()),

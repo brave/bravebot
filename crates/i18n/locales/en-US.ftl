@@ -3987,6 +3987,7 @@ open-takes =
     opens one, and /open edit <number> or /open edit <path> opens a file in your editor
 # The info panel's section headings.
 panel-session = Session
+panel-worktree = Worktree
 panel-model = Model
 panel-sandbox = Sandbox
 panel-goal = Goal
