@@ -61,6 +61,7 @@ help:
 	@echo "  make check-locales         Hold the catalogs to contrib/untranslated-messages.txt"
 	@echo "  make check-versions        Whether every file stating the version states the same one"
 	@echo "  make check-code-selectors  Whether each start states CodeSelectors and each variable that chooses code has its tests"
+	@echo "  make check-refused-locations Whether each judge of a path that refuses credential locations also refuses persistence locations"
 	@echo "  make check-lint-increase   Whether this branch adds sites of the clippy lints held to the base"
 	@echo "  make check-narration       Whether this branch's commits and lines narrate their writer's process [BASE=ref]"
 	@echo "  make check-docs            Build the documentation website under docs/website"
@@ -190,6 +191,8 @@ check:
 	@python3 contrib/check-versions.py
 	@python3 contrib/check-code-selectors.py --selftest
 	@python3 contrib/check-code-selectors.py
+	@python3 contrib/check-refused-locations.py --selftest
+	@python3 contrib/check-refused-locations.py
 	@python3 contrib/check-toolchain.py
 	@python3 contrib/check-fuzz-lints.py --selftest
 	@python3 contrib/check-fuzz-lints.py
@@ -205,6 +208,16 @@ check:
 check-code-selectors:
 	@python3 contrib/check-code-selectors.py --selftest
 	@python3 contrib/check-code-selectors.py
+
+# Whether every function under crates/ that tests a path against the credential locations also
+# tests it against the persistence locations, or is listed with the issue that tracks the
+# difference or the reason it judges a read. A judge that refuses one set and not the other accepts
+# a relinked name that the others refuse (PATH-009 in docs/best-practices/paths.md). Run by `check`
+# and by CI.
+.PHONY: check-refused-locations
+check-refused-locations:
+	@python3 contrib/check-refused-locations.py --selftest
+	@python3 contrib/check-refused-locations.py
 
 # Whether every file that states the version states the same one: the workspace manifest, the
 # published wrapper and its lockfile, and the desktop application and its lockfile. The tagging

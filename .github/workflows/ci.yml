@@ -552,6 +552,18 @@ jobs:
       - name: Check that every code-selecting variable has its tests
         run: make check-code-selectors
 
+  # Whether every function under crates/ that tests a path against the credential locations also
+  # tests it against the persistence locations, or is listed with the issue that tracks the
+  # difference. Standard library Python, so it needs no toolchain.
+  refused-locations:
+    name: Refused locations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check that the judges of a path refuse the same locations
+        run: make check-refused-locations
+
   # Builds against the declared minimum toolchain. The pinned cross-build container
   # ships an older Rust than most developers have locally, so without this a feature
   # that only compiles on a newer toolchain reaches the release build unnoticed.

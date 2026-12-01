@@ -469,6 +469,18 @@ check` runs it and so does CI, because the tagging path's own refusal fires on r
 is long after the pull request that moved one file and not the others. It carries a `--selftest`,
 which `make check-versions` runs first.
 
+`make check-refused-locations` fails a function under `crates/` that calls a credential predicate
+(`inside_a_credential_location`, `outside_every_credential_location` and the credential spellings
+and rows) and no persistence predicate (`inside_a_persistence_location`,
+`persistence_locations`, `clear_of_every_refused_location`), unless `EXCEPTIONS` in
+`contrib/check-refused-locations.py` lists it with the issue that tracks it or says it judges a
+read. It fails an entry whose function no longer has that shape, and one whose reason names no
+issue. It reads the production text of each file, not the tests. It cannot find a judge that calls
+neither family, cannot tell that both are applied to the same path, and cannot find a name stored
+to be judged again, which
+[PATH-009](../best-practices/paths.md#PATH-009) leaves to a reviewer. `make check` runs it and so
+does CI. It carries a `--selftest`, which `make check-refused-locations` runs first.
+
 `make check-code-selectors` fails a call of `start` or `start_against` that does not write
 `CodeSelectors::Kept` (with a comment giving the reason, outside a test) or
 `CodeSelectors::Checked(&NAME)`, fails a production start that passes `CodeSelectors::Checked(&[])`
