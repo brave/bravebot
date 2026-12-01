@@ -264,16 +264,22 @@ the rest of these, and that the list is complete:
 The variables of the five programs the sandbox usability suite starts (`make`, `cargo`, `npm`, `go`
 and `python3`) are covered by a run of the real program with a planted helper. SANDBOX-30 records
 the versions, the names that ran a helper and the names that did not. The run covers the names
-found by reading each program's documentation and trying them on one macOS host. A name whose
-SANDBOX-30 text says it was read from documentation or source alone, such as `FFLAGS`,
-`CGO_FFLAGS`, `GCC_EXEC_PREFIX` and `OPENSSL_ENGINES`, was not run, and a name that exists only on
-Linux or Windows is listed from source without a run only where the text says so. The run does not
-show that no other name or version selects code, so a reviewer still reads the launcher for each
-change to the list. The configuration files those programs read are covered the same way: SANDBOX-30
+found by reading each program's documentation and trying them on one macOS host and one Linux host.
+A name that SANDBOX-30 records as read from documentation or source alone, and not run, is listed
+from source. Of `FFLAGS`, `CGO_FFLAGS`, `GCC_EXEC_PREFIX` and `OPENSSL_ENGINES`, SANDBOX-30
+records Linux runs for all four, and `OPENSSL_ENGINES` ran only through `ctypes` calling
+`libcrypto`, since python's `ssl` and `hashlib` do not read it. A name that exists only on Linux or
+Windows is listed from source without a run only where the text says so. The run does not show
+that no other name or version selects code, so a reviewer still reads the launcher for each change
+to the list. The configuration files those programs read are covered the same way: SANDBOX-30
 records the files that ran a helper and the ones that ran nothing, and the suite removes the files
-that ran one from the directories it chose, or sets the variable that switches the file off. Those
-files were found on one macOS host as well, so a reviewer also reads a program's documentation for
-the files it reads when a workflow starts a new program or a new command of one.
+that ran one from the directories it chose, or sets the variable that switches the file off. SANDBOX-30
+lists the hosts and the version of each program those files were run with: macOS and Linux (Ubuntu),
+with one version of most programs on each and two of cargo, npm, go and python3 for the
+variables. They were not run on Windows, where the suite starts no program, and the names of files
+for Windows come from no run. A reviewer therefore also reads a program's documentation for the
+files it reads when a workflow starts a new program or a new command of one, and for another
+platform or version.
 
 ```rust
 // Wrong: the variables are inherited as the person set them, so a value naming a file a stage

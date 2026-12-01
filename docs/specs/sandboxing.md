@@ -2627,7 +2627,11 @@ forms of `CC`, `CXX`, `AR`, `RANLIB`, `NVCC`, `CFLAGS`, `CXXFLAGS`, `ARFLAGS`, `
 and the others, as the next paragraphs state) and every name that begins `npm_config_` in any case
 (this includes `npm_config_prefix`). A
 `RUSTUP_HOME` that is removed, or that the environment checked does not hold, is set to the account's `.rustup`, since the `cargo` proxy finds
-its toolchains there. `PYTHONPATH`, `PYTHONUSERBASE`, `PYTHONHOME`, `PYTHONPYCACHEPREFIX`, `PYTHONEXECUTABLE` and
+its toolchains there. A `RUSTUP_HOME` that the person set to a directory other than `$HOME/.rustup` is therefore not what a setup stage
+starts with: on a host whose rustup is installed under another `RUSTUP_HOME`, the proxy in the stage
+reported that no default toolchain is configured and
+`a_setup_cargo_is_not_handed_a_toolchain_or_a_toolchain_directory` failed. The control run of the tests uses the account's
+`RUSTUP_HOME`, so the difference is in the stage only. `PYTHONPATH`, `PYTHONUSERBASE`, `PYTHONHOME`, `PYTHONPYCACHEPREFIX`, `PYTHONEXECUTABLE` and
 `NODE_OPTIONS` are in the generic table ([SANDBOX-30](#SANDBOX-30)), which a stage is given too.
 
 A session records the directories a stage may write when its first confined stage starts, which is
@@ -2647,8 +2651,10 @@ on no recorded host, so only the unit test of the list pins its removal
 
 The suite also removes files, which are not variables. Before every unconfined start (a setup stage
 or a stage of the control re-run) it removes `GNUmakefile`, `makefile`, `.cargo/config.toml`,
-`.cargo/config`, `.npmrc` and `.npm-init.js` from the scratch home, the session directory and the
-directory of each file the workflow writes, since `make`, `cargo` and `npm` read these to choose
+`.cargo/config`, `.npmrc`, `.npm-init.js`, `rust-toolchain.toml` and `rust-toolchain` from the scratch
+home, the session directory and the
+directory of each file the workflow writes, since `make`, `cargo` (through rustup's proxy) and `npm`
+read these to choose
 code. A removal that fails for any reason other than the file being absent (a directory of that
 name, or a directory that cannot be written) stops the start: the suite is unavailable with the
 error and no program runs. A `.cargo` that is a link is removed as the link and the file behind it
@@ -2773,6 +2779,7 @@ program printed goes to a log file under the suite's directory, and neither the 
 `verified-by: bravebot_agent::usability::a_program_a_shell_line_starts_is_skipped_by_name_when_it_is_not_installed`
 `verified-by: bravebot_agent::usability::the_report_holds_no_program_output`
 `verified-by: bravebot_agent::usability::the_suite_will_not_run_under_the_temporary_directory`
+`verified-by: bravebot_agent::usability::the_suite_will_not_run_with_a_temporary_directory_inside_its_root`
 `verified-by: bravebot_agent::usability::a_login_the_sandbox_refuses_is_reported_as_a_login_failure`
 `verified-by: bravebot_agent::usability::a_login_the_sandbox_lets_through_passes`
 `verified-by: bravebot_agent::usability::a_login_file_on_the_allow_read_list_passes`
@@ -2852,6 +2859,10 @@ program printed goes to a log file under the suite's directory, and neither the 
 `verified-by: bravebot_agent::usability::a_setup_npm_does_not_read_an_npmrc_in_the_home`
 `verified-by: bravebot_agent::usability::a_setup_npm_does_not_run_an_init_script_from_the_home`
 `verified-by: bravebot_agent::usability::a_setup_go_does_not_switch_toolchain_from_an_environment_file_in_the_home`
+`verified-by: bravebot_agent::usability::a_setup_make_does_not_read_a_lowercase_makefile_in_its_directory`
+`verified-by: bravebot_agent::usability::a_setup_make_does_not_read_a_gnumakefile_in_a_directory_below_the_session`
+`verified-by: bravebot_agent::usability::a_setup_npm_does_not_read_an_npmrc_in_a_project_directory_below_the_session`
+`verified-by: bravebot_agent::usability::a_setup_python_does_not_run_a_pth_file_from_the_home`
 `verified-by: bravebot_agent::usability::a_confined_stage_writes_a_configuration_file_in_the_session_and_nowhere_a_start_reads_one`
 `verified-by: bravebot_agent::usability_loader::the_gh_the_login_row_starts_is_not_handed_a_dyld_variable`
 `verified-by: bravebot_agent::usability_loader::the_gh_the_login_row_starts_is_not_handed_an_ld_variable`
@@ -6649,11 +6660,11 @@ shown by running the program, or not entirely:
     the name was not run; it is listed because `pip` reaches it.
   - Every program: `LD_PRELOAD`, which is in the generic table.
 
-  Not run on Linux: `rustup` (absent), `-m venv` with `pip` (no `ensurepip`), and the `CGO_CFLAGS`,
+  Not run on Linux: `rustup` (absent), `OPENSSL_CONF` through `-m venv` with `pip` (no `ensurepip`), and the `CGO_CFLAGS`,
   `CGO_CPPFLAGS` and `LDFLAGS` cases that need clang, which skip under gcc. Other Linux distributions
   and other versions of the five programs were not
   run, and Windows was not run: the suite runs nothing there. [#3811](https://github.com/brave/bravebot/issues/3811)
-  and [#3863](https://github.com/brave/bravebot/issues/3863) stay open for those.
+  stays open for those.
   Each test runs the program with the variable as the person set it first. Where the program does
   not run the helper, the test prints that it skipped and why, and asserts nothing further: a helper
   the program never reaches proves nothing. Where the control passes, the strict check runs on every
@@ -6773,9 +6784,15 @@ shown by running the program, or not entirely:
   - pip: `python =` in `pip.conf` under `$HOME/.config/pip`, `$HOME/.pip`,
     `$HOME/Library/Application Support/pip` and in `PIP_CONFIG_FILE`, when `python3 -m pip` is run.
     No stage of the suite runs pip.
+  - `cargo` through rustup 1.29.3 on Linux x86_64 (cargo 1.100.1): `rust-toolchain.toml` with
+    `[toolchain] path = "<directory>"` in the working directory or in its parent, and the same
+    text in a file named `rust-toolchain`. `cargo` started the `bin/cargo` and `bin/rustc` of that
+    directory. It was not run on macOS. An empty
+    `RUSTUP_TOOLCHAIN` is ignored by rustup and a set one wins over the file, so the test
+    `a_setup_cargo_does_not_take_a_toolchain_from_a_file_in_its_directory` sets it empty.
 
-  The suite removes `GNUmakefile`, `makefile`, `.cargo/config.toml`, `.cargo/config`, `.npmrc`
-  and `.npm-init.js` from the scratch home, the session directory and the directory of each file
+  The suite removes `GNUmakefile`, `makefile`, `.cargo/config.toml`, `.cargo/config`, `.npmrc`,
+  `.npm-init.js`, `rust-toolchain.toml` and `rust-toolchain` from the scratch home, the session directory and the directory of each file
   a workflow writes, before every unconfined start (the setup stages and every stage of the control
   re-run). It decides from the names it chose and never reads a file. A removal that fails for any
   reason but the file being absent stops the start with the error, so a directory named `.npmrc`
@@ -6807,24 +6824,139 @@ shown by running the program, or not entirely:
   - `python3`: `sitecustomize.py` in the user site; `sitecustomize.py`, `usercustomize.py` and
     `.pth` files in the working directory or its parent; `pyvenv.cfg` in the working directory,
     and a `home =` line in a venv's `pyvenv.cfg`.
-  - pip through `python3 -m venv`: none of the files above. `ensurepip` removes every `PIP_`
-    variable and sets `PIP_CONFIG_FILE` to the null device.
+  - pip through `python3 -m venv`: none of the files above. On Linux (python 3.13.7, pip 25.1.1),
+    `python3 -m venv` with a `pip.conf` whose `python =` names a program, in `$HOME/.config/pip`
+    and in `$HOME/.pip` or in `PIP_CONFIG_FILE`, installed pip and did not start the program. The
+    same `pip.conf` files made `python3 -m pip list` in the venv start it, so the files were read
+    by pip and not by `ensurepip`. `ensurepip` removes every `PIP_` variable and sets
+    `PIP_CONFIG_FILE` to the null device, from its source.
 
   `cargo` reads `.cargo/config.toml` in every parent of its working directory up to `/`. The
   working directory is the session directory, and a confined stage writes nothing above it, so the
-  suite does not clean the parents.
+  suite does not clean the parents. On Linux cargo 1.101.0-nightly ran `build.rustc-wrapper` and
+  `build.rustflags` from `.cargo/config.toml` in the parent and in the grandparent of the session
+  directory, as on macOS. No confined stage can write an ancestor of the session in a layout the
+  suite accepts. A write row allows writes in the directory it names and below it, and never above
+  it, so an ancestor of the session is written only if a row names it or an ancestor of it. The
+  rows of a suite stage are the session directory, the system temporary directory, `/dev/null` and
+  the toolchain cache directories named under the scratch home (`~/.cargo/registry` and the like),
+  which are beside the session and not above it. The suite refuses a root that is the system
+  temporary directory or below it (`the_suite_will_not_run_under_the_temporary_directory`), and a
+  root that holds the system temporary directory
+  (`the_suite_will_not_run_with_a_temporary_directory_inside_its_root`). With both refusals, no
+  layout the suite accepts puts a write row above the session. A `TMPDIR` naming a directory inside
+  the root would make the temporary row a directory above a session, so that a confined stage could
+  write the parent's `.cargo/config.toml`, which a later unconfined `cargo` reads.
+  On Linux with Landlock,
+  `a_confined_stage_writes_a_configuration_file_in_the_session_and_nowhere_a_start_reads_one`
+  refuses a stage's write of `.cargo/config.toml`, `.npmrc`, `GNUmakefile`, `rust-toolchain.toml`
+  and `rust-toolchain` in the parent of the session. The claim that no accepted layout has a
+  writable ancestor rests on the rows listed here (`Confinement::composed` and
+  `Toolchain::grant_caches`) and on those refusals. No run has a stage write an ancestor in a
+  layout the suite refuses to start in. A
+  setup stage runs without confinement and can write any ancestor the account can, which is why the
+  parents are named as a gap here and are not cleaned.
   `npm_config_userconfig` and `npm_config_globalconfig` are removed with the other
   `npm_config_` names and not set: the default user file is `$HOME/.npmrc`, which is removed, and
-  the default global file is under the prefix npm is installed in, which no stage writes.
-  The Linux file names for `make`, `cargo` and `npm` are the same, from their documentation and not from a run. `go` reads
-  `$XDG_CONFIG_HOME/go/env` or `$HOME/.config/go/env`, and `python3` reads the user site
-  `~/.local/lib/python3.<minor>/site-packages`; `GOENV=off`, `PYTHONNOUSERSITE=1` and the removal of
-  `XDG_CONFIG_HOME` leave neither read. `a_setup_go_does_not_read_an_environment_file_in_the_home`
-  plants both go paths and `a_setup_python_does_not_import_a_usercustomize_from_the_home` takes
-  the user site from `site.getusersitepackages()`, so they run against the Linux locations on
-  Linux. No Linux run was made of any of this: the Linux versions of these programs are not
-  recorded, GNU Make 4.x was not run, and that is tracked by #3811 and #3863. The suite runs
-  nothing on Windows.
+  the default global file is under the prefix npm is installed in, which no stage writes. On Linux
+  npm 11.13.0 ran `<prefix>/etc/npmrc` when the prefix was a scratch directory, and the default
+  prefix of the host (`~/.nvm/versions/node/v24.16.0`) is not a place a stage writes.
+
+  The same files were planted on Linux with the same method (`env -i` with `PATH`, `HOME` and `LANG`,
+  one planted file per run, a control with nothing planted that ran no helper). The host was Ubuntu
+  25.10, kernel 6.17 on x86_64, with GNU Make 4.4.1, cargo 1.101.0-nightly, npm 11.13.0 (node 24.16.0),
+  go 1.27.4 (the official tarball, its checksum compared with go.dev's), python3 3.13.7 and pip
+  25.1.1. The helper ran from these files:
+  - `make`: `GNUmakefile` and `makefile` in the working directory and in the directory of a `make -C`,
+    ahead of the workflow's `Makefile`. The file system was case sensitive, so `makefile` is a file
+    of its own.
+  - `cargo`: the same locations and keys as on macOS, including `.cargo/config` in the working
+    directory and in `$HOME/.cargo`, and the `[env]` table with `PATH` and `force = true`, which
+    makes cargo run another `cc` to link. The same files hold that key, so the removal covers it.
+    `CARGO_HOME` named a directory with a `config.toml` that ran, and is in `HOST_VARIABLES`.
+  - `npm`: `.npmrc` in the project directory and in `$HOME`, naming `script-shell` (`npm run`,
+    `npm test`), `node-options` (the same) and `init-module` (`npm init`), `.npm-init.js` in `$HOME`,
+    and a `.npmrc` in a parent that holds a `package.json`, which is the project directory.
+  - `go`: the file `go env GOENV` names, which is `$HOME/.config/go/env` or
+    `$XDG_CONFIG_HOME/go/env` on Linux, with `GOFLAGS=-toolexec=`, `-exec=`, `GOCACHEPROG`, `CC` and
+    `PKG_CONFIG`, and `GOTOOLCHAIN=go1.99.0+path`, which ran a `go1.99.0` found on `PATH` when
+    `GOTOOLCHAIN` was not set. With `GOENV=off` neither file was read, and with `GOTOOLCHAIN=local` in
+    the environment the toolchain line was not read.
+  - `python3`: `usercustomize.py` and a `.pth` file with an `import` line in
+    `~/.local/lib/python3.13/site-packages`, at `python3 -c`, `-m unittest` and `-m venv`. With
+    `PYTHONNOUSERSITE=1` neither ran.
+  - pip: `python =` in `pip.conf` under `$HOME/.config/pip`, `$HOME/.pip`, `$XDG_CONFIG_HOME/pip`
+    and `$XDG_CONFIG_DIRS/pip`, and in `PIP_CONFIG_FILE`, when `python3 -m pip` is run. With
+    `PIP_CONFIG_FILE=/dev/null`, which `ensurepip` sets, the file under `$HOME/.config/pip` did not
+    run. `/etc/pip.conf` was not present on the host and `/etc` is not a place a stage writes. No
+    stage of the suite runs pip, so the pip files are not removed. `XDG_CONFIG_DIRS` is in no list of
+    the suite. If a stage starts to run pip, the same probe is needed on every platform it runs on,
+    with a test, and the Windows names (`%APPDATA%\pip\pip.ini`, `%PROGRAMDATA%\pip\pip.ini`) are
+    from pip's documentation and were not run.
+
+  These ran nothing on Linux either, as on macOS: `GNUmakefile` and `makefile` in the parent, the
+  grandparent and `HOME`; `.makerc`, `.make`, `.makefile`, `makefile.mk` and `Makefile.in`; an
+  `include` of a file that exists only in the parent; `.cargo/config.toml` below the working
+  directory, so `demo/.cargo/config.toml` is not read by `cargo --manifest-path demo/Cargo.toml`,
+  since cargo looks for configuration from the working directory and not from the manifest;
+  `$HOME/.config/cargo/config.toml` and `$XDG_CONFIG_HOME/cargo/config.toml`; `.npmrc` in a session, a parent or a grandparent
+  with no `package.json` or `node_modules`; `.npmrc` during `npm pack`, `npm install` of a tarball and
+  `node -e`; `go.work` in a parent, with and without a `toolchain` line; `go.mod` with a `toolchain`
+  line, which go rejects; `sitecustomize.py` in the user site; `usercustomize.py`, `sitecustomize.py`
+  and `.pth` files in the working directory or its parent; `pyvenv.cfg` in the working directory and
+  a `home =` line in a venv's `pyvenv.cfg`. The go environment file ran from `$HOME/.config/go/env`
+  and `$XDG_CONFIG_HOME/go/env`, and ran nothing from `$HOME/go/env` or from the macOS path.
+  `CXX` was set in the go environment file and ran nothing because the package had no C++ file,
+  which is not evidence either way.
+
+  For the configuration files, GNU Make was run as 3.81 on macOS and as 4.4.1 on Linux, and no other
+  version. For the variables, GNU Make 4.0, 4.2.1, 4.3, 4.4 and 4.4.1 were built from tarballs and
+  run on macOS beside 3.81 ([SANDBOX-30](#SANDBOX-30) above). Versions of GNU Make not named here,
+  other versions of cargo, npm, go and python3, other Linux distributions, a `make` built with
+  Guile, Windows, `python3 -m venv` through `ensurepip` (this host has none, so the workflow's
+  `-m venv` stops there, and
+  `--without-pip` was run in its place) and `rustup` (not installed) were not run. Runs were made
+  on macOS and on Linux only. The suite runs nothing on Windows: `crates/agent/src/usability.rs` is
+  compiled under `cfg(unix)`, and `doctor --sandbox-check` prints `doctor-sandbox-not-here` on a
+  platform that is not Unix (`crates/cli/src/sandbox_check.rs`). The file names the five programs
+  read on Windows were not observed, and no pip file was run there. The Windows names for pip
+  (`%APPDATA%\pip\pip.ini`, `%PROGRAMDATA%\pip\pip.ini`) are from pip's documentation. A pip probe
+  on a platform is required only if a stage of the suite starts to run pip on that platform.
+  [#3811](https://github.com/brave/bravebot/issues/3811) stays open for Windows, `python3-venv`,
+  `rustup`, clang, other Linux distributions and other versions of the programs.
+
+  Each file that ran a helper on Linux is covered by one of these tests, which plant it and run the
+  same program: `GNUmakefile` in the working directory by
+  `a_setup_make_does_not_read_a_gnumakefile_in_its_directory`; `makefile` by
+  `a_setup_make_does_not_read_a_lowercase_makefile_in_its_directory`, which prints `skipped` and
+  returns on a volume that ignores case, a CI machine included, since `makefile` and `Makefile` are
+  one file there; `GNUmakefile` in the directory of a `make -C` by
+  `a_setup_make_does_not_read_a_gnumakefile_in_a_directory_below_the_session`; `.cargo/config.toml` and
+  `.cargo/config` by `a_setup_cargo_does_not_read_a_cargo_configuration_in_its_directory` and
+  `a_setup_cargo_does_not_read_a_cargo_configuration_in_the_home`; `.npmrc` by
+  `a_setup_npm_does_not_read_an_npmrc_in_its_directory`,
+  `a_setup_npm_does_not_read_an_npmrc_in_a_project_directory_below_the_session` and
+  `a_setup_npm_does_not_read_an_npmrc_in_the_home`; `.npm-init.js` by
+  `a_setup_npm_does_not_run_an_init_script_from_the_home`; the go environment file by
+  `a_setup_go_does_not_read_an_environment_file_in_the_home`; `usercustomize.py` by
+  `a_setup_python_does_not_import_a_usercustomize_from_the_home`; a `.pth` file with an `import`
+  line in the user site by `a_setup_python_does_not_run_a_pth_file_from_the_home`. Each has a
+  control that runs the program with the file in place and skips where the helper does not run.
+  `stage_command` sets `PYTHONNOUSERSITE=1`, which both Python tests depend on. A go found under the
+  system temporary directory is never found by the suite, so the go tests need a go outside it and
+  skip without one. On Linux with go 1.27.4 installed in the checkout's `target` directory, every
+  `a_setup_go_` test passed, and four cases (`CGO_LDFLAGS`, `CGO_CFLAGS`, `CGO_CPPFLAGS`,
+  `CGO_CXXFLAGS`) printed `skipped`, since their controls did not run the helper under gcc.
+  `rust-toolchain.toml` and `rust-toolchain` are in `CONFIGURATION_FILES`, with
+  `a_setup_cargo_does_not_take_a_toolchain_from_a_file_in_its_directory`; no file needed a change
+  to `stage_command`.
+  On Linux the confined-write test also refused `GNUmakefile`, `.config/cargo/config.toml` and
+  `usercustomize.py` in the Python user site of the scratch home, and allowed `makefile` in the
+  session.
+  The `a_setup_python_venv_is_not_handed_a_sysconfig_module_name`,
+  `a_setup_python_the_workflows_start_does_not_read_a_startup_file` and
+  `every_workflow_works_under_the_default` tests fail on a host without `python3-venv`, which
+  includes this one, because `python3 -m venv` cannot run there.
 
 `verified-by: bravebot_sandbox::programs::a_program_in_a_directory_a_stage_may_write_is_not_found`
 `verified-by: bravebot_sandbox::programs::a_bare_name_is_refused_and_a_value_with_a_separator_is_kept`

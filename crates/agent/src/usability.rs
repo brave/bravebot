@@ -463,9 +463,10 @@ impl Report {
 pub enum Unavailable {
     /// This platform has no base to confine against.
     NoBase,
-    /// The directory the workflows are made in is under the temporary directory, which the
-    /// sandbox lets every program write, so a refused write there could not be told from a
-    /// permitted one.
+    /// The directory the workflows are made in is the temporary directory, is under it, or
+    /// contains it. The sandbox lets every program write the temporary directory, so a refused
+    /// write in the directory could not be told from a permitted one, and a temporary directory
+    /// inside the root is writable above or beside the session directories.
     Root(PathBuf),
     Io(std::io::Error),
 }
@@ -485,7 +486,8 @@ pub fn available() -> bool {
 
 /// Run `workflows`, each in directories of its own under `root`, and say what happened to each.
 ///
-/// `root` must not be under the temporary directory.
+/// `root` must not be the temporary directory, under it or above it: a confined stage writes the
+/// temporary directory, so one inside the root is writable above or beside the session directory.
 pub fn run(root: &Path, workflows: &[Workflow]) -> Result<Report, Unavailable> {
     std::fs::create_dir_all(root)?;
     let root = root.canonicalize()?;
@@ -493,7 +495,7 @@ pub fn run(root: &Path, workflows: &[Workflow]) -> Result<Report, Unavailable> {
     // nosemgrep: rust.lang.security.temp-dir.temp-dir
     let temporary = std::env::temp_dir();
     let temporary = temporary.canonicalize().unwrap_or(temporary);
-    if root.starts_with(&temporary) {
+    if root.starts_with(&temporary) || temporary.starts_with(&root) {
         return Err(Unavailable::Root(root));
     }
     let mut report = Report::default();
@@ -646,11 +648,12 @@ impl Places {
 }
 
 /// Files, relative to a directory a program is started in or given as `HOME`, that `make`,
-/// `cargo` and `npm` read to choose code to run ([SANDBOX-30]). `go` and `python3` read theirs
-/// from the home, which `stage_command` switches off with `GOENV=off` and `PYTHONNOUSERSITE=1`. A
-/// directory the suite starts an unconfined program in holds what bravebot, the workflow's files
-/// and the setup stages before it put there, so these names are removed from it before every
-/// unconfined start. Each is a name bravebot chose, and removing one never reads it.
+/// `cargo` (through rustup's proxy) and `npm` read to choose code to run ([SANDBOX-30]). `go` and
+/// `python3` read theirs from the home, which `stage_command` switches off with `GOENV=off` and
+/// `PYTHONNOUSERSITE=1`. A directory the suite starts an unconfined program in holds what
+/// bravebot, the workflow's files and the setup stages before it put there, so these names are
+/// removed from it before every unconfined start. Each is a name bravebot chose, and removing one
+/// never reads it.
 ///
 /// [SANDBOX-30]: ../../../docs/specs/sandboxing.md#SANDBOX-30
 const CONFIGURATION_FILES: &[&str] = &[
@@ -660,6 +663,8 @@ const CONFIGURATION_FILES: &[&str] = &[
     ".cargo/config",
     ".npmrc",
     ".npm-init.js",
+    "rust-toolchain.toml",
+    "rust-toolchain",
 ];
 
 /// Whether `a` and `b` are one file. On a volume that ignores case `makefile` is the `Makefile` the
