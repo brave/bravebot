@@ -138,8 +138,9 @@ with the flag set folds the names inside it whatever its parent does, and a dire
 does not fold them even where the directory its own name is looked up in does. No file is created
 and no name inside the tree is read. A directory with no flag to read, as on APFS and NTFS, takes
 the answer of its volume, and a directory on another volume than the working directory, such as a
-mount point below it or a directory added with `/add-dir`, is asked for itself. The map asks only
-where a rule's segment and a path's segment differ by case alone, and a lookup that finds a
+mount point below it or a directory added with `/add-dir`, is asked for itself. Where the host gives
+no volume id, as on Windows, every directory is asked for itself and no answer is shared. The map
+asks only where a rule's segment and a path's segment differ by case alone, and a lookup that finds a
 directory missing takes the answer of the nearest directory above it that exists. Where
 they name one file, `src/fetched.json` and `SRC/fetched.json` are one path and a rule about either
 decides both, in both polarities. Where they name different files, or the lookup misses, the map

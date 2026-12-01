@@ -170,7 +170,9 @@ pub(super) enum Flag {
 /// What identifies a directory, and when it last changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Stamp {
-    pub(super) dev: u64,
+    /// The volume the directory is on, where the host reports one. `None` where it does not
+    /// (Windows), so no two directories are taken to share a volume.
+    pub(super) dev: Option<u64>,
     pub(super) ino: u64,
     /// Seconds and nanoseconds of the last change of the inode, where the host says.
     pub(super) ctime: Option<(i64, i64)>,
@@ -193,7 +195,7 @@ impl Disk for Host {
         use std::os::unix::fs::MetadataExt;
         let meta = std::fs::metadata(path)?;
         Ok(Stamp {
-            dev: meta.dev(),
+            dev: Some(meta.dev()),
             ino: meta.ino(),
             ctime: Some((meta.ctime(), meta.ctime_nsec())),
         })
@@ -202,7 +204,7 @@ impl Disk for Host {
     #[cfg(not(unix))]
     fn stamp(&self, path: &Path) -> std::io::Result<Stamp> {
         std::fs::metadata(path).map(|_| Stamp {
-            dev: 0,
+            dev: None,
             ino: 0,
             ctime: None,
         })
@@ -285,12 +287,14 @@ impl<D: Disk> VolumeCase<D> {
             }
         };
         let by_directory = stamp
-            .ctime
-            .map(|(sec, nsec)| Key::Directory(stamp.dev, stamp.ino, sec, nsec));
-        let by_volume = Key::Volume(stamp.dev);
+            .dev
+            .zip(stamp.ctime)
+            .map(|(dev, (sec, nsec))| Key::Directory(dev, stamp.ino, sec, nsec));
+        // A host that reports no volume id has no volume to hold an answer under.
+        let by_volume = stamp.dev.map(Key::Volume);
         if let Some(known) = by_directory
             .and_then(|key| self.cache.get(key))
-            .or_else(|| self.cache.get(by_volume))
+            .or_else(|| by_volume.and_then(|key| self.cache.get(key)))
         {
             return Some(known);
         }
@@ -305,16 +309,19 @@ impl<D: Disk> VolumeCase<D> {
             }
             Flag::Unreported => {
                 let id = |path: &Path| self.disk.id(path);
+                // An unknown volume is not the root's volume.
                 let same_volume = self
                     .disk
                     .stamp(&self.root)
-                    .is_ok_and(|r| r.dev == stamp.dev);
+                    .is_ok_and(|r| r.dev.is_some() && r.dev == stamp.dev);
                 let folds = match same_volume && self.disk.flag(&self.root) == Flag::Unreported {
                     // No extra probes: the volume's answer was asked of the root.
                     true => folds_case_by(&self.root, &id, &|_| None),
                     false => lookup_by(at, &id).map(|(folds, _)| folds),
                 }?;
-                self.cache.put(by_volume, folds);
+                if let Some(key) = by_volume {
+                    self.cache.put(key, folds);
+                }
                 Some(folds)
             }
         }
@@ -504,6 +511,8 @@ mod tests {
     struct Fake {
         dirs: Mutex<HashMap<PathBuf, Entry>>,
         volume_folds: bool,
+        /// Whether a stamp carries a volume id, which a host such as Windows does not give.
+        volume_id: bool,
         flags_read: AtomicUsize,
     }
 
@@ -514,6 +523,15 @@ mod tests {
 
         /// The ancestors of `ROOT` on volume 1, then the root and the children as given.
         fn layout_on(volume_folds: bool, root: Entry, children: &[(&str, Entry)]) -> Arc<Self> {
+            Self::build(volume_folds, true, root, children)
+        }
+
+        fn build(
+            volume_folds: bool,
+            volume_id: bool,
+            root: Entry,
+            children: &[(&str, Entry)],
+        ) -> Arc<Self> {
             let mut dirs = HashMap::new();
             for (path, ino) in [("/", 1), ("/home", 2), ("/home/me", 3)] {
                 dirs.insert(PathBuf::from(path), entry(ino, Flag::Clear));
@@ -525,6 +543,7 @@ mod tests {
             Arc::new(Self {
                 dirs: Mutex::new(dirs),
                 volume_folds,
+                volume_id,
                 flags_read: AtomicUsize::new(0),
             })
         }
@@ -556,7 +575,7 @@ mod tests {
         fn stamp(&self, path: &Path) -> std::io::Result<Stamp> {
             self.find(path)
                 .map(|e| Stamp {
-                    dev: e.dev,
+                    dev: self.volume_id.then_some(e.dev),
                     ino: e.ino,
                     ctime: e.ctime,
                 })
@@ -698,6 +717,33 @@ mod tests {
             assert_eq!(case.folding_in("Child"), expected);
             assert_eq!(case.folding_in("Child/Missing"), expected);
         }
+    }
+
+    /// A host that reports no volume id and no flag shares one cache between roots. Each root keeps
+    /// its own answer, so a root that keeps case is not read as one that folds because another asked
+    /// first. Rejects an entry held under one shared volume key.
+    #[test]
+    fn a_host_with_no_volume_id_answers_each_root_for_itself() {
+        let child = entry(11, Flag::Unreported);
+        let folding = Fake::build(
+            true,
+            false,
+            entry(10, Flag::Unreported),
+            &[("Child", child)],
+        );
+        let keeping = Fake::build(
+            false,
+            false,
+            entry(10, Flag::Unreported),
+            &[("Child", child)],
+        );
+        let shared = Arc::<Cache>::default();
+        let one = VolumeCase::new(Path::new(ROOT), folding, Arc::clone(&shared));
+        let other = VolumeCase::new(Path::new(ROOT), keeping, shared);
+        assert_eq!(one.folding_in(""), CaseFolding::Folds);
+        assert_eq!(other.folding_in(""), CaseFolding::Keeps);
+        assert_eq!(one.folding_in("Child"), CaseFolding::Folds);
+        assert_eq!(other.folding_in("Child"), CaseFolding::Keeps);
     }
 
     /// A directory on another volume than the root, with no flag, is not told by the root's name.
