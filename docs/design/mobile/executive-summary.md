@@ -22,7 +22,7 @@ Each session stays with its chosen execution target. Switching targets never mov
 
 The Android app is Kotlin with Jetpack Compose, and the iPhone and iPad app is Swift with UIKit. Both call one Rust core through UniFFI bindings. The core holds the client and the state each screen draws; the platform code holds layout, input, the TLS connection with its hardware-held key, secure storage and lifecycle. The phone's transport and keys need platform code in any framework (decision 20), so a cross-platform UI layer would hold only the screens and a second copy of the client. See the [UI decision](decisions-and-tradeoffs.md#1-native-screens-on-each-platform-over-a-shared-rust-core). Validate responsiveness, approval legibility, accessibility, keyboard behavior, scrolling, and lifecycle handling in the first device proof on each platform before expanding the screens. Neither platform has delivery priority.
 
-Keep shareable behavior in Rust. Both execution modes call the same Rust session-view and approval code, and the phone's client and screen state are Rust as well, so most behavior is tested by `cargo test` without a device. The TypeScript package in `packages/agent-client/` remains the client of the desktop prototype window and the host test client.
+Keep shareable behavior in Rust. Both execution modes call the same Rust session-view and approval code, and the phone's client and screen state are Rust as well, so most behavior is tested by `cargo test` without a device. The desktop prototype window and the host test client move onto the same Rust client through a Node binding in step N2b, leaving the TypeScript package in `packages/agent-client/` an adapter that translates its interface.
 
 ## Implementation order
 
@@ -37,7 +37,7 @@ flowchart TD
     S8["8 · Full prototype<br/>Demonstrate both modes<br/>Desktop and phone act on the same session"]
     S2b["2b · Parallel<br/>Prove on-device execution<br/>On a native shell"]
     SN1["N1 · Wire types<br/>Built"]
-    SN1b["N2–N4 · Rust core<br/>Client, presenter"]
+    SN1b["N2–N4 · Rust core<br/>Client, desktop on it, presenter"]
     SN2["N5–N6 · Native shells<br/>Compose and UIKit, first shell before 7"]
     SN7["N7 · Retire mobile/"]
     S5b["5b · Parallel<br/>Integrate the desktop app<br/>Supported prototype sessions"]
