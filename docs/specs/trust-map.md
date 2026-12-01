@@ -440,6 +440,7 @@ kind then has one rule instead of two that could disagree.
 `verified-by: bravebot_agent::workspace::volume::unknown_is_not_cached_and_no_ctime_means_no_entry`
 `verified-by: bravebot_agent::workspace::volume::an_unreported_flag_on_the_roots_volume_takes_the_volume_answer`
 `verified-by: bravebot_agent::workspace::volume::an_unreported_directory_on_another_volume_is_unknown`
+`verified-by: bravebot_agent::workspace::volume::a_host_with_no_volume_id_answers_each_root_for_itself`
 `verified-by: bravebot_agent::workspace::a_memory_under_a_subdirectory_is_recorded_by_that_directorys_answer`
 `verified-by: bravebot_agent::workspace::a_writer_reservation_under_a_subdirectory_follows_that_directorys_answer`
 `verified-by: bravebot_agent::workspace::the_trust_map_follows_the_casefold_flag_of_the_directory_below_the_workspace`
