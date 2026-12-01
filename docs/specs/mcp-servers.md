@@ -388,6 +388,9 @@ not written through ([STATE-1](state-directory.md#STATE-1)).
 `verified-by: bravebot_cli::mcp::a_link_made_while_the_question_waits_is_not_written_through`
 `verified-by: bravebot_cli::mcp::a_link_made_after_the_check_and_before_the_write_is_not_written_through`
 `verified-by: bravebot_agent::home::a_replacement_in_a_judged_directory_follows_no_link_to_it`
+`verified-by: bravebot_agent::home::a_replacement_in_a_judged_directory_writes_through_no_link_planted_at_a_guessable_name`
+`verified-by: bravebot_agent::home::a_temporary_file_in_a_judged_directory_is_not_created_at_a_taken_name`
+`verified-by: bravebot_agent::home::a_judged_directory_with_every_temporary_name_taken_fails_the_write`
 `verified-by: bravebot_config::import::a_destination_requests_a_server_once_and_withdraws_only_it`
 `verified-by: bravebot_cli::running::a_server_enabled_in_a_checkout_is_requested_there_until_disabled`
 `verified-by: bravebot_agent::servers::a_requested_name_that_is_not_an_alias_is_shown_quoted_with_its_escapes`
