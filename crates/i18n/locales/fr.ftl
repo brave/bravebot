@@ -4555,6 +4555,7 @@ open-takes =
     /open liste les liens de la dernière réponse, /open <numéro>, /open <adresse> ou /open <chemin>
     en ouvre un, et /open edit <numéro> ou /open edit <chemin> ouvre un fichier dans votre éditeur
 panel-session = Session
+panel-worktree = Arbre de travail
 panel-model = Modèle
 panel-goal = Objectif
 panel-goal-paused = suspendu

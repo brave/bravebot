@@ -832,7 +832,7 @@ fn the_panel_follows_each_toggle_at_once_and_escape_keeps_them_at_rest_and_while
         assert!(the_panel_draws(&buffer, context), "{running}: Space");
         assert!(matches!(session.picking(), Some(Picking::Sidebar(_))));
 
-        for _ in 0..6 {
+        for _ in 0..7 {
             send(&mut session, KeyCode::Down);
         }
         let buffer = send(&mut session, KeyCode::Enter);
