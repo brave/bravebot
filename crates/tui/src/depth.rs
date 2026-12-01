@@ -64,6 +64,13 @@ thread_local! {
     static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
+/// Whether this terminal cannot draw 24-bit colour: Apple's Terminal at or below build 455 that
+/// does not claim it can. A picture drawn in blocks of colour is not drawn there
+/// ([`crate::preview`]).
+pub(crate) fn limited() -> bool {
+    needed()
+}
+
 /// Whether frames are reduced to the 256-colour palette in this terminal.
 fn needed() -> bool {
     #[cfg(test)]
