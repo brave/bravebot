@@ -1656,6 +1656,37 @@ fn a_word_that_is_not_a_listed_name_reaches_the_model() {
     }
 }
 
+/// ACP-13, CMD-2. The text is trimmed as the terminal trims a line: `/status` followed by a
+/// newline and `/compact` after a space are commands, run with no model request.
+///
+/// Rejects: a dispatch that reads the text untrimmed, which sends these to the model.
+#[test]
+fn a_command_is_read_as_the_terminal_reads_a_line() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for (name, words, said) in [
+        ("status-newline", "/status\n", "Turns: 0"),
+        (
+            "compact-space",
+            " /compact",
+            "there is nothing to summarise yet",
+        ),
+    ] {
+        let (made, done, texts) =
+            prompt_once(&format!("slash-trim-{name}"), commands_on(), text(words));
+        assert_eq!(made, 0, "{words:?} reached the model: {texts:?}");
+        assert_eq!(
+            done["result"]["stopReason"], "end_turn",
+            "{words:?}: {done}"
+        );
+        assert!(
+            texts.iter().any(|said_text| said_text.contains(said)),
+            "{words:?}: {texts:?}"
+        );
+    }
+}
+
 /// ACP-13. With the setting off the same `/status` is text for the model.
 ///
 /// Rejects: a dispatch that does not read the setting.

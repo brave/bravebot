@@ -64,6 +64,7 @@ pub mod scope;
 pub mod selector;
 #[path = "../../ui-files/src/short_name.rs"]
 mod short_name;
+pub mod slash_word;
 pub mod slot;
 #[cfg(verus_keep_ghost)]
 mod spec;

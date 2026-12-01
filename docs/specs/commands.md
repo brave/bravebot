@@ -116,7 +116,9 @@ the bare word means where it means something of its own, rather than by doing no
 
 The same rule reads the editor's available commands ([ACP-13](acp.md#ACP-13)): the word is the
 whole first word of the prompt's first text block, an argument follows a space, and `/statuses` is
-text.
+text. The line is trimmed first, in the terminal and for the editor alike, by the one function
+`bravebot_core::slash_word::argument_to`, so `/status` followed by a newline and ` /compact` are
+commands in both.
 
 **Why.** The set of words this program claims is taken out of the language a person can use to
 talk to the planner, so it is claimed as narrowly as possible: asking how a command works must

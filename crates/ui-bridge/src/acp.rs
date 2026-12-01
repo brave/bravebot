@@ -442,21 +442,14 @@ impl Acp {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let mut work = match turn_params(&session, params.get("prompt")) {
-            Ok(turn) => match self
-                .slash_commands
-                .then(|| slash_command(params.get("prompt")))
-                .flatten()
-            {
-                Some((run, argument)) => Work::Command(run, argument),
-                None => Work::Turn(turn),
-            },
+        let turn = match turn_params(&session, params.get("prompt")) {
+            Ok(turn) => turn,
             Err(message) => {
                 self.lock().reply(id, Err((INVALID_PARAMS, message)));
                 return;
             }
         };
-        let trust = {
+        let (work, trust) = {
             let mut shared = self.lock();
             let Some(held) = shared.sessions.get_mut(&session) else {
                 shared.reply(id, Err((INVALID_PARAMS, "unknown session".into())));
@@ -469,6 +462,15 @@ impl Acp {
                 );
                 return;
             }
+            // Read only once no prompt is running (ACP-13).
+            let mut work = match self
+                .slash_commands
+                .then(|| slash_command(params.get("prompt")))
+                .flatten()
+            {
+                Some((run, argument)) => Work::Command(run, argument),
+                None => Work::Turn(turn),
+            };
             held.prompt = Some(id);
             held.cancelled = false;
             // A new id for each prompt, made before a trust question can hold the turn back, so
@@ -482,10 +484,11 @@ impl Acp {
                 say(&mut shared, &session, &note);
             }
             say_crash_reports_once(&mut shared, &session);
-            shared
+            let trust = shared
                 .unasked
                 .remove(&session)
-                .map(|keeping| (directory, keeping))
+                .map(|keeping| (directory, keeping));
+            (work, trust)
         };
         if let Some((directory, keeping)) = trust {
             let mut shared = self.lock();
@@ -793,24 +796,24 @@ fn fenced(text: &str) -> String {
 ///
 /// A pure function of the editor's own `session/prompt` blocks and the fixed table: only the first
 /// block, and only when it is a text block, is read, and only for a name in [`SLASH_COMMANDS`]
-/// that is the whole first word, followed by the end of the text or a space (CMD-2). The argument
-/// is the rest of that text, trimmed (CMD-5). `/status` takes none, so `/status` followed by words
-/// is text, as in the terminal. Nothing a model wrote, a tool returned or a transcript holds comes
-/// through here: this reads the prompt the editor sent, and the result is carried out by
-/// [`Acp::run_command`] and never read back.
+/// that is the whole first word, followed by the end of the text or a space (CMD-2). The text is
+/// read as the terminal reads a line, by [`bravebot_core::slash_word`], so a leading space or a
+/// trailing newline does not defeat a command, and the argument is the rest, trimmed (CMD-5). A
+/// command with no input hint takes no argument, so `/status` followed by words is text, as in the
+/// terminal. Nothing a model wrote, a tool returned or a transcript holds comes through here: this
+/// reads the prompt the editor sent, and the result is carried out by [`Acp::run_command`] and
+/// never read back.
 fn slash_command(blocks: Option<&Value>) -> Option<(Run, String)> {
     let first = blocks?.as_array()?.first()?;
     if first.get("type").and_then(Value::as_str) != Some("text") {
         return None;
     }
-    let line = first.get("text")?.as_str()?.strip_prefix('/')?;
-    let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
-    let argument = rest.trim();
-    let command = SLASH_COMMANDS.iter().find(|command| command.name == word)?;
-    match command.run {
-        Run::Status if !argument.is_empty() => None,
-        run => Some((run, argument.to_string())),
-    }
+    let line = first.get("text")?.as_str()?;
+    SLASH_COMMANDS.iter().find_map(|command| {
+        let argument = bravebot_core::slash_word::argument_to(line, &format!("/{}", command.name))?;
+        bravebot_core::slash_word::is_the_command(argument, command.hint.is_some())
+            .then(|| (command.run, argument.to_string()))
+    })
 }
 
 /// What `/status` says in an editor: the lines of the `session.report.status` answer the bridge
@@ -2762,7 +2765,7 @@ mod tests {
     /// carried unchanged (a control character in the file is not pictured, a markdown image is not
     /// cut: the editor draws a diff of file text, not a message). No question was put for the write
     /// (acceptEdits answers it), and the update is still paired to its start. The regression it
-    /// rejects is an update with the status alone, which is what the editor was sent before.
+    /// rejects is an update with the status alone, which leaves the editor no diff to draw.
     #[test]
     fn a_landed_write_sends_the_editor_a_diff_of_the_file() {
         let (shared, written) = editor_in_work();

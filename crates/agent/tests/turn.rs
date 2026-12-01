@@ -11673,6 +11673,29 @@ fn a_write_over_a_file_that_is_not_text_carries_no_text() {
     assert_eq!(finished[0].texts, None, "the old text is not known");
 }
 
+/// Issue 3477: a landed `edit_file` carries the whole file as it was before the edit and as it is
+/// after, not only the passage it replaced. The regression it rejects is an edit that lands and
+/// finishes with no texts, which leaves the editor no diff to draw.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_edit_file_call_carries_the_old_and_new_text_of_the_file() {
+    let scratch = Scratch::new("edit-file-texts");
+    std::fs::write(scratch.path.join("a.txt"), "keep\nold\ntail\n").unwrap();
+    let finished = finished_calls_of(
+        &scratch,
+        vec![tool_request_2(
+            "edit_file",
+            r#"{"path":"a.txt","old_text":"old","new_text":"new"}"#,
+        )],
+    );
+
+    assert_eq!(finished.len(), 1, "{finished:?}");
+    assert!(finished[0].written.is_some(), "the edit landed");
+    let texts = finished[0].texts.as_ref().expect("an edited file");
+    assert_eq!(texts.old.as_deref(), Some("keep\nold\ntail\n"));
+    assert_eq!(texts.new, "keep\nnew\ntail\n");
+}
+
 /// An approved edit replaces only the passage it named, leaving the rest of the file alone.
 #[test]
 fn an_approved_edit_changes_only_the_matched_passage() {

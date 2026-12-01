@@ -68,7 +68,8 @@ runs it in Brave Bot, and no model request is made for it. `/status` says the se
 directory, model, agent, permission mode, sandbox mode, turns and tokens. `/compact` shortens the
 conversation and says what it kept. Each answer is a message in the conversation.
 
-Other words stay text for the model: `/statuses`, `/model`, `/add-dir`, `/status please`, and a
+The text is trimmed first, as the terminal trims a line, so a leading space or a trailing newline
+does not stop a command. Other words stay text for the model: `/statuses`, `/model`, `/add-dir`, `/status please`, and a
 command word that is not at the start of the first text block. A command sent while a prompt is
 running is refused as a second prompt is. Bypass stays unreachable from the editor.
 

@@ -340,8 +340,10 @@ the agent as [ACP-1](#ACP-1) describes it.
 
 **The dispatch.** With the setting on, a `session/prompt` is a command when its first block is a
 text block whose text is `/` and the whole name of a command in the list, then the end of the text
-or a space ([CMD-2](commands.md#CMD-2)). The argument is the rest, trimmed. `/status` takes none,
-so `/status` followed by words is text. `/statuses`, `/model` and a name not in the list are text
+or a space ([CMD-2](commands.md#CMD-2)). The text is trimmed first, as the terminal trims a line,
+so a leading space or a trailing newline does not stop a command, and the one function that reads
+it is `bravebot_core::slash_word::argument_to`, which the terminal's command table calls too. The
+argument is the rest, trimmed. `/status` takes none, so `/status` followed by words is text. `/statuses`, `/model` and a name not in the list are text
 and go to the model as a prompt does, and so is a listed name that is not in the first block.
 `/compact` takes the argument as the focus ([CMD-34](commands.md#CMD-34)). The table that
 advertises the commands is the table the dispatch reads, so a word is run only if it was advertised.
@@ -379,6 +381,9 @@ field is empty, as the emptiness check of `say()` is.
 `verified-by: bravebot_ui_bridge::acp::a_status_command_runs_without_a_model_request`
 `verified-by: bravebot_ui_bridge::acp::a_compact_command_runs_without_a_model_turn`
 `verified-by: bravebot_ui_bridge::acp::a_word_that_is_not_a_listed_name_reaches_the_model`
+`verified-by: bravebot_ui_bridge::acp::a_command_is_read_as_the_terminal_reads_a_line`
+`verified-by: bravebot_core::slash_word::the_word_is_whole_and_the_line_is_trimmed`
+`verified-by: bravebot_core::slash_word::a_command_without_an_argument_is_not_typed_when_words_follow`
 `verified-by: bravebot_ui_bridge::acp::a_status_word_is_text_when_the_setting_is_off`
 `verified-by: bravebot_ui_bridge::acp::a_command_in_a_later_block_is_text`
 `verified-by: bravebot_ui_bridge::acp::a_command_while_a_prompt_runs_is_refused_like_a_second_prompt`
