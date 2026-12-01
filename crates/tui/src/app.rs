@@ -2943,8 +2943,9 @@ fn watch_files(
 /// The watcher reads each plugin's `file-changed` hooks once, with the tree digest the record held
 /// then. It is built again, and the old one is dropped, which stops its thread (HOOK-2). Where a
 /// plugin's files changed, what the session answered about its hooks is dropped first, so each hook
-/// is asked about again. The commands that only flip the enabled flag leave the answers: their
-/// files are the ones answered for (PLUGIN-11).
+/// is asked about again. Which changes drop them is decided in the agent, where the desktop Plugins
+/// page asks the same question ([`bravebot_agent::plugin_hooks::Answers::after_plugin_change`]); the
+/// commands that only flip the enabled flag leave the answers (PLUGIN-11).
 ///
 /// What is compared is the command's own result, and the name it carries is one the plugin
 /// commands accepted as a plugin's name. A name that matched nothing drops nothing.
@@ -2958,9 +2959,9 @@ fn after_a_plugin_command(
     let Some(changed) = changed else {
         return;
     };
-    if let crate::plugin_command::Changed::Files(name) = changed {
-        account.plugin_hook_answers().forget_plugin(name);
-    }
+    account
+        .plugin_hook_answers()
+        .after_plugin_change(&changed.plugin, changed.change);
     // The old watcher is dropped when it is replaced, which tells its thread to stop.
     *watching = watch_files(home, directory, account);
 }

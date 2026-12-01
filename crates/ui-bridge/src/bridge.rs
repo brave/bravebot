@@ -681,11 +681,17 @@ impl Bridge {
             "connectors.remove" => crate::connectors::remove(request),
             "hooks.inspect" => crate::hooks::inspect(),
             "plugins.list" => crate::plugins::list(),
-            "plugins.enable" => crate::plugins::set_enabled(request, true),
-            "plugins.disable" => crate::plugins::set_enabled(request, false),
-            "plugins.remove" => crate::plugins::remove(request),
-            "plugins.add" => self.plugin_jobs.add(request, &self.emitter),
-            "plugins.update" => self.plugin_jobs.update(request, &self.emitter),
+            "plugins.enable" => crate::plugins::set_enabled(request, true, &self.accounts()),
+            "plugins.disable" => crate::plugins::set_enabled(request, false, &self.accounts()),
+            "plugins.remove" => crate::plugins::remove(request, &self.accounts()),
+            "plugins.add" => {
+                let sessions = self.accounts();
+                self.plugin_jobs.add(request, &self.emitter, sessions)
+            }
+            "plugins.update" => {
+                let sessions = self.accounts();
+                self.plugin_jobs.update(request, &self.emitter, sessions)
+            }
             "plugins.reply" => self.plugin_jobs.reply(request),
             "plugins.cancel" => self.plugin_jobs.cancel(request),
             "effort.get" => {
@@ -5062,6 +5068,16 @@ impl Bridge {
         })
     }
 
+    /// The account of every session open now, which holds what that session answered about
+    /// plugin hooks. A plugin belongs to the person, not to a session, so a change to one reaches
+    /// them all (PLUGIN-9).
+    fn accounts(&self) -> Vec<bravebot_agent::chatgpt::AccountSession> {
+        self.open
+            .values()
+            .map(|open| open.account.clone())
+            .collect()
+    }
+
     fn mint(&mut self, session: Open) -> String {
         self.next_handle += 1;
         let handle = format!("s{}", self.next_handle);
@@ -9142,6 +9158,10 @@ mod link_tests;
 #[cfg(test)]
 #[path = "account_session_tests.rs"]
 mod account_session_tests;
+
+#[cfg(test)]
+#[path = "plugin_answers_tests.rs"]
+mod plugin_answers_tests;
 
 #[cfg(test)]
 #[path = "published_tests.rs"]

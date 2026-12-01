@@ -499,6 +499,13 @@ nobody saw.
 `verified-by: bravebot_tui::confirm::plugin::update::the_prompt_shows_each_part_added_removed_and_changed_with_both_commits`
 `verified-by: bravebot_tui::confirm::plugin::update::the_difference_leaves_out_what_is_equal_and_pairs_a_change`
 `verified-by: bravebot_agent::plugin_hooks::forgetting_a_plugin_drops_only_its_answers`
+`verified-by: bravebot_agent::plugin_hooks::an_add_drops_the_plugins_answers_and_no_others`
+`verified-by: bravebot_agent::plugin_hooks::an_update_that_replaced_the_plugin_drops_its_answers`
+`verified-by: bravebot_agent::plugin_hooks::an_update_that_changed_nothing_keeps_the_answers`
+`verified-by: bravebot_agent::plugin_hooks::a_remove_drops_the_plugins_answers_and_no_others`
+`verified-by: bravebot_ui_bridge::plugins::the_pages_add_and_a_replacing_update_drop_the_answers_and_an_unchanged_update_keeps_them`
+`verified-by: bravebot_ui_bridge::plugins::the_pages_remove_drops_every_open_sessions_answers_and_a_flag_change_keeps_them`
+`verified-by: bravebot_ui_bridge::plugin_answers_tests::the_plugins_page_drops_every_open_sessions_answers_on_a_remove_and_keeps_them_on_a_flag_change`
 `verified-by: bravebot_tui::plugin_watch_tests::add_drops_the_answers_about_the_plugin`
 `verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_answers_about_the_plugin`
 `verified-by: bravebot_tui::plugin_watch_tests::remove_drops_the_answers_about_the_plugin`
@@ -542,7 +549,11 @@ nothing new: a part whose digest equals the one answered for is as approved as b
 part asks as [PLUGIN-7](#PLUGIN-7) says. Each is a person's own action ([PLUGIN-1](#PLUGIN-1)): the
 typed command, or the switch on the desktop Plugins page, which asks nothing either. A newly
 installed plugin is enabled. The full-screen interface keeps the answers its session gave about the
-plugin's hooks across either command, since an incognito session holds a yes nowhere else.
+plugin's hooks across either command, since an incognito session holds a yes nowhere else. The
+Plugins page does the same for every session open in its window. Both decide it in one place,
+`Answers::after_plugin_change` in the agent: an add, an update that replaced the plugin and a remove
+drop the answers about the plugin, and an enable, a disable and an update that found nothing to
+replace keep them.
 
 **Why.** A person who wants a plugin out of the way for a while should not have to remove it and answer
 every question again.
@@ -556,6 +567,7 @@ every question again.
 `verified-by: bravebot_agent::plugin_sources::an_enabled_plugin_offers_its_skill_and_definition_and_a_disabled_one_offers_nothing`
 `verified-by: bravebot_tui::plugin_command::remove_enable_and_disable_act_without_a_question_and_miss_in_words`
 `verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_keep_the_answers_the_session_gave`
+`verified-by: bravebot_agent::plugin_hooks::an_enable_and_a_disable_keep_the_answers`
 `verified-by: bravebot_ui_bridge::plugins::disabling_then_enabling_flips_only_enabled`
 
 <a id="PLUGIN-12"></a>

@@ -129,14 +129,57 @@ impl Answers {
     }
 
     /// Drop every answer this session gave about a hook of `plugin`, a yes and a no alike, so each
-    /// of its hooks is asked about again. For a front end that installs, updates or removes a
-    /// plugin while the session lives (PLUGIN-9). Answers about other plugins stay, and so do the
-    /// lines in `hooks-approved`, which the plugin commands withdraw themselves.
-    pub fn forget_plugin(&self, plugin: &str) {
+    /// of its hooks is asked about again. Answers about other plugins stay, and so do the lines in
+    /// `hooks-approved`, which the plugin commands withdraw themselves.
+    fn forget_plugin(&self, plugin: &str) {
         self.said
             .lock()
             .unwrap_or_else(|held| held.into_inner())
             .retain(|_, (about, _)| about != plugin);
+    }
+
+    /// What a front end does with this session's answers after `change` was made to `plugin`: drops
+    /// the answers about it where its files were written or removed, since each of its hooks is
+    /// then for a tree that may no longer be there, and keeps them otherwise (PLUGIN-9,
+    /// PLUGIN-11). The one place that maps a change to what is dropped, so the terminal and the
+    /// desktop Plugins page treat a change alike.
+    pub fn after_plugin_change(&self, plugin: &str, change: PluginChange) {
+        if change.writes_the_files() {
+            self.forget_plugin(plugin);
+        }
+    }
+}
+
+/// What a person's `/plugin` command or Plugins-page action did to one plugin that succeeded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginChange {
+    /// The plugin was installed.
+    Added,
+    /// An update ran. Only one that replaced the plugin changed it.
+    Updated(plugins::Updated),
+    /// The plugin's directory and record were deleted.
+    Removed,
+    /// The enabled flag was set. The files are as they were.
+    Enabled,
+    /// The enabled flag was cleared. The files are as they were.
+    Disabled,
+}
+
+impl PluginChange {
+    /// Whether anything about the plugin changed: false for an update that found the installed
+    /// tree already current.
+    pub fn changed_something(self) -> bool {
+        !matches!(self, Self::Updated(plugins::Updated::Unchanged { .. }))
+    }
+
+    /// Whether the plugin's directory and record were written or removed, so an answer given for
+    /// its earlier files no longer stands. An enable or a disable writes only the flag, and the
+    /// files are the ones answered for (PLUGIN-11).
+    fn writes_the_files(self) -> bool {
+        matches!(
+            self,
+            Self::Added | Self::Removed | Self::Updated(plugins::Updated::Replaced)
+        )
     }
 }
 
@@ -556,6 +599,84 @@ mod tests {
         );
         answers.forget_plugin("absent");
         assert_eq!(answers.said(&other), Some(true));
+    }
+
+    /// Answers holding a yes and a no about `demo` and a yes about `demo-two`, after `change` was
+    /// made to `demo`: whether each of the three is still held.
+    fn held_after(change: PluginChange) -> (bool, bool, bool) {
+        let answers = Answers::default();
+        let argv = ["/x".to_string()];
+        let yes = Digest::of("demo", "turn-started", &argv, "aa");
+        let no = Digest::of("demo", "turn-finished", &argv, "aa");
+        let other = Digest::of("demo-two", "turn-started", &argv, "aa");
+        answers.note("demo", yes, true);
+        answers.note("demo", no, false);
+        answers.note("demo-two", other, true);
+
+        answers.after_plugin_change("demo", change);
+
+        (
+            answers.said(&yes) == Some(true),
+            answers.said(&no) == Some(false),
+            answers.said(&other) == Some(true),
+        )
+    }
+
+    /// PLUGIN-9: an add drops what the session answered about the plugin, a yes and a no, and
+    /// nothing about another plugin.
+    ///
+    /// Rejects: an add that keeps the answers, which would honour a yes for files that were
+    /// written since, and one that drops every plugin's.
+    #[test]
+    fn an_add_drops_the_plugins_answers_and_no_others() {
+        assert_eq!(held_after(PluginChange::Added), (false, false, true));
+    }
+
+    /// PLUGIN-9: an update that replaced the plugin drops its answers, and no other plugin's.
+    ///
+    /// Rejects: an update that is treated as a flag change and keeps the answers.
+    #[test]
+    fn an_update_that_replaced_the_plugin_drops_its_answers() {
+        assert_eq!(
+            held_after(PluginChange::Updated(plugins::Updated::Replaced)),
+            (false, false, true)
+        );
+    }
+
+    /// PLUGIN-9: an update that found the installed tree current changes nothing, so it drops
+    /// nothing and a front end has nothing to bring up to date.
+    ///
+    /// Rejects: dropping on every update, which asks the person again about files they already
+    /// answered for, and reporting an unchanged update as a change.
+    #[test]
+    fn an_update_that_changed_nothing_keeps_the_answers() {
+        for newer_commit in [false, true] {
+            let change = PluginChange::Updated(plugins::Updated::Unchanged { newer_commit });
+            assert_eq!(held_after(change), (true, true, true));
+            assert!(!change.changed_something());
+        }
+        assert!(PluginChange::Updated(plugins::Updated::Replaced).changed_something());
+        assert!(PluginChange::Added.changed_something());
+    }
+
+    /// PLUGIN-9: a remove drops what the session answered about the plugin, and no other plugin's.
+    ///
+    /// Rejects: a remove that keeps the answers, so a plugin installed again under the name with
+    /// the same files is not asked about.
+    #[test]
+    fn a_remove_drops_the_plugins_answers_and_no_others() {
+        assert_eq!(held_after(PluginChange::Removed), (false, false, true));
+    }
+
+    /// PLUGIN-11: an enable and a disable write only the flag, so the answers given for the files
+    /// stand.
+    ///
+    /// Rejects: a mapping that drops on any change, which asks again after a disable and an
+    /// enable.
+    #[test]
+    fn an_enable_and_a_disable_keep_the_answers() {
+        assert_eq!(held_after(PluginChange::Enabled), (true, true, true));
+        assert_eq!(held_after(PluginChange::Disabled), (true, true, true));
     }
 
     /// PLUGIN-7, PLUGIN-9: a hook read before the plugin was updated is stopped with no question and
