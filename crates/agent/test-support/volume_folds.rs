@@ -10,6 +10,10 @@
     clippy::expect_used,
     reason = "a probe that unwraps fails at the line that did"
 )]
+#![expect(
+    clippy::panic,
+    reason = "a probe that cannot read the volume fails the test"
+)]
 
 use std::collections::BTreeMap;
 use std::fs;
