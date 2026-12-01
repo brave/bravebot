@@ -383,7 +383,10 @@ fn each_list_the_state_holds_moves_its_own_field_of_the_scope() {
     widened_by(
         &|bridge, handle| {
             let state = &bridge.open[handle].state;
-            state.lock().unwrap().directories.push("/work/lib".into());
+            let folder = tempfile::tempdir().unwrap();
+            let held =
+                bravebot_agent::ScratchDirectory::observed(folder.path().to_path_buf()).unwrap();
+            state.lock().unwrap().directories.push(held);
         },
         Field::Directories,
     );

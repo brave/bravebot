@@ -5607,6 +5607,89 @@ mod tests {
         assert!(!found_in(&moved, "bravebot-probe-moved", &recorded()));
     }
 
+    /// A fresh canonical directory under the test scratch area, for the reopen tests below.
+    #[cfg(unix)]
+    fn reopen_fixture(name: &str) -> PathBuf {
+        let directory = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&directory).ok();
+        std::fs::create_dir_all(&directory).unwrap();
+        directory.canonicalize().unwrap()
+    }
+
+    /// SANDBOX-18, TRUST-9: a reopen of a name that now leads to a directory other than the one the
+    /// record holds is refused before anything is recorded. The directory is not left out of the
+    /// search for programs (SANDBOX-30) and is not opened. Rejects a reopen that records the
+    /// directory in the programs list before it compares identities.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_reopen_leaves_no_programs_entry_and_opens_nothing() {
+        let root = reopen_fixture("reopen-refused-root");
+        let relinked = reopen_fixture("reopen-refused-relinked");
+        let other = reopen_fixture("reopen-refused-other");
+        let recorded_for_other = ScratchDirectory::observed(other).unwrap().identity();
+        let workspace = Workspace::new(&root).unwrap();
+
+        let refused =
+            workspace.reopen_directory(&relinked.display().to_string(), recorded_for_other);
+
+        assert!(
+            matches!(refused, Err(WorkspaceError::Invalid { .. })),
+            "a name leading to another directory than the recorded one was reopened: {refused:?}"
+        );
+        assert!(
+            !bravebot_sandbox::programs::registered().contains(&relinked),
+            "a refused reopen left the directory in the programs list"
+        );
+        assert!(
+            !workspace.added_directories().contains(&relinked),
+            "a refused reopen opened the directory"
+        );
+
+        let identity = ScratchDirectory::observed(relinked.clone())
+            .unwrap()
+            .identity();
+        workspace
+            .reopen_directory(&relinked.display().to_string(), identity)
+            .unwrap();
+        assert!(
+            bravebot_sandbox::programs::registered().contains(&relinked),
+            "an accepted reopen did not record the directory"
+        );
+    }
+
+    /// SANDBOX-18: a directory already open under a name is still refused when the record holds
+    /// another identity for it, so a record for one directory cannot be satisfied by a different
+    /// directory opened at the same path earlier in the session. Rejects a reopen that returns
+    /// early for an open directory without comparing identities.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_directory_is_refused_by_a_reopen_whose_record_holds_another_identity() {
+        let root = reopen_fixture("reopen-open-root");
+        let open = reopen_fixture("reopen-open-added");
+        let other = reopen_fixture("reopen-open-other");
+        let recorded_for_other = ScratchDirectory::observed(other).unwrap().identity();
+        let workspace = Workspace::new(&root).unwrap();
+        workspace
+            .open_directory(&open.display().to_string())
+            .unwrap();
+
+        let refused = workspace.reopen_directory(&open.display().to_string(), recorded_for_other);
+
+        assert!(
+            matches!(refused, Err(WorkspaceError::Invalid { .. })),
+            "an open directory was reopened against the identity of another: {refused:?}"
+        );
+        let refused_for_none = workspace.reopen_directory(&open.display().to_string(), None);
+        assert!(
+            matches!(refused_for_none, Err(WorkspaceError::Invalid { .. })),
+            "an open directory was reopened against a record that held no identity"
+        );
+        let identity = ScratchDirectory::observed(open.clone()).unwrap().identity();
+        workspace
+            .reopen_directory(&open.display().to_string(), identity)
+            .unwrap();
+    }
+
     /// SANDBOX-30: a session opened in a subdirectory of a checkout also leaves out the checkout, so
     /// a program planted in that checkout's `bin`, first on `PATH`, is not the one started
     /// unconfined. The directory a session opens, adds and moves to each record it. Rejects a

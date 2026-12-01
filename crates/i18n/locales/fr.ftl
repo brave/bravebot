@@ -2917,6 +2917,7 @@ turn-cancelled = tour { $turn } annulé
 ## Reprendre une session qui tournait ailleurs, ou sur autre chose
 
 session-reopen-failed = impossible de rouvrir { $directory } : { $problem }
+session-reopen-not-the-recorded-directory = ce nom ne mène plus au répertoire que cette session avait ajouté, il n'a donc pas été ouvert
 session-checkout-not-restored =
     { $count ->
         [one] le checkout { $ids } était gardé par cette session mais n'est plus où il a été créé, il n'est donc pas listé

@@ -1907,8 +1907,23 @@ name already changed when a line's confinement is built is given no row. A direc
 or is a credential location is judged as before, by where its name leads. Where no identity is
 recorded, as on Windows, the name is held to being a directory and not a link, so a directory made
 in place of the original is given the row. The file tools hold the name the workspace stored and
-do not follow a link made later. The interval between the check and the sandbox opening the row
-remains: a name relinked in it is not caught, as for the scratch directory.
+do not follow a link made later.
+
+The session's record keeps the device and inode of each added directory beside its name, and a
+resume reopens a directory only where its name leads to the identity the record holds. The
+identity is compared where the name resolves at the resume, so a name moved aside and replaced by
+a link to another directory between the sessions does not open that directory. A name that leads
+to another directory, to a link or a file, or to nothing is reported with the note given to a
+directory that cannot be reopened, and gets no session directory row, no writable root and no
+keep-out. A record that holds no identity for a name, as one written before identities were kept,
+restores nothing on a platform that reads an identity and is reported the same way, since a resume
+asks nothing and has nothing to compare the name with. Where no identity is read, as on Windows, a
+resume holds the name to being a directory and not a link. The other directories the record holds
+are reopened. The desktop holds the identity of each folder from when it was opened, added or
+restored, reopens each folder for a turn by that identity, and writes that held identity when it
+saves, so a folder whose name was replaced while the window was open is not recorded as the
+replacement. The interval between the check and the sandbox opening the row remains: a name
+relinked in it is not caught, as for the scratch directory.
 
 A stage's program is git where the file it resolved to, with its links followed, is named `git`, or
 `git.exe` in any case on Windows, and lies beneath none of the rows the stage writes and none of the
@@ -2078,6 +2093,14 @@ and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
 `verified-by: bravebot_agent::confine::an_added_directory_made_again_by_a_program_does_not_stop_the_stages_after`
 `verified-by: bravebot_agent::tools::tests::arguments::a_turns_confinement_holds_each_session_directory_to_the_one_the_workspace_recorded`
 `verified-by: bravebot_tui::sessions::a_resumed_session_holds_the_directory_it_reopened_to_the_directory_it_reopened`
+`verified-by: bravebot_tui::sessions::a_directory_relinked_since_is_reported_on_resume_and_not_reopened`
+`verified-by: bravebot_tui::sessions::a_record_with_no_identity_for_a_directory_does_not_reopen_it`
+`verified-by: bravebot_session::sessions::a_record_keeps_the_identity_of_each_added_directory_and_reopens_it`
+`verified-by: bravebot_session::sessions::a_record_written_before_directory_identities_loads_and_is_not_reopened`
+`verified-by: bravebot_agent::workspace::a_refused_reopen_leaves_no_programs_entry_and_opens_nothing`
+`verified-by: bravebot_agent::workspace::an_open_directory_is_refused_by_a_reopen_whose_record_holds_another_identity`
+`verified-by: bravebot_ui_bridge::folders_tests::a_resumed_folder_whose_name_was_relinked_is_neither_opened_nor_writable`
+`verified-by: bravebot_ui_bridge::folders_tests::a_save_records_the_identity_the_folder_had_when_it_was_opened_not_the_replacement`
 `verified-by: bravebot_agent::confine::tests::a_linux_session_is_compared_to_the_credential_locations_with_case`
 `verified-by: bravebot_agent::workspace::a_directory_at_or_inside_a_credential_location_is_refused`
 `verified-by: bravebot_sandbox::rules::a_directory_at_or_inside_a_credential_location_is_inside_one_and_its_neighbours_are_not`

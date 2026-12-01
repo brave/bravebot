@@ -81,7 +81,11 @@ pub(super) fn scope_of(
         )
         .collect();
     let rules = &state.answers.rules;
-    let directories = state.directories.iter().map(|path| key(path)).collect();
+    let directories = state
+        .directory_paths()
+        .iter()
+        .map(|path| key(path))
+        .collect();
     let checkouts = state
         .kept
         .as_ref()

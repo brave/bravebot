@@ -45,7 +45,7 @@ impl Bridge {
             .get_mut(handle)
             .ok_or_else(Failure::no_such_session)?;
         if let Ok(state) = open.state.try_lock() {
-            open.folders.clone_from(&state.directories);
+            open.folders.clone_from(&state.directory_paths());
         }
         Ok(json!({
             "folders": folders_json(&open.folders),
@@ -99,7 +99,11 @@ impl Bridge {
         let canonical = workspace
             .resolve_directory(path)
             .map_err(|error| Failure::bad_request(error.to_string()))?;
-        if state.directories.contains(&canonical) {
+        if state
+            .directories
+            .iter()
+            .any(|open| open.path() == canonical)
+        {
             return Err(Failure::bad_request(format!(
                 "{} is already open in this chat",
                 canonical.display()
@@ -112,10 +116,10 @@ impl Bridge {
         // A point holds a trust map without this folder's rule, while the folder would stay open.
         state.rewind.close();
         save_if_recorded(&project, state);
-        open.folders.clone_from(&state.directories);
+        open.folders = state.directory_paths();
         Ok(json!({
             "folder": added.display().to_string(),
-            "folders": folders_json(&state.directories),
+            "folders": folders_json(&open.folders),
             // CHECKOUT-7: a folder that holds the project means no delegate gets a checkout while
             // it is open, which the terminal says as it opens one.
             "endsCheckouts": workspace.ends_checkouts(&added),
@@ -165,8 +169,8 @@ impl Bridge {
         let listed = state
             .directories
             .iter()
-            .position(|open| open == Path::new(path))
-            .map(|at| state.directories[at].clone());
+            .position(|open| open.path() == Path::new(path))
+            .map(|at| state.directories[at].path().to_path_buf());
         // A folder listed under that name is closed by taking it off the list, which is what every
         // later turn opens: the workspace here only resolves another name to one listed, and is not
         // kept, so there is nothing in it to close.
@@ -176,7 +180,7 @@ impl Bridge {
                 .close_added_directory(path)
                 .map_err(|error| Failure::bad_request(error.to_string()))?,
         };
-        state.directories.retain(|open| *open != closed);
+        state.directories.retain(|open| open.path() != closed);
         let withdrawn = state
             .answers
             .trust
@@ -186,11 +190,11 @@ impl Bridge {
         // Written now rather than at the end of the next turn: a chat that closed a folder and
         // was then closed would otherwise resume with it open and trusted.
         save_if_recorded(&project, state);
-        open.folders.clone_from(&state.directories);
+        open.folders = state.directory_paths();
         Ok(json!({
             "folder": closed.display().to_string(),
             "withdrawn": withdrawn,
-            "folders": folders_json(&state.directories),
+            "folders": folders_json(&open.folders),
             "trust": { "rules": rules_json(&state.answers.trust) },
             "rewind": rewind_json(state, &project),
         }))
@@ -228,15 +232,20 @@ pub(super) fn open_asked_about(
             reason: "no longer leads to the directory that was asked about",
         });
     }
-    record_open(state, &added);
+    record_open(state, workspace, &added);
     Ok(added)
 }
 
-/// Record `added`, open, in `state`: in its added directories, once, and in its trust map as
-/// vouched for.
-fn record_open(state: &mut State, added: &Path) {
-    if !state.directories.iter().any(|open| open == added) {
-        state.directories.push(added.to_path_buf());
+/// Record `added`, open in `workspace`, in `state`: in its added directories, once, as the
+/// directory the workspace recorded when it opened it, and in its trust map as vouched for.
+fn record_open(state: &mut State, workspace: &Workspace, added: &Path) {
+    if !state.directories.iter().any(|open| open.path() == added)
+        && let Some(opened) = workspace
+            .added_session_directories()
+            .into_iter()
+            .find(|open| open.path() == added)
+    {
+        state.directories.push(opened);
     }
     state
         .answers
@@ -261,8 +270,13 @@ fn folders_workspace(
         .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
     workspace.open_scratch(state.scratch.directory());
     for directory in &state.directories {
+        // Reopened as the directory it was, so a name replaced since is left out of this
+        // workspace as a turn leaves it out (SANDBOX-18).
         workspace
-            .add_directory(&directory.display().to_string())
+            .reopen_directory(
+                &directory.path().display().to_string(),
+                directory.identity(),
+            )
             .ok();
     }
     Ok(workspace)

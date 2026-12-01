@@ -1997,11 +1997,24 @@ stay behind because they were given for work that the brief describes only in wo
   recorded path is a folder the bot may run in without a `/cd`, and a continued conversation there
   takes its map from its record, as any resume does.
 
-  Closing it means recording the project root's identity, as [TRUST-23](trust-map.md#TRUST-23)
-  records it for a remembered answer (when the directory was made and its number on the volume), and
-  restoring the map, the vouched commands and the `/add-dir` directories only where it matches. A
-  move or rename on one volume would keep them; a copy, a restore from backup or a re-clone of the
-  same project would be asked again.
+  The directories added with `/add-dir` are no longer part of this cost. The record keeps the
+  device and inode of each beside its name, and a resume reopens one only where its name still
+  leads to that directory, so a name moved aside and replaced by a link to another directory is
+  reported, gets no row, no writable root and no keep-out, and keeps no trust rule
+  ([TRUST-9](trust-map.md#TRUST-9), [SANDBOX-18](sandboxing.md#SANDBOX-18)). A record written
+  before identities were kept restores no added directory on Unix. The interval between that check
+  and the sandbox opening the row remains, as it does for any row. A rule recorded for an added
+  directory is withdrawn by a check separate from the reopen, so a name relinked between the two
+  can keep a rule for a directory that was then refused. Nothing opens that path without
+  `/add-dir`, which asks. The desktop holds each folder's identity from when it was opened, added
+  or restored, and its save writes that held identity. The project root, the trust map and the
+  vouched commands are still restored under whatever stands at the recorded path.
+
+  Closing the rest means recording the project root's identity, as
+  [TRUST-23](trust-map.md#TRUST-23) records it for a remembered answer (when the directory was
+  made and its number on the volume), and restoring the map and the vouched commands only where it
+  matches. A move or rename on one volume would keep them; a copy, a restore from backup or a
+  re-clone of the same project would be asked again.
 
 - **A record grows with what its turns wrote over.** Every rewind point carries a copy of the
   conversation and the bytes the turn overwrote, and the whole record is rewritten after every
