@@ -509,6 +509,7 @@ fn a_delegate_crosses_in_the_agents_event_carrying_none_of_its_lines() {
 /// agent that finished, matched by its number, when delegates finish out of order and when a
 /// number is used again. An agent that already ended keeps its own note.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_finished_delegates_note_lands_on_its_own_agent() {
     use bravebot_core::delegate::DelegateId;
 
@@ -549,6 +550,7 @@ fn a_finished_delegates_note_lands_on_its_own_agent() {
 /// GROUND-3, VIEW-35: an agent marked failed because its turn ended never got a note from the
 /// driver, so its note crosses as null.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_agent_cut_off_by_the_end_of_its_turn_has_no_note() {
     let (mut reporter, events) = harness();
     reporter.delegate_started(delegation(1, "checker", "left running"));
