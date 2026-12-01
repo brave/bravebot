@@ -6482,8 +6482,7 @@ shown by running the program, or not entirely:
   opener list.
   Electron's own Windows start was run on one host, a Windows workstation (build 10.0.26200) with
   Electron 44.9.3 and Node 26.13.1, by `ui/scripts/external-open-electron-windows.test.mjs`. This is
-  a run of the real Electron binary, and no CI run of it exists yet: the step is in the `Desktop on
-  Windows` job of `ci.yml` and that job has not run it. The test registers a scheme for the current
+  a run of the real Electron binary, and the `Desktop on Windows` job of `ci.yml` runs it. The test registers a scheme for the current
   user as a `REG_EXPAND_SZ`
   command `"%NAME%\helper.cmd" "%1"` and opens an address of that scheme with `NAME` set to a
   directory a stage may write. Electron's own `shell`, with nothing removed, ran the helper for
@@ -6499,8 +6498,8 @@ shown by running the program, or not entirely:
   observed that way. `PATHEXT` was not observed in Electron's start, and is removed whatever it
   holds, as the opener does. `openPath` was not run by the test, so what Electron's `openPath`
   reads, and what happens when `SystemRoot` or `windir` is removed for it, was not observed. The
-  test fails against the application's code before this removal, which passes the names to
-  Electron's start (`USERPROFILE`, the first name tried, ran the helper). Which of the names
+  test asserts that Electron's own `shell` runs the helper through the `%NAME%` handler and that
+  `external-open.ts` does not. Which of the names
   Electron's start reads on a Windows version other than the one above, and whether
   `showItemInFolder` reads any, was not observed. The removal is a rule of the
   application's code and of those eight observed names, not a record that the other three are read.
@@ -7111,7 +7110,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_ui_bridge::opener_names::a_windows_name_is_deleted_when_it_leads_to_a_place_a_stage_may_write_and_kept_otherwise`
 `verified-by: bravebot_ui_bridge::opener_names::the_windows_names_are_the_eleven_the_terminal_opener_removes`
 `verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so ui/scripts/external-open.test.mjs, with the platform set to win32, asserts that the eleven Windows names are the ones the opener removes, that each name the agent lists is off while a stub of shell reads the environment after it has returned its promise and is set again, in its own case and spelling, once the promise has settled or the hold has passed or the call throws, that a name the agent does not list stays set, that every name held is off when the agent cannot be asked, that two calls made together do not overlap, that agentEnvironment gives a child the names that are off, and that no other platform is asked about or loses a Windows name; make check-ui runs it)`
-`verified-by: by-construction (Electron's own start on Windows is pinned by ui/scripts/external-open-electron-windows.test.mjs, which registers a REG_EXPAND_SZ handler that expands one name and asserts that Electron's own shell runs a helper in the directory the name holds and external-open.ts does not, for eight names, that USERPROFILE is set again, and that a handler written with the helper's own path still runs; it runs only on Windows with Electron installed, prints skipped elsewhere, and was run on Windows build 10.0.26200 and not yet in CI, where the Desktop on Windows job runs it)`
+`verified-by: by-construction (Electron's own start on Windows is pinned by ui/scripts/external-open-electron-windows.test.mjs, which registers a REG_EXPAND_SZ handler that expands one name and asserts that Electron's own shell runs a helper in the directory the name holds and external-open.ts does not, for eight names, that USERPROFILE is set again, and that a handler written with the helper's own path still runs; it runs only on Windows with Electron installed and prints skipped elsewhere; it was run on Windows build 10.0.26200, and the Desktop on Windows job runs it)`
 `verified-by: bravebot_cli::push_identity::a_browser_entry_that_is_not_text_is_removed_from_the_programs_started_here`
 `verified-by: bravebot_cli::push_identity::a_list_of_xdg_directories_outside_every_directory_a_stage_may_write_is_kept_for_the_programs_started_here`
 `verified-by: bravebot_bedrock::credentials::an_aws_xdg_list_of_directories_outside_every_directory_a_stage_may_write_is_kept`

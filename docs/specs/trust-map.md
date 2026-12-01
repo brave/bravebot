@@ -2747,8 +2747,9 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   volume folds case compares a trust by `fold_simple`, which joins `ſ` (U+017F) with `s`, `ı`
   (U+0131) with `i` and the Kelvin sign (U+212A) with `k`. APFS opens those as the ASCII letter and
   NTFS does not, so on NTFS `src/a.md` and `ſrc/a.md` are two files and a trust written for the
-  first decides the second, which nobody was asked about. Measured on a Windows host (Windows 11
-  build 26200, NTFS, run again on 2026-12-01 with the tests named below), the volume opens no character outside ASCII as an ASCII letter and joins 973 pairs of
+  first decides the second, which nobody was asked about. On a Windows host (Windows 11
+  build 26200, NTFS, measured by the tests named below) the volume opens no character outside
+  ASCII as an ASCII letter and joins 973 pairs of
   characters below U+10000 (1,946 characters, each in one pair only). Every one of them is joined by
   `fold_simple` and by `fold_case`, so a refusal reaches each name the volume joins and the
   direction that withholds trust has no gap. The other direction is the cost: below U+10000 the
