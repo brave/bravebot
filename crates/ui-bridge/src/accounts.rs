@@ -123,8 +123,8 @@ fn with_known_first(rows: &mut Vec<Row>, config: &Result<Config, ConfigError>, m
 /// Whether the block draws a row. The row about the gateways as a whole says only that none is set
 /// up, which is not a thing to sign in to, so it is drawn where something is wrong with them. A
 /// configuration that names no AWS account has no Bedrock account to show. The Google Cloud CLI's
-/// sign-in is the terminal's alone: the window has no way to start it and the row would be asked of
-/// nothing, so it draws none.
+/// sign-in is the terminal's alone, as is the account bravebot's own Google sign-in holds: the window
+/// has no way to start either and the rows would be asked of nothing, so it draws neither.
 fn shown(row: &Row) -> bool {
     !matches!(
         (&row.way, &row.standing),
@@ -133,7 +133,7 @@ fn shown(row: &Row) -> bool {
                 Way::Bedrock { .. },
                 Standing::NotSignedIn(Why::NoAwsAccount)
             )
-    ) && !matches!(row.way, Way::GoogleCloud)
+    ) && !matches!(row.way, Way::Google | Way::GoogleCloud)
 }
 
 /// One row as the window draws it.
@@ -145,7 +145,7 @@ fn worded(row: &Row, config: &Result<Config, ConfigError>) -> Value {
         Way::Gateways => ("gateway", None),
         Way::ChatGpt => ("chatgpt", None),
         Way::Xai => ("xai", None),
-        Way::GoogleCloud => ("google", None),
+        Way::GoogleCloud | Way::Google => ("google", None),
     };
     let standing = match &row.standing {
         Standing::SignedIn(_) => "signedIn",
@@ -216,7 +216,7 @@ fn name(way: &Way, config: &Result<Config, ConfigError>) -> String {
         Way::ChatGpt => t!(desktop_accounts_name_chatgpt).into(),
         Way::Xai => t!(desktop_accounts_name_xai).into(),
         // Never drawn: `shown` leaves the row out.
-        Way::GoogleCloud => "google".to_string(),
+        Way::GoogleCloud | Way::Google => "google".to_string(),
     }
 }
 
@@ -254,7 +254,8 @@ fn detail(standing: &Standing) -> Option<String> {
         Why::KeysUnreadable => t!(desktop_accounts_keys_unreadable),
         Why::NotChecked => t!(desktop_accounts_not_checked),
         // The row is never drawn, so it has no sentence.
-        Why::GoogleCloudNoProject
+        Why::Google(_)
+        | Why::GoogleCloudNoProject
         | Why::GoogleCloudLapsed
         | Why::GoogleCloudNoCli
         | Why::GoogleCloudTimedOut => return None,
@@ -282,7 +283,7 @@ fn command(way: &Way, standing: &Standing) -> Option<String> {
         Way::Gateways => "bravebot auth login gateway".to_string(),
         Way::ChatGpt => "bravebot auth login chatgpt".to_string(),
         Way::Xai => "bravebot auth login xai".to_string(),
-        Way::GoogleCloud => return None,
+        Way::GoogleCloud | Way::Google => return None,
     })
 }
 

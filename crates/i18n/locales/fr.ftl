@@ -483,6 +483,8 @@ doctor-ends-chatgpt-account =
     une connexion ChatGPT : émise par OpenAI pour le compte qui s'est connecté, et le jeton d'actualisation remplace le jeton d'accès sans rien demander à personne, de sorte que l'expiration du jeton d'accès met fin à cette copie et non à l'accès de ce programme ; on y met fin chez OpenAI en se déconnectant du compte ou en retirant l'accès de ce programme dans ses réglages, car `bravebot auth logout chatgpt` met fin à la garde de cette machine et laisse les jetons actifs là-bas
 doctor-ends-xai-account =
     une connexion xAI : émise par xAI pour le compte qui s'est connecté, et le jeton d'actualisation remplace le jeton d'accès sans rien demander à personne. Le jeton d'accès a été émis pour 21600 secondes, observé une fois, et ce que xAI répond à un jeton au-delà n'a pas été observé, donc son expiration est tenue pour mettre fin à cette copie et non à l'accès de ce programme. Le jeton d'actualisation prend fin quand xAI le révoque, ce que son point de révocation a fait une fois le 2026-10-26, un appel que ce programme ne fait pas, car `bravebot auth logout xai` met fin à la garde de cette machine et ne met fin à rien là-bas
+doctor-ends-google-account =
+    une connexion Google : émise par Google pour le compte qui s'est connecté, au moyen du client OAuth que cette personne a créé, et le jeton d'actualisation remplace le jeton d'accès sans rien demander à personne, de sorte que l'expiration du jeton d'accès met fin à cette copie et non à l'accès de ce programme ; on y met fin chez Google en retirant l'accès de ce programme sur la page des autorisations du compte Google, car `bravebot auth logout google` supprime le fichier enregistré sur cette machine et ne met fin à rien là-bas
 doctor-tier = niveau
 doctor-tier-delegated =
     délégué : rien n'est détenu ici, et quelque chose que ce programme ne peut usurper décide de chaque usage et peut le refuser
@@ -502,6 +504,8 @@ doctor-outlives-chatgpt-account =
     un jeton d'accès qu'OpenAI a déjà émis à partir du jeton d'actualisation : il a été refusé en quelques secondes après la révocation du jeton d'actualisation au point de révocation d'OpenAI (un compte, une révocation, un appel que ce programme ne fait pas), et on n'a pas observé si la déconnexion du compte ou le retrait de l'accès de ce programme dans ses paramètres y met fin
 doctor-outlives-xai-account =
     un jeton d'accès que xAI a déjà émis à partir du jeton d'actualisation : une requête faite juste après la révocation du jeton d'actualisation au point de révocation de xAI, un appel que ce programme ne fait pas, a été acceptée avec un jeton d'accès émis avant (un compte, une fois, le 2026-10-26), et on n'a pas observé combien de temps un tel jeton continue de fonctionner, donc il peut fonctionner jusqu'à son expiration
+doctor-outlives-google-account =
+    le jeton d'actualisation : il continue de fonctionner après la suppression du fichier enregistré sur cette machine, pour quiconque en détient une copie, jusqu'à ce que l'accès de ce programme soit retiré sur la page des autorisations du compte Google
 doctor-binding = liaison
 doctor-binding-sender-constrained =
     liée à l'émetteur de la requête : l'émetteur vérifie qui la présente, donc une copie prise sur cette machine ne sert à rien ailleurs
@@ -554,6 +558,12 @@ doctor-dropped-xai-account-no-bound-fixed-before-issue =
     porte { $gate }, { $answer } : aucune limite sur ce que la connexion peut faire n'est fixée avant son émission, car rien ici ne demande à xAI de la restreindre à cette exécution
 doctor-dropped-xai-account-renewable-without-authority =
     porte { $gate }, { $answer } : l'agent la renouvelle sans autre autorisation, car le jeton d'actualisation émis par xAI remplace le jeton d'accès sans rien demander à personne
+doctor-dropped-google-account-nothing-decides-each-use =
+    porte { $gate }, { $answer } : rien que l'agent ne puisse usurper ne décide de chaque usage, car ce programme présente lui-même le jeton d'accès à Google et rien n'est sollicité pour autoriser un usage
+doctor-dropped-google-account-no-bound-fixed-before-issue =
+    porte { $gate }, { $answer } : aucune limite sur ce que la connexion peut faire n'est fixée avant son émission, car rien ici ne demande à Google de la restreindre à cette exécution
+doctor-dropped-google-account-renewable-without-authority =
+    porte { $gate }, { $answer } : l'agent la renouvelle sans autre autorisation, car le jeton d'actualisation émis par Google remplace le jeton d'accès sans rien demander à personne
 # La connexion ChatGPT, montrée seulement là où il y en a une d'enregistrée. Une connexion illisible
 # est montrée sur la même ligne, avec la phrase qui nomme son remède. L'instant est celui où le jeton
 # d'accès expire, écrit sous la forme 2026-10-22T21:05:27Z, et c'est la seule partie du fichier
@@ -1057,7 +1067,7 @@ auth-way-import = Un service de modèle de Claude Code, opencode, Ollama, LM Stu
 auth-way-gateway = Une clé pour { $services } ou pour une passerelle nommée par un bloc provider des réglages, saisie ici et gardée par bravebot
 auth-way-chatgpt = Un compte ChatGPT Plus ou Pro, auquel se connecter dans un navigateur
 auth-way-xai = Un abonnement SuperGrok de xAI, auquel se connecter avec un code saisi sur n'importe quel appareil
-auth-way-google = Google, pour Gemini sur Vertex AI, auquel se connecter avec la CLI Google Cloud dans un navigateur et un projet nommé ici, sans clé gardée par bravebot
+auth-way-google = Google, pour Gemini sur Vertex AI, auquel se connecter dans un navigateur avec un client OAuth qui vous appartient ou avec la CLI Google Cloud, et un projet nommé ici, sans clé d'API gardée par bravebot
 auth-gateway-held = une clé enregistrée pour { $ids }
 auth-gateway-held-unreadable = le fichier des clés de passerelle ne peut pas être lu
 auth-way-held = { $description } ({ $status })
@@ -1087,6 +1097,45 @@ auth-google-left =
     google-vertex est déjà configuré par un bloc provider ou une variable, et pas pour prendre le jeton de la CLI Google Cloud, donc il a été laissé tel quel et une session utilise ce que cette configuration nomme
 auth-google-not-recorded =
     la connexion a fonctionné, et aucune session ne l'utilise tant qu'un bloc provider ne nomme pas le projet : ajoutez { $entry } à { $file } ({ $problem })
+# Dit par bravebot auth login google lorsque le client OAuth de la personne est utilisé. Le client est saisi ici et
+# n'est jamais lu depuis un réglage, une variable ou un fichier.
+auth-google-client-question = Identifiant de client OAuth qui vous appartient (un client de type Desktop dans votre propre projet Google Cloud) :
+auth-google-client-held =
+    une connexion Google est enregistrée, faite avec le client OAuth { $id }, et le secret du client gardé avec elle reste
+auth-google-client-held-no-secret =
+    une connexion Google est enregistrée, faite avec le client OAuth { $id }, qui n'a pas de secret de client
+auth-google-client-keep-question = Identifiant de client OAuth à utiliser à la place (un client de type Desktop dans votre propre projet Google Cloud), ou rien pour vous reconnecter avec le client enregistré :
+auth-google-file-needs-client =
+    la connexion Google enregistrée ne peut pas être lue, donc les sessions n'utilisent pas la CLI Google Cloud tant qu'elle est là : relancez bravebot auth login google et saisissez un identifiant de client OAuth qui vous appartient, ou lancez bravebot auth logout google pour l'oublier
+auth-google-secret-question = Secret du client, ou rien si le client n'en a pas (non affiché pendant la saisie) :
+auth-google-secret-not-read = le secret du client n'a pas pu être lu depuis le terminal : { $error }
+auth-google-client-id-refused =
+    ce n'est pas un identifiant de client OAuth : c'est un seul mot d'au plus 256 caractères imprimables ; rien n'a été démarré et rien n'a été enregistré
+auth-google-client-secret-refused =
+    ce n'est pas un secret de client : c'est un seul mot d'au plus 256 caractères imprimables ; rien n'a été démarré et rien n'a été enregistré
+auth-google-no-client-no-cli =
+    aucun identifiant de client n'a été donné et la CLI Google Cloud (gcloud) est introuvable : se connecter avec bravebot demande un identifiant de client OAuth qui vous appartient, un client Desktop créé dans votre propre projet Google Cloud, ou la CLI Google Cloud depuis https://cloud.google.com/sdk/docs/install ; une clé d'API Google avec bravebot auth login gateway google-vertex est l'autre voie
+auth-google-open-this = Ouvrez cette adresse dans un navigateur pour vous connecter à Google :
+auth-google-own-signed-in = connecté à Google avec le client OAuth que vous avez donné ; le jeton d'accès expire le { $expires }. La connexion et le client sont enregistrés dans { $path }
+auth-google-own-already-recorded =
+    google-vertex est déjà configuré par un bloc provider ou une variable qui prend le jeton d'accès de la CLI Google Cloud, donc rien n'a été enregistré et une session utilise le projet que cette configuration nomme
+auth-google-own-failed-no-code =
+    le navigateur n'a renvoyé aucun code d'autorisation, donc la connexion s'est arrêtée et rien n'a été enregistré ; lancez bravebot auth login google pour réessayer
+auth-google-own-failed-exchange = la connexion n'a pas pu aboutir : { $reason } ; rien n'a été enregistré
+auth-google-own-failed-no-scope =
+    la connexion n'a pas autorisé le périmètre Vertex AI, donc rien n'a été enregistré ; lancez bravebot auth login google et autorisez-le
+auth-google-own-failed-no-refresh-token =
+    Google n'a renvoyé aucun jeton de renouvellement, donc la connexion ne pourrait pas être renouvelée et rien n'a été enregistré ; lancez bravebot auth login google pour réessayer
+auth-google-own-failed-clock =
+    l'horloge de cet ordinateur est réglée avant 1970, donc la connexion ne peut pas savoir quand le jeton d'accès expire et rien n'a été enregistré ; réglez l'horloge, puis lancez bravebot auth login google pour réessayer
+google-account-nowhere = il n'y a nulle part où garder une connexion Google : { $detail }
+google-account-unusable =
+    la connexion Google enregistrée n'a pas pu être lue : { $detail } ; lancez bravebot auth login google pour vous reconnecter, ou bravebot auth logout google pour l'oublier
+google-account-malformed =
+    la connexion Google enregistrée est inutilisable : { $defect } ; lancez bravebot auth login google pour vous reconnecter, ou bravebot auth logout google pour l'oublier
+google-account-unwritable = la connexion Google n'a pas pu être enregistrée : { $detail } ; rien n'a été modifié
+google-account-forgotten =
+    la connexion Google enregistrée et le client OAuth gardé avec elle ont été oubliés. Cela supprime la copie gardée ici et ne met fin à rien chez Google
 auth-which-way = Laquelle ? Tapez son numéro ou son nom, ou rien pour arrêter :
 auth-not-a-listed-way = { $answer } n'est pas l'une des façons listées
 auth-no-aws-account =
@@ -1337,6 +1386,9 @@ xai-needs-a-terminal =
 xai-name-is-a-gateway =
     un bloc provider nommé xai est une passerelle, et un même nom ne peut pas choisir deux services : renommez le bloc, puis relancez bravebot auth login xai
 xai-held-unusable = une connexion enregistrée ne peut pas être lue
+# Dit sur la ligne Google de la liste lorsque google-account.json ne peut pas être lu, ce dont un tour ne se
+# rabat pas sur la CLI Google Cloud.
+google-held-unusable = une connexion enregistrée ne peut pas être lue
 xai-open-this = Ouvrez cette adresse sur n'importe quel appareil pour vous connecter à xAI :
 xai-enter-code = Le code à saisir, si la page en demande un : { $code }
 xai-waiting =
@@ -5143,6 +5195,18 @@ gcloud-no-token = la réponse n'était pas un jeton
 gcloud-no-reason = la CLI Google Cloud n'a donné aucune raison
 gcloud-login-incomplete = la connexion n'a pas abouti
 gcloud-revoke-incomplete = la révocation n'a pas abouti
+google-class-refused = Google a refusé la requête
+google-class-rate-limited = Google limite les requêtes ; réessayez plus tard
+google-class-unavailable = Google est indisponible ; réessayez plus tard
+google-class-incomplete = la réponse de Google n'a pas pu être lue
+google-class-transport = Google n'a pas pu être joint
+google-not-signed-in = pas connecté à Google. Lancez `bravebot auth login google` pour vous connecter
+google-ended = la connexion Google a pris fin. Lancez `bravebot auth login google` pour vous reconnecter
+google-renewal-failed = la connexion Google n'a pas pu être renouvelée : { $reason }
+google-unusable = la connexion Google enregistrée n'a pas pu être lue. Lancez `bravebot auth status google` pour savoir pourquoi
+auth-status-google-account-expires = connecté à Google avec la connexion propre à bravebot ; le jeton d'accès expire le { $expires }
+auth-status-google-account-nowhere = il n'y a nulle part où garder une connexion Google sur cette machine
+auth-status-google-account-none = aucune connexion Google propre à bravebot n'est enregistrée
 doctor-gateway-token-google-cloud = aucun requis (la CLI Google Cloud fournit un jeton d'accès)
 schedule-usage = schedule accepte add, list, remove, pause, resume et clear avec un numéro, pending avec ou sans numéro, run-now avec un numéro, ou history avec ou sans numéro
 schedule-add-usage = schedule add accepte --cron et cinq champs entre guillemets, --prompt et le texte, et peut y ajouter --dir et un répertoire, --scheduler et crontab, launchd ou systemd, --deliver-to et le chemin absolu d'un programme, et --accept-edits ou --dangerously-skip-permissions

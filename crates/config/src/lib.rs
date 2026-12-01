@@ -729,6 +729,26 @@ pub enum Held<'a> {
     ///
     /// No parameter, for the reason the ChatGPT sign-in has none.
     XaiAccount,
+    /// The sign-in a person made to Google with a Desktop client of their own, kept in
+    /// `~/.bravebot/google-account.json` as an access token, the refresh token that replaces it, and
+    /// the client id (and the client secret, where the client has one) the sign-in was made under.
+    ///
+    /// Held, on the same walk as [`Held::ChatgptAccount`] and for the same reasons: this program holds
+    /// the access token itself and nothing is asked to authorise a use of it, nothing asks Google to
+    /// narrow it to this run (the scope is the program's one constant, not a per-run bound), and the
+    /// refresh token replaces it without asking anybody. One entry for the pair, and the client secret
+    /// is part of the same arrangement: it is held in the same file and presented with the refresh
+    /// token to the same host.
+    ///
+    /// The surface that ends it is Google: the person's own account permissions page, or the client in
+    /// their own Google Cloud project. Signing out here ends this machine's custody and nothing at
+    /// Google. Nothing was observed of how an access token minted before a revocation is treated, so
+    /// [`Held::outlives_revocation`] answers true as the cautious answer and not on an observation: the
+    /// report must not tell somebody that nothing survives a revocation, and must say it was not
+    /// observed.
+    ///
+    /// No parameter, for the reason the ChatGPT sign-in has none.
+    GoogleAccount,
 }
 
 impl<'a> Held<'a> {
@@ -737,7 +757,7 @@ impl<'a> Held<'a> {
     /// The gateway arrangement is a credential plus the host that would end it, so a list of the
     /// kinds has to be given one: a caller walking this is asking which arrangements exist rather
     /// than which are configured, and the host it passes is what the gateway entry will name.
-    pub const fn all(gateway_host: &'a str) -> [Self; 8] {
+    pub const fn all(gateway_host: &'a str) -> [Self; 9] {
         [
             Self::SigningKey,
             Self::AwsAccessKey,
@@ -747,6 +767,7 @@ impl<'a> Held<'a> {
             Self::SearchKey,
             Self::ChatgptAccount,
             Self::XaiAccount,
+            Self::GoogleAccount,
         ]
     }
 
@@ -857,7 +878,7 @@ impl<'a> Held<'a> {
             // and the refresh token replaces it without anybody being asked. Not attempted rather
             // than refused: nothing here asks OpenAI for a narrower or bound form, so no refusal of
             // one has been seen.
-            Self::ChatgptAccount | Self::XaiAccount => &[
+            Self::ChatgptAccount | Self::XaiAccount | Self::GoogleAccount => &[
                 GateDrop {
                     condition: Condition::NothingDecidesEachUse,
                     attempt: Attempt::NotAttempted,
@@ -892,7 +913,8 @@ impl<'a> Held<'a> {
             | Self::PremiumKey
             | Self::SearchKey
             | Self::ChatgptAccount
-            | Self::XaiAccount => Tier::Held,
+            | Self::XaiAccount
+            | Self::GoogleAccount => Tier::Held,
         }
     }
 
@@ -929,7 +951,8 @@ impl<'a> Held<'a> {
             | Self::PremiumKey
             | Self::SearchKey
             | Self::ChatgptAccount
-            | Self::XaiAccount => None,
+            | Self::XaiAccount
+            | Self::GoogleAccount => None,
         }
     }
 
@@ -966,7 +989,7 @@ impl<'a> Held<'a> {
     pub fn outlives_revocation(self) -> bool {
         matches!(
             self,
-            Self::AwsAccessKey | Self::ChatgptAccount | Self::XaiAccount
+            Self::AwsAccessKey | Self::ChatgptAccount | Self::XaiAccount | Self::GoogleAccount
         )
     }
 
@@ -988,7 +1011,9 @@ impl<'a> Held<'a> {
     pub fn binding(self) -> Option<Binding> {
         match self {
             Self::AwsSession => Some(Binding::Bearer(Attempt::Refused)),
-            Self::ChatgptAccount | Self::XaiAccount => Some(Binding::Bearer(Attempt::NotAttempted)),
+            Self::ChatgptAccount | Self::XaiAccount | Self::GoogleAccount => {
+                Some(Binding::Bearer(Attempt::NotAttempted))
+            }
             Self::SigningKey
             | Self::AwsAccessKey
             | Self::GatewayToken { .. }
@@ -2441,7 +2466,7 @@ impl Config {
     /// named and is there, whatever backend this configuration reaches, since the tool that reads
     /// it calls a service of its own.
     ///
-    /// [`Held::ChatgptAccount`] and [`Held::XaiAccount`] are not in it, for the opposite reason: a
+    /// [`Held::ChatgptAccount`], [`Held::XaiAccount`] and [`Held::GoogleAccount`] are not in it, for the opposite reason: a
     /// sign-in is held on every machine that made one, whatever backend this configuration reaches,
     /// so a caller that reads the file adds it.
     pub fn held(&self) -> Vec<Held<'_>> {
@@ -3854,6 +3879,31 @@ mod tests {
             "a configuration is accounted for a sign-in only the machine can say it holds"
         );
         assert!(Held::all("gateway.invalid").contains(&Held::XaiAccount));
+    }
+
+    /// CRED-25: the Google sign-in is the ChatGPT sign-in's arrangement, a permanent secret this program
+    /// renews by itself, so it stands at Held on the same walk, is a bearer secret nobody has asked a
+    /// bound form of, is never in what a configuration holds, and is in every credential the record
+    /// walks. Each is pinned because a record that put it at Granted would call a token the refresh
+    /// token replaces unaided a bounded one, and one that left it out of `all` would not be asked about
+    /// by anything that walks the credentials.
+    ///
+    /// The regressions it rejects: a `GoogleAccount` arm that lands on another tier or walk, a missing
+    /// entry in [`Held::all`], and a configuration that claims to hold the file.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_google_sign_in_is_held_renewed_unaided_and_listed_with_the_other_accounts() {
+        assert_eq!(Held::GoogleAccount.tier(), Tier::Held);
+        assert_eq!(Held::GoogleAccount.walk(), Held::ChatgptAccount.walk());
+        assert_eq!(Held::GoogleAccount.noticed_within(), None);
+        assert!(Held::GoogleAccount.outlives_revocation());
+        assert_eq!(
+            Held::GoogleAccount.binding(),
+            Some(Binding::Bearer(Attempt::NotAttempted))
+        );
+        let brave = Config::from_lookup(complete_env).expect("configured");
+        assert!(!brave.held().contains(&Held::GoogleAccount));
+        assert!(Held::all("gateway.invalid").contains(&Held::GoogleAccount));
     }
 
     /// Without Bedrock the aichat credentials are still required. Relaxing them for everyone would

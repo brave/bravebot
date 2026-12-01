@@ -11505,7 +11505,7 @@ fn auth_login_google_says_where_to_get_the_cli_when_it_is_missing() {
         Some(&cwd),
         &environment,
         &["auth", "login", "google"],
-        "example-project-1\n",
+        "\nexample-project-1\n",
     );
 
     let (transcript, _) = said(&output);
@@ -26063,6 +26063,7 @@ fn a_sign_in_that_cannot_be_forgotten_draws_its_path_as_pictures() {
     for (service, file) in [
         ("chatgpt", "chatgpt-account.json"),
         ("xai", "xai-account.json"),
+        ("google", "google-account.json"),
     ] {
         let scratch = Scratch::new(&format!("cli-running-logout-{service}-\u{1b}[2Jescapes"))
             .with_state(&format!("{file}/inside"), "not a sign-in");

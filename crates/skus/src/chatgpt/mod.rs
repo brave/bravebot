@@ -28,7 +28,8 @@ mod account;
 mod authorize;
 mod exchange;
 mod id_token;
-mod listener;
+/// The loopback listener, which the Google sign-in uses as well.
+pub(crate) mod listener;
 mod renew;
 #[cfg(any(test, feature = "test-hosts"))]
 pub mod stand_in_key;

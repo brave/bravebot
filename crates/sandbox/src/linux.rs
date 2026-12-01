@@ -1808,6 +1808,7 @@ mod tests {
             ".bravebot/leo-premium.json",
             ".bravebot/chatgpt-account.json",
             ".bravebot/xai-account.json",
+            ".bravebot/google-account.json",
             ".bravebot/mcp.json",
             ".bravebot/hooks-approved",
             ".bravebot-browser/secret",

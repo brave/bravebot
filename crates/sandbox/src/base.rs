@@ -922,6 +922,8 @@ mod tests {
             "chatgpt-account.lock",
             "xai-account.json",
             "xai-account.lock",
+            "google-account.json",
+            "google-account.lock",
             "mcp.json",
             "mcp-approved",
             "hooks-approved",

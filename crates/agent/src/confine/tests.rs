@@ -2716,6 +2716,7 @@ fn a_stage_reads_the_machine_and_is_refused_the_credential_locations() {
             format!("{HOME}/.bravebot/leo-premium.json"),
             format!("{HOME}/.bravebot/chatgpt-account.json"),
             format!("{HOME}/.bravebot/xai-account.json"),
+            format!("{HOME}/.bravebot/google-account.json"),
             format!("{HOME}/.bravebot/mcp.json"),
             format!("{HOME}/.bravebot-browser/secret"),
             format!("{HOME}/.ssh/id_ed25519"),

@@ -2,7 +2,7 @@
 //! under, the requests to a token endpoint, and the replacing of an access token that is about to
 //! expire.
 //!
-//! The sign-ins are [`crate::chatgpt`] and [`crate::xai`]. Each states its own file, its own
+//! The sign-ins are [`crate::chatgpt`], [`crate::google`] and [`crate::xai`]. Each states its own file, its own
 //! destinations and what a refresh presents, as a [`Kind`], and this module is the rest. It holds no
 //! label and no workspace content, for the reason [the crate](crate) gives: a person types the
 //! command at a shell, so no planner exists, and what is read from a reply is compared and parsed
