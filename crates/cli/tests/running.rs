@@ -24979,15 +24979,16 @@ fn a_one_shot_run_says_why_a_server_that_never_answered_its_handshake_was_left_o
 /// end-to-end half of `a_handshake_that_outlasts_its_time_though_each_request_answers_is_left_out_as_too_slow`
 /// in `bravebot-agent`: the note is built there and written by the one-shot start.
 ///
-/// The server answers `initialize` at once and each `tools/list` page after 1.6 seconds, every
-/// page naming a next one, so no request outlasts the declared bound of 2 seconds and the eight
-/// pages the client reads take longer than the handshake is given. The run is given up on after 11
-/// seconds. The controls are the model's request, made without the server's tool, so the run went
-/// on, and the run's length, which is far under what a start that never gives up would take. The
+/// The server answers `initialize` at once and each `tools/list` page after 3 seconds, every
+/// page naming a next one, so no request outlasts the declared bound of 5 seconds, with 2 seconds
+/// to spare for a loaded machine, and the eight pages the client reads take longer than the
+/// handshake is given. The handshake is given up on after 20 seconds. The controls are the model's
+/// request, made without the server's tool, so the run went on, and the run's length, which is far
+/// under what a start that never gives up would take. The
 /// exact give-up time (the factor and the five seconds) is pinned by the two `bravebot-agent` tests
-/// named above and in SERVERS-15. This test's lower bound of 10 seconds does not catch a slack of
-/// zero, which still gave a run of 11 seconds here, because the run also spends about 5 seconds
-/// outside the handshake; it is not tightened, since that part varies by machine.
+/// named above and in SERVERS-15. This test's lower bound of 19 seconds does not catch a slack of
+/// zero, which still gave a run of about 20 seconds here, because the run also spends about 5
+/// seconds outside the handshake; it is not tightened, since that part varies by machine.
 ///
 /// The wrong implementations this rejects are a start that never gives up on a handshake that keeps
 /// paging, one that leaves the server out and says nothing, and one that says it with the
@@ -25006,13 +25007,13 @@ fn a_one_shot_run_says_a_server_whose_handshake_never_ends_was_given_up_on_as_to
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"fake","version":"1"}}}\n' "$id" ;;
-    *'"tools/list"'*) sleep 1.6; printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[],"nextCursor":"more"}}\n' "$id" ;;
+    *'"tools/list"'*) sleep 3; printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[],"nextCursor":"more"}}\n' "$id" ;;
   esac
 done"#;
     let argv = vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()];
     let declared = serde_json::json!({"servers": {"weather": {
         "transport": "stdio", "argv": argv, "variables": ["PATH"],
-        "startup_timeout_secs": 2}}})
+        "startup_timeout_secs": 5}}})
     .to_string();
     let declaration = bravebot_config::mcp::Declarations::parse(&declared)
         .expect("the declarations read")
@@ -25052,15 +25053,15 @@ done"#;
         panic!("the run did not say once why weather was left out: {stderr:?}");
     };
     assert!(
-        note.contains(&t!(servers_too_slow, alias = "weather", seconds = 2).to_string()),
+        note.contains(&t!(servers_too_slow, alias = "weather", seconds = 5).to_string()),
         "the note is not the one for a handshake given up on, naming the bound: {note:?}"
     );
     assert!(
-        took >= Duration::from_secs(10),
+        took >= Duration::from_secs(19),
         "the start gave up on the handshake before its time was up: {took:?}\n{stderr}"
     );
     assert!(
-        took < Duration::from_secs(40),
+        took < Duration::from_secs(60),
         "the run waited on a handshake that never ended: {took:?}\n{stderr}"
     );
 }
