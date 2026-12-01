@@ -190,7 +190,10 @@ mod tests {
     fn a_windows_name_is_deleted_when_it_leads_to_a_place_a_stage_may_write_and_kept_otherwise() {
         let safe = safe_directory();
         let safe_file = safe.join("Cargo.toml");
-        let stage = std::env::temp_dir().join("bravebot-opener-names-stage");
+        let stage = std::env::temp_dir().join(format!(
+            "bravebot-opener-names-stage-{}",
+            std::process::id()
+        ));
         let list = |entries: &[&Path]| {
             std::env::join_paths(entries)
                 .unwrap()
