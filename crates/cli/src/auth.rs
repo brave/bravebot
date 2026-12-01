@@ -257,7 +257,7 @@ fn held(way: Way, directory: Option<&Path>) -> Option<String> {
         // CLI is asked only where none is held: where a project is configured that the CLI signs in,
         // with a time limit and no browser, so a list drawn on a machine that never used Google
         // starts nothing.
-        Way::Google => google_listed(&accounts::google_account_loaded(), || {
+        Way::Google => google_listed(accounts::google_account_loaded(), || {
             google_held(accounts::google_cloud_now(GOOGLE_LIST_WAIT))
         }),
         // The ids alone. Which host each key goes to is the provider block's to say.
@@ -267,12 +267,13 @@ fn held(way: Way, directory: Option<&Path>) -> Option<String> {
 
 /// What the Google line of the list says where the sign-in file of bravebot's own is `own`: that a
 /// sign-in is held, without asking the Google Cloud CLI, or that the file cannot be read, which a
-/// turn also does not fall back from (GOOGLE-10). `cli` is called only where no file is held.
-fn google_listed(own: &accounts::Loaded, cli: impl FnOnce() -> Option<String>) -> Option<String> {
-    match own {
-        Ok(Some(_)) => Some(t!(auth_signed_in).to_string()),
-        Ok(None) | Err(google_own::AccountError::Nowhere { .. }) => cli(),
-        Err(_) => Some(t!(google_held_unusable).to_string()),
+/// turn also does not fall back from (GOOGLE-10). `cli` is called only where no file is held. The
+/// file is classified by [`accounts::account`], as `auth status` and a turn do.
+fn google_listed(own: accounts::Loaded, cli: impl FnOnce() -> Option<String>) -> Option<String> {
+    match accounts::account(accounts::Way::Google, own).standing {
+        accounts::Standing::SignedIn(_) => Some(t!(auth_signed_in).to_string()),
+        accounts::Standing::Unusable(_) => Some(t!(google_held_unusable).to_string()),
+        _ => cli(),
     }
 }
 

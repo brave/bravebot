@@ -680,3 +680,115 @@ fn status_says_why_an_unreadable_sign_in_file_cannot_be_read() {
         "the sentence names the command that was run: {said}"
     );
 }
+
+/// GOOGLE-10, TS-002: where the sign-in file cannot be read, nothing typed at the question for a
+/// client is refused with a way out, with the status 1, before any request, and the file and the
+/// settings are left as they were.
+///
+/// Rejects a sign-in that goes on without a client, one that replaces the file, and one that
+/// records a block for it.
+#[test]
+fn an_unreadable_sign_in_file_and_no_client_typed_is_refused_with_nothing_written() {
+    let home = Home::new("google-sign-in-unreadable-no-client");
+    let stand_in = StandIn::new();
+    home.write_account("this is not JSON");
+    let mut terminal = login(&home, &stand_in);
+    assert!(
+        terminal.shows("OAuth client id", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    terminal.type_line("");
+
+    let ran = terminal.finish(BOUND);
+
+    assert_eq!(ran.code, Some(1), "{}", ran.shown);
+    assert!(
+        ran.shown.contains("stored Google sign-in cannot be read"),
+        "{}",
+        ran.shown
+    );
+    assert!(stand_in.bodies().is_empty(), "the stand-in was asked");
+    assert_eq!(
+        std::fs::read_to_string(home.account()).as_deref().ok(),
+        Some("this is not JSON"),
+        "the sign-in file was changed"
+    );
+    assert!(home.settings().is_none());
+}
+
+/// TS-002: an id that is not one word of printable characters is refused with the status 2, with no
+/// request, and nothing written. The id is checked with the secret, so the secret is asked for first.
+///
+/// Rejects an id that is taken as it is, and a refusal that still goes on to the browser.
+#[test]
+fn a_client_id_that_is_not_one_word_is_refused_with_nothing_written() {
+    let home = Home::new("google-sign-in-bad-id");
+    let stand_in = StandIn::new();
+    let mut terminal = login(&home, &stand_in);
+    assert!(
+        terminal.shows("OAuth client id", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    terminal.type_line("not a client id");
+    assert!(
+        terminal.shows("Client secret", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    terminal.press(&format!("{CLIENT_SECRET}\r"));
+
+    let ran = terminal.finish(BOUND);
+
+    assert_eq!(ran.code, Some(2), "{}", ran.shown);
+    assert!(
+        ran.shown.contains("not an OAuth client id"),
+        "{}",
+        ran.shown
+    );
+    assert!(
+        !ran.shown.contains("Waiting for the browser"),
+        "{}",
+        ran.shown
+    );
+    assert!(stand_in.bodies().is_empty(), "the stand-in was asked");
+    assert!(!home.account().exists());
+    assert!(home.settings().is_none());
+}
+
+/// TS-002: a secret that is not one word of printable characters is refused with the status 2, with
+/// no request, and nothing written.
+///
+/// Rejects a secret that is taken as it is, and a refusal that still goes on to the browser.
+#[test]
+fn a_client_secret_that_is_not_one_word_is_refused_with_nothing_written() {
+    let home = Home::new("google-sign-in-bad-secret");
+    let stand_in = StandIn::new();
+    let mut terminal = login(&home, &stand_in);
+    assert!(
+        terminal.shows("OAuth client id", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    terminal.type_line(CLIENT_ID);
+    assert!(
+        terminal.shows("Client secret", BOUND),
+        "{}",
+        terminal.shown.text()
+    );
+    terminal.press("not a secret\r");
+
+    let ran = terminal.finish(BOUND);
+
+    assert_eq!(ran.code, Some(2), "{}", ran.shown);
+    assert!(ran.shown.contains("not a client secret"), "{}", ran.shown);
+    assert!(
+        !ran.shown.contains("Waiting for the browser"),
+        "{}",
+        ran.shown
+    );
+    assert!(stand_in.bodies().is_empty(), "the stand-in was asked");
+    assert!(!home.account().exists());
+    assert!(home.settings().is_none());
+}
