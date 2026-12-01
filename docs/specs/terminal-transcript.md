@@ -987,7 +987,16 @@ as before.
 it and prints its text, `Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA`, at the top of the screen. That terminal
 draws no protocol the question could find, so leaving it out loses no picture.
 
+Where the terminal draws no graphics protocol and cannot draw 24-bit colour
+([`depth`](../../crates/tui/src/depth.rs): Apple's Terminal build 455 and earlier that does not set
+`COLORTERM` to `truecolor` or `24bit`), a picture pasted or dropped on the box has no thumbnail
+under it. The marker `[Image #1]` in the line is all that shows it. A thumbnail in half blocks
+there is a scatter of squares in the wrong colours. A terminal that draws a graphics protocol
+keeps its picture, and a terminal that draws 24-bit colour keeps its half blocks.
+
 `verified-by: bravebot_tui::preview::apple_terminal_is_not_sent_the_kitty_query_and_other_terminals_are`
+`verified-by: bravebot_tui::preview::half_blocks_are_not_drawn_where_the_terminal_cannot_draw_their_colours`
+`verified-by: bravebot_tui::preview::a_preview_for_a_terminal_that_cannot_draw_block_colours_makes_no_picture`
 `verified-by: bravebot_tui::lib::only_the_name_apple_terminal_sets_is_apple_terminal`
 
 
