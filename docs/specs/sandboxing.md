@@ -6692,7 +6692,6 @@ shown by running the program, or not entirely:
   Windows machine outside CI. Off Unix a directory is compared by name only and the account is taken
   to own and be able to write every path, so the comparison by device and inode, a link into a
   directory left out and the ownership check of a row under bypass have no Windows test.
-  [#3901](https://github.com/brave/bravebot/issues/3901) tracked it and is closed.
 - A checkout marked by something other than a `.git`, such as `.hg` or `.jj`, is not found by
   `with_checkout`, and neither is a layout with no `.git` above the working directory. The directory
   itself is still recorded, so only a `bin` above it is searched.
