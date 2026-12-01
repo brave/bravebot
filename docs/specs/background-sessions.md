@@ -98,7 +98,7 @@ opens idle. `/bg` typed while a turn is running waits for the turn to end ([CMD-
 since the record is written then. Both start the session in the working directory they ran in, and
 `/bg` keeps the permission mode the foreground session was in ([BG-8](#BG-8)).
 
-`/bg` is refused, and the foreground session carries on, in bypass or auto ([BG-8](#BG-8)), in an incognito
+`/bg` is refused, and the foreground session carries on, in bypass, auto or accepting runs ([BG-8](#BG-8)), in an incognito
 session or one with no record yet, after an option that `--bg` refuses (such as `--no-shell` or
 `--settings`) was given at the command line, after `/sandbox` moved the session to a sandbox mode
 other than the one start-up chose, and while a loop, a goal or a watch is running, because the
@@ -314,7 +314,9 @@ The refusal says that a session nobody is watching does not run in a mode that a
 question, and names a one-shot run as the way to ask for that. `/bg` from a session in auto is
 refused too, since a session nobody is watching has no one to put a question to when the classifier
 does not allow it. A person whose `permissions.startInAuto` is `true` meets that refusal in every new
-session until the mode key leaves auto ([AUTO-1](auto-mode.md#AUTO-1)).
+session until the mode key leaves auto ([AUTO-1](auto-mode.md#AUTO-1)). `/bg` from a session that
+accepts runs is refused, since nobody would see the commands a session nobody is watching started
+unasked ([MODE-15](permission-modes.md#MODE-15)).
 `--dangerously-bypass-approvals-and-sandbox` with `--bg` is refused too, naming the flag as one the
 background session does not receive.
 

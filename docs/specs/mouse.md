@@ -385,7 +385,7 @@ the listing is the session's own, with nothing a tool returned in it
 
 On the row under the box, a left click that sweeps nothing on the permission mode, where the row
 draws one, moves to the next mode round the ladder the key that cycles it goes round
-([MODE-8](permission-modes.md#MODE-8)), except that it never moves into bypass or auto. As for
+([MODE-8](permission-modes.md#MODE-8)), except that it never moves into bypass, auto or accepting runs. As for
 [MOUSE-12](#MOUSE-12), the press and the release are on one cell and the press is a single click, so a
 drag is a selection, and a click over the scroller or a history search does nothing. The rest of the row is not a target, nor is a mode the row does not draw: the
 ordinary mode has no name there, and a row too narrow for the mode is cleared whole. While a command
@@ -397,8 +397,10 @@ can be made by accident, or by a terminal that reports a position it was not at,
 able to grant that. From plan a click moves to the ordinary mode, and a click in bypass moves to the
 ordinary mode too. Auto hands the run and fetch questions to a model
 ([AUTO-1](auto-mode.md#AUTO-1)), so a click passes it by in the same way: from plan a click moves to
-the ordinary mode. The key reaches bypass where it is reachable. The key stays the way to do it
-without a mouse, and is the only way into bypass and into auto.
+the ordinary mode. Accepting runs, which the key reaches only under the sandbox mode `off`, starts
+every program unasked ([MODE-15](permission-modes.md#MODE-15)), so a click passes it by as well. The key reaches bypass
+where it is reachable. The key stays the way to do it without a mouse, and is the only way into
+bypass, auto and accepting runs.
 
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_footers_permission_mode_cycles_it`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_permission_mode_moves_as_the_key_does_and_never_into_bypass`

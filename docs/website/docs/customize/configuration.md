@@ -1697,8 +1697,10 @@ the key says, and `--auto` opens it in auto when the key is `false`. `--accept-e
 line that starts a session, as before.
 
 **To get back to asking,** press Shift-Tab. From auto it goes to bypassing first, where that is
-reachable, and one more press goes to asking. Where a file you can see set
-[`bypassUnreachable`](#two-refusals-you-do-not-have-to-enumerate) it goes straight to asking. In the
+reachable, and one more press goes to asking. With the sandbox off it goes to accepting runs before
+bypassing. Where a file you can see set
+[`bypassUnreachable`](#two-refusals-you-do-not-have-to-enumerate) it skips bypassing and goes to
+asking. In the
 desktop application the mode shortcut goes from auto to asking. To stop opening sessions in auto,
 remove the key or set it to `false`.
 

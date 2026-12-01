@@ -856,7 +856,8 @@ pub open spec fn approvals_rank(approvals: Approvals) -> int {
         Approvals::Ask => 1,
         Approvals::AcceptEdits => 2,
         Approvals::Auto => 3,
-        Approvals::Bypass => 4,
+        Approvals::AcceptRuns => 4,
+        Approvals::Bypass => 5,
     }
 }
 

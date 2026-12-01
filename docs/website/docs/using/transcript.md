@@ -607,7 +607,7 @@ the queue, and is carried out when the command has ended.
 
 | Click | What it does | The same from the keyboard |
 |---|---|---|
-| the permission mode | moves to the next mode, and never into bypassing every check, which only the key reaches | Shift-Tab |
+| the permission mode | moves to the next mode, and never into auto, accepting runs or bypassing, which only the key reaches | Shift-Tab |
 | a hint that names a key: `ctrl-t show trail`, `? for shortcuts` (on an empty line), `ctrl-x info`, `ctrl-l to open`, `alt-l or /outputs to open`, `ctrl-b to background`, `ctrl-end to return`, `esc to cancel` in shell mode, `ctrl-v to paste` | does what the key does, and only where the key does | the key the hint names |
 | the text of the prompt box | puts the caret there. Not in vi's style of box | the arrow keys |
 | a row of the commands, skills or files offered as you type | the first click moves the cursor to it and the second puts it in the box without running anything | Up, Down and Tab |

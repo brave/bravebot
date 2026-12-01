@@ -200,3 +200,29 @@ fn bypass_made_unreachable_after_the_flag_is_an_opening_and_then_a_change() {
         ]
     );
 }
+
+/// TRACE-12, MODE-15: a session taken out of accepting runs by a move of the sandbox mode names the
+/// move as the cause, after the key's own change into the mode. The fault it rejects is the change
+/// credited to the key or given no cause, which would read as the person having pressed it.
+#[test]
+fn leaving_accepting_runs_for_a_sandbox_that_confines_names_the_sandbox_in_the_trail() {
+    let mut session = Session::new("none");
+    session.set_sandbox_mode(bravebot_sandbox::SandboxMode::Off);
+    for _ in 0..4 {
+        session.cycle_permission_mode();
+    }
+    session.set_sandbox_mode(bravebot_sandbox::SandboxMode::WorkspaceWrite);
+    let entries = the_mode_entries_of_a_turn("bravebot-mode-trail-sandbox", &session);
+    assert_eq!(
+        entries,
+        [
+            "the session opened in ask mode by default",
+            "the permission mode changed from ask to accept-edits by the mode key",
+            "the permission mode changed from accept-edits to plan by the mode key",
+            "the permission mode changed from plan to auto by the mode key",
+            "the permission mode changed from auto to accept-runs by the mode key",
+            "the permission mode changed from accept-runs to ask because the sandbox mode left off",
+            "the turn began in ask mode",
+        ]
+    );
+}

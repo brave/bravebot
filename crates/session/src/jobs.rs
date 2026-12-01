@@ -156,8 +156,8 @@ impl Held {
 
 /// The mode a background session runs in, for as long as its process runs (BG-8).
 ///
-/// Bypass and auto are not variants: a background session cannot be in either, so the roster has no
-/// way to say that one is (BG-7, AUTO-1).
+/// Bypass, auto and accepting runs are not variants: a background session cannot be in any of them,
+/// so the roster has no way to say that one is (BG-7, AUTO-1, MODE-15).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mode {
@@ -174,7 +174,7 @@ impl Mode {
             PermissionMode::Ask => Some(Self::Ask),
             PermissionMode::AcceptEdits => Some(Self::AcceptEdits),
             PermissionMode::Plan => Some(Self::Plan),
-            PermissionMode::Bypass | PermissionMode::Auto => None,
+            PermissionMode::Bypass | PermissionMode::Auto | PermissionMode::AcceptRuns => None,
         }
     }
 
@@ -844,6 +844,8 @@ pub enum Refusal {
     Auto,
     /// The session bypasses permissions (BG-8).
     Bypass,
+    /// The session accepts runs, and nobody would see the lines it ran unasked (BG-8, MODE-15).
+    AcceptRuns,
     /// The session's sandbox mode is not the one the settings choose, which the background process
     /// would run in instead.
     SandboxMoved {
@@ -865,7 +867,10 @@ impl Refusal {
     /// terminal's refusal for a command-line option the background process would lose. Those are
     /// said in [`refusal`]'s order only where this is false.
     pub fn precedes_the_options(self) -> bool {
-        matches!(self, Self::Unsupported | Self::Auto | Self::Bypass)
+        matches!(
+            self,
+            Self::Unsupported | Self::Auto | Self::Bypass | Self::AcceptRuns
+        )
     }
 }
 
@@ -882,6 +887,7 @@ pub fn refusal(handing: &Handing) -> Result<Mode, Refusal> {
     let Some(mode) = Mode::of(handing.permission_mode) else {
         return Err(match handing.permission_mode {
             PermissionMode::Auto => Refusal::Auto,
+            PermissionMode::AcceptRuns => Refusal::AcceptRuns,
             _ => Refusal::Bypass,
         });
     };
@@ -1141,6 +1147,13 @@ mod tests {
                     ..idle()
                 },
                 Refusal::Bypass,
+            ),
+            (
+                Handing {
+                    permission_mode: PermissionMode::AcceptRuns,
+                    ..idle()
+                },
+                Refusal::AcceptRuns,
             ),
             (
                 Handing {
