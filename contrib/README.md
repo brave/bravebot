@@ -170,6 +170,33 @@ something skipped: the parser is hand written against the subset of Fluent in
 report every catalog complete forever. `--selftest` checks the parse and the verdict against inputs
 whose answer is known, and reads no catalog; `make check-locales` runs it first, for the same reason.
 
+## check-refused-locations.py
+
+Fails while a function under `crates/` calls a credential predicate (`inside_a_credential_location`,
+`inside_a_credential_location_for`, `outside_every_credential_location`, `credential_spellings`,
+`credential_spellings_for` or `credential_rows`) and no persistence predicate
+(`inside_a_persistence_location`, `persistence_locations`, `persistence_spellings` or
+`clear_of_every_refused_location`), and `EXCEPTIONS` in the script does not list it.
+
+A path a person or the model names is judged against the credential locations and the persistence
+locations, and several functions make that judgement. One that tests the first set and not the
+second accepts a name that leads to a persistence location, which another function refuses. An
+entry in `EXCEPTIONS` gives the reason: the issue that tracks the difference, or that the function
+judges a read. The script fails an entry whose function no longer has that shape, and an entry
+whose reason names no issue and does not say the function judges a read. It reads the text of each
+file before its inline test module, so a test is not flagged.
+
+```sh
+make check-refused-locations   # or contrib/check-refused-locations.py
+```
+
+`make check` runs it and CI has a job for it. It compiles nothing and needs no toolchain. It cannot
+find a judge that calls neither family, cannot tell that both are applied to the same path, and
+cannot find a name stored to be judged again, which
+[PATH-009](../docs/best-practices/paths.md#PATH-009) leaves to a reviewer. `--selftest` checks it
+against text that holds each shape and reads no file under `crates/`; `make check-refused-locations`
+runs it first.
+
 ## check-code-selectors.py
 
 Fails while a call of `programs::start` or `programs::start_against` does not state

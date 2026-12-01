@@ -11,6 +11,9 @@ program bravebot starts itself is tested for the names it starts, and that a fix
 accounts for the others [SANDBOX-30](../specs/sandboxing.md#SANDBOX-30) lists. For a program
 bravebot starts for itself with the person's environment, it checks that each variable the program
 reads to choose code to run is removed unless its value is a safe file, directory or program name.
+It checks that each function that judges a path a person or the model named refuses the credential
+locations and the persistence locations together, and that a name stored to be judged again is
+pinned to its file or judged by the same set.
 
 ---
 
@@ -296,4 +299,63 @@ bravebot_sandbox::programs::start(
 person's authority, whatever file a variable names as its interpreter or as a directory it sources
 scripts from. The names are read from the program, so a reviewer who does not read the
 launcher cannot tell that one is missing.
+
+---
+
+<a id="PATH-009"></a>
+
+## Every judge of a stored or named path refuses the same locations, and a stored name is pinned to its file
+
+**A diff that adds or changes a function that decides whether a directory, socket, file or
+request a person or the model named may be granted to a stage tests the path against the
+credential locations and the persistence locations, or says why a set does not apply.** The
+functions that make this decision today are `judged_request` and `clear_of_every_refused_location`
+in `crates/sandbox/src/rules.rs`, and `judged_directory` and `judged_socket` in
+`crates/sandbox/src/scope.rs`. A new judge calls `clear_of_every_refused_location` and does not
+list locations of its own. A judge that refuses fewer locations than the others accepts a name
+that leads to the missing location, and the others never see it.
+
+A name stored in a grant, a remembered answer, a session record or a setting is judged again when
+it is used, and the file it named may be another file by then. A diff that stores a name to judge
+later does one of two things:
+
+- It stores the device and inode the name had when it was accepted, as `PathReach` does in
+  `crates/agent/src/workspace/reach.rs`, and refuses the name at use when they differ.
+- It judges the name at use with the same set of refused locations as at acceptance, and says in
+  the clause or the comment why the pin is not needed, such as a file that cannot be replaced by
+  a stage.
+
+A reviewer asks of each stored name which of the two it does. A test relinks the stored name to
+each refused location after acceptance, and asserts that the grant is refused. The locations to
+build the links from are `persistence_locations(home)` and the credential rows, so a location
+added to either table is tried without a change to the test.
+
+`make check-refused-locations` fails for a function under `crates/` that calls a credential
+predicate and no persistence predicate and is not listed, with the issue that tracks it or the
+reason it judges a read, in `EXCEPTIONS` in `contrib/check-refused-locations.py`. It fails for a
+listed function that no longer has that shape, so an entry is removed with its fix. It does not
+find a judge that calls neither family of predicates, does not read that both are applied to the
+same path, and does not find a stored name, so a reviewer reads those.
+
+```rust
+// Wrong: the credential locations only. A name relinked to ~/.config/autostart is accepted here
+// and refused by judged_request, which refuses both sets.
+if inside_a_credential_location(&canonical, home, moved) {
+    return None;
+}
+
+// Right: the shared predicate, which holds both sets, so a location added to either table is
+// refused here too.
+if !clear_of_every_refused_location(&canonical, home, moved) {
+    return None;
+}
+```
+
+**Why:** four functions decide which locations are refused, and each one names its own. #2176 added
+the credential check to `judged_directory` and did not add the persistence check that
+`judged_request` and `judged_socket` have. A remembered grant is judged by name each time it is
+used, so a link made after the person agreed leads the next stage to a location the first check
+would have refused ([#4821](https://github.com/brave/bravebot/issues/4821), after #2914 and #3834
+closed the same hole for `request_path`). A fix that closes the one judge that was reported leaves
+the others that disagree with it.
 
