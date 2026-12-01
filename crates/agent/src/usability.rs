@@ -73,7 +73,7 @@ const HOST_VARIABLES: &[&str] = &[
 /// ([SANDBOX-30](../../../docs/specs/sandboxing.md#SANDBOX-30)). A variable the suite's programs
 /// read that is in neither list reaches them as the person set it, so one added to a program a
 /// workflow starts belongs in this list.
-const CODE_SELECTORS: [(&str, Names); 85] = [
+const CODE_SELECTORS: [(&str, Names); 92] = [
     // git: programs it starts for the transport, a diff, and a rebase's editor.
     ("GIT_SSH", Names::Program),
     ("GIT_SSH_COMMAND", Names::Options),
@@ -84,6 +84,7 @@ const CODE_SELECTORS: [(&str, Names); 85] = [
     ("MAKEFLAGS", Names::Options),
     ("GNUMAKEFLAGS", Names::Options),
     ("MFLAGS", Names::Options),
+    ("MAKEOVERRIDES", Names::Options),
     // make: the program each built-in rule and recipe variable names (`CC` and `CXX` are in the go
     // group below), and the flags that name a linker. An environment value replaces the default
     // of these variables, so a value is a program with arguments and is judged as options.
@@ -129,6 +130,8 @@ const CODE_SELECTORS: [(&str, Names); 85] = [
     // searched first, and a prefix directory.
     ("COMPILER_PATH", Names::Directories),
     ("GCC_EXEC_PREFIX", Names::Options),
+    // gcc reads the value as options, so it names an assembler or linker directory with `-B`.
+    ("GCC_COMPARE_DEBUG", Names::Options),
     // OpenSSL, which python3 and node load a provider module, an engine or a configuration file
     // through. The directories are shared with the other starts that list them.
     selectors::OPENSSL_CONF,
@@ -166,10 +169,24 @@ const CODE_SELECTORS: [(&str, Names); 85] = [
     ("NODE_PATH", Names::Directories),
     // python3: the program `sys.executable` names, which `-m venv` starts to make the environment.
     ("PYTHONEXECUTABLE", Names::Program),
+    // npm: the interpreter `node-gyp` starts when `npm install` or `npm rebuild` builds a package
+    // with a `binding.gyp`. Both names are read by npm's bundled `node-gyp`, which starts the program
+    // they name to ask its version.
+    ("PYTHON", Names::Program),
+    ("NODE_GYP_FORCE_PYTHON", Names::Program),
+    // go: the compiler `go build -compiler=gccgo` starts in place of `gc`.
+    ("GCCGO", Names::Program),
     // python3: the name of the module `sysconfig` imports for its build variables. It is imported
     // from `sys.path`, which holds the working directory for `-c` and `-m`, so a file the stage
     // wrote there runs. A module name and not a path, so it is judged as options.
     ("_PYTHON_SYSCONFIGDATA_NAME", Names::Options),
+    // python3: the directory `sysconfig` loads the module of that name from, by path, instead of
+    // `sys.path`, when `-m venv` or `-m sysconfig` reads the build variables.
+    ("_PYTHON_SYSCONFIGDATA_PATH", Names::Directory),
+    // python3: comma separated module names that `xml.sax.make_parser` imports first, from
+    // `sys.path`, which holds the working directory for `-c` and `-m`. Module names and not paths,
+    // so they are judged as options.
+    ("PY_SAX_PARSER", Names::Options),
     // go: flags that name a tool to run (`-toolexec`, `-exec`), a program that serves the build
     // cache, and the C compiler, `pkg-config` and linker flags a package that uses cgo is built
     // with. `CC` and `CXX` are also the compilers of make's built-in rules and of the `cc` crate in
@@ -1810,6 +1827,7 @@ mod tests {
             "npm_config_init_module",
             "GOCACHEPROG",
             "_PYTHON_SYSCONFIGDATA_NAME",
+            "PY_SAX_PARSER",
             "CC",
             "CXX",
             "CGO_LDFLAGS",
@@ -1829,6 +1847,8 @@ mod tests {
             "ASFLAGS",
             "OBJCFLAGS",
             "GCC_EXEC_PREFIX",
+            "GCC_COMPARE_DEBUG",
+            "MAKEOVERRIDES",
             "CARGO_CREDENTIAL_ALIAS_PROBE",
             "COMPILE.c",
             "COMPILE.cc",
@@ -1870,6 +1890,10 @@ mod tests {
             "NODE_PATH",
             "PKG_CONFIG",
             "PYTHONEXECUTABLE",
+            "_PYTHON_SYSCONFIGDATA_PATH",
+            "PYTHON",
+            "NODE_GYP_FORCE_PYTHON",
+            "GCCGO",
             "BROWSER",
         ] {
             assert!(withheld(name, &planted, &session), "{name} was kept");

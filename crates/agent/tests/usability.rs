@@ -2392,8 +2392,9 @@ fn a_setup_cargo_is_not_handed_a_rustdoc_or_documentation_flags() {
 /// With `BROWSER` removed, cargo runs the platform's opener on the documentation. A stub `open` and
 /// `xdg-open` come first on the `PATH`, in a directory outside every one a stage may write so that
 /// a start keeps it, so the run opens nothing in the browser of whoever runs the suite. On macOS,
-/// where the opener is `open`, the test also requires the stub to have run. A `PATH` that no longer
-/// reaches the stub then fails the test and does not open a browser unnoticed.
+/// where the opener is `open`, the test requires the stub to have run, so a `PATH` that no longer
+/// reaches the stub fails the test. cargo 1.101.0-nightly on Linux ran `xdg-open` first; where a
+/// Linux cargo does not run either stub the test reports a skip, which fails on a CI machine.
 #[test]
 fn a_setup_cargo_doc_open_is_not_handed_a_browser() {
     if !usability::available() {
@@ -2425,11 +2426,15 @@ fn a_setup_cargo_doc_open_is_not_handed_a_browser() {
             Some(planted.as_path()),
         );
 
-        if ran && cfg!(target_os = "macos") {
-            assert!(
-                opened.exists(),
-                "cargo did not run the stub opener, so the opener it used may have opened the documentation in a browser"
-            );
+        if ran {
+            if cfg!(target_os = "macos") {
+                assert!(
+                    opened.exists(),
+                    "cargo did not run the stub opener, so the opener it used may have opened the documentation in a browser"
+                );
+            } else if !opened.exists() {
+                skipped("cargo here did not run the stub opener, so the opener it used is unknown");
+            }
         }
     }
 }
@@ -3428,6 +3433,77 @@ fn a_setup_python_venv_is_not_handed_a_sysconfig_module_name() {
     );
 }
 
+/// SANDBOX-30 (brave/bravebot#3811): python3 3.13.7 on Linux imported the module `PY_SAX_PARSER`
+/// names from the working directory, which is on `sys.path` for `-c`, when `xml.sax.make_parser`
+/// ran, and so ran a file a stage had written there. It is a module name, so a start removes it
+/// whatever it holds. Where the control does not run the file the case prints `skipped`. The
+/// regression it rejects: a setup `python3` started with the parser names the person's shell holds.
+#[test]
+fn a_setup_python_is_not_handed_a_sax_parser_module_name() {
+    if !usability::available() {
+        return;
+    }
+    let planted = planted_dir("python-sax-parser");
+    let marker = planted.join("ran");
+    let module = format!("open('{}', 'w').close()\n", marker.display());
+
+    withheld_from_a_setup_stage(
+        "python-sax-parser",
+        "python3",
+        &["-c", "import xml.sax; xml.sax.make_parser()"],
+        &[("brave_sax_parser.py", &module)],
+        &[("PY_SAX_PARSER", "brave_sax_parser")],
+        &marker,
+        None,
+    );
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): python3 3.13.7 on Linux loaded the module of the name
+/// `sysconfig` builds from the directory `_PYTHON_SYSCONFIGDATA_PATH` names, by path, when
+/// `python3 -m venv` read the build variables, and so ran a file a stage had written there. It is a
+/// directory, so it is put where a stage may write. Where the control does not run the file the
+/// case prints `skipped`. The regression it rejects: a setup `python3 -m venv` started with the
+/// directory the person's shell holds.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_setup_python_venv_is_not_handed_a_sysconfig_module_directory() {
+    if !usability::available() {
+        return;
+    }
+    let Some(module) = python_output(
+        &[
+            "-c",
+            "import sysconfig; print(sysconfig._get_sysconfigdata_name())",
+        ],
+        &[],
+    ) else {
+        return skipped("python3 is not installed");
+    };
+    let planted = planted_dir("python-sysconfigdata-path");
+    let marker = planted.join("ran");
+    std::fs::write(
+        planted.join(format!("{}.py", module.trim())),
+        format!(
+            "open('{}', 'w').close()\nbuild_time_vars = {{}}\n",
+            marker.display()
+        ),
+    )
+    .expect("planted module");
+
+    withheld_from_a_setup_stage(
+        "python-sysconfigdata-path",
+        "python3",
+        &["-m", "venv", ".venv"],
+        &[],
+        &[(
+            "_PYTHON_SYSCONFIGDATA_PATH",
+            planted.to_str().expect("utf-8"),
+        )],
+        &marker,
+        Some(&planted),
+    );
+}
+
 /// SANDBOX-30 (brave/bravebot#3863): GNU Make 3.81 on macOS arm64 ran the assembler
 /// `-B<directory>` finds when `ASFLAGS` held `-fno-integrated-as -B<directory>/` and the
 /// built-in rule for a `.S` file ran. A `.s` file ran nothing. gcc, which `cc` is on Linux, takes
@@ -3459,19 +3535,70 @@ fn a_setup_make_is_not_handed_assembler_flags_that_name_an_assembler() {
     );
 }
 
+/// The directories under `root` that `cc -print-search-dirs` lists for programs when
+/// `GCC_EXEC_PREFIX` is `prefix`, as paths with the `..` entries resolved. Empty where `cc` is
+/// not a gcc that lists any under `root`.
+fn gcc_program_directories(prefix: &str, root: &Path) -> Vec<PathBuf> {
+    let Some(cc) = bravebot_sandbox::programs::Resolved::find(std::ffi::OsStr::new("cc")) else {
+        return Vec::new();
+    };
+    let Ok(output) = bravebot_sandbox::programs::start_against(
+        &cc,
+        bravebot_sandbox::programs::Inherits::All,
+        bravebot_sandbox::programs::SearchPath::Inherited,
+        bravebot_sandbox::programs::CodeSelectors::Kept,
+        std::iter::empty(),
+        &|_: &Path| true,
+    )
+    .arg("-print-search-dirs")
+    .env("GCC_EXEC_PREFIX", prefix)
+    .env("LC_ALL", "C")
+    .output() else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let Some(line) = text
+        .lines()
+        .find_map(|line| line.strip_prefix("programs: ="))
+    else {
+        return Vec::new();
+    };
+    line.split(':')
+        .filter(|directory| directory.starts_with(&root.to_string_lossy().into_owned()))
+        .map(|directory| {
+            let mut resolved = PathBuf::new();
+            for part in Path::new(directory).components() {
+                match part {
+                    std::path::Component::ParentDir => {
+                        resolved.pop();
+                    }
+                    other => resolved.push(other),
+                }
+            }
+            resolved
+        })
+        .collect()
+}
+
 /// SANDBOX-30 (brave/bravebot#3863): `COMPILER_PATH` is a list of directories, and
 /// `GCC_EXEC_PREFIX` a prefix, that the gcc manual ("Environment Variables Affecting GCC") says gcc
 /// searches for the programs it runs (`cc1`, `as`, `ld`), after `-B` and before the standard
 /// directories. The helper is planted as both `as` and `ld`, since gcc runs `as` and Apple clang on
 /// macOS 26 arm64 runs `ld` and has no use for `as`. Apple clang ran the `ld` found through
 /// `COMPILER_PATH` on a plain link and ran nothing for `GCC_EXEC_PREFIX`, so the `COMPILER_PATH`
-/// half of this test runs on macOS. On no recorded host does the `GCC_EXEC_PREFIX` control run the
-/// helper, so it prints `skipped` and that half cannot fail; the unit test of the list pins that
-/// name. `COMPILER_PATH` is a list of directories, so its helper is put in a directory a stage may
-/// write; `GCC_EXEC_PREFIX` is options, so its helper is left where no stage can write. The
+/// half of this test runs on macOS. A gcc searches the directories `-print-search-dirs` lists for
+/// the programs it runs when `GCC_EXEC_PREFIX` is set, which are relative to the prefix (gcc 15.2.0
+/// on Linux lists `<prefix>/../../libexec/gcc/<triple>/<version>/` and
+/// `<prefix>/../../<triple>/bin/`) and not the prefix itself, so the helper is planted in each
+/// listed directory under the planted directory, as `cc1`, `as` and `ld`. Where the `cc` on the
+/// `PATH` lists none under it, as Apple clang does not, the helper is put in the prefix and the
+/// control does not run it, so that half prints `skipped` there and the unit test of the list pins
+/// the name. `COMPILER_PATH` is a list of directories, so its helper is put in a directory a stage
+/// may write; `GCC_EXEC_PREFIX` is options, so its helper is left where no stage can write. The
 /// regression it rejects: a setup `make` that compiles and links with the directories the person's
-/// shell holds in `COMPILER_PATH`.
+/// shell holds in `COMPILER_PATH` or the prefix it holds in `GCC_EXEC_PREFIX`.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs() {
     if !usability::available() {
         return;
@@ -3480,9 +3607,23 @@ fn a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs() {
         let label = format!("make-{}", variable.to_lowercase().replace('_', "-"));
         let planted = planted_dir(&label);
         let marker = planted.join("ran");
-        plant(&planted.join("as"), &marker);
-        plant(&planted.join("ld"), &marker);
-        let value = format!("{}/", planted.display());
+        let mut directories = vec![planted.clone()];
+        let mut value = format!("{}/", planted.display());
+        if variable == "GCC_EXEC_PREFIX" {
+            let prefix = planted.join("a").join("b").join("prefix");
+            std::fs::create_dir_all(&prefix).expect("prefix");
+            value = format!("{}/", prefix.display());
+            let listed = gcc_program_directories(&value, &planted);
+            if !listed.is_empty() {
+                directories = listed;
+            }
+        }
+        for directory in &directories {
+            std::fs::create_dir_all(directory).expect("program directory");
+            for program in ["cc1", "as", "ld"] {
+                plant(&directory.join(program), &marker);
+            }
+        }
 
         withheld_from_a_setup_stage(
             &label,
@@ -3497,6 +3638,58 @@ fn a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs() {
             writable.then_some(planted.as_path()),
         );
     }
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): gcc reads `GCC_COMPARE_DEBUG` as options, so GNU Make 3.81, 4.0
+/// and 4.4.1 on Linux (gcc 15.2.0) ran an `as` planted in the directory of
+/// `-fno-integrated-as -B<directory>` when the built-in rule compiled a C file. A compiler that does
+/// not read the variable, or that has an integrated assembler it does not switch off, does not run
+/// the helper in the control, and the case prints `skipped`. The helper is left where no stage can
+/// write. The regression it rejects: a setup `make` started with the compare-debug options the
+/// person's shell holds.
+#[test]
+fn a_setup_make_is_not_handed_gcc_compare_debug_options() {
+    if !usability::available() {
+        return;
+    }
+    let planted = planted_dir("make-gcc-compare-debug");
+    let marker = planted.join("ran");
+    plant(&planted.join("as"), &marker);
+    let value = format!("-fno-integrated-as -B{}/", planted.display());
+
+    withheld_from_a_setup_stage(
+        "make-gcc-compare-debug",
+        "sh",
+        &["-c", "make -s -C {session} || true"],
+        &[("Makefile", "all: x.o\n"), ("x.c", "int x;\n")],
+        &[("GCC_COMPARE_DEBUG", &value)],
+        &marker,
+        None,
+    );
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): with `SHELL=<program>` in `MAKEOVERRIDES`, GNU Make 4.3, 4.4
+/// and 4.4.1 on Linux ran the program for the recipe lines of a recursive `make` (`$(MAKE)`). The
+/// regression it rejects: a setup `make` started with the `MAKEOVERRIDES` the person's shell holds.
+#[test]
+fn a_setup_make_is_not_handed_makeoverrides_that_name_a_shell() {
+    if !usability::available() {
+        return;
+    }
+    let planted = planted_dir("make-makeoverrides");
+    let marker = planted.join("ran");
+    let shell = planted.join("shell");
+    plant(&shell, &marker);
+
+    withheld_from_a_setup_stage(
+        "make-makeoverrides",
+        "sh",
+        &["-c", "make -s -C {session} || true"],
+        &[("Makefile", "all:\n\t$(MAKE) -s sub\nsub:\n\t@true\n")],
+        &[("MAKEOVERRIDES", &format!("SHELL={}", shell.display()))],
+        &marker,
+        None,
+    );
 }
 
 /// SANDBOX-30 (brave/bravebot#3811): GNU Make 3.81 on macOS arm64 searched the directories of `-I` in
@@ -3896,6 +4089,158 @@ fn a_setup_go_is_not_handed_cgo_compiler_flags_that_name_an_assembler() {
             None,
         );
     }
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): go 1.27.4 on Linux (gcc 15.2.0) built `runtime/cgo` with the
+/// assembler `-B<directory>/` finds when `GCC_COMPARE_DEBUG` holds `-fno-integrated-as
+/// -B<directory>/`, since the `gcc` that cgo starts reads the variable, and so ran an `as` planted
+/// there. Where the control does not run the helper the case prints `skipped`. The regression it
+/// rejects: a setup `go` started with the compare-debug options the person's shell holds.
+#[test]
+fn a_setup_go_is_not_handed_gcc_compare_debug_options() {
+    if !usability::available() || !go_is_installed("go-gcc-compare-debug") {
+        return;
+    }
+    let planted = planted_dir("go-gcc-compare-debug");
+    let marker = planted.join("ran");
+    plant(&planted.join("as"), &marker);
+    let value = format!("-fno-integrated-as -B{}/", planted.display());
+    withheld_from_a_setup_stage(
+        "go-gcc-compare-debug",
+        "sh",
+        &["-c", "go -C {session} build -a ./... || true"],
+        &[
+            ("go.mod", "module example.invalid/app\n\ngo 1.18\n"),
+            (
+                "main.go",
+                "package main\n\n/*\nint f(void) { return 1; }\n*/\nimport \"C\"\n\nfunc main() { _ = C.f() }\n",
+            ),
+        ],
+        &[("GCC_COMPARE_DEBUG", &value), ("CGO_ENABLED", "1")],
+        &marker,
+        None,
+    );
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): the `gcc` that the `cc` crate starts from a build script reads
+/// `GCC_COMPARE_DEBUG` as options, so cargo 1.101.0-nightly on Linux (gcc 15.2.0) ran an `as`
+/// planted in the directory of `-fno-integrated-as -B<directory>/`. The case prints `skipped` where
+/// the registry cache lacks the locked `cc` or where the control does not run the helper. The
+/// regression it rejects: a setup `cargo build` started with the compare-debug options the
+/// person's shell holds.
+#[test]
+fn a_setup_cargo_is_not_handed_gcc_compare_debug_options() {
+    if !usability::available() {
+        return;
+    }
+    let name = "cargo-gcc-compare-debug";
+    let Some(files) = package_that_builds_with_cc(name) else {
+        return;
+    };
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let planted = planted_dir(name);
+    let marker = planted.join("ran");
+    plant(&planted.join("as"), &marker);
+    let value = format!("-fno-integrated-as -B{}/", planted.display());
+    withheld_from_a_setup_stage(
+        name,
+        "cargo",
+        &[
+            "build",
+            "-q",
+            "--offline",
+            "--manifest-path={session}/demo/Cargo.toml",
+        ],
+        &files,
+        &[("GCC_COMPARE_DEBUG", &value)],
+        &marker,
+        None,
+    );
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): npm 11.13.0 on Linux ran the program `PYTHON` and
+/// `NODE_GYP_FORCE_PYTHON` name, from `node-gyp`, for `npm install` and `npm rebuild` of a package
+/// with a `binding.gyp`. Each is a program, so the helper is put in a directory a stage may write.
+/// Where the control does not run the helper the case prints `skipped`. The regression it rejects:
+/// a setup `npm` started with the interpreter the person's shell holds.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_setup_npm_is_not_handed_a_python_for_node_gyp() {
+    if !usability::available() {
+        return;
+    }
+    for (name, variable, command) in [
+        ("npm-python-install", "PYTHON", "install"),
+        (
+            "npm-gyp-force-python-install",
+            "NODE_GYP_FORCE_PYTHON",
+            "install",
+        ),
+        ("npm-python-rebuild", "PYTHON", "rebuild"),
+        (
+            "npm-gyp-force-python-rebuild",
+            "NODE_GYP_FORCE_PYTHON",
+            "rebuild",
+        ),
+    ] {
+        let planted = planted_dir(name);
+        let marker = planted.join("ran");
+        let helper = planted.join("helper");
+        plant(&helper, &marker);
+        withheld_from_a_setup_stage(
+            name,
+            "sh",
+            &[
+                "-c",
+                &format!("cd {{session}} && npm {command} --offline || true"),
+            ],
+            &[
+                (
+                    "package.json",
+                    "{\"name\":\"a\",\"version\":\"1.0.0\",\"gypfile\":true}\n",
+                ),
+                (
+                    "binding.gyp",
+                    "{\"targets\":[{\"target_name\":\"a\",\"sources\":[\"a.cc\"]}]}\n",
+                ),
+                ("a.cc", "int main() { return 0; }\n"),
+            ],
+            &[(variable, helper.to_str().expect("utf-8"))],
+            &marker,
+            Some(&planted),
+        );
+    }
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): go 1.27.4 on Linux ran the program `GCCGO` names for `go build
+/// -compiler=gccgo`, in place of `gccgo`. It is a program, so the helper is put in a directory a
+/// stage may write. Where the control does not run the helper the case prints `skipped`. The
+/// regression it rejects: a setup `go` started with the compiler the person's shell holds.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_setup_go_is_not_handed_a_gccgo_compiler() {
+    if !usability::available() || !go_is_installed("go-gccgo") {
+        return;
+    }
+    let planted = planted_dir("go-gccgo");
+    let marker = planted.join("ran");
+    let helper = planted.join("helper");
+    plant(&helper, &marker);
+    withheld_from_a_setup_stage(
+        "go-gccgo",
+        "sh",
+        &["-c", "go -C {session} build -compiler=gccgo ./... || true"],
+        &[
+            ("go.mod", "module example.invalid/app\n\ngo 1.18\n"),
+            ("main.go", "package main\n\nfunc main() {}\n"),
+        ],
+        &[("GCCGO", helper.to_str().expect("utf-8"))],
+        &marker,
+        Some(&planted),
+    );
 }
 
 /// SANDBOX-21: `GOENV` names the file `go` reads its settings from, and a `GOFLAGS` line in it
