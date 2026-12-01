@@ -112,31 +112,199 @@ fn io_refusal(error: io::Error) -> Refusal {
 }
 
 /// Copies the regular files and directories under `from` into `to`, which is created. A link or
-/// any other kind of entry is never followed and never copied: its path, relative to the tree's
-/// root, is returned. File types come from the directory entry, not from `metadata`, so a link is
-/// never looked through.
+/// any other kind of entry is never copied: its path, relative to the tree's root, is returned.
+///
+/// On Unix the tree is read through open descriptors. `from` is opened without following a link in
+/// its last component, each entry is opened relative to its parent's descriptor with
+/// `O_NOFOLLOW`, and the opened descriptor is `fstat`-ed, so the type that is checked is the type
+/// of the object that is read. A link put in place of an entry after the directory was listed
+/// fails the open and the entry is listed as skipped. The destination is made the same way: each
+/// directory with `mkdirat` and each file created new, never through a link. Elsewhere the tree is
+/// read by path, and a link swapped in after its entry was read is followed.
 fn copy_tree(from: &Path, to: &Path) -> Result<Vec<PathBuf>, Refusal> {
+    copy_tree_with(from, to, &mut |_| {})
+}
+
+/// [`copy_tree`] that calls `before_open` with the path of each entry after the entry is read and
+/// before it is opened. Production passes a function that does nothing; a test passes one that
+/// changes the entry, as a writer in the source directory could.
+#[cfg(unix)]
+fn copy_tree_with(
+    from: &Path,
+    to: &Path,
+    before_open: &mut dyn FnMut(&Path),
+) -> Result<Vec<PathBuf>, Refusal> {
     let mut skipped = Vec::new();
     std::fs::create_dir(to).map_err(io_refusal)?;
-    copy_dir(from, to, Path::new(""), &mut skipped)?;
+    let source = open_directory(from)?;
+    let target = open_directory(to)?;
+    copy_dir(
+        &source,
+        &target,
+        from,
+        Path::new(""),
+        &mut skipped,
+        before_open,
+    )?;
     skipped.sort();
     Ok(skipped)
 }
 
+#[cfg(unix)]
+fn errno_refusal(error: rustix::io::Errno) -> Refusal {
+    Refusal::Io(io::Error::from(error).kind())
+}
+
+/// Opens the directory at `path` for reading, refusing a link as its last component.
+#[cfg(unix)]
+fn open_directory(path: &Path) -> Result<rustix::fd::OwnedFd, Refusal> {
+    use rustix::fs::{Mode, OFlags};
+    rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )
+    .map_err(errno_refusal)
+}
+
+/// Copies the entries of the directory open as `from` into the directory open as `to`. `at` is
+/// the path `from` was opened by. It is passed to `before_open` and is never used to open anything.
+#[cfg(unix)]
+fn copy_dir(
+    from: &rustix::fd::OwnedFd,
+    to: &rustix::fd::OwnedFd,
+    at: &Path,
+    relative: &Path,
+    skipped: &mut Vec<PathBuf>,
+    before_open: &mut dyn FnMut(&Path),
+) -> Result<(), Refusal> {
+    use rustix::fs::{FileType, Mode, OFlags};
+    use rustix::io::Errno;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    // The names are read before any entry is opened, so a change made while copying is not read
+    // back out of the listing.
+    let mut entries = Vec::new();
+    for entry in rustix::fs::Dir::read_from(from).map_err(errno_refusal)? {
+        let entry = entry.map_err(errno_refusal)?;
+        let name = entry.file_name().to_bytes();
+        if !matches!(name, b"." | b"..") {
+            entries.push((
+                std::ffi::OsStr::from_bytes(name).to_os_string(),
+                entry.file_type(),
+            ));
+        }
+    }
+    for (name, listed) in entries {
+        let path = at.join(&name);
+        before_open(&path);
+        let flags = match listed {
+            FileType::Directory => OFlags::DIRECTORY,
+            FileType::RegularFile | FileType::Unknown => OFlags::empty(),
+            _ => {
+                skipped.push(relative.join(&name));
+                continue;
+            }
+        };
+        // `NONBLOCK` keeps the open of a FIFO put in place of a file from waiting for a writer.
+        let opened = match rustix::fs::openat(
+            from,
+            name.as_os_str(),
+            flags | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        ) {
+            Ok(opened) => opened,
+            // The entry is a link now, is no longer the kind it was listed as, or is a socket.
+            Err(Errno::LOOP | Errno::NOTDIR | Errno::NXIO) => {
+                skipped.push(relative.join(&name));
+                continue;
+            }
+            Err(error) => return Err(errno_refusal(error)),
+        };
+        let mut source = std::fs::File::from(opened);
+        let found = source.metadata().map_err(io_refusal)?;
+        if found.is_dir() && listed != FileType::RegularFile {
+            rustix::fs::mkdirat(to, name.as_os_str(), Mode::RWXU | Mode::RWXG | Mode::RWXO)
+                .map_err(errno_refusal)?;
+            let made = rustix::fs::openat(
+                to,
+                name.as_os_str(),
+                OFlags::RDONLY
+                    | OFlags::DIRECTORY
+                    | OFlags::NOFOLLOW
+                    | OFlags::CLOEXEC
+                    | OFlags::NONBLOCK,
+                Mode::empty(),
+            )
+            .map_err(errno_refusal)?;
+            copy_dir(
+                &rustix::fd::OwnedFd::from(source),
+                &made,
+                &path,
+                &relative.join(&name),
+                skipped,
+                before_open,
+            )?;
+        } else if found.is_file() {
+            let created = rustix::fs::openat(
+                to,
+                name.as_os_str(),
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )
+            .map_err(errno_refusal)?;
+            let mut target = std::fs::File::from(created);
+            io::copy(&mut source, &mut target).map_err(io_refusal)?;
+            target
+                .set_permissions(std::fs::Permissions::from_mode(
+                    found.permissions().mode() & 0o777,
+                ))
+                .map_err(io_refusal)?;
+        } else {
+            skipped.push(relative.join(&name));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn copy_tree_with(
+    from: &Path,
+    to: &Path,
+    before_open: &mut dyn FnMut(&Path),
+) -> Result<Vec<PathBuf>, Refusal> {
+    let mut skipped = Vec::new();
+    std::fs::create_dir(to).map_err(io_refusal)?;
+    copy_dir(from, to, Path::new(""), &mut skipped, before_open)?;
+    skipped.sort();
+    Ok(skipped)
+}
+
+/// The copy by path, for a platform with no `openat`. File types come from the directory entry, not
+/// from `metadata`, so a link present when the directory is read is not looked through.
+#[cfg(not(unix))]
 fn copy_dir(
     from: &Path,
     to: &Path,
     relative: &Path,
     skipped: &mut Vec<PathBuf>,
+    before_open: &mut dyn FnMut(&Path),
 ) -> Result<(), Refusal> {
     for entry in std::fs::read_dir(from).map_err(io_refusal)? {
         let entry = entry.map_err(io_refusal)?;
         let kind = entry.file_type().map_err(io_refusal)?;
         let name = entry.file_name();
+        before_open(&entry.path());
         if kind.is_dir() {
             let target = to.join(&name);
             std::fs::create_dir(&target).map_err(io_refusal)?;
-            copy_dir(&entry.path(), &target, &relative.join(&name), skipped)?;
+            copy_dir(
+                &entry.path(),
+                &target,
+                &relative.join(&name),
+                skipped,
+                before_open,
+            )?;
         } else if kind.is_file() {
             std::fs::copy(entry.path(), to.join(&name)).map_err(io_refusal)?;
         } else {
@@ -271,7 +439,11 @@ fn staging_dir(home: &Path) -> Result<Holder, Refusal> {
 /// The order is the reader, the link check, then the copy, so a refused manifest copies nothing
 /// and creates nothing. Nothing in the plugin is executed. The only thing made under the state
 /// directory `home` is the staging directory, which is removed when the result is dropped. Links
-/// are never followed or copied; they are listed in [`Staged::skipped`].
+/// are never followed or copied; they are listed in [`Staged::skipped`]. On Unix that holds for a
+/// link put in place of an entry while the copy runs, because each entry is opened without
+/// following a link and its type is read from the opened descriptor ([`copy_tree`]). The manifest,
+/// the link check and the part check are repeated on the copy, so what is listed and installed is
+/// what was copied.
 pub fn stage(source_dir: &Path, home: &Path) -> Result<Staged, Refusal> {
     let source =
         std::fs::canonicalize(source_dir).map_err(|error| Refusal::Source(error.kind()))?;
@@ -292,6 +464,16 @@ pub(crate) fn stage_directory(
     source: Source,
     home: &Path,
 ) -> Result<Staged, Refusal> {
+    stage_directory_with(directory, source, home, &mut |_| {})
+}
+
+/// [`stage_directory`] with the hook of [`copy_tree_with`].
+fn stage_directory_with(
+    directory: &Path,
+    source: Source,
+    home: &Path,
+    before_open: &mut dyn FnMut(&Path),
+) -> Result<Staged, Refusal> {
     let manifest = plugin::read(directory).map_err(Refusal::Manifest)?;
     plugin::check_links(directory, &manifest.named_parts()).map_err(Refusal::Manifest)?;
     for (part, path) in manifest.named_parts() {
@@ -301,7 +483,17 @@ pub(crate) fn stage_directory(
     }
     let holder = staging_dir(home)?;
     let tree = holder.dir.join("tree");
-    let skipped = copy_tree(directory, &tree)?;
+    let skipped = copy_tree_with(directory, &tree, before_open)?;
+    // What is listed and installed is the copy, so the manifest, the link check and the part check
+    // are made again on it. A manifest rewritten after the first read names the parts the copy
+    // holds and not the ones the first read named.
+    let manifest = plugin::read(&tree).map_err(Refusal::Manifest)?;
+    plugin::check_links(&tree, &manifest.named_parts()).map_err(Refusal::Manifest)?;
+    for (part, path) in manifest.named_parts() {
+        if std::fs::symlink_metadata(path.under(&tree)).is_err() {
+            return Err(Refusal::PartMissing(part));
+        }
+    }
     let digest = digest_tree(&tree)?;
     let will_be = installed_dir(home, &manifest.name);
     let hooks = manifest.hooks_list(&tree, &will_be);
@@ -1475,6 +1667,144 @@ mod tests {
         assert_eq!(
             refused,
             Refusal::Manifest(plugin::Refusal::LinkLeavesRoot(Part::Skills))
+        );
+    }
+
+    /// Stages `source` with `swap` run on each entry after it is read and before it is opened, as
+    /// a writer in the source directory could, and answers the result.
+    #[cfg(unix)]
+    fn stage_while_swapping(
+        source: &Path,
+        home: &Path,
+        swap: &mut dyn FnMut(&Path),
+    ) -> Result<Staged, Refusal> {
+        // A test helper: a source that cannot be canonicalised is a broken fixture, not a refusal.
+        // nosemgrep: trailofbits.rs.panic-in-function-returning-result.panic-in-function-returning-result
+        let canonical = std::fs::canonicalize(source).unwrap();
+        stage_directory_with(&canonical, Source::Local(canonical.clone()), home, swap)
+    }
+
+    /// Whether any file under `dir` holds `marker`. A link is read through, so a copied link
+    /// counts as holding what it leads to.
+    #[cfg(unix)]
+    fn any_file_holds(dir: &Path, marker: &str) -> bool {
+        std::fs::read_dir(dir).unwrap().any(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                any_file_holds(&path, marker)
+            } else {
+                std::fs::read_to_string(&path).is_ok_and(|text| text.contains(marker))
+            }
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_swapped_for_a_link_after_it_is_read_is_not_copied_through_the_link() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        let source = plugin_dir(scratch.path(), "src", MANIFEST);
+        let extra = PathBuf::from("skills").join("hello").join("extra.txt");
+        std::fs::write(source.join(&extra), "plain\n").unwrap();
+        let outside = scratch.path().join("outside.txt");
+        std::fs::write(&outside, "MARKER-4597\n").unwrap();
+        let mut swapped = false;
+        let result = stage_while_swapping(&source, &home, &mut |entry| {
+            if entry.ends_with(&extra) {
+                std::fs::remove_file(entry).unwrap();
+                std::os::unix::fs::symlink(&outside, entry).unwrap();
+                swapped = true;
+            }
+        });
+        assert!(swapped, "the entry was never offered to the hook");
+        if let Ok(staged) = result {
+            assert!(
+                !any_file_holds(&staged.tree, "MARKER-4597"),
+                "the staged tree holds the bytes of a file outside the source"
+            );
+            assert!(staged.skipped.contains(&extra));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_swapped_for_a_link_after_it_is_read_is_not_copied_through_the_link() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        let source = plugin_dir(scratch.path(), "src", MANIFEST);
+        let sub = PathBuf::from("skills").join("hello").join("sub");
+        std::fs::create_dir(source.join(&sub)).unwrap();
+        std::fs::write(source.join(&sub).join("inner.txt"), "plain\n").unwrap();
+        let outside = scratch.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "MARKER-4597\n").unwrap();
+        let mut swapped = false;
+        let result = stage_while_swapping(&source, &home, &mut |entry| {
+            if entry.ends_with(&sub) {
+                std::fs::remove_dir_all(entry).unwrap();
+                std::os::unix::fs::symlink(&outside, entry).unwrap();
+                swapped = true;
+            }
+        });
+        assert!(swapped, "the entry was never offered to the hook");
+        if let Ok(staged) = result {
+            assert!(
+                !any_file_holds(&staged.tree, "MARKER-4597"),
+                "the staged tree holds the files of a directory outside the source"
+            );
+            assert!(staged.skipped.contains(&sub));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_swapped_for_a_fifo_after_it_is_read_is_skipped_and_not_waited_on() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        let source = plugin_dir(scratch.path(), "src", MANIFEST);
+        let extra = PathBuf::from("skills").join("hello").join("extra.txt");
+        std::fs::write(source.join(&extra), "plain\n").unwrap();
+        let staged = stage_while_swapping(&source, &home, &mut |entry| {
+            if entry.ends_with(&extra) {
+                std::fs::remove_file(entry).unwrap();
+                let made = std::process::Command::new("mkfifo").arg(entry).status();
+                assert!(made.is_ok_and(|status| status.success()), "mkfifo failed");
+            }
+        })
+        .unwrap();
+        assert_eq!(staged.skipped, vec![extra.clone()]);
+        assert!(std::fs::symlink_metadata(staged.tree.join(&extra)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_rewritten_after_it_is_read_is_listed_from_the_copy() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        let source = plugin_dir(scratch.path(), "src", MANIFEST);
+        let other = source.join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("SKILL.md"), "other\n").unwrap();
+        let rewritten = MANIFEST.replace("skills = \"skills\"", "skills = \"other\"");
+        assert_ne!(rewritten, MANIFEST);
+        let staged = stage_while_swapping(&source, &home, &mut |entry| {
+            if entry.ends_with(plugin::FILE) {
+                std::fs::write(entry, &rewritten).unwrap();
+            }
+        })
+        .unwrap();
+        // The tree installed holds the rewritten manifest, so the listing names its parts.
+        assert_eq!(
+            std::fs::read_to_string(staged.tree.join(plugin::FILE)).unwrap(),
+            rewritten
+        );
+        assert_eq!(
+            staged
+                .manifest
+                .skills
+                .as_ref()
+                .map(plugin::PartPath::as_str),
+            Some("other")
         );
     }
 
