@@ -19,8 +19,8 @@ import { IconMenu } from './IconMenu'
  *
  * `sessions` holds the handle of a conversation open in each folder. Where the chosen folder has
  * one, the panel asks that session's `memory.list` what the map says of the definition's memory
- * (MEMORY-12), and a memory the map withholds is not shown. With no session the memory is shown as
- * it was before the listing existed.
+ * (MEMORY-12), and a memory the map withholds is not shown. With no session none can be asked, so
+ * the file is read and offered for editing as MEMORY-4 says (MEMORY-12).
  */
 export function BotDetails({ bot, sessions, onSave, onArchive }: {
   bot: Bot
