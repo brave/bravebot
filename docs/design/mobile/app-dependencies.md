@@ -1,6 +1,6 @@
 # Mobile app dependencies
 
-The review [decision 9](decisions-and-tradeoffs.md#9-mobile-dependencies-and-builds) requires for the app in `mobile/`. It covers the direct dependencies, what an install and a build download, and what is and is not verified. It describes the tree at React Native 0.87.1 and is updated with each dependency change.
+The review [decision 9](decisions-and-tradeoffs.md#9-mobile-dependencies-and-builds) requires for the app in `mobile/`. It covers the direct dependencies, what an install and a build download, and what is and is not verified. It describes the tree at React Native 0.87.1 and is updated with each dependency change. The native apps that replace this app ([decision 1](decisions-and-tradeoffs.md#1-native-screens-on-each-platform-over-a-shared-rust-core)) get their own review with their first shell, and this page is rewritten for them when `mobile/` is removed (N7).
 
 ## Size
 
