@@ -1655,6 +1655,30 @@ mod tests {
         assert!(staged.tree.join("skills").join("hello").is_dir());
     }
 
+    /// A name that is not UTF-8 and the name its lossy rendering spells are two files, so the copy
+    /// has to carry each under its own bytes. The file system of macOS cannot hold the first name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_utf8_and_its_lossy_lookalike_are_staged_as_two_files() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        let source = plugin_dir(scratch.path(), "src", MANIFEST);
+        let hello = source.join("skills").join("hello");
+        let raw = std::ffi::OsStr::from_bytes(b"tool-\xff");
+        let lossy = std::ffi::OsString::from("tool-\u{FFFD}");
+        assert_ne!(raw, lossy.as_os_str());
+        std::fs::write(hello.join(raw), "raw\n").unwrap();
+        std::fs::write(hello.join(&lossy), "lossy\n").unwrap();
+        let staged = stage(&source, &home).unwrap();
+        let staged_hello = staged.tree.join("skills").join("hello");
+        assert_eq!(std::fs::read(staged_hello.join(raw)).unwrap(), b"raw\n");
+        assert_eq!(
+            std::fs::read(staged_hello.join(&lossy)).unwrap(),
+            b"lossy\n"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_leaving_the_plugin_is_refused_before_anything_is_copied() {

@@ -744,14 +744,14 @@ work lands, in the same commit as the code.
   person who needs that closed runs the install with no other stage running. Moving the clone outside
   every directory a stage may write would need a directory under the state directory, which
   [PLUGIN-3](#PLUGIN-3) excludes.
-- Some reads of a plugin are still by path. The first `plugin::read`, the link check and the part check
+- Some reads of a plugin are by path. The first `plugin::read`, the link check and the part check
   of the source run before the copy and race with it, which is why the same three run again on the copy
   and the listing comes from that second read. The second read, the link check, the digest and the
   hooks and servers lists read the staged tree by path. That directory is made inside the state
   directory by this account's own staging and holds no link, so only a writer running as the same
   account could race those reads. The copy itself is by path on a platform with no `openat`, where a
-  link swapped in after its entry was read is followed. Windows has no descriptor copy and was not
-  built or tested for this change.
+  link swapped in after its entry was read is followed. On Windows the copy is by path and no test
+  covers it.
 - An `https` URL is a git source only when its path ends in `.git`, because deciding otherwise would
   take a request before the host question. A host that serves git at another path is reached with an
   `ssh` URL or with `.git` added.
