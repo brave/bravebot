@@ -212,6 +212,8 @@ for. A name no skill goes by picks nothing, and the turn says so:
 ~/.bravebot/agents/rule-reviewer.md names a skill this session did not find, so its delegate is offered without it: rule-reveiw
 ```
 
+## Reports, rounds and budget
+
 **A report comes with what the delegate actually did.** When a delegate finishes, stops or fails, the planner and you are told how many commands it ran and how many writes it made in the project, and how many it made in the session directory where it made any, counted by this program and not taken from the report. So a report that says the tests pass, from a delegate that ran nothing, reads as "it ran 0 commands". The count names no file, and says "in its own checkout" in place of "in the project" where the delegate worked in one. The session directory figure counts the delegate's file, download and picture writes there and not what a program it ran wrote there.
 
 **A report comes with how long the delegate ran.** The same notice says how long the delegate ran and how long the turn has run since your prompt, each in whole minutes, rounded down, with `under a minute` for less than one. A delegate that stopped or failed has them too. One whose thread was lost has no duration of its own, so only the turn's figure is said. The planner uses them to estimate how long more delegates will take. They are not a time of day, and the planner has no clock. The rounds a delegate made and the cause it ended for stay in the trail and are not told to the planner. `/status` shows the part of the session's time that nothing else accounts for as a share of the whole, which is where a long delegate run that made no model request shows up.

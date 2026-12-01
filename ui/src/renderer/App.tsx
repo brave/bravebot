@@ -66,6 +66,7 @@ import { useExperience, conversationPreferences, setConversation, setExperience,
 import { showToast } from './toasts'
 import { planRewind } from './rewind'
 import { call } from './rpc'
+import { takeAgentInfo, type AgentInfo } from './agent-info'
 import type { LoopList } from '../shared/loop'
 import { contextNotice, costNotice, statusNotice, type ContextReport, type CostReport, type NoticeRow, type RequestReport, type StatusReport } from './reports'
 import { RequestDialog } from './components/RequestDialog'
@@ -130,8 +131,8 @@ export function App(): React.JSX.Element {
   const [backendReady, setBackendReady] = useState<boolean | null>(null)
   const checkBackend = useCallback(async () => {
     try {
-      const info = await call<{ configured?: boolean }>('agent.info', { session: live?.handle })
-      setBackendReady(info.configured ?? null)
+      const info = await call<AgentInfo>('agent.info', { session: live?.handle })
+      takeAgentInfo(info, setBuild, setBackendReady)
     } catch { setBackendReady(false) }
   }, [live?.handle])
   useEffect(() => { void checkBackend() }, [checkBackend])
