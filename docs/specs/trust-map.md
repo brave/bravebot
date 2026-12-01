@@ -1255,8 +1255,8 @@ way, and once that directory is opened the same path, as typed, reaches the file
 refusal for leaving the workspace offers nothing, since opening a directory would not make that
 path work: a climb off the top of the file system or onto a name that is not UTF-8, and an absolute
 path that a link carries out. So does a path whose directory is, or lies inside, a
-credential location, since `/add-dir` refuses to open one ([SANDBOX-18](sandboxing.md#SANDBOX-18))
-and `request_path` refuses to lend one ([PATHREQ-7](tools/request-path.md#PATHREQ-7)). A read of a
+credential or persistence location, since `/add-dir` refuses to open one ([SANDBOX-18](sandboxing.md#SANDBOX-18))
+and, for a write, `request_path` refuses to lend one ([PATHREQ-7](tools/request-path.md#PATHREQ-7)). A read of a
 file there is offered the drop alone, a write is offered the unconfined line alone where the
 session accepts one, and a name for the directory itself is offered nothing.
 An absolute path that is written inside the working directory or an opened directory, with each `..`
@@ -1350,6 +1350,7 @@ tree makes of it then, and a pull in between can turn a directory on it into a l
 `verified-by: bravebot_agent::turn::a_refused_write_outside_the_workspace_names_the_unconfined_line_only_where_it_is_accepted`
 `verified-by: bravebot_agent::workspace::a_refusal_that_opening_a_directory_would_not_cure_offers_nothing`
 `verified-by: bravebot_agent::workspace::a_refusal_inside_a_credential_location_offers_no_directory_to_open`
+`verified-by: bravebot_agent::workspace::a_refusal_inside_a_persistence_location_offers_no_directory_to_open`
 `verified-by: bravebot_agent::workspace::an_absolute_path_inside_the_workspace_is_refused_by_saying_it_is_inside`
 `verified-by: bravebot_agent::workspace::a_path_that_leaves_the_workspace_is_still_refused_as_leaving_it`
 `verified-by: bravebot_agent::turn::a_read_naming_the_working_directory_in_full_is_told_to_name_it_relative`

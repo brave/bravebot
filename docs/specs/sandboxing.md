@@ -1863,11 +1863,17 @@ list is the common desktops, and a list for a name outside it is not refused. Th
 are refused for writing only and are read as the rest of the home directory is. A session
 opened on the home directory or on a directory above it therefore writes beneath it except the
 credential locations and the persistence locations, on Linux as on macOS, and a session opened on a directory that holds
-none of them has nothing to refuse. A session opened on a persistence location itself, such as
+none of them has nothing to refuse. A session started in a persistence location itself, such as
 `~/.local/share/applications`, is not refused: its row is on the location, so a stage may write there.
-`/add-dir`,
-`--add-dir` and `additionalDirectories` refuse the same directories before they are added, so a
-person is not shown a session directory the stage would be refused for.
+`/add-dir`, `--add-dir`, a settings `references` entry and `additionalDirectories` refuse a directory
+that is or lies inside a credential location or a persistence location before it is added, on every
+platform, where the path leads through its links and with the reason that names which of the two it
+is, so a person is not shown a session directory the stage would be refused for. A directory that
+holds a location, the home directory among them, is added, since the stage is refused the location
+inside it. A persistence location the table adds is refused here without another edit. A file the
+file tools refuse for leaving the workspace is offered `/add-dir` only where the directory it is in
+would be added, so the sentence for a path inside a persistence location names no directory to open
+and does not say the place holds credentials ([TRUST-10](trust-map.md#TRUST-10)).
 
 A stage is refused, on every platform that has a scratch directory, once the name of the session's
 scratch directory leads to a link or a file. Every stage may write the temporary directory the
@@ -2005,9 +2011,10 @@ refuses the credential locations and the persistence locations, and keeps its ch
 reading what a stage could have written ([SANDBOX-30](#SANDBOX-30)). It does not refuse a file that
 a program the person chose reads later: an editor's configuration, a program in `~/.local/bin`
 (above), or a `~/.config/<desktop>-mimeapps.list` for a desktop outside the list of this clause. A
-session opened on a persistence location itself, such as `~/.local/share/applications`, is not
-refused. A person avoids these by opening sessions on a project directory, or narrows a wider one
-with `denyWrite`. What the clipboard tools, `osascript`, the inhibitor, the scheduler's programs,
+session started in a persistence location itself, such as `~/.local/share/applications`, is not
+refused, though `/add-dir` refuses to add that directory. A person avoids these by opening sessions
+on a project directory, or narrows a wider one with `denyWrite`. What the clipboard tools,
+`osascript`, the inhibitor, the scheduler's programs,
 the stored-login `gh`, `xcode-select` and the OpenShell command line read under the home was not
 checked. `kde-open` under KDE and Qt's fallback with `HOME` unset, macOS `open`'s per-user handler
 and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
@@ -2098,6 +2105,10 @@ and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
 `verified-by: bravebot_agent::confine::a_bypass_stage_in_a_session_on_the_home_cannot_rename_the_directory_above_a_refusal`
 `verified-by: bravebot_sandbox::macos::a_tree_built_elsewhere_is_not_moved_to_a_missing_directory_above_a_refusal`
 `verified-by: bravebot_agent::confine::a_stage_cannot_move_a_tree_to_a_missing_directory_above_a_persistence_location`
+`verified-by: bravebot_agent::workspace::a_directory_at_or_inside_a_persistence_location_is_refused`
+`verified-by: bravebot_agent::workspace::a_reference_at_a_persistence_location_is_a_problem_and_is_not_opened`
+`verified-by: bravebot_agent::workspace::a_refusal_inside_a_persistence_location_offers_no_directory_to_open`
+`verified-by: bravebot_agent::workspace::a_request_for_writing_above_a_persistence_location_is_refused_where_adding_the_directory_is_not`
 
 <a id="SANDBOX-19"></a>
 ### SANDBOX-19: the planner is told its programs are confined, and a failed step says what it ran under
@@ -4815,7 +4826,7 @@ file. A new spawn that looks a name up through
   because GLib reads the same directories without it (below), so what covers a session opened on
   `~/.config` is that a stage may not write
   `~/.config/mimeapps.list`, `~/.config/<desktop>-mimeapps.list` or `~/.local/share/applications`,
-  which are persistence locations ([SANDBOX-18](#SANDBOX-18)). A session opened on
+  which are persistence locations ([SANDBOX-18](#SANDBOX-18)). A session started in
   `~/.local/share/applications` itself holds a row on that location and is not covered, which
   SANDBOX-18 records as a known cost. The generic table does not list `HOME`. The AWS CLI lists it as a directory (below), and gcloud, `ssh`
   and `git` keep it. The AWS CLI, the gcloud launcher and the `ssh-keygen`, `ssh` and `git` of

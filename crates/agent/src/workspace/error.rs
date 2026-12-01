@@ -251,6 +251,21 @@ impl WorkspaceError {
                  drop the file on the window to have it read with their next message"
             ),
             Self::Escapes {
+                remedy: Remedy::Persistence,
+                ..
+            } => format!(
+                "'{named}' resolves outside the workspace, in a place a program reads at login or \
+                 launch, which cannot be opened to the file tools; refusing to touch it"
+            ),
+            Self::Escapes {
+                remedy: Remedy::PersistenceDrop,
+                ..
+            } => format!(
+                "'{named}' resolves outside the workspace, in a place a program reads at login or \
+                 launch, which cannot be opened to the file tools; refusing to touch it. The \
+                 person can drop the file on the window to have it read with their next message"
+            ),
+            Self::Escapes {
                 remedy: Remedy::Kept,
                 ..
             } => format!(
@@ -355,6 +370,7 @@ impl WorkspaceError {
             Remedy::OpenEndsCheckouts => Remedy::DropOrOpenEndsCheckouts,
             Remedy::Kept => Remedy::Drop,
             Remedy::Credential => Remedy::CredentialDrop,
+            Remedy::Persistence => Remedy::PersistenceDrop,
             other => other,
         };
         Self::Escapes { path, remedy }
@@ -394,7 +410,8 @@ pub enum Remedy {
     /// None is offered: the path climbs with `..` through a link, off the top of the file system
     /// or onto a name that is not UTF-8; it is written inside the root or an opened directory and a
     /// link carries it out, whatever the link leads to; it names a credential location, which
-    /// cannot be opened; or what was refused is a rewind. A command's redirection is given the
+    /// cannot be opened, or a persistence location, which cannot either; or what was refused is a
+    /// rewind. A command's redirection is given the
     /// remedy a file tool's write to the same path is given.
     ///
     /// For a path a link carries out the remedy never follows where the link leads, since a link
@@ -446,6 +463,16 @@ pub enum Remedy {
     /// [`Remedy::Credential`] for a call that reads the file, where a drop is the one way to have
     /// it read.
     CredentialDrop,
+    /// The directory a file is in, or a name nothing is at yet would be created in, is or lies
+    /// inside a persistence location, which `/add-dir` and `--add-dir` refuse (SANDBOX-18,
+    /// SANDBOX-30), so no directory is offered. Chosen apart from [`Remedy::Credential`] because
+    /// its sentence says the place holds credentials, which a startup or launcher directory does
+    /// not. A write is still pointed at the unconfined line where the session accepts one. A path
+    /// that names such a directory is [`Remedy::Nothing`].
+    Persistence,
+    /// [`Remedy::Persistence`] for a call that reads the file, where a drop is the one way to have
+    /// it read.
+    PersistenceDrop,
     /// `permissions.readsStayInWorkspace` refuses opening a directory, and the call is not a read,
     /// which a drop would not serve (PERM-16).
     Kept,
@@ -472,6 +499,7 @@ impl Remedy {
             | Self::OpenItself
             | Self::OpenItselfEndsCheckouts => Some(Self::Nothing),
             Self::CredentialDrop => Some(Self::Credential),
+            Self::PersistenceDrop => Some(Self::Persistence),
             Self::Drop => Some(Self::Kept),
             Self::Nothing
             | Self::StateDirectory
@@ -479,6 +507,7 @@ impl Remedy {
             | Self::Inside
             | Self::InsideClimb
             | Self::Credential
+            | Self::Persistence
             | Self::Kept => None,
         }
     }
@@ -510,6 +539,12 @@ impl Remedy {
             Self::Credential => "none, since its directory is or lies inside a credential location",
             Self::CredentialDrop => {
                 "drop the file, since its directory is or lies inside a credential location"
+            }
+            Self::Persistence => {
+                "none, since its directory is or lies inside a persistence location"
+            }
+            Self::PersistenceDrop => {
+                "drop the file, since its directory is or lies inside a persistence location"
             }
             Self::Kept => {
                 "none, since permissions.readsStayInWorkspace refuses opening its directory"
