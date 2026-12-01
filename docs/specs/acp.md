@@ -54,10 +54,13 @@ text, so it is subject to [ACP-6](#ACP-6), and the program writes nothing about 
 ### ACP-1: a prompt is a line a person typed
 
 The text blocks of a `session/prompt` are the words of a prompt the person typed, on the footing
-a typed line has. A slash word in them is text for the model: no command runs, because a command is
-a line typed at an interface that takes commands, and this one does not.
+a typed line has. A slash word in them is text for the model, and no command runs, unless
+`acp.slashCommands` is on and the word is one of the closed list [ACP-13](#ACP-13) names. With the
+setting off, absent, or turned on only in a file inside the checkout, every slash word is text.
 
 `verified-by: bravebot_ui_bridge::acp::a_slash_word_in_a_prompt_is_text`
+`verified-by: bravebot_ui_bridge::acp::a_status_word_is_text_when_the_setting_is_off`
+`verified-by: bravebot_ui_bridge::acp::a_word_that_is_not_a_listed_name_reaches_the_model`
 `verified-by: bravebot_cli::acp::acp_reads_the_named_settings_and_sends_a_slash_word_to_the_model_as_text`
 
 <a id="ACP-2"></a>
@@ -318,3 +321,68 @@ a finish for a call the editor was not told of sends nothing.
 `verified-by: bravebot_agent::turn::a_write_over_a_file_that_is_not_text_carries_no_text`
 `verified-by: bravebot_agent::turn::a_finished_command_carries_what_it_printed_and_another_call_carries_none`
 `verified-by: bravebot_agent::turn::a_command_that_printed_more_than_the_kept_lines_carries_the_last_of_them_and_the_count`
+
+<a id="ACP-13"></a>
+### ACP-13: an editor may run two commands of a closed list, only where the person turned them on
+
+**The setting.** `acp.slashCommands` is a boolean, false when absent. It is read from the person's
+own `~/.bravebot/settings.json` and from the file `--settings` names, and from no other file: a
+file inside the checkout that sets it is not obeyed and `doctor` says so, and the managed file is
+not read for it, which `doctor` says where the file names it ([backends.md](backends.md), as for
+`permissions.startInAuto`, [AUTO-1](auto-mode.md#AUTO-1)). It is read once when the server starts.
+
+**The advertisement.** With the setting on, the agent sends one `available_commands_update` for a
+session, immediately after the `session/new` reply that names its `sessionId`, and not again. The
+list is closed and held in code: `compact`, with an input hint for its optional focus, and `status`, which takes no input. A command
+that takes a path, changes a model or a mode, or widens what the session reaches (`add-dir`, `cd`,
+`model`, `mode`) is not in it. With the setting off, nothing is advertised, and the editor sees
+the agent as [ACP-1](#ACP-1) describes it.
+
+**The dispatch.** With the setting on, a `session/prompt` is a command when its first block is a
+text block whose text is `/` and the whole name of a command in the list, then the end of the text
+or a space ([CMD-2](commands.md#CMD-2)). The argument is the rest, trimmed. `/status` takes none,
+so `/status` followed by words is text. `/statuses`, `/model` and a name not in the list are text
+and go to the model as a prompt does, and so is a listed name that is not in the first block.
+`/compact` takes the argument as the focus ([CMD-34](commands.md#CMD-34)). The table that
+advertises the commands is the table the dispatch reads, so a word is run only if it was advertised.
+
+**The result.** No model request is made for the command itself. `/status` says the session's
+title, id, directory, directories also open, model, agent, permission mode, sandbox mode, turns and
+tokens, one `Label: value` line each in the terminal's labels, and no line for a value the session does not have yet (a session that has sent nothing has no id or title). `/compact` is the bridge's own
+compaction ([COMPACT-1](compaction.md#COMPACT-1)) and says the sentence the terminal ends it
+with once it ends. Each is one `agent_message_chunk`, and the prompt ends `end_turn`. The editor is
+sent no notice: ACP v1 has no capability for one, so there is nothing to read and the result is
+agent text. A command that fails says why as agent text and ends the prompt the same way.
+
+**While a prompt runs.** A prompt, a command or not, sent while another is running is refused with
+invalid parameters, and the running prompt goes on. The refusal does not depend on the text: the
+first block is parsed, which reads nothing, and the refusal is made before the command is looked up
+or carried out, so a command is never carried out in the middle of a turn.
+
+**Bypass.** `session/set_mode` still refuses `bypass` and every word but the three of
+[ACP-7](#ACP-7). No command in the list changes the mode.
+
+**Why a comparison of the text is allowed.** Reading the first block is the same act as the
+terminal's reading of a line the person typed ([CMD-1](commands.md#CMD-1)): the bytes are the
+person's own words from the editor's input box, and the set of words they are compared with is
+fixed in code. Nothing a model wrote, a tool returned, a file held or a transcript replayed
+reaches the comparison, so it is not a branch on untrusted content
+([reviewing-for-the-rule.md](../development/reviewing-for-the-rule.md), shape 1). The argument of
+`/compact` is the person's text also, and is carried to the bridge's compaction as a focus and
+read by nothing in between. What the editor shows is cut as any agent text is ([ACP-6](#ACP-6)).
+`/status` leaves out the row of a field that is empty (the title, the project, the directories
+also open), which is presentation of the bridge's own report and is decided by whether the
+field is empty, as the emptiness check of `say()` is.
+
+`verified-by: bravebot_ui_bridge::acp::the_closed_list_is_advertised_once_after_session_new_when_the_setting_is_on`
+`verified-by: bravebot_ui_bridge::acp::nothing_is_advertised_when_the_setting_is_off_absent_or_only_in_the_checkout`
+`verified-by: bravebot_ui_bridge::acp::a_status_command_runs_without_a_model_request`
+`verified-by: bravebot_ui_bridge::acp::a_compact_command_runs_without_a_model_turn`
+`verified-by: bravebot_ui_bridge::acp::a_word_that_is_not_a_listed_name_reaches_the_model`
+`verified-by: bravebot_ui_bridge::acp::a_status_word_is_text_when_the_setting_is_off`
+`verified-by: bravebot_ui_bridge::acp::a_command_in_a_later_block_is_text`
+`verified-by: bravebot_ui_bridge::acp::a_command_while_a_prompt_runs_is_refused_like_a_second_prompt`
+`verified-by: bravebot_ui_bridge::acp::an_editor_selects_three_modes_and_bypass_is_refused`
+`verified-by: bravebot_config::settings::only_a_boolean_true_under_acp_turns_the_slash_commands_on`
+`verified-by: bravebot_config::settings::a_checkout_layer_cannot_turn_the_slash_commands_on`
+`verified-by: bravebot_config::settings::a_managed_file_cannot_turn_the_slash_commands_on`

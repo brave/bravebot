@@ -864,6 +864,11 @@ doctor-settings-ask-idle-ignored =
 # wrote it there believes it binds.
 doctor-settings-start-in-auto-ignored =
     permissions.startInAuto in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+# Which commands an editor may use is the person's to say, so a checkout's file or the managed file
+# cannot turn them on. The managed file is named here as well, since an administrator who wrote it
+# there believes it binds.
+doctor-settings-slash-commands-ignored =
+    acp.slashCommands in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 # A name in run.scrubEnv can keep a restriction off a program as well as a secret from it, so a
 # checkout's list is not read and the names in it withhold nothing.
 doctor-settings-scrub-env-ignored =
@@ -4731,6 +4736,11 @@ crash-reports-notice =
     operating system and the line of bravebot's source that failed, and never your prompts, files
     or keys. To turn this off, run /crash-reports off, set crashReports to false in your settings
     file, or set BRAVEBOT_CRASH_REPORTS=0.
+# The descriptions an editor shows beside the two commands the agent advertises when
+# `acp.slashCommands` is on (ACP-13). The command names are not words and are not here.
+acp-command-compact = shortens the conversation
+acp-command-compact-hint = what to keep in focus (optional)
+acp-command-status = shows the session status
 # Said once, before the first usage ping is sent: on the startup screen, or on standard error for a
 # run without one. The command, the key and the variable are the ways of turning it off, and are not a
 # translator's to reword.

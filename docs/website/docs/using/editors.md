@@ -51,9 +51,26 @@ are the same sentences `bravebot doctor` prints, which an editor has no terminal
 ## What the editor can send
 
 Text you type is a prompt, exactly as in the terminal, and a `/` word in it is text for the model,
-not a command. A picture you attach arrives as a pasted picture and a file you link arrives as a
+not a command, unless you turned on [`acp.slashCommands`](#commands-in-the-editor). A picture you attach arrives as a pasted picture and a file you link arrives as a
 dropped file. An embedded selection or other resource is refused, because it could only be carried
 by putting its text in your words. MCP servers an editor lists are not started.
+
+## Commands in the editor
+
+Set `acp.slashCommands` to `true` in `~/.bravebot/settings.json`, or in the file `--settings` names,
+to let the editor offer two commands. It is off by default. A file inside the project or the managed
+file cannot turn it on, and `bravebot doctor` says so where one names it. See
+[`acp.slashCommands`](../customize/configuration.md#acpslashcommands).
+
+With it on, the editor lists `/compact` (which takes an optional focus after a space) and `/status`
+once a session has opened. A prompt whose first text block starts with exactly one of those words
+runs it in Brave Bot, and no model request is made for it. `/status` says the session's title, id,
+directory, model, agent, permission mode, sandbox mode, turns and tokens. `/compact` shortens the
+conversation and says what it kept. Each answer is a message in the conversation.
+
+Other words stay text for the model: `/statuses`, `/model`, `/add-dir`, `/status please`, and a
+command word that is not at the start of the first text block. A command sent while a prompt is
+running is refused as a second prompt is. Bypass stays unreachable from the editor.
 
 ## Several workspace roots
 

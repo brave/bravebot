@@ -32,6 +32,62 @@ const ALLOW_ONCE: &str = "allow-once";
 const ALLOW_ALWAYS: &str = "allow-always";
 const REJECT_ONCE: &str = "reject-once";
 
+/// A command the agent advertises to the editor when `acp.slashCommands` is on (ACP-13).
+pub(crate) struct SlashCommand {
+    /// The name as ACP spells it, without the slash.
+    pub(crate) name: &'static str,
+    /// What the name runs. A match over it has no default arm, so a name cannot be advertised
+    /// without being dispatched.
+    pub(crate) run: Run,
+    pub(crate) description: fn() -> String,
+    /// What the editor shows for the text after the name, for a command that takes an argument.
+    pub(crate) hint: Option<fn() -> String>,
+}
+
+/// What an advertised command does (ACP-13).
+#[derive(Clone, Copy)]
+pub(crate) enum Run {
+    Compact,
+    Status,
+}
+
+/// The commands advertised, a closed list held in code (ACP-13). Only commands that need no
+/// terminal and widen nothing are in it: not `add-dir`, `cd`, or any command that chooses a model
+/// or a mode. [`slash_command`] reads the same table, so a word is run only if it is advertised.
+pub(crate) const SLASH_COMMANDS: &[SlashCommand] = &[
+    SlashCommand {
+        name: "compact",
+        run: Run::Compact,
+        description: || bravebot_i18n::t!(acp_command_compact).to_string(),
+        hint: Some(|| bravebot_i18n::t!(acp_command_compact_hint).to_string()),
+    },
+    SlashCommand {
+        name: "status",
+        run: Run::Status,
+        description: || bravebot_i18n::t!(acp_command_status).to_string(),
+        hint: None,
+    },
+];
+
+/// The `availableCommands` of an `available_commands_update`, from [`SLASH_COMMANDS`].
+fn available_commands() -> Value {
+    Value::Array(
+        SLASH_COMMANDS
+            .iter()
+            .map(|command| {
+                let mut entry = json!({
+                    "name": command.name,
+                    "description": (command.description)(),
+                });
+                if let Some(hint) = command.hint {
+                    entry["input"] = json!({ "hint": hint() });
+                }
+                entry
+            })
+            .collect(),
+    )
+}
+
 /// A tool call the editor was told about and has not been told the end of, by the id dispatch gave it.
 struct Tool {
     call: u64,
@@ -46,6 +102,8 @@ struct Session {
     prompt: Option<Value>,
     /// Whether the editor asked to stop that turn, which decides how the prompt ends.
     cancelled: bool,
+    /// Whether the prompt waiting is a `/compact` (ACP-13), which `compact.done` answers.
+    compacting: bool,
     tools: Vec<Tool>,
     next_tool: u64,
     /// How many prompts this session has sent, which names the next one's `messageId`.
@@ -57,10 +115,18 @@ struct Session {
     opening_notes: Vec<String>,
 }
 
+/// What a `session/prompt` asks for once the trust question is settled.
+enum Work {
+    /// A turn, as the `turn.send` it is.
+    Turn(Value),
+    /// A command from [`SLASH_COMMANDS`] and its argument (ACP-13).
+    Command(Run, String),
+}
+
 /// A question put to the editor and not yet answered.
 enum Asked {
     /// Whether the working directory is trusted, with the prompt waiting on the answer.
-    Trust { session: String, turn: Value },
+    Trust { session: String, work: Work },
     /// A question the bridge raised, and the request that answers it.
     Bridge {
         session: String,
@@ -128,6 +194,9 @@ impl Shared {
 pub struct Acp {
     bridge: Bridge,
     shared: Arc<Mutex<Shared>>,
+    /// Whether `acp.slashCommands` is on in the person's own file or the one `--settings` named,
+    /// read once when the server starts (ACP-13).
+    slash_commands: bool,
 }
 
 impl Acp {
@@ -147,6 +216,8 @@ impl Acp {
             next: 0,
             queued: Vec::new(),
         }));
+        // A home-only key: no checkout's file is read for it, so no project is passed.
+        let slash_commands = crate::settings::layers(None, settings.as_deref()).slash_commands();
         let heard = Arc::clone(&shared);
         let bridge = Bridge::new(Box::new(move |event| on_event(&heard, event)))
             .with_settings(settings)
@@ -155,7 +226,11 @@ impl Acp {
             // ACP has no request to put the questions about a checkout's settings with, so its
             // sessions grant none of the rules proposed and open none of the directories named.
             .not_putting_project_questions();
-        Self { bridge, shared }
+        Self {
+            bridge,
+            shared,
+            slash_commands,
+        }
     }
 
     /// The editor has gone: close every session and wait up to `limit` for the work still running
@@ -224,7 +299,25 @@ impl Acp {
             }
             other => Err((METHOD_NOT_FOUND, format!("unknown method `{other}`"))),
         };
-        self.lock().reply(id, outcome);
+        // The editor learns a session's id from this reply, so the list follows it, once for the
+        // session and only with the setting on (ACP-13).
+        let advertise = outcome
+            .as_ref()
+            .ok()
+            .and_then(|result| result["sessionId"].as_str())
+            .filter(|_| method == "session/new" && self.slash_commands)
+            .map(str::to_string);
+        let mut shared = self.lock();
+        shared.reply(id, outcome);
+        if let Some(session) = advertise {
+            shared.notify(
+                &session,
+                json!({
+                    "sessionUpdate": "available_commands_update",
+                    "availableCommands": available_commands(),
+                }),
+            );
+        }
     }
 
     fn notification(&mut self, method: &str, params: &Value) {
@@ -349,8 +442,15 @@ impl Acp {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let mut turn = match turn_params(&session, params.get("prompt")) {
-            Ok(turn) => turn,
+        let mut work = match turn_params(&session, params.get("prompt")) {
+            Ok(turn) => match self
+                .slash_commands
+                .then(|| slash_command(params.get("prompt")))
+                .flatten()
+            {
+                Some((run, argument)) => Work::Command(run, argument),
+                None => Work::Turn(turn),
+            },
             Err(message) => {
                 self.lock().reply(id, Err((INVALID_PARAMS, message)));
                 return;
@@ -374,7 +474,9 @@ impl Acp {
             // A new id for each prompt, made before a trust question can hold the turn back, so
             // the turn that question releases is sent under it too.
             held.sent += 1;
-            turn["messageId"] = json!(format!("acp-{}", held.sent));
+            if let Work::Turn(turn) = &mut work {
+                turn["messageId"] = json!(format!("acp-{}", held.sent));
+            }
             let directory = held.directory.clone();
             for note in std::mem::take(&mut held.opening_notes) {
                 say(&mut shared, &session, &note);
@@ -390,7 +492,7 @@ impl Acp {
             let (title, allow, text) = trust_question(&directory, keeping.as_deref());
             shared.ask(
                 &session.clone(),
-                Asked::Trust { session, turn },
+                Asked::Trust { session, work },
                 json!({
                     "toolCallId": "trust",
                     "title": title,
@@ -402,7 +504,55 @@ impl Acp {
             );
             return;
         }
-        self.start_turn(&session, turn);
+        self.start(&session, work);
+    }
+
+    fn start(&mut self, session: &str, work: Work) {
+        match work {
+            Work::Turn(turn) => self.start_turn(session, turn),
+            Work::Command(run, argument) => self.run_command(session, run, &argument),
+        }
+    }
+
+    /// Carry out an advertised command in place of a turn (ACP-13). No model request is made for
+    /// the command itself: `/status` reads the session, and `/compact` is the bridge's own request
+    /// (CMD-34), whose end `compact.done` reports. The result is one agent message, and the prompt
+    /// ends as a turn does.
+    fn run_command(&mut self, session: &str, run: Run, argument: &str) {
+        let said = match run {
+            Run::Status => Some(
+                match self.call("session.report.status", json!({ "session": session })) {
+                    Ok(report) => status_text(&report),
+                    Err(failure) => failure.message,
+                },
+            ),
+            Run::Compact => {
+                let mut params = json!({ "session": session });
+                if !argument.is_empty() {
+                    params["focus"] = json!(argument);
+                }
+                // Set before the call, since the worker may end before it returns.
+                self.set_compacting(session, true);
+                match self.call("session.compact", params) {
+                    Ok(_) => None,
+                    Err(failure) => {
+                        self.set_compacting(session, false);
+                        Some(failure.message)
+                    }
+                }
+            }
+        };
+        if let Some(said) = said {
+            let mut shared = self.lock();
+            say(&mut shared, session, &said);
+            finish(&mut shared, session, "end_turn");
+        }
+    }
+
+    fn set_compacting(&mut self, session: &str, on: bool) {
+        if let Some(held) = self.lock().sessions.get_mut(session) {
+            held.compacting = on;
+        }
     }
 
     fn start_turn(&mut self, session: &str, turn: Value) {
@@ -428,7 +578,7 @@ impl Acp {
         };
         let chosen = chosen(message);
         match asked {
-            Asked::Trust { session, turn } => {
+            Asked::Trust { session, work } => {
                 let trusted = chosen.is_some();
                 let _ = self.call(
                     "trust.reply",
@@ -440,7 +590,7 @@ impl Acp {
                     .get(&session)
                     .is_some_and(|held| held.prompt.is_some())
                 {
-                    self.start_turn(&session, turn);
+                    self.start(&session, work);
                 }
             }
             Asked::Bridge {
@@ -638,6 +788,116 @@ fn fenced(text: &str) -> String {
 }
 
 // ---------------------------------------------------------------- the prompt
+
+/// The command a prompt is, where it is one (ACP-13, CMD-1, CMD-2).
+///
+/// A pure function of the editor's own `session/prompt` blocks and the fixed table: only the first
+/// block, and only when it is a text block, is read, and only for a name in [`SLASH_COMMANDS`]
+/// that is the whole first word, followed by the end of the text or a space (CMD-2). The argument
+/// is the rest of that text, trimmed (CMD-5). `/status` takes none, so `/status` followed by words
+/// is text, as in the terminal. Nothing a model wrote, a tool returned or a transcript holds comes
+/// through here: this reads the prompt the editor sent, and the result is carried out by
+/// [`Acp::run_command`] and never read back.
+fn slash_command(blocks: Option<&Value>) -> Option<(Run, String)> {
+    let first = blocks?.as_array()?.first()?;
+    if first.get("type").and_then(Value::as_str) != Some("text") {
+        return None;
+    }
+    let line = first.get("text")?.as_str()?.strip_prefix('/')?;
+    let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let argument = rest.trim();
+    let command = SLASH_COMMANDS.iter().find(|command| command.name == word)?;
+    match command.run {
+        Run::Status if !argument.is_empty() => None,
+        run => Some((run, argument.to_string())),
+    }
+}
+
+/// What `/status` says in an editor: the lines of the `session.report.status` answer the bridge
+/// gives a window, one `Label: value` each, in the words the terminal's report labels them with.
+/// Only what the answer holds is said, and the editor's draw of it is cut by [`plain`] when sent.
+fn status_text(report: &Value) -> String {
+    let text = |key: &str| report[key].as_str().filter(|value| !value.is_empty());
+    let folders: Vec<&str> = report["folders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let rows: [(&str, Option<String>); 10] = [
+        (
+            bravebot_i18n::t!(status_session),
+            text("title").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_session_id),
+            text("sessionId").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_directory),
+            text("project").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_also_open),
+            Some(folders.join(", ")).filter(|joined| !joined.is_empty()),
+        ),
+        (
+            bravebot_i18n::t!(status_model),
+            text("model").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_agent),
+            text("definition").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_permissions),
+            text("permissionMode").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_sandbox_mode),
+            text("sandboxMode").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(stats_column_turns),
+            report["turns"].as_u64().map(|turns| turns.to_string()),
+        ),
+        (
+            bravebot_i18n::t!(stats_column_tokens),
+            report["tokens"].as_u64().map(|tokens| tokens.to_string()),
+        ),
+    ];
+    rows.into_iter()
+        .filter_map(|(label, value)| value.map(|value| format!("{label}: {value}")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What a `compact.done` event says, in the words the terminal ends `/compact` with.
+fn compact_text(done: &Value) -> String {
+    let count = |key: &str| {
+        done[key]
+            .as_u64()
+            .and_then(|count| usize::try_from(count).ok())
+            .unwrap_or_default()
+    };
+    match done["status"].as_str() {
+        Some("compacted") => bravebot_i18n::t!(
+            compact_done,
+            summarised = count("summarised"),
+            kept = count("kept")
+        )
+        .to_string(),
+        Some("nothing") => bravebot_i18n::t!(compact_nothing_to_do).to_string(),
+        Some("stopped") => bravebot_i18n::t!(compact_stopped).to_string(),
+        _ => bravebot_i18n::t!(
+            compact_failed,
+            problem = done["message"]
+                .as_str()
+                .unwrap_or(bravebot_i18n::t!(compact_ended_unexpectedly))
+        )
+        .to_string(),
+    }
+}
 
 /// The `turn.send` a `session/prompt` is.
 ///
@@ -896,6 +1156,19 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 update["content"] = Value::Array(content);
             }
             shared.notify(&session, update);
+        }
+        // The end of a `/compact` the editor's prompt ran (ACP-13): said once, in the terminal's
+        // words, and the prompt ends as a turn does. Nothing in the event is read to decide
+        // anything but which of four sentences to say.
+        "compact.done" => {
+            let Some(held) = shared.sessions.get_mut(&session) else {
+                return;
+            };
+            if !std::mem::take(&mut held.compacting) {
+                return;
+            }
+            say(&mut shared, &session, &compact_text(data));
+            finish(&mut shared, &session, "end_turn");
         }
         "turn.done" => {
             if let Some(text) = data["reply"].as_str() {
