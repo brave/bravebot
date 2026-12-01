@@ -86,7 +86,7 @@ and not left to a task ([AGENT-1](spawn-agent.md#AGENT-1)).
 `verified-by: bravebot_agent::turn::a_model_listed_as_taking_no_pictures_is_never_asked_about_one`
 `verified-by: bravebot_agent::turn::a_picture_with_nowhere_to_copy_it_is_kept_back`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_delegate_is_never_offered_a_way_to_promote_a_slot`
-`verified-by: bravebot_agent::turn::a_delegate_naming_vet_content_is_told_there_is_no_such_tool`
+`verified-by: bravebot_agent::turn::a_delegate_naming_vet_content_is_refused_at_dispatch`
 `verified-by: bravebot_agent::turn::a_reference_a_delegate_is_handed_does_not_send_it_to_vet_content`
 `verified-by: bravebot_core::policy::a_reference_names_vet_content_exactly_when_the_run_is_offered_it`
 `verified-by: bravebot_core::reference::a_reference_made_for_a_run_without_vetting_names_no_vet_content_and_keeps_the_other_moves`

@@ -172,7 +172,7 @@ it is refused at dispatch ([WEBSEARCH-8](tools/web-search.md#WEBSEARCH-8)).
 `verified-by: bravebot_agent::turn::a_delegate_naming_fetch_url_reaches_no_host`
 `verified-by: bravebot_agent::web_search::a_delegate_naming_web_search_is_refused_at_dispatch_and_sends_nothing`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_planner_is_told_a_delegate_cannot_call_vet_content_ask_the_user_or_fetch`
-`verified-by: bravebot_agent::turn::a_delegate_naming_download_url_is_answered_as_an_unknown_name_and_writes_nothing`
+`verified-by: bravebot_agent::turn::a_delegate_naming_download_url_is_refused_at_dispatch_and_writes_nothing`
 `verified-by: bravebot_agent::delegate::no_kind_is_told_it_may_reach_the_network`
 `verified-by: bravebot_core::delegate::only_a_worker_holds_the_servers_of_the_run_it_is_carved_from`
 `verified-by: bravebot_core::delegate::a_worker_holds_no_server_its_parent_does_not`

@@ -335,17 +335,18 @@ content.
 `verified-by: bravebot_ui_bridge::wire::a_message_between_sessions_crosses_as_its_own_kind_without_the_frame`
 
 <a id="MSG-12"></a>
-### MSG-12: a delegate and a processor are offered no `message_session`
+### MSG-12: a delegate and a processor may not send a `message_session`
 
-Only a session's own planner is offered the tool. A delegate is not, and a call to it by name anyway is
-answered as any other unknown name is. A processor, which has no tools, is not.
+Only a session's own planner may call the tool. A delegate is sent it in its parent's list, and a
+call to it by name is refused at dispatch ([DELEGATE-35](delegation.md#DELEGATE-35)). A processor,
+which has no tools, has none to call.
 
 **Why.** A delegate's task came from a planner, so a prompt about a message it wants to send asks a
 person to arbitrate something they never set up. What a delegate has to say goes in its report, and its
 parent decides whether to say it to another session.
 
 `verified-by: bravebot_agent::tools::tests::session_messages::a_call_to_message_session_nobody_was_offered_is_answered_as_an_unknown_name`
-`verified-by: bravebot_agent::turn::a_delegate_is_offered_no_message_session_and_its_call_is_an_unknown_name`
+`verified-by: bravebot_agent::turn::a_delegate_is_sent_message_session_and_its_call_is_refused_at_dispatch`
 
 ## What this changes in other specs
 

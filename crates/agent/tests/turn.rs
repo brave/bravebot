@@ -47364,10 +47364,10 @@ fn a_check_over_a_file_carries_it_in_a_part_between_the_facts_and_the_closing_wo
     }
 }
 
-/// VET-2: a delegate is not offered `vet_content` and is not answered when it names it anyway. The
-/// guard in dispatch is what makes the second half true, and the tool list says nothing about it.
+/// VET-2: a delegate is sent `vet_content` in its parent's list, and a call it makes by name is
+/// refused by the dispatch guard before anyone is asked. The tool list says nothing about it.
 #[test]
-fn a_delegate_naming_vet_content_is_told_there_is_no_such_tool() {
+fn a_delegate_naming_vet_content_is_refused_at_dispatch() {
     let scratch = Scratch::new("delegate-vets");
     std::fs::write(scratch.path.join("notes.txt"), "UNVOUCHED-BODY\n").unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -67576,9 +67576,10 @@ fn a_delegate_naming_fetch_url_reaches_no_host() {
 
 /// DOWNLOAD-5, DELEGATE-4: a worker is the kind that may write, and it holds the network
 /// capability like every kind, so no gate refuses a `download_url` it names anyway. The dispatch
-/// does, answering it as an unknown name, so nothing is fetched, written or put to the person.
+/// does, refusing it as a tool the kind may not call, so nothing is fetched, written or put to the
+/// person.
 #[test]
-fn a_delegate_naming_download_url_is_answered_as_an_unknown_name_and_writes_nothing() {
+fn a_delegate_naming_download_url_is_refused_at_dispatch_and_writes_nothing() {
     let scratch = Scratch::new("delegate-downloads");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
@@ -112027,10 +112028,11 @@ fn message_session_is_offered_only_to_a_session_that_can_send() {
     );
 }
 
-/// MSG-12: a delegate is offered no `message_session` even when the session that started it can
-/// send, and a call it makes by name is answered as an unknown name. The parent's own list holds it.
+/// MSG-12: a delegate is sent `message_session` in its parent's list even when the session that
+/// started it can send, and a call it makes by name is refused at dispatch. The parent's own list
+/// holds it.
 #[test]
-fn a_delegate_is_offered_no_message_session_and_its_call_is_an_unknown_name() {
+fn a_delegate_is_sent_message_session_and_its_call_is_refused_at_dispatch() {
     let scratch = Scratch::new("message-delegate");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, received) = serve_by_marker(vec![

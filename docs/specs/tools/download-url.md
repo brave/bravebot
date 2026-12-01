@@ -131,12 +131,13 @@ plus one byte to tell the two cases apart.
 ### DOWNLOAD-5: a delegate does not hold it, and plan mode and the sandbox mode `read-only` refuse it
 
 Every delegate kind holds the capability for reaching the network so the driver can make its model
-call, and that is all it buys, so `download_url` is in the list of tools no delegate is offered, as
-`fetch_url` is. A call from one is answered as an unknown name. It is a write, so plan mode
+call, and that is all it buys, so `download_url` is a tool a delegate may not call, as
+`fetch_url` is. It is in the delegate's list, which is its parent's, and a call from one is refused
+at dispatch ([DELEGATE-35](../delegation.md#DELEGATE-35)). It is a write, so plan mode
 refuses it before anything is read or sent ([MODE-3](../permission-modes.md#MODE-3)), and so does
 the sandbox mode `read-only` ([SANDBOX-22](../sandboxing.md#SANDBOX-22)).
 
 `verified-by: bravebot_agent::tools::tests::delegate_offers::no_kind_is_offered_a_tool_that_reaches_the_network`
-`verified-by: bravebot_agent::turn::a_delegate_naming_download_url_is_answered_as_an_unknown_name_and_writes_nothing`
+`verified-by: bravebot_agent::turn::a_delegate_naming_download_url_is_refused_at_dispatch_and_writes_nothing`
 `verified-by: bravebot_agent::turn::plan_mode_refuses_a_download_before_anything_is_sent`
 `verified-by: bravebot_agent::turn::under_read_only_the_file_tools_write_nothing_in_any_permission_mode`
