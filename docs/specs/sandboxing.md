@@ -6692,7 +6692,6 @@ shown by running the program, or not entirely:
   Windows machine outside CI. Off Unix a directory is compared by name only and the account is taken
   to own and be able to write every path, so the comparison by device and inode, a link into a
   directory left out and the ownership check of a row under bypass have no Windows test.
-  [#3901](https://github.com/brave/bravebot/issues/3901) tracks it.
 - A checkout marked by something other than a `.git`, such as `.hg` or `.jj`, is not found by
   `with_checkout`, and neither is a layout with no `.git` above the working directory. The directory
   itself is still recorded, so only a `bin` above it is searched.
@@ -7689,9 +7688,12 @@ reported as what it is.
   denied. (os error 5)`, and the test prints `junction not made by a stage by either route` and
   returns before the observation. Neither `junction grant crossed` nor `junction grant did not
   cross` is printed, so whether a grant crosses a junction a stage made is unobserved, and no clause
-  is claimed from it. The probe's output does not say which of its calls is refused. Where the grant
-  crosses, `set_entry` has to skip reparse points; it is not changed, because the grant has not been
-  seen to cross. The session's own `temp` directory, which a stage can replace by a
+  is claimed from it. The probe's output does not say which of its calls is refused. The case is
+  recorded as refused in a stage by both routes on the Windows runner, so no stage-made junction
+  exists there for a grant to cross, and nothing is left to run on that host. A host where a stage
+  can make a junction would show whether the grant crosses it, and the test prints which on such a
+  host. Where the grant crosses, `set_entry` has to skip reparse points; it is not changed, because
+  the grant has not been seen to cross. The session's own `temp` directory, which a stage can replace by a
   link, is checked by name as the scratch directory is, and the junction case of that check is
   reasoned and not run on Windows.
 - A stage started with a named environment of `SystemRoot` and one more variable fails to start
