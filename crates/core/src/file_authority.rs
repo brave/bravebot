@@ -51,13 +51,9 @@ impl State {
     fn slot(&self, key: &str) -> String {
         // Where the volume could not be asked the slot is shared as it would be on a volume that
         // folds, since a reservation only refuses a second writer and a spelling that was not
-        // reserved is a write nobody refused.
-        match self.trust.case_folding().restricts() {
-            true => {
-                crate::trust::canonical_form(&crate::trust::fold_simple(key), true).into_owned()
-            }
-            false => crate::trust::canonical_form(key, false).into_owned(),
-        }
+        // reserved is a write nobody refused. Each segment is read under the answer for its own
+        // directory.
+        self.trust.refusal_spelling(key)
     }
 
     /// Look up only whole-segment ancestors, including the special root rules.
@@ -1277,6 +1273,33 @@ mod tests {
                 authority.capture().begin(".ENV").is_none(),
                 refused,
                 "{case:?}: a second writer under the other case"
+            );
+        }
+    }
+
+    /// A second writer is refused under the other case only where the directory the name is looked
+    /// up in folds. Rejects reading the root's answer for every segment in `slot`.
+    #[test]
+    fn a_slot_is_shared_by_the_answer_for_each_directory() {
+        use crate::trust::{CaseFolding, CaseSource, DirectoryCase};
+        struct Dirs(CaseFolding, CaseFolding);
+        impl DirectoryCase for Dirs {
+            fn folding_in(&self, directory: &str) -> CaseFolding {
+                if directory == "/ws/D" { self.1 } else { self.0 }
+            }
+        }
+        for (root, child, refused) in [
+            (CaseFolding::Keeps, CaseFolding::Folds, true),
+            (CaseFolding::Folds, CaseFolding::Keeps, false),
+        ] {
+            let source = CaseSource::asked(Dirs(root, child));
+            let authority = FileAuthority::new(TrustStore::new("/ws").with_case_source(source));
+            let first = authority.capture().begin("D/.env");
+            assert!(first.is_some());
+            assert_eq!(
+                authority.capture().begin("D/.ENV").is_none(),
+                refused,
+                "{root:?} {child:?}"
             );
         }
     }

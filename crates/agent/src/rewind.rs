@@ -196,7 +196,7 @@ fn restore_with(
     mut write: impl FnMut(&Path, &Before) -> Result<(), WorkspaceError>,
 ) -> Vec<PathBuf> {
     *current = current.meet(target);
-    let folds = current.case_folding().restricts();
+    let folds = current.case_source().clone();
     let mut refused = Vec::new();
     let mut restored = Vec::new();
     for backup in backups {
@@ -207,7 +207,9 @@ fn restore_with(
         if backup.kept {
             // A write into the person's fact or rule stores (RECALL-5): trusted, never a
             // definition's memory, so nothing is distrusted or recorded for it.
-            match home.map(|home| put_back_kept(home, &backup, folds)) {
+            match home
+                .map(|home| put_back_kept(home, &backup, stores_fold(current.case_source(), home)))
+            {
                 Some(Ok(())) => {}
                 _ => refused.push(backup.path),
             }
@@ -245,7 +247,7 @@ fn restore_with(
             && !ends_trusted
             && !every
                 .iter()
-                .all(|name| crate::memory::record_before_write(home, name, folds).is_ok())
+                .all(|name| crate::memory::record_before_write(home, name, &folds).is_ok())
         {
             refused.push(backup.path);
             continue;
@@ -266,8 +268,15 @@ fn restore_with(
         }
         // A restored absence stays distrusted; it cannot vouch for future contents.
     }
-    crate::memory::after_rewind(home, current, &restored, folds);
+    crate::memory::after_rewind(home, current, &restored, &folds);
     refused
+}
+
+/// Whether the store names under `home` are compared without regard to case: where the answer of
+/// `case` for `home`, the directory the names `facts` and `projects` are looked up in, restricts.
+/// That is not the answer for the working directory, which another volume or directory may hold.
+fn stores_fold(case: &bravebot_core::trust::CaseSource, home: &Path) -> bool {
+    case.folding_in(&crate::workspace::key_of(home)).restricts()
 }
 
 /// Whether `path` has a `..` component, so the file it lands on is not the one its spelling reads
@@ -540,7 +549,7 @@ mod tests {
         std::fs::remove_dir_all(&home).ok();
         let memory = "/work/.bravebot/memory/notes.md";
         let record = crate::memory::Record::new(&home, "/work");
-        crate::memory::record_before_write(Some(&home), memory, false).unwrap();
+        crate::memory::record_before_write(Some(&home), memory, &Default::default()).unwrap();
         assert_eq!(record.paths(), [memory]);
         let mut trusting = TrustStore::new("/work");
         trusting.trust(".");
@@ -1350,6 +1359,48 @@ mod tests {
         assert_eq!(std::fs::read(&rules).unwrap(), b"- the person's own\n");
         for dir in [home, dotfiles] {
             std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    use bravebot_core::CaseFolding;
+
+    /// A stand-in filesystem: the root (`""`) answers `root`, and the directory `home` answers `home`.
+    struct Answers {
+        root: CaseFolding,
+        home: (String, CaseFolding),
+    }
+
+    impl bravebot_core::trust::DirectoryCase for Answers {
+        fn folding_in(&self, directory: &str) -> CaseFolding {
+            match directory == self.home.0 {
+                true => self.home.1,
+                false => self.root,
+            }
+        }
+    }
+
+    /// RECALL-8: the store names are compared as the directory they are looked up in answers, which
+    /// is the state directory and not the working directory. A working directory that keeps case
+    /// beside a state directory that folds compares them folded, and the reverse does not. Rejects
+    /// the root's answer for the stores (`folding_in("")`), which reads both layouts the wrong way.
+    #[test]
+    fn the_store_names_follow_the_answer_for_the_state_directory() {
+        let home = std::path::Path::new("/Users/me/.bravebot");
+        let key = crate::workspace::key_of(home);
+        for (root, state, expected) in [
+            (CaseFolding::Keeps, CaseFolding::Folds, true),
+            (CaseFolding::Folds, CaseFolding::Keeps, false),
+            (CaseFolding::Keeps, CaseFolding::Unknown, true),
+        ] {
+            let source = bravebot_core::trust::CaseSource::asked(Answers {
+                root,
+                home: (key.clone(), state),
+            });
+            assert_eq!(
+                stores_fold(&source, home),
+                expected,
+                "root {root:?}, state {state:?}"
+            );
         }
     }
 }

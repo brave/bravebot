@@ -4900,7 +4900,7 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
                 crate::memory::trusted_again(
                     workspace.memories(),
                     &policy.file_authority().key(&keyed),
-                    crate::workspace::volume_case_folding(workspace.root()).restricts(),
+                    &crate::workspace::volume_case(workspace.root()),
                 );
             }
         }
@@ -13269,7 +13269,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     // and for the credential scan below: there is no later moment to ask, because afterwards
     // every answer is the line's own.
     let mut standing: Vec<Standing> = Vec::new();
-    let folds = crate::workspace::volume_case_folding(tools.workspace.root()).restricts();
+    let folds = crate::workspace::volume_case(tools.workspace.root());
     tools
         .workspace
         .mark_rewind_gap(crate::rewind::CoverageGap::Command);
@@ -13451,7 +13451,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 // Whatever the line's label: a line that stops short leaves every destination
                 // untrusted, and whether it will is not known until it has (MEMORY-5).
                 for name in std::iter::once(&key).chain(&fresh) {
-                    crate::memory::record_before_write(tools.workspace.memories(), name, folds)
+                    crate::memory::record_before_write(tools.workspace.memories(), name, &folds)
                         .map_err(|e| crate::exec::ExecError::Io(e.to_string()))?;
                 }
                 if effects.contains_key(&key) {
@@ -13644,12 +13644,12 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         }
     }
     for name in &gained_names {
-        crate::memory::after_write(policy, tools.workspace.memories(), name, folds);
+        crate::memory::after_write(policy, tools.workspace.memories(), name, &folds);
     }
     for destination in &standing {
-        crate::memory::after_write(policy, tools.workspace.memories(), &destination.key, folds);
+        crate::memory::after_write(policy, tools.workspace.memories(), &destination.key, &folds);
         for other in &destination.others {
-            crate::memory::after_write(policy, tools.workspace.memories(), other, folds);
+            crate::memory::after_write(policy, tools.workspace.memories(), other, &folds);
         }
         // The line is the planner's own words, so the name in it is one it typed. Recorded by
         // `told`, the directory spelled as typed, and not by `shown`, which holds the place a link

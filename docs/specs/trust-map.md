@@ -54,13 +54,13 @@ governs:
   - crates/core/src/permissions.rs
   - crates/agent/test-support/aliases.rs
 key_step_allowed:
-  - crates/core/src/trust.rs::fold_case to_uppercase: a key is folded to upper case and then to lower, so two spellings a volume that folds case opens as one file are one key, and only a map told the volume folds compares them so (TRUST-2, Case)
+  - crates/core/src/trust.rs::fold_case to_uppercase: a key is folded to upper case and then to lower, so two spellings a volume that folds case opens as one file are one key, and only a map told the directory folds compares them so (TRUST-2, Case)
   - crates/core/src/trust.rs::fold_case to_lowercase: the second half of that fold, taken after upper case so a letter whose lower case is itself still meets the letter the volume folds it to (TRUST-2, Case)
   - crates/core/src/trust.rs::fold_simple to_uppercase: a key is folded one letter to one letter, so a trust compares two names as one only where every volume that folds case does, and `claß.md` stays apart from `class.md` (TRUST-2, Case)
   - crates/core/src/trust.rs::fold_simple to_lowercase: the second half of that fold, taken after upper case for the reason `fold_case` is (TRUST-2, Case)
   - crates/core/src/trust.rs::canonical_form fold_case x2: a key is folded before its form is taken, again only where the volume folds case (TRUST-2, Case)
   - crates/core/src/trust.rs::canonical_form decompose x2: a name is compared in the form every canonically equivalent spelling shares, which joins the NFC and NFD spellings of a name for a refusal and a writer on purpose and never for a trust (TRUST-2, Normalization)
-  - crates/core/src/permissions.rs::key_of fold: a rule and a path are compared in one case only where the volume folds case, which joins two spellings that volume opens as one file (TRUST-2, Case)
+  - crates/core/src/permissions.rs::key_of fold: a rule and a path are compared in one case only where the directory a segment is looked up in folds case, which joins two spellings that directory opens as one file (TRUST-2, Case)
   - crates/core/src/permissions.rs::fold fold_simple: a rule and a path are folded a segment at a time, one letter to one letter, so the separators and the anchor are left as they were and a grant about `claß.md` stays apart from `class.md` (TRUST-2, Case)
   - crates/core/src/permissions.rs::drive_in_upper_case make_ascii_uppercase: a drive letter is one drive in either case on a host that separates with a backslash, and a directory called `d:` elsewhere is left as written (TRUST-2, Drive letter row)
 guards:
@@ -126,27 +126,36 @@ consulted when a file is read rather than when the rule is written. A file that 
 trusted directory afterwards is therefore read as trusted, whoever put it there.
 
 **Case.** Whether two spellings that differ only in case are one path is a fact about the volume
-the working directory is on, so it is asked of the volume and not read from the operating system.
-The front end that makes the map asks by looking the working directory's own name up in the other
-case (the nearest directory above it with a letter in its name, on the same volume) and comparing
-which file each spelling names. On Linux it first reads the casefold flag of the working directory
-itself, because ext4 and f2fs fold case per directory: a working directory with the flag set folds
-the names inside it whatever its parent does, and a working directory without it does not fold them
-even where the directory its own name is looked up in does. No file is created and no name inside
-the tree is read. Where they
-name one file, `src/fetched.json` and `SRC/fetched.json` are one path and a rule about either
+the name is on and, on a filesystem that folds per directory, about the directory the name is looked
+up in. It is asked of the filesystem and not read from the operating system. Each segment of a key
+is compared under the answer for the directory that segment is looked up in (the key up to that
+segment, spelled as the key spells it), so a working directory that keeps case can hold a
+subdirectory that folds, and the reverse. The front end that makes the map asks for a directory by
+looking its own name up in the other case (the nearest directory above it with a letter in its name,
+on the same volume) and comparing which file each spelling names. On Linux it first reads the
+casefold flag of the directory itself, because ext4 and f2fs fold case per directory: a directory
+with the flag set folds the names inside it whatever its parent does, and a directory without it
+does not fold them even where the directory its own name is looked up in does. No file is created
+and no name inside the tree is read. A directory with no flag to read, as on APFS and NTFS, takes
+the answer of its volume, and a directory on another volume than the working directory, such as a
+mount point below it or a directory added with `/add-dir`, is asked for itself. Where the host gives
+no volume id, as on Windows, every directory is asked for itself and no answer is shared. The map
+asks only where a rule's segment and a path's segment differ by case alone, and a lookup that finds a
+directory missing takes the answer of the nearest directory above it that exists. Where
+they name one file, `src/fetched.json` and `SRC/fetched.json` are one path and a rule about either
 decides both, in both polarities. Where they name different files, or the lookup misses, the map
-compares bytes, and a rule about `Docs` decides nothing about `docs`. Where the volume cannot be
-asked (an error, a mount point, a name with no letter anywhere on the path, a host with no way of
-telling files apart), the map reads the volume as one that might fold, for what withholds trust and
-not for what grants it. A distrust, an undecided boundary, the writer reservation ([TRUST-4](#TRUST-4))
-and the record of an untrusted memory compare under the full fold and reach both spellings, since
+compares bytes for that segment, and a rule about `Docs` decides nothing about `docs`. Where a
+directory cannot be asked (an error, a mount point, a name with no letter anywhere on the path, a
+host with no way of telling files apart), the map reads that directory as one that might fold, for
+what withholds trust and not for what grants it. A distrust, an undecided boundary, the writer
+reservation ([TRUST-4](#TRUST-4)) and the record of an untrusted memory compare under the full fold
+where a directory cannot be asked and reach both spellings, since
 a miss reads a refused file as trusted under another case and a hit costs a question. A trust
-compares bytes, so a map that could not ask has never made trust cover a path it was not written
+compares bytes there, so a map that could not ask has never made trust cover a path it was not written
 about. The settings file `--settings` names is held as a protected path, which only refuses, so it is
-compared under the full fold where the volume could not be asked and a write under another case of its
+compared under the full fold where a directory could not be asked and a write under another case of its
 name is protected. A map made without the answer compares bytes throughout, and a map moved to another
-directory takes that directory's answer, including that it could not be asked. Folding takes each letter to upper case and then to lower case, since APFS opens `ſrc`
+directory takes the answers for that directory and the ones below it, including that they could not be asked. Folding takes each letter to upper case and then to lower case, since APFS opens `ſrc`
 as `src` and `ſ` is its own lower case. A letter whose upper or lower case is more than one
 character, such as `ß` (`SS`), is the one place volumes differ: APFS opens `class.md` as `claß.md`
 and NTFS holds them apart. The map is not told which, and the volume cannot be asked without
@@ -411,6 +420,32 @@ kind then has one rule instead of two that could disagree.
 `verified-by: bravebot_core::file_authority::a_second_writer_is_refused_under_the_other_case_where_the_volume_could_not_be_asked`
 `verified-by: bravebot_agent::workspace::a_name_without_a_letter_is_asked_of_the_directory_above`
 `verified-by: bravebot_agent::workspace::a_trust_store_takes_the_answer_of_the_volume_it_is_on`
+`verified-by: bravebot_core::trust::spell_pair_folds_in_a_child_that_folds_under_a_root_that_keeps`
+`verified-by: bravebot_core::trust::spell_pair_keeps_in_a_child_that_keeps_under_a_root_that_folds`
+`verified-by: bravebot_core::trust::spell_pair_reads_an_unknown_child_as_a_refusal_folds_and_a_grant_does_not`
+`verified-by: bravebot_core::trust::spell_pair_stops_at_the_first_segment_that_still_differs`
+`verified-by: bravebot_core::trust::an_asked_source_finds_a_distrust_in_a_child_that_folds_under_a_root_that_keeps`
+`verified-by: bravebot_core::trust::an_asked_source_does_not_grant_a_trust_in_a_child_that_keeps_under_a_root_that_folds`
+`verified-by: bravebot_core::trust::copy_beneath_reads_each_segment_under_the_answer_for_its_directory`
+`verified-by: bravebot_core::trust::withdraw_beneath_reads_each_segment_under_the_answer_for_its_directory`
+`verified-by: bravebot_core::trust::integrity_beneath_or_reads_each_segment_under_the_answer_for_its_directory`
+`verified-by: bravebot_core::trust::meet_keeps_the_answer_for_each_directory`
+`verified-by: bravebot_core::trust::rebased_keeps_the_answer_for_each_directory`
+`verified-by: bravebot_core::file_authority::a_slot_is_shared_by_the_answer_for_each_directory`
+`verified-by: bravebot_agent::workspace::volume::an_ordinary_root_with_a_folding_child_answers_per_directory`
+`verified-by: bravebot_agent::workspace::volume::a_folding_root_with_a_keeping_child_answers_per_directory`
+`verified-by: bravebot_agent::workspace::volume::a_missing_directory_takes_the_answer_of_its_nearest_existing_ancestor`
+`verified-by: bravebot_agent::workspace::volume::an_unreadable_directory_is_unknown`
+`verified-by: bravebot_agent::workspace::volume::a_recreated_directory_is_asked_again`
+`verified-by: bravebot_agent::workspace::volume::unknown_is_not_cached_and_no_ctime_means_no_entry`
+`verified-by: bravebot_agent::workspace::volume::an_unreported_flag_on_the_roots_volume_takes_the_volume_answer`
+`verified-by: bravebot_agent::workspace::volume::an_unreported_directory_on_another_volume_is_unknown`
+`verified-by: bravebot_agent::workspace::volume::a_host_with_no_volume_id_answers_each_root_for_itself`
+`verified-by: bravebot_agent::workspace::a_memory_under_a_subdirectory_is_recorded_by_that_directorys_answer`
+`verified-by: bravebot_agent::workspace::a_writer_reservation_under_a_subdirectory_follows_that_directorys_answer`
+`verified-by: bravebot_agent::workspace::the_trust_map_follows_the_casefold_flag_of_the_directory_below_the_workspace`
+`verified-by: bravebot_agent::rewind::the_store_names_follow_the_answer_for_the_state_directory`
+`verified-by: bravebot_tui::app::tests::trust_paths::changing_directory_gives_the_map_a_per_directory_case_source`
 `verified-by: bravebot_agent::workspace::a_case_variant_spelling_of_a_distrusted_file_is_read_as_untrusted`
 `verified-by: bravebot_agent::workspace::each_alias_in_the_table_reads_a_distrusted_file_as_untrusted_unless_it_is_a_listed_gap`
 `verified-by: bravebot_agent::workspace::a_search_of_a_hard_link_to_a_distrusted_file_is_untrusted`
@@ -570,9 +605,10 @@ The count moves no revision, so the output of other running commands keeps its l
 write-back exception in [WRITE-4](tools/write-file.md#WRITE-4) compares the same count against the
 count taken when its slot was read. A backup records the trust of its bytes at capture, taken under
 the boundary with the entry of the write that replaces them.
-On a volume that folds case (TRUST-2), every spelling of a path is that path, both for the writer
+Where the directory a name is looked up in folds case (TRUST-2, asked per directory), every spelling of a path is that path, both for the writer
 an active path refuses and for the revision an approval is checked against, so a run line
-redirecting to one file under two such spellings is refused as a second writer to it. Canonically
+redirecting to one file under two such spellings is refused as a second writer to it. Where that
+directory could not be asked, the spellings are one path here as well, since refusing a writer only narrows. Canonically
 equivalent spellings are one path here on every volume, because refusing a writer and invalidating
 an approval only narrow. On a volume that holds two such names apart, a second writer to the other
 name may be refused, and on one that does not, no second writer to the one file is let in.
