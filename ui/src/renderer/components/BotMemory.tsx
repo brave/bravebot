@@ -8,6 +8,9 @@ import { Skeleton } from './Skeleton'
 
 type Revision = { at: number; text: string; source: string }
 
+/** A `memory.list` that failed: the sentence saying why, and the bridge's error code if any. */
+export type ListingFailed = { problem: string; code: string | null }
+
 /**
  * The memory a bot keeps in one folder: the top of the text as it is, and a dialog that changes it.
  *
@@ -15,26 +18,31 @@ type Revision = { at: number; text: string; source: string }
  * is what the next conversation reads. The dialog holds the editor, earlier versions and reset.
  *
  * `listed` is what a session open in this folder lists for the bot's definition (MEMORY-12):
- * `'asking'` while it is asked, and null when no session is known. A memory the map withholds is
- * neither read nor shown nor edited here; the panel says why instead.
+ * `'asking'` while it is asked, a `ListingFailed` when the session could not list it, and null when
+ * no session is known. A memory the map withholds is neither read nor shown nor edited here; the
+ * panel says why instead. Nor is one whose listing failed, since the map may withhold it: the panel
+ * says why and offers `onAskAgain`.
  */
-export function BotMemory({ slug, directory, listed = null }: {
+export function BotMemory({ slug, directory, listed = null, onAskAgain }: {
   slug: string
   directory: string
-  listed?: ListedMemory | null | 'asking'
+  listed?: ListedMemory | ListingFailed | null | 'asking'
+  onAskAgain?: () => void
 }): React.JSX.Element {
   const [text, setText] = useState<string | null>(null)
   const [history, setHistory] = useState<Revision[]>([])
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(true)
   const [open, setOpen] = useState(false)
-  const withheld = listed !== null && listed !== 'asking' && listed.standing === 'withheld' ? listed : null
-  const reading = listed === 'asking' ? 'asking' : withheld ? 'withheld' : 'read'
+  const failed = listed !== null && listed !== 'asking' && 'problem' in listed ? listed : null
+  const withheld = listed !== null && listed !== 'asking' && !('problem' in listed) && listed.standing === 'withheld' ? listed : null
+  const reading = listed === 'asking' ? 'asking' : failed ? 'unknown' : withheld ? 'withheld' : 'read'
+  const shut = !!withheld || !!failed
   const loading = busy && !open
   const showLoading = useDelayedFlag(loading)
   useEffect(() => {
     if (reading === 'asking') return
-    if (reading === 'withheld') { setText(null); setHistory([]); setOpen(false); setBusy(false); return }
+    if (reading === 'withheld' || reading === 'unknown') { setText(null); setHistory([]); setOpen(false); setBusy(false); return }
     let gone = false
     // In turn, because reading the memory may tidy it, and the version that replaces is in the history.
     void window.bravebot.readBotMemory(slug, directory).then(async (memory) => {
@@ -60,7 +68,15 @@ export function BotMemory({ slug, directory, listed = null }: {
     <span className="bot-field-label" id={`memory-${slug}`}>Memory</span>
     {problem && !open && <Alert type="error" size="small" role="alert">{problem}</Alert>}
     {loading && <Skeleton label="Loading…" kind="lines" count={3} delayed={!showLoading} />}
-    {withheld
+    {failed
+      ? <Alert type="warning" size="small" className="memory-withheld" data-test="memory-unlisted" hasActions={!!onAskAgain}>
+        <Icon name="warning-triangle-outline" slot="icon" />
+        <span className="memory-withheld-standing">{failed.problem}</span>
+        {onAskAgain && <div slot="actions">
+          <Button size="small" kind="plain-faint" onClick={onAskAgain} data-test="memory-ask-again">Refresh</Button>
+        </div>}
+      </Alert>
+      : withheld
       ? <Alert type="warning" size="small" className="memory-withheld" data-test="memory-withheld">
         <Icon name="warning-triangle-outline" slot="icon" />
         <span className="memory-withheld-standing">{standingSentence(withheld)}</span>
@@ -70,11 +86,11 @@ export function BotMemory({ slug, directory, listed = null }: {
       : <pre className="bot-memory"><span className="memory-excerpt">{text || (loading ? '' : 'Nothing remembered yet.')}</span></pre>}
     <div className="memory-actions">
       {/* A disabled control shows no tooltip of its own, so the reason hangs on what holds it. */}
-      <span className="memory-edit-hold" data-tooltip={withheld ? 'Memory is withheld from this bot' : undefined}>
-        <Button size="small" kind="outline" isDisabled={busy || !!withheld} onClick={() => setOpen(true)} data-test="memory-edit">Edit memory</Button>
+      <span className="memory-edit-hold" data-tooltip={withheld ? 'Memory is withheld from this bot' : failed ? 'Memory standing is not known yet' : undefined}>
+        <Button size="small" kind="outline" isDisabled={busy || shut} onClick={() => setOpen(true)} data-test="memory-edit">Edit memory</Button>
       </span>
     </div>
-    {open && !withheld && <MemoryDialog text={text} history={history} busy={busy} problem={problem} onSave={save} onClose={() => setOpen(false)} />}
+    {open && !shut && <MemoryDialog text={text} history={history} busy={busy} problem={problem} onSave={save} onClose={() => setOpen(false)} />}
   </section>
 }
 
