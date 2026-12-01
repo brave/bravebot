@@ -635,7 +635,8 @@ does not stop a skill the person names in their own line, which is supplied as i
 **Refused always.** `load_skill` selects from the set a turn found and never selects a skill kept
 from the planner, whether or not the person named it in that turn: the instructions were supplied for
 the line, so a call is answered as for a name that matches nothing and says nothing about a skill the
-planner was never told of. A delegate is offered none. The prompt of a delegate's task, a prompt the
+planner was never told of. A call to `load_skill` from a delegate is refused at dispatch
+([DELEGATE-35](delegation.md#DELEGATE-35)). The prompt of a delegate's task, a prompt the
 driver composed and a name inside a file or a tool result name nothing. The line is the person's own
 prompt and the names are the driver's, so nothing a file or a tool said decides what is supplied.
 

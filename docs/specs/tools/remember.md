@@ -29,10 +29,11 @@ Keeping one fact in the person's memory on the planner's own judgement ([RECALL-
 `verified-by: bravebot_agent::tools::tests::remember::a_superseded_key_is_not_saved_over`
 
 <a id="REMEMBER-2"></a>
-### REMEMBER-2: only the turn the person is watching is offered it, and an incognito session keeps nothing
+### REMEMBER-2: only the turn the person is watching may call it, and an incognito session keeps nothing
 
-A delegate is offered no `remember`, and a call from one is answered as an unknown name is. A session that writes nothing under the state directory answers that it kept nothing and writes no file. The tool works in every permission mode, plan mode included, since it writes nothing in the workspace.
+A delegate's tool list is its parent's ([AGENT-1](spawn-agent.md#AGENT-1)), so `remember` is listed to it. A call to `remember` from a delegate is refused by the driver at dispatch, before anyone is asked, with an error that names the tool and says the kind may not call it. Nothing is saved, and nothing is recorded. A session that writes nothing under the state directory answers that it kept nothing and writes no file. The tool works in every permission mode, plan mode included, since it writes nothing in the workspace.
 
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
 `verified-by: bravebot_agent::tools::tests::remember::a_delegate_cannot_save_a_fact`
 `verified-by: bravebot_agent::tools::tests::remember::a_delegate_reaching_the_handler_anyway_is_refused`
 `verified-by: bravebot_agent::tools::tests::remember::an_incognito_session_keeps_no_fact`

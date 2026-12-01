@@ -57,11 +57,11 @@ use offered::checkouts_share_refs;
 #[cfg(test)]
 use offered::state_withheld;
 pub use offered::{
-    Beside, CORE, Deferred, Named, Running, Scheduling, available, for_delegate, for_planner,
-    offer_advisor, offer_message_session, offer_propose_plan, offer_propose_rule, offer_recall,
-    offer_remember, offer_set_link, offer_tool_loader, offer_web_search, state_confinement,
-    state_read_output_answer, state_vet_content_answer, state_watching_route, state_what_is_beside,
-    state_what_is_held, state_withheld_variables,
+    Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
+    for_planner, offer_advisor, offer_message_session, offer_propose_plan, offer_propose_rule,
+    offer_recall, offer_remember, offer_set_link, offer_tool_loader, offer_web_search,
+    state_confinement, state_read_output_answer, state_vet_content_answer, state_watching_route,
+    state_what_is_beside, state_what_is_held, state_withheld_variables,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -422,6 +422,21 @@ impl RunDirectory {
     }
 }
 
+/// What a delegate's turn was started with: the fixed driver inputs [`delegate_may_call`] decides
+/// from, and the kind's name for the refusal text. None of it comes from a path, an argument or a
+/// result.
+#[derive(Clone, Copy)]
+pub struct DelegateCall<'a> {
+    /// The capabilities the delegate holds.
+    pub capabilities: &'a bravebot_core::capability::CapabilitySet,
+    /// Whether the delegate sits where it may start another.
+    pub may_delegate: bool,
+    /// Whether the delegate works in a checkout.
+    pub in_checkout: bool,
+    /// The delegate's kind, as named in the refusal.
+    pub kind: &'a str,
+}
+
 /// Everything a tool works with that is not the policy.
 ///
 /// Three things, and the second two are new because of the processor: the quarantine, so a
@@ -535,6 +550,12 @@ pub struct Tools<'a> {
     /// [`Tools::delegated`] gives: a narrowing that rested on the offer alone would rest on the
     /// model reading it.
     pub confined_to: Option<&'a [String]>,
+    /// What a delegate's turn was started with, or `None` for a turn that is not a delegate's.
+    ///
+    /// Read by dispatch to refuse a tool the delegate's kind may not call before anything runs
+    /// and before anyone is asked, because a delegate is offered the parent's whole tool list and
+    /// a rule resting on that list alone rests on the model reading it.
+    pub delegate: Option<DelegateCall<'a>>,
     /// The schemas this turn's request offered, which a built-in call's argument names are checked
     /// against before it runs (TOOL-3), or `None` where no request offered a list.
     pub offered: Option<&'a [Tool]>,
@@ -1790,7 +1811,7 @@ fn write_it_yourself(beside: Beside) -> &'static str {
 }
 
 /// What the notice of a checkout a `spawn_agent` call made says about `lsp`, naming it only where
-/// the collecting turn's own list holds it (TOOL-6): a checkout's delegate is never offered `lsp`
+/// the collecting turn's own list holds it (TOOL-6): a checkout's delegate cannot call `lsp`
 /// (CHECKOUT-setup strips it unconditionally), but that is a fact about the delegate, and naming
 /// the tool here is a fact read off the collecting turn's own list instead.
 ///
@@ -2492,6 +2513,19 @@ pub(crate) fn offer_writes(offered: &[Tool]) -> bool {
         .any(|tool| writes_a_file(&tool.function.name))
 }
 
+/// Whether a call to `name` loads a tool this turn holds back: the name is `load_tool` and the
+/// turn holds a built-in back or its server offer is deferred. Dispatch and the brief a delegate is
+/// sent read it, so the brief names `load_tool` as refused only where dispatch refuses it.
+pub(crate) fn loads_a_tool(
+    name: &str,
+    deferred: Option<&Deferred>,
+    mcp: Option<&crate::mcp::Offer>,
+) -> bool {
+    name == "load_tool"
+        && (deferred.is_some_and(Deferred::holds_any)
+            || mcp.is_some_and(|offer| offer.is_deferred()))
+}
+
 /// A tool name without the group some models put in front of it.
 ///
 /// Only the one prefix, and only where something is left after it: this is for a name that means
@@ -3066,15 +3100,27 @@ impl Reading {
 
 /// Whether `call` is one [`read_ahead`] can run for this run: a read of the kind above, which this
 /// run offers and the command line has not taken away, with arguments that are JSON and that the
-/// schema in `offered` declares, so a call [`dispatch_with`] refuses is not read (TOOL-3).
+/// schema in `offered` declares, so a call [`dispatch_with`] refuses is not read (TOOL-3). A
+/// delegate's call must also be one its kind may call ([`delegate_may_call`]), which dispatch
+/// refuses before anything runs.
 pub(crate) fn can_read_ahead(
     call: &ToolCall,
     confined_to: Option<&[String]>,
     offered: Option<&[Tool]>,
+    delegate: Option<DelegateCall<'_>>,
 ) -> bool {
     Reading::named(&call.function.name).is_some_and(|reading| {
         bravebot_core::tool_set::allows(reading.name())
             && confined_to.is_none_or(|offered| offered.iter().any(|tool| tool == reading.name()))
+            && delegate.is_none_or(|delegate| {
+                delegate_may_call(
+                    reading.name(),
+                    delegate.capabilities,
+                    confined_to,
+                    delegate.may_delegate,
+                    delegate.in_checkout,
+                )
+            })
             && call.arguments().is_ok_and(|arguments| {
                 // The mode words the refusal and does not decide whether there is one.
                 undeclared_argument(
@@ -3423,9 +3469,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     // cannot name it and `--tools` cannot take it away. Every name a `tools:` line or `--tools`
     // names is offered in full, and a `tools:` line without `mcpServers:` selects no server, so
     // where either is all the list holds nothing is held back.
-    let loads_a_tool = name == "load_tool"
-        && (tools.deferred.is_some_and(Deferred::holds_any)
-            || tools.mcp.is_some_and(|offer| offer.is_deferred()));
+    let loads_a_tool = loads_a_tool(&name, tools.deferred, tools.mcp);
     let why = why_of(policy, &name, &arguments);
     let call_id = CallId::next();
     reporter.tool_started(
@@ -3448,7 +3492,39 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     tools
         .workspace
         .hold_bypass_reach(tools.reach_facts().for_call(policy, tools.workspace, &name));
+    // The kind of the delegate whose turn this is, where its kind may not call the tool named.
+    // Computed before the match so the arm below holds a plain boolean guard.
+    let refused_to_delegate = match tools.delegate {
+        Some(delegate)
+            if server_tool.is_none()
+                && !loads_a_tool
+                && !matches!(strip_namespace(&name), "write_file" | "edit_file")
+                && !delegate_may_call(
+                    &name,
+                    delegate.capabilities,
+                    tools.confined_to,
+                    delegate.may_delegate,
+                    delegate.in_checkout,
+                ) =>
+        {
+            Some(delegate.kind)
+        }
+        _ => None,
+    };
     let mut produced = match name.as_str() {
+        // A delegate is offered the parent's whole list, so a name its kind may not call is
+        // refused here, before anything runs and before anyone is asked. Decided from the held
+        // capabilities, the tools line, the delegate's place and the tool's name alone.
+        // The write tools keep their own refusal below (DELEGATE-31), which tells the delegate to
+        // put the content in its report.
+        refused if refused_to_delegate.is_some() => {
+            let kind = refused_to_delegate.unwrap_or_default();
+            policy.refuse_tool_outside_a_delegate(kind);
+            Produced::problem(format!(
+                "error: the {kind} delegate may not call {refused}; it can call the other tools it \
+                 was given."
+            ))
+        }
         // A server's tool is not one of this program's, so no definition's `tools:` line names
         // it, and it was offered only where the run holds its server.
         unoffered
@@ -17339,6 +17415,9 @@ mod tests {
 
     /// What a delegate is offered and what `spawn_agent` accepts.
     mod delegate_offers;
+
+    /// A delegate naming a tool its kind lacks is refused at dispatch.
+    mod delegate_refusal;
 
     /// The descriptions of the tools, which name only the tools the list holds.
     mod tool_descriptions;

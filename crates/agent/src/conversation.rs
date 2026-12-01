@@ -506,6 +506,13 @@ pub struct Conversation {
     /// Carried byte for byte and put back after the summary (COMPACT-19). The task is the public
     /// text the kernel gave the delegate, so it comes back at the label of the context it came from.
     carried_task: Option<String>,
+    /// Where a delegate's brief is: the driver's message ahead of the task that says its kind, its
+    /// limits and the tools it cannot call. Recorded by the turn from the fact that it is a
+    /// delegate's that shares its parent's system prompt. Not part of a [`Snapshot`].
+    brief_at: Option<usize>,
+    /// A delegate's brief, once a compaction took the message holding it out of the request, carried
+    /// byte for byte as the task is (COMPACT-19).
+    carried_brief: Option<String>,
     /// Where the turn now running put the end of its opening: what it read for the prompt, and the
     /// prompt. A position in `messages`, so a compaction that moves them clears it.
     opening_end: Option<usize>,
@@ -664,6 +671,8 @@ impl Conversation {
             carried_task_list: None,
             task_at: None,
             carried_task: None,
+            brief_at: None,
+            carried_brief: None,
             opening_end: None,
             masked_before: 0,
             skills_overview_said: false,
@@ -950,6 +959,15 @@ impl Conversation {
         self.carried_task = None;
     }
 
+    /// Record that the message just pushed is a delegate's brief, which a compaction sends again
+    /// with its task (COMPACT-19).
+    ///
+    /// Called by the turn from the fact that the delegate shares its parent's system prompt.
+    pub fn brief_given(&mut self) {
+        self.brief_at = self.messages.len().checked_sub(1);
+        self.carried_brief = None;
+    }
+
     /// Record how many tasks the planner's latest list leaves open, as the kernel counted them
     /// (TURN-12). Called for every accepted list, and with `None` where the planner was not shown
     /// that list, so that the count of an earlier list is not taken for the panel's.
@@ -1229,7 +1247,10 @@ impl Conversation {
             .count();
         let carried = self.skills_to_carry(cut, Gone::Summarised);
         let task = self.task_to_carry(cut).or(self.carried_task.as_deref());
-        if given_up < kept + carried.len() + usize::from(task.is_some()) {
+        let brief = self.brief_to_carry(cut).or(self.carried_brief.as_deref());
+        if given_up
+            < kept + carried.len() + usize::from(task.is_some()) + usize::from(brief.is_some())
+        {
             return None;
         }
 
@@ -1245,7 +1266,8 @@ impl Conversation {
             .map(|index| self.sent_bytes(index))
             .chain(carried.iter().map(stored_bytes))
             .sum::<usize>()
-            + task.map_or(0, str::len);
+            + task.map_or(0, str::len)
+            + brief.map_or(0, str::len);
         (freed >= retained).then_some(cut)
     }
 
@@ -1254,6 +1276,16 @@ impl Conversation {
     /// Found from the position the turn recorded and from nothing the task says.
     fn task_to_carry(&self, boundary: usize) -> Option<&str> {
         self.task_at
+            .filter(|&at| at < boundary)
+            .and_then(|at| self.messages.get(at))
+            .and_then(|stored| stored.message.content.as_text())
+    }
+
+    /// A delegate's brief, when a cut at `boundary` would take it out of the request.
+    ///
+    /// Found from the position the turn recorded and from nothing the brief says.
+    fn brief_to_carry(&self, boundary: usize) -> Option<&str> {
+        self.brief_at
             .filter(|&at| at < boundary)
             .and_then(|at| self.messages.get(at))
             .and_then(|stored| stored.message.content.as_text())
@@ -1604,6 +1636,7 @@ impl Conversation {
         };
         for position in [
             &mut self.task_at,
+            &mut self.brief_at,
             &mut self.task_list,
             &mut self.prompt_at,
             &mut self.scratch_at,
@@ -1790,6 +1823,7 @@ impl Conversation {
             return Vec::new();
         }
         let task = self.task_to_carry(cut).or(self.carried_task.as_deref());
+        let brief = self.brief_to_carry(cut).or(self.carried_brief.as_deref());
         let list = match self.task_list {
             Some(at) if at < cut => self.messages[at].message.content.as_text(),
             Some(_) => None,
@@ -1801,8 +1835,12 @@ impl Conversation {
             None => self.carried_scratch.as_deref(),
         };
         let mut pinned = Vec::new();
-        if task.is_some() || list.is_some() || scratch.is_some() {
+        if task.is_some() || brief.is_some() || list.is_some() || scratch.is_some() {
             let mut note = PINNED_PREFIX.to_string();
+            if let Some(brief) = brief {
+                note.push_str("\n\nWhat you were told about yourself, word for word:\n");
+                note.push_str(brief);
+            }
             if let Some(task) = task {
                 note.push_str("\n\nThe task you were given, word for word:\n");
                 note.push_str(task);
@@ -1862,6 +1900,18 @@ impl Conversation {
             Some(at) => self.task_at = Some(at - boundary + 1 + carried.len()),
             None => {}
         }
+        match self.brief_at {
+            Some(at) if at < boundary => {
+                self.carried_brief = self.messages[at]
+                    .message
+                    .content
+                    .as_text()
+                    .map(str::to_string);
+                self.brief_at = None;
+            }
+            Some(at) => self.brief_at = Some(at - boundary + 1 + carried.len()),
+            None => {}
+        }
         // Before the drain, while the message is still there to copy. Only a list the cut takes
         // is carried: one in the kept part is sent word for word already, and would be sent twice.
         match self.task_list {
@@ -1913,6 +1963,10 @@ impl Conversation {
         if let Some(live) = self.live_references() {
             note.push_str("\n\n");
             note.push_str(&live);
+        }
+        if let Some(brief) = &self.carried_brief {
+            note.push_str("\n\nWhat you were told about yourself, word for word:\n");
+            note.push_str(brief);
         }
         if let Some(task) = &self.carried_task {
             note.push_str("\n\nThe task you were given, word for word:\n");
@@ -2306,6 +2360,8 @@ impl Conversation {
             carried_task_list: None,
             task_at: None,
             carried_task: None,
+            brief_at: None,
+            carried_brief: None,
             opening_end: None,
             masked_before: 0,
             skills_overview_said: false,

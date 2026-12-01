@@ -294,7 +294,8 @@ fn a_delegate_whose_definition_leaves_out_write_file_cannot_call_it() {
 }
 
 /// MODE-9, DELEGATE-19: a delegate started from a definition whose `tools:` line names `read_file`
-/// is answered `error: no such tool 'list_files'` when it calls `list_files`, which its kind holds
+/// is answered `error: the worker delegate may not call list_files` when it calls `list_files`,
+/// which it is offered as the parent's list holds it and which its kind holds
 /// under the same capability as `read_file`, and its `read_file` call is answered. The control is
 /// the same definition without the line, whose `list_files` call returns the directory's listing.
 ///
@@ -329,18 +330,18 @@ fn a_delegate_cannot_call_a_tool_its_tools_line_leaves_out_though_one_it_shares_
             "{kind}: the delegate's list_files call did not follow its definition's tools line"
         );
         assert_eq!(
-            in_a_request("no such tool 'list_files'"),
+            in_a_request("delegate may not call list_files;"),
             !lists,
-            "{kind}: a call to a tool the tools line leaves out was not answered as an unknown tool"
+            "{kind}: a call to a tool the tools line leaves out was not refused by the driver"
         );
     }
 }
 
 /// MODE-9, DELEGATE-19: the refusal covers every tool that shares `FileRead` with the one a `tools:`
 /// line names, not `list_files` alone. A delegate whose line names `read_file` is answered `error:
-/// no such tool '<name>'` for `search`, `read_git`, `repo_map` and `spawn_processor`, the last of
+/// the worker delegate may not call <name>` for `search`, `read_git`, `repo_map` and `spawn_processor`, the last of
 /// which hands a file to a model that reads it. The control is the same definition without the
-/// line, whose calls are not answered as unknown tools.
+/// line, whose calls are not refused.
 ///
 /// The regression it rejects is dispatch narrowed for `list_files` and left open for the rest of the
 /// group, for example a refusal that names one tool or that compares the call's capability with the
@@ -358,7 +359,7 @@ fn a_delegate_whose_line_names_read_file_is_refused_every_other_tool_of_its_grou
             assert_eq!(
                 bodies
                     .iter()
-                    .any(|body| body.contains(&format!("no such tool '{name}'"))),
+                    .any(|body| body.contains(&format!("delegate may not call {name};"))),
                 refused,
                 "{kind}: the delegate's {name} call did not follow its definition's tools line"
             );
@@ -367,9 +368,9 @@ fn a_delegate_whose_line_names_read_file_is_refused_every_other_tool_of_its_grou
 }
 
 /// MODE-9, DELEGATE-19: a delegate whose `tools:` line names `run` and not `read_output` or
-/// `job_output` is answered `error: no such tool` for those two, though the line selects the
-/// `ShellExec` capability they gate under. The control is the same definition without the line,
-/// whose calls to them are not answered as unknown tools.
+/// `job_output` is answered `error: the worker delegate may not call` them, though the line selects
+/// the `ShellExec` capability they gate under. The control is the same definition without the line,
+/// whose calls to them are not refused.
 ///
 /// The regression it rejects is a line that selects a capability and so leaves every tool gated
 /// under it callable by name.
@@ -391,7 +392,7 @@ fn a_delegate_whose_line_names_run_is_refused_read_output_and_job_output_by_name
             assert_eq!(
                 bodies
                     .iter()
-                    .any(|body| body.contains(&format!("no such tool '{name}'"))),
+                    .any(|body| body.contains(&format!("delegate may not call {name};"))),
                 refused,
                 "{kind}: the delegate's {name} call did not follow its definition's tools line"
             );

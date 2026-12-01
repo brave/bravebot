@@ -569,6 +569,13 @@ no cap on its size. The task is the whole of what the delegate was told ([AGENT-
 and the delegate has no tool that brings it back. A task in the part that is kept is sent as it was
 and is not repeated. The copy is carried through later compactions and is in the request once.
 
+The task message is the delegate's first user message. It holds the delegate's kind, its
+definition body, its memory ([MEMORY-4](definition-memory.md#MEMORY-4)), its budget and the driver
+limits, with the list of tools it cannot call ([AGENT-1](tools/spawn-agent.md#AGENT-1)). None of
+these is in its system message, which is its parent's, so the copy carries them back with the task.
+
+`verified-by: bravebot_agent::turn::a_delegates_kind_body_and_limits_come_after_the_shared_part`
+
 The task is the text the kernel gave the delegate, so it comes back at the label of the context it
 came from, and only while the summary is adopted ([COMPACT-1](#COMPACT-1)). The driver records
 which message holds the task when the turn is a delegate's and branches on nothing inside it. The

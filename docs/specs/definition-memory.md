@@ -245,9 +245,11 @@ memory that is a hard link to a distrusted file is withheld. The run is told, in
 | trusted, and nothing is there | its path, and that nothing is kept yet |
 | trusted, and a file is there | its path, and that its notes are there to read |
 
-That sentence goes after the definition's body and before what the run cannot do
-([DELEGATE-5](delegation.md#DELEGATE-5)), alike for a run a person addressed and for a delegate a
-planner spawned, since each is a run under the definition. What the memory holds reaches the run
+That sentence goes in the run's first user message, after the definition's body and before what the
+run cannot do ([DELEGATE-5](delegation.md#DELEGATE-5)), alike for a run a person addressed and for a
+delegate a planner spawned, since each is a run under the definition. It is not in a delegate's
+system message, which is its parent's ([AGENT-1](tools/spawn-agent.md#AGENT-1)). What the memory
+holds reaches the run
 only through a read the run makes, on the map's terms, as any file's does. Nothing puts its bytes in
 the prompt or the conversation, and nothing keeps a copy of them under another path.
 

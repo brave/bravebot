@@ -133,8 +133,8 @@ pub struct Preamble {
     /// What holds only for the turn a person is watching, kept apart so the caller can leave it off
     /// a delegate's prompt.
     ///
-    /// A delegate is offered a narrower set of tools, so an imperative that routes between two of
-    /// them is either right or a round wasted on a name that resolves to nothing.
+    /// A delegate may call a narrower set of tools than its list holds, so an imperative that routes
+    /// between two of them is either right or a round wasted on a call that dispatch refuses.
     ///
     /// A field rather than an argument to [`compose`]: the caller knows which side it is composing
     /// for, and this is one line of prompt against an eighth parameter on a function twenty callers

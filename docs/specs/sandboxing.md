@@ -4193,8 +4193,10 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   `verified-by: bravebot_agent::confine::tests::a_cache_relinked_to_a_credential_or_a_startup_file_is_given_no_row`
   `verified-by: bravebot_agent::confine::tests::a_cache_relinked_between_two_stages_is_judged_again_on_every_route_to_its_row`
   `verified-by: bravebot_sandbox::linux::a_cache_moved_aside_and_linked_to_the_keys_by_one_stage_reaches_nothing_in_the_next`
-- **Not delegated.** A delegate is offered no `request_path`, and one it names anyway is answered
-  as an unknown name ([DELEGATE-12](delegation.md#DELEGATE-12)), since a path asked for from inside
+- **Not delegated.** `request_path` is listed to a delegate, since its tool list is its parent's
+  ([AGENT-1](tools/spawn-agent.md#AGENT-1)), and a call to it from a delegate is refused by the
+  driver at dispatch, with an error that names the tool and says the kind may not call it
+  ([DELEGATE-12](delegation.md#DELEGATE-12)), since a path asked for from inside
   a sub-task is reach the person never set up.
 - The desktop shows no card for it and refuses, which grants nothing.
 - **Under bypass, nothing needs asking for.** Where the permission mode answers every question
@@ -4209,8 +4211,8 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   path the person's `denyRead` or `denyWrite` covers. Paths are judged where they lead,
   through links. The file tools are given the same reach by the mode itself
   ([PATHREQ-7](tools/request-path.md#PATHREQ-7)) and a `request_path` under bypass still opens a
-  directory for them. A delegate is lent the mode and is offered no `request_path`
-  ([DELEGATE-12](delegation.md#DELEGATE-12)), and its stages are given the rows as the lead
+  directory for them. A delegate is lent the mode and may not call `request_path`, which is refused
+  at dispatch ([DELEGATE-12](delegation.md#DELEGATE-12)), and its stages are given the rows as the lead
   session's are, less the directories its checkout holds it out of: a delegate in a checkout is given
   no row for the working directory or for another checkout ([CHECKOUT-7](checkouts.md#CHECKOUT-7)).
   Under `strict` each path is

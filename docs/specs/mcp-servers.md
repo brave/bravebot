@@ -1144,7 +1144,7 @@ the grant naming that server and no other.
 `verified-by: bravebot_agent::mcp::a_worker_is_offered_only_the_servers_its_parent_holds`
 `verified-by: bravebot_core::delegate::a_worker_naming_servers_holds_only_those_of_them_its_parent_holds`
 `verified-by: bravebot_core::policy::a_definition_naming_servers_is_delegated_with_only_those_its_parent_holds`
-`verified-by: bravebot_agent::mcp::a_worker_whose_definition_names_one_server_is_offered_only_its_tool`
+`verified-by: bravebot_agent::mcp::a_worker_whose_definition_names_one_server_is_sent_its_parents_list`
 
 <a id="SERVERS-10"></a>
 ### SERVERS-10: a variable a server needs is named or stored in the declaration, and reaches that server alone
@@ -1989,7 +1989,7 @@ text is shown and decides nothing from it.
 `verified-by: bravebot_agent::mcp::a_call_to_a_deferred_tool_that_is_not_loaded_is_refused_and_reaches_no_one`
 `verified-by: bravebot_agent::mcp::a_loaded_tool_is_still_put_to_the_person_before_each_call`
 `verified-by: bravebot_agent::mcp::tools_under_the_threshold_are_offered_in_full_with_no_loader`
-`verified-by: bravebot_agent::mcp::a_delegate_holding_no_server_is_offered_no_loader_and_cannot_call_one`
+`verified-by: bravebot_agent::mcp::a_delegate_holding_no_server_is_sent_the_parents_loader_and_refused_its_call`
 `verified-by: bravebot_agent::mcp::a_delegate_holding_the_server_is_offered_the_loader_and_loads_through_it`
 `verified-by: bravebot_agent::mcp::an_addressed_worker_with_a_tools_line_is_offered_no_loader_unless_it_names_the_server`
 `verified-by: bravebot_cli::running::a_tools_list_offers_no_loader_for_deferred_server_tools`

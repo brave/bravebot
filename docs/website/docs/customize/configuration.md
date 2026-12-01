@@ -545,7 +545,7 @@ Bedrock refuses a model it does not recognise, and the aichat endpoint silently 
 The model the planner may consult through the [`advisor`](../reference/tools.md#advisor) tool. With
 the key set, every session that has a planner is offered the tool. Without it, and without
 [`--advisor`](../reference/cli.md#--advisor-name), there is none. `--advisor` wins over the key for
-the run it is given to. A delegate is never offered the tool, and a `--mode manifest` run has no
+the run it is given to. A call to the tool from a delegate is refused, and a `--mode manifest` run has no
 planner to offer it to.
 
 **The key is read from `~/.bravebot/settings.json` and from the file `--settings` names, and from no

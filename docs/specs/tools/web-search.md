@@ -316,15 +316,15 @@ name this program wrote.
 <a id="WEBSEARCH-8"></a>
 ### WEBSEARCH-8: a delegate cannot search
 
-`web_search` is not offered to a delegate, and a call to it from one is answered as an unknown name,
-with nobody asked and nothing sent. Every kind holds `Capability::WebSearch`, because a turn a person
+`web_search` is listed to a delegate, because its tool list is its parent's ([AGENT-1](spawn-agent.md#AGENT-1)). A call to it from a delegate is refused by the driver at dispatch, with an error that names the tool and says the kind may not call it, with nobody asked and nothing sent. Every kind holds `Capability::WebSearch`, because a turn a person
 addressed to a definition keeps only what the definition's kind holds, and a kind without it would
 take the tool from a turn the person was watching.
 
 **Why.** A delegate's query is a planner's sentence that the person never saw, written for a sub-task
 they did not set, and the prompt of [WEBSEARCH-2](#WEBSEARCH-2) is for a person reading the query.
 
-`verified-by: bravebot_agent::web_search::a_delegate_naming_web_search_is_answered_as_an_unknown_name_and_sends_nothing`
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
+`verified-by: bravebot_agent::web_search::a_delegate_naming_web_search_is_refused_at_dispatch_and_sends_nothing`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::no_kind_is_offered_a_tool_that_reaches_the_network`
 
 <a id="WEBSEARCH-9"></a>
@@ -365,7 +365,7 @@ and the rate-limit headers are not read.
   file. The value is dropped without being sent, and nothing of it reaches a refusal or the trail.
 - **The `spawn_agent` description does not name `web_search`.** A planner that writes a delegate's task
   is told that a delegate cannot call `fetch_url` or `download_url`, and is not told the same of
-  `web_search`. A delegate told to search is answered as for an unknown name and the planner learns it
+  `web_search`. A delegate told to search is refused at dispatch and the planner learns it
   from that answer.
 - **The prompt reads as a fetch prompt in the front ends.** The search is put to a person through
   the fetch confirmation. It draws the search URL, with the query in it, and the fixed host, under the

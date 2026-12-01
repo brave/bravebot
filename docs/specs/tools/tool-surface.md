@@ -9,7 +9,7 @@ governs:
 guards:
   - symbol: Produced::problem
     sites:
-      - crates/agent/src/tools.rs: 258
+      - crates/agent/src/tools.rs: 259
       - crates/agent/src/tools/message.rs: 14
       - crates/agent/src/tools/link.rs: 6
       - crates/agent/src/tools/recall.rs: 29
@@ -327,7 +327,8 @@ notebook cell, and `edit_file` for a notebook, `write_file` names `spawn_process
 `vet_content` names `spawn_processor`, each only where the list holds it. The description of
 `spawn_agent` names `vet_content`, `ask_user`, `fetch_url` and `download_url`, as the tools a
 delegate cannot call, each only where the list holds it, and says nothing of them where it holds
-none, and names `spawn_processor`, for output a delegate cannot read either, only where the list
+none. A delegate's list is its parent's, so these four are listed to a delegate and a call to one is
+refused at dispatch. The description names `spawn_processor`, for output a delegate cannot read either, only where the list
 holds it ([AGENT-1](spawn-agent.md#AGENT-1)).
 
 `load_skill` names `search_skills`, in its description and in its `name` argument, and
@@ -406,11 +407,12 @@ of this kind is to be written from the list when it is found, and the test for i
 sites above have: a list without the tool, and a list with every tool as the control.
 
 The checkout notes of `spawn_agent` name `lsp` only where the collecting turn's own list holds it,
-since a checkout's delegate is never offered `lsp` (its own list has it stripped unconditionally),
-but that is a fact about the delegate and not about the turn being told the note: a turn that is
+since a call to `lsp` from a checkout's delegate is refused (the tool is listed to it, as its
+parent's list holds it, but the driver refuses the call at dispatch), but that is a fact about the delegate and not about the turn being told the note: a turn that is
 itself a delegate collecting another delegate's checkouts must not be told, in its own words, to
-use a tool it does not have. The note a kept checkout gets names `apply_checkout` the same way,
-since `apply_checkout` is never offered to a delegate either (it is in `NEVER_DELEGATED`): where
+use a tool it may not call. The note a kept checkout gets names `apply_checkout` the same way,
+since a delegate may not call `apply_checkout` either (it is in `NEVER_DELEGATED`, so a call is
+refused at dispatch): where
 the collecting turn's list lacks it, the note says only where the files are, which stays true
 without naming a tool to fetch them with.
 
