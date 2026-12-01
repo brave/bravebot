@@ -30,7 +30,7 @@ Status: proposal. This file lists only what is unanswered or waiting for evidenc
 
 - **Status:** dependency selection unresolved; the review and check requirements are settled.
 - **Question and reason:** which runtime, native, and build dependencies are necessary, and can their cost be justified under the repository's existing policy?
-- **Current assumption:** UniFFI and the Rust targets for Android and iOS, the platforms' own UI and TLS libraries, and no extra UI kits or state frameworks. The React Native tree reviewed in [app-dependencies.md](app-dependencies.md) leaves with the React Native app (N7).
+- **Current assumption:** UniFFI and the Rust targets for Android and iOS, the platforms' own UI and TLS libraries, and no extra UI kits or state frameworks.
 - **Evidence needed:** direct/transitive dependency inventory, licences, scripts and native-code review, reproducible builds, and advisory/check coverage for the selected managers under the [dependency plan](decisions-and-tradeoffs.md#9-mobile-dependencies-and-builds).
 - **Before:** landing the additions with the first shell that uses them (N5, N6); reassess the cost at Q1's UI checkpoint.
 

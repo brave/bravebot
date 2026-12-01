@@ -18,14 +18,14 @@ This is not an exhaustive list of edge cases. Record discoveries as implementati
   - **UIKit on iOS.** The transcript, the approval cards and the composer are UIKit: a `UICollectionView` with a diffable data source for the transcript, `UIScrollView` for the scroll-to-end rule of a card, and the keyboard layout guide for the composer. SwiftUI is not used for these screens; the alternatives table says why. A static screen such as pairing or settings may be SwiftUI hosted in `UIHostingController`.
   - **iPad is a target.** On a wide screen the sessions list, the conversation and Calls made sit side by side in a `UISplitViewController`, and on Android in the same three panes chosen by window size class. A narrow screen keeps the drawers.
 - **Reason:** decisions 19 and 20 and stage 2b already put the phone's transport, its keys, its secure storage, its app-switcher snapshot and the on-device agent in platform code and Rust. React Native would add a JavaScript layer between them that holds only the screens and a second copy of the client, which [UI-006](../../best-practices/ui.md#UI-006) and [SHARE-001](../../best-practices/shared-implementation.md#SHARE-001) ask to keep in Rust. With the client and the screen state in Rust, display escaping is the shared Rust helper rather than a TypeScript copy, most behaviour is tested by `cargo test` with no device, and each platform draws with its own text, accessibility and input. The screens draw a state that Rust computes, so writing them twice is a small share of the work.
-- **Cost:** every screen is written twice, in Compose and in UIKit, and the two can drift apart. Each platform needs its own UI tests and its own way for an agent to drive it. The React Native app in `mobile/` is retired once the native apps cover what it does. Until N2b moves the desktop prototype window and the host test client onto the Rust client, the client logic exists in TypeScript and in Rust, and after it the TypeScript rules remain only for the frozen React Native app until N7 removes them.
+- **Cost:** every screen is written twice, in Compose and in UIKit, and the two can drift apart. Each platform needs its own UI tests and its own way for an agent to drive it. Until N2b moves the desktop prototype window and the host test client onto the Rust client, the client logic exists in TypeScript and in Rust.
 - **Revisit when:** the two platforms' screens drift in behaviour despite the shared state, or a screen needs logic the core cannot supply.
 
 Alternatives considered:
 
 | Alternative | Why not |
 |---|---|
-| React Native, which the app in `mobile/` uses | Its `WebSocket` cannot pin a key, present a client certificate or read the TLS exporter (decision 20), so the transport, keys, storage and Rust runtime are native code under it in any case. What is left in JavaScript is the screens and a TypeScript copy of the client and of display escaping. It adds about 580 npm packages, and nothing verifies the prebuilt iOS archives or the Gradle dependencies it downloads ([app-dependencies.md](app-dependencies.md)). |
+| React Native, which the removed prototype used | Its `WebSocket` cannot pin a key, present a client certificate or read the TLS exporter (decision 20), so the transport, keys, storage and Rust runtime are native code under it in any case. What is left in JavaScript is the screens and a TypeScript copy of the client and of display escaping. It adds about 580 npm packages, and nothing verifies the prebuilt iOS archives or the Gradle dependencies it downloads ([app-dependencies.md](app-dependencies.md)). |
 | SwiftUI on iOS | The transcript replaces rows while they stream and holds up to 256 of them with varying heights. A `UICollectionView` with a diffable data source and self-sizing cells is the established UIKit way to draw such a list and control what each update re-measures; SwiftUI's lazy lists give less control over it. No measurement compares the two here, so a proposal to draw the transcript in SwiftUI comes with one. |
 | A WebView shell reusing the desktop renderer | More screen reuse, but not native controls, input or accessibility. |
 | A browser app or PWA | Cannot run the embedded agent, hold a hardware key, or pin a self-signed host key. |
@@ -123,13 +123,12 @@ The native apps of decision 1 apply the same review to UniFFI and the Rust crate
   - The name is the client that acted, as the view and the trace show it.
   - For a local client, names and kinds come only from the command line and the `launch` line the person types. Nothing a client sends and no file sets them. A paired device's name and kinds come from the person's pairing on the host ([decision 14](#14-a-device-pairs-by-a-qr-code-on-the-host-and-a-code-typed-on-the-host), [decision 16](#16-a-grant-names-read-or-control-and-covers-every-workspace-the-host-serves)).
 - **Reason:**
-  - The host launches every local client over an anonymous socket pair, the development relay included, so it cannot tell a host-local client from the phone's relay unless the person tells it.
+  - The host launches every local client over an anonymous socket pair, so it cannot tell one local client from another unless the person tells it.
   - One program after `--` cannot be two clients with different kinds.
-  - A shorthand would need default kinds, and it would either give trust to whatever program it names, the relay included, or remove trust from flows that have it.
+  - A shorthand would need default kinds, and it would either give trust to whatever program it names or remove trust from flows that have it.
 - **Cost:**
   - Every launcher changes, and every launch spells out its kinds.
   - Each client argument takes its own `--arg`.
-  - A phone that leaves ends its relay, and it cannot reconnect until the person types `launch relay` on the host and enters the new port and code ([HOST-12](../../specs/local-host.md#HOST-12)). This happens whenever the phone sleeps, changes network or closes the app. Stage 6 pairing removes it.
 - **Revisit when:** stage 6 pairing names devices, which then replace launch names for remote clients.
 
 ### 12. The host asks about each workspace's trust at startup
@@ -165,7 +164,7 @@ The native apps of decision 1 apply the same review to UniFFI and the Rust crate
 
 ### 15. The host listens on one chosen address
 
-- **Decision (2026-11-24):** `--listen ADDR:PORT` names one specific address, with no wildcard. The host exits when it cannot bind and does not try another. It accepts connections only while a pairing exists or the pairing window is open. Without `--listen` it has no network address, as now. The listener stays in the host process, and the development relay is retired or limited to development builds.
+- **Decision (2026-11-24):** `--listen ADDR:PORT` names one specific address, with no wildcard. The host exits when it cannot bind and does not try another. It accepts connections only while a pairing exists or the pairing window is open. Without `--listen` it has no network address, as now. The listener stays in the host process, and the development relay is removed.
   - Limits before authentication are global and not per source address: connections, handshakes in progress, a small first frame, and the threads used before authentication.
   - Half-open connections are found by an application heartbeat.
 - **Reason:** per-source limits mean little when loopback is one address and each tailnet device has its own. A program that takes the port first can deny service and cannot impersonate the host, because the pinned key identifies it.
