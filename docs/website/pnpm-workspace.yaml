@@ -13,6 +13,10 @@ overrides:
   gray-matter: "npm:@11ty/gray-matter@^3.0.0"
   image-size: "npm:image-size-next@2.1.1"
   tinypool: "^2.1.2"
+  # execa reaches cross-spawn 7.0.6, which carries GHSA-ghv9-86vm-4v8m (command injection on
+  # Windows when spawning batch files). 7.1.0 fixes it. Remove this once execa depends on 7.1.0
+  # or later.
+  "cross-spawn@>=7.0.0 <7.1.0": "^7.1.0"
   "webpack-dev-middleware@<7.4.6": "^7.4.6"
 
 # Known high and critical advisories in build-time tooling that is not shipped; braces has no
