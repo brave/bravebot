@@ -18,25 +18,32 @@ export function Memories({ session, onClose }: { session: string; onClose: () =>
   const [busy, setBusy] = useState(false)
   const loading = busy && listing === null
   const showLoading = useDelayedFlag(loading)
-  const load = async () => {
+  // `live` is false once the answer is for a session no longer shown, so it changes nothing (UI-007).
+  const load = async (live: () => boolean) => {
     setBusy(true); setProblem('')
     try {
       const answer = await window.bravebot.request<unknown>('memory.list', { session })
+      if (!live()) return
       if (answer.error) setProblem(listingProblem(answer.error.code))
       else {
         const parsed = parseMemoryListing(answer.ok)
         if (parsed) setListing(parsed)
         else setProblem(listingProblem(null))
       }
-    } catch { setProblem(listingProblem(undefined)) }
-    finally { setBusy(false) }
+    } catch { if (live()) setProblem(listingProblem(undefined)) }
+    finally { if (live()) setBusy(false) }
   }
-  useEffect(() => { void load() }, [session])
+  useEffect(() => {
+    let live = true
+    setListing(null)
+    void load(() => live)
+    return () => { live = false }
+  }, [session])
   const left = listing ? leftSentence(listing.left) : null
   return <Modal title="Memories" size="md" list onClose={onClose}
     subtitle="Whether the next turn reads each definition's memory."
     headerAction={<IconButton icon="refresh" label="Refresh" tooltip={busy ? 'Loading…' : 'Refresh memories'} disabled={busy}
-      onClick={() => void load()} data-test="memories-refresh" />}
+      onClick={() => void load(() => true)} data-test="memories-refresh" />}
     actions={<Button kind="filled" onClick={onClose} data-test="memories-done">Done</Button>}>
     {problem && <Alert type="error" data-test="memories-error">{problem}</Alert>}
     {loading && <Skeleton label="Loading memories…" mark count={3} delayed={!showLoading} className="memories-loading" data-test="memories-loading" />}
