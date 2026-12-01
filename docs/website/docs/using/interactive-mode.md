@@ -289,7 +289,7 @@ bypassing every check. It types nothing, is read before Tab so it never complete
 and works while a turn runs. A turn in flight follows the mode you pressed last, from its next
 question or tool call; a question already on your screen is left as it is. Both spellings of the chord are answered, since which one arrives is the
 terminal's choice rather than yours. A click on the mode drawn on the row beneath the box moves to the
-next one too, but never into bypassing every check: only the key reaches that.
+next one too, as Shift-Tab does, including auto and bypassing every check.
 
 The mode leads the row beneath the box and is the only part of it drawn in a colour. Asking about
 everything takes no room at all: what is drawn is a mode somebody chose. When the terminal is too
