@@ -76,6 +76,15 @@ def cargo_home():
     return Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
 
 
+COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def strip_colour(text):
+    """cargo-deny colours its output on a CI runner whatever `--color` says, which splits a word such
+    as `advisories ok` with escape codes, so the text is read and printed without them."""
+    return COLOUR.sub("", text)
+
+
 def check(root, config, deny, offline, fetch=None):
     """Compare each patched crate with the published one, then run the advisories check over the
     root graph with each patched crate read as the crates.io crate it is a copy of. Both run, so
@@ -91,12 +100,12 @@ def check(root, config, deny, offline, fetch=None):
     with tempfile.TemporaryDirectory(prefix="patched-crates-") as scratch:
         path = Path(scratch) / "metadata.json"
         path.write_text(json.dumps(metadata), encoding="utf-8")
-        command = [str(deny), "--metadata-path", str(path), "--config", str(config), "--locked"]
+        command = [str(deny), "--metadata-path", str(path), "--config", str(config), "--locked", "--color", "never"]
         if offline:
             command.append("--offline")
         command += ["check", "advisories"]
         done = subprocess.run(command, cwd=root, check=False, capture_output=True, text=True)
-    output = done.stdout + done.stderr
+    output = strip_colour(done.stdout + done.stderr)
     if done.returncode != 0:
         names = ", ".join(sorted(patched))
         lines.append(f"cargo-deny found a problem with the published {names} that Cargo.toml patches with copies")
@@ -382,6 +391,10 @@ def selftest(deny):
         ("a patched crate no package of the graph is a copy of fails", {"edit": third_patch}, 1, ["ghost, which the build graph has no copy of"]),
     )
     failed = 0
+    coloured = "advisories \x1b[32mok\x1b[0m\n\x1b[0m\x1b[1m\x1b[38;5;11mwarning\x1b[0m"
+    if strip_colour(coloured) != "advisories ok\nwarning":
+        failed += 1
+        print(f"selftest: colour codes are not stripped from cargo-deny output, got {strip_colour(coloured)!r}", file=sys.stderr)
     with tempfile.TemporaryDirectory(prefix="patched-crates-selftest-") as scratch:
         for number, (claim, options, want_status, want_text) in enumerate(cases):
             status, text = run_check(Path(scratch), f"case{number}", deny, **options)
@@ -390,7 +403,7 @@ def selftest(deny):
                 print(f"selftest: {claim}, expected status {want_status} naming {want_text!r}, got {status} {text!r}", file=sys.stderr)
     if failed:
         return 1
-    print(f"selftest: {len(cases)} checks passed")
+    print(f"selftest: {len(cases) + 1} checks passed")
     return 0
 
 
