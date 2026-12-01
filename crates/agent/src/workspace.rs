@@ -149,7 +149,8 @@ pub use touched::TouchedRecord;
 use touched::{Touched, place_by_spelling};
 pub(crate) use tree_mark::TreeMark;
 pub use volume::{
-    BACKSLASH_SEPARATES, case_answer, key_of, trust_store, volume_case_folding, volume_folds_case,
+    BACKSLASH_SEPARATES, case_answer, key_of, trust_store, volume_case, volume_case_folding,
+    volume_folds_case,
 };
 pub(crate) use volume::{on_disk, one_file};
 
@@ -683,7 +684,12 @@ impl Workspace {
 
     /// [`Workspace::is_the_named_settings_file`] for a path that is not text.
     pub(crate) fn reaches_the_named_settings_file(&self, path: &Path) -> bool {
-        self.reaches_the_named_settings_file_where(path, &volume_case_folding)
+        // The workspace's own source answers for any absolute directory, as the nearest directory
+        // that exists below it says.
+        let source = volume_case(&self.root);
+        self.reaches_the_named_settings_file_where(path, &|directory: &Path| {
+            source.folding_in(&key_of(directory))
+        })
     }
 
     /// [`Workspace::reaches_the_named_settings_file`] with what the volume holding a directory says
@@ -710,13 +716,12 @@ impl Workspace {
         self.named_settings.iter().any(|named| {
             // A volume that folds case holds `Grant.json` and `grant.json` as one file, which a
             // write to a file not made yet reaches by either spelling, and `same_file` cannot
-            // tell for a file that is not there.
-            let folds = named
-                .parent()
-                .is_some_and(|directory| volume_case(directory).restricts());
+            // tell for a file that is not there. Each name is read under the answer for the
+            // directory it is looked up in, since a directory below the workspace can fold where
+            // its parent does not, and the reverse.
             spellings
                 .iter()
-                .any(|spelled| names_one_path(spelled, named, folds))
+                .any(|spelled| names_one_path(spelled, named, volume_case))
                 || same_file(named, &absolute)
                 || same_file(named, &cleaned)
         })
@@ -2281,7 +2286,7 @@ impl Workspace {
     ) -> Result<PathBuf, WorkspaceError> {
         let resolved = self.resolve(&relative)?;
         let written = policy.file_authority().key(&self.trust_key(&relative));
-        let folds = volume_case_folding(&self.root).restricts();
+        let case = crate::workspace::volume_case(&self.root);
         // Every other name of the file is recorded and reserved with this one (TRUST-4). The walk
         // for them runs before the boundary is taken, since it reads directories.
         let others = self.other_trust_keys(&relative);
@@ -2290,7 +2295,7 @@ impl Workspace {
                 crate::memory::record_before_write(
                     self.memories(),
                     &policy.file_authority().key(other),
-                    folds,
+                    &case,
                 )
                 .map_err(|e| WorkspaceError::Io {
                     path: relative.clone(),
@@ -2302,7 +2307,7 @@ impl Workspace {
         // A write refused after this leaves a line distrusting a path it did not change, which
         // is the direction that trusts nothing.
         if label.integrity == bravebot_core::label::Integrity::Untrusted {
-            crate::memory::record_before_write(self.memories(), &written, folds).map_err(|e| {
+            crate::memory::record_before_write(self.memories(), &written, &case).map_err(|e| {
                 WorkspaceError::Io {
                     path: relative.clone(),
                     detail: e.to_string(),
@@ -2356,13 +2361,13 @@ impl Workspace {
         #[cfg(test)]
         self.interrupt_after_write()?;
         effect.complete(label.integrity);
-        crate::memory::after_write(policy, self.memories(), &written, folds);
+        crate::memory::after_write(policy, self.memories(), &written, &case);
         for other in &others.keys {
             crate::memory::after_write(
                 policy,
                 self.memories(),
                 &policy.file_authority().key(other),
-                folds,
+                &case,
             );
         }
         Ok(resolved)
@@ -6232,7 +6237,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let key = format!("{workspace}/.Bravebot/memory/NOTES.md");
-        crate::memory::record_before_write(Some(&home), &key, folds).unwrap();
+        crate::memory::record_before_write(Some(&home), &key, &folds.into()).unwrap();
         // The record is kept under the directory as the volume spells it through every link,
         // which differs from the literal path where a parent is a link, as `/home` is on macOS.
         let spelled = crate::workspace::on_disk(workspace).unwrap_or_else(|| workspace.to_string());
@@ -6297,7 +6302,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let key = format!("{WORKSPACE}/.Bravebot/memory/NOTES.md");
-        crate::memory::record_before_write(Some(&home), &key, case.restricts()).unwrap();
+        crate::memory::record_before_write(Some(&home), &key, &case.into()).unwrap();
         let spelled = crate::workspace::on_disk(WORKSPACE).unwrap_or_else(|| WORKSPACE.to_string());
         let recorded = crate::memory::Record::new(&home, &spelled).paths();
         let _ = std::fs::remove_dir_all(&home);
@@ -6306,6 +6311,139 @@ mod tests {
             vec![format!("{spelled}/.bravebot/memory/notes.md")],
             "a memory written under one case was not recorded under the other"
         );
+    }
+
+    /// A directory of the stand-in filesystem is asked as `per_directory`'s flag answers it: a
+    /// key naming no root is below `WORKSPACE`.
+    struct Flags<F>(F);
+
+    impl<F: Fn(&Path) -> Option<bool> + Send + Sync> bravebot_core::trust::DirectoryCase for Flags<F> {
+        fn folding_in(&self, directory: &str) -> bravebot_core::CaseFolding {
+            let path = match directory {
+                "" => PathBuf::from(WORKSPACE),
+                full if full.starts_with('/') => PathBuf::from(full),
+                below => Path::new(WORKSPACE).join(below),
+            };
+            bravebot_core::CaseFolding::from_answer((self.0)(&path))
+        }
+    }
+
+    /// A map and a source for the layout where the workspace root keeps case (or folds, as
+    /// `root_folds` says) and only the directories in `folding` fold.
+    fn mixed_source(
+        root_folds: bool,
+        folding: &'static [&'static str],
+    ) -> bravebot_core::trust::CaseSource {
+        let (_, flag) = per_directory(MIXED, folding);
+        let root_folds = move |path: &Path| match path == Path::new(WORKSPACE) {
+            true => Some(root_folds),
+            false => flag(path),
+        };
+        bravebot_core::trust::CaseSource::asked(Flags(root_folds))
+    }
+
+    const BELOW: &[&str] = &[
+        "/home/me/Workspace/D",
+        "/home/me/Workspace/D/.bravebot",
+        "/home/me/Workspace/D/.bravebot/memory",
+        "/home/me/Workspace/D/.Bravebot",
+        "/home/me/Workspace/D/.Bravebot/memory",
+    ];
+
+    /// What a memory written as `.../D/.Bravebot/memory/NOTES.md` records, under `source`, as the
+    /// directory is spelled on this host and the names recorded under it.
+    fn recorded_for_d(source: &bravebot_core::trust::CaseSource, name: &str) -> Vec<String> {
+        let home = crate::testutil::scratch_dir(&format!("trust-case-subdir-{name}"));
+        std::fs::remove_dir_all(&home).ok();
+        std::fs::create_dir_all(&home).unwrap();
+        let key = format!("{WORKSPACE}/D/.Bravebot/memory/NOTES.md");
+        crate::memory::record_before_write(Some(&home), &key, source).unwrap();
+        let directory = format!("{WORKSPACE}/D");
+        let spelled = crate::workspace::on_disk(&directory).unwrap_or(directory);
+        let recorded = crate::memory::Record::new(&home, &spelled).paths();
+        let _ = std::fs::remove_dir_all(&home);
+        recorded
+            .into_iter()
+            .map(|path| path.strip_prefix(&spelled).unwrap_or(&path).to_string())
+            .collect()
+    }
+
+    /// TRUST-2: a memory written under `D` is spelled by the answer for the directory each name is
+    /// looked up in. Where `D` folds under a root that keeps case, `D/.Bravebot/memory/NOTES.md` is
+    /// the memory `notes` and is recorded; where `D` keeps under a root that folds, it is another
+    /// file and nothing is. Rejects the root's answer for every segment, which reads both wrongly.
+    #[test]
+    fn a_memory_under_a_subdirectory_is_recorded_by_that_directorys_answer() {
+        let folding = mixed_source(false, BELOW);
+        assert_eq!(
+            recorded_for_d(&folding, "folds"),
+            ["/.bravebot/memory/notes.md"],
+            "D folds and the root keeps: the other spelling is the same file"
+        );
+        let keeping = mixed_source(true, &[]);
+        assert!(
+            recorded_for_d(&keeping, "keeps").is_empty(),
+            "D keeps and the root folds: the other spelling is another file"
+        );
+    }
+
+    /// TRUST-4: a writer holding `D/.env` refuses a second writer to `D/.ENV` where `D` folds and
+    /// the root keeps, and does not where `D` keeps and the root folds. Rejects the root's answer
+    /// for every segment.
+    #[test]
+    fn a_writer_reservation_under_a_subdirectory_follows_that_directorys_answer() {
+        use bravebot_core::file_authority::FileAuthority;
+        for (root_folds, folding, second_refused) in [(false, BELOW, true), (true, &[][..], false)]
+        {
+            let source = mixed_source(root_folds, folding);
+            let mut store = bravebot_core::TrustStore::new(key_of(Path::new(WORKSPACE)));
+            store = store.with_case_source(source);
+            let authority = FileAuthority::new(store);
+            let capture = authority.capture();
+            let first = capture.begin("D/.env");
+            assert!(first.is_some());
+            assert_eq!(
+                capture.begin("D/.ENV").is_none(),
+                second_refused,
+                "root folds: {root_folds}"
+            );
+            drop(first);
+        }
+    }
+
+    /// TRUST-2: a file untrusted as `D/.env` is untrusted as `D/.ENV` where `D` folds and the
+    /// workspace keeps, and is read as trusted where `D` keeps and the workspace folds. A trust of
+    /// `D/Docs` reaches `D/docs` only where `D` folds, so a trust is never widened to another file.
+    /// Rejects the workspace's answer for every directory, which reads both layouts the wrong way.
+    #[test]
+    fn the_trust_map_follows_the_casefold_flag_of_the_directory_below_the_workspace() {
+        use crate::testutil::directory_case::{ROOT_FOLDS_D_KEEPS, ROOT_KEEPS_D_FOLDS};
+        use bravebot_core::Integrity;
+        for layout in [ROOT_KEEPS_D_FOLDS, ROOT_FOLDS_D_KEEPS] {
+            let folds = layout.d_folds;
+            let mut store = bravebot_core::TrustStore::new(key_of(Path::new(WORKSPACE)))
+                .with_case_source(layout.source(WORKSPACE));
+            store.distrust("D/.env");
+            store.trust("D/Docs");
+            assert_eq!(
+                store.integrity_of("D/.env"),
+                Some(Integrity::Untrusted),
+                "{}: the name it was written with",
+                layout.name
+            );
+            assert_eq!(
+                store.integrity_of("D/.ENV"),
+                folds.then_some(Integrity::Untrusted),
+                "{}: D/.ENV and the distrust of D/.env",
+                layout.name
+            );
+            assert_eq!(
+                store.integrity_of("D/docs"),
+                folds.then_some(Integrity::Trusted),
+                "{}: D/docs and the trust of D/Docs",
+                layout.name
+            );
+        }
     }
 
     /// A directory that does not exist cannot be asked, and the map made for it says so.

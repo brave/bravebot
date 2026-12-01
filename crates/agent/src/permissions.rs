@@ -282,6 +282,12 @@ fn anchors(
         // folds, so it never leaves open a file a folding volume opens under another spelling.
         folds_case: folds_case == Some(true),
         case_unknown: folds_case.is_none(),
+        // Asked per directory where there is a workspace; the two bools above stay for the code
+        // that has not moved to it.
+        case: match workspace {
+            Some(workspace) => crate::workspace::volume_case(workspace),
+            None => Default::default(),
+        },
     }
 }
 
@@ -299,8 +305,14 @@ fn follow_links(permissions: &mut Permissions, workspace: &std::path::Path) {
     let ordinary_root = root
         .clone()
         .map(bravebot_sandbox::rules::without_verbatim_prefix);
-    // Only rules that restrict are followed, so the answer that could not be had is read as yes.
-    let folds_case = crate::workspace::case_answer(workspace).unwrap_or(true);
+    // Only rules that restrict are followed, so a directory that could not be asked is read as yes.
+    // Each name is compared under the answer for the directory it is looked up in, which a
+    // directory below the workspace can differ from the workspace's own.
+    let case = crate::workspace::volume_case(workspace);
+    let folds_case = |directory: &std::path::Path| {
+        case.folding_in(&crate::workspace::key_of(directory))
+            .restricts()
+    };
     permissions.follow_links(|prefix| {
         let named = match bravebot_core::trust::is_absolute_key(prefix) {
             true => std::path::PathBuf::from(
@@ -321,7 +333,7 @@ fn follow_links(permissions: &mut Permissions, workspace: &std::path::Path) {
                 &ordinary_root,
                 bravebot_core::trust::is_absolute_key(prefix),
             ) {
-                (Some(root), true) => beneath(&named, root, folds_case),
+                (Some(root), true) => beneath(&named, root, &folds_case),
                 _ => None,
             };
         }
@@ -353,7 +365,11 @@ fn follow_links(permissions: &mut Permissions, workspace: &std::path::Path) {
 /// the direction a refusal reads (TRUST-2): only `deny` and `ask` rules are given to
 /// [`follow_links`], so a rule about a place under `cla\u{df}` also covers it under a root spelled
 /// `class` or `cla\u{1e9e}`, and nothing is granted by it.
-fn beneath(path: &std::path::Path, root: &std::path::Path, folds_case: bool) -> Option<String> {
+fn beneath(
+    path: &std::path::Path,
+    root: &std::path::Path,
+    folds_case: &dyn Fn(&std::path::Path) -> bool,
+) -> Option<String> {
     use bravebot_core::trust::{canonical_key, fold_simple};
     fn text(name: &std::ffi::OsStr, folds_case: bool) -> Option<std::borrow::Cow<'_, str>> {
         match folds_case {
@@ -361,23 +377,29 @@ fn beneath(path: &std::path::Path, root: &std::path::Path, folds_case: bool) -> 
             false => name.to_str().map(std::borrow::Cow::Borrowed),
         }
     }
-    let same = |one: &std::ffi::OsStr, other: &std::ffi::OsStr| match (
-        text(one, folds_case),
-        text(other, folds_case),
-    ) {
-        (Some(one), Some(other)) => {
-            canonical_key(&one, folds_case) == canonical_key(&other, folds_case)
-                || folds_case
-                    && canonical_key(&fold_simple(&one), true)
-                        == canonical_key(&fold_simple(&other), true)
-        }
-        _ => one == other,
+    // Two names are one where they are one by canonical form alone, or where the directory they
+    // are looked up in folds case and a fold joins them. That directory is asked only where the
+    // names differ by more than their form, so a path under a root spelled as it is costs nothing.
+    let same = |one: &std::ffi::OsStr, other: &std::ffi::OsStr, directory: &std::path::Path| {
+        let under = |folds_case: bool| match (text(one, folds_case), text(other, folds_case)) {
+            (Some(one), Some(other)) => {
+                canonical_key(&one, folds_case) == canonical_key(&other, folds_case)
+                    || folds_case
+                        && canonical_key(&fold_simple(&one), true)
+                            == canonical_key(&fold_simple(&other), true)
+            }
+            _ => one == other,
+        };
+        under(false) || (one != other && folds_case(directory) && under(true))
     };
     let mut names = path.components();
+    let mut directory = std::path::PathBuf::new();
     for held in root.components() {
-        if !same(names.next()?.as_os_str(), held.as_os_str()) {
+        let name = names.next()?;
+        if !same(name.as_os_str(), held.as_os_str(), &directory) {
             return None;
         }
+        directory.push(name.as_os_str());
     }
     Some(tail(names))
 }
@@ -1867,7 +1889,7 @@ mod tests {
                 beneath(
                     Path::new("/p/cafe\u{301}/r\u{e9}/b"),
                     Path::new("/p/caf\u{e9}"),
-                    folds_case
+                    &|_: &Path| folds_case
                 ),
                 Some("r\u{e9}/b".to_string()),
                 "a path stored decomposed was not under a root spelled precomposed"
@@ -1876,7 +1898,7 @@ mod tests {
                 beneath(
                     Path::new("/p/caf\u{e9}/re\u{301}/b"),
                     Path::new("/p/cafe\u{301}"),
-                    folds_case
+                    &|_: &Path| folds_case
                 ),
                 Some("re\u{301}/b".to_string()),
                 "a path spelled precomposed was not under a root stored decomposed"
@@ -1885,7 +1907,7 @@ mod tests {
                 beneath(
                     Path::new("/p/cafe\u{301}x/a"),
                     Path::new("/p/caf\u{e9}"),
-                    folds_case
+                    &|_: &Path| folds_case
                 ),
                 None,
                 "a longer name was read as the root"
@@ -2146,6 +2168,33 @@ mod tests {
         );
     }
 
+    /// A rule's root is read under the answer for the directory each of its names is looked up in
+    /// (PERM-7, TRUST-2). Where `/w` keeps case and `/w/Sub` folds, `Deep` is the same directory
+    /// as `DEEP` and `Sub` is not the same as `SUB`; where `/w` folds and `/w/Sub` keeps, the
+    /// reverse. Rejects the answer for one directory (`/w`) used for every name.
+    #[test]
+    fn a_root_is_read_by_the_answer_for_the_directory_each_name_is_in() {
+        use std::path::Path;
+        let root = Path::new("/w/Sub/Deep");
+        let folding = |folding: &'static [&'static str]| {
+            move |directory: &Path| folding.contains(&directory.to_str().unwrap_or(""))
+        };
+        let child = folding(&["/w/Sub"]);
+        assert_eq!(
+            beneath(Path::new("/w/Sub/DEEP/a"), root, &child),
+            Some("a".to_string()),
+            "/w keeps and /w/Sub folds: Deep is the same directory as DEEP"
+        );
+        assert_eq!(beneath(Path::new("/w/SUB/Deep/a"), root, &child), None);
+        let parent = folding(&["/w"]);
+        assert_eq!(
+            beneath(Path::new("/w/SUB/Deep/a"), root, &parent),
+            Some("a".to_string()),
+            "/w folds and /w/Sub keeps: Sub is the same directory as SUB"
+        );
+        assert_eq!(beneath(Path::new("/w/Sub/DEEP/a"), root, &parent), None);
+    }
+
     /// PERM-7: a root that is not UTF-8 is not the directory whose name is its lossy lookalike
     /// (PATH-003).
     #[cfg(unix)]
@@ -2154,12 +2203,15 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         use std::path::Path;
         let root = Path::new(std::ffi::OsStr::from_bytes(b"/p/dir-\xff"));
-        assert_eq!(beneath(Path::new("/p/dir-\u{FFFD}/a/b"), root, false), None);
+        assert_eq!(
+            beneath(Path::new("/p/dir-\u{FFFD}/a/b"), root, &|_: &Path| false),
+            None
+        );
         assert_eq!(
             beneath(
                 Path::new(std::ffi::OsStr::from_bytes(b"/p/dir-\xff/a/b")),
                 root,
-                false
+                &|_: &Path| false
             ),
             Some("a/b".to_string())
         );
@@ -2172,15 +2224,27 @@ mod tests {
     fn a_root_is_read_as_the_root_a_refusal_names_in_the_full_fold() {
         use std::path::Path;
         assert_eq!(
-            beneath(Path::new("/p/cla\u{df}/a/b"), Path::new("/p/class"), true),
+            beneath(
+                Path::new("/p/cla\u{df}/a/b"),
+                Path::new("/p/class"),
+                &|_: &Path| true
+            ),
             Some("a/b".to_string())
         );
         assert_eq!(
-            beneath(Path::new("/p/CLASS/a"), Path::new("/p/cla\u{df}"), true),
+            beneath(
+                Path::new("/p/CLASS/a"),
+                Path::new("/p/cla\u{df}"),
+                &|_: &Path| true
+            ),
             Some("a".to_string())
         );
         assert_eq!(
-            beneath(Path::new("/p/cla\u{df}/a/b"), Path::new("/p/class"), false),
+            beneath(
+                Path::new("/p/cla\u{df}/a/b"),
+                Path::new("/p/class"),
+                &|_: &Path| false
+            ),
             None
         );
     }
@@ -2195,7 +2259,7 @@ mod tests {
             beneath(
                 Path::new("/p/cla\u{df}/a/b"),
                 Path::new("/p/cla\u{1e9e}"),
-                true
+                &|_: &Path| true
             ),
             Some("a/b".to_string())
         );
@@ -2203,7 +2267,7 @@ mod tests {
             beneath(
                 Path::new("/p/cla\u{1e9e}/a"),
                 Path::new("/p/cla\u{df}"),
-                true
+                &|_: &Path| true
             ),
             Some("a".to_string())
         );
@@ -2211,7 +2275,7 @@ mod tests {
             beneath(
                 Path::new("/p/cla\u{df}/a"),
                 Path::new("/p/cla\u{1e9e}"),
-                false
+                &|_: &Path| false
             ),
             None
         );

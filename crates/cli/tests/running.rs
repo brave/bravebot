@@ -26550,6 +26550,70 @@ fn permissions_check_follows_the_casefold_flag_of_the_directory_and_not_of_its_p
     }
 }
 
+/// PERM-3 and CLI-30 on real directories below the working directory: `permissions check` decides
+/// `Read D/.ENV` by the casefold flag of `D` and not of the working directory. Skipped where
+/// `chattr +F` cannot be set (ext4 or f2fs with casefold, an empty directory, the privilege). `D` is
+/// made inside the flagged workspace, so it inherits the flag, and the flag is cleared where the
+/// layout wants an ordinary `D`; a clear that fails is a skip. The fault this rejects: the working
+/// directory's answer used for `D/.ENV`, in either layout.
+#[cfg(target_os = "linux")]
+#[test]
+fn permissions_check_follows_the_casefold_flag_of_a_directory_below_the_working_directory() {
+    let set_flag = |directory: &Path, wanted: bool| {
+        Command::new("chattr")
+            .arg(if wanted { "+F" } else { "-F" })
+            .arg(directory)
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    for (name, workspace_folds, folds) in [
+        ("ordinary-workspace-casefold-child", false, true),
+        ("casefold-workspace-ordinary-child", true, false),
+    ] {
+        let scratch = Scratch::new(&format!("cli-running-permissions-check-child-{name}"))
+            .with_settings(r#"{"permissions": {"deny": ["Read(D/.env)"]}}"#);
+        let workspace = scratch.path.join("Workspace");
+        std::fs::create_dir_all(&workspace).expect("create the workspace");
+        if workspace_folds && !set_flag(&workspace, true) {
+            eprintln!("skipped {name}: this filesystem cannot set the casefold flag");
+            continue;
+        }
+        let child = workspace.join("D");
+        std::fs::create_dir(&child).expect("create D");
+        // The flag is set on an ordinary workspace's child, and cleared from a flagged one's.
+        if !set_flag(&child, folds) {
+            eprintln!("skipped {name}: this filesystem cannot set the casefold flag on D");
+            continue;
+        }
+        std::fs::write(child.join(".env"), "SECRET=1\n").expect("write the file");
+        assert_eq!(
+            child.join(".ENV").exists(),
+            folds,
+            "{name}: D did not fold as the layout says"
+        );
+        let denied = [
+            "decision: deny".to_string(),
+            "rule: Read(D/.env)".to_string(),
+            format!("file: {}", scratch.settings().display()),
+        ];
+        assert_eq!(
+            permissions_check(&scratch, &workspace, &["Read", "D/.env"]),
+            denied,
+            "{name}"
+        );
+        let other = permissions_check(&scratch, &workspace, &["Read", "D/.ENV"]);
+        match folds {
+            true => assert_eq!(other, denied, "{name}: D/.ENV opens the file D/.env names"),
+            false => assert_eq!(
+                other,
+                ["decision: no rule matches, so the ordinary gates decide"],
+                "{name}: D/.ENV is not a file here"
+            ),
+        }
+    }
+}
+
 /// CLI-30 and PERM-1: the report reads a host in every spelling a fetch reads it in. A rule written
 /// with a trailing dot or in brackets, and a URL carrying an address inside IPv6 or as one number,
 /// are decided by the rule that names the same host, so the report says `deny` where a session
