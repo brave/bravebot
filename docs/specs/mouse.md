@@ -958,8 +958,8 @@ and the line of the task clicked is the row. The plan the turn in flight has rep
 the box and not in the transcript, so the view goes to the end of the transcript, where that turn's
 words are. The row is worked out from where the plan is held and how the transcript wraps, laying
 out the entry that holds the plan and taking the rows above it from the frame, and nothing in a
-task's words decides it. No task belongs to a delegate: a delegate is offered no list
-to write to ([DELEGATE-12](delegation.md#DELEGATE-12)), so a click never opens a delegate's view. As
+task's words decides it. No task belongs to a delegate: a delegate cannot call
+`todo_write` ([DELEGATE-12](delegation.md#DELEGATE-12)), so a click never opens a delegate's view. As
 for [MOUSE-12](#MOUSE-12), the press and the release are on one cell and the press is a single click,
 so a drag is a selection, and a click over the scroller or a history search moves nothing. The
 heading, the row that counts what was left out and the row that names the key are not targets, and

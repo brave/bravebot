@@ -155,7 +155,7 @@ Only a word of your own line that is `/release` names the skill, with any quotes
 punctuation around it, so `run /release.` and `run (/release)` work and `/Release`, `/releases` and
 `release` do not. Naming the skill without the slash loads nothing, and you are told to type
 `/release`. A task a delegate was given, a line bravebot composed itself and text inside a file
-or a tool result never name one, and a delegate is never offered such a skill, even where its
+or a tool result never name one, and a delegate cannot load such a skill, even where its
 definition's `skills` line names it.
 
 `true`, in any case, keeps the skill from the planner, and `false` leaves it as it was. A trailing
@@ -200,8 +200,8 @@ heading lowercased, with each run of characters other than letters and digits wr
 hyphen and `-2`, `-3` added to a heading that repeats, as in
 `bravebot-help/reference/commands#request`. A section is a `##` heading, or a `###` heading where
 the page has no `##` heading, with everything under it up to the next one. Loading that name
-returns the section alone. A section is not split further, so one of more than 12000 characters
-loads whole.
+returns the section alone. A section is not split further, so no section is longer than 12000
+characters.
 
 The second route works for any page. The planner loads a page's headings, for example
 `bravebot-help/using/sessions::headings`, then copies an exact section name from the result into

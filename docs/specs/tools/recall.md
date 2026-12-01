@@ -40,9 +40,11 @@ A fact is trusted text at the confidentiality its `label` states. The key, stren
 `verified-by: bravebot_agent::tools::tests::recalling::a_corpus_of_public_facts_leaves_the_context_public`
 
 <a id="RECALLTOOL-3"></a>
-### RECALLTOOL-3: only the turn the person is watching is offered it
+### RECALLTOOL-3: only the turn the person is watching may call it
 
-A delegate is offered no `recall`, and a call from one is answered as an unknown name is.
+A delegate's tool list is its parent's ([AGENT-1](spawn-agent.md#AGENT-1)), so `recall` is listed to it. A call to `recall` from a delegate is refused by the driver at dispatch, before anyone is asked, with an error that names the tool and says the kind may not call it. Nothing is read, and nothing is recorded.
+
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
 
 `verified-by: bravebot_agent::tools::tests::recalling::a_delegate_cannot_recall`
 `verified-by: bravebot_agent::tools::tests::recalling::a_delegate_reaching_the_recall_handlers_anyway_is_refused`

@@ -59,3 +59,94 @@ pub fn downscaled(bytes: &[u8]) -> Option<Vec<u8>> {
         .ok()?;
     Some(out)
 }
+
+/// What a paste over [`crate::turn::MAX_PASTED_IMAGE_BYTES`] becomes: the picture [`downscaled`],
+/// kept only when the result is within that cap, or `None` where it will not decode or is still
+/// over. The terminal and the desktop window both call this, so the two hold a paste to one rule.
+///
+/// The comparison is of the result's length against the cap, a fact about the file's shape.
+pub fn pasted_within_cap(bytes: &[u8]) -> Option<Vec<u8>> {
+    downscaled(bytes).filter(|smaller| smaller.len() <= crate::turn::MAX_PASTED_IMAGE_BYTES)
+}
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the fixtures cut a generator's state to a byte of noise on purpose"
+)]
+mod tests {
+    use super::*;
+    use crate::turn::MAX_PASTED_IMAGE_BYTES;
+
+    /// A PNG of low-entropy noise, `side` pixels square, over the cap yet small once scaled.
+    fn oversized_png(side: u32) -> Vec<u8> {
+        let mut state = 0x2545_f491_u32;
+        let noise = image::RgbImage::from_fn(side, side, |_, _| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            image::Rgb([
+                (state >> 20) as u8 & 0x3f,
+                (state >> 12) as u8 & 0x3f,
+                (state >> 4) as u8 & 0x3f,
+            ])
+        });
+        let mut out = Vec::new();
+        noise
+            .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+            .expect("a PNG encodes");
+        assert!(
+            out.len() > MAX_PASTED_IMAGE_BYTES,
+            "the fixture must be over the cap"
+        );
+        out
+    }
+
+    /// A PNG of full-entropy RGBA noise, `side` pixels square, that stays over the cap once scaled.
+    fn incompressible_png(side: u32) -> Vec<u8> {
+        let mut state = 0x9e37_79b9_u32;
+        let noise = image::RgbaImage::from_fn(side, side, |_, _| {
+            let mut next = || {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 16) as u8
+            };
+            image::Rgba([next(), next(), next(), next()])
+        });
+        let mut out = Vec::new();
+        noise
+            .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+            .expect("a PNG encodes");
+        assert!(
+            out.len() > MAX_PASTED_IMAGE_BYTES,
+            "the fixture must be over the cap"
+        );
+        out
+    }
+
+    #[test]
+    fn a_paste_over_the_cap_is_scaled_to_a_png_within_it() {
+        let scaled = pasted_within_cap(&oversized_png(2800)).expect("the picture was not kept");
+        assert!(scaled.len() <= MAX_PASTED_IMAGE_BYTES);
+        let decoded = image::load_from_memory_with_format(&scaled, image::ImageFormat::Png)
+            .expect("the result is a PNG that decodes");
+        assert_eq!(decoded.width().max(decoded.height()), DOWNSCALED_SIDE);
+    }
+
+    #[test]
+    fn a_paste_that_will_not_decode_is_not_kept() {
+        assert_eq!(
+            pasted_within_cap(&vec![0u8; MAX_PASTED_IMAGE_BYTES + 1]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_paste_still_over_the_cap_once_scaled_is_not_kept() {
+        let noisy = incompressible_png(2400);
+        let scaled = downscaled(&noisy).expect("the fixture decodes");
+        assert!(
+            scaled.len() > MAX_PASTED_IMAGE_BYTES,
+            "the scaled fixture must still be over the cap"
+        );
+        assert_eq!(pasted_within_cap(&noisy), None);
+    }
+}

@@ -602,6 +602,7 @@ impl Bridge {
             }
             "drops.classify" => crate::attached::classified(request),
             "pastes.check" => crate::attached::paste_check(request),
+            "pastes.scale" => crate::attached::paste_scale(request),
             "pastes.clean" => crate::attached::paste_clean(request),
             "turn.cancel" => self.cancel_turn(request),
             "turn.interject" => self.interject_turn(request),
@@ -2690,7 +2691,7 @@ impl Bridge {
             if tokens > 0
                 && let Ok(mut state) = state.lock()
             {
-                state.tokens += tokens;
+                state.tokens = state.tokens.saturating_add(tokens);
             }
             emitter.send(Event::new("enhance.done", &session, event));
         });
@@ -2799,7 +2800,9 @@ impl Bridge {
                 state.conversation = conversation;
                 // Charged as the terminal charges it: the request was made and spent what it
                 // spent, whether or not a summary was adopted.
-                state.tokens += event.as_ref().map_or(0, |(_, tokens)| *tokens);
+                state.tokens = state
+                    .tokens
+                    .saturating_add(event.as_ref().map_or(0, |(_, tokens)| *tokens));
                 // The last undo point holds the conversation as it was before it was shortened and
                 // the spend before this request, so it is closed as the terminal closes it.
                 state.rewind.close();
@@ -2877,7 +2880,7 @@ impl Bridge {
             if tokens > 0
                 && let Ok(mut state) = state.lock()
             {
-                state.tokens += tokens;
+                state.tokens = state.tokens.saturating_add(tokens);
             }
             emitter.send(Event::new("handoff.done", &session, event));
         });
@@ -4493,7 +4496,7 @@ impl Bridge {
             let spent = done.as_ref().map_or(0, |assessed| assessed.usage.total());
             let tokens = match state.lock() {
                 Ok(mut state) => {
-                    state.tokens += spent;
+                    state.tokens = state.tokens.saturating_add(spent);
                     state.tokens
                 }
                 Err(_) => 0,
@@ -5939,7 +5942,8 @@ fn work(work: Work) {
     let mut reporter = BridgeReporter::new(emitter.clone(), &session)
         .sharing(Arc::clone(&state.roster))
         .holding(Arc::clone(&reports))
-        .publishing(published.exchange_slot());
+        .publishing(published.exchange_slot())
+        .watching_mode(permission_mode.clone());
 
     // The session begins with its first turn (HOOK-10), here on the worker so the request that
     // sent the turn is answered at once, and before anything else the turn does, so a hook that
@@ -5959,6 +5963,20 @@ fn work(work: Work) {
             }
             bravebot_agent::hooks::Watch::Over => reporter.hook_finished(),
         });
+    // The session's `file-changed` entries are looked at from its first turn until it is closed
+    // (HOOK-2), read once, in the session's own directory, with no plugin entry. Trouble they
+    // report while no turn is running is held, and said in the notices of the next turn that ends
+    // (HOOK-7). The held sentences are read through a handle, and the collecting thread never
+    // takes the state, which a turn holds for as long as it runs.
+    if !state.looked {
+        state.looked = true;
+        state.looking = crate::looking::Looking::begin(bravebot_agent::hooks::FileChanged::read(
+            bravebot_agent::home::directory().as_deref(),
+            &project,
+            std::time::Instant::now(),
+        ));
+    }
+    let held_by_looking = state.looking.as_ref().map(crate::looking::Looking::handle);
     // Whether this session's answerers can draw a line asked to run with no sandbox, which decides
     // whether the planner is pointed at the `unconfined` argument (SANDBOX-29).
     let asks_about_unconfined = answerers.draws_unconfined_runs();
@@ -6231,13 +6249,14 @@ fn work(work: Work) {
                     std::time::Instant::now(),
                 );
             }
-            state.tokens += outcome.tokens;
+            state.tokens = state.tokens.saturating_add(outcome.tokens);
             state
                 .split
                 .add(bravebot_session::sessions::Split::of_outcome(&outcome));
             // Added to rather than set: a turn that compacted part way through has already put
             // that cost here under the same number, and the breakdown has to add up to the total.
-            *state.spend.entry(turn).or_insert(0) += outcome.tokens;
+            let spent = state.spend.entry(turn).or_insert(0);
+            *spent = spent.saturating_add(outcome.tokens);
             state.timing.entry(turn).or_default().add(outcome.timing);
             // Left as it was when a turn never reached a server, so a record keeps the last model
             // that actually answered rather than forgetting it to a turn that failed early.
@@ -6256,10 +6275,15 @@ fn work(work: Work) {
             let rules = rules_json(&state.answers.trust);
             // What the turn said, then each question it did not put because the person had
             // already answered it.
+            let looked_at = held_by_looking
+                .as_ref()
+                .map(crate::looking::take)
+                .unwrap_or_default();
             let notices = [
                 session_began.as_slice(),
                 outcome.notices.as_slice(),
                 confirmer.reused(),
+                looked_at.as_slice(),
             ]
             .concat();
 
@@ -6354,10 +6378,15 @@ fn work(work: Work) {
             let archived = save(&project, &mut state, turn, sink.trail());
             crate::reports::hold(&reports).turn_ended(&state, archived);
 
+            let looked_at = held_by_looking
+                .as_ref()
+                .map(crate::looking::take)
+                .unwrap_or_default();
             let notices = [
                 session_began.as_slice(),
                 reporter.notices(),
                 confirmer.reused(),
+                looked_at.as_slice(),
             ]
             .concat();
             let chosen = task.model.as_deref().unwrap_or(&config.default_model);
@@ -6411,6 +6440,10 @@ fn end_the_session(state: &Mutex<State>) {
     let mut state = state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The looks are asked to stop, and the thread that collects what the hooks said is waited for,
+    // before `session-ended` runs. A pass already under way may finish, and a hook already running
+    // ends at its bound (HOOK-7). What was held is not said.
+    state.looking = None;
     if let Some(moments) = state.moments.as_mut() {
         let _ = moments.ended();
     }
@@ -6910,7 +6943,7 @@ fn keep_aside(
     }
     // Charged to the session as an aside is in the terminal: the request was made and spent what
     // it spent.
-    state.tokens += tokens;
+    state.tokens = state.tokens.saturating_add(tokens);
     if let Some(aside) = aside {
         state.asides.push(aside);
     }
@@ -7157,6 +7190,20 @@ pub(crate) mod test_profile;
 #[cfg(test)]
 mod coverage_tests {
     use super::*;
+
+    /// An aside charged to a session that already holds the largest count the gateway can state
+    /// leaves the count there, where an unchecked sum panics in a debug build and wraps to a small
+    /// count in a release one.
+    #[test]
+    fn an_aside_charged_at_the_largest_count_leaves_the_count_there() {
+        let directory = std::path::Path::new("/nonexistent-aside-charge");
+        let mut state = State::fresh(TrustStore::new(directory));
+        state.tokens = u64::MAX;
+
+        keep_aside(directory, &mut state, None, 7);
+
+        assert_eq!(state.tokens, u64::MAX);
+    }
 
     /// A command approval revoked after a turn stays revoked when that turn is undone, though the
     /// point the turn opened was taken while the approval held.

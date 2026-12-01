@@ -1134,15 +1134,18 @@ each by a number and by the word that names it:
   Vertex AI, or for a gateway a provider block names.
 - `chatgpt` signs in to a ChatGPT Plus or Pro account in a browser ([CHATGPT-1](chatgpt-sign-in.md#CHATGPT-1)).
 - `xai` signs in to an xAI SuperGrok subscription with a code entered on any device ([XAI-7](xai-sign-in.md#XAI-7)).
-- `google` signs in to Gemini on Vertex AI with the Google Cloud CLI in a browser, asks for a project where
+- `google` signs in to Gemini on Vertex AI in a browser with an OAuth client the person types at the prompt,
+  or with the Google Cloud CLI where it is installed and no sign-in of bravebot's own is held. The client is
+  asked for only where no CLI is installed, or where a sign-in is held and its client is offered. It asks for a
+  project where
   no block or variable configures the service and records it, and keeps no key ([BACKEND-74](backends.md#BACKEND-74)).
 
 A way that already holds a sign-in says so on its line. For Brave it is that a key is stored. For
 Bedrock it is shown where every account named has a usable session. For a gateway it is the ids keys are stored for, whether or not a block
 names them. For ChatGPT it is that a
 sign-in is stored, and for xAI what `auth status xai` says of it: when the access token expires, and that each
-token is sent to one host alone ([XAI-9](xai-sign-in.md#XAI-9)). For Google it is that the Google Cloud CLI
-gives an access token now, and only where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` names a project
+token is sent to one host alone ([XAI-9](xai-sign-in.md#XAI-9)). For Google it is that a sign-in of bravebot's own is held, or else that the Google Cloud CLI
+gives an access token now, and the CLI only where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` names a project
 that a session signs in with the CLI. The CLI is asked for a token and never for a login or a browser, the
 list waits for it at most five seconds, and it is not started where no such project is configured. The
 credential itself is never printed.
@@ -1666,8 +1669,9 @@ prints one line per sign-in: `brave`, `bedrock` for the default AWS profile or `
   is. For ChatGPT it is the instant the access token expires, and a token past it is still signed in, since
   the next request replaces it ([CHATGPT-11](chatgpt-sign-in.md#CHATGPT-11)). For xAI it is the same instant, and
   that the access token is sent to `api.x.ai` alone and the refresh token to `auth.x.ai` alone
-  ([XAI-9](xai-sign-in.md#XAI-9)). For Google it is that the Google Cloud CLI gives an access token, asked
-  for with `gcloud auth application-default print-access-token`, and never the token or the account.
+  ([XAI-9](xai-sign-in.md#XAI-9)). For Google it is that a sign-in of bravebot's own is held and its file can be read, with the instant
+  the access token expires, or else that the Google Cloud CLI gives an access token, asked
+  for with `gcloud auth application-default print-access-token`, and never the token, the client or the account.
 - **not signed in**, with the way to sign in: no premium key is stored, or this machine has nowhere
   to keep one, the AWS session has lapsed, a gateway has no key, or the Google Cloud CLI gives no token
   (`bravebot auth login google`) or no `google-vertex` block or `GOOGLE_CLOUD_PROJECT` names a project it signs in.
@@ -1709,7 +1713,10 @@ configuration status.
 
 It is allowed in an incognito session, since it writes nothing.
 
-The Google line asks the Google Cloud CLI for a token and never for a login, so it starts no browser, and it
+Where a Google sign-in file is held, whether or not it can be read, `auth status google` lists the row for that
+sign-in alone and does not ask the CLI or list its row, since a turn never uses the CLI then
+([BACKEND-65](backends.md#BACKEND-65)); it exits 0 where that sign-in is usable. Where none is held it lists a
+row saying so, then the CLI row as described next. The Google line asks the Google Cloud CLI for a token and never for a login, so it starts no browser, and it
 asks only where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` names a project with no key that resolves,
 the state in which a turn asks the CLI too ([BACKEND-65](backends.md#BACKEND-65)); with none, no program
 is started. A CLI that does not answer is reported as unusable after the wait. The `gateway google-vertex` line
@@ -1749,6 +1756,8 @@ particular sign-in worked.
 `verified-by: bravebot_cli::auth::the_verdict_asks_all_of_a_named_way_and_any_of_the_rest`
 `verified-by: bravebot_cli::auth::a_lapsed_aws_session_is_not_signed_in_and_a_missing_cli_is_unusable`
 `verified-by: bravebot_cli::running::auth_status_google_asks_the_cli_for_a_token_without_signing_in`
+`verified-by: bravebot_cli::google_sign_in::status_reports_the_held_sign_in_and_logout_removes_it`
+`verified-by: bravebot_agent::accounts::a_held_google_sign_in_is_listed_without_the_cli_row`
 `verified-by: bravebot_cli::auth::a_google_line_is_a_fixed_sentence_naming_the_remedy_and_nothing_the_cli_wrote`
 `verified-by: bravebot_agent::accounts::the_google_cloud_sign_in_stands_as_the_cli_answers_and_only_where_a_turn_asks_it`
 `verified-by: bravebot_agent::accounts::a_google_cloud_cli_that_never_answers_is_reported_as_timed_out_and_one_that_does_as_it_did`
@@ -1892,7 +1901,9 @@ removed. The names are those of the tools a turn is offered, and `advisor`.
 The flags only remove. A tool the settings, a definition or a delegate's kind already removed is not
 offered, whatever the flag names. A call to a tool taken away is answered as a name nobody offered
 is, whoever asks and whatever permission mode is in force, so `--dangerously-skip-permissions` does
-not bring one back. The description of `read_git` does not send the planner to `run` where it is gone. `--tools`
+not bring one back. A delegate is sent its parent's tool list, which the flags already limited, and a
+call of its own to a tool taken away is refused by name as one its kind may not call
+([DELEGATE-35](delegation.md#DELEGATE-35)). The description of `read_git` does not send the planner to `run` where it is gone. `--tools`
 offers no tool of an MCP server, and no question about a server's tool list is put to the person.
 
 Both are taken out of the arguments before anything dispatches on them. `--tools` is refused, with

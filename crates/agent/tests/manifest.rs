@@ -118,7 +118,11 @@ fn as_sse(reply: &str) -> String {
     if !content.is_empty() {
         frame(json!({"choices": [{"delta": {"content": content}}]}));
     }
-    frame(json!({"choices": [{"finish_reason": "stop"}]}));
+    let mut final_frame = json!({"choices": [{"finish_reason": "stop"}]});
+    if let Some(usage) = parsed.get("usage") {
+        final_frame["usage"] = usage.clone();
+    }
+    frame(final_frame);
     frames.push_str("data: [DONE]\n\n");
     frames
 }
@@ -153,6 +157,17 @@ fn processor_reply(document: &str) -> String {
 /// The first planning call's answer: the goal in plain words.
 fn shape(text: &str) -> String {
     says(text)
+}
+
+/// One assistant reply carrying exactly this text and a usage report of this many completion
+/// tokens.
+fn says_with_output_tokens(content: &str, completion: u64) -> String {
+    json!({
+        "model": "test-model",
+        "usage": {"prompt_tokens": 1, "completion_tokens": completion},
+        "choices": [{"message": {"role": "assistant", "content": content}}]
+    })
+    .to_string()
 }
 
 /// The second planning call's answer: the manifest itself.
@@ -947,6 +962,44 @@ fn injected_text_in_a_file_cannot_add_a_step() {
         received.try_recv().is_err(),
         "the injection bought another model call"
     );
+}
+
+/// A planning call that follows one whose usage stated the largest number reports the largest
+/// number as its live output figure, and nothing overflows.
+#[test]
+fn a_planning_output_figure_past_the_largest_number_is_reported_as_the_largest() {
+    let scratch = Scratch::new("planning-figure-saturates");
+    std::fs::write(scratch.path.join("a.md"), "first file").unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (endpoint, _received) = serve(vec![
+        says_with_output_tokens("1. Read a file. 2. Say what it holds.", u64::MAX),
+        says_with_output_tokens(
+            &json!({"steps": [
+                {"capability": "FILE_READ", "args": {"path": "a.md", "out_slot": "one"}},
+                {"capability": "ANSWER", "args": {"from_slot": "one"}},
+            ]})
+            .to_string(),
+            3,
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let _outcome = manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("read the file and say what it holds"),
+        skipping_permissions!(),
+        &mut reporter,
+        &mut sink,
+        TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+
+    assert_eq!(reporter.written.last().copied(), Some(u64::MAX));
 }
 
 /// The driver starts exactly the steps the plan holds, once each and in the plan's order, and no

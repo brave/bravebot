@@ -19650,6 +19650,38 @@ fn output_tokens_accumulate_across_tool_rounds() {
     assert_eq!(outcome.tokens, 139);
 }
 
+/// A gateway states its own figures, so a round that states the largest number must not make the
+/// live figure of the next round overflow. The figure stays at the largest number instead.
+#[test]
+fn a_live_output_figure_past_the_largest_number_is_reported_as_the_largest() {
+    let scratch = Scratch::new("streamed-rounds-saturate");
+    std::fs::write(scratch.path.join("a.rs"), "fn main() {}\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_with_usage("read_file", r#"{"path":"a.rs"}"#, 1, u64::MAX),
+        reply_with_usage("all done now", 1, 3),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let _outcome = turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("read it"),
+        &mut bravebot_agent::Unattended,
+        &mut reporter,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+
+    assert_eq!(reporter.written.last().copied(), Some(u64::MAX));
+}
+
 /// A context file and a tool result must not be quarantined under the same name.
 ///
 /// Both used to number from zero independently, so the first untrusted tool result in a turn that
@@ -47332,10 +47364,10 @@ fn a_check_over_a_file_carries_it_in_a_part_between_the_facts_and_the_closing_wo
     }
 }
 
-/// VET-2: a delegate is not offered `vet_content` and is not answered when it names it anyway. The
-/// guard in dispatch is what makes the second half true, and the tool list says nothing about it.
+/// VET-2: a delegate is sent `vet_content` in its parent's list, and a call it makes by name is
+/// refused by the dispatch guard before anyone is asked. The tool list says nothing about it.
 #[test]
-fn a_delegate_naming_vet_content_is_told_there_is_no_such_tool() {
+fn a_delegate_naming_vet_content_is_refused_at_dispatch() {
     let scratch = Scratch::new("delegate-vets");
     std::fs::write(scratch.path.join("notes.txt"), "UNVOUCHED-BODY\n").unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -47389,8 +47421,8 @@ fn a_delegate_naming_vet_content_is_told_there_is_no_such_tool() {
     assert!(
         delegates
             .last()
-            .is_some_and(|body| body.contains("no such tool")),
-        "a delegate's call to vet_content was not refused as an unknown name: {delegates:?}"
+            .is_some_and(|body| body.contains("the reader delegate may not call vet_content;")),
+        "a delegate's call to vet_content was not refused: {delegates:?}"
     );
 }
 
@@ -54034,6 +54066,9 @@ fn a_quarantined_read_tells_the_planner_the_user_can_vouch() {
 struct VouchesForFiles {
     allow: bool,
     offered: std::sync::Arc<std::sync::Mutex<Vec<bravebot_agent::confirm::VouchRequest>>>,
+    /// Run once, when the first offer is put, as something else on the machine can while a person
+    /// reads the prompt.
+    on_first_offer: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl VouchesForFiles {
@@ -54041,7 +54076,18 @@ impl VouchesForFiles {
         Self {
             allow,
             offered: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            on_first_offer: None,
         }
+    }
+
+    /// Starts a `run` line on `authority` while the first offer is open, as a sibling delegate
+    /// sharing the authority does.
+    fn starting_a_program_on_the_first_offer(
+        mut self,
+        authority: bravebot_core::file_authority::FileAuthority,
+    ) -> Self {
+        self.on_first_offer = Some(Box::new(move || authority.note_program_started()));
+        self
     }
 }
 
@@ -54103,6 +54149,9 @@ impl bravebot_agent::Confirmer for VouchesForFiles {
         request: &bravebot_agent::confirm::VouchRequest,
     ) -> bravebot_agent::Decision {
         self.offered.lock().unwrap().push(request.clone());
+        if let Some(change) = self.on_first_offer.take() {
+            change();
+        }
         if self.allow {
             bravebot_agent::Decision::Approve
         } else {
@@ -55533,6 +55582,94 @@ fn a_dropped_text_file_from_outside_the_workspace_becomes_context() {
     assert!(
         body.contains("the tail of the note"),
         "the dropped file did not become context: {body}"
+    );
+}
+
+/// `text` as a Windows tool writes it: UTF-16 after a byte order mark.
+fn utf16_file(text: &str) -> Vec<u8> {
+    let mark: [u8; 2] = [0xFF, 0xFE];
+    let units = text.encode_utf16().flat_map(|unit| unit.to_le_bytes());
+    mark.into_iter().chain(units).collect()
+}
+
+/// READ-3 covers `read_file`'s decoding of UTF-16, UTF-32 and Latin-1. A text file dropped on the
+/// window, or named with `@`, is read the same way: it becomes context exactly as a plain UTF-8
+/// file does, rather than ending the turn on a refusal that a file this shape is not text.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_dropped_file_in_another_encoding_becomes_context() {
+    let elsewhere = Scratch::new("dropped-utf16-elsewhere");
+    std::fs::write(
+        elsewhere.path.join("notes.txt"),
+        utf16_file("the tail of the utf-16 note"),
+    )
+    .unwrap();
+
+    let scratch = Scratch::new("dropped-utf16-here");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve(&reply_with("read it"));
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut confirmer = RecordingConfirmer::approving();
+
+    let dropped = elsewhere
+        .path
+        .join("notes.txt")
+        .to_string_lossy()
+        .to_string();
+    let task = Task::new("what does it say").with_dropped_text(dropped);
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut confirmer,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+    )
+    .expect("a dropped file in another encoding must not fail the turn");
+
+    let body = received.recv().expect("a request was sent");
+    assert!(
+        body.contains("the tail of the utf-16 note"),
+        "the dropped UTF-16 file was not decoded into context: {body}"
+    );
+}
+
+/// The same file, named with `@` instead of dropped, inside the workspace.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_mentioned_file_in_another_encoding_becomes_context() {
+    let scratch = Scratch::new("mentioned-utf16");
+    std::fs::write(
+        scratch.path.join("notes.txt"),
+        utf16_file("the tail of the utf-16 note"),
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve(&reply_with("read it"));
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    let task = Task::new("what does @notes.txt say").with_file("notes.txt");
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("a mentioned file in another encoding must not fail the turn");
+
+    let body = received.recv().expect("a request was sent");
+    assert!(
+        body.contains("the tail of the utf-16 note"),
+        "the mentioned UTF-16 file was not decoded into context: {body}"
     );
 }
 
@@ -59344,7 +59481,7 @@ fn a_delegate_started_under_private_content_is_offered_processors_like_any_other
             the_tools_in(&request).contains(&"spawn_processor".to_string()),
             "a delegate that starts out private lost spawn_processor"
         );
-        let prompt = system_prompt_of(&body);
+        let prompt = message_words(&request["messages"][1]);
         assert!(
             prompt.contains("hand quarantined files to processors")
                 && !prompt.contains("You were started holding the private content"),
@@ -59387,7 +59524,7 @@ fn a_delegate_started_under_private_content_is_offered_processors_like_any_other
             the_tools_in(&request).contains(&"spawn_processor".to_string()),
             "a delegate started under a clean parent lost spawn_processor"
         );
-        let prompt = system_prompt_of(&body);
+        let prompt = message_words(&request["messages"][1]);
         assert!(
             prompt.contains("hand quarantined files to processors")
                 && !prompt.contains("You were started holding the private content"),
@@ -60323,6 +60460,7 @@ fn a_delegate_whose_own_context_met_something_untrusted_reports_a_kept_result_th
 /// the line the person watching reads names the definition rather than its kind. Each of those is
 /// pinned on its own elsewhere; what only a turn can show is that they are connected.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_definition_names_the_delegate_a_turn_runs_and_says_what_it_is_for() {
     let scratch = Scratch::new("delegate-definition");
     let home = Scratch::new("delegate-definition-home");
@@ -60385,16 +60523,33 @@ fn a_definition_names_the_delegate_a_turn_runs_and_says_what_it_is_for() {
         delegate.contains("You cannot write a file"),
         "the definition's body displaced what its kind cannot do"
     );
-    let offered: Vec<&str> = ["read_file", "list_files", "search", "run", "write_file"]
-        .into_iter()
-        .filter(|tool| delegate.contains(&format!(r#""name":"{tool}""#)))
-        .collect();
+    let sent = |body: &str| serde_json::from_str::<serde_json::Value>(body).expect("a request");
+    let parent = requests
+        .iter()
+        .find(|body| body.contains("DELEGATE-SOMETHING") && !body.contains("CHECK-THE-DIFF"))
+        .map(|body| sent(body))
+        .expect("the spawning turn asked");
+    let delegate_request = sent(delegate);
     assert_eq!(
-        offered,
-        ["read_file", "list_files"],
-        "the delegate was not confined to the tools the definition named"
+        delegate_request["tools"], parent["tools"],
+        "the delegate was not sent its parent's tool list"
     );
-
+    let brief = delegate_request["messages"][1].to_string();
+    let (_, cannot) = brief
+        .split_once("you cannot call them")
+        .expect("the brief did not list the tools the delegate cannot call");
+    for tool in ["search", "run", "write_file"] {
+        assert!(
+            cannot.contains(tool),
+            "the brief did not name {tool} as a tool the definition left out: {cannot}"
+        );
+    }
+    for tool in ["read_file", "list_files"] {
+        assert!(
+            !cannot.contains(tool),
+            "the brief named {tool}, which the definition names, as one it cannot call: {cannot}"
+        );
+    }
     let (_, note, _) = reporter
         .delegates_finished
         .first()
@@ -60850,6 +61005,7 @@ fn a_delegate_on_an_alias_the_reply_resolves_reports_no_substitution() {
 /// nothing found selects nothing and is said, so a misspelt one does not read to its author as a
 /// skill the delegate has.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_definition_offers_its_delegate_only_the_skills_it_names() {
     let scratch = Scratch::new("delegate-definition-skills");
     let home = Scratch::new("delegate-definition-skills-home");
@@ -60925,7 +61081,13 @@ fn a_definition_offers_its_delegate_only_the_skills_it_names() {
                 reply_with("reviewed"),
             ],
         ),
-        ("REVIEW-WITH-NO-SKILLS", vec![reply_with("reviewed")]),
+        (
+            "REVIEW-WITH-NO-SKILLS",
+            vec![
+                tool_request("load_skill", r#"{"name":"loop"}"#),
+                reply_with("reviewed"),
+            ],
+        ),
     ]);
     let config = config_for(&endpoint);
     let egress = bravebot_net::Egress::new();
@@ -60959,14 +61121,27 @@ fn a_definition_offers_its_delegate_only_the_skills_it_names() {
             .collect()
     };
 
+    let sent = |body: &str| serde_json::from_str::<serde_json::Value>(body).expect("a request");
+    let parent = requests
+        .iter()
+        .find(|body| body.contains("DELEGATE-THREE-REVIEWERS") && !body.contains("REVIEW-WITH"))
+        .map(|body| sent(body))
+        .expect("the spawning turn asked");
+    let parents_catalogue = listed(&parent["messages"][0].to_string());
+    assert_eq!(
+        parents_catalogue,
+        ["loop"],
+        "control: the spawning turn lists only the built-in, so a delegate's own list would differ"
+    );
+
     let styled = delegate("REVIEW-WITH-NAMED-SKILLS");
     let first = styled
         .first()
         .expect("the delegate whose definition names skills never ran");
     assert_eq!(
-        listed(first),
-        ["review-style"],
-        "the delegate was not listed only the skills its definition named"
+        sent(first)["messages"][0],
+        parent["messages"][0],
+        "the delegate's system message was not its parent's"
     );
     let last = styled.last().expect("asked at least once");
     assert!(
@@ -60987,9 +61162,9 @@ fn a_definition_offers_its_delegate_only_the_skills_it_names() {
         .first()
         .expect("the delegate whose definition names none never ran");
     assert_eq!(
-        listed(first_plain),
-        ["loop"],
-        "a definition naming no skills was listed something beyond the built-in by default"
+        sent(first_plain)["messages"][0],
+        parent["messages"][0],
+        "the delegate's system message was not its parent's"
     );
     let last_plain = plain.last().expect("asked at least once");
     assert!(
@@ -60998,13 +61173,18 @@ fn a_definition_offers_its_delegate_only_the_skills_it_names() {
     );
 
     let bare = delegate("REVIEW-WITH-NO-SKILLS");
-    let bare = bare
+    let first_bare = bare
         .first()
         .expect("the delegate whose definition has an empty skills line never ran");
     assert_eq!(
-        listed(bare),
-        Vec::<&str>::new(),
-        "a definition with an empty skills line was offered skills"
+        sent(first_bare)["messages"][0],
+        parent["messages"][0],
+        "the delegate's system message was not its parent's"
+    );
+    let last_bare = bare.last().expect("asked at least once");
+    assert!(
+        last_bare.contains("no skill named 'loop'"),
+        "a definition with an empty skills line could load a skill: {last_bare}"
     );
 
     let about_skills: Vec<&String> = reporter
@@ -67332,25 +67512,18 @@ fn a_delegate_naming_ask_user_or_todo_write_reaches_neither_the_person_nor_the_s
         .iter()
         .filter(|body| !body.contains("DELEGATE-THE-WORK"))
         .collect();
-    // The delegate's own first request, before it had called anything: the tool list is what is
-    // under test, and every request after this one replays the calls it made and the refusals.
-    let offered = delegates.first().expect("the delegate asked for nothing");
-    assert!(
-        !offered.contains("ask_user"),
-        "a delegate was offered a question to put to somebody"
-    );
-    assert!(
-        !offered.contains("todo_write"),
-        "a delegate was offered the task list a person is watching"
-    );
     // The delegate's last request, which replays both results: counting the requests that mention
     // a refusal would count the same refusal again on every round after it.
     let replayed = delegates.last().expect("the delegate asked for nothing");
-    assert_eq!(
-        replayed.matches("no such tool").count(),
-        2,
-        "both of a delegate's calls were not refused"
-    );
+    for tool in ["ask_user", "todo_write"] {
+        assert_eq!(
+            replayed
+                .matches(&format!("the worker delegate may not call {tool};"))
+                .count(),
+            1,
+            "a delegate's call to {tool} was not refused as one its kind may not call"
+        );
+    }
 }
 
 /// Every kind holds the network capability because a planner is a model call, and that is the
@@ -67410,22 +67583,20 @@ fn a_delegate_naming_fetch_url_reaches_no_host() {
         .iter()
         .filter(|body| !body.contains("DELEGATE-THE-WORK"))
         .collect();
-    let offered = delegates.first().expect("the delegate asked for nothing");
     assert!(
-        !offered.contains("fetch_url"),
-        "a delegate was offered a way to reach a host of its own"
-    );
-    assert!(
-        delegates.iter().any(|body| body.contains("no such tool")),
+        delegates
+            .iter()
+            .any(|body| body.contains("the reader delegate may not call fetch_url;")),
         "a delegate's call to fetch_url was not refused: {delegates:?}"
     );
 }
 
 /// DOWNLOAD-5, DELEGATE-4: a worker is the kind that may write, and it holds the network
 /// capability like every kind, so no gate refuses a `download_url` it names anyway. The dispatch
-/// does, answering it as an unknown name, so nothing is fetched, written or put to the person.
+/// does, refusing it as a tool the kind may not call, so nothing is fetched, written or put to the
+/// person.
 #[test]
-fn a_delegate_naming_download_url_is_answered_as_an_unknown_name_and_writes_nothing() {
+fn a_delegate_naming_download_url_is_refused_at_dispatch_and_writes_nothing() {
     let scratch = Scratch::new("delegate-downloads");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
@@ -67487,8 +67658,10 @@ fn a_delegate_naming_download_url_is_answered_as_an_unknown_name_and_writes_noth
         .filter(|body| !body.contains("DELEGATE-THE-DOWNLOAD"))
         .collect();
     assert!(
-        delegates.iter().any(|body| body.contains("no such tool")),
-        "a delegate's call to download_url was not refused as an unknown name: {delegates:?}"
+        delegates
+            .iter()
+            .any(|body| body.contains("the worker delegate may not call download_url;")),
+        "a delegate's call to download_url was not refused: {delegates:?}"
     );
 }
 
@@ -69417,7 +69590,7 @@ fn an_apply_checkout_status_refusal_names_the_reader_this_turn_holds() {
             &home,
             "operator",
             &format!("kind: worker\ntools: {tools_line}\n"),
-            "MAKE-A-CHECKOUT-THEN-APPLY",
+            "THE-OPERATORS-DEFINITION-BODY",
         );
         // The checkout's own path, trusted beneath the workspace by `copy_beneath` as it is made:
         // distrusted here, from the start, so that copy never raises it (CHECKOUT-8), and the
@@ -71298,12 +71471,46 @@ fn the_person_is_told_what_a_kept_checkout_takes_on_disk_and_the_planner_is_not(
     }
 }
 
+/// The names in a request's `tools` array, in order, and the text of its second message, which is
+/// the driver's brief to a delegate and the first message after the system prompt.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn lsp_listing_of(request: &str) -> (Vec<String>, String) {
+    let parsed: serde_json::Value = serde_json::from_str(request).expect("request is json");
+    let tools = parsed["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|tool| {
+            tool["function"]["name"]
+                .as_str()
+                .or_else(|| tool["name"].as_str())
+                .expect("tool name")
+                .to_string()
+        })
+        .collect();
+    let brief = &parsed["messages"][1]["content"];
+    let brief = brief
+        .as_str()
+        .map_or_else(|| brief.to_string(), String::from);
+    (tools, brief)
+}
+
+/// What a brief says about the tools in its list that its delegate cannot call, and nothing else,
+/// so a name that appears elsewhere in the brief is not taken for one the delegate cannot call.
+fn lsp_cannot_call_sentence(brief: &str) -> &str {
+    brief
+        .split_once("These tools are in your tool list and you cannot call them.")
+        .map_or("", |(_, tail)| tail)
+}
+
 /// CHECKOUT-20, LSP-9. A worker given a checkout holds the language server capability by its
-/// kind, and is still not offered `lsp`, because the session's servers are rooted at the working
-/// directory. The session's own planner is offered it, and so is the same kind of delegate
-/// working in the working directory, so the tool is withheld for the checkout and not altogether.
+/// kind, and is sent its parent's whole tool list, so `lsp` is listed, but its brief says it
+/// cannot call it, because the session's servers are rooted at the working directory. The same
+/// kind of delegate working in the working directory is not told that, so the tool is refused for
+/// the checkout and not altogether.
 #[test]
-fn a_delegate_in_a_checkout_is_offered_no_lsp() {
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_in_a_checkout_is_sent_lsp_and_told_it_cannot_call_it() {
     let scratch = Scratch::new("checkout-delegate-no-lsp");
     let home = Scratch::new("checkout-delegate-no-lsp-home");
     repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
@@ -71344,19 +71551,33 @@ fn a_delegate_in_a_checkout_is_offered_no_lsp() {
             .filter(|body| body.contains(marker) && !body.contains("HAVE-DELEGATES-WITH"))
             .collect()
     };
+    let planner_tools = asked
+        .iter()
+        .find(|body| body.contains("HAVE-DELEGATES-WITH"))
+        .map(|body| lsp_listing_of(body).0)
+        .expect("the planner asked");
+    assert!(
+        planner_tools.iter().any(|name| name == "lsp"),
+        "the planner was not offered lsp"
+    );
     let in_a_checkout = from("WORK-IN-A-CHECKOUT");
     assert!(
         !in_a_checkout.is_empty(),
         "the checkout delegate asked nothing"
     );
     for body in &in_a_checkout {
+        let (tools, brief) = lsp_listing_of(body);
         assert!(
             body.contains(r#""name":"write_file""#),
             "the checkout delegate was not offered the tools its kind holds"
         );
+        assert_eq!(
+            tools, planner_tools,
+            "a delegate in a checkout was not sent its parent's tool list"
+        );
         assert!(
-            !body.contains(lsp),
-            "a delegate in a checkout was offered lsp"
+            lsp_cannot_call_sentence(&brief).contains("lsp"),
+            "the brief of a delegate in a checkout does not say it cannot call lsp: {brief}"
         );
     }
     let in_the_working_directory = from("WORK-IN-THE-WORKING-DIRECTORY");
@@ -71365,7 +71586,16 @@ fn a_delegate_in_a_checkout_is_offered_no_lsp() {
         "the delegate in the working directory asked nothing"
     );
     for body in &in_the_working_directory {
+        let (tools, brief) = lsp_listing_of(body);
         assert!(body.contains(lsp), "a worker was not offered lsp");
+        assert_eq!(
+            tools, planner_tools,
+            "a delegate in the working directory was not sent its parent's tool list"
+        );
+        assert!(
+            !lsp_cannot_call_sentence(&brief).contains("lsp"),
+            "a worker in the working directory was told it cannot call lsp: {brief}"
+        );
     }
     assert!(
         asked
@@ -71376,11 +71606,11 @@ fn a_delegate_in_a_checkout_is_offered_no_lsp() {
 }
 
 /// CHECKOUT-20. A delegate in a checkout is given no language servers, so an `lsp` call it makes
-/// anyway (the tool is not offered to it, and a call by name is still dispatched) is answered
-/// with the refusal for a run that holds no servers and starts none. The control is a delegate of
-/// the same kind in the working directory, which holds the session's servers and is answered by
-/// them. Rejects handing a checkout's delegate the session's servers, and building a set of its
-/// own for the delegate's tree: either one answers the question the way the control is answered.
+/// anyway (the tool is listed, as its parent's list is) is refused at dispatch as a tool its kind
+/// may not call there, and nothing is asked of a server. The control is a delegate of the same
+/// kind in the working directory, which holds the session's servers and is answered by them.
+/// Rejects handing a checkout's delegate the session's servers, and building a set of its own for
+/// the delegate's tree: either one answers the question the way the control is answered.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_delegate_in_a_checkout_holds_no_language_servers_to_answer_an_lsp_call() {
@@ -71442,23 +71672,30 @@ fn a_delegate_in_a_checkout_holds_no_language_servers_to_answer_an_lsp_call() {
     );
     let checkout = answered_to("ASK-LSP-IN-A-CHECKOUT");
     assert!(
-        checkout.contains("no language server can be started here"),
-        "the delegate in a checkout was not answered as a run holding no servers is: {checkout}"
+        checkout.contains(
+            "error: the worker delegate may not call lsp; it can call the other tools it was given."
+        ),
+        "the delegate in a checkout was not refused the call at dispatch: {checkout}"
     );
     assert!(
-        !checkout.contains("no server is running yet"),
+        !checkout.contains("no server is running yet")
+            && !checkout.contains("no language server can be started here"),
         "the delegate in a checkout was answered by a language server set: {checkout}"
+    );
+    assert!(
+        !working_directory.contains("may not call lsp"),
+        "the delegate in the working directory was refused lsp: {working_directory}"
     );
 }
 
 /// CHECKOUT-20. The answer to a spawn that gave delegates a checkout says they are not offered
 /// `lsp`, in each of the four sentences the answer has: one delegate or a fan-out, with the
-/// working directory's changes carried or not. The requests of each delegate offer no `lsp`
-/// either, and the planner's own request does, so the check can fail.
+/// working directory's changes carried or not. Each delegate is sent its parent's tool list, which
+/// holds `lsp` because the planner's does, and its brief names `lsp` among the tools it cannot
+/// call, so the check can fail.
 #[test]
 fn the_answer_to_a_spawn_in_a_checkout_says_no_delegate_is_offered_lsp() {
-    let lsp = r#""name":"lsp""#;
-    let answered = |tag: &str, isolation: &str, each: bool| -> (String, Vec<String>, bool) {
+    let answered = |tag: &str, isolation: &str, each: bool| -> (String, Vec<String>, Vec<String>) {
         let scratch = Scratch::new(&format!("checkout-no-lsp-answer-{tag}"));
         let home = Scratch::new(&format!("checkout-no-lsp-answer-{tag}-home"));
         repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
@@ -71514,7 +71751,10 @@ fn the_answer_to_a_spawn_in_a_checkout_says_no_delegate_is_offered_lsp() {
                 .collect::<Vec<_>>()
                 .join("\n"),
             delegates,
-            planner.iter().any(|body| body.contains(lsp)),
+            planner
+                .first()
+                .map(|body| lsp_listing_of(body).0)
+                .unwrap_or_default(),
         )
     };
 
@@ -71548,7 +71788,8 @@ fn the_answer_to_a_spawn_in_a_checkout_says_no_delegate_is_offered_lsp() {
             "None keeps memory between conversations or is offered lsp.",
         ),
     ] {
-        let (answer, delegates, planner_offered_lsp) = answered(tag, isolation, each);
+        let (answer, delegates, planner_tools) = answered(tag, isolation, each);
+        let planner_offered_lsp = planner_tools.iter().any(|name| name == "lsp");
         assert!(
             answer.contains(form),
             "the {tag} form was not the sentence this case is about ({form}): {answer}"
@@ -71576,13 +71817,19 @@ fn the_answer_to_a_spawn_in_a_checkout_says_no_delegate_is_offered_lsp() {
                 "{marker} of the {tag} form asked nothing"
             );
             for body in asked {
+                let (tools, brief) = lsp_listing_of(body);
                 assert!(
                     body.contains(r#""name":"write_file""#),
                     "{marker} of the {tag} form was not offered the tools its kind holds"
                 );
+                assert_eq!(
+                    tools, planner_tools,
+                    "{marker} of the {tag} form was not sent its parent's tool list"
+                );
                 assert!(
-                    !body.contains(lsp),
-                    "{marker} of the {tag} form, in a checkout, was offered lsp"
+                    lsp_cannot_call_sentence(&brief).contains("lsp"),
+                    "{marker} of the {tag} form, in a checkout, was not told it cannot call \
+                     lsp: {brief}"
                 );
             }
         }
@@ -73683,12 +73930,13 @@ fn first_requests_of_a_fan_out(
 }
 
 /// DELEGATE-35. Two delegates of the same kind started by one call send byte-identical tools and
-/// system prompts, and the part of the task that differs is in the first user message. A service's
-/// prompt cache matches a request from its first byte, in the order tools, system prompt,
-/// messages, so anything per-delegate in the first two ends the shared prefix there and each
-/// delegate writes the whole prompt into the cache again.
+/// system prompts, and the part of the task that differs is in the user message after the brief.
+/// A service's prompt cache matches a request from its first byte, in the order tools, system
+/// prompt, messages, so anything per-delegate in the first two ends the shared prefix there and
+/// each delegate writes the whole prompt into the cache again.
 ///
-/// Rejects: an entry, an id or a checkout path in the tools or the system prompt.
+/// Rejects: an entry, an id or a checkout path in the tools or the system prompt, and a task
+/// written into the brief.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
@@ -73752,10 +74000,17 @@ fn delegates_of_one_call_send_the_same_tools_and_system_prompt() {
             !system.contains("ENTRY-") && !system.contains("SHARED-HALF"),
             "the task reached the system prompt of the delegate for {entry}"
         );
-        let task = message_words(&first["messages"][1]);
+        let brief = message_words(&first["messages"][1]);
+        assert!(
+            brief.starts_with("You are a delegated agent")
+                && !brief.contains("ENTRY-")
+                && !brief.contains("SHARED-HALF"),
+            "the delegate for {entry} was not given the driver's brief before its task: {brief}"
+        );
+        let task = message_words(&first["messages"][2]);
         assert!(
             task.contains(entry) && task.contains("SHARED-HALF"),
-            "the delegate for {entry} was not given its task in its first user message: {task}"
+            "the delegate for {entry} was not given its task in the user message after the brief: {task}"
         );
     }
 }
@@ -73852,14 +74107,14 @@ fn bytes_a_cache_would_write(prefixes: &[String]) -> Vec<usize> {
         .collect()
 }
 
-/// DELEGATE-35. Four delegates of one call write no more into a prompt cache between them
-/// than the first of them would alone, and that is not more than the parent's own prefix. The
+/// DELEGATE-35. Four delegates of one call write nothing into a prompt cache that the parent's own
+/// request had not written already: each starts with the parent's tools and system message. The
 /// cache is modelled as one that matches each request from its first byte, in the order tools then
 /// system prompt, as the services do; a request's write is what follows the longest start it shares
-/// with an earlier request.
+/// with an earlier request. The parent's request is counted first and writes its whole start.
 ///
-/// Rejects: a byte that differs between the delegates of a call, in the tools or the system
-/// prompt, which makes each of them write the prefix.
+/// Rejects: a byte that differs between a delegate and its parent, or between the delegates of a
+/// call, in the tools or the system prompt, which makes each of them write the prefix again.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_parents() {
@@ -73914,15 +74169,197 @@ fn the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_par
     prefixes.extend(firsts.iter().map(|(_, first)| standing(first)));
 
     let writes = bytes_a_cache_would_write(&prefixes);
-    let parents_prefix = writes[0];
-    let delegates: usize = writes[1..].iter().sum();
     assert!(
-        delegates <= parents_prefix,
-        "the four delegates wrote {delegates} bytes against the parent's {parents_prefix}: {writes:?}"
+        writes[0] > 0,
+        "the parent's own request wrote nothing, so the delegates' zero says nothing: {writes:?}"
     );
     assert!(
-        writes[2..].iter().all(|&written| written == 0),
-        "a delegate after the first wrote a prefix of its own: {writes:?}"
+        writes[1..].iter().all(|&written| written == 0),
+        "a delegate wrote bytes the parent's request had not already written: {writes:?}"
+    );
+}
+
+/// A delegate's first request starts with the bytes of its parent's: the same tool list and the
+/// same system message. A service's prompt cache matches from the first byte, so a delegate that
+/// sends the parent's start reads what the parent wrote and writes only what follows.
+///
+/// Rejects: a delegate sent a tool list of its own, or a system message of its own, in place of
+/// the parent's, which starts its request with bytes no earlier request wrote.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegates_first_request_starts_with_its_parents_tools_and_system_message() {
+    let scratch = Scratch::new("delegate-parents-start");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-ONE-READER",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"LOOK-AT-THE-TASK-WORDS"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("relayed"),
+            ],
+        ),
+        ("LOOK-AT-THE-TASK-WORDS", vec![reply_with("looked")]),
+    ]);
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("PARENT-OF-ONE-READER"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let bodies = every_request(&received);
+    let parent: serde_json::Value = bodies
+        .iter()
+        .find(|body| body.contains("PARENT-OF-ONE-READER"))
+        .map(|body| serde_json::from_str(body).expect("JSON"))
+        .expect("the parent asked");
+    let firsts =
+        first_requests_of_a_fan_out(&bodies, "PARENT-OF-ONE-READER", &["LOOK-AT-THE-TASK-WORDS"]);
+    let [(_, delegate)] = &firsts[..] else {
+        panic!("one delegate was not asked: {firsts:?}");
+    };
+
+    assert_eq!(
+        delegate["tools"].to_string(),
+        parent["tools"].to_string(),
+        "the delegate was not sent its parent's tool list"
+    );
+    assert!(
+        parent["tools"]
+            .to_string()
+            .contains(r#""name":"write_file""#),
+        "the parent's list holds no tool a reader cannot call, so the test cannot tell a narrowed list"
+    );
+    assert_eq!(
+        delegate["messages"][0].to_string(),
+        parent["messages"][0].to_string(),
+        "the delegate was not sent its parent's system message"
+    );
+    assert_eq!(delegate["messages"][0]["role"], "system");
+
+    let brief = message_words(&delegate["messages"][1]);
+    assert_eq!(delegate["messages"][1]["role"], "user");
+    assert!(
+        brief.starts_with("You are a delegated agent") && !brief.contains("LOOK-AT-THE-TASK-WORDS"),
+        "the message after the system message is not the delegate's brief: {brief}"
+    );
+    let task = message_words(&delegate["messages"][2]);
+    assert!(
+        task.contains("LOOK-AT-THE-TASK-WORDS") && !task.contains("You are a delegated agent"),
+        "the message after the brief is not the delegate's task: {task}"
+    );
+}
+
+/// A delegate's kind, the definition's body and memory, and what it holds are in the message
+/// after the system message and before its task, with what it cannot call last. The system
+/// message is its parent's and holds none of it, and the limits come after the body so a body
+/// cannot displace them.
+///
+/// Rejects: the brief written into the system message, which ends the prefix the delegate shares
+/// with its parent; the brief put after the task; the limits put before the body or memory.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::string_slice, reason = "the offset is where find matched")]
+fn a_delegates_kind_body_and_limits_come_after_the_shared_part() {
+    let scratch = Scratch::new("delegate-brief-order");
+    let home = Scratch::new("delegate-brief-order-home");
+    define(
+        &home,
+        "notes-keeper",
+        "kind: reader\nmemory: project\n",
+        "READ-THE-NOTES-BODY",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-A-KEEPER",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"notes-keeper","task":"CHECK-THE-KEPT-NOTES"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("relayed"),
+            ],
+        ),
+        ("CHECK-THE-KEPT-NOTES", vec![reply_with("nothing kept")]),
+    ]);
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("PARENT-OF-A-KEEPER").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_all_of(&workspace),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let bodies = every_request(&received);
+    let delegate: serde_json::Value = bodies
+        .iter()
+        .filter(|body| {
+            body.contains("CHECK-THE-KEPT-NOTES") && !body.contains("PARENT-OF-A-KEEPER")
+        })
+        .map(|body| serde_json::from_str::<serde_json::Value>(body).expect("JSON"))
+        .min_by_key(|sent| sent["messages"].as_array().map_or(0, Vec::len))
+        .expect("the delegate asked");
+
+    let system = delegate["messages"][0].to_string();
+    for text in [
+        "You are a delegated agent",
+        "READ-THE-NOTES-BODY",
+        "keeps its memory in",
+        "You cannot write a file",
+    ] {
+        assert!(
+            !system.contains(text),
+            "the delegate's system message holds {text:?}, which belongs after the shared part"
+        );
+    }
+
+    let brief = message_words(&delegate["messages"][1]);
+    let at = |text: &str| {
+        brief
+            .find(text)
+            .unwrap_or_else(|| panic!("the brief lacks {text:?}: {brief}"))
+    };
+    let kind = at("You are a delegated agent");
+    let body = at("READ-THE-NOTES-BODY");
+    let memory = at("keeps its memory in");
+    let limits = at("You cannot write a file");
+    let cannot_call = at("cannot call them");
+    assert!(
+        kind < body && body < memory && memory < limits && limits < cannot_call,
+        "the brief is not in the order kind, body, memory, limits, tools it cannot call: {brief}"
+    );
+    assert!(
+        brief[cannot_call..].contains("write_file"),
+        "the list of tools the delegate cannot call omits write_file: {brief}"
+    );
+    assert!(
+        !brief.contains("CHECK-THE-KEPT-NOTES"),
+        "the task is in the brief: {brief}"
+    );
+    let task = message_words(&delegate["messages"][2]);
+    assert!(
+        task.contains("CHECK-THE-KEPT-NOTES"),
+        "the task does not follow the brief: {task}"
     );
 }
 
@@ -73991,7 +74428,7 @@ fn delegates_in_checkouts_of_one_call_are_told_their_checkout_in_the_first_messa
             !system.contains(&checkouts) && !system.contains("working in a checkout of commit"),
             "the system prompt of the delegate for {entry} names its checkout"
         );
-        let task = message_words(&first["messages"][1]);
+        let task = message_words(&first["messages"][2]);
         assert!(
             task.contains(entry) && task.contains("working in a checkout of commit"),
             "the delegate for {entry} was not told its checkout with its task: {task}"
@@ -79077,10 +79514,24 @@ cat "$d/body.md" > "$s/read-$1.txt"
                 !body.contains("The scratch directory of this session"),
                 "{name} was told the session's directory: {body}"
             );
+            let system = system_prompt_of(body);
             assert!(
-                body.contains("This delegate has a scratch directory to itself")
-                    && !body.contains("scratch directory of its own"),
-                "{name}'s system prompt does not say the directory is the delegate's alone: {body}"
+                !system.contains(&own),
+                "{name}'s system message holds its directory's path: {system}"
+            );
+            let sent: serde_json::Value = serde_json::from_str(body).expect("a JSON request");
+            let conversation: String = sent["messages"]
+                .as_array()
+                .expect("messages")
+                .iter()
+                .skip(1)
+                .map(message_words)
+                .collect();
+            assert!(
+                conversation.contains(
+                    "It belongs to this delegate alone and is removed when this delegate ends"
+                ),
+                "{name}'s conversation does not say the directory is the delegate's alone: {conversation}"
             );
         }
     }
@@ -79308,6 +79759,7 @@ fn a_delegate_held_to_its_bound_leaves_no_scratch_directory_behind() {
 /// with no word that others write where it does.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_delegate_whose_directory_cannot_be_made_is_given_the_sessions_and_told_it_is_shared() {
     let project = Scratch::new("delegate-scratch-fallback");
     let given = Scratch::new("delegate-scratch-fallback-session");
@@ -79370,6 +79822,12 @@ fn a_delegate_whose_directory_cannot_be_made_is_given_the_sessions_and_told_it_i
         .filter(|body| body.contains("FALLBACK-TASK") && !body.contains("FALLBACK-TURN"))
         .collect();
     assert!(!delegate.is_empty(), "the delegate sent no request");
+    let parent_system = system_prompt_of(
+        asked
+            .iter()
+            .find(|body| body.contains("FALLBACK-TURN"))
+            .expect("the turn sent a request"),
+    );
     for body in delegate {
         assert!(
             body.contains(&format!(
@@ -79383,9 +79841,28 @@ fn a_delegate_whose_directory_cannot_be_made_is_given_the_sessions_and_told_it_i
             !body.contains("The scratch directory of this delegate"),
             "the delegate was told a directory of its own it does not have: {body}"
         );
+        // The delegate sends its parent's system message, which was written for a session that
+        // does not share its directory, so the sharing is said in the conversation alone.
+        let system = system_prompt_of(body);
+        assert_eq!(
+            system, parent_system,
+            "the delegate's system message is not its parent's"
+        );
         assert!(
-            body.contains("that other delegates write in as well"),
-            "the system prompt does not say the directory is shared: {body}"
+            !system.contains("that other delegates write in as well"),
+            "the parent's system message says the directory is shared: {system}"
+        );
+        let sent: serde_json::Value = serde_json::from_str(body).expect("a JSON request");
+        let conversation: String = sent["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .skip(1)
+            .map(message_words)
+            .collect();
+        assert!(
+            conversation.contains("Other delegates of this session write there as well"),
+            "the delegate's conversation does not say the directory is shared: {conversation}"
         );
     }
     assert_eq!(
@@ -79582,7 +80059,11 @@ fn a_delegates_own_directory_is_named_once_in_every_request_across_compactions()
         .canonicalize()
         .expect("the session's own directory");
     for n in 1..=30 {
-        std::fs::write(project.path.join(format!("f{n}.txt")), format!("value {n}")).unwrap();
+        std::fs::write(
+            project.path.join(format!("f{n}.txt")),
+            format!("value {n} {}", "padding ".repeat(400)),
+        )
+        .unwrap();
     }
     let mut workspace = Workspace::new(&project.path).expect("workspace");
     workspace.open_scratch(bravebot_agent::ScratchDirectory::observed(session.clone()));
@@ -84099,6 +84580,8 @@ fn the_descriptions_of_the_processor_and_read_output_follow_the_tools_a_turn_is_
 /// (TOOL-6). The regression it rejects is a description written beside the held-back tools as well
 /// as the offered ones, which sends the planner to a name its list does not hold.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_delegate_is_not_told_to_use_a_tool_it_is_not_offered() {
     for (kind, writes, shell) in [("reader", false, false), ("worker", true, true)] {
         let scratch = Scratch::new(&format!("delegate-names-{kind}"));
@@ -84155,21 +84638,17 @@ fn a_delegate_is_not_told_to_use_a_tool_it_is_not_offered() {
              write_file: {told}"
         );
 
-        let processor = description_in(last, "spawn_processor");
-        assert!(!names(&processor, "vet_content"), "{kind}: {processor}");
-        assert_eq!(
-            names(&processor, "write_file"),
-            writes,
-            "{kind}: {processor}"
-        );
-        assert_eq!(names(&processor, "run"), shell, "{kind}: {processor}");
-        if shell {
-            let read_output = description_in(last, "read_output");
-            assert!(!names(&read_output, "vet_content"), "{kind}: {read_output}");
+        // The delegate's tools are its parent's, so it reads the descriptions its parent reads.
+        let first = session.first().expect("the session made requests");
+        for tool in ["spawn_processor", "read_output", "spawn_agent"] {
+            assert_eq!(
+                description_in(last, tool),
+                description_in(first, tool),
+                "{kind}: the delegate's {tool} is not its parent's"
+            );
         }
 
         // The session in the same turn is offered everything, and is told so.
-        let first = session.first().expect("the session made requests");
         let session_processor = description_in(first, "spawn_processor");
         assert!(
             names(&session_processor, "write_file") && names(&session_processor, "run"),
@@ -84188,18 +84667,36 @@ fn a_delegate_is_not_told_to_use_a_tool_it_is_not_offered() {
             !names(&told_the_planner, "download_url"),
             "{kind}: the planner was told of a tool its list holds back: {told_the_planner}"
         );
+        // The delegate's list is its parent's, and its first message lists the tools it cannot
+        // call, so it is not told to use one of those.
         let parsed: serde_json::Value = serde_json::from_str(last).expect("a request");
-        for offered in parsed["tools"].as_array().expect("tools offered") {
-            let name = offered["function"]["name"].as_str().expect("a name");
+        let offered_names: Vec<&str> = parsed["tools"]
+            .as_array()
+            .expect("tools offered")
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().expect("a name"))
+            .collect();
+        for tool in ["vet_content", "ask_user", "fetch_url"] {
             assert!(
-                !["vet_content", "ask_user", "fetch_url", "download_url"].contains(&name),
-                "{kind}: the delegate was offered {name}"
+                offered_names.contains(&tool),
+                "{kind}: the delegate's list lacks its parent's {tool}"
             );
-            if name == "spawn_agent" {
-                let said = offered["function"]["description"].as_str().expect("text");
-                assert!(!said.contains("A delegate cannot call"), "{kind}: {said}");
-            }
         }
+        let brief = message_words(&parsed["messages"][1]);
+        let cannot_call = lsp_cannot_call_sentence(&brief);
+        assert!(
+            !cannot_call.is_empty(),
+            "{kind}: the brief lists no tool to avoid: {brief}"
+        );
+        for tool in ["vet_content", "ask_user", "fetch_url"] {
+            assert!(names(cannot_call, tool), "{kind}: {cannot_call}");
+        }
+        assert_eq!(
+            names(cannot_call, "write_file"),
+            !writes,
+            "{kind}: {cannot_call}"
+        );
+        assert_eq!(names(cannot_call, "run"), !shell, "{kind}: {cannot_call}");
     }
 }
 
@@ -88934,6 +89431,7 @@ fn a_fan_out_delegate_keeps_the_shared_task_and_its_entry_through_a_compaction()
 /// The scenario of the two tests above: a parent spawns one delegate with `arguments`, the delegate
 /// reads files until it has compacted at least twice, and every request after the first compaction
 /// holds `task`, the whole task as the delegate was told it, once.
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn every_request_after_a_delegates_compaction_holds_its_task(
     scratch_name: &str,
     arguments: String,
@@ -88941,7 +89439,11 @@ fn every_request_after_a_delegates_compaction_holds_its_task(
 ) {
     let scratch = Scratch::new(scratch_name);
     for n in 1..=30 {
-        std::fs::write(scratch.path.join(format!("f{n}.txt")), format!("value {n}")).unwrap();
+        std::fs::write(
+            scratch.path.join(format!("f{n}.txt")),
+            format!("value {n} {}", "padding ".repeat(400)),
+        )
+        .unwrap();
     }
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let spawn = serde_json::json!({
@@ -89029,6 +89531,14 @@ fn every_request_after_a_delegates_compaction_holds_its_task(
             body.matches(&wire_form).count(),
             1,
             "delegate request {index} after the first compaction does not hold the task once"
+        );
+    }
+    let brief = "You are a delegate working on the task that follows";
+    for (index, body) in delegate_requests.iter().enumerate() {
+        assert_eq!(
+            body.matches(brief).count(),
+            1,
+            "delegate request {index} does not hold the brief once, before or after a cut"
         );
     }
 }
@@ -95616,6 +96126,141 @@ fn output_of_on_a_reference_nobody_vouched_for_is_answered_whatever_the_name_is(
     );
 }
 
+/// TRUST-4: a delegate whose person's yes was thrown away because a `run` line started on the
+/// shared file authority while the person was asked has its next read of the same file put the
+/// question again, and the yes to that trusts the file.
+///
+/// The regression it rejects: keeping the path marked as asked about after the thrown-away
+/// answer, so the delegate's second read is held back with no question.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+fn a_delegate_whose_vouch_was_thrown_away_is_asked_again_and_reports() {
+    let scratch = Scratch::new("vouch-thrown-away-delegate");
+    std::fs::write(scratch.path.join("note.txt"), "DELEGATE-NOTE-TEXT\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "DELEGATE-THE-TWICE-READ",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"READ-THE-NOTE-TWICE"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "READ-THE-NOTE-TWICE",
+            vec![
+                tool_request("read_file", r#"{"path":"note.txt"}"#),
+                tool_request("read_file", r#"{"path":"note.txt"}"#),
+                reply_with("READ-THE-NOTE-REPORT"),
+            ],
+        ),
+    ]);
+    let authority = bravebot_core::file_authority::FileAuthority::new(
+        bravebot_core::trust::TrustStore::new("/work"),
+    );
+    let mut person =
+        VouchesForFiles::new(true).starting_a_program_on_the_first_offer(authority.clone());
+    let offered = person.offered.clone();
+    let mut sink = RecordingSink::new();
+    let mut reporter = Watched::default();
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("DELEGATE-THE-TWICE-READ").with_file_authority(authority),
+        &mut person,
+        &mut reporter,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let asked = offered.lock().unwrap().len();
+    let requests = every_request(&received);
+    let delegate: Vec<&String> = requests
+        .iter()
+        .filter(|body| !body.contains("DELEGATE-THE-TWICE-READ"))
+        .collect();
+    let delegate_told: Vec<String> = delegate
+        .last()
+        .map(|body| {
+            let parsed: serde_json::Value = serde_json::from_str(body).expect("a request");
+            parsed["messages"]
+                .as_array()
+                .expect("messages")
+                .iter()
+                .filter(|message| message["role"] == "tool")
+                .filter_map(|message| message["content"].as_str().map(str::to_string))
+                .collect()
+        })
+        .expect("the delegate made requests");
+    assert!(
+        delegate_told
+            .iter()
+            .any(|told| told.contains("changed while the user was being asked about it")),
+        "the first answer was not thrown away, so this proves nothing: {delegate_told:?}"
+    );
+    assert_eq!(
+        asked, 2,
+        "the delegate's second read did not put the question again: {delegate_told:?}"
+    );
+    assert!(
+        delegate_told
+            .last()
+            .is_some_and(|told| told.contains("DELEGATE-NOTE-TEXT")),
+        "the delegate was not shown the file after the second yes: {delegate_told:?}"
+    );
+    assert_eq!(
+        trail_entries(&sink, "approval", "note.txt"),
+        [OFFERED_LINE, OFFERED_LINE],
+        "the trail does not show the question put twice"
+    );
+    assert_eq!(
+        trail_entries(&sink, "trust", "note.txt trusted:"),
+        [USER_NAMED_LINE],
+        "the second yes did not trust the file, or the first one did"
+    );
+
+    // The delegate came back with its report, and the planner was handed it.
+    assert!(
+        reporter
+            .position("delegate d1 finished failed=false")
+            .is_some(),
+        "the delegate did not come back as finished: {:?}",
+        reporter.lines()
+    );
+    let ends = delegate_ends(&sink);
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert!(
+        ends[0].1.contains("it answered"),
+        "the trail does not say the delegate answered: {ends:?}"
+    );
+    let collected = requests
+        .iter()
+        .find(|body| body.contains("READ-THE-NOTE-REPORT"))
+        .expect("the delegate's report never reached the planner");
+    let collected = newest_tool_result_text(collected);
+    assert!(
+        !collected.contains("did not finish"),
+        "the planner was told the delegate did not finish: {collected}"
+    );
+    // The person was asked about this file twice, so the delegate is not told to have the person
+    // vouch for it.
+    assert!(
+        delegate_told
+            .iter()
+            .all(|told| !told.contains("ask the person to vouch")),
+        "a file the person was asked about was offered to them again as something to vouch for: \
+         {delegate_told:?}"
+    );
+}
+
 /// MODE-9. A delegate is lent the turn's confirmer, so its offer to vouch is answered by the same
 /// mode and recorded the same way. A wrapper between the delegate and the mode that did not forward
 /// the mode's name would fall back to the default and record a person naming the file.
@@ -95875,8 +96520,8 @@ fn a_delegate_is_told_read_file_offers_to_vouch_for_a_file_its_walk_found() {
             .find(|offered| offered["function"]["name"] == tool)
             .unwrap_or_else(|| panic!("{tool} was not offered"));
         assert!(
-            schema["function"]["parameters"]["properties"]["read"].is_null(),
-            "{tool} offered the delegate a read argument: {schema}"
+            !schema["function"]["parameters"]["properties"]["read"].is_null(),
+            "{tool} is listed to the delegate as its parent's list holds it, with `read`: {schema}"
         );
     }
 }
@@ -103302,11 +103947,11 @@ fn words_that_allow_writes_allow_none() {
     );
 }
 
-/// INSTR-10. A delegate is handed the appended words and never the replaced opening. The opening
-/// is the parent's, and a delegate has its own; the appended words are the standing source the
-/// person put on the command line and a delegate reads standing sources.
+/// INSTR-10. A delegate shares its parent's system message, so it is handed the appended words and
+/// the parent's replaced opening both: the delegate's system message is the parent's.
 #[test]
-fn a_delegate_reads_the_appended_words_and_not_the_replaced_opening() {
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_is_sent_the_parents_replaced_opening_and_appended_words() {
     let scratch = Scratch::new("system-prompt-delegate");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
@@ -103350,14 +103995,25 @@ fn a_delegate_reads_the_appended_words_and_not_the_replaced_opening() {
     for request in &parent {
         assert!(request.contains("REPLACEMENT-PERSONA") && request.contains("APPENDED-WORDS-TEXT"));
     }
+    let parent_systems: Vec<serde_json::Value> = parent
+        .iter()
+        .map(|request| {
+            serde_json::from_str::<serde_json::Value>(request).expect("JSON")["messages"][0].clone()
+        })
+        .collect();
     for request in &delegate {
         assert!(
             request.contains("APPENDED-WORDS-TEXT"),
             "the delegate was not given the appended words: {request}"
         );
         assert!(
-            !request.contains("REPLACEMENT-PERSONA"),
-            "the delegate was given the parent's replaced opening: {request}"
+            request.contains("REPLACEMENT-PERSONA"),
+            "the delegate was not given the parent's replaced opening: {request}"
+        );
+        let sent: serde_json::Value = serde_json::from_str(request).expect("JSON");
+        assert!(
+            parent_systems.contains(&sent["messages"][0]),
+            "the delegate's system message is not the parent's: {request}"
         );
     }
 }
@@ -111524,10 +112180,11 @@ fn message_session_is_offered_only_to_a_session_that_can_send() {
     );
 }
 
-/// MSG-12: a delegate is offered no `message_session` even when the session that started it can
-/// send, and a call it makes by name is answered as an unknown name. The parent's own list holds it.
+/// MSG-12: a delegate is sent `message_session` in its parent's list even when the session that
+/// started it can send, and a call it makes by name is refused at dispatch. The parent's own list
+/// holds it.
 #[test]
-fn a_delegate_is_offered_no_message_session_and_its_call_is_an_unknown_name() {
+fn a_delegate_is_sent_message_session_and_its_call_is_refused_at_dispatch() {
     let scratch = Scratch::new("message-delegate");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, received) = serve_by_marker(vec![
@@ -111584,16 +112241,18 @@ fn a_delegate_is_offered_no_message_session_and_its_call_is_an_unknown_name() {
     );
     assert!(!delegate.is_empty(), "no request came from a delegate");
     for request in &delegate {
-        assert!(
-            !the_tools_in(request).contains(&"message_session".to_string()),
-            "a delegate was offered the tool"
+        assert_eq!(
+            the_tools_in(request),
+            the_tools_in(parent[0]),
+            "a delegate's tool list is not its parent's"
         );
     }
     assert!(
-        delegate.iter().any(|request| request
-            .to_string()
-            .contains("error: no such tool 'message_session'")),
-        "a delegate's call by name was not answered as an unknown name"
+        delegate.iter().any(|request| request.to_string().contains(
+            "error: the reader delegate may not call message_session; it can call the other \
+             tools it was given."
+        )),
+        "a delegate's call by name was not refused as one its kind may not call"
     );
     assert!(
         person.asked.is_empty(),
@@ -113039,6 +113698,7 @@ fn accepting_edits_and_an_allow_rule_do_not_answer_a_write_to_the_named_settings
 /// because the set the kernel compares against and the kinds the planner is offered are read in
 /// two places.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_definition_lets_its_delegate_start_only_the_delegates_it_names() {
     let scratch = Scratch::new("delegate-definition-spawns");
     let home = Scratch::new("delegate-definition-spawns-home");
@@ -113110,9 +113770,13 @@ fn a_definition_lets_its_delegate_start_only_the_delegates_it_names() {
         })
         .collect();
     let first = coordinators.first().expect("the coordinator never ran");
-    assert!(
-        first.contains(r#""enum":["reader"]"#),
-        "the coordinator was offered something its definition did not name"
+    let sent_tools = |body: &str| {
+        serde_json::from_str::<serde_json::Value>(body).expect("a request")["tools"].clone()
+    };
+    assert_eq!(
+        sent_tools(first),
+        sent_tools(planners),
+        "the coordinator was not sent its parent's tool list"
     );
     let last = coordinators.last().expect("asked at least once");
     assert!(
@@ -113132,6 +113796,8 @@ fn a_definition_lets_its_delegate_start_only_the_delegates_it_names() {
 /// the whole turn, because the set is narrowed where the delegate's run starts and its `kind`
 /// would otherwise be an empty enumeration, which some providers reject.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_delegate_whose_spawns_names_resolve_to_nothing_is_not_offered_spawn_agent() {
     let scratch = Scratch::new("delegate-spawns-unresolved");
     let home = Scratch::new("delegate-spawns-unresolved-home");
@@ -113169,7 +113835,13 @@ fn a_delegate_whose_spawns_names_resolve_to_nothing_is_not_offered_spawn_agent()
                 reply_with("delegates finished"),
             ],
         ),
-        ("LOST-TASK", vec![reply_with("done")]),
+        (
+            "LOST-TASK",
+            vec![
+                tool_request("spawn_agent", r#"{"kind":"reader","task":"NEVER-STARTED"}"#),
+                reply_with("done"),
+            ],
+        ),
         ("MIXED-TASK", vec![reply_with("done")]),
     ]);
     let config = config_for(&endpoint);
@@ -113198,32 +113870,63 @@ fn a_delegate_whose_spawns_names_resolve_to_nothing_is_not_offered_spawn_agent()
             .unwrap_or_else(|| panic!("the delegate for {task} never ran"))
     };
 
+    let sent = |body: &str| serde_json::from_str::<serde_json::Value>(body).expect("a request");
+    let parent = requests
+        .iter()
+        .find(|body| body.contains("PLAN-THE-COORDINATORS") && !body.contains("LOST-TASK"))
+        .map(|body| sent(body))
+        .expect("the planner asked");
+    let brief_of = |body: &str| sent(body)["messages"][1].to_string();
+
     let lost = first_request_of("LOST-TASK");
-    assert!(
-        !lost.contains(r#""name":"spawn_agent""#),
-        "a delegate whose spawns line resolved to nothing was offered spawn_agent"
+    assert_eq!(
+        sent(lost)["tools"],
+        parent["tools"],
+        "a delegate was not sent its parent's tool list"
     );
+    let lost_brief = brief_of(lost);
     assert!(
-        !lost.contains(r#""enum":[]"#),
-        "a tool was offered with an empty enumeration"
-    );
-    assert!(
-        lost.contains("You cannot delegate"),
+        lost_brief.contains("You cannot delegate"),
         "a delegate with no delegate to start was told it may delegate"
     );
+    let (_, cannot) = lost_brief
+        .split_once("you cannot call them")
+        .expect("the brief did not list the tools the delegate cannot call");
     assert!(
-        lost.contains(r#""name":"read_file""#),
-        "the rest of the delegate's tools were not offered"
+        cannot.contains("spawn_agent"),
+        "the brief did not name spawn_agent as a tool the delegate cannot call: {cannot}"
+    );
+    assert!(
+        !cannot.contains("read_file"),
+        "the brief named a tool the delegate can call as one it cannot: {cannot}"
+    );
+    assert!(
+        requests.iter().any(|body| body.contains("LOST-TASK")
+            && body.contains("delegate may not call spawn_agent; it can call the other tools")),
+        "a call to spawn_agent by a delegate with nothing to start was not refused"
+    );
+    assert_eq!(
+        reporter.delegated.len(),
+        2,
+        "only the two coordinators should have started"
     );
 
     let mixed = first_request_of("MIXED-TASK");
+    assert_eq!(
+        sent(mixed)["tools"],
+        parent["tools"],
+        "a delegate was not sent its parent's tool list"
+    );
+    let mixed_brief = brief_of(mixed);
     assert!(
-        mixed.contains(r#""enum":["reader"]"#),
-        "a misspelt name beside a resolved one took the resolved one away"
+        !mixed_brief.contains("You cannot delegate"),
+        "a delegate with a delegate to start was told it cannot delegate"
     );
     assert!(
-        !mixed.contains("You cannot delegate"),
-        "a delegate with a delegate to start was told it cannot delegate"
+        mixed_brief
+            .split_once("you cannot call them")
+            .is_none_or(|(_, cannot)| !cannot.contains("spawn_agent")),
+        "a misspelt name beside a resolved one made spawn_agent uncallable"
     );
 }
 
@@ -114091,9 +114794,12 @@ fn a_delegate_started_after_a_read_carries_the_rule_and_leaves_the_telling_to_th
     );
 }
 
-/// INSTR-14: a delegate started after the session read a file in `docs/` carries `docs/AGENTS.md`
-/// only where the directory's entry is spelled exactly that. A delegate composed from a lookup that
-/// opens the fixed name would carry the page `docs/agents.md` on a volume that folds case.
+/// INSTR-14: a delegate started in a turn after the session read a file in `docs/` carries
+/// `docs/AGENTS.md` only where the directory's entry is spelled exactly that, because its system
+/// message is its parent's and the parent's holds the file only then. A delegate composed from a
+/// lookup that opens the fixed name would carry the page `docs/agents.md` on a volume that folds
+/// case. A file read in the same turn that starts the delegate is in neither, as the turn that
+/// read it keeps the instructions it started with.
 #[test]
 fn a_delegate_carries_the_nested_file_only_where_it_is_spelled_exactly() {
     for (file, loads) in [("AGENTS.md", true), ("agents.md", false)] {
@@ -114112,24 +114818,35 @@ fn a_delegate_carries_the_nested_file_only_where_it_is_spelled_exactly() {
             (
                 "PARENT-START-MARK",
                 vec![
-                    two_tool_requests(
-                        ("read_file", r#"{"path":"docs/other.md"}"#),
-                        (
-                            "spawn_agent",
-                            r#"{"kind":"reader","task":"CHILD-REPORTS-NOW"}"#,
-                        ),
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"CHILD-REPORTS-NOW"}"#,
                     ),
                     reply_with("waiting"),
                     reply_with("relayed"),
                 ],
             ),
+            (
+                "PARENT-READS-MARK",
+                vec![
+                    tool_request("read_file", r#"{"path":"docs/other.md"}"#),
+                    reply_with("read"),
+                ],
+            ),
             ("CHILD-REPORTS-NOW", vec![reply_with("reported")]),
         ]);
 
+        let mut conversation = bravebot_agent::Conversation::new();
+        run_turn_saying_notices(
+            &config_for(&endpoint),
+            &workspace,
+            &mut conversation,
+            &Task::new("PARENT-READS-MARK"),
+        );
         let said = run_turn_saying_notices(
             &config_for(&endpoint),
             &workspace,
-            &mut bravebot_agent::Conversation::new(),
+            &mut conversation,
             &Task::new("PARENT-START-MARK"),
         );
 
@@ -114137,6 +114854,7 @@ fn a_delegate_carries_the_nested_file_only_where_it_is_spelled_exactly() {
         let delegate: Vec<&String> = requests
             .iter()
             .filter(|request| !request.contains("PARENT-START-MARK"))
+            .filter(|request| request.contains("CHILD-REPORTS-NOW"))
             .collect();
         assert_eq!(delegate.len(), 1, "{file}: the delegate made no one round");
         let system = system_prompt_of(delegate[0]);
@@ -117882,10 +118600,11 @@ fn the_planner_is_told_how_to_read_a_reference_by_the_tools_it_is_offered_and_wh
     }
 }
 
-/// VET-2 and TURN-16: a delegate shares the planner's guidance and is never offered `vet_content`,
-/// so what it is told about a reference does not name it, or the flags of a command line it has no
-/// part in.
+/// VET-2 and TURN-16: a delegate shares the planner's system message and tool list, so it is
+/// listed `vet_content` and the guidance that names it. It is told in its first message that it
+/// cannot call `vet_content`, and a call to it is refused at dispatch (DELEGATE-35).
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_delegate_is_not_told_to_call_vet_content_or_to_name_the_flags() {
     let scratch = Scratch::new("delegate-reading-a-reference");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -117917,9 +118636,18 @@ fn a_delegate_is_not_told_to_call_vet_content_or_to_name_the_flags() {
         .into_iter()
         .partition(|body| body.contains("LOOK-AT-THE-NOTES"));
     assert!(names(&system_prompt_of(&session[0]), "vet_content"));
-    let system = system_prompt_of(delegate.first().expect("the delegate made a request"));
-    assert!(!names(&system, "vet_content"), "{system}");
-    assert!(!system.contains("--trust-workspace"), "{system}");
+    let first = delegate.first().expect("the delegate made a request");
+    assert_eq!(
+        system_prompt_of(first),
+        system_prompt_of(&session[0]),
+        "the delegate's system message is not its parent's"
+    );
+    let sent: serde_json::Value = serde_json::from_str(first).expect("a request");
+    let brief = message_words(&sent["messages"][1]);
+    assert!(
+        names(lsp_cannot_call_sentence(&brief), "vet_content"),
+        "{brief}"
+    );
 }
 
 /// TOOL-6. The note that starts a background job, and the reminder the next turn of a session gives
@@ -119967,10 +120695,11 @@ fn a_look_at_a_vouched_job_has_its_colour_codes_taken_out_and_counted() {
 }
 
 /// CHECKOUT-20, CHECKOUT-3. A delegate that a delegate in a checkout starts shares that checkout, so
-/// it is offered no `lsp` whatever its kind holds, and nor is the delegate that started it. The
-/// control is the same two levels of workers in the working directory, which are offered `lsp`, so
-/// the absence is the checkout's. Rejects withholding `lsp` only from the delegate a spawn call gave
-/// the checkout to (a test of whether that call made one, or of whose checkout it is), which leaves
+/// it is sent its parent's tool list, which lists `lsp`, and its brief says it cannot call it
+/// whatever its kind holds, and so does the brief of the delegate that started it. The control is
+/// the same two levels of workers in the working directory, whose briefs do not say that, so the
+/// refusal is the checkout's. Rejects refusing `lsp` only to the delegate a spawn call gave the
+/// checkout to (a test of whether that call made one, or of whose checkout it is), which leaves
 /// the delegates it starts holding a tool whose server is rooted outside their tree.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -120038,6 +120767,11 @@ fn a_delegate_started_inside_a_checkout_is_offered_no_lsp_either() {
             .collect()
     };
     let planner = "START-NESTED-WITH-AND-WITHOUT-A-CHECKOUT";
+    let planner_tools = asked
+        .iter()
+        .find(|body| body.contains(planner))
+        .map(|body| lsp_listing_of(body).0)
+        .expect("the planner asked");
     for (name, requests, withheld) in [
         (
             "the delegate in a checkout",
@@ -120065,23 +120799,32 @@ fn a_delegate_started_inside_a_checkout_is_offered_no_lsp_either() {
     ] {
         assert!(!requests.is_empty(), "{name} asked nothing");
         for body in requests {
+            let (tools, brief) = lsp_listing_of(body);
             assert!(
                 body.contains(write),
                 "{name} was not offered the tools its kind holds"
             );
             assert_eq!(
-                body.contains(lsp),
-                !withheld,
-                "{name}: lsp was {} the tools",
-                if withheld { "among" } else { "missing from" }
+                tools, planner_tools,
+                "{name} was not sent its parent's tool list"
+            );
+            assert_eq!(
+                lsp_cannot_call_sentence(&brief).contains("lsp"),
+                withheld,
+                "{name}: its brief {} it cannot call lsp: {brief}",
+                if withheld { "does not say" } else { "says" }
             );
         }
     }
     assert!(
+        planner_tools.iter().any(|name| name == "lsp"),
+        "the planner was not offered lsp, so the delegates' lists say nothing"
+    );
+    assert!(
         asked
             .iter()
             .any(|body| body.contains(planner) && body.contains(lsp)),
-        "the planner was not offered lsp, so the absence above says nothing"
+        "the planner's request does not list lsp"
     );
 }
 
@@ -120256,13 +120999,13 @@ fn what_a_person_answered_about_a_credential_is_not_copied_to_a_delegate_in_a_ch
 /// The words `concise` opens a prompt with, which no other part of a request says.
 const THE_CONCISE_STYLES_WORDS: &str = "Lead with the result";
 
-/// INSTR-12. A delegate carries no style: with one picked on the parent, the parent's request holds
-/// its words and the delegate's holds none, and the trail records the style once, for the turn a
-/// person started. Rejects passing the parent's style to the task a delegate runs, whether it then
-/// reaches the delegate's prompt or only its trail.
+/// INSTR-12. A delegate shares its parent's system message, so the style's words reach it there:
+/// the delegate's system message is the parent's. The trail records the style once, for the turn a
+/// person started, and not again for the delegate. Rejects passing the parent's style to the task a
+/// delegate runs, which would record it for the delegate too.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn a_delegate_carries_no_style_the_parent_has() {
+fn a_delegate_is_sent_the_parents_style_and_records_none_of_its_own() {
     let scratch = Scratch::new("style-delegate");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, received) = serve_by_marker(vec![
@@ -120309,8 +121052,16 @@ fn a_delegate_carries_no_style_the_parent_has() {
     assert!(!delegate.is_empty(), "the delegate asked nothing");
     for body in delegate {
         assert!(
-            !body.contains(THE_CONCISE_STYLES_WORDS),
-            "the style's words reached a delegate's request: {body}"
+            body.contains(THE_CONCISE_STYLES_WORDS),
+            "the style's words are not in the delegate's request: {body}"
+        );
+        let sent: serde_json::Value = serde_json::from_str(body).expect("a request");
+        assert!(
+            parent.iter().any(|parent_body| {
+                serde_json::from_str::<serde_json::Value>(parent_body)
+                    .is_ok_and(|p| p["messages"][0] == sent["messages"][0])
+            }),
+            "the delegate's system message is not the parent's: {body}"
         );
     }
     let recorded: Vec<bool> = sink

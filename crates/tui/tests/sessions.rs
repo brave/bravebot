@@ -5106,7 +5106,11 @@ mod preserved_history {
     #[test]
     fn a_named_file_that_cannot_be_read_is_named_with_its_reason_in_the_failure_line() {
         // (what the person typed, the file to make for it, its bytes, the reason said)
-        let cases: [(&str, Option<&str>, &[u8], &str); 5] = [
+        //
+        // A named file decodes the way `read_file` shows a page (READ-3): Latin-1, like UTF-16
+        // and UTF-32, becomes context rather than a refusal, so no case here is bytes that decode
+        // as one of those. Only bytes `decode_text` itself refuses still fail this read.
+        let cases: [(&str, Option<&str>, &[u8], &str); 4] = [
             (
                 "nothing-here.txt",
                 None,
@@ -5124,12 +5128,6 @@ mod preserved_history {
                 Some("picture.bin"),
                 &[0, 159, 146, 150, 0, 1, 2],
                 "is not a text file",
-            ),
-            (
-                "latin.txt",
-                Some("latin.txt"),
-                b"caf\xe9 au lait, caf\xe9 noir",
-                "other than UTF-8",
             ),
             ("../outside.txt", None, b"", "is not a file in this project"),
         ];

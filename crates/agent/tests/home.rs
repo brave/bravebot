@@ -69,6 +69,7 @@ fn the_home_directory_is_the_one_the_environment_names() {
 /// of those this test can reach from here, and a `~` that followed the variable would send every
 /// home-relative path somebody writes into the state directory.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_directory_named_in_the_environment_is_the_state_directory_in_every_crate() {
     with_temp_home("named-state", |home| {
         let named = home.join("elsewhere").join("state");
@@ -89,6 +90,11 @@ fn a_directory_named_in_the_environment_is_the_state_directory_in_every_crate() 
             bravebot_skus::xai::path().expect("a named directory"),
             named.join("xai-account.json"),
             "the xAI sign-in is kept somewhere the state directory is not"
+        );
+        assert_eq!(
+            bravebot_skus::google::path().expect("a named directory"),
+            named.join("google-account.json"),
+            "the Google sign-in is kept somewhere the state directory is not"
         );
         assert_eq!(
             bravebot_agent::home::profile(),

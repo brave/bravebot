@@ -143,11 +143,8 @@ architecture, Linux a `.deb` and an `.rpm` per architecture from
 [the Linux packages](#the-linux-packages) below, and Windows an installer per architecture from
 [the Windows installers](#the-windows-installers).
 
-`app-release` runs on a Mac of either architecture and needs no Rust toolchain. It does need
-macOS 26 and Xcode 26 or later, whose `actool` compiles the Icon Composer icon `ui/build/icon.icon`
-into each bundle; packaging fails without them. It packages the
-app once per architecture from what the cross-build left in `dist/`, and writes a disk image for
-each:
+`app-release` runs on a Mac of either architecture and needs no Rust toolchain. It packages the app
+once per architecture from what the cross-build left in `dist/`, and writes a disk image for each:
 
 | Reads | Writes |
 | --- | --- |
@@ -171,9 +168,15 @@ between them:
 
 ```sh
 make app-bundles   # ui/dist/Brave Bot-darwin-arm64/ and ui/dist/Brave Bot-darwin-x64/
-# sign and notarise each Brave Bot.app where it lies
+# sign and notarise each Brave Bot.app
 make app-dmg       # dist/bravebot-app-darwin-<arch>.dmg, then sign and notarise those
 ```
+
+`app-bundles` runs on any host, Linux included, so the bundles can be built away from the machine
+that signs them. A bundle built off a Mac differs in two ways. Its Electron framework has no valid
+signature, because setting the fuses breaks the one Electron ships it with and only `codesign`
+restores it, so an arm64 bundle does not start until it is signed. And it has no asar integrity
+digest, which the packager writes only on a Mac. `app-dmg` needs a Mac for `hdiutil`.
 
 The two executables in `Contents/Resources/` have to be signed on their own before the app is:
 `codesign --deep` does not look there, and notarisation rejects an unsigned one.

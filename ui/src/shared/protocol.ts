@@ -1409,7 +1409,10 @@ export interface EventMap {
   'agent.ready': { build: string; version: string; home: string | null }
   /** `shownDirectory` and `shownKeeping` are `directory` and `keeping` spelled as `ConfirmRequest.shownPath` is. Draw those. */
   'trust.request': { directory: string; shownDirectory: string; keeping?: string | null; shownKeeping?: string | null; confinedLines?: string | null }
-  'turn.started': { turn: number; sandbox?: SandboxMode }
+  /** `mode` is the permission mode the turn begins in. Older fixtures leave it out. */
+  'turn.started': { turn: number; mode?: PermissionMode; sandbox?: SandboxMode }
+  /** The session's permission mode changed while a turn ran, for example when a plan was approved (MODE-14). */
+  'session.mode': { permissionMode: PermissionMode }
   /** The planner has read the oldest line sent with `turn.interject`. `prompt` is the words it was given. */
   'turn.interjected': { prompt: string }
   /**

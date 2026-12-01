@@ -19,7 +19,7 @@
 
 #![deny(unsafe_code)]
 
-// The seam that points the ChatGPT and xAI sign-ins at a stand-in exists for tests, and a release build
+// The seam that points the ChatGPT, Google and xAI sign-ins at a stand-in exists for tests, and a release build
 // that turned it on, by `--all-features` or a manifest, would let a variable choose where a token goes.
 // Rust has no `cfg` for the release profile, so the refusal reads the two settings that profile has
 // and a test build does not: no debug assertions, and a panic that aborts. A release with
@@ -32,6 +32,7 @@ compile_error!(
 );
 
 pub mod chatgpt;
+pub mod google;
 pub mod oauth;
 pub mod secret;
 pub mod store;

@@ -1808,6 +1808,7 @@ mod tests {
             ".bravebot/leo-premium.json",
             ".bravebot/chatgpt-account.json",
             ".bravebot/xai-account.json",
+            ".bravebot/google-account.json",
             ".bravebot/mcp.json",
             ".bravebot/hooks-approved",
             ".bravebot-browser/secret",
@@ -2394,6 +2395,52 @@ mod tests {
         let mut child = write_in(&followed_policy).expect("a row not judged follows the link");
         assert_eq!(child.wait().expect("should wait").code(), Some(0));
         assert!(target.join("out").exists());
+
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// SERVERS-10, SANDBOX-28: the directory an MCP server declared is judged where it leads and
+    /// listed in `not_through_a_link`. Its name having become a link to another directory is an
+    /// error from `opened_rows` that names the row, as for a stage's row, for both a write row
+    /// and a read row. The same rows without the judgement follow the link. The rejected
+    /// implementation opens every row by following links, and fails the first assertion by
+    /// returning `Ok`. Linux only.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made, in a test that fails by panicking"
+    )]
+    #[test]
+    fn opened_rows_refuses_a_declared_directory_that_became_a_link() {
+        let top = a_temporary_directory("bravebot-landlock-relinked-declared");
+        let declared = top.join("declared");
+        let target = top.join("target");
+        std::fs::create_dir_all(&target).expect("the target is creatable");
+        std::os::unix::fs::symlink(&target, &declared).expect("the name can be relinked");
+
+        let judged = SandboxPolicy::strict()
+            .allow_read(&declared)
+            .allow_write_directory(&declared)
+            .not_through_a_link(&declared);
+        let error = opened_rows(&judged).expect_err("a judged name that is a link is refused");
+        assert!(
+            error.to_string().contains(&declared.display().to_string()),
+            "the refusal has to name the row: {error}"
+        );
+
+        let write_only = SandboxPolicy::strict()
+            .allow_write_directory(&declared)
+            .not_through_a_link(&declared);
+        let error = opened_rows(&write_only).expect_err("the write row is refused alone");
+        assert!(error.to_string().contains(&declared.display().to_string()));
+
+        let followed = SandboxPolicy::strict()
+            .allow_read(&declared)
+            .allow_write_directory(&declared);
+        assert!(
+            opened_rows(&followed).is_ok(),
+            "a name not judged is followed as before"
+        );
 
         let _ = std::fs::remove_dir_all(&top);
     }

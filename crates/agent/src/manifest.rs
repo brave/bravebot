@@ -1359,7 +1359,7 @@ fn ask<S: Sink, R: Reporter>(
         }
         accounting.answered_by = Some(client.kind());
         client.complete_streaming(policy, &request, |progress| {
-            reporter.output_tokens(written_before + progress.output_tokens);
+            reporter.output_tokens(written_before.saturating_add(progress.output_tokens));
         })
     };
     let took = asked_at.elapsed();

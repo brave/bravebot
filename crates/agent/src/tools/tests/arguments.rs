@@ -146,6 +146,7 @@ fn with_tools_offered<R>(
         cache: None,
         delegated: false,
         confined_to: None,
+        delegate: None,
         offered,
         servers: None,
         mcp: None,

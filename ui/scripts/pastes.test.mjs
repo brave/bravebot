@@ -4,7 +4,7 @@
 // still names. The main process is the only place pasted bytes become `images`: from grants it
 // minted for what it read off the clipboard and wrote out again as PNG, never from the window. The
 // cap, the note for a picture over it, the type and the marker's noun are the bridge's answer to
-// `pastes.check`.
+// `pastes.check`, and a picture over the cap is the one the bridge's `pastes.scale` scaled down.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildSync } from 'esbuild'
@@ -15,8 +15,10 @@ import { join } from 'node:path'
 const require = createRequire(import.meta.url)
 
 // Electron's image codec stands in as a marker on the bytes: `toPNG` prefixes what it was given,
-// so a send carrying the clipboard's bytes rather than the re-encoded ones is told apart.
-const decoded = (bytes) => ({
+// so a send carrying the clipboard's bytes rather than the re-encoded ones is told apart. Every
+// buffer it is handed is recorded, so a test can say which bytes this process decoded.
+const decodes = []
+const decoded = (bytes) => (decodes.push(bytes), {
   isEmpty: () => bytes.toString() === 'not a picture',
   toPNG: () => Buffer.concat([Buffer.from('PNG:'), bytes]),
   getSize: () => ({ width: 300, height: 200 }),
@@ -302,38 +304,104 @@ const check = async (bytes) => {
   return bytes > LIMIT ? { ok: false, note: `stub: ${bytes} is too many` } : { ok: true, media: 'image/x-test', noun: 'Picture' }
 }
 
+// A stub of the bridge's `pastes.scale`, with a type, a noun and a note of its own, unlike the
+// stub check's. It records what it was asked to scale and answers what `scaling` says.
+const SCALED = Buffer.from('a smaller picture')
+const scaledAnswer = { ok: true, media: 'image/x-smaller', noun: 'Drawing', data: SCALED.toString('base64'), bytes: SCALED.length }
+const toScale = []
+let scaling = async () => scaledAnswer
+const scale = async (data) => {
+  toScale.push(data)
+  return scaling(data)
+}
+
 const paste = async (session, bytes = Buffer.from('pixels')) => {
-  const outcome = await main.stagePaste(session, bytes, check)
+  const outcome = await main.stagePaste(session, bytes, check, scale)
   assert.equal(outcome?.kind, 'staged')
   return outcome.picture.id
 }
 
 test('a paste is granted as an id, the bridge’s noun and a drawing, and the page is told nothing of the bytes', async () => {
-  const outcome = await main.stagePaste('s1', Buffer.from('a secret screenshot'), check)
+  toScale.length = 0
+  const outcome = await main.stagePaste('s1', Buffer.from('a secret screenshot'), check, scale)
   assert.equal(outcome.kind, 'staged')
   assert.deepEqual(Object.keys(outcome.picture).sort(), ['id', 'noun', 'thumbnail'])
   assert.equal(outcome.picture.noun, 'Picture')
   assert.ok(!JSON.stringify(outcome).includes(Buffer.from('a secret screenshot').toString('base64')))
-  assert.equal(await main.stagePaste('nobody', Buffer.from('pixels'), check), null, 'a session this process does not hold is granted nothing')
-  assert.equal(await main.stagePaste('s1', null, check), null, 'a clipboard with no picture stages nothing')
-  assert.equal(await main.stagePaste('s1', Buffer.alloc(0), check), null)
-  assert.equal(await main.stagePaste('s1', Buffer.from('not a picture'), check), null, 'bytes that do not decode stage nothing')
+  assert.equal(await main.stagePaste('nobody', Buffer.from('pixels'), check, scale), null, 'a session this process does not hold is granted nothing')
+  assert.equal(await main.stagePaste('s1', null, check, scale), null, 'a clipboard with no picture stages nothing')
+  assert.equal(await main.stagePaste('s1', Buffer.alloc(0), check, scale), null)
+  assert.equal(await main.stagePaste('s1', Buffer.from('not a picture'), check, scale), null, 'bytes that do not decode stage nothing')
+  assert.deepEqual(toScale, [], 'a picture within the cap is never sent to be scaled')
 })
 
 test('a bridge that does not answer, or answers something else, stages nothing', async () => {
-  assert.equal(await main.stagePaste('s1', Buffer.from('pixels'), async () => { throw new Error('the agent is not running') }), null)
-  assert.equal(await main.stagePaste('s1', Buffer.from('pixels'), async () => ({ ok: true, media: 'image/png' })), null)
-  assert.equal(await main.stagePaste('s1', Buffer.from('pixels'), async () => ({ ok: false })), null)
+  assert.equal(await main.stagePaste('s1', Buffer.from('pixels'), async () => { throw new Error('the agent is not running') }, scale), null)
+  assert.equal(await main.stagePaste('s1', Buffer.from('pixels'), async () => ({ ok: true, media: 'image/png' }), scale), null)
+  assert.equal(await main.stagePaste('s1', Buffer.from('pixels'), async () => ({ ok: false }), scale), null)
 })
 
-test('a picture the bridge says is too large is refused with the bridge’s note, asked before and after it is re-encoded', async () => {
+test('a picture the bridge says is too large is staged as the picture the bridge scaled it down to, never decoded here', async () => {
   asked.length = 0
-  assert.deepEqual(await main.stagePaste('s1', Buffer.alloc(LIMIT + 1), check), { kind: 'too-large', note: `stub: ${LIMIT + 1} is too many` })
-  assert.deepEqual(asked, [LIMIT + 1], 'refused before it is decoded')
+  toScale.length = 0
+  decodes.length = 0
+  const big = Buffer.alloc(LIMIT + 1, 7)
+  const outcome = await main.stagePaste('s1', big, check, scale)
+  assert.equal(outcome.kind, 'staged')
+  assert.equal(outcome.picture.noun, 'Drawing', 'the marker uses scale’s noun')
+  assert.deepEqual(asked, [LIMIT + 1])
+  assert.deepEqual(toScale, [big.toString('base64')], 'the bytes as they came off the clipboard are sent to be scaled')
+  assert.deepEqual(decodes, [SCALED], 'only the scaled picture is decoded, for its drawing')
+  assert.deepEqual(main.pastesFor('s1', [outcome.picture.id]), [{ media: 'image/x-smaller', data: SCALED.toString('base64') }],
+    'the grant is scale’s bytes, named by scale’s type')
+})
+
+test('a picture that grows past the cap once re-encoded is scaled from the PNG that would be sent', async () => {
+  asked.length = 0
+  toScale.length = 0
   const grows = Buffer.alloc(LIMIT - 2)
-  assert.deepEqual(await main.stagePaste('s1', grows, check), { kind: 'too-large', note: `stub: ${LIMIT + 2} is too many` })
-  assert.deepEqual(asked.slice(1), [LIMIT - 2, LIMIT + 2], 'asked again about the PNG that would be sent')
-  assert.equal((await main.stagePaste('s1', Buffer.alloc(LIMIT - 4), check)).kind, 'staged', 'one the bridge takes is staged')
+  const outcome = await main.stagePaste('s1', grows, check, scale)
+  assert.deepEqual(asked, [LIMIT - 2, LIMIT + 2], 'asked again about the PNG that would be sent')
+  assert.deepEqual(toScale, [Buffer.concat([Buffer.from('PNG:'), grows]).toString('base64')])
+  assert.deepEqual(main.pastesFor('s1', [outcome.picture.id]), [{ media: 'image/x-smaller', data: SCALED.toString('base64') }])
+  toScale.length = 0
+  assert.equal((await main.stagePaste('s1', Buffer.alloc(LIMIT - 4), check, scale)).kind, 'staged', 'one the bridge takes is staged')
+  assert.deepEqual(toScale, [], 'and is not sent to be scaled')
+})
+
+test('a picture the bridge cannot scale under the cap is refused with scale’s note', async () => {
+  scaling = async () => ({ ok: false, note: 'stub: still too many' })
+  try {
+    assert.deepEqual(await main.stagePaste('s1', Buffer.alloc(LIMIT + 1), check, scale), { kind: 'too-large', note: 'stub: still too many' })
+    assert.deepEqual(await main.stagePaste('s1', Buffer.alloc(LIMIT - 2), check, scale), { kind: 'too-large', note: 'stub: still too many' })
+  } finally {
+    scaling = async () => scaledAnswer
+  }
+})
+
+test('a scale that does not answer, or answers something else, stages nothing', async () => {
+  const { noun: _noun, ...nounless } = scaledAnswer
+  const { data: _data, ...dataless } = scaledAnswer
+  const answers = [
+    async () => { throw new Error('the agent is not running') },
+    async () => undefined,
+    async () => ({ ok: false }),
+    async () => dataless,
+    async () => nounless,
+    async () => ({ ...scaledAnswer, media: 7 }),
+    async () => ({ ...scaledAnswer, bytes: SCALED.length + 1 }),
+    async () => ({ ...scaledAnswer, bytes: String(SCALED.length) }),
+    async () => ({ ...scaledAnswer, data: '', bytes: 0 }),
+    async () => ({ ...scaledAnswer, data: 'not base64!', bytes: Buffer.from('not base64!', 'base64').length }),
+  ]
+  try {
+    for (const answer of answers) {
+      scaling = answer
+      assert.equal(await main.stagePaste('s1', Buffer.alloc(LIMIT + 1), check, scale), null, String(answer))
+    }
+  } finally {
+    scaling = async () => scaledAnswer
+  }
 })
 
 test('a window’s turn carries what it pasted as PNG bytes named by the bridge’s type, in marker order, and nothing it sent itself', async () => {

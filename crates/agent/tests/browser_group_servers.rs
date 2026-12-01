@@ -708,10 +708,10 @@ fn a_looker_naming_the_tabs_group(home: &Scratch) {
 
 /// A delegate's definition narrows the servers its parent holds (DELEGATE-24) by alias. The turn
 /// holds the servers of two groups and is offered the tools of both, and the worker it spawns under
-/// a definition naming `brave-tabs-read` is offered that group's tools and not the other's, though
-/// both are the one program with a different `--group`.
+/// a definition naming `brave-tabs-read` is sent the same list (DELEGATE-35), so the group its
+/// definition left off is narrowed at dispatch and not in the list.
 #[test]
-fn a_worker_whose_definition_names_one_group_is_offered_only_that_groups_tools() {
+fn a_worker_whose_definition_names_one_group_is_sent_its_parents_list() {
     let scratch = Scratch::new("delegate");
     let home = Scratch::new("delegate-home");
     a_looker_naming_the_tabs_group(&home);
@@ -764,8 +764,8 @@ fn a_worker_whose_definition_names_one_group_is_offered_only_that_groups_tools()
         "the worker was not offered the tool of the group its definition named: {delegate:?}"
     );
     assert!(
-        !delegate.contains(&wire("page-read", "read_page")),
-        "the worker was offered the tool of a group its definition left off: {delegate:?}"
+        delegate.contains(&wire("page-read", "read_page")),
+        "the worker's list differs from its parent's, which breaks the shared prefix: {delegate:?}"
     );
 }
 

@@ -57,11 +57,11 @@ use offered::checkouts_share_refs;
 #[cfg(test)]
 use offered::state_withheld;
 pub use offered::{
-    Beside, CORE, Deferred, Named, Running, Scheduling, available, for_delegate, for_planner,
-    offer_advisor, offer_message_session, offer_propose_plan, offer_propose_rule, offer_recall,
-    offer_remember, offer_set_link, offer_tool_loader, offer_web_search, state_confinement,
-    state_read_output_answer, state_vet_content_answer, state_watching_route, state_what_is_beside,
-    state_what_is_held, state_withheld_variables,
+    Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
+    for_planner, offer_advisor, offer_message_session, offer_propose_plan, offer_propose_rule,
+    offer_recall, offer_remember, offer_set_link, offer_tool_loader, offer_web_search,
+    state_confinement, state_read_output_answer, state_vet_content_answer, state_watching_route,
+    state_what_is_beside, state_what_is_held, state_withheld_variables,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -422,6 +422,21 @@ impl RunDirectory {
     }
 }
 
+/// What a delegate's turn was started with: the fixed driver inputs [`delegate_may_call`] decides
+/// from, and the kind's name for the refusal text. None of it comes from a path, an argument or a
+/// result.
+#[derive(Clone, Copy)]
+pub struct DelegateCall<'a> {
+    /// The capabilities the delegate holds.
+    pub capabilities: &'a bravebot_core::capability::CapabilitySet,
+    /// Whether the delegate sits where it may start another.
+    pub may_delegate: bool,
+    /// Whether the delegate works in a checkout.
+    pub in_checkout: bool,
+    /// The delegate's kind, as named in the refusal.
+    pub kind: &'a str,
+}
+
 /// Everything a tool works with that is not the policy.
 ///
 /// Three things, and the second two are new because of the processor: the quarantine, so a
@@ -535,6 +550,12 @@ pub struct Tools<'a> {
     /// [`Tools::delegated`] gives: a narrowing that rested on the offer alone would rest on the
     /// model reading it.
     pub confined_to: Option<&'a [String]>,
+    /// What a delegate's turn was started with, or `None` for a turn that is not a delegate's.
+    ///
+    /// Read by dispatch to refuse a tool the delegate's kind may not call before anything runs
+    /// and before anyone is asked, because a delegate is offered the parent's whole tool list and
+    /// a rule resting on that list alone rests on the model reading it.
+    pub delegate: Option<DelegateCall<'a>>,
     /// The schemas this turn's request offered, which a built-in call's argument names are checked
     /// against before it runs (TOOL-3), or `None` where no request offered a list.
     pub offered: Option<&'a [Tool]>,
@@ -1790,7 +1811,7 @@ fn write_it_yourself(beside: Beside) -> &'static str {
 }
 
 /// What the notice of a checkout a `spawn_agent` call made says about `lsp`, naming it only where
-/// the collecting turn's own list holds it (TOOL-6): a checkout's delegate is never offered `lsp`
+/// the collecting turn's own list holds it (TOOL-6): a checkout's delegate cannot call `lsp`
 /// (CHECKOUT-setup strips it unconditionally), but that is a fact about the delegate, and naming
 /// the tool here is a fact read off the collecting turn's own list instead.
 ///
@@ -2492,6 +2513,19 @@ pub(crate) fn offer_writes(offered: &[Tool]) -> bool {
         .any(|tool| writes_a_file(&tool.function.name))
 }
 
+/// Whether a call to `name` loads a tool this turn holds back: the name is `load_tool` and the
+/// turn holds a built-in back or its server offer is deferred. Dispatch and the brief a delegate is
+/// sent read it, so the brief names `load_tool` as refused only where dispatch refuses it.
+pub(crate) fn loads_a_tool(
+    name: &str,
+    deferred: Option<&Deferred>,
+    mcp: Option<&crate::mcp::Offer>,
+) -> bool {
+    name == "load_tool"
+        && (deferred.is_some_and(Deferred::holds_any)
+            || mcp.is_some_and(|offer| offer.is_deferred()))
+}
+
 /// A tool name without the group some models put in front of it.
 ///
 /// Only the one prefix, and only where something is left after it: this is for a name that means
@@ -3077,15 +3111,27 @@ impl Reading {
 
 /// Whether `call` is one [`read_ahead`] can run for this run: a read of the kind above, which this
 /// run offers and the command line has not taken away, with arguments that are JSON and that the
-/// schema in `offered` declares, so a call [`dispatch_with`] refuses is not read (TOOL-3).
+/// schema in `offered` declares, so a call [`dispatch_with`] refuses is not read (TOOL-3). A
+/// delegate's call must also be one its kind may call ([`delegate_may_call`]), which dispatch
+/// refuses before anything runs.
 pub(crate) fn can_read_ahead(
     call: &ToolCall,
     confined_to: Option<&[String]>,
     offered: Option<&[Tool]>,
+    delegate: Option<DelegateCall<'_>>,
 ) -> bool {
     Reading::named(&call.function.name).is_some_and(|reading| {
         bravebot_core::tool_set::allows(reading.name())
             && confined_to.is_none_or(|offered| offered.iter().any(|tool| tool == reading.name()))
+            && delegate.is_none_or(|delegate| {
+                delegate_may_call(
+                    reading.name(),
+                    delegate.capabilities,
+                    confined_to,
+                    delegate.may_delegate,
+                    delegate.in_checkout,
+                )
+            })
             && call.arguments().is_ok_and(|arguments| {
                 // The mode words the refusal and does not decide whether there is one.
                 undeclared_argument(
@@ -3434,9 +3480,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     // cannot name it and `--tools` cannot take it away. Every name a `tools:` line or `--tools`
     // names is offered in full, and a `tools:` line without `mcpServers:` selects no server, so
     // where either is all the list holds nothing is held back.
-    let loads_a_tool = name == "load_tool"
-        && (tools.deferred.is_some_and(Deferred::holds_any)
-            || tools.mcp.is_some_and(|offer| offer.is_deferred()));
+    let loads_a_tool = loads_a_tool(&name, tools.deferred, tools.mcp);
     let why = why_of(policy, &name, &arguments);
     let call_id = CallId::next();
     reporter.tool_started(
@@ -3459,7 +3503,39 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     tools
         .workspace
         .hold_bypass_reach(tools.reach_facts().for_call(policy, tools.workspace, &name));
+    // The kind of the delegate whose turn this is, where its kind may not call the tool named.
+    // Computed before the match so the arm below holds a plain boolean guard.
+    let refused_to_delegate = match tools.delegate {
+        Some(delegate)
+            if server_tool.is_none()
+                && !loads_a_tool
+                && !matches!(strip_namespace(&name), "write_file" | "edit_file")
+                && !delegate_may_call(
+                    &name,
+                    delegate.capabilities,
+                    tools.confined_to,
+                    delegate.may_delegate,
+                    delegate.in_checkout,
+                ) =>
+        {
+            Some(delegate.kind)
+        }
+        _ => None,
+    };
     let mut produced = match name.as_str() {
+        // A delegate is offered the parent's whole list, so a name its kind may not call is
+        // refused here, before anything runs and before anyone is asked. Decided from the held
+        // capabilities, the tools line, the delegate's place and the tool's name alone.
+        // The write tools keep their own refusal below (DELEGATE-31), which tells the delegate to
+        // put the content in its report.
+        refused if refused_to_delegate.is_some() => {
+            let kind = refused_to_delegate.unwrap_or_default();
+            policy.refuse_tool_outside_a_delegate(kind);
+            Produced::problem(format!(
+                "error: the {kind} delegate may not call {refused}; it can call the other tools it \
+                 was given."
+            ))
+        }
         // A server's tool is not one of this program's, so no definition's `tools:` line names
         // it, and it was offered only where the run holds its server.
         unoffered
@@ -5012,8 +5088,10 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
     let note = note_for(policy, "read_file", &page, |p| {
         tally(p.lines.len(), "line", "lines")
     });
-    let rendered =
-        policy.render_in_place("read_file", &page, |p| render_page(&p, ChangeToken::Shown));
+    let edit_offered = tools.beside.holds(Named::EditFile);
+    let rendered = policy.render_in_place("read_file", &page, |p| {
+        render_page(&p, ChangeToken::Shown, edit_offered)
+    });
     // Without the paging and change token after it, which are the driver's words: a glimpse that
     // counted them would say a file had two more lines than it has, and draw them for a short one.
     let glimpsed = policy.render_in_place("read_file", &page, |p| p.lines.join("\n"));
@@ -5112,7 +5190,7 @@ pub(crate) fn read_into_slot(
         // The note about a decoding is for the planner reading a page. It is not part of the file.
         let decoded = std::mem::replace(&mut page.decoding, bravebot_filetype::Decoding::Utf8)
             != bravebot_filetype::Decoding::Utf8;
-        let mut text = render_page(&page, ChangeToken::Withheld);
+        let mut text = render_page(&page, ChangeToken::Withheld, false);
         // A file that went through a slot used to come back a byte shorter than it went in,
         // because the lines are joined with newlines between them and none after. Every
         // processed file lost its last newline, which the next diff anybody reads calls
@@ -5207,7 +5285,8 @@ fn materialise_held<S: Sink>(
                         None => read_into_slot(workspace, path),
                     }
                     .map_err(|e| {
-                        let (said, remedy) = describe_for(&e, &slot.to_string(), nobody_to_ask);
+                        let (said, remedy) =
+                            describe_for(&e, &slot.to_string(), nobody_to_ask, Beside::every());
                         escaped = remedy;
                         said
                     })
@@ -5507,7 +5586,18 @@ fn workspace_failure<S: Sink>(
     e: &crate::workspace::WorkspaceError,
     named: &str,
 ) -> String {
-    let (said, remedy) = describe_for(e, named, policy.nobody_to_ask());
+    workspace_failure_beside(policy, tool, field, e, named, Beside::every())
+}
+
+fn workspace_failure_beside<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    tool: &str,
+    field: &str,
+    e: &crate::workspace::WorkspaceError,
+    named: &str,
+    beside: Beside,
+) -> String {
+    let (said, remedy) = describe_for(e, named, policy.nobody_to_ask(), beside);
     if let Some(remedy) = remedy {
         record_confinement_refusal(policy, &format!("{tool}.{field}"), named, remedy);
     }
@@ -5537,10 +5627,11 @@ fn describe_for(
     e: &crate::workspace::WorkspaceError,
     named: &str,
     nobody_to_ask: bool,
+    beside: Beside,
 ) -> (String, Option<crate::workspace::Remedy>) {
     use crate::workspace::WorkspaceError;
     let WorkspaceError::Escapes { path, remedy } = e else {
-        return (e.describe(named), None);
+        return (e.describe_beside(named, beside), None);
     };
     match nobody_to_ask
         .then(|| remedy.when_nobody_can_be_asked())
@@ -5551,10 +5642,10 @@ fn describe_for(
                 path: path.clone(),
                 remedy: instead,
             }
-            .describe(named);
+            .describe_beside(named, beside);
             (format!("{said}{NOBODY_TO_ASK}"), Some(instead))
         }
-        None => (e.describe(named), Some(*remedy)),
+        None => (e.describe_beside(named, beside), Some(*remedy)),
     }
 }
 
@@ -5770,7 +5861,14 @@ fn write_refused<S: Sink>(
     };
     Produced::problem(format!(
         "error: {}{way_out}",
-        workspace_failure(policy, tool, path_field(destination), e, shown_path)
+        workspace_failure_beside(
+            policy,
+            tool,
+            path_field(destination),
+            e,
+            shown_path,
+            tools.beside
+        )
     ))
 }
 
@@ -6039,7 +6137,7 @@ fn put_references_through(
 ///
 /// The counts matter more than they look: a model handed a silent window of a large file
 /// will answer as though it read the whole thing.
-fn render_page(page: &Page, token: ChangeToken) -> String {
+fn render_page(page: &Page, token: ChangeToken, edit_offered: bool) -> String {
     let mut notes = Vec::new();
 
     if !page.lines.is_empty() && (page.first_line > 1 || page.next_line().is_some()) {
@@ -6058,8 +6156,13 @@ fn render_page(page: &Page, token: ChangeToken) -> String {
     }
     // A reading of the file and not its bytes, said so the planner does not take an edit of it to
     // be possible: a read that is written back is of the file's own text only (READ-3).
+    // `edit_file` is named only where the turn's list holds it (TOOL-6).
     if let Some(how) = decoding_note(page.decoding) {
-        notes.push(format!("{how}, so edit_file cannot change this file"));
+        if edit_offered {
+            notes.push(format!("{how}, so edit_file cannot change this file"));
+        } else {
+            notes.push(how.to_string());
+        }
     }
     if token == ChangeToken::Shown {
         notes.push(format!("change token {}", page.change_token));
@@ -11071,14 +11174,9 @@ fn request_path<S: Sink, C: Confirmer>(
             let access = if write { "read and write" } else { "read" };
             let file_tools = match opened {
                 None => String::new(),
-                Some((_, Ok(true))) => " The file tools (read_file, write_file, edit_file, \
-                     list_files, search) reach it too, and no delegate is given a checkout while \
-                     it is open, so do not ask the person to run /add-dir for it."
-                    .to_string(),
-                Some((_, Ok(false))) => " The file tools (read_file, write_file, edit_file, \
-                     list_files, search) reach it too, so do not ask the person to run /add-dir \
-                     for it."
-                    .to_string(),
+                Some((_, Ok(checkout_blocked))) => {
+                    request_path_file_tools_note(tools.beside, checkout_blocked)
+                }
                 Some((_, Err(reason))) => format!(
                     " The file tools do not reach it: /add-dir would refuse it, because it {reason}."
                 ),
@@ -11097,6 +11195,45 @@ fn request_path<S: Sink, C: Confirmer>(
         crate::confirm::Decision::Reject => Produced::problem(
             "refused: the person declined, or nobody was there to ask. Nothing was granted.",
         ),
+    }
+}
+
+/// What `request_path` says about the offered file tools after a grant opens the directory for them
+/// (TOOL-6). Names only the file tools on `beside`, so a turn without some or all of them is not
+/// pointed at tools it cannot call.
+fn request_path_file_tools_note(beside: Beside, checkout_blocked: bool) -> String {
+    let held: Vec<&str> = [
+        (Named::ReadFile, "read_file"),
+        (Named::WriteFile, "write_file"),
+        (Named::EditFile, "edit_file"),
+        (Named::ListFiles, "list_files"),
+        (Named::Search, "search"),
+    ]
+    .into_iter()
+    .filter_map(|(named, label)| beside.holds(named).then_some(label))
+    .collect();
+
+    if held.is_empty() {
+        return if checkout_blocked {
+            " No delegate is given a checkout while it is open, so do not ask the person to run \
+             /add-dir for it."
+                .to_string()
+        } else {
+            " Do not ask the person to run /add-dir for it.".to_string()
+        };
+    }
+
+    let names = held.join(", ");
+    if checkout_blocked {
+        format!(
+            " The file tools ({names}) reach it too, and no delegate is given a checkout while it \
+             is open, so do not ask the person to run /add-dir for it."
+        )
+    } else {
+        format!(
+            " The file tools ({names}) reach it too, so do not ask the person to run /add-dir for \
+             it."
+        )
     }
 }
 
@@ -11189,10 +11326,12 @@ fn unconfined_accepted<S: Sink>(
     }
 }
 
-/// Whether the planner may be pointed at `'unconfined': true`: where [`unconfined_accepted`] holds
-/// and the front end can ask about the line.
+/// Whether the planner may be pointed at `'unconfined': true`: where `run` is offered,
+/// [`unconfined_accepted`] holds, and the front end can ask about the line.
 fn unconfined_is_offered<S: Sink>(policy: &Policy<'_, S>, tools: &Tools<'_>) -> bool {
-    tools.asks_about_unconfined && unconfined_accepted(policy, tools).is_ok()
+    tools.beside.holds(Named::Run)
+        && tools.asks_about_unconfined
+        && unconfined_accepted(policy, tools).is_ok()
 }
 
 /// What a planner whose write was refused for leaving the workspace is told it can do instead, or
@@ -16236,7 +16375,7 @@ fn lsp<S: Sink, C: Confirmer + ?Sized>(
     };
 
     let answer = crate::lsp::without_denied(answer, &root, tools.workspace, policy);
-    let described = crate::lsp::describe(operation, &answer, &root);
+    let described = crate::lsp::describe_beside(operation, &answer, &root, tools.beside);
     let found = answer.locations.len();
 
     // The text is the half that is content, and nothing here labels it by the path this call
@@ -17290,6 +17429,9 @@ mod tests {
 
     /// What a delegate is offered and what `spawn_agent` accepts.
     mod delegate_offers;
+
+    /// A delegate naming a tool its kind lacks is refused at dispatch.
+    mod delegate_refusal;
 
     /// The descriptions of the tools, which name only the tools the list holds.
     mod tool_descriptions;

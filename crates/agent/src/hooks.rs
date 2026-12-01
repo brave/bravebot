@@ -700,6 +700,63 @@ impl Drop for Watching {
     }
 }
 
+/// A [`Watching`] whose sentences are handed to a sink on a thread of their own, for an interface
+/// that has nowhere to draw them as they come (HOOK-2, HOOK-7).
+///
+/// The sink is called with what the entries said, each time something was said and never with
+/// nothing, and once more after the stop is seen, so what was left is delivered before the thread
+/// ends. It decides nothing from a hook's output (HOOK-6): the sentences are the driver's own and
+/// reach the sink as they are, and the only thing tested is whether there are any.
+///
+/// Dropping it asks the looks to stop and waits for the thread that collects what the hooks said.
+/// It does not wait for a hook that is running, which ends at its own bound (HOOK-7), and a pass
+/// of the looks already under way may finish.
+pub struct Looking {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Looking {
+    /// How often what the entries said is collected and handed to the sink.
+    const COLLECTING: Duration = Duration::from_millis(50);
+
+    /// Begin looking, or `None` where `watched` keeps no entry.
+    pub fn begin(
+        watched: FileChanged,
+        mut sink: impl FnMut(Vec<String>) + Send + 'static,
+    ) -> Option<Self> {
+        let watching = Watching::begin(watched)?;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let asked = std::sync::Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            loop {
+                let ending = asked.load(std::sync::atomic::Ordering::Relaxed);
+                let said = watching.said();
+                if !said.is_empty() {
+                    sink(said);
+                }
+                if ending {
+                    return;
+                }
+                std::thread::sleep(Self::COLLECTING);
+            }
+        });
+        Some(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            drop(thread.join());
+        }
+    }
+}
+
 /// One edge of a hook running, for whoever is drawing the wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Watch<'a> {

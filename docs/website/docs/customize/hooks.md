@@ -70,6 +70,14 @@ one window run it once, and it does not run again until 5 seconds after the last
 starts and the model is told nothing. The command is told the moment and not the path, so one
 command for two files is two entries. Up to 8 entries are kept, and the looks end when you leave.
 
+A session in lines looks too, from the end of its startup questions until its input ends, while it
+waits for input and during turns. The desktop app, an editor over ACP and the local host look from
+a session's first turn until you close it. A relative `path` there is read against the directory that
+session opened in. Each session looks for itself, so two sessions that watch the same file run the
+hook twice for one change. A one-shot run and a session in the background look at no file. Only
+your own entries are watched outside the full-screen interface, so a plugin's `file-changed` entry
+fires in the full-screen interface alone.
+
 Two entries on one moment are two commands, run one after the other in the order the file lists them.
 A word this build does not fire declares no hook and leaves the rest of the file in force.
 
@@ -130,6 +138,11 @@ process waits up to ten seconds for the hook. `session-ended` runs after the tur
 when you closed the session has ended. If a `session-started` hook cannot be started, the first turn
 says so. A `session-ended` hook that cannot be started has nowhere to say so, because the session is
 already closed.
+
+If a `file-changed` hook cannot be started or goes wrong, a session in lines writes it to standard
+error within a moment, and what is left when the input ends is written then. In the desktop app, an
+editor or the local host it is said with the end of the next turn. Anything still unsaid when you
+close the session is not said.
 
 ## Hooks from a plugin
 
@@ -290,9 +303,13 @@ since you mistyped its path.
 - **A plugin's `file-changed` question waits while you have a draft in the input box.**
 - **The desktop app and ACP cannot approve a plugin hook,** so none runs there.
 
-- **`file-changed` fires in the full-screen interface alone.** A session in lines, a one-shot run, the
-  desktop app, an editor over ACP and the local host look at no file, so an entry for it fires nowhere
-  else.
+- **A one-shot run looks at no file.** A session in the background looks at none either, and a
+  plugin's `file-changed` entry fires in the full-screen interface alone.
+- **One change runs a hook once for each open session.** Each session looks for itself, so two
+  sessions in one app window, or in one directory, run the same hook twice for one change.
+- **A `file-changed` hook's trouble in the desktop app, an editor or the local host is said at the end
+  of the next turn or not at all.** At most 64 sentences are held, and later ones are dropped. What
+  is unsaid when you close the session, or after its last turn, is lost. A hook that must be known to have run writes a file.
 - **A command that writes the file it watches runs about every 5 seconds.** Only the gap between runs
   and your own command stop it.
 - **A change is noticed by looking.** A file written and put back to the same size and modification

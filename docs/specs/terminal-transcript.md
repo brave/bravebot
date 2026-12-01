@@ -137,8 +137,7 @@ puts a copy to the person ([VET-4](tools/vet-content.md#VET-4)). The second row 
 the run was offered: it gives both ways where `write_file` and `vet_content` are offered, the one
 that is offered where only one is, and says there is no way to open the picture where neither is. A
 turn addressed to a definition is offered the tools the definition names
-([ADDRESS-7](addressing-a-definition.md#ADDRESS-7)), and the command line can leave tools out. A
-delegate is never offered `vet_content` and nobody can ask it for anything, so the rows for a
+([ADDRESS-7](addressing-a-definition.md#ADDRESS-7)), and the command line can leave tools out. A delegate cannot call `vet_content`, which its list holds and a call to it refuses at dispatch ([DELEGATE-35](delegation.md#DELEGATE-35)), and nobody can ask it for anything, so the rows for a
 picture it holds say what its tools can do instead: that it can write the picture to a file the
 person opens where it is offered `write_file`, and that there is no way to open it where it is not.
 The rows come from

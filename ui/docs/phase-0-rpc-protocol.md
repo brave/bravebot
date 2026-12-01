@@ -1057,6 +1057,28 @@ window shows it as it stands. `bytes` that is not a whole number is `bad_request
 process calls it when it stages a paste, once for the picture as it came off the clipboard and
 again once it is re-encoded, and the renderer cannot.
 
+#### `pastes.scale`
+
+```json
+{ "id": 14, "method": "pastes.scale", "params": { "data": "iVBORw0KGgo…" } }
+→ { "ok": true, "media": "image/png", "noun": "Image", "data": "iVBORw0KGgo…", "bytes": 1843201 }
+
+{ "id": 15, "method": "pastes.scale", "params": { "data": "iVBORw0KGgo…" } }
+→ { "ok": false, "note": "that picture is 23.1 MB, and a paste carries at most 10.0 MB" }
+```
+
+A pasted picture over the cap `pastes.check` holds a paste to, scaled down the way the terminal
+scales one (PASTE-6). `data` is the picture as it came off the clipboard, as standard base64. The
+bridge calls `bravebot_agent::picture::pasted_within_cap`, the function the terminal's clipboard
+reader calls: the picture is decoded within the agent's decode limits, scaled so its longest side
+is at most 2048 pixels and re-encoded as PNG. When the result is within the cap the answer is
+`ok: true` with `media` and `noun` as `pastes.check` gives them, `data` the scaled PNG as standard
+base64 and `bytes` its length. When the picture will not decode or is still over the cap, `note` is
+the terminal's note at the size the picture was pasted at, in `en-US`. Data that would decode to
+more than 64 MiB (`MAX_SCALABLE_PICTURE_BYTES`, the ceiling a dropped picture is read to) is
+answered with that note without being decoded. `data` that is missing, not a string, not base64 or
+empty is `bad_request`. It is for clipboard bytes that `pastes.check` says are over the cap.
+
 #### `pastes.clean`
 
 ```json
@@ -1294,7 +1316,9 @@ instead. The flag exists so the client can be written once against both.
 `{ "build": "…", "version": "0.1.0", "home": "/Users/me/.bravebot",
 "configured": true, "defaultModel": "…" }`. `version` is the bridge package
 version; `home` and `defaultModel` may be null. Sent as the
-`agent.ready` event at startup and also available as a request.
+`agent.ready` event at startup and also available as a request. The event is sent once, and the
+desktop app can start the agent before its page has a listener, so the page takes `build` and
+`configured` from the `agent.info` answer it asks for at start as well as from the event.
 
 #### `schedule.command`
 
@@ -1340,6 +1364,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 |---|---|---|
 | `agent.ready` | `{ build, version, home, configured, defaultModel }` | startup, no `session` |
 | `turn.started` | `{ turn, mode }` | `turn.send` accepted |
+| `session.mode` | `{ permissionMode }` | a running turn changed the session's mode, for example when a plan was approved (MODE-14) |
 | `turn.interjected` | `{ prompt }` | the planner was given the oldest line sent with `turn.interject` |
 | `enhance.done` | `{ status, text?, removed?, limit?, message? }` | what a `session.enhance` came back with: `ready` (`text`, and `removed` characters that draw as nothing taken out), `untrusted`, `unusable` (empty or past `limit` characters), `stopped`, or `failed` (`message`) |
 | `aside.done` | `{ status, question, recap, answer?, kept?, message? }` | what a `session.btw` or `session.recap` came back with: `answered` (`answer`, and `kept`, whether the record keeps it), `stopped`, or `failed` (`message`). `question` is the row's label: the person's question, or `/recap` for a recap |
@@ -1766,8 +1791,8 @@ be opened is. The local host and the ACP server put none of these questions.
   import and skills authoring have no dedicated UI. `bravebot mcp` in a terminal does the first.
 - File browsing, previews and attachments are Electron IPC features, not RPC methods. `@`
   completion is `mentions.offer` and `mentions.named`, what a dropped file is comes from
-  `drops.classify`, whether a paste fits from `pastes.check`, and pasted text with its hidden
-  characters removed from `pastes.clean`.
+  `drops.classify`, whether a paste fits from `pastes.check`, a paste over the cap scaled down
+  from `pastes.scale`, and pasted text with its hidden characters removed from `pastes.clean`.
 - One `bravebot-rpc` process has one client. There is no multi-client transport.
 
 ---
@@ -2156,7 +2181,14 @@ Still open:
   and a fork does not take its parent's (MODE-10). The key from auto goes to `ask`, since a window has
   no bypassing. The bridge behind ACP and the one behind the local host open every session in `ask`,
   so a `session.new` reply from either says `ask` as `permissionMode` (ACP-7, HOST-2).
-- `turn.started` and `manifest.started` carry `mode`, the mode the turn or run started in.
+- `turn.started` and `manifest.started` carry `mode`, the mode the turn or run started in. The window
+  takes `turn.started`'s `mode` as the session's mode.
+- The `session.mode` event, `{ permissionMode }`, is sent whenever a running turn's mode changes, for
+  example when a plan is approved (MODE-14). It has the shape of the `session.mode` reply, and the
+  window applies it the same way. It is sent once for each change: after the `tool.finished` of the
+  call that made it, otherwise before the next `phase`, and at the latest before `turn.done` or
+  `turn.error`. A delegate's plan approval changes no mode, so it sends nothing. A `session.mode`
+  request made while a turn runs is followed by this event with the value the reply named.
 - `session.sandbox` takes `session` and `mode`, one of `strict`, `read-only` or `workspace-write`, and answers
   `{ sandboxMode }`. `off`, and any other word, is `bad_request`: a window has no line that shows
   its programs are unconfined (SANDBOX-22). A mode looser than the managed file's `sandbox.mode` pin

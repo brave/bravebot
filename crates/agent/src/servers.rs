@@ -1411,10 +1411,61 @@ fn temporary_directory_in_no_repository() -> Option<PathBuf> {
 
 /// A new directory under a temporary directory no repository holds, for a test to declare a
 /// server's directory in. The scratch directory under `target/` is inside this checkout. `None`
-/// where no temporary directory of the host's is outside a repository.
+/// where no temporary directory of the host's is outside a repository. The path is the place
+/// itself, with its links followed (`/var` is a link on macOS), since a declared directory that
+/// leads elsewhere than its spelling is refused (SERVERS-10).
 #[cfg(test)]
 pub(crate) fn outside_any_repository(name: &str) -> Option<PathBuf> {
     crate::testutil::no_repository::outside_any_repository(name, repository_holding)
+        .map(|made| made.canonicalize().unwrap_or(made))
+}
+
+/// The place the declared directory `declared` is, which is the one place the plan judges and the
+/// start grants (SERVERS-10). A name that leads to no directory is refused, and so is one that
+/// leads somewhere else than its own spelling: `mcp add` stores the place already resolved, so a
+/// stored name that now resolves to another place is a directory that became a link since it was
+/// approved, and a name written by hand through a link is refused the same way. The refusal names
+/// where the name leads.
+fn resolved_directory(declared: &str) -> Result<PathBuf, String> {
+    let resolved = Path::new(declared)
+        .canonicalize()
+        .ok()
+        .filter(|resolved| resolved.is_dir())
+        .ok_or_else(|| t!(servers_directory_not_found, path = shown(declared)))?;
+    let plain = |path: PathBuf| bravebot_sandbox::rules::without_verbatim_prefix(path);
+    match plain(resolved.clone()) == plain(PathBuf::from(declared)) {
+        true => Ok(resolved),
+        false => Err(t!(
+            servers_directory_linked,
+            path = shown(declared),
+            resolved = shown(&resolved.display().to_string())
+        )),
+    }
+}
+
+/// Whether `directory`, a place [`resolved_directory`] found, still leads to itself: no part of
+/// its name has become a link or been removed since.
+fn holds(directory: &Path) -> bool {
+    directory
+        .canonicalize()
+        .is_ok_and(|resolved| resolved == directory && resolved.is_dir())
+}
+
+/// Why a server is not started in `directory`, which is not the place it was judged at or is in a
+/// credential location, or `None` where it may be.
+fn directory_refused(directory: &Path) -> Option<String> {
+    directory_moved(directory).or_else(|| directory_in_credentials(directory))
+}
+
+/// Why a server is not started where its directory is no longer the place it was judged at, or
+/// `None` while it is.
+fn directory_moved(directory: &Path) -> Option<String> {
+    (!holds(directory)).then(|| {
+        t!(
+            servers_directory_moved,
+            path = shown(&directory.display().to_string())
+        )
+    })
 }
 
 /// Why a server is given no directory inside `repository`.
@@ -1695,13 +1746,14 @@ fn planned(
         false => Vec::new(),
     };
     let program = resolve(named, path.as_deref(), &searched, &pathext)?;
+    let directory = directory.as_deref().map(resolved_directory).transpose()?;
     Ok(Plan::Stdio {
         program,
         arguments: arguments.to_vec(),
         variables,
         searched,
         reads: reads.iter().map(PathBuf::from).collect(),
-        directory: directory.as_ref().map(PathBuf::from),
+        directory,
         declared: declaration.digest(),
         timeouts: declaration.timeouts(),
         tools: tools.clone(),
@@ -1738,7 +1790,10 @@ pub fn unreached(
         }) => (program, searched),
         _ => (PathBuf::from(&argv[0]), Vec::new()),
     };
-    let directory = directory.as_deref().map(Path::new);
+    let directory = directory
+        .as_deref()
+        .and_then(|declared| resolved_directory(declared).ok());
+    let directory = directory.as_deref();
     let Some(policy) =
         confinement_here(&program, &searched, &[], directory, &temporary_directory())
     else {
@@ -1798,6 +1853,21 @@ pub fn foreseen(
     hosts: Option<&Hosts>,
     environment: &dyn Fn(&str) -> Option<OsString>,
 ) -> Foreseen {
+    match planned(declaration, environment) {
+        Ok(plan) => foreseen_plan(alias, plan, home, network, hosts),
+        Err(reason) => Foreseen::Unstarted(t!(servers_not_reached, alias = alias, reason = reason)),
+    }
+}
+
+/// [`foreseen`] for a plan already made, which a launch would start once the directory it
+/// carries is checked again.
+fn foreseen_plan(
+    alias: &str,
+    plan: Plan,
+    home: &Home,
+    network: bravebot_sandbox::network::Network,
+    hosts: Option<&Hosts>,
+) -> Foreseen {
     let Plan::Stdio {
         program,
         searched,
@@ -1806,12 +1876,7 @@ pub fn foreseen(
         declared,
         allowed_hosts,
         ..
-    } = (match planned(declaration, environment) {
-        Ok(plan) => plan,
-        Err(reason) => {
-            return Foreseen::Unstarted(t!(servers_not_reached, alias = alias, reason = reason));
-        }
-    })
+    } = plan
     else {
         return Foreseen::Remote;
     };
@@ -1823,6 +1888,9 @@ pub fn foreseen(
             alias = alias,
             reason = in_a_repository(directory, &repository)
         ));
+    }
+    if let Some(reason) = directory.as_deref().and_then(directory_refused) {
+        return Foreseen::Unstarted(t!(servers_not_reached, alias = alias, reason = reason));
     }
     let state = state_directory(home);
     reads.retain(|file| state.as_ref().is_none_or(|state| !file.starts_with(state)));
@@ -3329,6 +3397,10 @@ fn start_under(
                     }
                     None => unreachable!("a sandbox is looked for wherever a local server is"),
                 };
+                if let Some(reason) = directory.as_deref().and_then(directory_refused) {
+                    notes.push(t!(servers_not_reached, alias = alias, reason = reason).to_string());
+                    continue;
+                }
                 let (own, throwaway) = match own_home(home, &declared) {
                     Ok(made) => made,
                     Err((place, error)) => {
@@ -4153,6 +4225,35 @@ fn at_home(variables: Variables, own: &Path) -> Variables {
     }
 }
 
+/// The credential location `directory` is or lies inside, if any (SANDBOX-18). The path is compared
+/// without the verbatim prefix a Windows resolution carries, as the locations are.
+fn credential_location(
+    prelude: Prelude,
+    directory: &Path,
+    home: Option<&Path>,
+    moved: Option<&Path>,
+) -> Option<PathBuf> {
+    let plain = bravebot_sandbox::rules::without_verbatim_prefix(directory.to_path_buf());
+    crate::confine::reaching_credentials(prelude, home, moved, std::iter::once(&plain))
+        .map(|(_, location)| location)
+}
+
+/// Why a server is not started where its directory is or lies inside a credential location of this
+/// machine, or `None` where it does not or there is no confinement base to judge against.
+fn directory_in_credentials(directory: &Path) -> Option<String> {
+    let location = credential_location(
+        Prelude::current()?,
+        directory,
+        crate::home::profile().as_deref(),
+        crate::home::directory().as_deref(),
+    )?;
+    Some(t!(
+        servers_directory_credentials,
+        path = shown(&directory.display().to_string()),
+        location = shown(&location.display().to_string())
+    ))
+}
+
 /// What a local server may reach, or `None` on a platform with no base to build it on.
 ///
 /// The platform's base rows with no home directory given, so none of a person's own files is among
@@ -4185,7 +4286,8 @@ fn confinement(
     moved: Option<&Path>,
     developer: Option<&Path>,
 ) -> Option<SandboxPolicy> {
-    let mut policy = base(prelude?, temporary, developer, None);
+    let prelude = prelude?;
+    let mut policy = base(prelude, temporary, developer, None);
     let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let own = canonical(own);
     policy = policy.allow_read(&own).allow_write(&own);
@@ -4201,13 +4303,22 @@ fn confinement(
         }
     }
     Some(match directory {
-        Some(directory) => {
-            let directory = canonical(directory);
+        // The directory is the place `plan_of` judged. A name that no longer leads there is not
+        // granted at wherever it leads now, and on Linux the backend opens it without following a
+        // link, so one put there after this check is refused as well. One that lies inside a
+        // credential location is not granted either, as a stage's rows are not (SANDBOX-18);
+        // `start_under` and `foreseen` say so first through [`directory_in_credentials`].
+        Some(directory)
+            if holds(directory)
+                && credential_location(prelude, directory, home, moved).is_none() =>
+        {
             policy
-                .allow_read(&directory)
-                .allow_write(&directory)
+                .allow_read(directory)
+                .allow_write(directory)
+                .not_through_a_link(directory)
                 .starting_in(directory)
         }
+        Some(_) => return None,
         None => policy.starting_in(temporary),
     })
 }
@@ -5467,6 +5578,692 @@ mod tests {
             ]
         );
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A stdio declaration of `program` with `directory`. A path that is not UTF-8 or a
+    /// declaration that does not build is a broken fixture, so this does not return a result.
+    #[cfg(unix)]
+    fn stdio_declared_in(directory: &Path, program: &Path) -> Declaration {
+        Declaration::stdio(
+            words(&[program.to_str().unwrap()]),
+            Vec::new(),
+            Some(directory.display().to_string()),
+        )
+        .unwrap()
+    }
+
+    /// A declared directory in no repository, planned, and the plan it gave.
+    #[cfg(unix)]
+    fn planned_in(directory: &Path, program: &Path) -> Result<Plan, Unstarted> {
+        plan_of(
+            &stdio_declared_in(directory, program),
+            &Managed::default(),
+            &|_| None,
+            Prelude::current(),
+        )
+    }
+
+    /// SERVERS-10, #4596: the directory a server is granted is the one that was judged. The plan
+    /// carries the place the declared name led to when it was judged, and a name that is a link to
+    /// somewhere else by the time the policy is built is given no row. The regression it
+    /// rejects: `confinement` resolving the carried name again and granting what it now leads
+    /// to. The first policy is the control that the directory is granted while it is the same
+    /// one.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    fn a_declared_directory_that_became_a_link_after_it_was_judged_is_not_granted() {
+        if Prelude::current().is_none() {
+            return;
+        }
+        let Some(root) = outside_any_repository("cli-servers-directory-relinked") else {
+            return;
+        };
+        let program = installed(&root.join("bin"), "weather-mcp");
+        let own = root.join("own");
+        let judged = root.join("judged");
+        let elsewhere = root.join("elsewhere");
+        for directory in [&own, &judged, &elsewhere] {
+            std::fs::create_dir_all(directory).expect("a directory in no repository");
+        }
+        let elsewhere = elsewhere.canonicalize().expect("resolves");
+
+        let Ok(Plan::Stdio {
+            directory,
+            searched,
+            ..
+        }) = planned_in(&judged, &program)
+        else {
+            panic!("a directory in no repository was refused");
+        };
+        let policy =
+            |directory: Option<&Path>| confinement_here(&program, &searched, &[], directory, &own);
+        let before = policy(directory.as_deref()).expect("a policy");
+        let judged = judged.canonicalize().expect("resolves");
+        assert!(reads(&before, &judged) && writes(&before, &judged));
+        assert_eq!(before.starting_in.as_deref(), Some(judged.as_path()));
+        assert!(
+            before.not_through_a_link.contains(&judged),
+            "the backend is not told to refuse the name if it becomes a link"
+        );
+        std::fs::remove_dir_all(&judged).expect("remove the judged directory");
+        std::os::unix::fs::symlink(&elsewhere, &judged).expect("link it elsewhere");
+
+        match policy(directory.as_deref()) {
+            None => {}
+            Some(after) => {
+                assert!(!reads(&after, &elsewhere), "the link's target is read");
+                assert!(!writes(&after, &elsewhere), "the link's target is written");
+                assert_ne!(after.starting_in.as_deref(), Some(elsewhere.as_path()));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, #4596: a directory that cannot be resolved to a directory is refused when the
+    /// plan is made, and is not left as the name it was declared with to be granted later. The
+    /// regression it rejects: keeping the declared name where nothing resolves.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    fn a_declared_directory_that_leads_nowhere_is_refused() {
+        let Some(root) = outside_any_repository("cli-servers-directory-absent") else {
+            return;
+        };
+        let program = installed(&root.join("bin"), "weather-mcp");
+        let file = root.join("a-file");
+        std::fs::write(&file, "x").expect("a file");
+        for declared in [root.join("absent"), file] {
+            assert_eq!(
+                planned_in(&declared, &program).err(),
+                Some(Unstarted::Unplanned(t!(
+                    servers_directory_not_found,
+                    path = shown(&declared.display().to_string())
+                ))),
+                "{}",
+                declared.display()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, #4596: a name that leads elsewhere than its own spelling is refused with the
+    /// place it leads to, whether that is a directory in no repository or a repository, so the
+    /// plan never judges or grants a place the declaration does not name. A hand-written
+    /// declaration through a link is refused for the same reason. The controls are the places
+    /// themselves: the one in no repository is planned and carries itself, and the repository is
+    /// refused as one. The regression it rejects: following the link at planning, which judges the
+    /// target and grants it under a name nobody approved.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    fn a_declared_directory_that_leads_elsewhere_than_its_name_is_refused() {
+        if Prelude::current().is_none() {
+            return;
+        }
+        let Some(root) = outside_any_repository("cli-servers-directory-to-repository") else {
+            return;
+        };
+        let program = installed(&root.join("bin"), "weather-mcp");
+        let plain = root.join("plain");
+        let repository = root.join("repository");
+        std::fs::create_dir_all(&plain).expect("a directory in no repository");
+        std::fs::create_dir_all(repository.join(".git")).expect("a repository");
+        let linked = root.join("linked");
+        std::os::unix::fs::symlink(&plain, &linked).expect("link");
+        assert!(
+            matches!(
+                planned_in(&plain, &program),
+                Ok(Plan::Stdio { directory: Some(ref held), .. }) if *held == plain
+            ),
+            "control"
+        );
+        let refused = |declared: &Path, leads_to: &Path| {
+            Some(Unstarted::Unplanned(t!(
+                servers_directory_linked,
+                path = shown(&declared.display().to_string()),
+                resolved = shown(&leads_to.display().to_string())
+            )))
+        };
+        assert_eq!(
+            planned_in(&linked, &program).err(),
+            refused(&linked, &plain)
+        );
+
+        assert_eq!(
+            planned_in(&repository, &program).err(),
+            Some(Unstarted::Unplanned(in_a_repository(
+                &repository,
+                &repository
+            )))
+        );
+        std::fs::remove_file(&linked).expect("unlink");
+        std::os::unix::fs::symlink(&repository, &linked).expect("relink");
+        assert_eq!(
+            planned_in(&linked, &program).err(),
+            refused(&linked, &repository)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, #4596: a plan made before its directory, or a directory above it, became a link
+    /// is not started: `start_under` names why and starts nothing. The control is the same plan
+    /// with nothing moved, which is not refused for its directory. The regression it rejects:
+    /// granting the name that was carried in the plan without comparing it with where it leads at
+    /// the start.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    fn a_plan_whose_directory_or_ancestor_became_a_link_is_not_started() {
+        if Prelude::current().is_none() || !bravebot_sandbox::confinement_works_here() {
+            eprintln!("SKIPPED (no confinement here)");
+            return;
+        }
+        let Some(root) = outside_any_repository("cli-servers-directory-start") else {
+            return;
+        };
+        let program = installed(&root.join("bin"), "weather-mcp");
+        let state = root.join("state");
+        std::fs::create_dir_all(&state).expect("state");
+        let home = Home {
+            directory: Some(state),
+            writable: true,
+        };
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("inside")).expect("elsewhere");
+        let planned = |directory: &Path| {
+            let Ok(Plan::Stdio { .. }) = planned_in(directory, &program) else {
+                panic!("{} was refused", directory.display());
+            };
+        };
+        let started = |directory: &Path| {
+            let plan = Plan::Stdio {
+                program: program.clone(),
+                arguments: Vec::new(),
+                variables: Variables::new(),
+                searched: Vec::new(),
+                reads: Vec::new(),
+                directory: Some(directory.to_path_buf()),
+                declared: digested(&["weather-mcp"]),
+                timeouts: Timeouts::default(),
+                tools: Vec::new(),
+                exclude_tools: Vec::new(),
+                allowed_hosts: None,
+                ask_every_call: false,
+                choice_arguments: ChoiceArguments::new(),
+                apply_arguments: Default::default(),
+                covered_tools: Default::default(),
+            };
+            let mut notes = Vec::new();
+            start_under(
+                None,
+                (Network::Open, None),
+                vec![("weather".to_string(), plan)],
+                &home,
+                Stream::Null,
+                &mut notes,
+                &mut Vec::new(),
+            );
+            notes
+        };
+        let moved = |directory: &Path| {
+            vec![
+                t!(
+                    servers_not_reached,
+                    alias = "weather",
+                    reason = t!(
+                        servers_directory_moved,
+                        path = shown(&directory.display().to_string())
+                    )
+                )
+                .to_string(),
+            ]
+        };
+
+        // The directory itself.
+        let judged = root.canonicalize().expect("resolves").join("judged");
+        std::fs::create_dir_all(&judged).expect("judged");
+        planned(&judged);
+        assert!(!started(&judged).contains(&moved(&judged)[0]), "control");
+        std::fs::remove_dir_all(&judged).expect("remove");
+        std::os::unix::fs::symlink(elsewhere.join("inside"), &judged).expect("link");
+        assert_eq!(started(&judged), moved(&judged));
+
+        // A directory above it.
+        let above = root.canonicalize().expect("resolves").join("above");
+        std::fs::create_dir_all(above.join("inside")).expect("above");
+        planned(&above.join("inside"));
+        std::fs::remove_dir_all(&above).expect("remove");
+        std::os::unix::fs::symlink(&elsewhere, &above).expect("link");
+        assert_eq!(started(&above.join("inside")), moved(&above.join("inside")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, SANDBOX-18, #4596: a declared directory that is or lies inside a credential
+    /// location of the person's home is given no row, as a stage's rows are not, and a directory in
+    /// the same home beside those is given its rows. The regression it rejects: a grant that
+    /// compares the directory with nothing but the link check, which gives a server read and write
+    /// on `~/.ssh` once someone declares it.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    fn a_declared_directory_inside_a_credential_location_is_given_no_row() {
+        let root = scratch("cli-servers-directory-credentials");
+        let home = root.join("home");
+        let program = installed(&root.join("bin"), "weather-mcp");
+        let own = root.join("own");
+        for directory in [
+            home.join(".ssh"),
+            home.join(".ssh/keys"),
+            home.join("project"),
+            own.clone(),
+        ] {
+            std::fs::create_dir_all(&directory).expect("a directory");
+        }
+        let policy = |directory: &Path| {
+            confinement(
+                Some(Prelude::Linux),
+                &program,
+                &[],
+                &[],
+                Some(directory),
+                &own,
+                &root.join("tmp"),
+                Some(&home),
+                None,
+                None,
+            )
+        };
+
+        assert!(policy(&home.join("project")).is_some(), "control");
+        assert!(policy(&home.join(".ssh")).is_none());
+        assert!(policy(&home.join(".ssh/keys")).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An asker that says yes to a server after running `before_yes`, as a person who leaves the
+    /// question on the screen while something else changes the file system would.
+    #[cfg(unix)]
+    struct RelinkingWhileAsked {
+        before_yes: Option<Box<dyn FnOnce()>>,
+    }
+
+    #[cfg(unix)]
+    impl Asker for RelinkingWhileAsked {
+        fn anybody_there(&self) -> bool {
+            true
+        }
+
+        fn ask_to_start(&mut self, _: &Question<'_>) -> Answer {
+            if let Some(before_yes) = self.before_yes.take() {
+                before_yes();
+            }
+            Answer::Once
+        }
+
+        fn ask_to_move(&mut self, _: &MoveRequest) -> bool {
+            false
+        }
+    }
+
+    /// When a test's declared directory is replaced by a link to another directory.
+    #[cfg(unix)]
+    #[derive(Clone, Copy, PartialEq)]
+    enum Relinked {
+        Never,
+        /// While the question about the server is on the screen.
+        WhileAsked,
+        /// Before the session starts or `/mcp` reconnects, as after a restart.
+        Before,
+    }
+
+    /// Reach `weather`, declared with a directory of its own in no repository, with a yes to the
+    /// question about it. Where `relinked` says so the directory is replaced by a link to another
+    /// before the reach or while the question waits. The notes the reach gave, the aliases it
+    /// started, and the directory it was declared with. `None` where the host has no sandbox or no
+    /// directory in no repository. `by_reconnect` reaches it as `/mcp` does and otherwise as a
+    /// session's start.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    fn reached_with_directory(
+        name: &str,
+        relinked: Relinked,
+        by_reconnect: bool,
+    ) -> Option<(Vec<String>, Vec<String>, PathBuf)> {
+        Prelude::current()?;
+        if !bravebot_sandbox::confinement_works_here() {
+            eprintln!("SKIPPED (no confinement here)");
+            return None;
+        }
+        let root = outside_any_repository(name)?;
+        let program = installed(&root.join("bin"), "weather-mcp");
+        let home = root.join("home");
+        let project = root.join("project");
+        let judged = root.join("judged");
+        let elsewhere = root.join("elsewhere");
+        for directory in [&home, &project.join(".bravebot"), &judged, &elsewhere] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        let judged = judged.canonicalize().expect("resolves");
+        let declaration = Declaration::stdio(
+            words(&[program.to_str().unwrap()]),
+            Vec::new(),
+            Some(judged.display().to_string()),
+        )
+        .expect("declaration");
+        let mut declarations = Declarations::default();
+        declarations.insert("weather", &declaration);
+        std::fs::write(mcp::declarations_file(&home), declarations.to_text()).expect("mcp.json");
+        std::fs::write(
+            project.join(".bravebot/settings.json"),
+            r#"{"mcp": {"request": ["weather"]}}"#,
+        )
+        .expect("settings");
+        let relink = {
+            let relinked = judged.clone();
+            let target = elsewhere.clone();
+            move || {
+                std::fs::remove_dir_all(&relinked).expect("remove the judged directory");
+                std::os::unix::fs::symlink(&target, &relinked).expect("link it elsewhere");
+            }
+        };
+        if relinked == Relinked::Before {
+            relink();
+        }
+        let mut asker = RelinkingWhileAsked {
+            before_yes: (relinked == Relinked::WhileAsked)
+                .then(|| -> Box<dyn FnOnce()> { Box::new(relink) }),
+        };
+        let machine = Machine {
+            home: Home {
+                directory: Some(home.clone()),
+                writable: true,
+            },
+            managed: Managed::at(&managed_beside(&home)),
+        };
+        let reached = match by_reconnect {
+            true => reconnect_on(
+                &bravebot_config::Settings::layered(None, Some(&project), None),
+                &project,
+                &["weather".to_string()],
+                &machine,
+                Asking::Person,
+                &mut asker,
+                Stream::Null,
+            ),
+            false => reach(
+                &[(
+                    project.join(".bravebot/settings.json"),
+                    "weather".to_string(),
+                )],
+                &project,
+                &machine.home,
+                &machine.managed,
+                Asking::Person,
+                &mut asker,
+                Stream::Null,
+            ),
+        };
+        let aliases = reached.aliases();
+        let notes = reached.notes.clone();
+        drop(reached);
+        let _ = std::fs::remove_dir_all(&root);
+        Some((notes, aliases, judged))
+    }
+
+    /// What a start says of a server it does not start because its directory is not where it was
+    /// judged.
+    #[cfg(unix)]
+    fn directory_moved_note(directory: &Path) -> String {
+        t!(
+            servers_not_reached,
+            alias = "weather",
+            reason = t!(
+                servers_directory_moved,
+                path = shown(&directory.display().to_string())
+            )
+        )
+        .to_string()
+    }
+
+    /// SERVERS-10, #4596: a directory that became a link while the question about its server
+    /// waited is not granted when the server starts, which is where `settle_with` has already
+    /// judged the plan, with nothing bounding how long the person takes to answer. The control
+    /// answers the same question with nothing changed, and does not give the note. The regression
+    /// it rejects: a start that does not compare the directory with the place it was judged at,
+    /// which starts the server with the link's target as its directory.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_linked_while_the_question_waited_is_not_started_in() {
+        let Some((notes, started, directory)) =
+            reached_with_directory("cli-servers-relink-asked", Relinked::WhileAsked, false)
+        else {
+            return;
+        };
+        assert!(started.is_empty(), "{notes:?}");
+        assert!(
+            notes.contains(&directory_moved_note(&directory)),
+            "{notes:?}"
+        );
+        let (control, _, directory) =
+            reached_with_directory("cli-servers-relink-asked-control", Relinked::Never, false)
+                .expect("the host had one a moment ago");
+        assert!(
+            !control.contains(&directory_moved_note(&directory)),
+            "{control:?}"
+        );
+    }
+
+    /// SERVERS-10, #4596: the same refusal where `/mcp` reconnects the server, which plans again
+    /// from the declarations and starts through the same step as a session does.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_linked_while_a_reconnect_waited_is_not_started_in() {
+        let Some((notes, started, directory)) =
+            reached_with_directory("cli-servers-relink-reconnect", Relinked::WhileAsked, true)
+        else {
+            return;
+        };
+        assert!(started.is_empty(), "{notes:?}");
+        assert!(
+            notes.contains(&directory_moved_note(&directory)),
+            "{notes:?}"
+        );
+        let (control, _, directory) = reached_with_directory(
+            "cli-servers-relink-reconnect-control",
+            Relinked::Never,
+            true,
+        )
+        .expect("the host had one a moment ago");
+        assert!(
+            !control.contains(&directory_moved_note(&directory)),
+            "{control:?}"
+        );
+    }
+
+    /// What planning says of a server whose stored directory became a link to `resolved` before the
+    /// plan was made again, as at a restart or a `/mcp` reconnect.
+    #[cfg(unix)]
+    fn directory_linked_note(directory: &Path, resolved: &Path) -> String {
+        t!(
+            servers_not_reached,
+            alias = "weather",
+            reason = t!(
+                servers_directory_linked,
+                path = shown(&directory.display().to_string()),
+                resolved = shown(&resolved.display().to_string())
+            )
+        )
+        .to_string()
+    }
+
+    /// SERVERS-10, R8, R9, #4596: a stored directory that was replaced by a link to another
+    /// directory before the next session or `/mcp` reconnect is planned again is refused, naming
+    /// where it leads, and the server is not started with the link's target as its directory. The
+    /// control is the same declaration with nothing replaced, which is started: the program here
+    /// does not speak the protocol, so it gives notes about its start and no note that it was not
+    /// started. The regression it rejects: a plan that follows the link and judges and grants the
+    /// target.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_stored_directory_replaced_by_a_link_is_refused_when_planned_again() {
+        for (name, by_reconnect) in [
+            ("cli-servers-relinked-restart", false),
+            ("cli-servers-relinked-reconnect", true),
+        ] {
+            let Some((notes, started, directory)) =
+                reached_with_directory(name, Relinked::Before, by_reconnect)
+            else {
+                return;
+            };
+            let elsewhere = directory.with_file_name("elsewhere");
+            assert!(started.is_empty(), "{name}: {notes:?}");
+            assert!(
+                notes.contains(&directory_linked_note(&directory, &elsewhere)),
+                "{name}: {notes:?}"
+            );
+            let (control, _, _) =
+                reached_with_directory(&format!("{name}-control"), Relinked::Never, by_reconnect)
+                    .expect("the host had one a moment ago");
+            assert!(
+                !control.is_empty() && control.iter().all(|note| !note.contains("was not started")),
+                "{name}: the control was refused for its directory: {control:?}"
+            );
+        }
+    }
+
+    /// SERVERS-10, #4596: `foreseen` refuses a plan whose directory is no longer the place it was
+    /// judged at, with the sentence a launch gives, where it would have laid out the link's target.
+    /// The control is the same plan before the replacement, which is confined. The regression it
+    /// rejects: dropping the `directory_moved` check from `foreseen`.
+    #[cfg(unix)]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_plan_whose_directory_became_a_link_is_not_foreseen_as_confined() {
+        if Prelude::current().is_none() || !bravebot_sandbox::confinement_works_here() {
+            eprintln!("SKIPPED (no confinement here)");
+            return;
+        }
+        let Some(root) = outside_any_repository("cli-servers-foreseen-relinked") else {
+            return;
+        };
+        let program = installed(&root.join("bin"), "weather-mcp");
+        let judged = root.join("judged");
+        let elsewhere = root.join("elsewhere");
+        let state = root.join("state");
+        for directory in [&judged, &elsewhere, &state] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        let home = Home {
+            directory: Some(state),
+            writable: true,
+        };
+        let (Ok(plan), Ok(again)) = (planned_in(&judged, &program), planned_in(&judged, &program))
+        else {
+            panic!("a directory in no repository was refused");
+        };
+        let foreseen_now = |plan| foreseen_plan("weather", plan, &home, Network::Open, None);
+        assert!(
+            matches!(foreseen_now(plan), Foreseen::Confined { .. }),
+            "control"
+        );
+        std::fs::remove_dir_all(&judged).expect("remove");
+        std::os::unix::fs::symlink(&elsewhere, &judged).expect("link");
+        assert_eq!(
+            foreseen_now(again),
+            Foreseen::Unstarted(t!(
+                servers_not_reached,
+                alias = "weather",
+                reason = t!(
+                    servers_directory_moved,
+                    path = shown(&judged.display().to_string())
+                )
+            ))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, #4596: `unreached` judges the declared directory where it leads, so a read
+    /// under it is covered while the declaration names the place itself and is not once the name
+    /// is a link to another directory, where it would otherwise count the link's target as the one
+    /// that is covered. The regression it rejects: `unreached` granting the unresolved name.
+    #[cfg(unix)]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn unreached_counts_a_file_under_a_linked_directory_as_not_covered() {
+        if Prelude::current().is_none() {
+            return;
+        }
+        let root = scratch("cli-servers-unreached-relinked")
+            .canonicalize()
+            .expect("the scratch directory resolves");
+        // The program is installed elsewhere: a `bin` directory brings its parent, which would
+        // otherwise cover every file under `root`.
+        let program = installed(
+            &scratch("cli-servers-unreached-relinked-program").join("bin"),
+            "weather-mcp",
+        );
+        let judged = root.join("judged");
+        let elsewhere = root.join("elsewhere");
+        for directory in [&judged, &elsewhere] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        let declaration = Declaration::stdio(
+            words(&[program.to_str().unwrap()]),
+            Vec::new(),
+            Some(judged.display().to_string()),
+        )
+        .expect("declaration");
+        let under_judged = judged.join("data");
+        let under_elsewhere = elsewhere.join("data");
+        let files = vec![under_judged.clone(), under_elsewhere.clone()];
+        assert_eq!(
+            unreached(&declaration, files.clone(), &|_| None),
+            vec![under_elsewhere.clone()],
+            "control"
+        );
+        std::fs::remove_dir_all(&judged).expect("remove");
+        std::os::unix::fs::symlink(&elsewhere, &judged).expect("link");
+        assert_eq!(unreached(&declaration, files.clone(), &|_| None), files);
         let _ = std::fs::remove_dir_all(&root);
     }
 

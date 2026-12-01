@@ -318,6 +318,9 @@ pub struct BridgeReporter {
     published: Option<ExchangeSlot>,
     /// How many tool calls the turn's own planner started. See [`BridgeReporter::tool_calls`].
     tool_calls: usize,
+    /// The session's mode handle and the mode the window was last told, or `None` for a reporter
+    /// that does not watch one. See [`BridgeReporter::watching_mode`].
+    mode: Option<(bravebot_agent::LiveMode, bravebot_agent::PermissionMode)>,
 }
 
 impl BridgeReporter {
@@ -336,7 +339,36 @@ impl BridgeReporter {
             reports: None,
             published: None,
             tool_calls: 0,
+            mode: None,
         }
+    }
+
+    /// Tell the window when the turn changes the session's mode, as approving a plan does
+    /// (MODE-14). The mode the handle holds now is taken as the one the window already has, which
+    /// is the one `turn.started` sent.
+    pub fn watching_mode(mut self, mode: bravebot_agent::LiveMode) -> Self {
+        let now = mode.get();
+        self.mode = Some((mode, now));
+        self
+    }
+
+    /// Send `session.mode` if the watched mode differs from the one last sent. The payload has the
+    /// shape of the reply to a `session.mode` request, so the window applies both the same way.
+    /// The handle is the session's, and a delegate does not change it, so this does not look at
+    /// whom the report is for.
+    fn tell_mode_if_changed(&mut self) {
+        let Some((handle, told)) = &mut self.mode else {
+            return;
+        };
+        let now = handle.get();
+        if now == *told {
+            return;
+        }
+        *told = now;
+        self.say(
+            "session.mode",
+            json!({ "permissionMode": wire::permission_mode_name(now) }),
+        );
     }
 
     /// How many tool calls the turn's own planner started, which a goal's check counts towards a
@@ -371,6 +403,7 @@ impl BridgeReporter {
     /// Called before the event that ends the turn or the run, whichever way it ended, so a window
     /// has the list it is to draw when it hears the end (VIEW-35).
     pub fn turn_ended(&mut self) {
+        self.tell_mode_if_changed();
         let mut roster = self
             .roster
             .lock()
@@ -518,6 +551,7 @@ impl Reporter for BridgeReporter {
     }
 
     fn phase(&mut self, phase: Phase) {
+        self.tell_mode_if_changed();
         self.say(
             "phase",
             json!({ "phase": wire::phase(phase), "retry": wire::retry(phase) }),
@@ -702,6 +736,9 @@ impl Reporter for BridgeReporter {
         {
             self.written.push(written.landed);
         }
+        // `propose_plan` sets the mode an approval chose just before it finishes, so the window
+        // hears it before the next round and before any write the new mode answers (MODE-14).
+        self.tell_mode_if_changed();
     }
 }
 
@@ -1466,3 +1503,7 @@ mod notice_tests;
 #[cfg(test)]
 #[path = "written_tests.rs"]
 mod written_tests;
+
+#[cfg(test)]
+#[path = "mode_event_tests.rs"]
+mod mode_event_tests;

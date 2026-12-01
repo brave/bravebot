@@ -639,12 +639,12 @@ fn bypass_answers_a_search_and_auto_leaves_it_to_the_person_without_a_classifier
     }
 }
 
-/// WEBSEARCH-8: a delegate is not offered `web_search`, and one it names anyway is answered as an
-/// unknown name, with no question to the person and no request sent, although every kind holds the
+/// WEBSEARCH-8, DELEGATE-35: a delegate that names `web_search` is refused by the driver at
+/// dispatch, with no question to the person and no request sent, although every kind holds the
 /// capability. The regression it rejects: the capability held by a kind read as a licence to search,
 /// which would put a delegate's query to a person who never saw the sub-task.
 #[test]
-fn a_delegate_naming_web_search_is_answered_as_an_unknown_name_and_sends_nothing() {
+fn a_delegate_naming_web_search_is_refused_at_dispatch_and_sends_nothing() {
     let (_keep, key) = a_key_file("search-delegate");
     let (index, heads) = serve_the_index(vec![json_results("{}")]);
     let (endpoint, received) = serve_by_marker(vec![
@@ -683,14 +683,12 @@ fn a_delegate_naming_web_search_is_answered_as_an_unknown_name_and_sends_nothing
         .iter()
         .filter(|body| !body.contains("DELEGATE-THE-SEARCH"))
         .collect();
-    let offered = delegates.first().expect("the delegate asked for nothing");
+    assert!(!delegates.is_empty(), "the delegate asked for nothing");
     assert!(
-        !offered.contains("\"web_search\""),
-        "a delegate was offered web_search"
-    );
-    assert!(
-        delegates.iter().any(|body| body.contains("no such tool")),
-        "a delegate's call to web_search was not refused as an unknown name"
+        delegates
+            .iter()
+            .any(|body| body.contains("the reader delegate may not call web_search")),
+        "a delegate's call to web_search was not refused by the driver"
     );
 }
 
