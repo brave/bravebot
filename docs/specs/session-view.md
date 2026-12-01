@@ -4,6 +4,7 @@ title: Shared session view
 status: normative
 governs:
   - crates/ui-bridge/src/view.rs
+  - crates/view-wire/src/lib.rs
   - crates/ui-bridge/src/emit.rs
   - crates/ui-bridge/src/bridge.rs
   - crates/ui-bridge/src/running.rs

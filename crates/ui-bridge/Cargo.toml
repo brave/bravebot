@@ -52,6 +52,8 @@ bravebot-stamp = { path = "../stamp" }
 bravebot-update = { path = "../update" }
 # The daily usage ping, sent at start and once the window has shown its notice.
 bravebot-usage-ping = { path = "../usage-ping" }
+# The shapes of the session view, which a client reads without linking this crate.
+bravebot-view-wire = { path = "../view-wire" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # The digest a send is recorded under, so a repeat can be told from other parameters under its id.
