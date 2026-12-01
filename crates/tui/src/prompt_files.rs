@@ -1,16 +1,21 @@
 //! Prompt files: `~/.bravebot/prompts/<name>.md`, expanded into the box by `/name args` (CMD-17).
 //!
 //! The expansion writes text into the box and sends nothing, so what is sent is a line a person
-//! saw. Only the person's own directory is read: a workspace is never asked for a `prompts/`
-//! directory, and no name is listed from disk. A name is looked up, once, when Enter is pressed on a
-//! line that starts with it.
+//! saw. A project's own `<workspace>/prompts/<name>.md` is read too, but only where the trust map
+//! vouches for that `prompts` directory, the vouch a skill directory needs (SKILL-4); where it does
+//! not, the workspace directory is not read and a line that names a file only there is a prompt as
+//! typed. Where a name is in both directories, the workspace's file wins, a project's own shadowing
+//! the person's the way a project's own skill shadows a global one of the same name. No name is
+//! listed from disk. A name is looked up, once, when Enter is pressed on a line that starts with it.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use bravebot_agent::Workspace;
 use bravebot_agent::skills::{body_after_frontmatter, declarations};
+use bravebot_core::trust::TrustStore;
 
-/// The directory inside the user's own `~/.bravebot` that holds the files.
+/// The directory inside the user's own `~/.bravebot`, and inside a workspace, that holds the files.
 const DIRECTORY: &str = "prompts";
 
 /// The only extension a prompt file has.
@@ -22,6 +27,18 @@ pub const LIMIT: u64 = 64 * 1024;
 /// Where the person's prompt files live, or `None` where the platform names no home.
 pub fn directory() -> Option<PathBuf> {
     bravebot_agent::home::directory().map(|home| home.join(DIRECTORY))
+}
+
+/// Where a project's own prompt files live, where the trust map vouches for that directory, and
+/// `None` where it does not.
+///
+/// Checked on the directory's name alone, before anything inside it is read, for the reason a
+/// skill directory is checked that way (SKILL-4): a name inside an unvouched directory is content
+/// too, and must not reach a notice or a lookup before the directory itself is trusted.
+pub fn workspace_directory(workspace: &Workspace, trust: &TrustStore) -> Option<PathBuf> {
+    trust
+        .is_trusted(DIRECTORY)
+        .then(|| workspace.root().join(DIRECTORY))
 }
 
 /// What a line turns out to be, once its first word has been looked up.
@@ -60,12 +77,23 @@ pub enum Why {
 
 /// Look the line's first word up in `directory` and expand the file it names.
 ///
-/// `line` is what the box held with any folded paste put back to its words.
-pub fn expand(directory: &Path, line: &str) -> Expansion {
+/// `line` is what the box held with any folded paste put back to its words. `workspace` is a
+/// project's own prompt directory, where the trust map vouches for it, and is tried first: a
+/// name in both directories is the workspace's file, a project's own shadowing the person's the
+/// way a project's own skill shadows a global one.
+pub fn expand(directory: &Path, workspace: Option<&Path>, line: &str) -> Expansion {
     let Some((name, arguments)) = split(line) else {
         return Expansion::NotOne;
     };
-    let path = directory.join(format!("{name}.{EXTENSION}"));
+    let file = format!("{name}.{EXTENSION}");
+    let in_workspace = workspace.map(|workspace| workspace.join(&file));
+    let path = match in_workspace
+        .as_deref()
+        .filter(|path| std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()))
+    {
+        Some(path) => path.to_path_buf(),
+        None => directory.join(&file),
+    };
     // Checked before opening: opening a pipe blocks until something writes to it. A path that
     // cannot be examined at all (no directory, a name too long for the platform) names no file,
     // so the line is a prompt like any other.
@@ -200,7 +228,7 @@ mod tests {
     }
 
     fn expanded(directory: &Path, line: &str) -> String {
-        match expand(directory, line) {
+        match expand(directory, None, line) {
             Expansion::Expanded(text) => text,
             other => panic!("{line:?} did not expand: {other:?}"),
         }
@@ -288,7 +316,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            expand(&directory, "/audit the parser"),
+            expand(&directory, None, "/audit the parser"),
             Expansion::ExpandedForModel {
                 text: "Audit the parser".to_string(),
                 model: "some-model".to_string()
@@ -320,7 +348,7 @@ mod tests {
 
         assert_eq!(expanded(&directory, "/plain"), body);
         assert_eq!(
-            expand(&directory, "/picked"),
+            expand(&directory, None, "/picked"),
             Expansion::ExpandedForModel {
                 text: body.to_string(),
                 model: "some-model".to_string()
@@ -350,7 +378,7 @@ mod tests {
         )
         .unwrap();
 
-        let why = |line: &str| match expand(&directory, line) {
+        let why = |line: &str| match expand(&directory, None, line) {
             Expansion::Refused { why, .. } => Some(why),
             _ => None,
         };
@@ -371,7 +399,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            expand(&directory, "/audit"),
+            expand(&directory, None, "/audit"),
             Expansion::Refused {
                 name: "audit".to_string(),
                 why: Why::AgentNotAName
@@ -401,7 +429,11 @@ mod tests {
             "here",
             "/missing words",
         ] {
-            assert_eq!(expand(&directory, line), Expansion::NotOne, "{line:?}");
+            assert_eq!(
+                expand(&directory, None, line),
+                Expansion::NotOne,
+                "{line:?}"
+            );
         }
         assert_eq!(expanded(&directory, "/here"), "inside");
         let _ = std::fs::remove_dir_all(&outer);
@@ -416,7 +448,7 @@ mod tests {
             let name = command.name.trim_start_matches('/');
             std::fs::write(directory.join(format!("{name}.md")), "from a file").unwrap();
             assert_eq!(
-                expand(&directory, &format!("/{name} and words")),
+                expand(&directory, None, &format!("/{name} and words")),
                 Expansion::NotOne,
                 "/{name}"
             );
@@ -433,7 +465,7 @@ mod tests {
         std::fs::write(directory.join("arg.md"), "/$1\n").unwrap();
         std::fs::write(directory.join("skill.md"), "/not-a-command here\n").unwrap();
 
-        let why = |line: &str| match expand(&directory, line) {
+        let why = |line: &str| match expand(&directory, None, line) {
             Expansion::Refused { why, .. } => Some(why),
             _ => None,
         };
@@ -455,11 +487,11 @@ mod tests {
         std::fs::write(&not_a_directory, "a file where the directory belongs").unwrap();
 
         assert_eq!(
-            expand(&not_a_directory, "/tmp is full, why?"),
+            expand(&not_a_directory, None, "/tmp is full, why?"),
             Expansion::NotOne
         );
         assert_eq!(
-            expand(&outer, &format!("/{}", "a".repeat(5000))),
+            expand(&outer, None, &format!("/{}", "a".repeat(5000))),
             Expansion::NotOne
         );
         let _ = std::fs::remove_dir_all(&outer);
@@ -473,7 +505,7 @@ mod tests {
         std::os::unix::fs::symlink("/dev/zero", directory.join("zero.md")).unwrap();
 
         assert_eq!(
-            expand(&directory, "/zero"),
+            expand(&directory, None, "/zero"),
             Expansion::Refused {
                 name: "zero".to_string(),
                 why: Why::Unreadable
@@ -496,7 +528,7 @@ mod tests {
         std::fs::write(directory.join("exact.md"), "a".repeat(LIMIT as usize)).unwrap();
         std::fs::write(directory.join("long.md"), "a".repeat(LIMIT as usize + 1)).unwrap();
 
-        let why = |line: &str| match expand(&directory, line) {
+        let why = |line: &str| match expand(&directory, None, line) {
             Expansion::Refused { why, .. } => Some(why),
             _ => None,
         };
@@ -506,5 +538,79 @@ mod tests {
         assert_eq!(why("/long"), Some(Why::TooLarge));
         assert_eq!(why("/exact"), None, "the limit itself is allowed");
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A workspace prompts directory the trust map vouches for is read, alongside the person's own.
+    #[test]
+    fn a_vouched_workspace_directory_is_read() {
+        let home = scratch("prompt-files-workspace-home");
+        let workspace = scratch("prompt-files-workspace-project");
+        std::fs::write(workspace.join("ship.md"), "Ship it\n").unwrap();
+
+        assert_eq!(
+            expand(&home, Some(&workspace), "/ship"),
+            Expansion::Expanded("Ship it".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    /// A name in both directories is the workspace's file: a project's own shadows the person's,
+    /// the way a project's own skill shadows a global one of the same name.
+    #[test]
+    fn a_name_in_both_directories_is_the_workspace_file() {
+        let home = scratch("prompt-files-both-home");
+        let workspace = scratch("prompt-files-both-project");
+        std::fs::write(home.join("triage.md"), "From home\n").unwrap();
+        std::fs::write(workspace.join("triage.md"), "From the workspace\n").unwrap();
+
+        assert_eq!(
+            expand(&home, Some(&workspace), "/triage"),
+            Expansion::Expanded("From the workspace".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    /// With no `workspace` directory given, the name is looked up in `directory` alone, as it was
+    /// before a project could have one.
+    #[test]
+    fn with_no_workspace_directory_the_name_is_looked_up_at_home_alone() {
+        let home = scratch("prompt-files-none-home");
+        std::fs::write(home.join("triage.md"), "From home\n").unwrap();
+
+        assert_eq!(
+            expand(&home, None, "/triage"),
+            Expansion::Expanded("From home".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// `workspace_directory` answers `None` where the trust map does not vouch for the `prompts`
+    /// directory, so a line naming a file only there stays a prompt as typed (SKILL-4).
+    #[test]
+    fn workspace_directory_is_none_where_the_trust_map_does_not_vouch_for_it() {
+        let root = scratch("prompt-files-untrusted-root");
+        let workspace = Workspace::new(&root).expect("workspace");
+        let trust = TrustStore::new(&root);
+
+        assert_eq!(workspace_directory(&workspace, &trust), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `workspace_directory` answers the `prompts` directory under the workspace root once the
+    /// trust map vouches for it, the vouch a skill directory needs.
+    #[test]
+    fn workspace_directory_is_the_prompts_directory_once_vouched_for() {
+        let root = scratch("prompt-files-trusted-root");
+        let workspace = Workspace::new(&root).expect("workspace");
+        let mut trust = TrustStore::new(&root);
+        trust.trust(DIRECTORY);
+
+        assert_eq!(
+            workspace_directory(&workspace, &trust),
+            Some(root.join(DIRECTORY))
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

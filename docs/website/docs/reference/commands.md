@@ -1900,9 +1900,12 @@ Review $1 for races, with attention to $ARGUMENTS.
   picker does not open, as `/model` does not. A file with both `agent` and `model`, or a value of
   more than one word, is refused. `/model <name>` stays a prompt, and the row under the box says so
   while its turn runs.
-- Only your own `~/.bravebot/prompts` is read, never a project's. A file cannot take a command's name,
-  and a file whose text begins with a command word or would run an MCP prompt is refused, so no file
-  carries out a command.
+- Only your own `~/.bravebot/prompts` is read by default. A project can ship `<workspace>/prompts/`
+  too, but only where you have vouched for that directory, the same vouch a project's own skill
+  directory needs; where you have not, it is not read and `/name` is a prompt as typed. Where a name
+  is in both places, the project's own file is used. A file cannot take a command's name, and a file
+  whose text begins with a command word or would run an MCP prompt is refused, so no file carries
+  out a command.
 - A file that is unreadable, over 64 KiB or empty is refused with a note, and the line stays as typed.
 - Names are not listed or completed.
 

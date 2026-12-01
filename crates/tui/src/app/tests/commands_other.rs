@@ -997,6 +997,25 @@ fn with_prompt_files(name: &str, files: &[(&str, &str)]) -> Session {
     session
 }
 
+/// A session whose home prompt directory holds `home_files` and whose project prompt directory,
+/// adopted as [`Session::adopt_workspace_prompt_files`] would be once the trust map vouches for
+/// it, holds `workspace_files`.
+fn with_workspace_prompt_files(
+    name: &str,
+    home_files: &[(&str, &str)],
+    workspace_files: &[(&str, &str)],
+) -> Session {
+    let mut session = with_prompt_files(&format!("{name}-home"), home_files);
+    let workspace = crate::testutil::scratch_dir(&format!("{name}-workspace"));
+    let _ = std::fs::remove_dir_all(&workspace);
+    std::fs::create_dir_all(&workspace).unwrap();
+    for (file, text) in workspace_files {
+        std::fs::write(workspace.join(file), text).unwrap();
+    }
+    session.adopt_workspace_prompt_files(Some(workspace));
+    session
+}
+
 /// CMD-17: Enter on `/name args` puts the file's text in the box and sends nothing. The text
 /// goes as a prompt on the next Enter, once the person has seen it.
 #[test]
@@ -1030,6 +1049,55 @@ fn a_slash_word_with_no_file_is_sent_as_typed() {
     assert_eq!(
         enter_line(&mut unset, "/triage the diff"),
         Action::Submit("/triage the diff".to_string())
+    );
+}
+
+/// CMD-17: a project's own prompt file is read once the session has adopted a workspace prompt
+/// directory, which only happens where the trust map has vouched for it.
+#[test]
+fn a_workspace_prompt_file_expands_into_the_box() {
+    let mut session = with_workspace_prompt_files(
+        "prompt-files-workspace",
+        &[],
+        &[("ship.md", "Ship $ARGUMENTS\n")],
+    );
+
+    assert_eq!(enter_line(&mut session, "/ship it"), Action::Redraw);
+    assert_eq!(session.input(), "Ship it");
+}
+
+/// CMD-17: a name in both the home and the workspace directory expands the workspace's file, a
+/// project's own shadowing the person's.
+#[test]
+fn a_name_in_both_directories_expands_the_workspace_file() {
+    let mut session = with_workspace_prompt_files(
+        "prompt-files-shadow-workspace",
+        &[("triage.md", "From home")],
+        &[("triage.md", "From the workspace")],
+    );
+
+    assert_eq!(enter_line(&mut session, "/triage"), Action::Redraw);
+    assert_eq!(session.input(), "From the workspace");
+}
+
+/// CMD-17: with no workspace prompt directory adopted, which is what an unvouched `prompts`
+/// directory leaves, a name only there is a prompt as typed.
+#[test]
+fn a_name_only_in_an_unadopted_workspace_directory_is_sent_as_typed() {
+    // `with_prompt_files` adopts the home directory alone, as a session whose workspace never
+    // vouched for its own `prompts` directory does.
+    let mut session = with_prompt_files("prompt-files-no-workspace", &[]);
+    let workspace = crate::testutil::scratch_dir("prompt-files-no-workspace-unadopted");
+    let _ = std::fs::remove_dir_all(&workspace);
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("ship.md"), "Ship it\n").unwrap();
+    // The directory exists on disk, but the session was never told to read it, which is what
+    // `crate::prompt_files::workspace_directory` returns where the trust map does not vouch for
+    // it (CMD-17, SKILL-4).
+
+    assert_eq!(
+        enter_line(&mut session, "/ship it"),
+        Action::Submit("/ship it".to_string())
     );
 }
 

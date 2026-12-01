@@ -240,6 +240,10 @@ pub(super) fn change_directory(
     session.now_in_workspace(&moved.root);
     session.adopt_repository(crate::issue_link::Repository::of(&moved.root));
     session.adopt_workspace(workspace);
+    // The project's own prompt directory moves with the root, and is read again under the new
+    // directory's own trust map (CMD-17).
+    session
+        .adopt_workspace_prompt_files(crate::prompt_files::workspace_directory(workspace, trust));
     // An MCP server is not a tree's, so it stays; answer 2 is about a project, so it moves.
     if let Some(mcp) = &session.servers.session {
         mcp.now_in_workspace(&moved.root);

@@ -2792,6 +2792,10 @@ fn begin_session(
     adopt_settings(&mut session, &settings, asked.effort);
     // Beside the settings, with the workspace in hand: a style file reached through it is not read.
     adopt_style(&mut session, &workspace, settings.style());
+    // The project's own prompt directory, read where the trust map vouches for it, the vouch a
+    // skill directory needs (CMD-17).
+    session
+        .adopt_workspace_prompt_files(crate::prompt_files::workspace_directory(&workspace, &trust));
     crate::title::adopt(
         settings.terminal_title(),
         bravebot_core::incognito::engaged(),

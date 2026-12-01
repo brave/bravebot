@@ -774,6 +774,13 @@ impl Session {
         self.prompt_files = directory;
     }
 
+    /// Name a project's own prompt-file directory, where the trust map vouches for it (CMD-17).
+    /// Left unset, or set to `None`, a line's first word is looked up in the person's own
+    /// directory alone.
+    pub fn adopt_workspace_prompt_files(&mut self, directory: Option<std::path::PathBuf>) {
+        self.workspace_prompt_files = directory;
+    }
+
     /// How many rows one wheel event moves the view by.
     pub fn wheel_rows(&self) -> u16 {
         self.wheel_rows

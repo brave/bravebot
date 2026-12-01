@@ -597,6 +597,9 @@ pub struct Session {
     pub(crate) away: crate::away::Away,
     /// The person's own prompt-file directory (CMD-17), or `None` where nothing reads one.
     prompt_files: Option<std::path::PathBuf>,
+    /// A project's own prompt-file directory, where the trust map vouches for it (CMD-17), or
+    /// `None` where it does not and the person's own directory is read alone.
+    workspace_prompt_files: Option<std::path::PathBuf>,
     /// The model a prompt file named, until the loop opens the model picker on it (CMD-17).
     model_to_offer: Option<String>,
     /// What the info panel says this session is.
@@ -1481,6 +1484,7 @@ impl Session {
             caffeinate: Default::default(),
             away: Default::default(),
             prompt_files: None,
+            workspace_prompt_files: None,
             model_to_offer: None,
             identity: Identity::default(),
             repository: None,
@@ -2496,16 +2500,24 @@ impl Session {
         let Some(directory) = self.prompt_files.clone() else {
             return false;
         };
+        let workspace = self.workspace_prompt_files.clone();
         if self.completion != 0 {
             return false;
         }
         let line = self.unfolded(self.input.trim());
-        let (text, model) = match expand(&directory, &line) {
+        let (text, model) = match expand(&directory, workspace.as_deref(), &line) {
             Expansion::NotOne => return false,
             Expansion::Expanded(text) => (text, None),
             Expansion::ExpandedForModel { text, model } => (text, Some(model)),
             Expansion::Refused { name, why } => {
-                let path = directory.join(format!("{name}.md")).display().to_string();
+                let in_workspace = workspace
+                    .as_ref()
+                    .map(|workspace| workspace.join(format!("{name}.md")))
+                    .filter(|path| path.is_file());
+                let path = in_workspace
+                    .unwrap_or_else(|| directory.join(format!("{name}.md")))
+                    .display()
+                    .to_string();
                 self.note(match why {
                     Why::Unreadable => t!(prompt_file_unreadable, name = name, path = path),
                     Why::TooLarge => t!(prompt_file_too_large, name = name, path = path),
