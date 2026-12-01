@@ -130,11 +130,18 @@ jobs:
           PR_NUMBER: ${{ steps.pull.outputs.number }}
           REPO: ${{ github.repository }}
         run: |
-          # The people who review the Verus checks, less the author, who cannot review their own.
-          # CODEOWNERS names them for spec.rs and the scripts; verify/ has no owner there.
+          # The people who review the Verus checks, less the author, who cannot review their own,
+          # and less anyone whose latest review of the pull request approves it. CI runs again on
+          # every push, a merge of the base included, and a request after an approval puts the pull
+          # request back in that reviewer's queue as if they had not read it. An approval of an
+          # earlier head counts, as the ruleset counts it. CODEOWNERS names them for spec.rs and the
+          # scripts; verify/ has no owner there.
           author=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json author --jq .author.login)
+          approved=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/reviews" \
+            --jq '.[] | select(.state != "COMMENTED") | "\(.user.login) \(.state)"' \
+            | awk '{ last[$1] = $2 } END { for (who in last) if (last[who] == "APPROVED") print who }')
           for owner in bbondy darkdh; do
-            if [ "$owner" != "$author" ]; then
+            if [ "$owner" != "$author" ] && ! printf '%s\n' "$approved" | grep -qx "$owner"; then
               gh api --method POST "repos/${REPO}/pulls/${PR_NUMBER}/requested_reviewers" \
                 -f "reviewers[]=${owner}" || true
             fi
