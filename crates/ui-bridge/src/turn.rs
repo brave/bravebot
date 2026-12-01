@@ -414,7 +414,8 @@ impl BridgeReporter {
     }
 
     /// The whole list and its counts, for a window to store and draw. The kind and the task are
-    /// carried as the driver was given them and nothing here reads them (VIEW-35).
+    /// carried as the driver was given them and nothing here reads them. `note` is the driver's
+    /// note on a finished agent, with the counts GROUND-3 asks for, or null (VIEW-35).
     fn announce_agents(&self, roster: &bravebot_agent::roster::Roster) {
         use bravebot_agent::roster::AgentState;
         let listed: Vec<Value> = roster
@@ -430,6 +431,7 @@ impl BridgeReporter {
                         AgentState::Finished => "finished",
                         AgentState::Failed => "failed",
                     },
+                    "note": agent.note,
                 })
             })
             .collect();
@@ -690,12 +692,14 @@ impl Reporter for BridgeReporter {
 
     /// A delegate has finished, named by its number because several run at once.
     ///
-    /// Whether it failed is the driver's own word. The note and what the delegate reported are not
-    /// sent: they are the delegate's findings, and the window has no screen for them (VIEW-35).
+    /// Whether it failed is the driver's own word. The note is the driver's own sentence, with the
+    /// commands and writes it counted (GROUND-3, GROUND-6), and is kept on the agent that finished
+    /// so the list carries it. What the delegate reported is not sent: it is the delegate's
+    /// findings, and the window has no screen for them (VIEW-35).
     fn delegate_finished(
         &mut self,
         delegate: DelegateId,
-        _note: String,
+        note: String,
         failed: bool,
         _reported: Option<bravebot_agent::report::Reported>,
     ) {
@@ -703,7 +707,8 @@ impl Reporter for BridgeReporter {
             .roster
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if roster.finish(delegate, failed).is_some() {
+        if let Some(at) = roster.finish(delegate, failed) {
+            roster.noted(at, note);
             self.announce_agents(&roster);
         }
     }

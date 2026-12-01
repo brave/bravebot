@@ -151,6 +151,9 @@ matter:
 - After building, `node scripts/drive-turn-details.mjs`: notices, completed-turn usage,
   live and unavailable audits, background delivery, disclosure persistence, cancellation,
   focus restoration and the narrow context drawer, using an isolated profile and synthetic events.
+- After building, `node scripts/drive-agents.mjs`: the Agents list with a finished agent's note
+  under its task and none under a working one's (VIEW-36, GROUND-3), saved in light and dark to
+  `/tmp/bravebot-ui`, using an isolated profile and synthetic events.
 - `cargo test --all` and `cargo clippy --all-targets --all-features -- -D warnings`: bridge
   and secure-file helper gates, including deterministic parent-directory replacement attacks.
 - After building, `node scripts/drive-ux-acceptance.mjs`, `node scripts/drive-bot-history.mjs`,
@@ -368,7 +371,7 @@ profile, it prints the failed check, closes the app and exits non-zero before it
 
 These pass `--user-data-dir` with a temporary profile, so the app's own state is isolated:
 
-`drive-about`, `drive-agent-settings`, `drive-at-mentions`, `drive-background-sessions`, `drive-bot-history`, `drive-bot-memory`,
+`drive-about`, `drive-agent-settings`, `drive-agents`, `drive-at-mentions`, `drive-background-sessions`, `drive-bot-history`, `drive-bot-memory`,
 `drive-bot-summon`, `drive-bot-turn`, `drive-bots`, `drive-close-chat`, `drive-connectors`,
 `drive-conversation-workflow`, `drive-exposure`, `drive-fetch`, `drive-language`, `drive-language-server`,
 `drive-manual-walkthrough`, `drive-mcp`, `drive-menu`, `drive-models`, `drive-models-live`, `drive-note-changelog-awake`,
@@ -399,7 +402,7 @@ its temporary root with `makeWorld`, start its model service with `startModelSer
 `launchWorld` and open its project with `openProject`, all from `scripts/drive-world.mjs`, and mock or
 isolate whatever else the bridge would reach.
 
-`drive-answer-note`, `drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
+`drive-agents`, `drive-answer-note`, `drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
 `drive-session-list`, `drive-shown`, `drive-turn-details`, `drive-unconfined-run`,
 `drive-ux-acceptance`, `drive-visual` and `drive-window-lifecycle` replace the bridge and launch
 through `scripts/drive-mock.mjs`. `launchMocked({ profile, env, args, x11, timeout, viewport })` always

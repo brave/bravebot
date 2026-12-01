@@ -500,6 +500,9 @@
 /* The number of agents started, and how many are working, ride after the label. */
 .agents-count { margin-inline-start: var(--leo-spacing-m); color: var(--ink-secondary); }
 .agents-working { margin-inline-start: var(--leo-spacing-s); color: var(--ink-accent); }
+/* A finished agent's note from the driver sits under its task, a step darker than it. It wraps
+   rather than ellipsising, so none of its counts is cut off. */
+.agent-list .agent-note { color: var(--ink-secondary); white-space: normal; overflow-wrap: anywhere; }
 
 /* ------------------------------------------------------------------ menus opened from here
 
