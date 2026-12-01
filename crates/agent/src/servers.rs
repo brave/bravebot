@@ -10234,9 +10234,10 @@ done
         }
     }
 
-    /// Answers `initialize` at once and every `tools/list` page after 1.6 seconds, each page
-    /// naming a next one, so no request outlasts a two second bound and the eight pages the
-    /// client reads take longer than the handshake is given.
+    /// Answers `initialize` at once and every `tools/list` page after 3 seconds, each page
+    /// naming a next one, so no request outlasts a five second bound, with 2 seconds to spare for a
+    /// loaded machine, and the eight pages the client reads take longer than the handshake is
+    /// given.
     #[cfg(unix)]
     fn endless_listing_server() -> String {
         r#"#!/bin/sh
@@ -10247,7 +10248,7 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"fake","version":"1"}}}\n' "$id"
       ;;
     *'"tools/list"'*)
-      sleep 1.6
+      sleep 3
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[],"nextCursor":"more"}}\n' "$id"
       ;;
   esac
@@ -10258,20 +10259,25 @@ done
 
     /// SERVERS-15: a handshake whose every request answers inside the startup bound but which
     /// does not end is stopped when the handshake's own time is up, three times the bound and five
-    /// seconds (11 seconds for a bound of 2), and the server is left out with the note that says
+    /// seconds (20 seconds for a bound of 5), and the server is left out with the note that says
     /// the handshake as a whole was too slow, naming the bound. It is not the note a request that
     /// timed out gives.
     ///
     /// A wrong implementation never gives up on a list that keeps paging, so the start does not
     /// return in time, or drops the server without the `servers_too_slow` note, or words it with
     /// another figure.
+    ///
+    /// Each page is answered 3 seconds into the 5 it is given, so a machine that delays a request
+    /// by up to 2 seconds does not turn it into the request timeout the test must not see. The
+    /// eight pages end at 24 seconds, past the 20 the handshake is given, so a start that waits for
+    /// the list keeps the server.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_handshake_that_outlasts_its_time_though_each_request_answers_is_left_out_as_too_slow() {
         let root = scratch("cli-servers-too-slow");
         let mut notes = Vec::new();
-        let timeouts = Timeouts::new(Some(2), None).expect("timeouts");
+        let timeouts = Timeouts::new(Some(5), None).expect("timeouts");
 
         let started = std::time::Instant::now();
         let Some(reached) = started_slow(&root, &endless_listing_server(), timeouts, &mut notes)
@@ -10282,8 +10288,8 @@ done
 
         assert!(reached.is_empty(), "a handshake that never ended was kept");
         assert!(
-            took >= Duration::from_secs(10) && took < Duration::from_secs(25),
-            "the handshake was given up on after {took:?}, not at 11 seconds"
+            took >= Duration::from_secs(19) && took < Duration::from_secs(40),
+            "the handshake was given up on after {took:?}, not at 20 seconds"
         );
         let handshake_notes: Vec<&String> = notes
             .iter()
@@ -10291,7 +10297,7 @@ done
             .collect();
         assert_eq!(
             handshake_notes,
-            vec![&t!(servers_too_slow, alias = "weather", seconds = 2).to_string()],
+            vec![&t!(servers_too_slow, alias = "weather", seconds = 5).to_string()],
             "{notes:?}"
         );
     }
