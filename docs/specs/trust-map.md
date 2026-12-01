@@ -1033,7 +1033,7 @@ check and caught the attempt. The prompt that grants the most was the one saying
 together: the directory becomes reachable, since an absolute path is otherwise refused whatever the
 map says, and it is recorded as trusted. It lasts the session, `--resume` carries both halves, and `/clear` closes it.
 A directory already inside the project is refused. A directory a resume cannot open again, because
-it has moved or gone, or because its name no longer leads to the directory the session added, is
+it has moved or gone, or because its name does not lead to the directory the session added, is
 said so rather than passed over.
 
 The path is absolute, begins with `~` for the home directory, or is relative to the working
@@ -1112,12 +1112,15 @@ the directory's identity is not read and a pair is a Known cost.
 The session record keeps the device and inode of each added directory beside its name, and a resume
 reopens a directory only where its name still leads to that identity ([SANDBOX-18](sandboxing.md#SANDBOX-18)).
 The name is resolved once, and the resolved path is the one compared with the record and the one
-opened. A name that now leads to another directory is reported as one that cannot be reopened and
-is not opened. A record that holds no identity for a name, one written before identities were kept,
-restores no directory on Unix and is reported the same way. A directory that is not reopened keeps
-no rule from the record: the rules recorded beneath its name are not restored, except a rule that
-distrusts a path and the rules of a project root that is itself at or beneath the name. A rule
-written for the directory the session added does not vouch for whatever the name leads to now, and a later
+opened. A name that leads to another directory is reported as one that cannot be reopened and
+is not opened. A record that holds no identity for a name restores no directory on Unix and is
+reported the same way. Where no identity is read, as on Windows, nothing is stored and the compare
+has nothing to hold: an added directory comes back by its path as a directory and not a link,
+keeps the rules recorded beneath it, and this is a known cost there. A directory that is not
+reopened keeps no rule from the record: the rules recorded beneath its name are not restored,
+except a rule that distrusts a path and the rules of a project root that is itself at or beneath
+the name. A rule written for the directory the session added does not vouch for whatever the name
+leads to at the resume, and a later
 `/add-dir` of that name is asked about as any new directory is. The desktop holds the identity of
 each folder from when it was opened, added or restored, and its save writes that held identity, not
 the one the name leads to at the save.

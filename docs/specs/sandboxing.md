@@ -1915,10 +1915,11 @@ identity is compared where the name resolves at the resume, so a name moved asid
 a link to another directory between the sessions does not open that directory. A name that leads
 to another directory, to a link or a file, or to nothing is reported with the note given to a
 directory that cannot be reopened, and gets no session directory row, no writable root and no
-keep-out. A record that holds no identity for a name, as one written before identities were kept,
-restores nothing on a platform that reads an identity and is reported the same way, since a resume
-asks nothing and has nothing to compare the name with. Where no identity is read, as on Windows, a
-resume holds the name to being a directory and not a link. The other directories the record holds
+keep-out. A record that holds no identity for a name restores nothing on a platform that reads an
+identity and is reported the same way, since a resume asks nothing and has nothing to compare the
+name with. Where no identity is read, as on Windows, nothing is stored and the compare has nothing
+to hold: a resume reopens the name by its path as a directory and not a link, whatever it leads
+to, and this is a known cost there. The other directories the record holds
 are reopened. The desktop holds the identity of each folder from when it was opened, added or
 restored, reopens each folder for a turn by that identity, and writes that held identity when it
 saves, so a folder whose name was replaced while the window was open is not recorded as the
