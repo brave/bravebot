@@ -160,7 +160,7 @@ description that a delegate cannot call `fetch_url` or `download_url`
 ([AGENT-1](tools/spawn-agent.md#AGENT-1)). The description does not name `web_search`, which a
 planner is offered only where a key source is configured, a variable `webSearch.env` names that holds
 text or a key file ([WEBSEARCH-4](tools/web-search.md#WEBSEARCH-4)); a delegate that is told to call
-it is answered as for any unknown name ([WEBSEARCH-8](tools/web-search.md#WEBSEARCH-8)).
+it is refused at dispatch ([WEBSEARCH-8](tools/web-search.md#WEBSEARCH-8)).
 
 `verified-by: bravebot_core::policy::a_delegate_holds_no_more_than_the_run_that_spawned_it`
 `verified-by: bravebot_core::delegate::the_kinds_are_ordered_by_what_they_hold`
@@ -170,7 +170,7 @@ it is answered as for any unknown name ([WEBSEARCH-8](tools/web-search.md#WEBSEA
 `verified-by: bravebot_core::delegate::every_kind_can_reach_the_endpoint_and_nothing_else_remote`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::no_kind_is_offered_a_tool_that_reaches_the_network`
 `verified-by: bravebot_agent::turn::a_delegate_naming_fetch_url_reaches_no_host`
-`verified-by: bravebot_agent::web_search::a_delegate_naming_web_search_is_answered_as_an_unknown_name_and_sends_nothing`
+`verified-by: bravebot_agent::web_search::a_delegate_naming_web_search_is_refused_at_dispatch_and_sends_nothing`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_planner_is_told_a_delegate_cannot_call_vet_content_ask_the_user_or_fetch`
 `verified-by: bravebot_agent::turn::a_delegate_naming_download_url_is_answered_as_an_unknown_name_and_writes_nothing`
 `verified-by: bravebot_agent::delegate::no_kind_is_told_it_may_reach_the_network`
@@ -1168,6 +1168,13 @@ not delegate ([DELEGATE-7](#DELEGATE-7)); `lsp` in a checkout; and a name outsid
 call the other tools it was given. The trail records one denial. A refused call asks nobody and
 reaches no arm, so no effect is reached ([ROUTE-5](routing.md#ROUTE-5)).
 
+`load_tool` is in the parent's list, and whether a delegate may call it depends on what the
+delegate holds: it may where its own tool offer has deferred tools to load, and not otherwise. The
+driver decides this once, from the delegate's own offer, and uses the answer both to leave
+`load_tool` out of the list of tools the delegate cannot call and to let the call through at
+dispatch. A delegate with nothing deferred is told it cannot call `load_tool` and is refused if it
+does.
+
 **What the refusal reads.** The delegate's held capability set, the `NEVER_DELEGATED` constant,
 `gating_capability(name)`, whether the delegate may delegate (the depth limit), whether the
 workspace is a checkout, the definition's `tools:` line and the tool name. All but the name are
@@ -1198,8 +1205,8 @@ each of the others waits, before its first request, until that request has retur
 delegate has ended, the turn or a person has stopped it ([DELEGATE-25](#DELEGATE-25)), or 60 seconds
 have passed. Each then sends its own, which reads the prefix the first request wrote instead of
 writing it again. Only the first request waits. The wait adds the time of one request to each
-delegate's run after the first. With the prefix now the parent's, the parent's own earlier
-requests may already have written it, so the wait may be unneeded. It stays until a bench
+delegate's run after the first. The prefix is the parent's, so the parent's own earlier
+requests may already have written it and the wait may be unneeded. It stays until a bench
 measurement shows whether it is.
 
 **What the wait reads.** A flag the driver sets when the first delegate's request returns or its
@@ -1214,10 +1221,10 @@ injected) is sent the parent's bytes as at its own spawn time, which may differ 
 delegate's.
 
 **What is not measured.** No request records its own cache read and write, and the token-bench
-rows hold only per-turn sums. A delegate's first request now starts with the parent's bytes, so
+rows hold only per-turn sums. A delegate's first request starts with the parent's bytes, so
 its cache write can be told from the parent's only by the byte-count test
 `a_delegates_first_request_starts_with_its_parents_tools_and_system_message`. Per-request cache
-figures are still unrecorded. The test
+figures are unrecorded. The test
 `the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_parents` measures one
 thing: on the gateway stand-in, the delegates of one call write one prefix between them, and that
 prefix is no larger than the parent's. It does not show what the shared prefix saves in tokens on
@@ -1595,7 +1602,7 @@ repeats nothing of the line, since the entry may hold an argv and a variable's v
 `verified-by: bravebot_core::policy::a_definition_naming_servers_is_delegated_with_only_those_its_parent_holds`
 `verified-by: bravebot_core::policy::an_addressed_worker_naming_its_servers_keeps_only_those`
 `verified-by: bravebot_core::policy::an_addressed_reader_naming_servers_holds_none_and_the_trail_says_why`
-`verified-by: bravebot_agent::mcp::a_worker_whose_definition_names_one_server_is_offered_only_its_tool`
+`verified-by: bravebot_agent::mcp::a_worker_whose_definition_names_one_server_is_sent_its_parents_list`
 `verified-by: bravebot_agent::mcp::an_addressed_worker_naming_one_server_is_put_its_list_alone`
 
 <a id="DELEGATE-25"></a>

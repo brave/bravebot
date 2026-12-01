@@ -324,7 +324,7 @@ take the tool from a turn the person was watching.
 they did not set, and the prompt of [WEBSEARCH-2](#WEBSEARCH-2) is for a person reading the query.
 
 `verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
-`verified-by: bravebot_agent::web_search::a_delegate_naming_web_search_is_answered_as_an_unknown_name_and_sends_nothing`
+`verified-by: bravebot_agent::web_search::a_delegate_naming_web_search_is_refused_at_dispatch_and_sends_nothing`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::no_kind_is_offered_a_tool_that_reaches_the_network`
 
 <a id="WEBSEARCH-9"></a>
@@ -365,7 +365,7 @@ and the rate-limit headers are not read.
   file. The value is dropped without being sent, and nothing of it reaches a refusal or the trail.
 - **The `spawn_agent` description does not name `web_search`.** A planner that writes a delegate's task
   is told that a delegate cannot call `fetch_url` or `download_url`, and is not told the same of
-  `web_search`. A delegate told to search is answered as for an unknown name and the planner learns it
+  `web_search`. A delegate told to search is refused at dispatch and the planner learns it
   from that answer.
 - **The prompt reads as a fetch prompt in the front ends.** The search is put to a person through
   the fetch confirmation. It draws the search URL, with the query in it, and the fixed host, under the

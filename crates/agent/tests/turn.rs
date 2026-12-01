@@ -71492,7 +71492,7 @@ fn lsp_cannot_call_sentence(brief: &str) -> &str {
 /// the checkout and not altogether.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn a_delegate_in_a_checkout_is_offered_no_lsp() {
+fn a_delegate_in_a_checkout_is_sent_lsp_and_told_it_cannot_call_it() {
     let scratch = Scratch::new("checkout-delegate-no-lsp");
     let home = Scratch::new("checkout-delegate-no-lsp-home");
     repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
@@ -103798,7 +103798,7 @@ fn words_that_allow_writes_allow_none() {
 /// the parent's replaced opening both: the delegate's system message is the parent's.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn a_delegate_reads_the_appended_words_and_not_the_replaced_opening() {
+fn a_delegate_is_sent_the_parents_replaced_opening_and_appended_words() {
     let scratch = Scratch::new("system-prompt-delegate");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
@@ -120851,7 +120851,7 @@ const THE_CONCISE_STYLES_WORDS: &str = "Lead with the result";
 /// delegate runs, which would record it for the delegate too.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn a_delegate_carries_no_style_the_parent_has() {
+fn a_delegate_is_sent_the_parents_style_and_records_none_of_its_own() {
     let scratch = Scratch::new("style-delegate");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, received) = serve_by_marker(vec![

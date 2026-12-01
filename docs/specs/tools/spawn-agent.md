@@ -38,7 +38,7 @@ advisory, and a name outside the resolved set is refused ([DELEGATE-3](../delega
 A delegate's first request starts with the same bytes as its parent's: the parent's exact tool list
 and system message as at spawn time, without the kept-facts block, since a delegate gets no kept
 facts ([RECALL-9](recall.md#RECALL-9)). A delegate's tool list is therefore not narrower than its
-parent's. A tool the delegate may not call is still listed. That is a tool its kind lacks the
+parent's. The list includes tools the delegate may not call. That is a tool its kind lacks the
 capability for, a tool in `NEVER_DELEGATED`, `advisor`, `message_session` and `propose_plan`,
 `spawn_agent` past the depth limit, `lsp` in a checkout, and a tool outside its definition's tools
 line. A call to one is refused by the driver at dispatch, before anyone is asked, with an error that
@@ -227,7 +227,7 @@ narrowing, so the most a list can do is leave the worker as it would have been
 `verified-by: bravebot_core::policy::a_private_server_list_cannot_direct_a_delegate`
 `verified-by: bravebot_core::policy::a_worker_delegate_holds_the_servers_its_parent_holds_and_no_other`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_server_list_that_is_not_a_list_of_names_is_refused`
-`verified-by: bravebot_agent::mcp::a_worker_spawned_keeping_no_server_is_offered_no_servers_tool`
+`verified-by: bravebot_agent::mcp::a_worker_keeping_no_server_is_sent_its_parents_list`
 `verified-by: bravebot_core::policy::a_fallen_run_is_refused_before_a_server_list_is_compared_with_its_grants`
 
 <a id="AGENT-7"></a>

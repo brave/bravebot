@@ -6867,7 +6867,7 @@ fn a_delegate_whose_tools_line_names_no_server_tool_still_calls_the_server_it_na
 /// naming the weather server is sent the same list (DELEGATE-35), so the other server is narrowed
 /// at dispatch and not in the list.
 #[test]
-fn a_worker_whose_definition_names_one_server_is_offered_only_its_tool() {
+fn a_worker_whose_definition_names_one_server_is_sent_its_parents_list() {
     let scratch = Scratch::new("delegate-names-a-server");
     let home = Scratch::new("delegate-names-a-server-home");
     a_fixer_naming_the_weather(&home);
@@ -6992,7 +6992,7 @@ fn a_worker_whose_definition_names_only_the_weather_server_is_refused_a_docs_too
 /// server, and each worker a fan-out keeping it starts are all sent the same list (DELEGATE-35), so
 /// the servers they keep are narrowed at dispatch and not in the list.
 #[test]
-fn a_worker_spawned_keeping_no_server_is_offered_no_servers_tool() {
+fn a_worker_keeping_no_server_is_sent_its_parents_list() {
     for (name, fields, delegates) in [
         ("none", r#""mcp_servers":[]"#, vec![DELEGATED]),
         ("docs", r#""mcp_servers":["docs"]"#, vec![DELEGATED]),
@@ -9180,12 +9180,37 @@ fn defer_to_a_delegate(name: &str, spawn: &str) -> Delegated {
     }
 }
 
+/// What the driver's brief says follows the words "you cannot call them": the tools of the list the
+/// delegate is told a call to is refused. Nothing where the brief holds none.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn cannot_call_sentence(request: &str) -> String {
+    let request: Value = serde_json::from_str(request).expect("a request");
+    request["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "user")
+        .map(|message| match message["content"].as_array() {
+            Some(parts) => parts
+                .iter()
+                .filter_map(|part| part["text"].as_str())
+                .collect::<String>(),
+            None => message["content"].as_str().unwrap_or_default().to_string(),
+        })
+        .find_map(|text| {
+            text.split_once("you cannot call them.")
+                .map(|(_, after)| after.to_string())
+        })
+        .unwrap_or_default()
+}
+
 /// SERVERS-16, DELEGATE-35: a delegate that holds no server is sent the parent's list, so the loader
 /// it is offered lists the server's tool, and its load of one is refused at dispatch because a
-/// delegate does not load tools. A reader and a checker hold none by kind, and a worker spawned
-/// keeping no server holds none by its call.
+/// delegate does not load tools. Its brief says so: `load_tool` is among the tools it is told it
+/// cannot call. A reader and a checker hold none by kind, and a worker spawned keeping no server
+/// holds none by its call.
 #[test]
-fn a_delegate_holding_no_server_is_offered_no_loader_and_cannot_call_one() {
+fn a_delegate_holding_no_server_is_sent_the_parents_loader_and_refused_its_call() {
     for (name, spawn) in [
         (
             "reader",
@@ -9224,6 +9249,11 @@ fn a_delegate_holding_no_server_is_offered_no_loader_and_cannot_call_one() {
             answer_to_the_call(second)
         );
         assert!(
+            cannot_call_sentence(first).contains("load_tool"),
+            "{name}: the brief did not say the load is refused: {}",
+            cannot_call_sentence(first)
+        );
+        assert!(
             !offered_names(second).contains(&FORECAST.to_string()),
             "{name}: the server's tool was offered after all"
         );
@@ -9250,6 +9280,11 @@ fn a_delegate_holding_the_server_is_offered_the_loader_and_loads_through_it() {
     let before = offered_names(first);
     assert!(before.contains(&"load_tool".to_string()), "{before:?}");
     assert!(!before.contains(&FORECAST.to_string()), "{before:?}");
+    assert!(
+        !cannot_call_sentence(first).contains("load_tool"),
+        "the brief told a delegate that loads through its own server that the load is refused: {}",
+        cannot_call_sentence(first)
+    );
     assert!(
         offered_names(second).contains(&FORECAST.to_string()),
         "the loaded tool was not offered on the next request: {:?}",

@@ -476,7 +476,7 @@ opening is replaceable because what follows it is what the other clauses rely on
 `verified-by: bravebot_agent::turn::appended_words_come_after_the_projects_instructions`
 `verified-by: bravebot_agent::turn::a_replaced_opening_takes_the_place_of_the_opening_alone`
 `verified-by: bravebot_agent::turn::system_prompt_words_reach_every_turn_and_are_not_stored`
-`verified-by: bravebot_agent::turn::a_delegate_reads_the_appended_words_and_not_the_replaced_opening`
+`verified-by: bravebot_agent::turn::a_delegate_is_sent_the_parents_replaced_opening_and_appended_words`
 
 <a id="INSTR-11"></a>
 ### INSTR-11: an `@path` import in the project's instructions is replaced by the file's text
@@ -612,7 +612,7 @@ change of the file.
 `verified-by: bravebot_tui::app::tests::instructions::a_prompt_containing_the_style_command_or_a_longer_word_is_still_a_prompt`
 `verified-by: bravebot_tui::app::tests::instructions::a_style_picked_under_a_replaced_opening_says_it_does_not_show`
 `verified-by: bravebot_tui::app::tests::instructions::a_style_named_to_the_command_reaches_the_next_turn_and_only_a_known_name_does`
-`verified-by: bravebot_agent::turn::a_delegate_carries_no_style_the_parent_has`
+`verified-by: bravebot_agent::turn::a_delegate_is_sent_the_parents_style_and_records_none_of_its_own`
 `verified-by: bravebot_agent::turn::with_a_style_in_force_a_write_is_still_put_to_the_person`
 `verified-by: bravebot_agent::turn::with_a_style_in_force_plan_mode_still_refuses_a_write`
 `verified-by: bravebot_agent::turn::a_style_in_force_is_not_sent_to_the_classifier_that_vets_a_run`

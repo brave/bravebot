@@ -3550,21 +3550,40 @@ where
     // A delegate that shares its parent's system prompt and tool list is told its kind, its
     // limits and the tools it cannot call in a message of the driver's, ahead of its task. A
     // message of its own, so the task's words keep the label they are pushed with. The names are
-    // found from the inputs the dispatch refusal uses.
+    // found from the inputs the dispatch refusal uses, including whether a call to `load_tool`
+    // loads anything, which depends on the delegate's own server offer. That offer is settled
+    // here for a delegate, which asks nobody anything to do it, and the rounds use it as it is.
+    let delegate_servers = task.delegate.as_ref().map(|_| {
+        setup::settle_servers(
+            inputs,
+            addressed.as_ref(),
+            policy,
+            confirmer,
+            reporter,
+            &mut None,
+            &mut notices,
+            offers_vet_content,
+        )
+    });
     if let (Some(spec), Some(_)) = (&task.delegate, &task.inherited) {
         let may_delegate = setup::delegate_may_delegate(spec, &delegates);
         let in_checkout = workspace.checkout().is_some();
+        let own_offer = delegate_servers
+            .as_ref()
+            .and_then(|settled| settled.as_ref())
+            .map(|(offer, _)| offer);
         let cannot_call: Vec<String> = offered
             .iter()
             .map(|tool| tool.function.name.clone())
             .filter(|name| {
-                !tools::delegate_may_call(
-                    name,
-                    spec.capabilities(),
-                    spec.tools(),
-                    may_delegate,
-                    in_checkout,
-                )
+                !tools::loads_a_tool(name, Some(&deferred), own_offer)
+                    && !tools::delegate_may_call(
+                        name,
+                        spec.capabilities(),
+                        spec.tools(),
+                        may_delegate,
+                        in_checkout,
+                    )
             })
             .collect();
         conversation.push_composed_from(
@@ -3829,23 +3848,29 @@ where
     let mut subscription = premium_key.map(crate::shared::Spending::new);
 
     // The lists of the servers this session reached, settled for this turn (SERVERS-8).
+    // A delegate's was settled before its brief, which needed to know whether it is deferred.
     //
     // The questions this puts to the person are waiting on them, so they are timed and charged
     // to the stalled figure the way a plan run charges the same wait (MANIFEST-15). A run holding
     // no server puts none and adds nothing. A delegate holding a server is offered a list already
     // settled, so it puts none either, and its figure is the usage alone.
-    let mut waiting = crate::confirm::Timed::new(confirmer);
-    let mcp = setup::settle_servers(
-        inputs,
-        addressed.as_ref(),
-        policy,
-        &mut waiting,
-        reporter,
-        &mut subscription,
-        &mut notices,
-        offers_vet_content,
-    );
-    let settled_wait = waiting.waited();
+    let (mcp, settled_wait) = match delegate_servers {
+        Some(settled) => (settled, std::time::Duration::ZERO),
+        None => {
+            let mut waiting = crate::confirm::Timed::new(confirmer);
+            let mcp = setup::settle_servers(
+                inputs,
+                addressed.as_ref(),
+                policy,
+                &mut waiting,
+                reporter,
+                &mut subscription,
+                &mut notices,
+                offers_vet_content,
+            );
+            (mcp, waiting.waited())
+        }
+    };
     // What checking the servers' lists spent is this turn's, since this turn is what asked.
     let mut account = crate::outcome::Spent {
         context_tokens: conversation.last_request_tokens(),

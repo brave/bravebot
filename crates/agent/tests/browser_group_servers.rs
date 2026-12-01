@@ -711,7 +711,7 @@ fn a_looker_naming_the_tabs_group(home: &Scratch) {
 /// a definition naming `brave-tabs-read` is sent the same list (DELEGATE-35), so the group its
 /// definition left off is narrowed at dispatch and not in the list.
 #[test]
-fn a_worker_whose_definition_names_one_group_is_offered_only_that_groups_tools() {
+fn a_worker_whose_definition_names_one_group_is_sent_its_parents_list() {
     let scratch = Scratch::new("delegate");
     let home = Scratch::new("delegate-home");
     a_looker_naming_the_tabs_group(&home);

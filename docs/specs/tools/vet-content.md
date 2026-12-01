@@ -168,7 +168,7 @@ check made, as it answers yes, unshown, to the same prompt about text
 ([MODE-4](../permission-modes.md#MODE-4)). That mode is somebody saying in advance that nothing is
 to be asked, and a picture is not an exception they were offered.
 
-**Where it is refused, whatever a check would say.** A call from a delegate is still refused
+**Where it is refused, whatever a check would say.** A call from a delegate is refused
 at dispatch. A session whose model the gateway's roster lists inputs for, and not the one this file
 needs, refuses before a check is made: `image` for a raster picture and `file` for a PDF, in the
 roster's own words. The check runs on that model, and a promotion would put the file into every

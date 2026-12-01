@@ -1413,7 +1413,7 @@ approve.
 `verified-by: bravebot_core::browser_group_aliases::a_worker_naming_one_group_holds_that_groups_server_and_no_other`
 `verified-by: bravebot_core::browser_group_aliases::a_reader_or_a_checker_naming_a_group_holds_no_server`
 `verified-by: bravebot_agent::browser_group_servers::several_groups_are_deferred_by_their_combined_size_and_one_loads_alone`
-`verified-by: bravebot_agent::browser_group_servers::a_worker_whose_definition_names_one_group_is_offered_only_that_groups_tools`
+`verified-by: bravebot_agent::browser_group_servers::a_worker_whose_definition_names_one_group_is_sent_its_parents_list`
 `verified-by: bravebot_agent::browser_group_servers::answer_two_given_for_one_group_stops_the_question_for_that_group_only`
 
 <a id="BROWSER-22"></a>

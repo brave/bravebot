@@ -1195,7 +1195,7 @@ whatever its kind holds is refused at dispatch, since the tool is listed and not
 The answer to the spawn says it is not offered `lsp`.
 
 `verified-by: bravebot_agent::turn::a_delegate_given_a_checkout_writes_there_and_not_in_the_working_directory`
-`verified-by: bravebot_agent::turn::a_delegate_in_a_checkout_is_offered_no_lsp`
+`verified-by: bravebot_agent::turn::a_delegate_in_a_checkout_is_sent_lsp_and_told_it_cannot_call_it`
 `verified-by: bravebot_agent::turn::a_delegate_in_a_checkout_holds_no_language_servers_to_answer_an_lsp_call`
 `verified-by: bravebot_agent::turn::the_answer_to_a_spawn_in_a_checkout_says_no_delegate_is_offered_lsp`
 `verified-by: bravebot_agent::turn::a_delegate_started_inside_a_checkout_is_offered_no_lsp_either`

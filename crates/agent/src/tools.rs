@@ -2513,6 +2513,19 @@ pub(crate) fn offer_writes(offered: &[Tool]) -> bool {
         .any(|tool| writes_a_file(&tool.function.name))
 }
 
+/// Whether a call to `name` loads a tool this turn holds back: the name is `load_tool` and the
+/// turn holds a built-in back or its server offer is deferred. Dispatch and the brief a delegate is
+/// sent read it, so the brief names `load_tool` as refused only where dispatch refuses it.
+pub(crate) fn loads_a_tool(
+    name: &str,
+    deferred: Option<&Deferred>,
+    mcp: Option<&crate::mcp::Offer>,
+) -> bool {
+    name == "load_tool"
+        && (deferred.is_some_and(Deferred::holds_any)
+            || mcp.is_some_and(|offer| offer.is_deferred()))
+}
+
 /// A tool name without the group some models put in front of it.
 ///
 /// Only the one prefix, and only where something is left after it: this is for a name that means
@@ -3456,9 +3469,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     // cannot name it and `--tools` cannot take it away. Every name a `tools:` line or `--tools`
     // names is offered in full, and a `tools:` line without `mcpServers:` selects no server, so
     // where either is all the list holds nothing is held back.
-    let loads_a_tool = name == "load_tool"
-        && (tools.deferred.is_some_and(Deferred::holds_any)
-            || tools.mcp.is_some_and(|offer| offer.is_deferred()));
+    let loads_a_tool = loads_a_tool(&name, tools.deferred, tools.mcp);
     let why = why_of(policy, &name, &arguments);
     let call_id = CallId::next();
     reporter.tool_started(

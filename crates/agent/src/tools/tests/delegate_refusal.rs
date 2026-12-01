@@ -10,6 +10,137 @@ fn kind(name: &str) -> Kind {
     Kind::from_name(name).expect("a kind")
 }
 
+/// Refuses every question and counts them, so a test can assert that nobody was asked.
+#[derive(Default)]
+struct CountsQuestions {
+    asked: usize,
+}
+
+impl crate::confirm::Confirmer for CountsQuestions {
+    fn confirm_write(
+        &mut self,
+        _request: &crate::confirm::WriteRequest,
+    ) -> crate::confirm::WriteDecision {
+        self.asked += 1;
+        crate::confirm::WriteDecision::reject()
+    }
+
+    fn confirm_run(
+        &mut self,
+        _request: &crate::confirm::RunRequest,
+    ) -> crate::confirm::RunDecision {
+        self.asked += 1;
+        crate::confirm::RunDecision::reject()
+    }
+
+    fn confirm_read_output(
+        &mut self,
+        _request: &crate::confirm::OutputRequest,
+    ) -> crate::confirm::Decision {
+        self.asked += 1;
+        crate::confirm::Decision::Reject
+    }
+
+    fn confirm_vetted_read(
+        &mut self,
+        _request: &crate::confirm::VetRequest,
+    ) -> crate::confirm::Decision {
+        self.asked += 1;
+        crate::confirm::Decision::Reject
+    }
+
+    fn confirm_fetch(
+        &mut self,
+        _request: &crate::confirm::FetchRequest,
+    ) -> crate::confirm::Decision {
+        self.asked += 1;
+        crate::confirm::Decision::Reject
+    }
+
+    fn confirm_vouch(
+        &mut self,
+        _request: &crate::confirm::VouchRequest,
+    ) -> crate::confirm::Decision {
+        self.asked += 1;
+        crate::confirm::Decision::Reject
+    }
+
+    fn confirm_exposing_read(
+        &mut self,
+        _request: &crate::confirm::ExposureRequest,
+    ) -> crate::confirm::Decision {
+        self.asked += 1;
+        crate::confirm::Decision::Reject
+    }
+
+    fn confirm_tool_list(
+        &mut self,
+        _request: &crate::confirm::ToolListRequest,
+    ) -> crate::confirm::Decision {
+        self.asked += 1;
+        crate::confirm::Decision::Reject
+    }
+
+    fn confirm_mcp_call(
+        &mut self,
+        _request: &crate::confirm::McpCallRequest,
+    ) -> crate::confirm::CallDecision {
+        self.asked += 1;
+        crate::confirm::CallDecision::reject()
+    }
+
+    fn confirm_path(&mut self, _request: &crate::confirm::PathRequest) -> crate::confirm::Decision {
+        self.asked += 1;
+        crate::confirm::Decision::Reject
+    }
+
+    fn confirm_host(&mut self, _request: &crate::confirm::HostRequest) -> crate::confirm::Decision {
+        self.asked += 1;
+        crate::confirm::Decision::Reject
+    }
+
+    fn confirm_message(
+        &mut self,
+        _request: &crate::confirm::MessageRequest,
+    ) -> crate::confirm::MessageDecision {
+        self.asked += 1;
+        crate::confirm::MessageDecision::Decline
+    }
+
+    fn confirm_move(&mut self, _request: &crate::confirm::MoveRequest) -> crate::confirm::Decision {
+        self.asked += 1;
+        crate::confirm::Decision::Reject
+    }
+
+    fn confirm_server(
+        &mut self,
+        _request: &crate::confirm::ServerRequest,
+    ) -> crate::confirm::Decision {
+        self.asked += 1;
+        crate::confirm::Decision::Reject
+    }
+
+    fn confirm_manifest(
+        &mut self,
+        _request: &crate::confirm::ManifestRequest,
+    ) -> crate::confirm::Decision {
+        self.asked += 1;
+        crate::confirm::Decision::Reject
+    }
+
+    fn ask_user(
+        &mut self,
+        _asking: &bravebot_core::ask::Asking,
+    ) -> Vec<bravebot_core::ask::Answer> {
+        self.asked += 1;
+        Vec::new()
+    }
+
+    fn interjection(&mut self) -> Option<String> {
+        None
+    }
+}
+
 /// DELEGATE-31. A delegate is sent the parent's whole tool list, so a name its kind may not call
 /// is refused by the driver at dispatch, from the held capabilities, the tools line, the
 /// delegate's place and the name alone. Rejects a refusal that rests on the list the delegate
@@ -78,17 +209,18 @@ fn a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked
 
     assert!(delegate_may_call("read_file", &reader, None, true, false));
 
-    // At dispatch: the refusal is the driver's, the denial is on the trail, nothing is written
-    // and the confirmer that would approve a write is never reached.
+    // At dispatch: the refusal is the driver's, the denial is on the trail, and no question of
+    // any kind is put to the confirmer. A reader's command would be put to it as a run question
+    // if the refusal came after.
     let scratch = Scratch::new("delegate-refusal");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let held: &'static CapabilitySet = Box::leak(Box::new(reader));
     let call: ToolCall = serde_json::from_value(serde_json::json!({
         "id": "a",
         "function": {
-            "name": "propose_plan",
+            "name": "run",
             "arguments": serde_json::json!({
-                "steps": [],
+                "command": "echo hi",
                 "why": "test"
             })
             .to_string()
@@ -105,6 +237,7 @@ fn a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked
         &mut sink,
     )
     .expect("policy");
+    let mut confirmer = CountsQuestions::default();
     let output = with_tools(&workspace, |tools| {
         tools.delegated = true;
         tools.delegate = Some(DelegateCall {
@@ -116,7 +249,7 @@ fn a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked
         dispatch(
             &mut policy,
             tools,
-            &mut crate::confirm::ApproveWrites,
+            &mut confirmer,
             &mut crate::report::IgnoreReports,
             &call,
         )
@@ -125,10 +258,10 @@ fn a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked
     drop(policy);
     assert_eq!(
         said,
-        "error: the reader delegate may not call propose_plan; it can call the other tools it was \
+        "error: the reader delegate may not call run; it can call the other tools it was \
          given."
     );
-    assert!(!scratch.path.join("note.txt").exists());
+    assert_eq!(confirmer.asked, 0, "the refusal came after a question");
     let denials = sink
         .events()
         .iter()

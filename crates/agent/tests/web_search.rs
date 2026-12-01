@@ -644,7 +644,7 @@ fn bypass_answers_a_search_and_auto_leaves_it_to_the_person_without_a_classifier
 /// capability. The regression it rejects: the capability held by a kind read as a licence to search,
 /// which would put a delegate's query to a person who never saw the sub-task.
 #[test]
-fn a_delegate_naming_web_search_is_answered_as_an_unknown_name_and_sends_nothing() {
+fn a_delegate_naming_web_search_is_refused_at_dispatch_and_sends_nothing() {
     let (_keep, key) = a_key_file("search-delegate");
     let (index, heads) = serve_the_index(vec![json_results("{}")]);
     let (endpoint, received) = serve_by_marker(vec![
