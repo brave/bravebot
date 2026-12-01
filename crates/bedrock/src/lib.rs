@@ -3024,7 +3024,7 @@ mod tests {
         for request in [&offering, &bare] {
             assert_eq!(
                 body(&client, request, true).pointer("/additionalModelRequestFields/thinking"),
-                Some(&json!({ "display": "summarized" })),
+                Some(&json!({ "type": "adaptive", "display": "summarized" })),
                 "a stream went without the ask"
             );
             assert!(

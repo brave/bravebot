@@ -3890,8 +3890,9 @@ figure costs a person, which is a question about the estimate and not about the 
 ### BACKEND-46: a streamed Bedrock request asks for the model's thinking as it happens
 
 A streamed Bedrock request asks for the model's thinking to be sent as it thinks, in the field that
-service hands to the model without reading, saying how thinking is shown and never whether the model
-thinks, which stays the model's own default. A whole-reply request does not ask. The thinking that
+service hands to the model without reading. The field says `adaptive`, which leaves whether the
+model thinks to the model, and that thinking is shown summarized. A whole-reply request does not
+ask. The thinking that
 arrives is handed to the caller as it arrives, for a screen to draw on request
 ([VIEW-33](terminal-transcript.md#VIEW-33)) and for nothing else: none of it becomes the reply's
 words or its record in the conversation, and a reply that carried it is as readable as one that did
@@ -3908,7 +3909,11 @@ the same model sent its thinking throughout: the longest gap was 6.0 seconds in 
 wrote 2,016 tokens in 24.1 seconds with the ask and 1,949 in 25.0 without, and without it opened the
 reply only after 11.5 seconds of silence, with an empty block where the thinking would have been. A
 round that sends back a tool call without the thinking before it is answered, so the thinking read
-past costs the next round nothing. Streamed only, because a whole reply arrives at once however it
+past costs the next round nothing. The field carries a `type` because the service requires one and
+refuses the field without it with `thinking.type: Field required`, which the concession path reads
+as a model that will not show its thinking and then remembers for thirty days. `enabled` is refused
+on these models in favour of `adaptive` with `output_config.effort`. Streamed only, because a whole
+reply arrives at once however it
 was thought.
 
 `verified-by: bravebot_bedrock::protocol::the_level_and_the_ask_for_arguments_as_written_travel_together`
