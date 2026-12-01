@@ -11613,6 +11613,89 @@ fn a_write_file_call_that_created_a_file_carries_its_counts() {
     assert!(empty.landed.ends_with("empty.txt"));
 }
 
+/// Issue 3477: a landed `write_file` carries the whole old and new text of the file beside its
+/// counts, a created file carries no old text, and a write that left every line as it was carries
+/// none. The regression it rejects is a finished call with the counts and no text, which leaves an
+/// editor nothing to draw a diff of.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_write_file_call_carries_the_old_and_new_text_of_the_file() {
+    let scratch = Scratch::new("write-file-texts");
+    std::fs::write(scratch.path.join("a.txt"), "x\nkeep\n").unwrap();
+    std::fs::write(scratch.path.join("same.txt"), "same\n").unwrap();
+    let finished = finished_calls_of(
+        &scratch,
+        vec![
+            two_tool_requests(
+                ("write_file", r#"{"path":"a.txt","contents":"y\nkeep\n"}"#),
+                ("write_file", r#"{"path":"new.txt","contents":"1\n"}"#),
+            ),
+            two_tool_requests(
+                ("write_file", r#"{"path":"same.txt","contents":"same\n"}"#),
+                (
+                    "write_file",
+                    r#"{"path":"../outside.txt","contents":"no\n"}"#,
+                ),
+            ),
+        ],
+    );
+
+    assert_eq!(finished.len(), 4, "{finished:?}");
+    let replaced = finished[0].texts.as_ref().expect("a replaced file");
+    assert_eq!(replaced.old.as_deref(), Some("x\nkeep\n"));
+    assert_eq!(replaced.new, "y\nkeep\n");
+    let created = finished[1].texts.as_ref().expect("a created file");
+    assert_eq!(
+        (created.old.as_deref(), created.new.as_str()),
+        (None, "1\n")
+    );
+    assert_eq!(finished[2].texts, None, "a write that changed nothing");
+    assert_eq!(finished[3].texts, None, "a write that did not land");
+}
+
+/// Issue 3477: a file overwritten whose bytes are not valid UTF-8 carries no text. Its old text is
+/// unknown, and sending the new text against an empty old one draws the whole file as added. The
+/// counts still say the write landed.
+#[test]
+fn a_write_over_a_file_that_is_not_text_carries_no_text() {
+    let scratch = Scratch::new("write-file-texts-binary");
+    std::fs::write(scratch.path.join("b.bin"), b"\x00\x01\xff\x00bin\x00").unwrap();
+    let finished = finished_calls_of(
+        &scratch,
+        vec![tool_request_2(
+            "write_file",
+            r#"{"path":"b.bin","contents":"now text\n"}"#,
+        )],
+    );
+
+    assert_eq!(finished.len(), 1, "{finished:?}");
+    assert!(finished[0].written.is_some(), "the write landed");
+    assert_eq!(finished[0].texts, None, "the old text is not known");
+}
+
+/// Issue 3477: a landed `edit_file` carries the whole file as it was before the edit and as it is
+/// after, not only the passage it replaced. The regression it rejects is an edit that lands and
+/// finishes with no texts, which leaves the editor no diff to draw.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_edit_file_call_carries_the_old_and_new_text_of_the_file() {
+    let scratch = Scratch::new("edit-file-texts");
+    std::fs::write(scratch.path.join("a.txt"), "keep\nold\ntail\n").unwrap();
+    let finished = finished_calls_of(
+        &scratch,
+        vec![tool_request_2(
+            "edit_file",
+            r#"{"path":"a.txt","old_text":"old","new_text":"new"}"#,
+        )],
+    );
+
+    assert_eq!(finished.len(), 1, "{finished:?}");
+    assert!(finished[0].written.is_some(), "the edit landed");
+    let texts = finished[0].texts.as_ref().expect("an edited file");
+    assert_eq!(texts.old.as_deref(), Some("keep\nold\ntail\n"));
+    assert_eq!(texts.new, "keep\nnew\ntail\n");
+}
+
 /// An approved edit replaces only the passage it named, leaving the rest of the file alone.
 #[test]
 fn an_approved_edit_changes_only_the_matched_passage() {
@@ -22222,6 +22305,177 @@ fn a_command_that_printed_six_hundred_lines_is_kept_from_its_end_to_five_hundred
         kept.whole.last().map(String::as_str),
         Some("step 600"),
         "the last line the command printed was not kept"
+    );
+}
+
+/// Issue 3477: a finished command carries what it printed, released for a screen with the bound
+/// the terminal's kept view has (two thousand lines) and the command's own count of lines, and a
+/// call no command made carries none. The regressions it rejects are a finished run with no output
+/// (an editor then shows the call with nothing under it), a count taken from the lines kept, no cap
+/// at all, and output attached to a call that is not a run.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_finished_command_carries_what_it_printed_and_another_call_carries_none() {
+    let scratch = Scratch::new("run-carries-output");
+    let log: String = (1..=1000).map(|n| format!("step {n}\n")).collect();
+    std::fs::write(scratch.path.join("build.log"), log).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_sequence(vec![
+        two_tool_requests(
+            ("run", r#"{"command":"sed -n p build.log"}"#),
+            ("list_files", r#"{"directory":"."}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("run it"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::from_iter([vouched_in(
+            "sed",
+            &["-n", "p", "build.log"],
+            &scratch.path,
+        )]),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    let ran = reporter
+        .finished
+        .iter()
+        .find(|activity| activity.output.is_some())
+        .expect("the finished run carried no output");
+    let output = ran.output.as_ref().expect("output");
+    assert_eq!(output.total, 1000, "the count is not the command's own");
+    assert_eq!(output.lines.len(), 1000, "the lines were cut");
+    assert_eq!(output.lines.last().map(String::as_str), Some("step 1000"));
+    assert_eq!(output.lines.first().map(String::as_str), Some("step 1"));
+    assert_eq!(
+        reporter
+            .finished
+            .iter()
+            .filter(|activity| activity.output.is_some())
+            .count(),
+        1,
+        "a call that ran no command carried output"
+    );
+}
+
+/// A command that printed more lines than the terminal keeps (two thousand) carries the last two
+/// thousand and the count of all of them, so an editor says how many it left out. The lines are one
+/// character each so the run tool's own byte bound does not cut the output first. The regression it
+/// rejects is a cap that keeps the first lines, or one that counts only the lines kept.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_command_that_printed_more_than_the_kept_lines_carries_the_last_of_them_and_the_count() {
+    let scratch = Scratch::new("run-carries-capped-output");
+    let log: String = (1..=2500).map(|n| format!("{}\n", n % 10)).collect();
+    std::fs::write(scratch.path.join("long.log"), log).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request("run", r#"{"command":"sed -n p long.log"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("run it"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::from_iter([vouched_in(
+            "sed",
+            &["-n", "p", "long.log"],
+            &scratch.path,
+        )]),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    let output = reporter
+        .finished
+        .iter()
+        .find_map(|activity| activity.output.as_ref())
+        .expect("the finished run carried no output");
+    assert_eq!(output.total, 2500, "the count is not the command's own");
+    assert_eq!(output.lines.len(), 2000, "the lines were not capped");
+    assert_eq!(output.lines.last().map(String::as_str), Some("0"));
+    assert_eq!(output.lines.first().map(String::as_str), Some("1"));
+}
+
+/// Issue 3477: what a command printed is released for a screen once for the finished call and the
+/// printed report together. Dispatch releases the lines and the turn loop reports those same lines.
+/// The trail then holds two releases for the result: that one, and the glimpse the loop shapes with
+/// its own bounds. The regression it rejects is a third, where the loop releases the lines again for
+/// the printed report, which records content as shown to the user twice.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_commands_output_is_released_once_for_the_call_and_its_printed_report() {
+    let scratch = Scratch::new("run-output-released-once");
+    std::fs::write(scratch.path.join("build.log"), "one\ntwo\nthree\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request("run", r#"{"command":"sed -n p build.log"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let mut sink = RecordingSink::new();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("run it"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::from_iter([vouched_in(
+            "sed",
+            &["-n", "p", "build.log"],
+            &scratch.path,
+        )]),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    let carried = reporter
+        .finished
+        .iter()
+        .find_map(|activity| activity.output.as_ref())
+        .expect("the finished run carried no output");
+    assert_eq!(carried.lines, ["one", "two", "three"]);
+    assert_eq!(
+        trail_entries(&sink, "display", "a tool result, for the person watching").len(),
+        2,
+        "the output was released more often than the call and its glimpse need: {:#?}",
+        sink.events()
     );
 }
 

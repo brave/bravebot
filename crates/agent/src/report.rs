@@ -318,6 +318,20 @@ pub struct Activity {
     /// that changed a file. `None` for everything else, and for a write that was refused, failed or
     /// changed nothing, so a screen listing what was written needs no reading of `changes`.
     pub written: Option<Written>,
+    /// The whole old and new text of the file a write landed on, released for a screen with the
+    /// hunks in `changes`, for a client that draws a diff of the file. `None` wherever `written`
+    /// is `None`, and for everything else.
+    ///
+    /// Carried to a screen and read by no driver code: nothing branches on it. Its size decides
+    /// whether a client is sent it, and the bridge measures that as a length.
+    pub texts: Option<WrittenText>,
+    /// What the command this call ran printed, released for a screen with the bound and the gate
+    /// that release [`Printed`]'s lines, for a client that draws the output under the call. `None`
+    /// for every call that is not a command's, and for a command that was refused or not run.
+    ///
+    /// Carried to a screen and read by no driver code: nothing branches on it. What the planner is
+    /// told of the output is unchanged by it.
+    pub output: Option<CommandOutput>,
     /// Whether those lines are content nobody vouched for.
     ///
     /// Drawn with the same mark the transcript puts on everything the model was not allowed to
@@ -352,6 +366,8 @@ impl Activity {
             failed: false,
             changes: Vec::new(),
             written: None,
+            texts: None,
+            output: None,
             untrusted: false,
             waited: None,
         }
@@ -416,6 +432,18 @@ impl Activity {
     /// Attach the counts and line numbers the write's diff was made with.
     pub fn with_written(mut self, written: Option<Written>) -> Self {
         self.written = written;
+        self
+    }
+
+    /// Attach the whole old and new text of the file the write landed on.
+    pub fn with_texts(mut self, texts: Option<WrittenText>) -> Self {
+        self.texts = texts;
+        self
+    }
+
+    /// Attach what the command printed.
+    pub fn with_output(mut self, output: Option<CommandOutput>) -> Self {
+        self.output = output;
         self
     }
 
@@ -524,6 +552,33 @@ pub struct Written {
     pub removed: usize,
     /// The line numbers of each row of [`Activity::changes`], in the same order.
     pub numbers: Vec<crate::diff::Numbered>,
+}
+
+/// The text of a file before and after a write, released for a screen by the same gate as the
+/// hunks of [`Activity::changes`] ([`crate::tools::review_a_write`]).
+///
+/// A screen draws it and nothing else reads it: it is carried to the bridge and out to an editor.
+/// The agent makes no comparison, count or branch on it, and the bridge measures its length only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WrittenText {
+    /// The file as it was. `None` for a file the write created, which the editor's protocol draws
+    /// as a new file, so a created file is told by the kind of write and not by the text.
+    pub old: Option<String>,
+    /// The file as the write left it.
+    pub new: String,
+}
+
+/// The lines a command printed, released for a screen by the one release that gives
+/// [`Printed::lines`] its lines, so the terminal's view and an editor's call are the same lines.
+///
+/// A screen draws them and nothing else reads them. The planner is told what OUTPUT-1 and the
+/// vouch prompt release and no more.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandOutput {
+    /// As far back as is kept, each line already trimmed to a sensible width.
+    pub lines: Vec<String>,
+    /// How many lines there were altogether, so a screen can say what it left out.
+    pub total: usize,
 }
 
 /// When a failed request will be sent again, as the driver announces it.

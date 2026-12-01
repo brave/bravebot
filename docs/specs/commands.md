@@ -92,6 +92,12 @@ directories are reachable, what the conversation consists of, which model thinks
 is the keystroke, so the keystroke is the only thing that may produce one. Recalling an earlier
 prompt is still a person's own line, so a recalled `/status` is a command again.
 
+**An editor's available commands are a second place a command is read from** ([ACP-13](acp.md#ACP-13)).
+Where the person turned on `acp.slashCommands`, the first text block of a `session/prompt` the editor
+sent is read for a word of a closed list of two. It is the line the person typed in the editor's own
+box, so it is the same kind of line as one typed here. Only that block is read: a later block, an
+attachment, and any text of the planner, a tool or a transcript are not.
+
 **A command that waited for a turn to end is carried out with no press behind it** (CMD-8), and it is
 still this rule: what waited is the line the box held when somebody pressed Enter on it, and nothing
 but that press puts anything in the queue.
@@ -107,6 +113,12 @@ but that press puts anything in the queue.
 after it is the command with an empty argument, answered by saying what it needs, or by doing what
 the bare word means where it means something of its own, rather than by doing nothing quietly.
 `/loop` on its own says what is repeating, which is [loop.md](loop.md)'s.
+
+The same rule reads the editor's available commands ([ACP-13](acp.md#ACP-13)): the word is the
+whole first word of the prompt's first text block, an argument follows a space, and `/statuses` is
+text. The line is trimmed first, in the terminal and for the editor alike, by the one function
+`bravebot_core::slash_word::argument_to`, so `/status` followed by a newline and ` /compact` are
+commands in both.
 
 **Why.** The set of words this program claims is taken out of the language a person can use to
 talk to the planner, so it is claimed as narrowly as possible: asking how a command works must

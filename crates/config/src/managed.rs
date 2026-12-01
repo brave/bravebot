@@ -324,6 +324,10 @@ pub struct Managed {
     /// Kept apart from [`Managed::pinned`], since nothing is pinned: an administrator who wrote it
     /// believing it binds would otherwise find no word that it does not.
     start_in_auto_named: bool,
+    /// Whether the file wrote `acp.slashCommands` as `true`, which is not read from this layer and
+    /// so decides nothing, for `doctor` to say so (ACP-13). Kept apart from [`Managed::pinned`] for
+    /// the reason `start_in_auto_named` is.
+    slash_commands_named: bool,
     /// The `deny` and `ask` rules it wrote (PERM-19).
     ///
     /// Read from this layer for the reason the keys above are: a rule in either list only narrows,
@@ -507,6 +511,7 @@ impl Managed {
             narrowing,
             narrowing_unreadable,
             start_in_auto_named: layer.start_in_auto(),
+            slash_commands_named: layer.slash_commands(),
             turned_off: [
                 (CRASH_REPORTS_KEY, root.get(CRASH_REPORTS_KEY)),
                 (
@@ -675,6 +680,12 @@ impl Managed {
     /// sessions open in auto is the person's to say (AUTO-1).
     pub fn names_start_in_auto(&self) -> bool {
         self.start_in_auto_named
+    }
+
+    /// Whether the file named `acp.slashCommands` as `true`, which a managed file cannot set: which
+    /// editors may use the slash commands is the person's to say (ACP-13).
+    pub fn names_slash_commands(&self) -> bool {
+        self.slash_commands_named
     }
 
     /// Whether this layer turned the daily usage ping off, which nothing a person sets can undo.

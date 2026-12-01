@@ -695,6 +695,9 @@ doctor-settings-ask-idle-ignored =
 doctor-settings-start-in-auto-ignored =
     permissions.startInAuto dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-slash-commands-ignored =
+    acp.slashCommands dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings
 # Un nom de run.scrubEnv peut empêcher une restriction de s'appliquer à un programme autant qu'un
 # secret de lui parvenir : la liste d'une copie de travail n'est pas lue et ses noms ne retirent rien.
 doctor-settings-scrub-env-ignored =
@@ -3517,6 +3520,9 @@ crash-reports-notice =
     votre système d'exploitation et la ligne du code source de bravebot qui a échoué, jamais vos
     invites, vos fichiers ni vos clés. Pour l'éviter, lancez /crash-reports off, mettez crashReports
     à false dans votre fichier de réglages, ou définissez BRAVEBOT_CRASH_REPORTS=0.
+acp-command-compact = raccourcit la conversation
+acp-command-compact-hint = ce qu'il faut garder en priorité (facultatif)
+acp-command-status = affiche l'état de la session
 usage-ping-notice =
     une fois par jour, bravebot envoie à Brave un signal d'utilisation anonyme : la version, votre
     système d'exploitation, la façon dont bravebot a été installé, l'interface et le type de service

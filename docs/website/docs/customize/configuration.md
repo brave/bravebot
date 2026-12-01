@@ -331,7 +331,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.denyRead`, `sandbox.filesystem.denyWrite` | every file's entries are kept |
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` is not read |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -422,6 +422,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `awaySummaryEnabled` | whether a session is recapped by itself after you have been away ([below](#awaysummaryenabled)) |
 | `awaySummaryIdleSeconds` | how long after a turn finishes the automatic recap waits ([below](#awaysummaryidleseconds)) |
 | `askIdleSeconds` | how long a question from the agent waits with no key pressed before it is closed ([below](#askidleseconds)) |
+| `acp.slashCommands` | `true` lets an editor connected through `bravebot acp` use a fixed list of slash commands ([below](#acpslashcommands)) |
 | `notificationMethod`, `notificationCondition` | how and when the terminal is told a turn ended or a question is waiting ([below](#notificationmethod-and-notificationcondition)) |
 | `suggestions` | whether the empty box offers a suggested next prompt ([below](#suggestions)) |
 | `terminalTitle` | whether the terminal's title is set to the session's name ([below](#terminaltitle)) |
@@ -1028,6 +1029,20 @@ since a question closed on a clock is one you were not asked.
 It closes the agent's questions in the terminal interface only. A plan to approve and a spend limit
 always wait for you, and so do questions in a session started with `--plain`, in a
 background session, and in the desktop app.
+
+### `acp.slashCommands`
+
+```json
+{ "acp": { "slashCommands": true } }
+```
+
+`true` lets an editor connected through `bravebot acp` use a fixed list of slash commands, which the
+editor shows and sends as a prompt that starts with the command. Without this key, or with `false`,
+the editor is offered none, and a prompt that starts with a slash is sent to the model as text. A
+value that is not `true` or `false` leaves it off.
+
+Only your own file and the file `--settings` names set it. A `.bravebot/settings.json` that arrived
+with a checkout is ignored and named by `bravebot doctor`, and so is the managed file's copy.
 
 ## Notification, interface and mouse keys
 

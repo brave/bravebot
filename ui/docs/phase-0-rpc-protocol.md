@@ -1468,6 +1468,21 @@ own round ask one. A client has no clock on a tool call, so without it a call th
 because a model was slow is indistinguishable from a slow program. A wait under a second
 arrives as `0` and is not worth drawing.
 
+`writtenText` is `{ "old": …, "new": … }`, the whole text of the file a write landed on and the text
+it left (`old` is `null` for a file the write created). It is on a `tool.finished` only, only for a
+write that landed, and is absent where the write failed, was refused or changed nothing, where the
+file it replaced was not valid UTF-8 and where
+either side is over 262144 bytes. It is released for the screen with `changes`, and is the whole
+file where `changes` is the condensed hunks, so it is more than a terminal draws. A client that
+draws a diff of the file draws it. The session view does not keep it in the row of the call, and
+nothing is released to the model by it.
+
+`output` is `{ "lines": […], "total": N }`, what a command printed: the lines the engine kept (at
+most 2000, each cut to 400 characters, the last ones) and how many there were. It is on the
+`tool.finished` of a call a command produced, for a failed command as well, and is absent for
+every other call. It is released for the screen by the release that gives the terminal its lines
+and is not what the model is told. The session view does not keep it in the row of the call.
+
 `check.started` and `check.finished` bracket a confined check that runs *inside* a call
 already reported, over `lines` of quarantined content, or over one `file` that is a
 `"picture"` or a `"pdf"` and has no lines to count. The pair carries nothing else: not

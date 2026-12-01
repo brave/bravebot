@@ -304,6 +304,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "attribution" => t!(doctor_settings_attribution_ignored, path = path),
         "askIdleSeconds" => t!(doctor_settings_ask_idle_ignored, path = path),
         "permissions.startInAuto" => t!(doctor_settings_start_in_auto_ignored, path = path),
+        "acp.slashCommands" => t!(doctor_settings_slash_commands_ignored, path = path),
         "run.scrubEnv" => t!(doctor_settings_scrub_env_ignored, path = path),
         "webSearch.keyFile" => t!(doctor_settings_web_search_key_file_ignored, path = path),
         "webSearch.env" => t!(doctor_settings_web_search_env_ignored, path = path),
@@ -2271,6 +2272,13 @@ pub(crate) fn managed_layer(managed: &Managed) -> Vec<String> {
             FACT,
         ));
     }
+    if managed.names_slash_commands() {
+        lines.push(aligned(
+            t!(doctor_settings_ignored),
+            t!(doctor_settings_slash_commands_ignored, path = &path),
+            FACT,
+        ));
+    }
     lines
 }
 
@@ -4202,6 +4210,41 @@ mod tests {
             let said = managed_layer(&Managed::at(&path)).join("\n");
             assert!(
                 !said.contains("permissions.startInAuto"),
+                "{text} was reported: {said}"
+            );
+        }
+    }
+
+    /// ACP-13: a managed file that names `acp.slashCommands` as `true` decides nothing, and `doctor`
+    /// says so and names the file. A `false` or a quoted `"true"` is not reported. Rejects: the line
+    /// missing, and a value that is not the boolean `true` being reported.
+    #[test]
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    fn doctor_says_a_managed_file_naming_the_slash_commands_setting_decides_nothing() {
+        let scratch = Scratch::new("doctor-managed-slash-commands");
+        let path = scratch.path.join("managed.json");
+        std::fs::write(&path, r#"{"acp": {"slashCommands": true}}"#).expect("a managed file");
+
+        let said = managed_layer(&Managed::at(&path)).join("\n");
+        let line = said
+            .lines()
+            .find(|line| line.contains("acp.slashCommands"))
+            .unwrap_or_else(|| panic!("the key is not reported: {said}"));
+        assert!(line.contains("not obeyed"), "{line}");
+        assert!(line.contains(&path.display().to_string()), "{line}");
+
+        for text in [
+            r#"{"acp": {"slashCommands": false}}"#,
+            r#"{"acp": {"slashCommands": "true"}}"#,
+        ] {
+            std::fs::write(&path, text).expect("a managed file");
+            let said = managed_layer(&Managed::at(&path)).join("\n");
+            assert!(
+                !said.contains("acp.slashCommands"),
                 "{text} was reported: {said}"
             );
         }

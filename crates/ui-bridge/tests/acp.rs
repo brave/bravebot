@@ -1305,3 +1305,448 @@ fn a_session_stopped_at_the_trust_question_can_still_take_a_prompt() {
     server.join().unwrap();
     assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
 }
+
+/// The `available_commands_update` notifications the editor was sent, and the names each listed.
+fn advertised(editor: &Editor) -> Vec<Vec<String>> {
+    editor
+        .seen
+        .iter()
+        .filter(|message| message["method"] == "session/update")
+        .filter(|message| {
+            message["params"]["update"]["sessionUpdate"] == "available_commands_update"
+        })
+        .map(|message| {
+            message["params"]["update"]["availableCommands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|command| command["name"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .collect()
+}
+
+/// ACP-13. With `acp.slashCommands` on in the settings file the person named, the editor is sent
+/// one `available_commands_update` after `session/new` answers, listing exactly the closed list:
+/// `compact` and `status`, with a description each and no slash. A list that held `add-dir`, or
+/// one sent again with a prompt, would widen what an editor offers or repeat itself.
+#[test]
+fn the_closed_list_is_advertised_once_after_session_new_when_the_setting_is_on() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("slash-advertised");
+    let (config, _requests, server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on_settings(
+        json!({"model": "acp-test/test", "acp": {"slashCommands": true}}),
+        &config.endpoint,
+        &project,
+    );
+    let new = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let reply = editor.response(new);
+    let session = reply["result"]["sessionId"].as_str().unwrap().to_string();
+    let update = editor.until(|message| {
+        message["params"]["update"]["sessionUpdate"] == "available_commands_update"
+    });
+    assert_eq!(update["params"]["sessionId"], json!(session));
+    let commands = update["params"]["update"]["availableCommands"]
+        .as_array()
+        .unwrap();
+    assert_eq!(commands.len(), 2, "{update}");
+    assert_eq!(commands[0]["name"], "compact");
+    assert_eq!(commands[1]["name"], "status");
+    for command in commands {
+        assert!(
+            command["description"]
+                .as_str()
+                .is_some_and(|said| !said.is_empty()),
+            "{command}"
+        );
+    }
+    assert!(commands[0]["input"]["hint"].is_string(), "{update}");
+    assert!(commands[1].get("input").is_none(), "{update}");
+    // A prompt does not send the list again.
+    let prompt = editor.prompt(&session, text("hello"));
+    editor.answer_next(selected("allow-once"));
+    editor.response(prompt);
+    server.join().unwrap();
+    assert_eq!(
+        advertised(&editor),
+        [["compact", "status"]],
+        "{:?}",
+        editor.seen
+    );
+}
+
+/// ACP-13. With the key false, absent, or true only in a file inside the checkout, nothing is
+/// advertised. An implementation that advertised on any layer's `true`, or by default, would send
+/// a list here.
+#[test]
+fn nothing_is_advertised_when_the_setting_is_off_absent_or_only_in_the_checkout() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let cases = [
+        ("off", json!({"acp": {"slashCommands": false}}), false),
+        ("absent", json!({}), false),
+        ("checkout", json!({}), true),
+    ];
+    for (name, extra, in_checkout) in cases {
+        let project = project(&format!("slash-not-advertised-{name}"));
+        if in_checkout {
+            std::fs::create_dir_all(project.join(".bravebot")).unwrap();
+            std::fs::write(
+                project.join(".bravebot/settings.json"),
+                json!({"acp": {"slashCommands": true}}).to_string(),
+            )
+            .unwrap();
+        }
+        let (config, _requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
+        let mut settings = extra;
+        settings["model"] = json!("acp-test/test");
+        let mut editor = Editor::on_settings(settings, &config.endpoint, &project);
+        let session = editor.session(&project);
+        let prompt = editor.prompt(&session, text("hello"));
+        editor.answer_next(selected("allow-once"));
+        editor.response(prompt);
+        assert!(advertised(&editor).is_empty(), "{name}: {:?}", editor.seen);
+    }
+}
+
+/// The settings that turn the commands on.
+fn commands_on() -> Value {
+    json!({"model": "acp-test/test", "acp": {"slashCommands": true}})
+}
+
+/// One prompt of `blocks` on a fresh session, its trust question allowed. Says how many model
+/// requests were made, what the prompt ended with, and the agent text the editor was sent.
+fn prompt_once(name: &str, settings: Value, blocks: Value) -> (usize, Value, Vec<String>) {
+    let project = project(name);
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on_settings(settings, &config.endpoint, &project);
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, blocks);
+    editor.answer_next(selected("allow-once"));
+    let done = editor.response(prompt);
+    let made = std::iter::from_fn(|| requests.try_recv().ok()).count();
+    (made, done, editor.texts())
+}
+
+/// ACP-13. `/status` with the setting on runs in the bridge: no model request, one agent message
+/// that says the session, and `end_turn`.
+///
+/// Rejects: a dispatch that still sends the prompt to the model, and one that ends the prompt
+/// without saying anything.
+#[test]
+fn a_status_command_runs_without_a_model_request() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (made, done, said) = prompt_once("slash-status", commands_on(), text("/status"));
+    assert_eq!(made, 0, "the model was asked: {said:?}");
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert!(
+        said.iter().any(|said| said.contains("Turns: 0")),
+        "{said:?}"
+    );
+    // One line per fact, in the terminal's labels, with the session's own values.
+    // A session that has sent nothing has no id or title yet, and a row with no value is not said.
+    let report = said.join("\n");
+    for line in [
+        "Directory: ",
+        "Model: ",
+        "Permissions: ask",
+        "Turns: 0",
+        "Tokens: 0",
+    ] {
+        assert!(
+            report.lines().any(|row| row.starts_with(line)),
+            "no `{line}` row in {report:?}"
+        );
+    }
+}
+
+/// ACP-13. `/compact` with the setting on runs the bridge's compaction and not a turn, and the
+/// prompt ends with its one agent message.
+///
+/// Rejects: a dispatch that sends `/compact` to the model, and one that never ends the prompt when
+/// `compact.done` arrives.
+#[test]
+fn a_compact_command_runs_without_a_model_turn() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (made, done, said) = prompt_once("slash-compact", commands_on(), text("/compact"));
+    assert_eq!(made, 0, "the model was asked: {said:?}");
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert!(!said.is_empty(), "nothing was said");
+    // A session with no conversation has nothing to summarise, and says so in the terminal's words.
+    assert_eq!(said, ["there is nothing to summarise yet"], "{said:?}");
+    assert!(
+        said.iter().all(|said| !said.contains("/compact")),
+        "{said:?}"
+    );
+}
+
+/// Four exchanges the first two of which are long enough that summarising them is worth a request,
+/// each answered by the stand-in, then `/compact` answered as `summary` says. Says what the editor
+/// was told by the command, how its prompt ended, and the bodies of the requests the model service
+/// was sent after the four exchanges.
+fn compact_after_exchanges(name: &str, summary: &str) -> (String, Value, Vec<String>) {
+    let project = project(name);
+    let mut replies = vec![endpoint::answer(); 4];
+    replies.push(summary.to_string());
+    // Held requests are dropped when the stand-in ends, so one more reply keeps it listening.
+    replies.push(endpoint::answer());
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on_settings(commands_on(), &config.endpoint, &project);
+    let session = editor.session(&project);
+    let long = format!(
+        "an early question about the parser: {}",
+        "the parser drops a token. ".repeat(200)
+    );
+    for (index, words) in [
+        long.as_str(),
+        long.as_str(),
+        "how does fetch_page work?",
+        "and the tests?",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let prompt = editor.prompt(&session, text(words));
+        if index == 0 {
+            editor.answer_next(selected("allow-once"));
+        }
+        let done = editor.response(prompt);
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    }
+    let before = std::iter::from_fn(|| requests.try_recv().ok()).count();
+    assert_eq!(before, 4, "the four exchanges were not four requests");
+    let prompt = editor.prompt(&session, text("/compact"));
+    let done = editor.response(prompt);
+    let sent: Vec<String> = std::iter::from_fn(|| requests.try_recv().ok()).collect();
+    let said = editor.texts().pop().unwrap_or_default();
+    (said, done, sent)
+}
+
+/// ACP-13. `/compact` over a conversation with something to summarise makes one request to the
+/// model with no tools, says how many messages it summarised and kept in the terminal's words, and
+/// ends the prompt as `end_turn`.
+///
+/// Rejects: a `compacted` ending reported as a failure or as nothing to summarise, and a compaction
+/// that sends the model's tools.
+#[test]
+fn a_compact_command_over_a_conversation_summarises_it_and_says_how_much() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (said, done, sent) =
+        compact_after_exchanges("slash-compact-summarises", &endpoint::answer());
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(sent.len(), 1, "one request and no turn: {sent:?}");
+    assert!(
+        sent[0].contains("You are summarising part of a conversation"),
+        "{}",
+        sent[0]
+    );
+    let asked: Value = serde_json::from_str(&sent[0]).unwrap();
+    assert!(
+        asked
+            .get("tools")
+            .is_none_or(|tools| tools.as_array().is_some_and(Vec::is_empty)),
+        "the summary was offered tools: {asked}"
+    );
+    assert!(
+        said.starts_with("summarised ") && said.contains(" earlier messages, keeping the last "),
+        "{said:?}"
+    );
+}
+
+/// ACP-13. A summary the service refuses is said in the terminal's words with the problem, the
+/// prompt still ends as `end_turn`, and the editor is not left waiting.
+///
+/// Rejects: a failed ending reported as a stop or as success, and one that never ends the prompt.
+#[test]
+fn a_compact_command_whose_request_fails_says_so_and_ends_the_prompt() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (said, done, sent) = compact_after_exchanges("slash-compact-fails", "fail");
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert!(!sent.is_empty(), "no summary was asked for");
+    assert!(
+        said.starts_with("the conversation could not be summarised: "),
+        "{said:?}"
+    );
+}
+
+/// ACP-13, ACP-4. `session/cancel` while a `/compact` request is out stops the summary and ends the
+/// prompt as `cancelled`, and the words said are the terminal's for a stopped summary.
+///
+/// Rejects: a cancel that reaches only a turn and leaves the prompt waiting on the summary, and a
+/// stop that ends a cancelled prompt as `end_turn`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn cancelling_a_compact_command_stops_the_summary_and_ends_the_prompt_cancelled() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("slash-compact-cancelled");
+    let mut replies = vec![endpoint::answer(); 4];
+    // The summary request is held and never answered, and one more reply keeps the stand-in
+    // listening so the held connection is not dropped.
+    replies.push("hold".to_string());
+    replies.push(endpoint::answer());
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on_settings(commands_on(), &config.endpoint, &project);
+    let session = editor.session(&project);
+    let long = format!(
+        "an early question about the parser: {}",
+        "the parser drops a token. ".repeat(200)
+    );
+    for (index, words) in [
+        long.as_str(),
+        long.as_str(),
+        "how does fetch_page work?",
+        "and the tests?",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let prompt = editor.prompt(&session, text(words));
+        if index == 0 {
+            editor.answer_next(selected("allow-once"));
+        }
+        editor.response(prompt);
+    }
+    let prompt = editor.prompt(&session, text("/compact"));
+    for _ in 0..5 {
+        requests.recv_timeout(endpoint::LIMIT).expect("a request");
+    }
+    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": session}}));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    assert_eq!(
+        editor.texts().pop().as_deref(),
+        Some("summarising was stopped; the conversation is as it was")
+    );
+}
+
+/// ACP-13, CMD-2. Only a whole word is a command: `/statuses` and `/compact_x` are text for the
+/// model, as is a word outside the list such as `/model`.
+///
+/// Rejects: a prefix match on the name, and a dispatch on any slash word.
+#[test]
+fn a_word_that_is_not_a_listed_name_reaches_the_model() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for (name, words) in [
+        ("statuses", "/statuses"),
+        ("compact-x", "/compact_x now"),
+        ("model", "/model other"),
+        ("status-arg", "/status please"),
+    ] {
+        let (made, done, _) =
+            prompt_once(&format!("slash-text-{name}"), commands_on(), text(words));
+        assert_eq!(made, 1, "{words} did not reach the model");
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{words}: {done}");
+    }
+}
+
+/// ACP-13, CMD-2. The text is trimmed as the terminal trims a line: `/status` followed by a
+/// newline and `/compact` after a space are commands, run with no model request.
+///
+/// Rejects: a dispatch that reads the text untrimmed, which sends these to the model.
+#[test]
+fn a_command_is_read_as_the_terminal_reads_a_line() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for (name, words, said) in [
+        ("status-newline", "/status\n", "Turns: 0"),
+        (
+            "compact-space",
+            " /compact",
+            "there is nothing to summarise yet",
+        ),
+    ] {
+        let (made, done, texts) =
+            prompt_once(&format!("slash-trim-{name}"), commands_on(), text(words));
+        assert_eq!(made, 0, "{words:?} reached the model: {texts:?}");
+        assert_eq!(
+            done["result"]["stopReason"], "end_turn",
+            "{words:?}: {done}"
+        );
+        assert!(
+            texts.iter().any(|said_text| said_text.contains(said)),
+            "{words:?}: {texts:?}"
+        );
+    }
+}
+
+/// ACP-13. With the setting off the same `/status` is text for the model.
+///
+/// Rejects: a dispatch that does not read the setting.
+#[test]
+fn a_status_word_is_text_when_the_setting_is_off() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (made, _, _) = prompt_once(
+        "slash-status-off",
+        json!({"model": "acp-test/test", "acp": {"slashCommands": false}}),
+        text("/status"),
+    );
+    assert_eq!(made, 1);
+}
+
+/// ACP-13. Only the first text block can be a command; a later block that starts with a listed
+/// name is text, and so is a first block that is not text.
+///
+/// Rejects: a dispatch that reads any block.
+#[test]
+fn a_command_in_a_later_block_is_text() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let blocks = json!([
+        {"type": "text", "text": "hello"},
+        {"type": "text", "text": "/status"}
+    ]);
+    let (made, _, _) = prompt_once("slash-later-block", commands_on(), blocks);
+    assert_eq!(made, 1);
+}
+
+/// ACP-13, ACP-1. A command that arrives while a prompt runs is refused as a second prompt is, and
+/// the prompt running goes on to its end.
+///
+/// Rejects: a dispatch ahead of the check for a running prompt, which would answer `/status` in
+/// the middle of the turn.
+#[test]
+fn a_command_while_a_prompt_runs_is_refused_like_a_second_prompt() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("slash-while-running");
+    let (config, _requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on_settings(commands_on(), &config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.prompt(&session, text("hello"));
+    // The first prompt is running while its trust question waits.
+    let asked = editor.until(|m| m["method"] == "session/request_permission");
+    let second = editor.prompt(&session, text("/status"));
+    let refused = editor.response(second);
+    assert!(refused["error"].is_object(), "{refused}");
+    editor.send(json!({"jsonrpc": "2.0", "id": asked["id"],
+        "result": {"outcome": selected("allow-once")}}));
+    let done = editor.response(first);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert!(
+        editor.texts().iter().all(|said| !said.contains("Turns: ")),
+        "{:?}",
+        editor.texts()
+    );
+}

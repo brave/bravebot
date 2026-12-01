@@ -313,18 +313,21 @@ impl View {
                 // A finish replaces the row of the call with its id. Nothing in a call's content
                 // decides the row, because a call's target can be content from outside. A finish
                 // for no call still running is a row of its own.
+                //
+                // The whole text of a write and the lines a command printed are for an editor and
+                // stay out of the row, so a snapshot holds the hunks and the counts and not every
+                // file written twice over or a log of two thousand lines for each call.
+                let mut data = event.data.clone();
+                if let Some(object) = data.as_object_mut() {
+                    object.remove("writtenText");
+                    object.remove("output");
+                }
                 let running = event.data["call"]
                     .as_u64()
                     .and_then(|call| self.running_calls.remove(&call));
                 let row = match running {
-                    Some(id) => self.row_with(
-                        id,
-                        RowKind::Activity,
-                        Some(event.name),
-                        event.data.clone(),
-                        false,
-                    ),
-                    None => self.row(RowKind::Activity, Some(event.name), event.data.clone()),
+                    Some(id) => self.row_with(id, RowKind::Activity, Some(event.name), data, false),
+                    None => self.row(RowKind::Activity, Some(event.name), data),
                 };
                 return Some(self.changed(vec![row]));
             }
