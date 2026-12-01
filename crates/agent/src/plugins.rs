@@ -1733,21 +1733,20 @@ mod tests {
         let outside = scratch.path().join("outside.txt");
         std::fs::write(&outside, "MARKER-4597\n").unwrap();
         let mut swapped = false;
-        let result = stage_while_swapping(&source, &home, &mut |entry| {
+        let staged = stage_while_swapping(&source, &home, &mut |entry| {
             if entry.ends_with(&extra) {
                 std::fs::remove_file(entry).unwrap();
                 std::os::unix::fs::symlink(&outside, entry).unwrap();
                 swapped = true;
             }
-        });
+        })
+        .unwrap();
         assert!(swapped, "the entry was never offered to the hook");
-        if let Ok(staged) = result {
-            assert!(
-                !any_file_holds(&staged.tree, "MARKER-4597"),
-                "the staged tree holds the bytes of a file outside the source"
-            );
-            assert!(staged.skipped.contains(&extra));
-        }
+        assert!(
+            !any_file_holds(&staged.tree, "MARKER-4597"),
+            "the staged tree holds the bytes of a file outside the source"
+        );
+        assert!(staged.skipped.contains(&extra));
     }
 
     #[cfg(unix)]
@@ -1763,21 +1762,20 @@ mod tests {
         std::fs::create_dir(&outside).unwrap();
         std::fs::write(outside.join("secret.txt"), "MARKER-4597\n").unwrap();
         let mut swapped = false;
-        let result = stage_while_swapping(&source, &home, &mut |entry| {
+        let staged = stage_while_swapping(&source, &home, &mut |entry| {
             if entry.ends_with(&sub) {
                 std::fs::remove_dir_all(entry).unwrap();
                 std::os::unix::fs::symlink(&outside, entry).unwrap();
                 swapped = true;
             }
-        });
+        })
+        .unwrap();
         assert!(swapped, "the entry was never offered to the hook");
-        if let Ok(staged) = result {
-            assert!(
-                !any_file_holds(&staged.tree, "MARKER-4597"),
-                "the staged tree holds the files of a directory outside the source"
-            );
-            assert!(staged.skipped.contains(&sub));
-        }
+        assert!(
+            !any_file_holds(&staged.tree, "MARKER-4597"),
+            "the staged tree holds the files of a directory outside the source"
+        );
+        assert!(staged.skipped.contains(&sub));
     }
 
     #[cfg(unix)]
