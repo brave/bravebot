@@ -338,6 +338,7 @@ fn every_permission_mode_has_a_place_in_the_order() {
         (PermissionMode::Ask, Approvals::Ask),
         (PermissionMode::AcceptEdits, Approvals::AcceptEdits),
         (PermissionMode::Auto, Approvals::Auto),
+        (PermissionMode::AcceptRuns, Approvals::AcceptRuns),
         (PermissionMode::Bypass, Approvals::Bypass),
     ] {
         assert_eq!(approvals_of(mode), expected);

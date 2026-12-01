@@ -710,6 +710,10 @@ mutation: Approvals::rank ranks auto as bypassing
 file: crates/core/src/scope.rs
 replace: } else if self == Self::Auto { => } else if self == Self::Bypass {
 
+mutation: Approvals::rank ranks accepting runs as bypassing
+file: crates/core/src/scope.rs
+replace: } else if self == Self::AcceptRuns { => } else if self == Self::Bypass {
+
 mutation: Scope::covers lets a confined run line start unasked after the ceiling asked
 file: crates/core/src/scope.rs
 replace: confined_lines: current.confined_lines && !self.confined_lines, => confined_lines: current.confined_lines || !self.confined_lines,
