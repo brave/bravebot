@@ -9359,6 +9359,232 @@ mod tests {
         let _ = std::fs::remove_dir_all(home.parent().expect("base"));
     }
 
+    /// A directory a stage may write that is or lies inside a persistence location lets a file it
+    /// writes run later outside the sandbox, so `/add-dir`, `--add-dir` and a name a settings file
+    /// asked about refuse each one, at the directory, beneath it, and by where a link leads
+    /// (SANDBOX-18, SANDBOX-30). The rows come from the table, so a location added to it is tried
+    /// too, and each is made a directory because a directory is the only kind that can be added.
+    /// A name beside a location and a directory that holds one, the home directory among them, is
+    /// still accepted, and the reason does not say the directory holds credentials.
+    ///
+    /// The failures this rejects are a check against the four names the report listed, one that
+    /// compares the name as typed and not the directory it opens, a comparison of characters that
+    /// refuses `autostartfoo`, a refusal of every directory that holds a location, and the
+    /// credential reason given for a persistence location.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[test]
+    fn a_directory_at_or_inside_a_persistence_location_is_refused() {
+        let (home, project) = home_and_project("add-persistence-location");
+        let locations = bravebot_sandbox::rules::persistence_locations(&home);
+        let mut refused = Vec::new();
+        let mut beside = vec![home.join(".config/helix")];
+        for location in &locations {
+            let inside = location.join("inside");
+            std::fs::create_dir_all(&inside).expect("a persistence location");
+            let mut neighbour = location.clone().into_os_string();
+            neighbour.push("foo");
+            let neighbour = PathBuf::from(neighbour);
+            std::fs::create_dir_all(&neighbour).expect("a neighbour");
+            beside.push(neighbour);
+            refused.push(location.clone());
+            refused.push(inside);
+        }
+        std::fs::create_dir_all(&beside[0]).expect("a neighbour");
+        #[cfg(unix)]
+        for (at, location) in locations.iter().enumerate() {
+            let link = project.join(format!("innocent-{at}"));
+            std::os::unix::fs::symlink(location, &link).expect("a link");
+            refused.push(link);
+        }
+        #[cfg(unix)]
+        {
+            let link = project.join("innocent-inside");
+            std::os::unix::fs::symlink(home.join(".config/autostart/inside"), &link)
+                .expect("a link");
+            refused.push(link);
+        }
+        let held = [
+            home.clone(),
+            home.join(".config"),
+            home.join(".config/git"),
+            home.join(".local/share"),
+            home.join("Library"),
+        ];
+        for holder in &held {
+            std::fs::create_dir_all(holder).expect("a directory that holds a location");
+        }
+        let mut workspace = Workspace::new(&project)
+            .expect("workspace")
+            .with_home(Some(home.clone()));
+
+        for named in &refused {
+            let named = named.to_str().expect("utf-8 path");
+            for error in [
+                workspace
+                    .resolve_directory(named)
+                    .expect_err("a persistence location must not resolve"),
+                workspace
+                    .add_directory(named)
+                    .expect_err("a persistence location must not open"),
+                workspace
+                    .open_directory(named)
+                    .expect_err("a persistence location must not open by the shared door"),
+            ] {
+                let said = error.to_string();
+                assert!(said.contains("persistence location"), "{named}: {said}");
+                assert!(!said.contains("credential location"), "{named}: {said}");
+            }
+        }
+        assert!(workspace.added_directories().is_empty());
+
+        for accepted in beside.iter().chain(&held) {
+            workspace
+                .add_directory(accepted.to_str().expect("utf-8 path"))
+                .unwrap_or_else(|error| panic!("{} was refused: {error}", accepted.display()));
+        }
+
+        // With no home there is no location to compare, as for a credential location.
+        let homeless = Workspace::new(&project).expect("workspace").with_home(None);
+        homeless
+            .resolve_directory(home.join(".config/autostart").to_str().expect("utf-8 path"))
+            .expect("with no home nothing is a persistence location");
+        let _ = std::fs::remove_dir_all(home.parent().expect("base"));
+    }
+
+    /// The judgement of a request for reach and the judgement of a directory to add differ on a
+    /// directory above a persistence location (SANDBOX-18, SANDBOX-28). A request for writing is
+    /// refused at, inside or above one, because a grant over the directory writes the location. A
+    /// directory added is refused only at or inside one, since the stage's own profile refuses the
+    /// location beneath it and the home directory has to be addable.
+    ///
+    /// The failure this rejects is one judgement used for both: `resolve_directory` refusing a
+    /// directory that holds a location, the home directory among them, or a request for writing
+    /// granted above a location. A request for reading is not refused above one.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_request_for_writing_above_a_persistence_location_is_refused_where_adding_the_directory_is_not()
+     {
+        use bravebot_sandbox::rules::{RequestRefusal, Rules, judged_request};
+
+        let (home, project) = home_and_project("above-persistence-location");
+        let workspace = Workspace::new(&project)
+            .expect("workspace")
+            .with_home(Some(home.clone()));
+        let rules = Rules::none();
+        let mut above = Vec::new();
+        for location in bravebot_sandbox::rules::persistence_locations(&home) {
+            std::fs::create_dir_all(&location).expect("a persistence location");
+            let parent = location.parent().expect("a parent").to_path_buf();
+            if parent != home && !above.contains(&parent) {
+                above.push(parent);
+            }
+        }
+        assert!(
+            !above.is_empty(),
+            "the table has no location beneath a directory"
+        );
+
+        let mut persistence_only = 0;
+        for parent in &above {
+            let named = parent.to_str().expect("utf-8 path");
+            let refused = judged_request(parent, true, Some(&home), None, &rules);
+            assert!(
+                matches!(
+                    refused,
+                    Err(RequestRefusal::PersistenceLocation | RequestRefusal::CredentialLocation)
+                ),
+                "{named}: a request for writing above a persistence location was {refused:?}"
+            );
+            persistence_only += usize::from(refused == Err(RequestRefusal::PersistenceLocation));
+            assert_eq!(
+                workspace.resolve_directory(named).ok().as_deref(),
+                Some(parent.as_path()),
+                "{named}: a directory that holds a persistence location was refused for adding"
+            );
+        }
+        assert!(
+            persistence_only > 0,
+            "no directory above a location was refused for the persistence location, so the control proves nothing"
+        );
+
+        // The refusal is for writing: the same directory is read.
+        let named = home.join(".config/systemd");
+        assert_eq!(
+            judged_request(&named, true, Some(&home), None, &rules),
+            Err(RequestRefusal::PersistenceLocation)
+        );
+        assert_eq!(
+            judged_request(&named, false, Some(&home), None, &rules).as_ref(),
+            Ok(&named)
+        );
+        let _ = std::fs::remove_dir_all(home.parent().expect("base"));
+    }
+
+    /// A settings `references` entry that names a persistence location, by `~` or by a path, is
+    /// kept as a problem that says so and is not opened, and an entry beside it still opens
+    /// (REFER-3, SANDBOX-18).
+    ///
+    /// The failure this rejects is a refusal in `resolve_directory` alone, which leaves the route
+    /// a settings file takes (`with_references` through `add_directory`) opening the directory.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_reference_at_a_persistence_location_is_a_problem_and_is_not_opened() {
+        let (home, project) = home_and_project("reference-persistence-location");
+        for row in [".config/autostart", ".config/systemd/user", ".config/helix"] {
+            std::fs::create_dir_all(home.join(row)).expect("a directory");
+        }
+        let entry = |alias: &str, path: &str| bravebot_config::Reference {
+            alias: alias.to_string(),
+            path: path.to_string(),
+            description: None,
+        };
+        let absolute = home.join(".config/systemd/user");
+        let workspace = Workspace::new(&project)
+            .expect("workspace")
+            .with_home(Some(home.clone()))
+            .with_references(
+                &[
+                    entry("jobs", "~/.config/autostart"),
+                    entry("units", absolute.to_str().expect("utf-8 path")),
+                    entry("editor", "~/.config/helix"),
+                ],
+                &[],
+            );
+
+        let opened: Vec<_> = workspace
+            .references()
+            .map(|reference| reference.alias.as_str())
+            .collect();
+        assert_eq!(opened, ["editor"]);
+        assert_eq!(
+            workspace.added_directories(),
+            [home.join(".config/helix")].as_slice()
+        );
+        let problems = workspace.reference_problems();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        for (alias, problem) in problems {
+            assert!(
+                matches!(problem, ReferenceProblem::NotOpened(reason)
+                    if reason.contains("persistence location")),
+                "{alias}: {problem:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(home.parent().expect("base"));
+    }
+
     /// A caller that cannot resolve a path spells it out: only a whole first segment is the home,
     /// and with no home known the name is left as written for `resolve` to refuse.
     #[test]
@@ -9740,6 +9966,150 @@ mod tests {
             "{error:?}"
         );
         assert!(error.describe(&beside).contains("/add-dir"));
+        let _ = std::fs::remove_dir_all(home.parent().expect("base"));
+    }
+
+    /// A path whose directory `/add-dir` refuses as a persistence location is not refused with
+    /// `/add-dir` as the way to reach it either, and its sentence does not say the place holds
+    /// credentials. A read is left the drop, and a write or a directory is offered nothing here. A
+    /// path beside a location, and one in a directory that holds a location, is still offered the
+    /// directory. A redirection is given the remedy a write of the same path is given, and a run
+    /// with nobody to ask loses only the drop.
+    ///
+    /// The failures this rejects are a remedy chosen from the credential question alone, which
+    /// names `/add-dir` for `~/.config/autostart`, the credential remedy given to a persistence
+    /// location, which says it holds credentials, and a refusal of every directory that holds a
+    /// location, which would send the home directory's own files away from the directory.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+    #[test]
+    fn a_refusal_inside_a_persistence_location_offers_no_directory_to_open() {
+        let (home, project) = home_and_project("persistence-remedy");
+        let locations = bravebot_sandbox::rules::persistence_locations(&home);
+        let mut inside = Vec::new();
+        for location in &locations {
+            std::fs::create_dir_all(location).expect("a persistence location");
+            inside.push(location.join("x.desktop"));
+            inside.push(location.join("sub/not-yet"));
+        }
+        let mut neighbours = vec![home.join(".config/helix/config.toml")];
+        for location in &locations {
+            let mut neighbour = location.clone().into_os_string();
+            neighbour.push("foo");
+            let neighbour = PathBuf::from(neighbour);
+            std::fs::create_dir_all(&neighbour).expect("a neighbour");
+            neighbours.push(neighbour.join("x"));
+        }
+        std::fs::create_dir_all(home.join(".config/helix")).expect("a neighbour");
+        let holders = [
+            home.join("notes.txt"),
+            home.join(".config/other.txt"),
+            home.join(".local/share/other.txt"),
+        ];
+        for holder in &holders {
+            std::fs::create_dir_all(holder.parent().expect("parent")).expect("a holder");
+        }
+        let workspace = Workspace::new(&project)
+            .expect("workspace")
+            .with_home(Some(home.clone()));
+
+        for path in &inside {
+            let named = path.display().to_string();
+            let error = workspace
+                .resolve(&named)
+                .expect_err("outside the workspace");
+            assert!(
+                matches!(
+                    &error,
+                    WorkspaceError::Escapes {
+                        remedy: Remedy::Persistence,
+                        ..
+                    }
+                ),
+                "{named}: {error:?}"
+            );
+            let told = error.describe(&named);
+            assert!(
+                !told.contains("add-dir") && !told.contains("drop"),
+                "{named}: a route that cannot work was named: {told}"
+            );
+            assert!(!told.contains("credentials"), "{named}: {told}");
+            let read = error.for_a_read();
+            assert!(
+                matches!(
+                    &read,
+                    WorkspaceError::Escapes {
+                        remedy: Remedy::PersistenceDrop,
+                        ..
+                    }
+                ),
+                "{named}: {read:?}"
+            );
+            let told = read.describe(&named);
+            assert!(!told.contains("add-dir"), "{named}: {told}");
+            assert!(
+                told.contains("drop the file on the window"),
+                "{named}: {told}"
+            );
+            assert!(!told.contains("credentials"), "{named}: {told}");
+            assert_eq!(
+                Remedy::PersistenceDrop.when_nobody_can_be_asked(),
+                Some(Remedy::Persistence)
+            );
+            assert_eq!(Remedy::Persistence.when_nobody_can_be_asked(), None);
+            assert_eq!(
+                workspace
+                    .confines_writing(path)
+                    .expect_err("a redirection")
+                    .describe(&named),
+                workspace
+                    .resolve(&named)
+                    .expect_err("a write")
+                    .describe(&named),
+                "{named}"
+            );
+        }
+
+        // A name for the location itself is a directory, which cannot be dropped, so it is offered
+        // nothing.
+        for location in &locations {
+            let named = location.display().to_string();
+            let error = workspace
+                .resolve(&named)
+                .expect_err("outside the workspace");
+            assert!(
+                matches!(
+                    &error,
+                    WorkspaceError::Escapes {
+                        remedy: Remedy::Nothing,
+                        ..
+                    }
+                ),
+                "{named}: {error:?}"
+            );
+        }
+
+        for path in neighbours.iter().chain(&holders) {
+            let named = path.display().to_string();
+            let error = workspace
+                .resolve(&named)
+                .expect_err("outside the workspace");
+            assert!(
+                matches!(
+                    &error,
+                    WorkspaceError::Escapes {
+                        remedy: Remedy::Open,
+                        ..
+                    }
+                ),
+                "{named}: {error:?}"
+            );
+            assert!(error.describe(&named).contains("/add-dir"), "{named}");
+        }
         let _ = std::fs::remove_dir_all(home.parent().expect("base"));
     }
 

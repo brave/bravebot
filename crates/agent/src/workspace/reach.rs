@@ -256,6 +256,9 @@ impl Workspace {
     /// reachable already, and adding it would put a rule the user wrote over a directory whose whole
     /// point is carrying none.
     ///
+    /// So is a directory at or inside a credential location or a persistence location (SANDBOX-18,
+    /// SANDBOX-30). A directory that holds one is not refused for it.
+    ///
     /// Every name is refused, before any of that, where a settings layer asked for the file tools to
     /// stay inside the workspace: see [`Workspace::with_reads_kept_inside`] and PERM-16. A caller
     /// that would have put the name to a person reports the refusal instead, which is what PERM-13
@@ -287,6 +290,10 @@ impl Workspace {
     /// separates, which a caller outside the tests takes from the workspace's host answer
     /// (`BACKSLASH_SEPARATES` unless a test supplied one): asked of a name from another host, it
     /// lets the refusal of an unkeyable name be exercised everywhere.
+    ///
+    /// It refuses a directory inside the workspace, another path to an open tree, the session's own
+    /// directory, a directory at or inside a credential location or a persistence location, and a
+    /// name the trust map cannot key.
     pub(super) fn admit_resolved_directory(
         &self,
         directory: &str,
@@ -332,6 +339,19 @@ impl Workspace {
             return Err(WorkspaceError::Invalid {
                 path: directory.to_string(),
                 reason: "is or lies inside a credential location, which cannot be added",
+            });
+        }
+
+        // A file a stage writes in a persistence location runs later outside the sandbox, and a
+        // row on a directory at or inside one keeps its write, so such a directory is refused here
+        // on every platform as a credential location is (SANDBOX-18, SANDBOX-30). A directory that
+        // holds a location is not inside one and is still added.
+        if self.home.as_deref().is_some_and(|home| {
+            bravebot_sandbox::rules::inside_a_persistence_location(&canonical, home)
+        }) {
+            return Err(WorkspaceError::Invalid {
+                path: directory.to_string(),
+                reason: "is or lies inside a persistence location, which cannot be added",
             });
         }
 

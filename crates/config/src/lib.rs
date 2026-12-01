@@ -46,6 +46,7 @@ pub mod mcp;
 mod named_reach;
 mod obfuscate;
 pub mod plugin;
+mod replace;
 mod run_network;
 pub mod sandbox;
 mod sandbox_filesystem;

@@ -64,14 +64,6 @@ EXCEPTIONS = {
         "judges a read: it lists directories a stage may read, and a write refusal has nothing "
         "to add"
     ),
-    ("crates/agent/src/workspace/reach.rs", "admit_resolved_directory"): (
-        "/add-dir, --add-dir and a settings reference accept a persistence location as a "
-        "directory a stage may write (#4822)"
-    ),
-    ("crates/agent/src/workspace/resolve.rs", "remedy_outside"): (
-        "judges a read: it only chooses which remedy the refusal text offers, and the directory "
-        "a person then opens is judged by admit_resolved_directory"
-    ),
 }
 
 FUNCTION = re.compile(

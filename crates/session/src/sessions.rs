@@ -3294,10 +3294,7 @@ impl Handle {
             return;
         };
         // Beside and renamed, as `save` does, so an interrupted rename leaves the record it had.
-        let temporary = directory.join(format!("{}.tmp", self.id));
-        if bravebot_agent::home::write_file(&temporary, &body).is_ok()
-            && std::fs::rename(&temporary, path).is_ok()
-        {
+        if replace_record(&directory, &self.id, &path, &body).is_ok() {
             self.revision = record.revision;
         }
     }
@@ -3451,9 +3448,7 @@ impl Handle {
 
         // Written beside and renamed, so a session killed mid-write leaves the last good record
         // rather than half of a new one.
-        let temporary = directory.join(format!("{}.tmp", self.id));
-        let written = bravebot_agent::home::write_file(&temporary, &body).is_ok()
-            && std::fs::rename(&temporary, path).is_ok();
+        let written = replace_record(directory, &self.id, &path, &body).is_ok();
         if written {
             self.wrote = true;
             self.revision = record.revision;
@@ -3890,6 +3885,38 @@ pub fn is_a_session_name(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Replace the record `path` of the session `id` with `body`, through a temporary file beside it.
+///
+/// The temporary file is made by [`bravebot_agent::home::replace_through`] for the stem `<id>`: it
+/// is created exclusively, readable only by this user, under `<id>.<32 hex digits>.tmp`, and
+/// removed when the write or the rename fails. A link another process planted at a name it could
+/// guess is therefore not written through. [`temporary_owner`] recognises the name, so a delete
+/// and the retention sweep find a temporary an interrupted write left.
+fn replace_record(directory: &Path, id: &str, path: &Path, body: &[u8]) -> std::io::Result<()> {
+    bravebot_agent::home::replace_through(&directory.join(id), path, body)
+}
+
+/// The session id a file `name` in a project's directory is the temporary file of, where it is one.
+///
+/// A temporary file is `<id>.<32 lowercase hex digits>.tmp`, or `<id>.tmp` as builds before the
+/// name carried a random part wrote it. An id is letters, digits, `-` and `_`, so the last `.`
+/// before `.tmp` ends the id. The name is all this reads.
+fn temporary_owner(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(".tmp")?;
+    let id = match stem.rsplit_once('.') {
+        Some((id, random))
+            if random.len() == 32
+                && random
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            id
+        }
+        _ => stem,
+    };
+    is_a_session_name(id).then_some(id)
+}
+
 /// Why a stored session was not renamed.
 #[derive(Debug)]
 pub enum Renaming {
@@ -3933,9 +3960,7 @@ pub(crate) fn rename_in(directory: &Path, id: &str, name: &str) -> Result<String
     let body = serde_json::to_vec_pretty(&record)
         .map_err(|error| Renaming::Failed(std::io::Error::other(error)))?;
     // Beside and renamed, as a save does, so an interrupted rename leaves the record it had.
-    let temporary = directory.join(format!("{id}.tmp"));
-    bravebot_agent::home::write_file(&temporary, &body).map_err(Renaming::Failed)?;
-    std::fs::rename(&temporary, &path).map_err(Renaming::Failed)?;
+    replace_record(directory, id, &path, &body).map_err(Renaming::Failed)?;
     Ok(title)
 }
 
@@ -3966,7 +3991,6 @@ pub(crate) fn delete_in(directory: &Path, id: &str) -> Result<(), Deletion> {
         directory.join(format!("{id}.audit.jsonl")),
         directory.join(format!("{id}.{}", crate::search::INDEX_EXTENSION)),
         vectors.clone(),
-        directory.join(format!("{id}.tmp")),
     ] {
         let removed = if beside == vectors {
             crate::vectors::remove(&beside)
@@ -3979,8 +4003,29 @@ pub(crate) fn delete_in(directory: &Path, id: &str) -> Result<(), Deletion> {
             Err(error) => return Err(Deletion::Failed(error)),
         }
     }
+    remove_temporaries(directory, id)?;
     remove_lock(directory, id);
     std::fs::remove_file(&record).map_err(Deletion::Failed)
+}
+
+/// Remove every temporary file of the session `id` in `directory`, whichever name it was written
+/// under ([`temporary_owner`]). A link is removed as a link and never followed.
+fn remove_temporaries(directory: &Path, id: &str) -> Result<(), Deletion> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_str().and_then(temporary_owner) != Some(id) {
+            continue;
+        }
+        match std::fs::remove_file(entry.path()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(Deletion::Failed(error)),
+        }
+    }
+    Ok(())
 }
 
 /// Remove the lock beside the record `id` of `directory`, unless a process holds it.
@@ -4068,7 +4113,7 @@ fn remove_project_records_unwritten_since(
             }
         } else if let Some(id) = name
             .strip_suffix(".audit.jsonl")
-            .or_else(|| name.strip_suffix(".tmp"))
+            .or_else(|| temporary_owner(name))
             .or_else(|| name.strip_suffix(&format!(".{}", crate::vectors::EXTENSION)))
         {
             let no_record = std::fs::symlink_metadata(directory.join(format!("{id}.json")))
@@ -11521,6 +11566,7 @@ mod tests {
     /// SCREEN-9. A session nothing holds is renamed in its record, and nothing else in the record
     /// changes but the points a rename gives up.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_stored_session_is_renamed_and_the_rest_of_its_record_is_left() {
         if !in_isolated_profile() {
             return;
@@ -11542,12 +11588,15 @@ mod tests {
             (before.directory, before.turns, before.started),
             "a field the rename does not know was changed"
         );
+        let leftovers: Vec<String> =
+            std::fs::read_dir(project_directory(&root).expect("a sessions directory"))
+                .expect("read the directory")
+                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .filter(|name| name.ends_with(".tmp"))
+                .collect();
         assert!(
-            !project_directory(&root)
-                .expect("a sessions directory")
-                .join(format!("{}.tmp", before.id))
-                .exists(),
-            "the file the record was written beside is still there"
+            leftovers.is_empty(),
+            "the file the record was written beside is still there: {leftovers:?}"
         );
     }
 
@@ -11584,6 +11633,185 @@ mod tests {
             load(&root, &id).expect("still there").title,
             title,
             "a held record was renamed"
+        );
+    }
+
+    /// Calls `write` twice, once with a link to a file outside the store and once with a dangling
+    /// link standing at `<id>.tmp`, the name the record's temporary file had, and shows neither was
+    /// written through and no temporary file is left in `directory`.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn writing_through_no_link_at_the_old_temporary_name(
+        directory: &Path,
+        id: &str,
+        mut write: impl FnMut(),
+    ) {
+        let outside = tempfile::tempdir().expect("a scratch directory");
+        let victim = outside.path().join("victim");
+        std::fs::write(&victim, "keep").expect("write");
+        let absent = outside.path().join("absent");
+        let old_name = directory.join(format!("{id}.tmp"));
+
+        std::os::unix::fs::symlink(&victim, &old_name).expect("a link");
+        write();
+        assert_eq!(
+            std::fs::read_to_string(&victim).expect("read"),
+            "keep",
+            "a link at the old temporary name was written through"
+        );
+        std::fs::remove_file(&old_name).expect("remove the link");
+
+        std::os::unix::fs::symlink(&absent, &old_name).expect("a link");
+        write();
+        assert!(!absent.exists(), "a dangling link was followed");
+        std::fs::remove_file(&old_name).expect("remove the link");
+
+        let left: Vec<String> = std::fs::read_dir(directory)
+            .expect("read the directory")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "a temporary file was left: {left:?}");
+    }
+
+    /// STATE-1. `Handle::save` writes the record through a temporary file it creates, so a link
+    /// planted where the temporary file used to be named is not written through and the save still
+    /// lands.
+    ///
+    /// Rejects: a temporary opened with create and truncate, which empties the file the link leads
+    /// to, and one created exclusively under the old fixed name, which makes every save fail.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_save_is_not_written_through_a_link_at_the_old_temporary_name() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-save-link");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        let trust = a_vouched_root(&root);
+        save_a_turn_with(&mut handle, 1, "seed", &trust);
+        let directory = project_directory(&root).expect("a sessions directory");
+        let before = load(&root, handle.id()).expect("written").revision;
+
+        let mut turns = 1;
+        let id = handle.id().to_string();
+        writing_through_no_link_at_the_old_temporary_name(&directory, &id, || {
+            turns += 1;
+            save_a_turn_with(&mut handle, turns, "again", &trust);
+        });
+
+        let after = load(&root, handle.id()).expect("written");
+        assert_eq!(after.revision, before + 2, "a save was lost");
+        assert_eq!(after.turns, 3);
+    }
+
+    /// STATE-1. `Handle::rename` amends the record through a temporary file it creates, so a link
+    /// at the old name is not written through and the amendment lands.
+    ///
+    /// Rejects: as `a_save_is_not_written_through_a_link_at_the_old_temporary_name` does, for the
+    /// writer an amendment uses.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_amendment_is_not_written_through_a_link_at_the_old_temporary_name() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-amend-link");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        save_a_turn_with(&mut handle, 1, "seed", &a_vouched_root(&root));
+        let directory = project_directory(&root).expect("a sessions directory");
+        let before = load(&root, handle.id()).expect("written").revision;
+
+        let mut names = ["first name", "second name"].into_iter();
+        let id = handle.id().to_string();
+        writing_through_no_link_at_the_old_temporary_name(&directory, &id, || {
+            assert!(handle.rename(names.next().expect("two writes")));
+        });
+
+        let after = load(&root, handle.id()).expect("written");
+        assert_eq!(after.title, "second name");
+        assert_eq!(after.revision, before + 2, "an amendment was lost");
+    }
+
+    /// STATE-1. `rename_stored` writes the record through a temporary file it creates, so a link at
+    /// the old name is not written through and the rename lands.
+    ///
+    /// Rejects: as `a_save_is_not_written_through_a_link_at_the_old_temporary_name` does, for the
+    /// writer a rename of a stored session uses.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_stored_rename_is_not_written_through_a_link_at_the_old_temporary_name() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-rename-link");
+        let record = a_record_left_by_a_session(&root);
+        let directory = project_directory(&root).expect("a sessions directory");
+
+        let mut names = ["first name", "second name"].into_iter();
+        writing_through_no_link_at_the_old_temporary_name(&directory, &record.id, || {
+            rename_stored(&root, &record.id, names.next().expect("two writes")).expect("renamed");
+        });
+
+        let after = load(&root, &record.id).expect("written");
+        assert_eq!(after.title, "second name");
+        assert_eq!(after.revision, record.revision + 2, "a rename was lost");
+    }
+
+    /// STATE-4. The temporary file a save leaves under its new name when the process is killed
+    /// between creating it and renaming it is removed with its session, and a sweep removes it when
+    /// the session has no record and it is old, and keeps it beside a record that is recent.
+    ///
+    /// Rejects: a `delete_in` or a sweep that still looks for `<id>.tmp`, which leaves the file a
+    /// session wrote its record to behind for ever, and one that reads `<id>.<hex>` as the id of
+    /// another session and so deletes a live session's record file when asked about its temporary.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_leftover_temporary_file_goes_with_its_session_and_by_its_own_age() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-leftover-temporary");
+        let record = a_record_left_by_a_session(&root);
+        let directory = project_directory(&root).expect("a sessions directory");
+        let leftover = directory.join(format!("{}.{:032x}.tmp", record.id, 0x5eed_u128));
+        std::fs::write(&leftover, "words").expect("write");
+        let another = directory.join(format!("{}.{:032x}.tmp", "another-session", 7u128));
+        std::fs::write(&another, "words").expect("write");
+        assert!(!is_a_session_name(&format!(
+            "{}.{:032x}",
+            record.id, 0x5eed_u128
+        )));
+
+        delete(&root, &record.id).expect("delete");
+        assert!(
+            !leftover.exists(),
+            "the temporary file outlived its session"
+        );
+
+        assert!(
+            another.exists(),
+            "another session's temporary file was removed"
+        );
+
+        let orphan = directory.join(format!(
+            "{}.{:032x}.tmp",
+            "0a1b2c3d-0000-4000-8000-0000000000bb", 1u128
+        ));
+        std::fs::write(&orphan, "words").expect("write");
+        let removed = remove_project_records_unwritten_since(
+            &directory,
+            std::time::SystemTime::now() + std::time::Duration::from_secs(60),
+            &|_| false,
+            true,
+        );
+        assert_eq!(removed, 0, "an orphan is not a record");
+        assert!(
+            !orphan.exists(),
+            "an old temporary file with no record stayed"
         );
     }
 
