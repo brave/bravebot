@@ -3,8 +3,8 @@ name: hackerone-triage
 description:
   'Review a HackerOne report against the code and the tracker, decide whether it should be
   awarded, and when it is a valid problem nobody knew about, sweep the tree for the same class of
-  defect and draft an issue for the report and for every other site that fails, assigned to the
-  configured git author, filing them once the user agrees. Technical validity, bounty
+  defect and draft an issue for the report and for every other site that fails, assigned to
+  netzenbot, filing them once the user agrees. Technical validity, bounty
   eligibility, and engineering disposition are separate outcomes. Triggers on:
   /hackerone-triage <paste>, HackerOne report, H1 report, bug bounty report, should this be
   awarded, review this bounty submission.'
@@ -310,21 +310,15 @@ ran against in each issue body.
 
 ### Who it is assigned to
 
-The configured git author, resolved to a GitHub login:
+`netzenbot`, as [labelling-issues.md](../../../docs/development/labelling-issues.md) says for every
+issue. Confirm GitHub will take it:
 
 ```bash
-git config user.name
-git config user.email
-gh api "search/users?q=$(git config user.email)+in:email" -q '.items[0].login'
+gh api repos/brave/bravebot/assignees/netzenbot   # 204 means assignable
 ```
 
-A `<id>+<login>@users.noreply.github.com` email names the login directly. Where the search finds
-nothing, check whether `gh api user -q .login` is the same person as `git config user.name`, and
-if it is not clear, ask the user rather than guessing. Then confirm GitHub will take it:
-
-```bash
-gh api repos/brave/bravebot/assignees/<login>   # 204 means assignable
-```
+The configured git author is not the assignee. Where the check does not return 204, say so and ask
+the user, and do not assign somebody else.
 
 ### The issue
 
