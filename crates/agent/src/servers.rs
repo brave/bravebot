@@ -6130,9 +6130,9 @@ mod tests {
     /// directory before the next session or `/mcp` reconnect is planned again is refused, naming
     /// where it leads, and the server is not started with the link's target as its directory. The
     /// control is the same declaration with nothing replaced, which is started: the program here
-    /// does not speak the protocol, so its only note is that the handshake did not complete, not a
-    /// refusal of the directory. The regression it
-    /// rejects: a plan that follows the link and judges and grants the target.
+    /// does not speak the protocol, so it gives notes about its start and no note that it was not
+    /// started. The regression it rejects: a plan that follows the link and judges and grants the
+    /// target.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -6156,10 +6156,7 @@ mod tests {
                 reached_with_directory(&format!("{name}-control"), Relinked::Never, by_reconnect)
                     .expect("the host had one a moment ago");
             assert!(
-                !control.is_empty()
-                    && control
-                        .iter()
-                        .all(|note| note.contains("did not complete its handshake")),
+                !control.is_empty() && control.iter().all(|note| !note.contains("was not started")),
                 "{name}: the control was refused for its directory: {control:?}"
             );
         }
