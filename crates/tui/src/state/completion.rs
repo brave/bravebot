@@ -44,6 +44,7 @@ pub(crate) struct OfferedFor {
     shortcuts: bool,
     shell: bool,
     input: String,
+    caret: usize,
     workspace: std::path::PathBuf,
     reference_sources: Vec<(String, std::path::PathBuf)>,
     offered: Offered,
@@ -151,6 +152,7 @@ impl Session {
                         && kept.shortcuts == self.shortcuts
                         && kept.shell == self.shell
                         && kept.input == self.input
+                        && kept.caret == self.caret
                         && kept.workspace == self.workspace
                         && kept.reference_sources == self.reference_sources
                 },
@@ -161,6 +163,7 @@ impl Session {
                     shortcuts: self.shortcuts,
                     shell: self.shell,
                     input: self.input.clone(),
+                    caret: self.caret,
                     workspace: self.workspace.clone(),
                     reference_sources: self.reference_sources.clone(),
                     offered: self.compute_offered(),
@@ -192,7 +195,7 @@ impl Session {
             let commands = if self.shell {
                 Vec::new()
             } else {
-                crate::command_table::completions(&self.input)
+                self.commands_before_the_caret()
             };
             return if commands.is_empty() {
                 Offered::Nothing
@@ -209,9 +212,14 @@ impl Session {
         if self.shell {
             return Offered::Nothing;
         }
-        let commands = crate::command_table::completions(&self.input);
+        let commands = self.commands_before_the_caret();
         let skills = match &self.skills {
-            Some(held) => crate::skills::offered_for(held, &self.input),
+            Some(held) => crate::skills::offered_for(held, self.slash_head())
+                .into_iter()
+                // A prompt of a server is taken with a stub for each argument, which would be
+                // written in front of the text after the caret and read as that text's arguments.
+                .filter(|skill| !self.text_follows_the_slash_head() || !skill.is_a_server_prompt())
+                .collect(),
             None => Vec::new(),
         };
         if !commands.is_empty() || !skills.is_empty() {
@@ -325,7 +333,7 @@ impl Session {
         match self.offered() {
             Offered::Nothing | Offered::Shortcuts => false,
             Offered::Slash { skills, .. } => {
-                let typed = crate::skills::typed(&self.input);
+                let typed = crate::skills::typed(self.slash_head());
                 // A skill's name typed in full is a finished sentence, as a file's is, whatever
                 // the untouched cursor is on: `/review` names a skill of its own while `/review-pr`
                 // or a command sharing the letters is listed above it.
@@ -335,7 +343,7 @@ impl Session {
                     return false;
                 }
                 if let Some(command) = self.highlighted_completion() {
-                    return crate::command_table::enter_takes_the_row(&self.input, &command);
+                    return crate::command_table::enter_takes_the_row(self.slash_head(), &command);
                 }
                 self.highlighted_skill()
                     .zip(typed)
@@ -422,19 +430,23 @@ impl Session {
         match self.offered() {
             Offered::Slash { .. } => {
                 if let Some(command) = self.highlighted_completion() {
-                    let line = if command.argument.is_empty() {
+                    let word = if command.argument.is_empty() {
                         command.name.to_string()
                     } else {
                         format!("{} ", command.name)
                     };
-                    self.put_in_the_box(line);
+                    self.write_slash_word("", &word);
                 } else if let Some(skill) = self.highlighted_skill() {
                     let start = self.last_word_starts_at();
-                    if !self.input[start..].starts_with('/') {
+                    if !self
+                        .slash_head()
+                        .get(start..)
+                        .is_some_and(|word| word.starts_with('/'))
+                    {
                         return;
                     }
                     let kept = self.input[..start].to_string();
-                    self.put_in_the_box(format!("{kept}{}", skill.taken_as()));
+                    self.write_slash_word(&kept, &skill.taken_as());
                 } else {
                     return;
                 }
@@ -578,9 +590,76 @@ impl Session {
         }
     }
 
-    /// Where the line's last word begins, which is where a completion of it is written.
+    /// The line up to the caret, which is what a slash word is completed from.
+    ///
+    /// What follows the caret was written before the word and is neither read nor replaced, so a
+    /// slash word put in front of a sentence is offered as it is at the end of one. In NORMAL and
+    /// VISUAL mode the caret is on a character and not between two, so the character under it is
+    /// the last one typed.
+    fn slash_head(&self) -> &str {
+        let end = if self.vi_normal() {
+            self.input
+                .get(self.caret..)
+                .and_then(|rest| rest.chars().next())
+                .map_or(self.caret, |under| self.caret + under.len_utf8())
+        } else {
+            self.caret
+        };
+        self.input.get(..end).unwrap_or(&self.input)
+    }
+
+    /// Whether the line goes on after [`Session::slash_head`].
+    fn text_follows_the_slash_head(&self) -> bool {
+        self.slash_head().len() < self.input.len()
+    }
+
+    /// The commands the slash word before the caret could still become.
+    ///
+    /// None once the word is settled by a space, and so none for the word `/model session` is
+    /// offered after, which is written over the whole line.
+    fn commands_before_the_caret(&self) -> Vec<crate::command_table::Command> {
+        let head = self.slash_head();
+        if self.text_follows_the_slash_head() && head.trim_start().contains(char::is_whitespace) {
+            return Vec::new();
+        }
+        crate::command_table::completions(head)
+    }
+
+    /// Write `word` where the slash word before the caret begins, after `kept`, and leave the text
+    /// after the caret as it was.
+    ///
+    /// A word ending where the line does is the whole of what the box holds, with the caret at its
+    /// end. Where text follows, a space keeps the word from running into it, the one already there
+    /// where there is one, and the caret goes after that space to carry on from.
+    fn write_slash_word(&mut self, kept: &str, word: &str) {
+        let tail = self
+            .input
+            .get(self.slash_head().len()..)
+            .unwrap_or_default()
+            .to_string();
+        if tail.is_empty() {
+            self.put_in_the_box(format!("{kept}{word}"));
+            return;
+        }
+        let written = format!("{kept}{}", word.trim_end());
+        let gap = if tail.starts_with(char::is_whitespace) {
+            ""
+        } else {
+            " "
+        };
+        let step = if gap.is_empty() {
+            tail.chars().next().map_or(0, char::len_utf8)
+        } else {
+            gap.len()
+        };
+        let caret = written.len() + step;
+        self.put_in_the_box(format!("{written}{gap}{tail}"));
+        self.caret = caret;
+    }
+
+    /// Where the last word before the caret begins, which is where a completion of it is written.
     fn last_word_starts_at(&self) -> usize {
-        self.input
+        self.slash_head()
             .char_indices()
             .rev()
             .find(|(_, c)| c.is_whitespace())
