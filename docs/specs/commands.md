@@ -913,6 +913,13 @@ skill the way it loads any other. A skill its file keeps from the planner is the
 supplies it for the line that names it and the planner makes no call ([SKILL-20](skills.md#SKILL-20)).
 The arrows walk down the commands and on into the skills.
 
+The word offered for is the one before the caret, so a slash word typed in front of text already in
+the box is offered as it is at the end of a line. Taking a row there replaces the word and leaves
+the text after the caret as it was, with a space between them where the text had none, and the
+caret goes after that space. In NORMAL and VISUAL mode the character under the caret counts as
+before it. A prompt of an MCP server is not offered in front of text, since taking one writes a
+stub for each required argument and the text would read as their values (CMD-26).
+
 Nothing is offered in shell mode, while work runs (the commands alone are, CMD-8), or after the
 word of a command line, which is CMD-3 and CMD-5 holding for skills as they hold for commands. A
 skill whose name a command claims, or whose name holds a space or a control character, is never a
@@ -935,6 +942,11 @@ would read them on every letter.
 `verified-by: bravebot_tui::app::tests::commands_other::the_arrows_walk_from_the_commands_onto_the_skills`
 `verified-by: bravebot_tui::app::tests::commands_other::enter_takes_a_skill_row_the_arrows_moved_onto_instead_of_the_typed_command`
 `verified-by: bravebot_tui::app::tests::commands_other::a_command_word_typed_in_full_still_offers_the_skills_extending_it`
+`verified-by: bravebot_tui::app::tests::commands_other::a_slash_word_written_before_an_argument_is_offered_and_completed`
+`verified-by: bravebot_tui::app::tests::commands_other::a_command_written_before_an_argument_is_completed_in_front_of_it`
+`verified-by: bravebot_tui::app::tests::commands_other::nothing_is_offered_where_the_caret_is_not_after_a_slash_word`
+`verified-by: bravebot_tui::app::tests::commands_other::a_servers_prompt_is_not_offered_in_front_of_text`
+`verified-by: bravebot_tui::app::tests::input_vi::escape_leaves_what_a_slash_word_at_the_end_of_the_line_was_offered`
 `verified-by: bravebot_tui::app::tests::commands_other::the_skills_are_resolved_once_a_line_and_let_go_after_it`
 `verified-by: bravebot_tui::app::tests::commands_other::no_skill_is_offered_in_a_command_line_or_inside_a_command`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_slash_offers_every_command_and_no_skill_while_a_turn_runs`
