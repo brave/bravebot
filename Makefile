@@ -779,12 +779,12 @@ check-affected-containers:
 	check-peer-advisories-selftest check-peer-features-selftest check-pr-fix-selftest check-pr-worktree-selftest check-release-preflight-selftest check-package-manifests-selftest \
 	check-maintenance-selftest check-profile-selftest check-session-review-selftest check-log-review-selftest check-lint-increase-selftest check-implement-issues-selftest \
 	check-review-ready-selftest check-clean-branches-selftest check-verus-contracts-selftest \
-	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest
+	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest
 check-scripts: check-all-selftest check-reviewdog-selftest check-rebase-selftest check-affected-selftest \
 	check-peer-advisories-selftest check-peer-features-selftest check-pr-fix-selftest check-pr-worktree-selftest check-release-preflight-selftest check-package-manifests-selftest \
 	check-maintenance-selftest check-profile-selftest check-session-review-selftest check-log-review-selftest check-lint-increase-selftest check-implement-issues-selftest \
 	check-review-ready-selftest check-clean-branches-selftest check-verus-contracts-selftest \
-	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest
+	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest
 
 check-all-selftest:
 	python3 contrib/check-all-selftest.py
@@ -836,6 +836,9 @@ check-review-ready-selftest:
 
 check-drive-tui-selftest:
 	python3 contrib/drive-tui-selftest.py
+
+check-sign-mac-app-selftest:
+	python3 contrib/sign-mac-app-selftest.py
 
 check-release-preflight-selftest:
 	python3 contrib/release-preflight.py --selftest
@@ -1097,6 +1100,25 @@ app-dmg:
 		hdiutil create -quiet -volname "Brave Bot" -srcfolder "$$stage/$$arch" -ov -format UDZO \
 			dist/bravebot-app-darwin-$$arch.dmg; \
 		echo "wrote dist/bravebot-app-darwin-$$arch.dmg"; \
+	done
+
+# What contrib/sign-mac-app.py takes in place of a bundle: a tar of each one, which this builds
+# first, since nothing has to happen between the two.
+#
+#   reads   what `app-bundles` reads
+#   writes  ui/dist/bravebot-app-darwin-<arch>.tar, beside what `app-bundles` writes
+#
+# The tars are named as the disk images are, so a signing job needs only the asset's name for an
+# architecture. They stay out of dist/, where `strip` and `checksums` would take them for assets.
+# COPYFILE_DISABLE keeps the tar of macOS from adding a `._` member for each file that has extended
+# attributes, which the script refuses. On any other host it does nothing.
+.PHONY: app-tars
+app-tars: app-bundles
+	@set -e; for pair in $(APP_ARCHES); do \
+		arch=$${pair%%:*}; electron=$${pair#*:}; \
+		COPYFILE_DISABLE=1 tar -C ui/dist -cf ui/dist/bravebot-app-darwin-$$arch.tar \
+			"Brave Bot-darwin-$$electron"; \
+		echo "wrote ui/dist/bravebot-app-darwin-$$arch.tar"; \
 	done
 
 # The desktop application's Linux release assets, built on a Linux host from what the cross-build
