@@ -1033,7 +1033,8 @@ check and caught the attempt. The prompt that grants the most was the one saying
 together: the directory becomes reachable, since an absolute path is otherwise refused whatever the
 map says, and it is recorded as trusted. It lasts the session, `--resume` carries both halves, and `/clear` closes it.
 A directory already inside the project is refused. A directory a resume cannot open again, because
-it has moved or gone, is said so rather than passed over.
+it has moved or gone, or because its name does not lead to the directory the session added, is
+said so rather than passed over.
 
 The path is absolute, begins with `~` for the home directory, or is relative to the working
 directory, which is the primary root and is the directory `/cd` moves. A `~` is read first, so
@@ -1108,6 +1109,22 @@ the working directory with `/cd` closes an added directory that the new one is a
 resume that cannot reopen a directory says so and reopens the rest. This is on Unix only; on Windows
 the directory's identity is not read and a pair is a Known cost.
 
+The session record keeps the device and inode of each added directory beside its name, and a resume
+reopens a directory only where its name still leads to that identity ([SANDBOX-18](sandboxing.md#SANDBOX-18)).
+The name is resolved once, and the resolved path is the one compared with the record and the one
+opened. A name that leads to another directory is reported as one that cannot be reopened and
+is not opened. A record that holds no identity for a name restores no directory on Unix and is
+reported the same way. Where no identity is read, as on Windows, nothing is stored and the compare
+has nothing to hold: an added directory comes back by its path as a directory and not a link,
+keeps the rules recorded beneath it, and this is a known cost there. A directory that is not
+reopened keeps no rule from the record: the rules recorded beneath its name are not restored,
+except a rule that distrusts a path and the rules of a project root that is itself at or beneath
+the name. A rule written for the directory the session added does not vouch for whatever the name
+leads to at the resume, and a later
+`/add-dir` of that name is asked about as any new directory is. The desktop holds the identity of
+each folder from when it was opened, added or restored, and its save writes that held identity, not
+the one the name leads to at the save.
+
 **Why.** Either half alone is no use, one leaving a rule about files nothing can open and the other
 leaving a directory that prompts on every edit. It closes with the session for the reason every
 other answer here does (TRUST-6): leaving a tree reachable once nothing vouches for it would
@@ -1132,6 +1149,9 @@ outlive the answer that allowed it. Closing one takes both halves for the same r
 `verified-by: bravebot_agent::tools::tests::the_tool_table::a_request_path_grant_to_another_path_to_the_working_directory_is_refused`
 `verified-by: bravebot_tui::app::tests::trust_paths::add_dir_refuses_another_path_to_the_working_directory`
 `verified-by: bravebot_tui::sessions::a_second_path_to_a_tree_is_reported_on_resume_and_not_reopened`
+`verified-by: bravebot_tui::sessions::a_directory_relinked_since_is_reported_on_resume_and_not_reopened`
+`verified-by: bravebot_tui::sessions::a_record_with_no_identity_for_a_directory_does_not_reopen_it`
+`verified-by: bravebot_tui::sessions::a_rule_for_a_directory_that_was_not_reopened_is_not_restored`
 `verified-by: bravebot_core::trust::withdrawing_trust_keeps_every_rule_that_lowers_a_path`
 `verified-by: bravebot_core::trust::withdrawing_trust_beneath_a_trusted_rule_leaves_the_path_undecided`
 `verified-by: bravebot_core::trust::withdrawing_trust_reaches_every_spelling_a_folding_volume_reads_as_one`
@@ -1609,6 +1629,9 @@ with `/add-dir`, `--add-dir` or `additionalDirectories` or reopened by a resume:
 inode of the directory at the time it was opened, added or reopened, with the name. A copy of the
 workspace made for a delegate or a checkout carries the records. A stage's grant of such a directory
 holds only while its name still leads to that directory ([SANDBOX-18](sandboxing.md#SANDBOX-18)).
+The session record keeps the device and inode of each added directory, and a resume reopens one only
+where its name leads to the identity the record holds ([TRUST-9](#TRUST-9)), so the identity a
+reopened directory is recorded with is the one the person added.
 
 A delegate is given a directory of its own inside the session's, made as the delegate starts. Its
 name is the delegate's number, which the driver assigns (`d2`, and `d1.1` for a delegate the first

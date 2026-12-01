@@ -2023,6 +2023,18 @@ fn a_recorded_session_in(
     root: &std::path::Path,
     extra: &std::path::Path,
 ) -> bravebot_session::sessions::Record {
+    let identity = bravebot_agent::ScratchDirectory::observed(extra.to_path_buf())
+        .and_then(|found| found.identity());
+    let identities: Vec<serde_json::Value> = identity
+        .map(|(device, inode)| {
+            serde_json::json!({
+                "directory": extra.display().to_string(),
+                "device": device,
+                "inode": inode,
+            })
+        })
+        .into_iter()
+        .collect();
     serde_json::from_value(serde_json::json!({
         "id": "7-8",
         "directory": root.display().to_string(),
@@ -2033,6 +2045,7 @@ fn a_recorded_session_in(
         "tokens": 4321,
         "build": "an-older-build",
         "directories": [extra.display().to_string()],
+        "directory_identities": identities,
         "conversation": {"messages": [], "context": "trusted"},
     }))
     .expect("a record")

@@ -3724,6 +3724,9 @@ turn-cancelled = turn { $turn } cancelled
 ## Picking up a session that ran somewhere, or on something, else
 
 session-reopen-failed = could not reopen { $directory }: { $problem }
+# The reason given when a name a session added now leads to a different directory than the one it
+# added, or the record holds no identity to compare. The directory is not opened and gets no row.
+session-reopen-not-the-recorded-directory = it no longer leads to the directory this session added, so it was not opened
 session-checkout-not-restored =
     { $count ->
         [one] checkout { $ids } was kept by this session but is not where it was made, so it is not listed

@@ -179,6 +179,7 @@ fn record_of(project: &Path, found: &Found) -> Record {
         confined_lines_in: None,
         programs: Vec::new(),
         directories: Vec::new(),
+        directory_identities: Vec::new(),
         build: None,
         front: Some(CLAUDE_CODE.to_string()),
         conversation: Snapshot {

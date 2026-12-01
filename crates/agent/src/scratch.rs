@@ -293,6 +293,30 @@ impl ScratchDirectory {
         found.is_dir()
     }
 
+    /// The device and inode this directory had when it was recorded, for a session record to keep
+    /// (SANDBOX-18). None where the standard library reports none, as on Windows.
+    pub fn identity(&self) -> Option<(u64, u64)> {
+        #[cfg(unix)]
+        {
+            Some(self.identity)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    /// Whether this directory, as [`ScratchDirectory::observed`] read it at its resolved path, is
+    /// the one a session record holds `recorded` for. Where the platform reads no identity both
+    /// are None, and the directory is held to being a directory and not a link, which
+    /// [`ScratchDirectory::observed`] already required.
+    ///
+    /// A record that holds none where this platform reads one does not match, so a record written
+    /// before identities were kept reopens nothing.
+    pub fn stands_as_recorded(&self, recorded: Option<(u64, u64)>) -> bool {
+        self.identity() == recorded
+    }
+
     /// Whether the name now leads to a link or to a file, which is something no stage has a reason
     /// to put there, and which leads wherever it points.
     ///

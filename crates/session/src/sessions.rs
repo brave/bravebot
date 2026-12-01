@@ -370,6 +370,43 @@ impl Front {
     }
 }
 
+/// The device and inode of one directory the session added, under the name it was added by.
+///
+/// The person's own earlier `/add-dir`, read back: never content from a file or a model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredIdentity {
+    /// The name in [`Record::directories`] this is the identity of.
+    pub directory: String,
+    pub device: u64,
+    pub inode: u64,
+}
+
+/// An added directory as a record holds it: the name and the device and inode it had, which is
+/// None for a record written before these were kept and on a platform that reads none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordedDirectory<'a> {
+    pub name: &'a str,
+    pub identity: Option<(u64, u64)>,
+}
+
+impl RecordedDirectory<'_> {
+    /// Whether the name still leads to the directory the record holds, by the comparison
+    /// [`Workspace::reopen_directory`] makes: false for a name that is gone, that is now a link or
+    /// a file, that leads to another directory, or that has no recorded identity where this
+    /// platform reads one.
+    pub fn leads_there(&self) -> bool {
+        self.found().is_some()
+    }
+
+    /// The directory the name leads to now, where it is the one the record holds, as one reading
+    /// of the name. A client that opens the directories itself keeps this, so what it holds is
+    /// the identity the record vouched for and not whatever the name leads to later.
+    pub fn found(&self) -> Option<bravebot_agent::ScratchDirectory> {
+        bravebot_agent::ScratchDirectory::observed(PathBuf::from(self.name))
+            .filter(|found| found.stands_as_recorded(self.identity))
+    }
+}
+
 /// A session as it is written down.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Record {
@@ -524,6 +561,17 @@ pub struct Record {
     /// resumes with the rules it recorded and nothing open, exactly as it did before.
     #[serde(default)]
     pub directories: Vec<String>,
+    /// The device and inode each of `directories` had when the session wrote this record, so a
+    /// resume reopens a name only where it still leads to that directory (SANDBOX-18).
+    ///
+    /// Beside `directories` and not in place of it, so a reader that wants the names reads them as
+    /// it did. A name with no entry here has no recorded identity: a record written before these
+    /// were kept, or a platform that reads none, as Windows does.
+    ///
+    /// Empty for a record written before this was kept, which restores no directory on a platform
+    /// that reads an identity (see [`Record::reopen_added_directories`]).
+    #[serde(default)]
+    pub directory_identities: Vec<StoredIdentity>,
     /// Which build wrote this record: the version, the commit, and whether the tree was
     /// modified, as the front end that wrote it stamps itself.
     ///
@@ -2235,6 +2283,14 @@ impl Record {
     /// renamed: the rules still mean the same files. A rule outside the project is recorded in
     /// full and comes back as it was written.
     ///
+    /// A rule beneath an added directory that a resume will not reopen is not restored: the name
+    /// was moved, is gone, now leads to another directory, or the record holds no identity for it
+    /// ([`RecordedDirectory::leads_there`], the comparison [`Record::reopen_added_directories`]
+    /// makes). It would vouch for files nothing can open, and for whatever the name leads to if it
+    /// were added again later (TRUST-9, SANDBOX-18). A rule that distrusts a path stays, and so
+    /// does every rule when the project root is at or beneath the directory, since those are the
+    /// project's own.
+    ///
     /// None where the sitting had bypass on: the flag answered for it, and a map that outlives the
     /// flag would be a standing trust no person gave (MODE-4, TRUST-6).
     pub fn trust_map(&self, root: impl AsRef<std::path::Path>) -> Option<TrustStore> {
@@ -2243,6 +2299,12 @@ impl Record {
         }
         let rules = self.trust.as_ref()?;
         let mut trust = restored_rules(root.as_ref(), rules);
+        for recorded in self.restorable_directories() {
+            if !recorded.leads_there() && !root.as_ref().starts_with(recorded.name) {
+                trust
+                    .withdraw_beneath(&bravebot_agent::workspace::key_of(Path::new(recorded.name)));
+            }
+        }
         trust.restore_confined_lines(self.confined_lines_in.as_deref());
         Some(trust)
     }
@@ -2319,15 +2381,26 @@ impl Record {
     pub fn reopen_added_directories(&self, workspace: &mut Workspace) -> Vec<String> {
         self.restorable_directories()
             .iter()
-            .filter_map(|directory| match workspace.add_directory(directory) {
-                Ok(_) => None,
-                Err(error) => Some(t!(
-                    session_reopen_failed,
-                    directory = directory,
-                    problem = error
-                )),
+            .filter_map(|recorded| {
+                match workspace.reopen_directory(recorded.name, recorded.identity) {
+                    Ok(_) => None,
+                    Err(error) => Some(t!(
+                        session_reopen_failed,
+                        directory = recorded.name,
+                        problem = error
+                    )),
+                }
             })
             .collect()
+    }
+
+    /// The device and inode the record holds for the added directory `name`, or None where it
+    /// holds none (an older record, or a platform that reads no identity).
+    pub fn recorded_identity(&self, name: &str) -> Option<(u64, u64)> {
+        self.directory_identities
+            .iter()
+            .find(|stored| stored.directory == name)
+            .map(|stored| (stored.device, stored.inode))
     }
 
     /// The added directories a resume gives back: none where the sitting had bypass on.
@@ -2335,10 +2408,21 @@ impl Record {
     /// The rule that vouched for them is not restored (see [`Record::trust_map`]), and a
     /// directory opened with none refuses every path under it. Every client takes the list from
     /// here, so the rule is written once.
-    pub fn restorable_directories(&self) -> &[String] {
+    ///
+    /// Each carries the identity the record holds for it, so a client that opens them itself
+    /// (the desktop) keeps only the ones [`RecordedDirectory::leads_there`] and the terminal's
+    /// [`Record::reopen_added_directories`] refuses the same ones (SANDBOX-18).
+    pub fn restorable_directories(&self) -> Vec<RecordedDirectory<'_>> {
         match self.trust_answered_by_mode {
-            true => &[],
-            false => &self.directories,
+            true => Vec::new(),
+            false => self
+                .directories
+                .iter()
+                .map(|name| RecordedDirectory {
+                    name,
+                    identity: self.recorded_identity(name),
+                })
+                .collect(),
         }
     }
 
@@ -2464,7 +2548,11 @@ pub struct Standing<'a> {
     pub asides: &'a [Aside],
     pub trust: &'a TrustStore,
     pub programs: &'a TrustedPrograms,
-    pub directories: &'a [PathBuf],
+    /// The directories added with `/add-dir`, each as the directory it was when the session
+    /// recorded it, which the record keeps by device and inode (SANDBOX-18). A workspace's
+    /// [`Workspace::added_session_directories`] gives them; a client that keeps names itself reads
+    /// each with `ScratchDirectory::observed`.
+    pub directories: &'a [bravebot_agent::ScratchDirectory],
     /// What a manifest run produced. `None` for a turn session, which is every session the
     /// interactive interface writes.
     pub manifest: Option<&'a StoredManifest>,
@@ -3292,7 +3380,18 @@ impl Handle {
             directories: standing
                 .directories
                 .iter()
-                .map(|d| d.display().to_string())
+                .map(|d| d.path().display().to_string())
+                .collect(),
+            directory_identities: standing
+                .directories
+                .iter()
+                .filter_map(|d| {
+                    d.identity().map(|(device, inode)| StoredIdentity {
+                        directory: d.path().display().to_string(),
+                        device,
+                        inode,
+                    })
+                })
                 .collect(),
             build: Some(self.build.clone()),
             front: Some(self.front.recorded().to_string()),
@@ -6007,6 +6106,66 @@ mod tests {
         let record: Record = serde_json::from_str(&body).expect("an older record still parses");
         assert!(record.timing.is_empty(), "a breakdown was invented");
         assert_eq!(record.tokens, 3_400, "the figures that were kept were lost");
+    }
+
+    /// SANDBOX-18. The device and inode of an added directory are written with the record and read
+    /// back, and the directory reopens where its name still leads there.
+    ///
+    /// Rejects: a record that keeps the name alone, which has no identity to compare on resume.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_keeps_the_identity_of_each_added_directory_and_reopens_it() {
+        let project = tempfile::tempdir().unwrap();
+        let beside = tempfile::tempdir().unwrap();
+        let beside_path = beside.path().canonicalize().unwrap();
+        let made = bravebot_agent::ScratchDirectory::observed(beside_path.clone()).unwrap();
+        let identity = made.identity().unwrap();
+        let name = beside_path.display().to_string();
+
+        let mut record = a_record();
+        record.directories = vec![name.clone()];
+        record.directory_identities = vec![StoredIdentity {
+            directory: name.clone(),
+            device: identity.0,
+            inode: identity.1,
+        }];
+        let json = serde_json::to_string(&record).unwrap();
+        let read: Record = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(read.recorded_identity(&name), Some(identity));
+        assert!(read.restorable_directories()[0].leads_there());
+        let mut workspace = Workspace::new(project.path()).unwrap();
+        assert!(read.reopen_added_directories(&mut workspace).is_empty());
+        assert_eq!(workspace.added_directories(), [beside_path]);
+    }
+
+    /// SANDBOX-18. A record written before identities were kept has none, loads, and is not
+    /// reopened: a resume asks nothing, so a name it cannot compare is reported and left closed.
+    ///
+    /// Rejects: a resume that opens a recorded name with nothing to compare it with.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_written_before_directory_identities_loads_and_is_not_reopened() {
+        let project = tempfile::tempdir().unwrap();
+        let beside = tempfile::tempdir().unwrap();
+        let name = beside.path().canonicalize().unwrap().display().to_string();
+
+        let mut value = serde_json::to_value(a_record()).unwrap();
+        value["directories"] = serde_json::json!([name]);
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("directory_identities");
+        let read: Record = serde_json::from_value(value).unwrap();
+
+        assert_eq!(read.directories, std::slice::from_ref(&name));
+        assert_eq!(read.recorded_identity(&name), None);
+        assert!(!read.restorable_directories()[0].leads_there());
+        let mut workspace = Workspace::new(project.path()).unwrap();
+        let said = read.reopen_added_directories(&mut workspace);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains(&name), "{said:?}");
+        assert!(workspace.added_directories().is_empty());
     }
 
     /// A clock that has gone backwards since the session was written must not produce an age in
@@ -8872,6 +9031,7 @@ mod tests {
             confined_lines_in: None,
             programs: Vec::new(),
             directories: Vec::new(),
+            directory_identities: Vec::new(),
             build: None,
             front: None,
             asides: Vec::new(),
