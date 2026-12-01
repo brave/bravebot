@@ -376,9 +376,13 @@ whether or not its own declaration changed, because the digest of a hook's appro
 approval each include the digest of the plugin's tree ([PLUGIN-9](#PLUGIN-9)). The recorded digest is
 replaced by the update, so the directory matches its record afterwards and the hook and the server are
 not stopped as changed. A hook is stopped, with no question and no notice, where the digest in the record
-is not the one it was read at, so a `file-changed` entry read before an update, or before a remove and an
-add of the same name, does not run on a yes given for the earlier files, and the hook is asked about
-again once its entries are read again.
+is not the one it was read at, so a hook read before an update, or before a remove and an add of the
+same name, does not run on a yes given for the earlier files. A `file-changed` entry in that state is
+read again from the plugin's current files at the next change of its watched file, and is asked about as
+the first time, whether the plugin was updated by a `/plugin` command in the session, in another
+terminal or on the desktop Plugins page. The hooks of the other moments are read at the start of each
+turn, so they are asked about at the next turn. A `session-ended` hook is read when the session begins
+and never asked, so it stays stopped until the next session ([HOOK-11](hooks.md#HOOK-11)).
 
 **Why.** The install is one yes to a list. Running a program the first time is a decision about that
 program, and it is asked about where it runs, in a session the person is watching. A hook is usually an
@@ -405,8 +409,11 @@ the script changed.
 `verified-by: bravebot_agent::servers::plugin_tests::a_plugin_whose_files_changed_starts_no_server_before_or_after_its_question`
 `verified-by: bravebot_agent::mcp::a_plugins_server_is_stopped_by_a_changed_tree_and_the_plugin_is_named_once`
 `verified-by: bravebot_agent::plugin_hooks::after_an_update_every_hook_of_the_plugin_is_asked_about_again`
-`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_an_update_neither_runs_nor_asks_until_it_is_read_again`
-`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_a_remove_and_an_add_neither_runs_nor_asks_until_it_is_read_again`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_an_update_asks_again_at_the_next_change`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_a_remove_and_an_add_asks_again_at_the_next_change`
+`verified-by: bravebot_agent::plugin_hooks::a_no_after_an_update_runs_nothing_and_is_asked_once`
+`verified-by: bravebot_agent::plugin_hooks::a_yes_given_before_an_update_does_not_carry_over_to_the_updated_plugin`
+`verified-by: bravebot_agent::plugin_hooks::an_update_that_removes_the_file_changed_entry_leaves_nothing_to_ask_run_or_watch`
 `verified-by: bravebot_agent::plugin_hooks::a_hook_read_before_an_update_is_stopped_with_no_notice`
 `verified-by: bravebot_agent::servers::plugin_tests::a_server_of_an_updated_plugin_is_asked_about_again_though_its_declaration_is_the_same`
 `verified-by: bravebot_agent::plugins::a_yes_replaces_the_plugin_keeps_it_disabled_and_withdraws_only_its_own_answers`
@@ -449,7 +456,10 @@ directory is replaced, as `remove` does, so a withdrawal that cannot be written 
 old plugin in place. All of them are withdrawn and not only those of changed parts, because the digest of
 each approval includes the plugin's tree ([PLUGIN-7](#PLUGIN-7)), so every hook and every server asks
 again. The answers the live session holds about the plugin's hooks, a yes and a no, are dropped too
-where the interface keeps them, after an add, an update that replaced the plugin and a remove. The
+where the interface keeps them, after an add, an update that replaced the plugin and a remove. In the
+full-screen interface a `/plugin` command also rebuilds the session's watcher of `file-changed` entries
+at once. An update made by another means is found at the next change of a watched file, which reads the
+plugin's entries again and asks about them as the first time ([HOOK-11](hooks.md#HOOK-11)). The
 directory is replaced through `.<name>.updating` and `.<name>.previous` and the record
 through a temporary file and a rename, and a failure after the swap puts the old directory back. The
 record keeps whether the plugin is enabled and takes the new version, source, commit and digest. A
@@ -510,8 +520,8 @@ nobody saw.
 `verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_answers_about_the_plugin`
 `verified-by: bravebot_tui::plugin_watch_tests::remove_drops_the_answers_about_the_plugin`
 `verified-by: bravebot_tui::plugin_watch_tests::a_command_that_changed_nothing_leaves_the_watcher_and_the_answers`
-`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_an_update_neither_runs_nor_asks_until_it_is_read_again`
-`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_a_remove_and_an_add_neither_runs_nor_asks_until_it_is_read_again`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_an_update_asks_again_at_the_next_change`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_a_remove_and_an_add_asks_again_at_the_next_change`
 `verified-by: bravebot_tui::confirm::plugin::update::a_side_that_could_not_be_read_is_said_and_not_shown_as_empty`
 `verified-by: bravebot_tui::confirm::plugin::update::text_of_the_difference_is_drawn_behind_the_margin_and_written_out`
 `verified-by: bravebot_tui::confirm::plugin::update::a_long_description_is_cut_and_a_yes_waits_for_it_and_argv_rows_are_never_cut`
@@ -553,7 +563,9 @@ plugin's hooks across either command, since an incognito session holds a yes now
 Plugins page does the same for every session open in its window. Both decide it in one place,
 `Answers::after_plugin_change` in the agent: an add, an update that replaced the plugin and a remove
 drop the answers about the plugin, and an enable, a disable and an update that found nothing to
-replace keep them.
+replace keep them. An enable and a disable also drop nothing from the watcher: the `file-changed`
+entries of a plugin that is disabled stay silent and are not read again, and a plugin enabled again
+whose files match what was read is asked nothing new.
 
 **Why.** A person who wants a plugin out of the way for a while should not have to remove it and answer
 every question again.
@@ -561,6 +573,7 @@ every question again.
 `verified-by: bravebot_agent::plugins::disable_then_enable_rewrites_only_the_recorded_state`
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_disabled_after_a_yes_fires_nothing_and_keeps_its_answer`
 `verified-by: bravebot_agent::plugin_hooks::enabling_an_unchanged_plugin_asks_nothing_and_a_changed_one_does_not_fire`
+`verified-by: bravebot_agent::plugin_hooks::a_plugin_disabled_after_the_watcher_began_stays_silent_and_is_not_read_again`
 `verified-by: bravebot_agent::plugin_hooks::a_disabled_plugin_carries_no_hook`
 `verified-by: bravebot_agent::servers::plugin_tests::a_disabled_plugin_starts_no_server_and_its_answers_stay`
 `verified-by: bravebot_agent::plugins::a_disabled_plugin_is_listed_and_offers_nothing_until_enabled`
