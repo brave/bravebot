@@ -39,6 +39,7 @@ governs:
   - ui/src/main/external-open.ts
   - ui/scripts/external-open.test.mjs
   - ui/scripts/external-open-electron.test.mjs
+  - ui/scripts/external-open-electron-windows.test.mjs
 guards:
   - symbol: find_in
     sites:
@@ -4866,8 +4867,8 @@ file. A new spawn that looks a name up through
   deletes `BROWSER`, `GIO_LAUNCH_DESKTOP`, the four `XDG_` directories, `XDG_CACHE_HOME` and the GIO,
   Qt and KDE names of the opener's table below from its own environment (`OPENER_SELECTORS`, 16
   names: the opener's 30 without `HOME`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, which are
-  handled as described below, and without the eleven Windows names, as `APPLICATION_EXCEPTIONS` in
-  `contrib/check-code-selectors.py` records), and `XDG_CURRENT_DESKTOP` and
+  handled as described below, and without the eleven Windows names, which `WINDOWS_SELECTORS` holds
+  and which are handled as described below), and `XDG_CURRENT_DESKTOP` and
   `XDG_MENU_PREFIX` when the value contains a `/` (`FILE_NAME_PREFIXES` in
   `ui/src/main/external-open.ts`, tested by `a file-name prefix is deleted only when it has a slash,
   by the pure function and before each call` in `ui/scripts/external-open.test.mjs`, which fails on
@@ -4901,6 +4902,41 @@ file. A new spawn that looks a name up through
   directory falls back as stated, was not run. For a person whose runtime directory and bus are
   outside every directory a session
   may write, nothing is deleted.
+  On Windows Electron's own start of a handler (`shell.openExternal` and `shell.openPath`) expands each
+  `%name%` in the registered command from the application's environment, as the opener's
+  `rundll32` start does. The application holds the eleven Windows names in `WINDOWS_SELECTORS` and
+  does not delete them for good, since `SystemRoot` removed from the application stops Electron's
+  start and the agent and the file helper it starts need `SystemRoot` and `USERPROFILE`. Before each
+  call it sends the Windows names it holds to the agent in the same `opener.judge` request
+  (`WINDOWS_NAMES` in `crates/ui-bridge/src/opener_names.rs`, with the kind each has in
+  `CODE_SELECTORS`). The agent answers with the names that lead to a place a stage may write, and
+  with `PATHEXT` whatever it holds (`Names::Options`). A name that is not listed stays set. The
+  application removes each listed name from `process.env` (every spelling of it, since Windows
+  compares names whatever their case), calls Electron, and sets the name again, in the spelling and
+  with the value it had, when the call's promise has settled or `HOLD_MS` (ten seconds) has passed, or
+  when the call throws. The deletion and the call are made in the same turn of the event loop, with
+  nothing awaited between them. Calls are made one at a time, so a second call never finds a name
+  missing and a first call never sets a name again under a second. `agentEnvironment` in
+  `ui/src/main/external-open.ts` gives the agent (`bridge.ts`) and the file helper
+  (`project-files.ts`), which are the processes the application starts from Node, the names that
+  are off for a call, so they start with them wherever the start falls. When the agent cannot be
+  asked, or its answer is not a list of those names, every Windows name the application holds is
+  removed for that call, `SystemRoot` included, and the open fails (Electron reports `0x7E`), as it
+  does for the session bus names on Linux. A process Chromium starts while a call is waiting
+  inherits the environment as it is at that moment, without the listed names. The wait is a few
+  milliseconds for a handler that starts, and `HOLD_MS` for one whose promise does not settle.
+  Electron reads the names after `openExternal` and `openPath` have returned their promises, so a
+  name set again at the return of the call is read with its real value and the stage's helper runs
+  (observed with the removal restored at the return: the helper ran for `USERPROFILE` through
+  `external-open.ts`); `ui/scripts/external-open.test.mjs` rejects that with a stub that reads the environment after the
+  call has returned its promise. What was observed on Windows is under "What a checked start does
+  not cover".
+  `shell.showItemInFolder` on Windows is not covered by this removal. It returns no promise, so the
+  application has no moment at which to set a name again, and the call goes to Explorer and not to
+  the command of a registered handler. Neither what it reads nor whether a folder handler a person
+  registered with a `%name%` command runs there was read or observed. The application deletes the
+  Linux names before it, as before. Nothing observed shows that it reads a name, so no defect is
+  recorded for it; #3884 is the `kde-open` observation on Linux and does not cover Windows.
   For `HOME` there is a further reason. GLib takes the home directory from `HOME` and, when `HOME`
   is unset, from the account's passwd entry (`g_get_home_dir`, `g_get_user_data_dir` and
   `g_get_user_config_dir` of GLib 2.90.1 on macOS return the passwd home and its `.local/share` and
@@ -5308,7 +5344,10 @@ file. A new spawn that looks a name up through
   application's `OPENER_SELECTORS` in `ui/src/main/external-open.ts` holds the same names without
   `HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the eleven Windows names, 16, and
   `make check-code-selectors` fails when the two differ in anything else. The application judges
-  `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` through the agent instead of listing them.
+  `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` through the agent instead of listing them. It
+  holds the eleven Windows names in `WINDOWS_SELECTORS`, and `WINDOWS_NAMES` in
+  `crates/ui-bridge/src/opener_names.rs` holds them with the kind each has here. The check fails
+  when either list differs from the Windows names of `CODE_SELECTORS` in a name or a kind.
 
   What was run and what was read for these names is in "What a checked start does not cover".
 
@@ -6441,6 +6480,30 @@ shown by running the program, or not entirely:
   select the program stay in the list, since the run tried one command form on one image.
   A variable outside the list and these eleven was not tried, and #3822 owns the rest of the
   opener list.
+  Electron's own Windows start was run on one host, a Windows workstation (build 10.0.26200) with
+  Electron 44.9.3 and Node 26.13.1, by `ui/scripts/external-open-electron-windows.test.mjs`. This is
+  a run of the real Electron binary, and no CI run of it exists yet: the step is in the `Desktop on
+  Windows` job of `ci.yml` and that job has not run it. The test registers a scheme for the current
+  user as a `REG_EXPAND_SZ`
+  command `"%NAME%\helper.cmd" "%1"` and opens an address of that scheme with `NAME` set to a
+  directory a stage may write. Electron's own `shell`, with nothing removed, ran the helper for
+  `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `windir`, `ProgramW6432`, `ProgramFiles(x86)`,
+  `PSModulePath` and `ProgramFiles`, so Electron's start does expand those eight from the
+  application's environment. Through `external-open.ts`, with the agent listing the name, the
+  helper did not run for any of the eight, `USERPROFILE` held its value again afterwards, and a
+  handler written with the helper's own path still ran. With a handler of `%COMSPEC%`, neither
+  Electron's own `shell` nor `external-open.ts` ran the helper (both reported `Access is denied`,
+  `0x5`), so Electron's start was not seen to read `COMSPEC`. With `SystemRoot` set to the stage
+  directory Electron's own `shell` failed with `0x7E` (module not found), and so did
+  `external-open.ts` with `SystemRoot` removed for the call, so a handler that expands it cannot be
+  observed that way. `PATHEXT` was not observed in Electron's start, and is removed whatever it
+  holds, as the opener does. `openPath` was not run by the test, so what Electron's `openPath`
+  reads, and what happens when `SystemRoot` or `windir` is removed for it, was not observed. The
+  test fails against the application's code before this removal, which passes the names to
+  Electron's start (`USERPROFILE`, the first name tried, ran the helper). Which of the names
+  Electron's start reads on a Windows version other than the one above, and whether
+  `showItemInFolder` reads any, was not observed. The removal is a rule of the
+  application's code and of those eight observed names, not a record that the other three are read.
   These were not run: `kde-open` in a KDE session
   (`XDG_CURRENT_DESKTOP=KDE` with `kde-open`), because no host with one was available. `kde-open` itself
   was run on Linux outside a session, and the Linux runs entry above records what it showed, so what it
@@ -7045,6 +7108,10 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_ui_bridge::opener_names::a_runtime_directory_and_bus_address_outside_every_directory_a_stage_may_write_are_kept`
 `verified-by: bravebot_ui_bridge::opener_names::a_value_holding_a_replacement_character_is_deleted_whatever_it_spells`
 `verified-by: bravebot_ui_bridge::opener_names::the_directories_a_session_here_may_write_are_the_ones_judged`
+`verified-by: bravebot_ui_bridge::opener_names::a_windows_name_is_deleted_when_it_leads_to_a_place_a_stage_may_write_and_kept_otherwise`
+`verified-by: bravebot_ui_bridge::opener_names::the_windows_names_are_the_eleven_the_terminal_opener_removes`
+`verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so ui/scripts/external-open.test.mjs, with the platform set to win32, asserts that the eleven Windows names are the ones the opener removes, that each name the agent lists is off while a stub of shell reads the environment after it has returned its promise and is set again, in its own case and spelling, once the promise has settled or the hold has passed or the call throws, that a name the agent does not list stays set, that every name held is off when the agent cannot be asked, that two calls made together do not overlap, that agentEnvironment gives a child the names that are off, and that no other platform is asked about or loses a Windows name; make check-ui runs it)`
+`verified-by: by-construction (Electron's own start on Windows is pinned by ui/scripts/external-open-electron-windows.test.mjs, which registers a REG_EXPAND_SZ handler that expands one name and asserts that Electron's own shell runs a helper in the directory the name holds and external-open.ts does not, for eight names, that USERPROFILE is set again, and that a handler written with the helper's own path still runs; it runs only on Windows with Electron installed, prints skipped elsewhere, and was run on Windows build 10.0.26200 and not yet in CI, where the Desktop on Windows job runs it)`
 `verified-by: bravebot_cli::push_identity::a_browser_entry_that_is_not_text_is_removed_from_the_programs_started_here`
 `verified-by: bravebot_cli::push_identity::a_list_of_xdg_directories_outside_every_directory_a_stage_may_write_is_kept_for_the_programs_started_here`
 `verified-by: bravebot_bedrock::credentials::an_aws_xdg_list_of_directories_outside_every_directory_a_stage_may_write_is_kept`

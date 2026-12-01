@@ -13,6 +13,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { app } from 'electron'
 import { helperPaths } from './helpers'
+import { agentEnvironment } from './external-open'
 import { type BridgeEvent, type BridgeFailure, type DiagnosticLogSet, type LogLevel } from '../shared/protocol'
 
 /** A request waiting for its answer. */
@@ -72,7 +73,9 @@ export class Bridge {
 
     // The packaged app says so, which is what lets the agent ask the release listing at start
     // (UPDATE-12). A checkout does not, so a development run and a driver ask nothing.
-    const env = app.isPackaged ? { ...process.env, BRAVEBOT_INSTALLED_VIA: 'desktop' } : process.env
+    // A call to the system's opener may have removed Windows names from `process.env` until it
+    // settles (external-open.ts), and the agent starts with the names this process holds.
+    const env = agentEnvironment(app.isPackaged ? { ...process.env, BRAVEBOT_INSTALLED_VIA: 'desktop' } : process.env)
     const args = [
       ...(this.settingsPath ? ['--settings', this.settingsPath] : []),
       ...(this.logLevel !== 'error' ? ['--log-level', this.logLevel] : []),

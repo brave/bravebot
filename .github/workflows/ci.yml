@@ -996,6 +996,12 @@ jobs:
           pnpm --dir ui install --frozen-lockfile
           BRAVEBOT_BUILD_UNCONFIGURED=1 pnpm --dir ui run build
 
+      # Electron's own Windows start, with a handler that expands a name SANDBOX-30 lists. It
+      # registers and removes a scheme under HKCU. The Front end job skips it (not Windows).
+      - name: Electron's own start without the Windows names
+        timeout-minutes: 10
+        run: cd ui && node --test --test-timeout=540000 scripts/external-open-electron-windows.test.mjs
+
       - name: Walkthrough regression
         timeout-minutes: 10
         run: make check-ui-walkthrough
