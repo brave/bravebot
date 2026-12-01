@@ -211,6 +211,11 @@ impl Carried {
         &self.hook
     }
 
+    /// The name of the plugin the hook came from, as the install recorded it.
+    pub(crate) fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
     fn digest(&self) -> Digest {
         Digest::of(
             &self.plugin,
@@ -254,6 +259,26 @@ impl PluginHooks {
             home: Some(home.to_path_buf()),
             hooks,
         }
+    }
+
+    /// The state directory the hooks were read from, `None` where none was named or the session is
+    /// safe.
+    pub(crate) fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
+    /// Whether the plugin is enabled and its record holds another tree digest than the one this
+    /// hook was read at, which is so for a plugin updated, or removed and added again, since.
+    ///
+    /// Compares two digests the driver computed and reads nothing out of the plugin. A plugin that
+    /// is disabled, has no record or has a record that cannot be read is not stale: it keeps the
+    /// verdict [`Verdict::Silent`] with no refresh (PLUGIN-11).
+    pub(crate) fn is_stale(&self, carried: &Carried) -> bool {
+        let Some(home) = self.home.as_deref() else {
+            return false;
+        };
+        plugins::read_record(home, &carried.plugin)
+            .is_some_and(|record| record.enabled && record.digest != carried.tree)
     }
 
     /// Whether any enabled plugin carries a hook, so a turn with none does no more work.
