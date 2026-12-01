@@ -833,7 +833,7 @@ question, and the mode answers it as it answers any other line, as bypassing doe
 
 It sits after auto and before bypassing on the ladder. Of the two it is the one that starts programs
 with nobody asked, and bypassing stays the last press, so a press past it is the only way into the
-mode that asks nothing. Only the key reaches it. A click on the mode passes it by ([MOUSE-14](mouse.md#MOUSE-14)), the
+mode that asks nothing. The key and a click on the mode reach it ([MOUSE-14](mouse.md#MOUSE-14)), the
 desktop window does not offer it (MODE-11), `/bg` refuses it ([BG-8](background-sessions.md#BG-8)),
 and no flag or setting opens a session in it. A resumed session opens asking (MODE-10).
 
@@ -863,7 +863,7 @@ most of what it runs is asked about output in place of about runs.
 `verified-by: bravebot_agent::permission_mode::accepting_runs_answers_no_question_but_a_run_and_a_write`
 `verified-by: bravebot_agent::turn::accepting_runs_starts_an_unconfined_line_unasked_and_keeps_its_output_quarantined`
 `verified-by: bravebot_session::jobs::each_refusal_of_a_hand_over_is_its_own_and_comes_in_one_order`
-`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_permission_mode_moves_as_the_key_does_and_never_into_bypass`
+`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_permission_mode_moves_as_the_key_does_into_auto_and_bypass`
 
 ## Known costs
 
