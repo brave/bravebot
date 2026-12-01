@@ -17,7 +17,8 @@ use ratatui::style::Color;
 static REDUCED: AtomicBool = AtomicBool::new(false);
 
 /// The newest Terminal build known to draw 24-bit colour wrongly: `TERM_PROGRAM_VERSION` 455.1 on
-/// macOS 15. A later build is left as it is, which is what every earlier release of this program did.
+/// macOS 15. A later build is left as it is: no build after 455 is known to draw 24-bit colour
+/// wrongly, and reducing costs it exact shades.
 const NEWEST_WITHOUT_24_BIT: u32 = 455;
 
 /// Read which terminal this is, once, before anything is drawn.
