@@ -381,7 +381,7 @@ wording of a rule is answered from its heading, and the program holds the clause
 `verified-by: bravebot_agent::help::the_outline_and_the_heading_list_agree_on_which_lines_are_inside_a_fence`
 `verified-by: bravebot_agent::help::every_long_pages_outline_is_small_and_each_name_loads_exactly_its_section`
 `verified-by: bravebot_agent::help::no_heading_below_a_pages_title_loads_more_than_the_page_limit`
-`verified-by: bravebot_agent::tools::tests::loading_skills::the_sections_once_over_the_page_limit_load_within_it_through_the_tool`
+`verified-by: bravebot_agent::tools::tests::loading_skills::long_help_sections_load_within_the_whole_page_limit_through_the_tool`
 `verified-by: bravebot_agent::help::spec_pages_carry_only_their_source_headings_in_file_order`
 `verified-by: bravebot_agent::tools::tests::loading_skills::compiled_help_dispatch_loads_every_advertised_page_and_rejects_near_misses`
 `verified-by: bravebot_agent::tools::tests::loading_skills::compiled_help_dispatch_is_trusted_and_opens_no_files_or_directories`

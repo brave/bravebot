@@ -529,10 +529,9 @@ fn a_long_documentation_page_loads_by_section_through_the_tool() {
 }
 
 /// The regression it rejects: a section of a published page growing past the whole-page limit, so
-/// that the name the outline gives loads more than a page that loads whole. The four sections named
-/// here were once over it, at between 12,337 and 88,765 characters.
+/// that the name the outline gives loads more than a page that loads whole.
 #[test]
-fn the_sections_once_over_the_page_limit_load_within_it_through_the_tool() {
+fn long_help_sections_load_within_the_whole_page_limit_through_the_tool() {
     let fixture = SkillFixture::new("help-section-limit");
     let workspace = fixture.workspace();
     let catalogue = fixture.catalogue(&workspace);
