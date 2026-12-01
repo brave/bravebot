@@ -32,14 +32,20 @@ fn opened(directory: &Path, trust: impl FnOnce(&mut TrustStore)) -> (Bridge, Str
     (bridge, handle)
 }
 
-fn call(bridge: &mut Bridge, params: Value) -> Result<Value, Failure> {
-    let line = json!({"id": 1, "method": "memory.list", "params": params}).to_string();
+/// `memory.list` asked of the session `session`.
+fn call(bridge: &mut Bridge, session: &str) -> Result<Value, Failure> {
+    let line =
+        json!({"id": 1, "method": "memory.list", "params": {"session": session}}).to_string();
     bridge.dispatch(&Request::parse(&line).unwrap())
 }
 
 /// The one entry the listing holds, which is `notes-keeper`'s.
 fn only_entry(listed: &Value) -> &Value {
-    let memories = listed["memories"].as_array().expect("a list of memories");
+    // Anything but a list is taken as empty, which the length below rejects.
+    let memories = listed["memories"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     assert_eq!(memories.len(), 1, "{listed}");
     assert_eq!(memories[0]["name"], "notes-keeper", "{listed}");
     &memories[0]
@@ -58,7 +64,7 @@ fn a_trusted_memory_is_empty_and_then_kept() {
     let (mut bridge, handle) = opened(&directory, |_| {});
     let path = directory.join(".bravebot/memory/notes-keeper.md");
 
-    let listed = call(&mut bridge, json!({"session": handle})).unwrap();
+    let listed = call(&mut bridge, &handle).unwrap();
     let entry = only_entry(&listed);
     assert_eq!(entry["standing"], "empty", "{listed}");
     assert_eq!(entry["recorded"], false, "{listed}");
@@ -67,7 +73,7 @@ fn a_trusted_memory_is_empty_and_then_kept() {
 
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "a note").unwrap();
-    let listed = call(&mut bridge, json!({"session": handle})).unwrap();
+    let listed = call(&mut bridge, &handle).unwrap();
     assert_eq!(only_entry(&listed)["standing"], "kept", "{listed}");
 }
 
@@ -86,7 +92,7 @@ fn a_distrusted_memory_is_withheld_with_a_file_on_disk() {
         trust.distrust(".bravebot/memory/notes-keeper.md");
     });
 
-    let listed = call(&mut bridge, json!({"session": handle})).unwrap();
+    let listed = call(&mut bridge, &handle).unwrap();
     let entry = only_entry(&listed);
     assert_eq!(entry["standing"], "withheld", "{listed}");
     assert_eq!(entry["recorded"], false, "{listed}");
@@ -111,7 +117,7 @@ fn a_recorded_memory_is_withheld_and_said_to_be_recorded() {
         trust.trust(".bravebot/memory/notes-keeper.md");
     });
 
-    let listed = call(&mut bridge, json!({"session": handle})).unwrap();
+    let listed = call(&mut bridge, &handle).unwrap();
     let entry = only_entry(&listed);
     assert_eq!(entry["standing"], "withheld", "{listed}");
     assert_eq!(entry["recorded"], true, "{listed}");
@@ -129,7 +135,7 @@ fn a_definition_in_the_home_directory_is_left_without_a_memory() {
     let directory = directory.canonicalize().unwrap();
     let (mut bridge, handle) = opened(&directory, |_| {});
 
-    let listed = call(&mut bridge, json!({"session": handle})).unwrap();
+    let listed = call(&mut bridge, &handle).unwrap();
     assert_eq!(listed["memories"], json!([]), "{listed}");
     assert_eq!(listed["left"], json!(["notes-keeper"]), "{listed}");
 }
@@ -148,11 +154,11 @@ fn a_listing_while_a_turn_holds_the_state_is_refused() {
     let state = std::sync::Arc::clone(&bridge.open.get(&handle).unwrap().state);
     let held = state.lock().unwrap();
 
-    let refused = call(&mut bridge, json!({"session": handle})).unwrap_err();
+    let refused = call(&mut bridge, &handle).unwrap_err();
     assert_eq!(refused.code, ErrorCode::TurnInFlight, "{}", refused.message);
 
     drop(held);
-    let listed = call(&mut bridge, json!({"session": handle})).unwrap();
+    let listed = call(&mut bridge, &handle).unwrap();
     assert_eq!(only_entry(&listed)["standing"], "empty", "{listed}");
 }
 
@@ -160,7 +166,7 @@ fn a_listing_while_a_turn_holds_the_state_is_refused() {
 #[test]
 fn an_unknown_session_is_refused() {
     let mut bridge = Bridge::new(Box::new(|_| {}));
-    let refused = call(&mut bridge, json!({"session": "no-such-session"})).unwrap_err();
+    let refused = call(&mut bridge, "no-such-session").unwrap_err();
     assert!(
         matches!(refused.code, ErrorCode::NoSuchSession),
         "{}",
