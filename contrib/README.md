@@ -324,6 +324,34 @@ contrib/check-deny-reasons.py
 `--selftest` checks the verdict on inputs whose answer is known and reads no file. CI reaches it
 through the Dependency policy job.
 
+## check-patched-crates.py
+
+Checks the crates in `[patch.crates-io]` as the crates.io crates they are copies of. Cargo reads a
+patched crate as a path crate, so cargo-deny looks up no advisory, unmaintained notice or yank for it.
+
+It reads the patched crates from the root `Cargo.toml`, runs `cargo metadata` as cargo-deny reads the
+graph, gives each patched crate the crates.io source it has upstream and runs `cargo-deny check
+advisories` over the result with `.config/deny.toml`, without changing `Cargo.toml`, `Cargo.lock` or
+anything else in the tree. A patch with no package in the graph fails. It then unpacks the published
+`.crate` whose sha256 `third_party/README.md` records, and fails on a file that differs, is only in the
+copy or is only in the crate where `third_party/published-differences.toml` does not list it, on a list
+entry that matches nothing, and on a file the README section and the list do not both name. The
+`.crate` comes from Cargo's registry cache, or from static.crates.io unless `--offline` is set.
+
+```sh
+make check-deps           # runs the selftest and the check with the cargo-deny it builds
+contrib/check-patched-crates.py --deny ~/.cache/bravebot-deny/bin/cargo-deny
+```
+
+`--selftest --deny <cargo-deny>` runs its cases offline against fixture crates, a fixture advisory
+database and a fixture crates.io index in a scratch `CARGO_HOME`. The classifier gives a change to the
+script the `deps` area, and a change under `third_party/` every area.
+
+GitHub's dependency graph and Renovate's vulnerability alerts are outside this repository: the graph
+does not list these crates, `brave/renovate-config` turns vulnerability alerts off and
+`.github/renovate.json` turns Renovate off for ratatui-image. This check covers the advisories and
+yanks of the patched crates for this repository's CI only.
+
 ## check-narration.py
 
 Fails a change that narrates its writer's own process.

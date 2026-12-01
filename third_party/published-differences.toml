@@ -1,0 +1,66 @@
+# The files of each crate in third_party/ that differ from the .crate crates.io publishes.
+#
+# contrib/check-patched-crates.py unpacks the published .crate (the checksum is in README.md),
+# compares it with the copy here, and fails on a difference this file does not list. It also fails
+# on an entry that matches no difference, and where this list and the files and directories named in
+# backticks under "Differences from the published crate" in README.md are not the same set. Change
+# this file and the README together.
+#
+# `changed` entries are files that differ or that only the copy has. `not_copied` entries are files
+# only the published crate has. An entry is a path from the crate's root, a directory (which covers
+# what is under it), or a glob.
+
+[crossterm]
+changed = [
+    "Cargo.toml",
+    "src/event.rs",
+    "src/event/read.rs",
+    "src/event/source.rs",
+    "src/event/source/unix/mio.rs",
+    "src/event/source/unix/tty.rs",
+    "src/event/source/windows.rs",
+    "src/event/sys/unix/parse.rs",
+    "src/event/sys/windows/parse.rs",
+    "src/terminal.rs",
+    "src/terminal/sys.rs",
+    "src/terminal/sys/*.rs",
+]
+not_copied = [
+    ".cargo_vcs_info.json",
+    ".github",
+    ".gitignore",
+    ".travis.yml",
+    "CHANGELOG.md",
+    "Cargo.lock",
+    "Cargo.toml.orig",
+    "docs",
+    "examples",
+]
+
+[ratatui-image]
+changed = [
+    "Cargo.toml",
+    "src/picker.rs",
+    "src/picker/cap_parser.rs",
+]
+not_copied = [
+    ".cargo_vcs_info.json",
+    ".envrc",
+    ".github",
+    ".gitignore",
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "CONTRIBUTING.md",
+    "Cargo.lock",
+    "Cargo.toml.orig",
+    "Makefile.toml",
+    "README.tpl",
+    "benches",
+    "examples",
+    "flake.lock",
+    "flake.nix",
+    "release-plz.toml",
+    "screenshot-tests.nix",
+    "showcase.gif",
+    "src/bin",
+]

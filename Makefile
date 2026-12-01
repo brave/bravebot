@@ -72,7 +72,7 @@ help:
 	@echo "  make check-reviewdog       The PR security scan, on this branch's changes [BASE=ref]"
 	@echo "  make check-reviewdog-full  The same scan, over the whole tree"
 	@echo "  make check-npm             The npm package tests, the pnpm lockfiles in sync with their manifests, and their lint"
-	@echo "  make check-deps            Advisories, licences, duplicate versions, and sources"
+	@echo "  make check-deps            Advisories (patched crates too), licences, duplicate versions, and sources"
 	@echo "  make check-fuzz            Lint, build, replay and briefly run every fuzz target [FUZZ_SECONDS=$(FUZZ_SECONDS)]; needs the nightly toolchain and cargo-fuzz"
 	@echo "  make fuzz TARGET=<name>    Run one fuzz target [FUZZ_SECONDS=$(FUZZ_SECONDS)]; the targets are $(FUZZ_TARGETS)"
 	@echo "  make fuzz-cmin TARGET=<name>  Reduce fuzz/corpus/<name> to the inputs that each reach something new"
@@ -396,6 +396,13 @@ check-npm:
 #
 # contrib/check-deny-reasons.py runs first, since it answers at once and the install below does not.
 #
+# A `[patch.crates-io]` crate is a path crate to Cargo, so the first cargo-deny run looks up no
+# advisory, unmaintained notice or yank for it. contrib/check-patched-crates.py runs the
+# advisories check again with each such crate given the crates.io source it copies, under this
+# policy, and compares it with the published .crate that third_party/README.md records. It reads
+# the .crate from Cargo's registry cache and downloads it from static.crates.io where it is not
+# there, and checks the sha256 either way. Its selftest runs first.
+#
 # unmatched-skip is a warning by default: raised here because a skip entry that no longer
 # matches is a recorded reason for a duplicate that is no longer there. --locked for the same
 # reason every other cargo command here takes it: the answer is about the versions Cargo.lock
@@ -418,6 +425,8 @@ check-deps:
 		cargo install --quiet --locked cargo-deny@$(CARGO_DENY_VERSION) --root "$(CARGO_DENY_ROOT)"; \
 	}
 	"$(CARGO_DENY_ROOT)/bin/cargo-deny" --config .config/deny.toml --locked check --deny unmatched-skip --allow license-exception-not-encountered
+	python3 contrib/check-patched-crates.py --selftest --deny "$(CARGO_DENY_ROOT)/bin/cargo-deny"
+	python3 contrib/check-patched-crates.py --deny "$(CARGO_DENY_ROOT)/bin/cargo-deny"
 	"$(CARGO_DENY_ROOT)/bin/cargo-deny" --manifest-path fuzz/Cargo.toml --config .config/deny.toml --locked check \
 		--allow unmatched-skip --allow unnecessary-skip --deny license-exception-not-encountered
 

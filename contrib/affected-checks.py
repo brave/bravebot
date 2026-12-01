@@ -209,7 +209,9 @@ def classify_by_area(path, desktop, fuzz):
         return frozenset({"rust", "ui", "build", "deps", "fuzz"})
     if path == "Cargo.lock":
         return frozenset({"rust", "ui", "build", "deps"})
-    if path in (".config/deny.toml", "contrib/check-deny-reasons.py"):
+    if path in (".config/deny.toml", "contrib/check-patched-crates.py"):
+        return frozenset({"deps", "rust"})
+    if path == "contrib/check-deny-reasons.py":
         return frozenset({"deps"})
     if path == "contrib/check-pnpm-lockfiles.py":
         return frozenset({"npm"})
@@ -461,6 +463,12 @@ CASES = (
     ("Cargo.toml", {"rust", "ui", "build", "deps", "fuzz"}),
     (".config/deny.toml", {"deps", "rust"}),
     ("contrib/check-deny-reasons.py", {"deps"}),
+    ("contrib/check-patched-crates.py", {"deps", "rust"}),
+    # A crate in third_party/ is built, and `make check-deps` reads it against the published crate, so
+    # no rule narrows it: the path is one no rule names.
+    ("third_party/crossterm/src/event.rs", EVERYTHING),
+    ("third_party/published-differences.toml", EVERYTHING),
+    ("third_party/README.md", EVERYTHING),
     ("contrib/Dockerfile.cross", {"build", "rust"}),
     ("crates/tui/src/render.rs", {"rust"}),
     ("crates/core/src/policy.rs", {"rust", "ui", "fuzz", "verus"}),
