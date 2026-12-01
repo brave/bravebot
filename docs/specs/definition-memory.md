@@ -887,6 +887,7 @@ definitions keep one, where it is, or that it is withheld.
 `verified-by: bravebot_ui_bridge::memory_list_tests::a_distrusted_memory_is_withheld_with_a_file_on_disk`
 `verified-by: bravebot_ui_bridge::memory_list_tests::a_recorded_memory_is_withheld_and_said_to_be_recorded`
 `verified-by: bravebot_ui_bridge::memory_list_tests::a_definition_in_the_home_directory_is_left_without_a_memory`
+`verified-by: bravebot_ui_bridge::memory_list_tests::a_listing_while_a_turn_holds_the_state_is_refused`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/memory-listing.test.mjs reads a memory.list answer, holds a malformed or older answer to no listing, holds each standing to its sentence, with the record named only where the path is withheld, holds the definitions left without a memory to one note, and holds a bot's panel to its own definition's entry, and make check-ui runs it)`
 
 ## Open questions

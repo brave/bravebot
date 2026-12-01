@@ -134,6 +134,28 @@ fn a_definition_in_the_home_directory_is_left_without_a_memory() {
     assert_eq!(listed["left"], json!(["notes-keeper"]), "{listed}");
 }
 
+/// While a turn holds the session's state the listing is refused at once as `turn_in_flight`,
+/// rather than waiting on dispatch's one thread for the turn's length.
+#[test]
+fn a_listing_while_a_turn_holds_the_state_is_refused() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let directory = test_profile::project("memory-list-turn");
+    std::fs::create_dir_all(&directory).unwrap();
+    let directory = directory.canonicalize().unwrap();
+    let (mut bridge, handle) = opened(&directory, |_| {});
+    let state = std::sync::Arc::clone(&bridge.open.get(&handle).unwrap().state);
+    let held = state.lock().unwrap();
+
+    let refused = call(&mut bridge, json!({"session": handle})).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::TurnInFlight, "{}", refused.message);
+
+    drop(held);
+    let listed = call(&mut bridge, json!({"session": handle})).unwrap();
+    assert_eq!(only_entry(&listed)["standing"], "empty", "{listed}");
+}
+
 /// A handle that names no open session is refused as one.
 #[test]
 fn an_unknown_session_is_refused() {
