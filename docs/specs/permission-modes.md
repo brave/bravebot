@@ -862,9 +862,11 @@ most of what it runs is asked about output in place of about runs.
 
 ## Known costs
 
-- **Bypassing is two key presses past planning, and auto is the one between.** The ladder ends at
-  bypassing, so a person leaving plan mode with the key passes through auto, and a press that is one
-  too many after that lands in the mode that asks about nothing. The line under the box names it in colour, and the next press returns to asking. A machine
+- **Bypassing is two key presses past planning, and auto is the one between, or three where the
+  sandbox mode is `off` and accepting runs is the second.** The ladder ends at bypassing, so a person
+  leaving plan mode with the key passes through auto, and through accepting runs where it is on the
+  ladder (MODE-15), and a press that is one too many after that lands in the mode that asks about
+  nothing. The line under the box names it in colour, and the next press returns to asking. A machine
   that should not allow this says so with `permissions.bypassUnreachable` (MODE-5).
 - **Accepting edits accepts a write to any path the workspace reaches.** The mode answers the write
   prompt, and the prompt is the only thing that would have shown the person the path. A rule in the

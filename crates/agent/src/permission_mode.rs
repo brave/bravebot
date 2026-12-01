@@ -2917,11 +2917,12 @@ mod tests {
     }
 
     /// MODE-15, MODE-5: accepting runs is the rung after auto where the sandbox mode is `off`, and
-    /// no rung anywhere else, so the key walks the four modes and bypassing as before under every
-    /// other sandbox mode. From it the key goes on to bypassing, or to asking where a layer made
-    /// bypassing unreachable, and a session left in it by a sandbox mode that moved goes on to the
-    /// next rung all the same. The faults it rejects are the mode reached under a confining sandbox
-    /// mode, the mode skipped under `off`, and a ladder from it that is a one-way door.
+    /// no rung anywhere else, so under every other sandbox mode the key walks asking, accepting
+    /// edits, planning, auto and bypassing. From it the key goes on to bypassing, or to asking
+    /// where a layer made bypassing unreachable, and a session left in it by a sandbox mode that
+    /// moved goes on to the next rung all the same. The faults it rejects are the mode reached
+    /// under a confining sandbox mode, the mode skipped under `off`, and a ladder from it that is a
+    /// one-way door.
     #[test]
     fn accepting_runs_is_the_rung_after_auto_only_where_the_sandbox_is_off() {
         use PermissionMode::*;

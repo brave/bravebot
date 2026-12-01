@@ -1582,9 +1582,9 @@ fn an_answer_to_show_a_file_does_not_cover_the_file_by_that_name_after_moving() 
 }
 
 /// MODE-15, INPUT-21: Shift-Tab reaches accepting runs after auto only where the sandbox mode is
-/// `off`, and walks past it to bypassing. Under the default sandbox mode the ladder is the one it
-/// was. The faults it rejects are the rung offered under a confining sandbox mode and the rung
-/// missing under `off`.
+/// `off`, and walks past it to bypassing. Under the default sandbox mode the ladder is asking,
+/// accepting edits, planning, auto and bypassing. The faults it rejects are the rung offered under
+/// a confining sandbox mode and the rung missing under `off`.
 #[test]
 fn shift_tab_reaches_accepting_runs_only_where_the_sandbox_is_off() {
     use bravebot_agent::PermissionMode::*;
