@@ -661,6 +661,7 @@ impl Bridge {
             "permissions.list" => self.permissions(request, false),
             "permissions.revoke" => self.permissions(request, true),
             "permissions.check" => self.permissions_check(request),
+            "memory.list" => self.list_memories(request),
             "settings.inspect" => Ok(crate::settings::report(
                 self.project_of(request),
                 self.settings.as_deref(),
@@ -4037,6 +4038,54 @@ impl Bridge {
             "folders": folders,
             "folderQuestion": next,
         }))
+    }
+
+    /// Each definition's memory path and what the session's map says of it, and the definitions
+    /// left without a memory because the working directory is the home directory (MEMORY-12).
+    ///
+    /// The listing the terminal's `/memory` draws, from the same function, so the map is the
+    /// session's with the record applied and the definitions are resolved as a turn starting now
+    /// resolves them. No memory file is read.
+    ///
+    /// A turn holds the session's state for its length and dispatch is one thread, so the state is
+    /// taken without waiting. While a turn holds it the request is refused.
+    fn list_memories(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        self.reap(&handle);
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        let state = match open.state.try_lock() {
+            Ok(state) => state,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(Failure::new(
+                    ErrorCode::TurnInFlight,
+                    "Wait for the current turn to finish before listing memories.",
+                ));
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(Failure::new(
+                    ErrorCode::Internal,
+                    "Session state unavailable",
+                ));
+            }
+        };
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        let workspace = turn_workspace(
+            open.project.clone(),
+            &settings,
+            open.reads_stay_in_workspace,
+        )
+        .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        let (listed, left) = bravebot_agent::agents::memories_with_left(
+            &workspace,
+            bravebot_agent::home::directory().as_deref(),
+            &state.answers.trust,
+            state.answers.rules.permissions.clone(),
+            &mut bravebot_session::audit::Trail::default(),
+        );
+        Ok(crate::memories::listing(&listed, &left))
     }
 
     /// Inspect or reduce existing grants. No operation on this channel can add trust.
@@ -9101,3 +9150,7 @@ mod published_tests;
 #[cfg(test)]
 #[path = "project_questions_tests.rs"]
 mod project_questions_tests;
+
+#[cfg(test)]
+#[path = "memory_list_tests.rs"]
+mod memory_list_tests;

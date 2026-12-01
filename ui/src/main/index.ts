@@ -752,6 +752,8 @@ const ALLOWED = new Set([
   'permissions.list',
   'permissions.check',
   'permissions.revoke',
+  // Each definition's memory path and standing (MEMORY-12). No memory file is read.
+  'memory.list',
   'doctor',
   'changelog.read',
   'schedule.command',
