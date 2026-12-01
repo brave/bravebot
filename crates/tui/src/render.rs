@@ -922,6 +922,8 @@ pub fn draw(frame: &mut Frame, session: &Session) -> Laid {
     // (MOUSE-51).
     hover::mark_the_hovered(frame, session, &laid);
     hover::say_what_a_click_does(frame, session, &laid);
+    // Last, so pictures and every shade drawn above are covered.
+    crate::depth::reduce(frame.buffer_mut());
     laid
 }
 
