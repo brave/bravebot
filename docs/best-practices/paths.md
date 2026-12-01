@@ -13,7 +13,8 @@ bravebot starts for itself with the person's environment, it checks that each va
 reads to choose code to run is removed unless its value is a safe file, directory or program name.
 It checks that each function that judges a path a person or the model named refuses the credential
 locations and the persistence locations together, and that a name stored to be judged again is
-pinned to its file or judged by the same set.
+pinned to its file or judged by the same set. It also checks that a fact about a filesystem that
+decides how names compare is asked for the directory a name is looked up in.
 
 ---
 
@@ -359,3 +360,52 @@ would have refused ([#4821](https://github.com/brave/bravebot/issues/4821), afte
 closed the same hole for `request_path`). A fix that closes the one judge that was reported leaves
 the others that disagree with it.
 
+---
+
+<a id="PATH-010"></a>
+
+## A fact about a filesystem that decides how names compare is asked for the directory a name is looked up in
+
+**A change that reads a property of a filesystem to decide whether two names are one file (case
+folding, Unicode normalisation) asks it for the directory the
+name is looked up in, and does not take one answer for the workspace root and apply it to every name
+below.** Case folding is kept per directory on ext4 and f2fs, so a directory below the root can
+fold case while the root does not, and the root can fold while a directory below it does not. A
+volume that folds as a whole (APFS, NTFS, FAT) gives the same answer in every directory, which is
+why a probe tried only on those hosts looks complete.
+
+A reviewer looks in the diff for:
+
+- a function that takes a root and answers about names under it, such as
+  `volume_case_folding(root)` in `crates/agent/src/workspace/volume.rs`, called with the workspace
+  root for a path that is not the root;
+- an answer stored under the root, in a `static`, a `OnceLock` or a field of a trust, permission or
+  memory structure, and read back for a different directory;
+- a rule, a trust key, a reservation or a record that compares two names with one flag for the
+  whole path, where each segment can be looked up in a different directory.
+
+The description lists every place that takes the answer (the workspace, each added directory, the
+home directory, the directories of settings and memory files, a directory moved to with `/cd`, a
+mount point below the root) and says for each whether it asks per directory. Where a directory
+cannot be asked, a deny rule, an ask rule, a distrust and a reservation compare as if the names fold,
+and a grant compares the bytes ([PERM-3](../specs/permissions.md#PERM-3),
+[TRUST-2](../specs/trust-map.md#TRUST-2)). A fix for one place goes through the others the way
+[PATH-004](#PATH-004) says.
+
+The tests build both mixed layouts: a root that does not fold with a directory below it that does,
+and a root that folds with a directory below it that does not. Each asserts that the two spellings
+are one rule where the directory folds and two where it does not. A test that needs a filesystem the
+CI host does not provide is named in the description with the job that runs it, since a test that
+prints a skip line shows nothing about the code.
+
+```text
+Wrong: the case answer for the workspace root is read once and applied to D/.env, where D is a
+       directory that folds case and the workspace root does not.
+
+Right: the answer is read for each directory a name is looked up in (the root for D, D for .env),
+       and the description lists the places that take it.
+```
+
+**Why:** a rule, a trust record and a reservation are keyed by a spelling, and the filesystem opens
+the file by the name it folds. When the key was built with the root's answer, the same file has two
+keys, a deny rule covers one of them, and the other reads the file.
