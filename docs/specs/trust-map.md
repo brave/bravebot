@@ -715,6 +715,7 @@ enters. A program that something other than the turn started is not tracked or c
 `verified-by: bravebot_core::policy::a_vouch_is_not_spent_after_a_program_started_while_the_question_was_open`
 `verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_yes_is_not_spent_when_a_program_started_while_the_person_was_asked`
 `verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_read_after_a_thrown_away_answer_asks_the_person_again`
+`verified-by: bravebot_agent::turn::a_delegate_whose_vouch_was_thrown_away_is_asked_again_and_reports`
 `verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_yes_the_mode_gave_is_spent_when_a_program_started_while_the_question_was_open`
 `verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_yes_the_mode_gave_is_not_spent_on_a_file_whose_revision_moved_while_the_question_was_open`
 `verified-by: bravebot_agent::workspace::an_endorsed_write_is_refused_when_a_program_started_after_the_read`

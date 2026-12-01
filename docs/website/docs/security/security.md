@@ -147,7 +147,9 @@ Stated plainly, because an unlisted exception is indistinguishable from a violat
   the line has network access. A line with an open network and no host list connects to a port of
   the machine without it. A line held to a host list connects to the list's proxy port alone, with
   or without it. A line with no network access connects to a port of the machine only with it, and
-  then to no other address. On Linux and Windows nothing reads that request. Also on macOS, only `git`
+  then to no other address. On Linux and Windows nothing reads that request, and the approval
+  prompt says so. On macOS the prompt says listening and connecting for a stage with no network
+  access and listening alone for a stage with it. Also on macOS, only `git`
   itself writes a `.git`, so a script, `make`, `npm` or `gh` that runs git to commit, check out or
   clone is refused. In a linked worktree or a submodule, whose `.git` is a file naming a git directory
   outside the session directory, even `git commit` is refused unless a write grant covers that

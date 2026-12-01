@@ -1518,6 +1518,14 @@ mcp-dir-not-text = { $path } ne peut pas être écrit dans mcp.json, qui contien
 mcp-dir-in-a-repository =
     { $path } est dans le dépôt git { $repository }, et un serveur peut écrire dans son répertoire,
     où git trouve des commandes à exécuter : donnez-lui un répertoire hors de tout dépôt
+# Le répertoire déclaré pour un serveur est jugé là où il mène, et c'est là que le serveur démarre.
+servers-directory-not-found = { $path } n'est pas un répertoire qui existe maintenant
+servers-directory-linked =
+    { $path } mène à { $resolved }, et un serveur reçoit l'endroit lui-même : déclarez plutôt { $resolved }
+servers-directory-credentials =
+    { $path } est dans { $location }, où des identifiants sont conservés, et un serveur peut écrire dans son répertoire : donnez-lui un répertoire ailleurs
+servers-directory-moved =
+    { $path } n'est pas le répertoire qu'il était lors de la vérification : un lien a peut-être été mis à sa place
 mcp-not-added = { $alias } n'a pas été déclaré : { $problem }
 mcp-not-declared = aucun serveur MCP n'est déclaré sous le nom { $alias }
 mcp-problem-alias =
@@ -2270,6 +2278,8 @@ run-confined-machine-git = il peut lire cette machine sauf les endroits qui cont
 run-carries-known-hosts = { $program } ajoute aussi à vos hôtes ssh connus et peut atteindre votre agent ssh
 run-carries-toolchain = { $program } atteint aussi l'installation et le cache de la chaîne d'outils { $toolchain }
 run-carries-loopback = { $program } peut aussi écouter sur des ports de cette machine et s'y connecter
+run-carries-loopback-listen = { $program } peut aussi écouter sur des ports de cette machine
+run-carries-loopback-nothing = { $program } n'obtient rien de plus avec cette demande sur cette plateforme
 run-carries-ssh-key = le planificateur demande que vous choisissiez de nouveau la clé ssh que { $program } propose en premier, si plusieurs peuvent l'être, et rien de plus n'est prêté
 run-carries-remote = { $program } lit aussi vos identifiants git et gh, votre configuration ssh et vos clés publiques, jamais une clé privée, et ajoute à vos hôtes ssh connus
 run-carries-aws = { $program } lit aussi vos identifiants aws dans ~/.aws

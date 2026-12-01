@@ -228,10 +228,13 @@ that has egress it adds only listening. A stage held to a proxy's port
 without loopback, since another local port could be a service that carries it past the host list.
 A host list holds a stage to the proxy only when the stage has egress. A stage with no egress is
 held to no proxy, so loopback lets it connect to a port of this machine whether or not a host list
-is set.
+is set. The prompt states what the request adds to each stage that has it, from the platform and
+whether that stage has egress (which follows the network setting and a host list): on macOS
+listening and connecting for a stage with no egress, and listening alone for a stage with egress.
 
 On Linux and Windows nothing in the backend reads a request for loopback, so it changes nothing
-there. On Linux a stage with the network open shares the host's network and connects to a port of
+there, and the prompt says the stage gains nothing from the request on this platform. On Linux a
+stage with the network open shares the host's network and connects to a port of
 this machine, and this clause says nothing of whether it can listen, since no test shows it. A
 stage with no network, or held to a proxy's port, is in the network namespace described above,
 which holds no listener of the host's loopback, and a request for loopback does not take a stage
@@ -2283,7 +2286,8 @@ and a host list it could listen on them, and connect to them if it has no networ
 host list holds only the steps that have network access to the proxy's port. On macOS with the
 network open it could listen on them: without a host list a step connects without the request, and
 with one every step is held to the proxy's port. On Linux and Windows the sentence says nothing of
-`loopback`.
+`loopback`. The prompt a person approves from is not this sentence: it is chosen for each stage from
+the platform and whether the stage has egress ([SANDBOX-3](#SANDBOX-3), [SANDBOX-26](#SANDBOX-26)).
 
 The sentence after a failed step opens with what the mode does with a toolchain's cache, before the
 account of the confinement, where a step's program resolved to a toolchain's. Under `read-only` it
@@ -3918,7 +3922,10 @@ of the line that has no `NAME=value` in front of it, and a line where every stag
 
 - Asked about every time. A line that asks is put to a person before any vouched entry, remembered
   line or rule is read ([RUN-5](tools/run.md#RUN-5)), and the prompt shows the names and the stage
-  each was added to. It offers no `a` or `r`, records no entry and vouches for no program, since an
+  each was added to. For each stage it says only what the request adds there: listening and
+  connecting on macOS to a stage with no network access, listening alone to a stage with network
+  access, and on Linux and Windows that the stage gains nothing from it ([SANDBOX-3](#SANDBOX-3)).
+  It offers no `a` or `r`, records no entry and vouches for no program, since an
   entry is a program, its arguments and a tree, and holds none of what the line was lent. The only
   answers that last past the line are the two that remember the scope as reach ([SANDBOX-27](#SANDBOX-27)).
   The one exception is a line where every stage has a `NAME=value` in front of its program: it is
@@ -4000,6 +4007,13 @@ connect, and that it is not asked for from a line that has network access
 `verified-by: bravebot_agent::confine::tests::a_requested_gh_lends_its_cache_and_keeps_a_closed_network_closed`
 `verified-by: bravebot_agent::confine::tests::a_requested_loopback_lends_loopback_and_no_network`
 `verified-by: bravebot_agent::confine::tests::a_requested_loopback_sorts_last_and_the_prompt_names_its_stage`
+`verified-by: bravebot_agent::confine::tests::the_prompt_says_a_requested_loopback_adds_listening_and_connecting_on_macos_with_no_egress`
+`verified-by: bravebot_agent::confine::tests::the_prompt_says_a_requested_loopback_adds_listening_only_on_macos_with_an_open_network`
+`verified-by: bravebot_agent::confine::tests::the_prompt_says_a_requested_loopback_adds_listening_only_to_a_stage_with_egress`
+`verified-by: bravebot_agent::confine::tests::the_prompt_says_a_requested_loopback_adds_nothing_on_linux_and_windows`
+`verified-by: bravebot_agent::confine::tests::the_prompt_says_each_stage_of_a_pipeline_what_a_requested_loopback_adds_to_it`
+`verified-by: bravebot_agent::confine::tests::the_prompt_and_the_failure_paragraph_agree_on_what_a_requested_loopback_adds`
+`verified-by: bravebot_agent::confirm::a_request_for_loopback_is_said_with_what_it_adds_to_that_stage`
 `verified-by: bravebot_agent::confine::tests::the_planner_is_told_on_macos_that_listening_needs_loopback`
 `verified-by: bravebot_agent::confine::tests::the_planner_is_told_of_loopback_only_what_the_sandbox_does_on_its_platform`
 `verified-by: bravebot_agent::turn::in_auto_a_line_that_only_connects_to_a_local_port_needs_no_loopback_and_one_that_asks_goes_to_the_person`
@@ -4151,7 +4165,8 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   until the person asks again. The check is made when the policy is built, so a name changed after
   that and before the program opens it is not caught by this clause; the backend opens a row by the
   path it was given. On Linux that is a handle that follows links, so a row opened after its name
-  became a link is attached to the link's target, except a toolchain row (a cache, an install or a configuration file), which the policy
+  became a link is attached to the link's target, except a toolchain row (a cache, an install or a configuration file) and the directory
+  a local MCP server declared ([SERVERS-10](mcp-servers.md#SERVERS-10)), which the policy
   marks as judged and the backend opens without following a link in its last component
   ([SANDBOX-15](#SANDBOX-15)); a link above the last component is still followed. On macOS the profile matches the path a process
   ends up opening, so a row whose name became a link gives the target nothing. Both are recorded
@@ -4173,6 +4188,7 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   `verified-by: bravebot_sandbox::macos::a_granted_row_replaced_by_a_link_gives_its_target_nothing`
   `verified-by: bravebot_sandbox::linux::a_granted_row_replaced_by_a_link_is_attached_to_what_the_name_leads_to_when_opened`
   `verified-by: bravebot_sandbox::linux::a_judged_row_that_became_a_link_is_refused_and_one_not_judged_is_followed`
+  `verified-by: bravebot_sandbox::linux::opened_rows_refuses_a_declared_directory_that_became_a_link`
   `verified-by: bravebot_sandbox::policy::a_row_marked_as_judged_stays_marked_through_the_resolution`
   `verified-by: bravebot_agent::confine::tests::a_cache_relinked_to_a_credential_or_a_startup_file_is_given_no_row`
   `verified-by: bravebot_agent::confine::tests::a_cache_relinked_between_two_stages_is_judged_again_on_every_route_to_its_row`

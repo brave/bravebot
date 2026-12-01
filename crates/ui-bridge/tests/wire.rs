@@ -1822,9 +1822,9 @@ fn a_run_request_carries_a_resolved_program_path_that_is_not_text_without_panick
 /// asked for nothing, in the test above, so a missing field means an old build.
 #[test]
 fn a_run_prompt_carries_what_the_planner_asked_the_line_to_be_lent() {
-    use bravebot_agent::confirm::{Confined, RunRequest};
+    use bravebot_agent::confirm::{Asked, Confined, RunRequest};
     use bravebot_core::command::{Plan, Step, Steps};
-    use bravebot_sandbox::scope::{Requested, Scope};
+    use bravebot_sandbox::scope::Scope;
     let request = RunRequest {
         reach_record: None,
         unconfined: false,
@@ -1835,8 +1835,8 @@ fn a_run_prompt_carries_what_the_planner_asked_the_line_to_be_lent() {
             network: bravebot_sandbox::network::Network::Open,
             filesystem: Default::default(),
             requested: vec![
-                ("sh".into(), Requested::Scope(Scope::Aws)),
-                ("sh".into(), Requested::Scope(Scope::Docker)),
+                ("sh".into(), Asked::Scope(Scope::Aws)),
+                ("sh".into(), Asked::Scope(Scope::Docker)),
             ],
             requested_reaches: vec![],
             carried: vec![],

@@ -1251,7 +1251,22 @@ The process is confined under [MCP-3](mcp.md#MCP-3), and what it may reach is bu
   which is not the file the person was shown, or is in the state directory, which only a hand edit
   of the file can have declared.
 - The declared directory, which the server may read and write and starts in. Without one it starts
-  in the system temporary directory, and reads nothing of the workspace.
+  in the system temporary directory, and reads nothing of the workspace. It is judged where it
+  leads: the path is resolved once, the repository refusal below is made on the resolved
+  directory, and that directory is the one granted and started in. The resolved path is carried
+  from planning to the start, through `/mcp` reconnect and the wait on a question, and the server
+  is held to that place when it starts. A name that leads to no directory is refused at planning,
+  and so is one that leads somewhere other than its own spelling, so a declaration written by hand
+  through a link is refused at planning with a line naming where it leads. `bravebot mcp add`
+  stores the canonical path, so the person is never asked to write the resolved one. The server is
+  not started, with a line saying the directory is not the one that was checked, when its name now
+  leads somewhere else, whether the name or a directory above it became a link after the
+  judgement. No row is given, and the server is not started in it, where the name no longer leads
+  to a directory or the directory is at or inside a credential location
+  ([SANDBOX-18](sandboxing.md#SANDBOX-18)), as a stage's rows are not. A directory in a credential
+  location is refused with its own sentence, which names the location and is not the one for a
+  moved directory. On Linux the row is also marked so the backend opens it without following a link
+  in its last component ([SANDBOX-28](sandboxing.md#SANDBOX-28)).
 - A look at any path, and no read or listing beyond the rows above, which is
   [SANDBOX-13](sandboxing.md#SANDBOX-13)'s: node resolves its own script through each directory
   above it, and a server that cannot is not started by any runner.
@@ -1365,6 +1380,17 @@ the server is not started either, and the line says why.
 `verified-by: bravebot_agent::servers::a_host_list_holds_a_local_server_to_the_proxy_or_refuses_it`
 `verified-by: bravebot_agent::servers::a_closed_session_starts_no_local_server_where_the_network_cannot_be_denied`
 `verified-by: bravebot_agent::servers::a_declared_directory_holding_a_repository_is_refused`
+`verified-by: bravebot_agent::servers::a_declared_directory_that_became_a_link_after_it_was_judged_is_not_granted`
+`verified-by: bravebot_agent::servers::a_declared_directory_that_leads_nowhere_is_refused`
+`verified-by: bravebot_agent::servers::a_declared_directory_that_leads_elsewhere_than_its_name_is_refused`
+`verified-by: bravebot_agent::servers::a_stored_directory_replaced_by_a_link_is_refused_when_planned_again`
+`verified-by: bravebot_agent::servers::a_declared_directory_inside_a_credential_location_is_given_no_row`
+`verified-by: bravebot_agent::servers::a_plan_whose_directory_or_ancestor_became_a_link_is_not_started`
+`verified-by: bravebot_agent::servers::a_plan_whose_directory_became_a_link_is_not_foreseen_as_confined`
+`verified-by: bravebot_agent::servers::unreached_counts_a_file_under_a_linked_directory_as_not_covered`
+`verified-by: bravebot_agent::servers::a_directory_linked_while_a_reconnect_waited_is_not_started_in`
+`verified-by: bravebot_agent::servers::a_directory_linked_while_the_question_waited_is_not_started_in`
+`verified-by: bravebot_sandbox::linux::opened_rows_refuses_a_declared_directory_that_became_a_link`
 `verified-by: bravebot_cli::mcp::add_declares_no_directory_inside_a_repository`
 `verified-by: bravebot_sandbox::macos::a_write_row_does_not_reach_a_git_directory_beneath_it`
 `verified-by: bravebot_agent::servers::a_directory_a_started_server_may_write_is_kept_out_of_the_search_for_programs`
@@ -2198,6 +2224,14 @@ This spec cannot land without these. Each is named by what the clause says rathe
   session opened (#2777, #3893).
 
 ## Known costs
+
+- **A declared directory is held to its place by name, with three gaps.** The Windows backend
+  ignores `not_through_a_link`, so a name that becomes a link between the check at start and the
+  grant is followed there, and the check at start is the only one. On Linux a link in a directory
+  above the last component is still followed when the row is opened
+  ([SANDBOX-28](sandboxing.md#SANDBOX-28)); only a relink before the server starts is caught, by
+  the comparison of the name with where it leads. On macOS the profile matches the path a process
+  opens, so the judgement made as the policy is built is the check.
 
 - **A settings file `mcp` writes is rewritten whole.** `enable`, `disable` and an `add` that requests
   keep every value, and not the file's spacing or key order, for the reason
