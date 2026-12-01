@@ -106,7 +106,7 @@ fn a_path_rule_follows_the_casefold_flag_of_a_real_directory_below_the_workspace
             "{name}: Read(D/.env) and D/.ENV"
         );
 
-        let workspace = Workspace::new(&root).expect("workspace");
+        let workspace = Workspace::new(&root).unwrap();
         let mut routing = Routing::new();
         routing.insert_trusted("task", "read a file");
         let mut sink = RecordingSink::new();
@@ -116,7 +116,7 @@ fn a_path_rule_follows_the_casefold_flag_of_a_real_directory_below_the_workspace
             CapabilitySet::from_iter([Capability::FileRead]),
             &mut sink,
         )
-        .expect("policy")
+        .unwrap()
         .with_permissions(permissions);
         let mut refused =
             |file: &str| refuse_denied_path(&mut policy, &workspace, Purpose::Read, file).is_err();

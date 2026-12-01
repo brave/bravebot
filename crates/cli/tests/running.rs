@@ -26574,19 +26574,19 @@ fn permissions_check_follows_the_casefold_flag_of_a_directory_below_the_working_
         let scratch = Scratch::new(&format!("cli-running-permissions-check-child-{name}"))
             .with_settings(r#"{"permissions": {"deny": ["Read(D/.env)"]}}"#);
         let workspace = scratch.path.join("Workspace");
-        std::fs::create_dir_all(&workspace).expect("create the workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
         if workspace_folds && !set_flag(&workspace, true) {
             eprintln!("skipped {name}: this filesystem cannot set the casefold flag");
             continue;
         }
         let child = workspace.join("D");
-        std::fs::create_dir(&child).expect("create D");
+        std::fs::create_dir(&child).unwrap();
         // The flag is set on an ordinary workspace's child, and cleared from a flagged one's.
         if !set_flag(&child, folds) {
             eprintln!("skipped {name}: this filesystem cannot set the casefold flag on D");
             continue;
         }
-        std::fs::write(child.join(".env"), "SECRET=1\n").expect("write the file");
+        std::fs::write(child.join(".env"), "SECRET=1\n").unwrap();
         assert_eq!(
             child.join(".ENV").exists(),
             folds,

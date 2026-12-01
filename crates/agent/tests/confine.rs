@@ -63,7 +63,7 @@ mod scratch_root;
     clippy::unwrap_used,
     reason = "the fixture is shared with the unit tests, where an unwrap fails at the line that did"
 )]
-#[allow(
+#[expect(
     dead_code,
     reason = "the fixture is shared with the unit tests, and this test uses only part of it"
 )]
