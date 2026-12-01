@@ -8,20 +8,31 @@ loosened and its ledger line rewritten to match, a mutation deleted with the con
 it, a survivor listed with a reason that sounds right. Each shows in the diff, and nothing points a
 reviewer at it. This does.
 
-It compares the three files at the merge base with the checkout and reports, line by line:
+It compares the three files at the merge base with the checkout and reports, line by line, in
+three groups.
+
+Weakened, which holds code the base already proved to less:
 
 - a contract removed, where a function had one and has none, and a contract changed, shown as it
   was and as it is, since whether the new one says more or less is for a person to read;
-- an assumption added, which is something Verus now accepts without proof;
+- an assumption added on a function or loop the base had a contract for, which takes away a proof
+  the base had;
 - a mutation removed, which is a defect the contracts no longer have to refuse;
-- a survivor added, which is a change Verus may now accept;
-- any change to `crates/core/src/spec.rs` or to the scripts that run the checks, which can change
-  what every contract means without changing a line of the ledger. This weakens nothing by itself,
-  so it is reported apart, as `tooling`, and the rest as `weakened`.
+- a survivor added in a function the base had a contract for, which is a change Verus may now
+  accept there.
+
+Assumed, which is new code proved on something taken without proof: an assumption added on a
+function or loop the base had no contract for, and a survivor added in one. Nothing the base proved
+is held to less, and each item is still a line a person checks, since a wrong `ensures` on an
+`external_body` wrapper makes every proof that calls it prove nothing.
+
+Tooling: any change to `crates/core/src/spec.rs` or to the scripts that run the checks, which can
+change what every contract means without changing a line of the ledger, and weakens nothing by
+itself.
 
 A contract or a mutation added, and an assumption or a survivor removed, is a strengthening and is
 not reported. With `--summary` the report is written as Markdown for a job summary, and with
-`--github-output` the job is told whether anything was found, which the `Proof weakened` workflow
+`--github-output` the job is told which groups have an item, which the `Proof weakened` workflow
 reads to label the pull request and ask bbondy and darkdh to review it. That workflow runs the
 default branch's copy of this script, with `--head` on the pull request's commit, so a pull request
 cannot change what is reported about it. It exits 0 either way: whether a weakening is right is a person's call.
@@ -56,11 +67,19 @@ ASSUMES = re.compile(r"^\S+: assumes ")
 # The kind a watched file's edit is reported as. It weakens nothing by itself, and changes what the
 # checks mean, so it is reported apart from the weakenings for an owner to read.
 TOOLING = "changes what the checks mean"
+# The kinds that are new code resting on what Verus is not asked to prove, and weaken nothing the
+# base proved.
+ASSUMED = ("assumption added on new code", "survivor added on new code")
 
 
 def weakened(found):
-    """The items of `found` that weaken a contract, a mutation or a survivor."""
-    return [(kind, text) for kind, text in found if kind != TOOLING]
+    """The items of `found` that hold code the base proved to less."""
+    return [(kind, text) for kind, text in found if kind != TOOLING and kind not in ASSUMED]
+
+
+def assumed(found):
+    """The items of `found` that are new code resting on something taken without proof."""
+    return [(kind, text) for kind, text in found if kind in ASSUMED]
 
 
 def tooling(found):
@@ -104,11 +123,34 @@ def entries(text, opening):
     return found
 
 
+def item(line):
+    """The function or loop a ledger line or a survivor's `in:` names, as `path::name`, with a
+    loop's suffix kept so a loop is its own item."""
+    return line.split(": ", 1)[0]
+
+
+def contracted(ledger_lines):
+    """The functions and loops a ledger names a contract for, as `path::name`."""
+    return {item(line) for line in ledger_lines if not ASSUMES.match(line)}
+
+
+def survivor_in(entry):
+    """The function a survivor names in its `in:` line, or `None`."""
+    for line in entry.splitlines():
+        if line.startswith("in: "):
+            return line[len("in: "):].strip()
+    return None
+
+
 def weakenings(before, after, watched_changed):
     """What the change from `before` to `after`, each a dict of the three files' texts, weakens,
-    as `(kind, text)` pairs in a stable order."""
+    rests on without proof, or changes the meaning of, as `(kind, text)` pairs in a stable
+    order."""
     found = []
     old_ledger, new_ledger = ledger(before[CONTRACTS]), ledger(after[CONTRACTS])
+    # What the base proved: an item here that is now assumed, or that gains a survivor, loses a
+    # proof the base had. One that is not here is new code.
+    proved_before = contracted(old_ledger)
     # Counted, not collected into sets: the ledger names an assumption by its file and item alone,
     # so two `impl Clone` in one file are the same line twice, and a third is one more of them.
     gone = Counter(old_ledger) - Counter(new_ledger)
@@ -129,7 +171,8 @@ def weakenings(before, after, watched_changed):
             found.append(("contract removed", line))
     for line in came.elements():
         if ASSUMES.match(line):
-            found.append(("assumption added", line))
+            kind = "assumption added" if item(line) in proved_before else ASSUMED[0]
+            found.append((kind, line))
     removed = Counter(entries(before[MUTATIONS], "mutation:")) - Counter(
         entries(after[MUTATIONS], "mutation:")
     )
@@ -137,14 +180,17 @@ def weakenings(before, after, watched_changed):
     added = Counter(entries(after[SURVIVORS], "survivor:")) - Counter(
         entries(before[SURVIVORS], "survivor:")
     )
-    found.extend(("survivor added", entry) for entry in added.elements())
+    for entry in added.elements():
+        kind = "survivor added" if survivor_in(entry) in proved_before else ASSUMED[1]
+        found.append((kind, entry))
     for path in watched_changed:
         found.append((TOOLING, path))
     return found
 
 
 def render(found, markdown):
-    """The report a person reads: the weakenings, then the watched files the change edits."""
+    """The report a person reads: the weakenings, then what new code rests on without proof, then
+    the watched files the change edits."""
     if not found:
         return "check-verus-weakened: nothing the contracts hold is weakened\n"
     if not markdown:
@@ -170,6 +216,23 @@ def render(found, markdown):
         lines.append("")
     else:
         lines += ["## This change weakens no contract, mutation or survivor", ""]
+    if assumed(found):
+        lines += [
+            "## New code that rests on something taken without proof",
+            "",
+            "Each item below is an assumption or a survivor on a function or loop the base had no"
+            " contract for. Nothing the base proved is held to less. A wrong `ensures` on one of"
+            " these makes every proof that calls it prove nothing, so a person checks each against"
+            " its body.",
+            "",
+        ]
+        for kind, text in assumed(found):
+            lines.append(f"- **{kind}**")
+            lines.append("")
+            lines.append("  ```")
+            lines.extend(f"  {line}" for line in text.splitlines())
+            lines.append("  ```")
+        lines.append("")
     if tooling(found):
         lines += [
             "## Files that change what the checks mean",
@@ -233,14 +296,34 @@ class Selftest(unittest.TestCase):
         after = self.files("a.rs::g: assumes requires\n")
         self.assertEqual(
             weakenings(before, after, []),
-            [("assumption added", "a.rs::g: assumes requires")],
+            [(ASSUMED[0], "a.rs::g: assumes requires")],
+        )
+
+    def test_a_proved_function_made_external_is_weakened_and_a_new_wrapper_is_assumed(self):
+        before = self.files("a.rs::f: r => ensures r > 0,\n")
+        after = self.files(
+            "a.rs::f: r => ensures r > 0,\na.rs::f: assumes external_body\n"
+            "a.rs::chars_of: r => ensures r@ == s@,\na.rs::chars_of: assumes external_body\n"
+        )
+        found = weakenings(before, after, [])
+        self.assertEqual(weakened(found), [("assumption added", "a.rs::f: assumes external_body")])
+        self.assertEqual(
+            assumed(found), [(ASSUMED[0], "a.rs::chars_of: assumes external_body")]
+        )
+
+    def test_a_requires_added_to_a_proved_function_is_weakened(self):
+        before = self.files("a.rs::g: r => ensures r,\n")
+        after = self.files("a.rs::g: r => requires x, ensures r,\na.rs::g: assumes requires\n")
+        self.assertEqual(
+            [kind for kind, _ in weakened(weakenings(before, after, []))],
+            ["contract changed", "assumption added"],
         )
 
     def test_a_second_copy_of_an_assumption_line_already_there_is_reported(self):
         line = "a.rs::clone: assumes external\n"
         self.assertEqual(
             weakenings(self.files(line), self.files(line * 2), []),
-            [("assumption added", line.strip())],
+            [(ASSUMED[0], line.strip())],
         )
         self.assertEqual(weakenings(self.files(line * 2), self.files(line), []), [])
 
@@ -274,9 +357,16 @@ class Selftest(unittest.TestCase):
         entry = "survivor: asks more\nin: a.rs::f\nwas: a\nnow: b\n"
         self.assertEqual(
             weakenings(self.files(), self.files(survivors="# c\n\n" + entry), []),
-            [("survivor added", entry.strip())],
+            [(ASSUMED[1], entry.strip())],
         )
         self.assertEqual(weakenings(self.files(survivors=entry), self.files(), []), [])
+
+    def test_a_survivor_in_a_proved_function_is_weakened(self):
+        entry = "survivor: asks more\nin: a.rs::f\nwas: a\nnow: b\n"
+        proved = "a.rs::f: r => ensures r,\n"
+        found = weakenings(self.files(proved), self.files(proved, survivors=entry), [])
+        self.assertEqual(weakened(found), [("survivor added", entry.strip())])
+        self.assertEqual(assumed(found), [])
 
     def test_a_change_to_a_watched_file_is_reported_by_name(self):
         self.assertEqual(
@@ -316,6 +406,14 @@ class Selftest(unittest.TestCase):
         self.assertIn("a.rs::g: assumes requires", report)
         self.assertIn("nothing the contracts hold is weakened", render([], markdown=True))
 
+    def test_new_code_resting_on_an_assumption_is_reported_apart_from_a_weakening(self):
+        found = [(ASSUMED[0], "a.rs::chars_of: assumes external_body")]
+        report = render(found, markdown=True)
+        self.assertIn("weakens no contract, mutation or survivor", report)
+        self.assertIn("New code that rests on something taken without proof", report)
+        self.assertIn("a.rs::chars_of: assumes external_body", report)
+        self.assertNotIn("This change weakens what Verus checks", report)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -326,7 +424,7 @@ def main():
     parser.add_argument("--report", help="write the report as Markdown to this file")
     parser.add_argument(
         "--github-output",
-        help="write weakened= and tooling=, each true or false, to this file",
+        help="write weakened=, assumed= and tooling=, each true or false, to this file",
     )
     args = parser.parse_args()
     if args.selftest:
@@ -348,6 +446,7 @@ def main():
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as output:
             output.write(f"weakened={'true' if weakened(found) else 'false'}\n")
+            output.write(f"assumed={'true' if assumed(found) else 'false'}\n")
             output.write(f"tooling={'true' if tooling(found) else 'false'}\n")
     return 0
 

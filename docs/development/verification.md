@@ -177,9 +177,16 @@ and lists in its job summary every contract the change removes or changes, assum
 mutation it removes and survivor it adds, counting a line the ledger already holds once more, and
 every edit to `spec.rs`, `verify/history.rs` or a script that runs the checks. The list is a
 `Proof weakened` entry in the pull request's checks, neutral where it lists anything and success
-where it does not, so it blocks nothing. A weakening labels the pull request `proof-weakened`. An
-edit to one of those files weakens nothing by itself, and is listed apart and labelled
-`proof-tooling-changed`. Either asks bbondy and darkdh to review, and a label whose list is
+where it does not, so it blocks nothing. A change that holds code the base proved to less labels the
+pull request `proof-weakened`: a contract removed or changed, a mutation removed, and an assumption
+or a survivor added on a function or loop the base had a contract for. An assumption or a survivor
+on one the base had no contract for is new code resting on something taken without proof, such as
+an `external_body` wrapper for `str::chars`. It weakens nothing the base proved, and is listed apart
+and labelled `proof-assumes`, since a wrong `ensures` on such a wrapper still makes every proof that
+calls it prove nothing. The ledger names an item by its file and name, so a new function that shares
+a name with a contracted one in the same file is counted as the contracted one, which errs toward
+`proof-weakened`. An edit to one of those files weakens nothing by itself, and is listed apart and
+labelled `proof-tooling-changed`. Each asks bbondy and darkdh to review, and a label whose list is
 empty comes off. It runs from
 the default branch with that branch's copy of the script, on the commit GitHub says CI ran on, so a
 pull request can change neither the script nor which pull request is labelled, and its code is
@@ -195,8 +202,8 @@ an owner to review a change to them, and a definition a contract names lives in 
 `verify/contracts.txt` to pass, and the `Proof weakened` workflow asks bbondy and darkdh to review
 that change, a mutation removed, a survivor added to `verify/survivors.txt` and an edit to
 `verify/history.rs`. A change to `verify/` that only strengthens the checks asks nobody. The `main`
-ruleset does not require a reviewer's approval, so the `proof-weakened` label is what tells a
-reviewer to read it. The body a contract holds needs no owner, because Verus checks it.
+ruleset does not require a reviewer's approval, so the `proof-weakened` and `proof-assumes` labels
+are what tell a reviewer to read it. The body a contract holds needs no owner, because Verus checks it.
 
 ## Running
 
