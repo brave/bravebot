@@ -5606,10 +5606,10 @@ mod tests {
 
     /// SERVERS-10, #4596: the directory a server is granted is the one that was judged. The plan
     /// carries the place the declared name led to when it was judged, and a name that is a link to
-    /// somewhere else by the time the policy is built is given no row, where it was granted at
-    /// its new target. The regression it rejects: `confinement` resolving the carried name again
-    /// and granting what it now leads to. The first policy is the control that the directory is
-    /// granted while it is the same one.
+    /// somewhere else by the time the policy is built is given no row. The regression it
+    /// rejects: `confinement` resolving the carried name again and granting what it now leads
+    /// to. The first policy is the control that the directory is granted while it is the same
+    /// one.
     #[cfg(unix)]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[expect(clippy::panic, reason = "a test fails by panicking")]
@@ -5761,10 +5761,10 @@ mod tests {
     }
 
     /// SERVERS-10, #4596: a plan made before its directory, or a directory above it, became a link
-    /// is not started: `start_under` names why and starts nothing, where it started the server
-    /// with the link's target as its directory. The control is the same plan with nothing moved,
-    /// which is not refused for its directory. The regression it rejects: granting the name that
-    /// was carried in the plan without comparing it with where it leads at the start.
+    /// is not started: `start_under` names why and starts nothing. The control is the same plan
+    /// with nothing moved, which is not refused for its directory. The regression it rejects:
+    /// granting the name that was carried in the plan without comparing it with where it leads at
+    /// the start.
     #[cfg(unix)]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[expect(clippy::panic, reason = "a test fails by panicking")]
