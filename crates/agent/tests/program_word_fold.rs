@@ -25,7 +25,7 @@
     reason = "a test that unwraps fails at the line that did"
 )]
 
-#[allow(
+#[expect(
     dead_code,
     reason = "test-support/volume_folds.rs is shared with trust_fold_volume.rs, and this file asks only for the letters"
 )]
