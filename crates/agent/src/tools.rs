@@ -12217,7 +12217,10 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     // Read before the question is put, for the reason a write's is.
     let mode = tools.permission_mode.get();
     let answer = confirmer.confirm_run(&request);
-    policy.record_answer(mode.answers_this_run_unasked(&request).then(|| mode.name()));
+    policy.record_answer(
+        mode.answers_this_run_unasked(&request, tools.sandbox)
+            .then(|| mode.name()),
+    );
     keep_the_note(policy, "run", answer.approved(), answer.note());
     if !answer.approved() {
         policy.refuse_unapproved_run();

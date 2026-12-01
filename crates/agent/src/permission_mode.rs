@@ -154,7 +154,13 @@ impl PermissionMode {
     /// line, so it goes to the person in this mode as in every other. [`Confining::confirm_run`]
     /// and the trail's record of who answered both ask this, so the record cannot credit the mode
     /// with a prompt it passed on (TRACE-7).
-    pub fn answers_this_run_unasked(self, request: &RunRequest) -> bool {
+    ///
+    /// `sandbox` is the sandbox mode in force, which accepting runs reads (MODE-15).
+    pub fn answers_this_run_unasked(
+        self,
+        request: &RunRequest,
+        sandbox: bravebot_sandbox::SandboxMode,
+    ) -> bool {
         match self {
             // Auto answers a run only on the classifier's word, and only a line the sandbox
             // confines, that did not ask to start without a profile and that has no git stage
@@ -170,16 +176,20 @@ impl PermissionMode {
                     && !request.unconfined
                     && !request.protected
             }
-            // A line the sandbox does not confine, which under the sandbox mode `off` is every line,
-            // and neither the trusted directory nor the classifier answers one (MODE-15). A line a
-            // profile holds is the person's, so a sandbox mode moved away from `off` while a turn
-            // runs leaves the rest of it asking. Not a line that kept a request to start with no
-            // profile, which under `off` is refused before it gets here and elsewhere is `off` for
-            // that line, which the mode never widens to (SANDBOX-22, SANDBOX-29); not one that hands the person's own data to a program,
-            // which every mode but bypass asks about (RUN-6); and not a redirection into a
-            // protected path, which runs code later with the person's rights (MODE-2, PERM-9).
+            // A line the sandbox does not confine, under the sandbox mode `off`, where neither the
+            // trusted directory nor the classifier answers one (MODE-15). Both are read: a turn
+            // that confines no run under another sandbox mode, as a delegate may, starts lines with
+            // no profile that the person chose to have confined, and a line a profile holds is the
+            // person's, so a sandbox mode moved away from `off` while a turn runs leaves the rest
+            // of it asking. Not a line that kept a request to start with no profile, which under
+            // `off` is refused before it gets here and elsewhere is `off` for that line, which the
+            // mode never widens to (SANDBOX-22, SANDBOX-29); not one that hands the person's own
+            // data to a program, which every mode but bypass asks about (RUN-6); and not a
+            // redirection into a protected path, which runs code later with the person's rights
+            // (MODE-2, PERM-9).
             Self::AcceptRuns => {
-                request.confined.is_none()
+                sandbox == bravebot_sandbox::SandboxMode::Off
+                    && request.confined.is_none()
                     && !request.unconfined
                     && !request.protected
                     && !request.releases_private()
@@ -698,7 +708,7 @@ impl Unasked {
     pub fn run(&self, request: &RunRequest) -> Option<RunDecision> {
         self.mode
             .get()
-            .answers_this_run_unasked(request)
+            .answers_this_run_unasked(request, self.sandbox.get())
             .then(RunDecision::approve)
     }
 
@@ -3020,7 +3030,10 @@ mod tests {
         let mut confining = Confining::new(&mut refusing, PermissionMode::Auto, false);
         assert!(!confining.confirm_run(&a_run()).approved());
         assert_eq!(confining.confirm_fetch(&a_fetch), Decision::Reject);
-        assert!(!PermissionMode::Auto.answers_this_run_unasked(&a_run()));
+        assert!(
+            !PermissionMode::Auto
+                .answers_this_run_unasked(&a_run(), bravebot_sandbox::SandboxMode::Off)
+        );
 
         let mut approving = ApproveRuns;
         let mut confining = Confining::new(&mut approving, PermissionMode::Auto, false);
@@ -3059,7 +3072,10 @@ mod tests {
         };
         assert!(answered(PermissionMode::Auto, allowed(false)).approved());
         assert!(!answered(PermissionMode::Auto, allowed(true)).approved());
-        assert!(!PermissionMode::Auto.answers_this_run_unasked(&allowed(true)));
+        assert!(
+            !PermissionMode::Auto
+                .answers_this_run_unasked(&allowed(true), bravebot_sandbox::SandboxMode::Off)
+        );
         assert!(answered(PermissionMode::Bypass, allowed(true)).approved());
     }
 
@@ -3088,7 +3104,9 @@ mod tests {
                 "{} answered a run into a protected path",
                 mode.name()
             );
-            assert!(!mode.answers_this_run_unasked(&protected()));
+            assert!(
+                !mode.answers_this_run_unasked(&protected(), bravebot_sandbox::SandboxMode::Off)
+            );
 
             let mut approving = ApproveRuns;
             assert!(
@@ -3105,7 +3123,10 @@ mod tests {
                 .confirm_run(&protected())
                 .approved()
         );
-        assert!(PermissionMode::Bypass.answers_this_run_unasked(&protected()));
+        assert!(
+            PermissionMode::Bypass
+                .answers_this_run_unasked(&protected(), bravebot_sandbox::SandboxMode::Off)
+        );
     }
 
     /// AUTO-3, AUTO-6: the classifier's allow word answers a run the sandbox confines, and nothing
@@ -3228,10 +3249,22 @@ mod tests {
             confined: Some(a_confined_line()),
             ..a_run()
         };
-        assert!(PermissionMode::Auto.answers_this_run_unasked(&confined(Classified::Allowed)));
-        assert!(!PermissionMode::Auto.answers_this_run_unasked(&confined(Classified::NotAllowed)));
-        assert!(!PermissionMode::Auto.answers_this_run_unasked(&confined(Classified::NotAsked)));
-        assert!(!PermissionMode::Ask.answers_this_run_unasked(&confined(Classified::Allowed)));
+        assert!(PermissionMode::Auto.answers_this_run_unasked(
+            &confined(Classified::Allowed),
+            bravebot_sandbox::SandboxMode::Off
+        ));
+        assert!(!PermissionMode::Auto.answers_this_run_unasked(
+            &confined(Classified::NotAllowed),
+            bravebot_sandbox::SandboxMode::Off
+        ));
+        assert!(!PermissionMode::Auto.answers_this_run_unasked(
+            &confined(Classified::NotAsked),
+            bravebot_sandbox::SandboxMode::Off
+        ));
+        assert!(!PermissionMode::Ask.answers_this_run_unasked(
+            &confined(Classified::Allowed),
+            bravebot_sandbox::SandboxMode::Off
+        ));
     }
 
     /// AUTO-4: of the questions bypassing answers, auto answers none. Bypassing is run first and has
@@ -3563,6 +3596,12 @@ mod tests {
         }
     }
 
+    /// A confirmer in accepting runs under the sandbox mode `off`, where the key reaches the mode.
+    fn accepting_runs_off<C: Confirmer>(inner: &mut C) -> Confining<'_, C> {
+        Confining::new(inner, PermissionMode::AcceptRuns, false)
+            .with_sandbox_mode(bravebot_sandbox::SandboxMode::Off)
+    }
+
     /// A run whose standard input is the person's own data, which every mode but bypass asks about.
     fn a_run_releasing_private_data() -> RunRequest {
         let mut pipeline =
@@ -3581,11 +3620,17 @@ mod tests {
     fn accepting_runs_answers_a_run_the_sandbox_does_not_confine_and_only_that() {
         let unconfined = a_run();
         assert!(unconfined.confined.is_none());
-        assert!(PermissionMode::AcceptRuns.answers_this_run_unasked(&unconfined));
-        assert!(!PermissionMode::Auto.answers_this_run_unasked(&unconfined));
+        assert!(
+            PermissionMode::AcceptRuns
+                .answers_this_run_unasked(&unconfined, bravebot_sandbox::SandboxMode::Off)
+        );
+        assert!(
+            !PermissionMode::Auto
+                .answers_this_run_unasked(&unconfined, bravebot_sandbox::SandboxMode::Off)
+        );
         let mut refusing = Unattended;
         assert!(
-            Confining::new(&mut refusing, PermissionMode::AcceptRuns, false)
+            accepting_runs_off(&mut refusing)
                 .confirm_run(&unconfined)
                 .approved()
         );
@@ -3595,17 +3640,20 @@ mod tests {
             classified: Classified::Allowed,
             ..a_run()
         };
-        assert!(!PermissionMode::AcceptRuns.answers_this_run_unasked(&confined));
+        assert!(
+            !PermissionMode::AcceptRuns
+                .answers_this_run_unasked(&confined, bravebot_sandbox::SandboxMode::Off)
+        );
         let mut refusing = Unattended;
         assert!(
-            !Confining::new(&mut refusing, PermissionMode::AcceptRuns, false)
+            !accepting_runs_off(&mut refusing)
                 .confirm_run(&confined)
                 .approved(),
             "a line the sandbox holds was answered"
         );
         let mut approving = ApproveRuns;
         assert!(
-            Confining::new(&mut approving, PermissionMode::AcceptRuns, false)
+            accepting_runs_off(&mut approving)
                 .confirm_run(&confined)
                 .approved()
         );
@@ -3636,22 +3684,54 @@ mod tests {
         ];
         for (what, request) in lines {
             assert!(
-                !PermissionMode::AcceptRuns.answers_this_run_unasked(&request),
+                !PermissionMode::AcceptRuns
+                    .answers_this_run_unasked(&request, bravebot_sandbox::SandboxMode::Off),
                 "{what}"
             );
             let mut refusing = Unattended;
             assert!(
-                !Confining::new(&mut refusing, PermissionMode::AcceptRuns, false)
+                !accepting_runs_off(&mut refusing)
                     .confirm_run(&request)
                     .approved(),
                 "{what} was answered"
             );
             let mut approving = ApproveRuns;
             assert!(
-                Confining::new(&mut approving, PermissionMode::AcceptRuns, false)
+                accepting_runs_off(&mut approving)
                     .confirm_run(&request)
                     .approved(),
                 "{what} did not reach the confirmer"
+            );
+        }
+    }
+
+    /// MODE-15: accepting runs answers a line only under the sandbox mode `off`. A line no profile
+    /// holds under another sandbox mode, which a turn that confines none of its runs starts, is put
+    /// to the person, and so is every line where the sandbox mode left `off` while the mode was in
+    /// force. The fault it rejects is the mode reading only whether the line is confined, which
+    /// answers such a line though the person chose a sandbox that confines.
+    #[test]
+    fn accepting_runs_answers_no_line_where_the_sandbox_mode_is_not_off() {
+        use bravebot_sandbox::SandboxMode;
+        let unconfined = a_run();
+        assert!(unconfined.confined.is_none());
+        assert!(PermissionMode::AcceptRuns.answers_this_run_unasked(&unconfined, SandboxMode::Off));
+        for sandbox in [
+            SandboxMode::WorkspaceWrite,
+            SandboxMode::ReadOnly,
+            SandboxMode::Strict,
+        ] {
+            assert!(
+                !PermissionMode::AcceptRuns.answers_this_run_unasked(&unconfined, sandbox),
+                "{sandbox:?}"
+            );
+            let mut refusing = Unattended;
+            assert!(
+                !Confining::new(&mut refusing, PermissionMode::AcceptRuns, false)
+                    .with_sandbox_mode(sandbox)
+                    .confirm_run(&unconfined)
+                    .approved(),
+                "a line was answered under {sandbox:?}"
             );
         }
     }
@@ -3670,7 +3750,7 @@ mod tests {
         }
         let mut refusing = Unattended;
         assert!(
-            Confining::new(&mut refusing, PermissionMode::AcceptRuns, false)
+            accepting_runs_off(&mut refusing)
                 .confirm_write(&a_write())
                 .approved()
         );
@@ -3699,8 +3779,7 @@ mod tests {
             bravebot_sandbox::SandboxMode::WorkspaceWrite,
         ] {
             let mut refusing = Unattended;
-            let mut confining = Confining::new(&mut refusing, PermissionMode::AcceptRuns, false)
-                .with_sandbox_mode(sandbox);
+            let mut confining = accepting_runs_off(&mut refusing).with_sandbox_mode(sandbox);
             assert_eq!(
                 confining.confirm_read_output(&an_output(Verdict::Safe)),
                 Decision::Reject

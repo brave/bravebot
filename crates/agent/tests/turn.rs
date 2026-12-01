@@ -121031,15 +121031,18 @@ fn a_credential_written_in_a_form_that_would_authenticate_in_its_place_is_kept_o
 /// MODE-15: under the sandbox mode `off` accepting runs starts a line nobody was asked about, which
 /// the trail credits to the mode, and what the line printed stays behind its reference: the planner
 /// is handed a name and not the bytes, and the person is not asked to read it. An `ask` rule that
-/// names the line makes it a question and the mode answers that too, as bypassing does, and a `deny`
-/// rule refuses it. Under asking the same line is put to the person. The faults it rejects are the
-/// mode not answering an unconfined line, the trail crediting a person, the mode releasing the
-/// output as bypass would, and a `deny` rule the mode answered.
+/// names the line makes it a question and the mode answers that too, as bypassing does, and a
+/// `deny` rule refuses it. Under asking the same line is put to the person. The faults it rejects
+/// are the mode not answering an unconfined line, the trail crediting a person, the mode releasing
+/// the output as bypass would, a `deny` rule the mode answered, and a line answered under a sandbox
+/// mode that confines because the turn confined none of its runs.
 #[test]
 fn accepting_runs_starts_an_unconfined_line_unasked_and_keeps_its_output_quarantined() {
     use bravebot_agent::PermissionMode;
-    let turn_under = |mode: PermissionMode,
-                      permissions: bravebot_core::permissions::Permissions| {
+    let turn_with = |mode: PermissionMode,
+                     permissions: bravebot_core::permissions::Permissions,
+                     confine_runs: bool,
+                     sandbox: bravebot_sandbox::SandboxMode| {
         let scratch = Scratch::new("accepting-runs-unconfined");
         std::fs::write(scratch.path.join("where.txt"), "SENTINEL-PLUGH\n").unwrap();
         let workspace = Workspace::new(&scratch.path).unwrap();
@@ -121052,8 +121055,8 @@ fn accepting_runs_starts_an_unconfined_line_unasked_and_keeps_its_output_quarant
         let mut sink = RecordingSink::new();
         let mut asked = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
         let seen = asked.seen.clone();
-        let mut confirmer = bravebot_agent::Confining::new(&mut asked, mode, false)
-            .with_sandbox_mode(bravebot_sandbox::SandboxMode::Off);
+        let mut confirmer =
+            bravebot_agent::Confining::new(&mut asked, mode, false).with_sandbox_mode(sandbox);
         turns::run_with_trust(
             &config,
             &egress,
@@ -121061,8 +121064,8 @@ fn accepting_runs_starts_an_unconfined_line_unasked_and_keeps_its_output_quarant
             &Task::new("look")
                 .with_permissions(permissions)
                 .with_permission_mode(mode)
-                .with_confined_runs(true)
-                .with_sandbox_mode(bravebot_sandbox::SandboxMode::Off),
+                .with_confined_runs(confine_runs)
+                .with_sandbox_mode(sandbox),
             &mut confirmer,
             &mut sink,
             trusting_the_workspace(),
@@ -121087,6 +121090,8 @@ fn accepting_runs_starts_an_unconfined_line_unasked_and_keeps_its_output_quarant
         let asked = seen.lock().unwrap().len();
         (answered, asked, sent.last().cloned().unwrap_or_default())
     };
+    let off = bravebot_sandbox::SandboxMode::Off;
+    let turn_under = |mode, permissions| turn_with(mode, permissions, true, off);
     let turn_in = |mode| turn_under(mode, rules(&[], &[], &[]));
 
     let (answered, asked, last) = turn_in(PermissionMode::AcceptRuns);
@@ -121125,4 +121130,19 @@ fn accepting_runs_starts_an_unconfined_line_unasked_and_keeps_its_output_quarant
         last.contains("deny"),
         "the planner was not told a rule refused: {last}"
     );
+
+    // A turn that confines none of its runs under a sandbox mode that confines, as a delegate may,
+    // starts the line with no profile. The person chose a sandbox that confines, so the line is
+    // theirs to answer.
+    let (answered, asked, _) = turn_with(
+        PermissionMode::AcceptRuns,
+        rules(&[], &[], &[]),
+        false,
+        bravebot_sandbox::SandboxMode::WorkspaceWrite,
+    );
+    assert_eq!(
+        asked, 1,
+        "a line was answered where the sandbox mode is not off"
+    );
+    assert_eq!(answered, ["no mode answered, left to the confirmer"]);
 }
