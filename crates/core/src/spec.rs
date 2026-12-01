@@ -458,6 +458,14 @@ pub open spec fn part_vouched(listed: Seq<Command>, part: ValuePart, directory: 
 /// to answer it.
 pub uninterp spec fn is_number(text: Seq<char>) -> bool;
 
+/// Whether `seen` is `before`, a number a slot admits, and `after`, one after the next.
+pub open spec fn is_number_between(before: Seq<char>, after: Seq<char>, seen: Seq<char>) -> bool {
+    seen.len() >= before.len() + after.len()
+        && seen.subrange(0, before.len() as int) == before
+        && seen.subrange(seen.len() - after.len(), seen.len() as int) == after
+        && is_number(seen.subrange(before.len() as int, seen.len() - after.len()))
+}
+
 pub open spec fn same_environment(a: Seq<(String, String)>, b: Seq<(String, String)>) -> bool {
     a.len() == b.len() && forall|i: int|
         0 <= i < a.len() ==> (#[trigger] a[i]).0@ == b[i].0@ && a[i].1@ == b[i].1@
@@ -481,11 +489,13 @@ pub open spec fn same_routes(a: Seq<Route>, b: Seq<Route>) -> bool {
     a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> same_route(#[trigger] a[i], b[i])
 }
 
-/// A held argument admits exactly its own text, or a number where it is a slot.
+/// A held argument admits exactly its own text, a number where it is a slot, and its two texts
+/// with a number between them where it is a number between.
 pub open spec fn arg_admits(held: RememberedArg, seen: Seq<char>) -> bool {
     match held {
         RememberedArg::Literal(text) => text@ == seen,
         RememberedArg::Number => is_number(seen),
+        RememberedArg::NumberBetween { before, after } => is_number_between(before@, after@, seen),
     }
 }
 
