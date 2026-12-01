@@ -337,7 +337,7 @@ Before removing anything, move the evidence that specs cite from `mobile/src/__t
 | Layer | Check |
 |---|---|
 | Core, payloads, escaping, presenters | `cargo test`, with no device: the scenario fixtures, the presenter tests and the real host through the listener's test phone. Most behavior is checked here. |
-| Android | Androperator on an emulator or a device, reading the accessibility tree because `FLAG_SECURE` blanks a device screenshot, Compose UI tests, and screenshot tests of the cards rendered off the device. |
+| Android | [Androperator](https://androperator.com), the Android automation tool Brave's [BART](https://github.com/brave-experiments/bart) project already uses, on an emulator or a device over `adb`, reading the accessibility tree because `FLAG_SECURE` blanks a device screenshot (`adb shell uiautomator dump` reads the same tree without it), Compose UI tests, and screenshot tests of the cards rendered off the device. |
 | iOS and iPad | XCUITest on the simulator through `xcodebuild test`, with the screenshots and text of the result bundle exported by `xcresulttool`, and `devicectl` on a physical iPhone ([decision 24](decisions-and-tradeoffs.md#24-an-agent-checks-the-ios-app-with-xcuitest-and-devicectl)). VoiceOver by hand. |
 
 ## Test-driven development
