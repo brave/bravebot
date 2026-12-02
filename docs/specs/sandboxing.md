@@ -6018,11 +6018,14 @@ shown by running the program, or not entirely:
       code ([PATH-008](../best-practices/paths.md#PATH-008)).
     - **Not run**: the Homebrew `awscli` formula on Linux, `kde-open` in a KDE session (the run above
       was in no session: `XDG_CURRENT_DESKTOP=KDE` and `KDE_FULL_SESSION=true` were set by the test),
-      `kde-open5` and KIO 5, and a Frameworks release other than 6.4.5 by running. The release the
-      source was read at (6.29.0) is not the release that ran.
+      and a Frameworks release other than 6.4.5 by running. `kde-open5` (KIO 5) is covered by the
+      entry on Plasma 5 below. The release the source was read at (6.29.0) is not the release that ran.
     That is all of #3809.
   - **`kde-open`** cannot run to the point of a handler on macOS. On Linux (ubuntu-latest, under
-    `dbus-run-session`, the `ci.yml` step `Run kde-open with each name set to a marker handler`)
+    `dbus-run-session`, the `ci.yml` step `Run kde-open with each name set to a marker handler`; the
+    job `kde-open5-observation` runs the same test on ubuntu-24.04, where kde-cli-tools 5.27.12
+    ships `kde-open5` as a link to `kde-open`, and the job sets `BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5`
+    to select the program; the Plasma 6 package also ships a `kde-open5` link; the job has not run yet)
     the installed `kde-open` started with the baseline environment of the test and exited with
     status 1 while both configuration directories were empty:
     `/usr/bin/kde-open ended with exit status: 1; stdout: ""; stderr: "\"applications.menu\"  not
@@ -6074,7 +6077,8 @@ shown by running the program, or not entirely:
     start, and no run shows otherwise. `DBUS_SESSION_BUS_ADDRESS` is read by libdbus, which was not
     read, and plasma-integration, `KStartupInfo` and a setuid check were not read. Plasma 5's
     `kde-open5` (`Plasma/5.27`, 6358bcf65828) also only creates an `OpenUrlJob` at
-    `kioclient.cpp` line 251; KIO 5 was not read. `QT_PLUGIN_PATH` (`qcoreapplication.cpp`) and
+    `kioclient.cpp` line 251; KIO 5 was not read. The entry on Plasma 5 below records a run of it.
+    `QT_PLUGIN_PATH` (`qcoreapplication.cpp`) and
     `QT_QPA_PLATFORM_PLUGIN_PATH` (`qguiapplication.cpp`) name directories plug-ins load from,
     `QT_QPA_PLATFORMTHEME`, `QT_QPA_GENERIC_PLUGINS` and `QT_QPA_PLATFORM` (`qguiapplication.cpp`)
     and `QT_STYLE_OVERRIDE` (`qapplication.cpp`) name the plug-in loaded from them, and
@@ -6100,7 +6104,7 @@ shown by running the program, or not entirely:
     (406), clears a relative `XDG_CACHE_HOME` and `XDG_DATA_HOME`, and drops relative entries of
     the lists. A search of `ksycoca.cpp`, `kmimeassociations.cpp` and `vfolder_menu.cpp` for
     `qgetenv`, `qEnvironmentVariable` and `getenv` found only `KDESYCOCA`, `XDG_CURRENT_DESKTOP`
-    and `XDG_MENU_PREFIX`. The `kde-open5` path (Plasma 5, KIO 5) was not read.
+    and `XDG_MENU_PREFIX`. The `kde-open5` path (Plasma 5, KIO 5) was not read; the entry below records a run.
     `XDG_CACHE_HOME` is in the opener's list for that reason. Handler selection was read at the
     default-branch commits kio ad78db8a, KService 2bd4461c and KConfig eb4dec9c, and qtbase `dev`
     7d402fc0: `KIO::OpenUrlJob` (`openurljob.cpp`) asks
@@ -6122,6 +6126,40 @@ shown by running the program, or not entirely:
     `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` unset. The `ci.yml` step that runs `kde-open`
     does so under `dbus-run-session`, so a bus exists there. A run of `kde-open` in a KDE session is
     tracked by #3884.
+- **`kde-open5` of Plasma 5, run** (#4844). Release and host: `kde-cli-tools` 4:5.27.12-0ubuntu0.1,
+  KIO 5.115.0-0ubuntu6 and Qt 5.15.13 (all from noble-updates), the package and its amd64
+  dependencies unpacked with `dpkg -x` on Ubuntu 25.10 (kernel 6.17). `kde-open5` was started
+  directly, offscreen (`QT_QPA_PLATFORM=offscreen`), under `dbus-run-session` and `strace`, with
+  `KDE_SESSION_VERSION=5`, `XDG_CURRENT_DESKTOP=KDE` and `KDE_FULL_SESSION=true`, in the environment
+  `kde_open_marker_outcome` builds. The Qt 5.15 sources were not read; the behaviour below is from
+  the run.
+  - Plasma 5 reads `menus/kf5-applications.menu`, not `menus/applications.menu`. With only
+    `applications.menu` in the empty configuration directory the first baseline run exited with
+    status 1 and `"kf5-applications.menu"  not found in`, and neither handler ran; that run is
+    recorded from the worker's log only and its output was not retained. With the menu written under
+    that name too, the baseline ran the genuine handler.
+  - The planted handler ran for `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `XDG_CONFIG_HOME`,
+    `XDG_CONFIG_DIRS` and `HOME` (with the three `XDG_` home names unset). All five are in the
+    opener's list. Only the genuine handler ran for `BROWSER`, `GIO_LAUNCH_DESKTOP`, `KDESYCOCA`,
+    `KDEHOME` and `KDEDIRS`. This is the split `kde-open` 6.4.5 showed. Each of the ten-name runs and
+    the baseline run retained ended with status 0 in under a second.
+  - `XDG_MENU_PREFIX` had no effect for the three values tried: `foo-`, `kf5-` and a value reaching a
+    stage-planted `x-applications.menu` through `../../` (`../../session/x-`). Each run used the
+    genuine handler, and `strace` shows `kf5-applications.menu` opened each time.
+  - The observation test `kde_open_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_opener_removes`
+    writes both menu files and sets `KDE_SESSION_VERSION` to `5` when the program found is named
+    `kde-open5` and to `6` otherwise. It ran locally with `BRAVEBOT_OBSERVE_KDE_OPEN=1` against
+    this `kde-open5` and passed, printing the ten results above. With one menu and version `6` the
+    first baseline run exited 1 with the stderr above (not retained). The test also passed against
+    `kde-open` 6.4.5. The `ci.yml` job `kde-open5-observation` runs it
+    on ubuntu-24.04 and selects the program with `BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5`; that job has
+    not run yet.
+  - No name was found that the opener does not remove, so `CODE_SELECTORS` is unchanged.
+  - Not run: a real Plasma 5 session (#3884, #3822); `xdg-open` choosing `kde-open5` through
+    `KDE_SESSION_VERSION=5` (the program was started directly); other names on Plasma 5 (`QT_`,
+    `GVFS_`, `DESKTOP_SESSION`, `FONTCONFIG_FILE` and the rest); the `ci.yml` job until CI runs it.
+    These runs are of one release and one host and do not show that no other value or name selects
+    code ([PATH-008](../best-practices/paths.md#PATH-008)).
 - **Qt and KDE names that name a file, a plug-in key or a library, run against `kde-open`**
   (#4843). Release and host: `kde-open` 6.4.5 (`kde-cli-tools` 4:6.4.5-0ubuntu2 and its amd64
   dependencies unpacked with `dpkg -x`, as in the entry above), Qt 6.9.2, `qt6-wayland` 6.9.2-1, on
@@ -6174,8 +6212,8 @@ shown by running the program, or not entirely:
     `QT_WAYLAND_` names (`DISABLED_INTERFACES`, `FORCE_DPI` and similar) are flags and were not run.
   - `xcb` under `Xvfb` (640x480): the baseline run and the `IBUS_ADDRESS_FILE` and planted-library
     runs each ended in under a second (0.18 to 0.54 s) with status 0 in the retained runs.
-  - Not run: Plasma 5 (`kde-open5`, `KDE_SESSION_VERSION=5`), since no `kde-cli-tools` 5 package was
-    available; a KDE session (#3884); the variables and the other open question of #3822 and #3809.
+  - Not run: Plasma 5 for these names (`kde-open5` was run for the names of #3809 only, see the entry
+    on Plasma 5); a KDE session (#3884); the variables and the other open question of #3822 and #3809.
     These runs are of one release and one host and do not show that no other value or name selects
     code ([PATH-008](../best-practices/paths.md#PATH-008)).
   - **Write targets are not judged (known cost).** `kde-open` writes through
@@ -6627,7 +6665,8 @@ shown by running the program, or not entirely:
   see the Linux runs entry; `XDG_CACHE_HOME` and `XDG_CURRENT_DESKTOP` were not) (Qt's `QDesktopServices` and
   `QStandardPaths` and KDE's `KService`, `KSycoca` and `KConfig` are read, see the `kde-open` entry
   above); a start of `kde-open` by a Frameworks release other than 6.29.0
-  or by Plasma 5 (only `kde-open5`'s `kioclient.cpp` was read, not KIO 5);
+  or by Plasma 5 (`kde-open5` was run for the names of the #3809 observation test and `XDG_MENU_PREFIX`, see the entry
+  on Plasma 5; no real Plasma 5 session, and not the names of #4843);
   `DBUS_SESSION_BUS_ADDRESS`, which libdbus reads and was not read; plasma-integration,
   `KStartupInfo` and any setuid check in Qt or KDE; the parts of GLib not
   read (the `gcontenttype` implementations are read for `xdgmime.c` only, and `gsandbox.c`, the splitting of `PATH` in `gspawn.c` and
