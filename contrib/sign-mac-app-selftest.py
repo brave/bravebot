@@ -57,6 +57,8 @@ elif name == "codesign" and "--display" in args:
     sys.stderr.write("Executable=" + (answers["executable"] or args[-1]) + "\\n")
 elif args[:2] == ["notarytool", "submit"]:
     print(json.dumps({{"id": "submission", "status": answers["status"]}}))
+elif args[:2] == ["notarytool", "log"]:
+    sys.stdout.write(answers["log"])
 elif args[:2] == ["stapler", "staple"] and answers["staple_failures"]:
     answers["staple_failures"] -= 1
     with open(os.path.join(here, "answers"), "w") as handle:
@@ -66,7 +68,7 @@ elif args[:2] == ["stapler", "staple"] and answers["staple_failures"]:
 """
 
 ANSWERS = {'status': 'Accepted', 'spctl': 'accepted\nsource=Notarized Developer ID', 'staple_failures': 0,
-           'executable': None}
+           'executable': None, 'log': ''}
 
 # The real codesign, with every signature made ad hoc, so that it needs no identity.
 AD_HOC_CODESIGN = """#!{python}
@@ -225,6 +227,18 @@ class SignMacAppTest(Fixture):
         self.assertEqual(1, out.status)
         self.assertIn(['notarytool', 'log', 'submission'], [call[:3] for call in self._calls('xcrun')])
         self.assertEqual([], [call for call in self._calls('xcrun') if call[0] == 'stapler'])
+
+    def test_what_the_service_log_quotes_cannot_pass_for_a_line_of_output_or_drive_the_terminal(self):
+        self._answer(status='Invalid', log='issue in a\n::error::forged\x1b]0;title\x07\x7f\x9b\u202e\u200b\n')
+        out = self._run(self._bundle())
+        self.assertEqual(1, out.status)
+        self.assertIn('forged', out.errors)
+        for character in '\x1b\x07\x7f\x9b\u202e\u200b':
+            self.assertNotIn(character, out.errors)
+        lines = out.errors.splitlines()
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertTrue(line.startswith('sign-mac-app: '), line)
 
     def test_an_app_accepted_from_any_source_but_notarisation_is_refused(self):
         self._answer(spctl='accepted\nsource=Apple System')

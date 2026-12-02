@@ -255,7 +255,8 @@ def _zip(tools, app, work):
 
 
 # The submission has to end Accepted whatever notarytool's exit status is, since only Accepted
-# produces a ticket to staple. On anything else, the service's log says why, and it is printed.
+# produces a ticket to staple. On anything else, the service's log says why, and it is in the refusal,
+# which is printed escaped, since the log quotes names from the tar.
 # Without a terminal to ask on, notarytool takes the password as an argument or from a profile
 # stored in the keychain beforehand, and no other way. As an argument, any process on the machine
 # can read it while notarytool runs.
@@ -271,8 +272,8 @@ def _notarise(tools, credentials, path):
             f'notarytool gave no result for {basename(path)}: {submitted.stderr.strip()}') from None
     if answer.get('status') != 'Accepted':
         log = _start([tools['xcrun'], 'notarytool', 'log', str(answer.get('id')), *account])
-        print(log.stdout + log.stderr, file=sys.stderr)
-        raise Refusal(f'the notary service answered {answer.get("status")} for {basename(path)}')
+        raise Refusal(f'the notary service answered {answer.get("status")} for {basename(path)}\n'
+                      + (log.stdout + log.stderr).strip())
 
 
 # The ticket of an accepted submission can take a while to reach the servers stapler asks.
