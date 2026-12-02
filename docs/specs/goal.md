@@ -227,6 +227,8 @@ pays for it.
 `verified-by: bravebot_tui::state::a_goal_that_runs_out_of_rounds_stops_rather_than_sending_the_work_back_again`
 `verified-by: bravebot_tui::state::a_goal_that_gives_up_says_what_the_last_check_said`
 `verified-by: bravebot_ui_bridge::goal_tests::the_eleventh_not_met_ends_the_goal_as_spent`
+`verified-by: bravebot_ui_bridge::goal_tests::a_spent_goal_says_the_last_reason_after_its_figures`
+`verified-by: bravebot_ui_bridge::goal_tests::a_line_break_in_the_last_reason_adds_no_line_to_the_notice`
 
 <a id="GOAL-20"></a>
 ### GOAL-20: three rounds in a row with no tool call stop the work going back, and leave the goal set
@@ -249,6 +251,8 @@ on what a reply or a result said, so no untrusted byte decides it.
 `verified-by: bravebot_tui::state::rounds_that_make_a_call_are_not_a_stall`
 `verified-by: bravebot_ui_bridge::goal_tests::a_turn_under_a_goal_arms_no_watch_and_its_calls_are_counted`
 `verified-by: bravebot_ui_bridge::goal_tests::a_stalled_goal_is_an_open_loop`
+`verified-by: bravebot_ui_bridge::goal_tests::a_stalled_goal_says_the_last_reason_and_no_figures`
+`verified-by: bravebot_ui_bridge::goal_tests::a_line_break_in_the_last_reason_adds_no_line_to_the_notice`
 
 <a id="GOAL-10"></a>
 ### GOAL-10: four things end a goal besides a verdict, and each of them says so

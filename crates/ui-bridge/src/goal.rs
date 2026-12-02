@@ -218,7 +218,8 @@ struct Said {
 /// The words for `settled`, or `None` for a verdict that is not reported.
 ///
 /// A goal that is met, cannot be met or gives up also says how many seconds it was set (`elapsed`)
-/// and how many tokens were spent since (`spent`), as GOAL-13 has it.
+/// and how many tokens were spent since (`spent`), as GOAL-13 has it. A goal that
+/// gives up or stalls also says the last reason, where the judge gave one (GOAL-9, GOAL-20).
 fn said(settled: &Settled, elapsed: u64, spent: u64) -> Option<Said> {
     let with = |reason: &str, said: String, unsaid: String| {
         if reason.is_empty() { unsaid } else { said }
@@ -229,6 +230,9 @@ fn said(settled: &Settled, elapsed: u64, spent: u64) -> Option<Said> {
             elapsed = format_elapsed(elapsed),
             tokens = format_tokens(spent)
         )
+    };
+    let last_check = |reason: &str| {
+        (!reason.is_empty()).then(|| t!(desktop_goal_last_check, reason = reason).to_string())
     };
     let said = |verdict, outcome, next, reason: Option<&String>, lines| Said {
         verdict,
@@ -300,17 +304,22 @@ fn said(settled: &Settled, elapsed: u64, spent: u64) -> Option<Said> {
             "spent",
             "ended",
             Some(reason),
-            vec![
+            [
                 t!(desktop_goal_spent, rounds = *rounds).to_string(),
                 usage(),
-            ],
+            ]
+            .into_iter()
+            .chain(last_check(reason))
+            .collect(),
         ),
         Settled::Stalled { reason } => said(
             "not-met",
             "stalled",
             "stalled",
             Some(reason),
-            vec![t!(desktop_goal_stalled).to_string()],
+            std::iter::once(t!(desktop_goal_stalled).to_string())
+                .chain(last_check(reason))
+                .collect(),
         ),
     })
 }

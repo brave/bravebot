@@ -925,8 +925,9 @@ fn a_stop_during_the_check_takes_the_goal_off_and_no_verdict_follows() {
 }
 
 /// GOAL-9: the work goes back ten times, and the eleventh NOT MET ends the goal as spent, keeping
-/// the reason. Each turn makes a tool call, so no stall comes first (GOAL-20). The regression it
-/// rejects: a desktop goal that sends the work back without bound.
+/// the reason and saying it on the notice's last line. Each turn makes a tool call, so no stall
+/// comes first (GOAL-20). The regressions it rejects: a desktop goal that sends the work back
+/// without bound, and one that gives up without saying what was missing.
 #[test]
 fn the_eleventh_not_met_ends_the_goal_as_spent() {
     if !test_profile::in_isolated_profile() {
@@ -953,6 +954,11 @@ fn the_eleventh_not_met_ends_the_goal_as_spent() {
             assert_eq!(last["next"], "ended");
             assert_eq!(last["reason"], "still one");
             assert_eq!(last["rounds"], bravebot_agent::goal::MAX_ROUNDS);
+            assert_eq!(
+                last["line"].as_str().unwrap().lines().last(),
+                Some(&*t!(desktop_goal_last_check, reason = "still one")),
+                "{last}"
+            );
         }
     }
     assert!(chat.slot().running.is_none());
@@ -1572,6 +1578,78 @@ fn the_figures_a_goal_ends_with_change_unit_at_a_minute_and_at_a_thousand_tokens
             Some(&*usage),
             "{spent} tokens"
         );
+    }
+}
+
+/// The lines of the notice for the check that spends a goal, whose reason is `reason`. The checks
+/// before it gave another reason.
+fn spent_lines(reason: &str) -> Vec<String> {
+    let mut slot = a_slot(bravebot_agent::goal::MAX_ROUNDS);
+    slot.calls = 1;
+    lines_of(&judged_in(&mut slot, not_met(reason), 125, 4_300), "spent")
+}
+
+/// The lines of the notice for the check that stalls a goal, whose reason is `reason`. The checks
+/// before it gave another reason.
+fn stalled_lines(reason: &str) -> Vec<String> {
+    let mut slot = a_slot(0);
+    for _ in 1..bravebot_agent::goal::MAX_IDLE_ROUNDS {
+        judged_in(&mut slot, not_met("earlier"), 125, 4_300);
+    }
+    lines_of(
+        &judged_in(&mut slot, not_met(reason), 125, 4_300),
+        "stalled",
+    )
+}
+
+/// The lines in `data`, which has to be for `outcome`.
+fn lines_of(data: &Value, outcome: &str) -> Vec<String> {
+    assert_eq!(data["outcome"], outcome, "{data}");
+    let line = data["line"].as_str().unwrap();
+    line.split('\n').map(str::to_string).collect()
+}
+
+/// GOAL-9: a goal that runs out of rounds says its sentence, the figures, then the last check's
+/// reason, and stops at the figures where that check gave none. The regressions it rejects: no
+/// reason, the reason before the figures, an earlier check's reason, and a line with no reason in
+/// it.
+#[test]
+fn a_spent_goal_says_the_last_reason_after_its_figures() {
+    let verdict = t!(
+        desktop_goal_spent,
+        rounds = bravebot_agent::goal::MAX_ROUNDS
+    );
+    let usage = t!(
+        desktop_goal_usage,
+        elapsed = "2m 05s",
+        tokens = "4.2k tokens"
+    );
+    let last = t!(desktop_goal_last_check, reason = "still one");
+    assert_eq!(spent_lines("still one"), [&*verdict, &*usage, &*last]);
+    assert_eq!(spent_lines(""), [&*verdict, &*usage]);
+}
+
+/// GOAL-20: a goal that stalls says its sentence, then the last check's reason, with no figures
+/// since it is still set, and the sentence alone where that check gave none. The regressions it
+/// rejects: no reason, figures, an earlier check's reason, and a line with no reason in it.
+#[test]
+fn a_stalled_goal_says_the_last_reason_and_no_figures() {
+    let verdict = t!(desktop_goal_stalled).to_string();
+    let last = t!(desktop_goal_last_check, reason = "still one").to_string();
+    assert_eq!(stalled_lines("still one"), [verdict.clone(), last]);
+    assert_eq!(stalled_lines(""), [verdict]);
+}
+
+/// GOAL-9, GOAL-20: a control character in the last reason is drawn as a symbol, and the breaks
+/// between the lines stay real ones. The regressions it rejects: the joined text cleaned, which
+/// draws the breaks as symbols, and a reason that adds a line of its own.
+#[test]
+fn a_line_break_in_the_last_reason_adds_no_line_to_the_notice() {
+    let last = t!(desktop_goal_last_check, reason = "still␊one␛two").to_string();
+    let reason = "still\none\u{1b}two";
+    for (lines, count) in [(spent_lines(reason), 3), (stalled_lines(reason), 2)] {
+        assert_eq!(lines.len(), count, "{lines:?}");
+        assert_eq!(lines.last(), Some(&last));
     }
 }
 
