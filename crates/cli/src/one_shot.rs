@@ -557,6 +557,7 @@ mod tests {
             host: "example.invalid".to_string(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         }
     }
 

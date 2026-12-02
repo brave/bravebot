@@ -1,7 +1,8 @@
 //! The prompts that grant something to the agent: a fetch, a path, a host, a checkout, an exposure and a manifest.
 
 use bravebot_agent::confirm::{
-    ApplyRequest, ExposureRequest, FetchRequest, HostRequest, ManifestRequest, PathRequest,
+    ApplyRequest, ExposureRequest, FetchDecision, FetchRequest, HostRequest, ManifestRequest,
+    PathRequest,
 };
 use bravebot_i18n::t;
 use ratatui::Terminal;
@@ -12,9 +13,72 @@ use ratatui::text::{Line, Span};
 
 use crate::theme;
 
-use super::chrome::{answer_keys, centred, indented, panel, yes_and_no};
+use super::chrome::{answer_keys, approving, centred, indented, panel, stopping, yes_and_no};
 use super::pinned::{self, Drawn, Question, Seen};
-use super::{Answer, Response, answer_for, ask_plain};
+use super::{Answer, Approves, Response, answer_for, ask_plain};
+
+/// What the person did at a fetch question: the plain answers, or yes with the host kept for the
+/// session (FETCH-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FetchAnswer {
+    Plain(Answer),
+    /// Fetch it, and fetch anything else from its host for the rest of the session.
+    ForTheSession,
+}
+
+impl FetchAnswer {
+    /// What to tell the waiting turn.
+    pub fn decision(self) -> FetchDecision {
+        match self {
+            Self::Plain(answer) => FetchDecision::once(answer.decision()),
+            Self::ForTheSession => FetchDecision::for_the_session(),
+        }
+    }
+
+    /// Whether the turn that asked stops as well as being refused.
+    pub fn stops_the_turn(self) -> bool {
+        matches!(self, Self::Plain(answer) if answer.stops_the_turn())
+    }
+}
+
+impl Approves for FetchAnswer {
+    fn approves(&self) -> bool {
+        match self {
+            Self::Plain(answer) => answer.approves(),
+            Self::ForTheSession => true,
+        }
+    }
+}
+
+/// Whether a fetch question offers `s`: where the agent says the question may keep its host
+/// (FETCH-3), and the caller here reads the answer that keeps it, which the plugin installer's
+/// question about a source does not.
+fn offers_the_session(request: &FetchRequest, keeps: bool) -> bool {
+    keeps && request.may_keep_host
+}
+
+/// Interpret one key press at a fetch question. `s` is bound only where the question offers it,
+/// so a key the screen does not draw grants nothing, and a yes of either kind waits on what the
+/// draw showed.
+pub(super) fn fetch_answer_for(
+    key: KeyEvent,
+    request: &FetchRequest,
+    keeps: bool,
+    drawn: &Drawn,
+) -> Option<Response<FetchAnswer>> {
+    drawn.take(match key.code {
+        KeyCode::Char('s')
+            if offers_the_session(request, keeps)
+                && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+        {
+            Some(Response::Answer(FetchAnswer::ForTheSession))
+        }
+        _ => super::pressed(key, drawn.page()).map(|response| match response {
+            Response::Answer(answer) => Response::Answer(FetchAnswer::Plain(answer)),
+            Response::Scroll(by) => Response::Scroll(by),
+        }),
+    })
+}
 
 /// Interpret one key press at the plan prompt, or `None` for a key that answers nothing there.
 ///
@@ -31,22 +95,32 @@ pub(super) fn manifest_answer_for(key: KeyEvent, drawn: &Drawn) -> Option<Respon
     }
 }
 
-/// Ask whether to fetch a URL, blocking until answered.
-pub fn ask_fetch<B: Backend>(terminal: &mut Terminal<B>, request: &FetchRequest) -> Answer {
-    ask_fetch_reading(terminal, request, super::next_press)
+/// Ask whether to fetch a URL, blocking until answered, offering `s` where the question allows it.
+pub fn ask_fetch<B: Backend>(terminal: &mut Terminal<B>, request: &FetchRequest) -> FetchAnswer {
+    ask_fetch_reading(terminal, request, true, super::next_press)
 }
 
-/// [`ask_fetch`], taking each event from `next`, so a test can stand in for the terminal.
+/// Ask about a host with a yes and a no and nothing kept, for a caller outside a turn.
+pub fn ask_fetch_once<B: Backend>(terminal: &mut Terminal<B>, request: &FetchRequest) -> Answer {
+    match ask_fetch_reading(terminal, request, false, super::next_press) {
+        FetchAnswer::Plain(answer) => answer,
+        FetchAnswer::ForTheSession => Answer::Reject,
+    }
+}
+
+/// [`ask_fetch`], taking each event from `next`, so a test can stand in for the terminal. `keeps`
+/// says whether the caller keeps a host the person keeps for the session.
 pub(crate) fn ask_fetch_reading<B: Backend>(
     terminal: &mut Terminal<B>,
     request: &FetchRequest,
+    keeps: bool,
     next: impl FnMut() -> super::Next,
-) -> Answer {
+) -> FetchAnswer {
     super::ask_scrolled_reading(
         terminal,
-        Answer::Reject,
-        |frame, scroll, seen| draw_fetch(frame, request, scroll, seen),
-        |pressed, drawn| answer_for(pressed, drawn).map(super::Step::from),
+        FetchAnswer::Plain(Answer::Reject),
+        |frame, scroll, seen| draw_fetch_keeping(frame, request, keeps, scroll, seen),
+        |pressed, drawn| fetch_answer_for(pressed, request, keeps, drawn).map(super::Step::from),
         next,
     )
 }
@@ -59,9 +133,21 @@ pub(crate) fn ask_fetch_reading<B: Backend>(
 ///
 /// It is drawn above the URL, in rows the URL cannot take. A userinfo segment can be longer than
 /// the box, and a host drawn below it would be pushed off the screen while the keys stayed on it.
+#[cfg(test)]
 pub(super) fn draw_fetch(
     frame: &mut ratatui::Frame,
     request: &FetchRequest,
+    scroll: u16,
+    seen: &mut Seen,
+) -> Drawn {
+    draw_fetch_keeping(frame, request, true, scroll, seen)
+}
+
+/// [`draw_fetch`], with `s` drawn where `keeps` and the request allow it.
+pub(super) fn draw_fetch_keeping(
+    frame: &mut ratatui::Frame,
+    request: &FetchRequest,
+    keeps: bool,
     scroll: u16,
     seen: &mut Seen,
 ) -> Drawn {
@@ -116,15 +202,46 @@ pub(super) fn draw_fetch(
         Style::default().fg(theme::muted()),
         width,
     ));
+    // What `s` does besides this fetch, where it is offered: every other URL on the host is fetched
+    // without being shown, for the rest of the session, and a private context asks again. Pinned
+    // over the keys, so a draw that takes `s` shows what it covers.
+    let session = offers_the_session(request, keeps);
+    let mut below = Vec::new();
+    if session {
+        below.extend(indented(
+            t!(fetch_session_explained, host = request.host.as_str()),
+            Style::default().fg(theme::muted()),
+            width,
+        ));
+        below.extend(indented(
+            t!(fetch_session_unseen),
+            Style::default().fg(theme::running()),
+            width,
+        ));
+    }
 
-    let keys = |answerable| vec![answer_keys(t!(fetch_yes), t!(fetch_no), answerable)];
+    let keys = |answerable| {
+        if !session {
+            return vec![answer_keys(t!(fetch_yes), t!(fetch_no), answerable)];
+        }
+        let mut spans = vec![
+            Span::styled("  y", approving(theme::ok(), answerable)),
+            Span::raw(format!(" {}    ", t!(fetch_yes))),
+            Span::styled("s", approving(theme::running(), answerable)),
+            Span::raw(format!(" {}    ", t!(fetch_session_key))),
+            Span::styled("n", super::chrome::refusing()),
+            Span::raw(format!(" {}    ", t!(fetch_no))),
+        ];
+        spans.extend(stopping());
+        vec![Line::from(spans)]
+    };
     let question = Question {
         above: header,
         body: lines,
         deciding: 0,
         opening: 0,
         needed: 1,
-        below: Vec::new(),
+        below,
         keys: &keys,
         picture: None,
     };
@@ -598,6 +715,17 @@ mod tests {
     use bravebot_i18n::t;
     use ratatui::backend::TestBackend;
 
+    /// The keys of a fetch that offers `s`, with their whitespace taken out.
+    fn fetch_keys_words() -> String {
+        words(&format!(
+            "y {} s {} n {} ctrl-c {}",
+            t!(fetch_yes),
+            t!(fetch_session_key),
+            t!(fetch_no),
+            t!(stop_the_turn)
+        ))
+    }
+
     fn rendered_fetch(request: &FetchRequest) -> String {
         fetch_screen(request, (160, 24), 0).0.concat()
     }
@@ -715,6 +843,7 @@ mod tests {
             host: "169.254.169.254".to_string(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         });
         assert!(drawn.contains("metadata service"), "{drawn}");
         assert!(drawn.contains("credentials of the role"), "{drawn}");
@@ -732,6 +861,7 @@ mod tests {
                 host: bravebot_core::url::host_of(url).expect("a host"),
                 redirected_from: redirected_from.clone(),
                 classified: Default::default(),
+                may_keep_host: false,
             });
             assert!(drawn.contains("metadata service"), "{drawn}");
             assert!(drawn.contains("credentials of the role"), "{drawn}");
@@ -747,6 +877,7 @@ mod tests {
             host: "cdn.example.net".to_string(),
             redirected_from: Some("docs.example.com".to_string()),
             classified: Default::default(),
+            may_keep_host: false,
         });
         assert!(drawn.contains("talking to cdn.example.net"), "{drawn}");
         assert!(
@@ -759,6 +890,7 @@ mod tests {
             host: "docs.example.com".to_string(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         });
         assert!(!plain.contains("redirected"), "{plain}");
     }
@@ -771,6 +903,7 @@ mod tests {
             host: "example.test".to_string(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         });
         assert!(!drawn.contains("metadata service"), "{drawn}");
     }
@@ -785,6 +918,7 @@ mod tests {
             host: "docs.example.invalid".to_string(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: true,
         };
         for width in [56, 64, 80] {
             let (rows, drawn) = fetch_screen(&request, (width, 24), 0);
@@ -802,7 +936,7 @@ mod tests {
             );
             assert!(drawn.furthest() > 0, "a URL of 2,000 characters fitted");
             assert!(
-                box_words(&rows).contains(&keys_words(t!(fetch_yes), t!(fetch_no))),
+                box_words(&rows).contains(&fetch_keys_words()),
                 "{width} columns: the keys were pushed off: {screen}"
             );
             assert!(
@@ -834,10 +968,7 @@ mod tests {
             shown.contains(&words(t!(fetch_authority_metadata))),
             "the metadata warning is not on the screen: {screen}"
         );
-        assert!(
-            shown.contains(&keys_words(t!(fetch_yes), t!(fetch_no))),
-            "{screen}"
-        );
+        assert!(shown.contains(&fetch_keys_words()), "{screen}");
         assert!(drawn.answerable(), "{screen}");
     }
 
@@ -884,7 +1015,7 @@ mod tests {
                 assert!(shown.contains(&host), "{width}x{height}: {screen}");
                 assert!(shown.contains(&warning), "{width}x{height}: {screen}");
                 assert!(
-                    shown.contains(&keys_words(t!(fetch_yes), t!(fetch_no))),
+                    shown.contains(&fetch_keys_words()),
                     "{width}x{height}: {screen}"
                 );
                 assert!(
@@ -921,6 +1052,121 @@ mod tests {
             answer_for(y, &whole),
             Some(Response::Answer(Answer::Approve))
         );
+    }
+
+    /// FETCH-3: a fetch of a URL the planner proposed offers `s`, a letter of its own and never
+    /// Enter, and says beside the keys that it also fetches the rest of the host without showing
+    /// it. `s` keeps the host; `y` and Enter do not, and Ctrl-S is not `s`.
+    #[test]
+    fn the_fetch_prompt_offers_the_session_key_with_its_own_letter_and_says_what_it_covers() {
+        let request = FetchRequest {
+            url: "https://docs.example.com/api".to_string(),
+            host: "docs.example.com".to_string(),
+            redirected_from: None,
+            classified: Default::default(),
+            may_keep_host: true,
+        };
+        let (rows, drawn) = fetch_screen(&request, (100, 24), 0);
+        let shown = box_words(&rows);
+        let screen = rows.join("\n");
+        assert!(shown.contains(&fetch_keys_words()), "{screen}");
+        assert!(
+            shown.contains(&words(
+                &t!(fetch_session_explained, host = "docs.example.com").to_string()
+            )),
+            "{screen}"
+        );
+        assert!(shown.contains(&words(t!(fetch_session_unseen))), "{screen}");
+        assert!(drawn.answerable(), "{screen}");
+
+        let key = |code, modifiers| {
+            fetch_answer_for(KeyEvent::new(code, modifiers), &request, true, &drawn)
+        };
+        assert_eq!(
+            key(KeyCode::Char('s'), KeyModifiers::NONE),
+            Some(Response::Answer(FetchAnswer::ForTheSession))
+        );
+        assert_eq!(
+            key(KeyCode::Char('y'), KeyModifiers::NONE),
+            Some(Response::Answer(FetchAnswer::Plain(Answer::Approve)))
+        );
+        assert_ne!(
+            key(KeyCode::Enter, KeyModifiers::NONE),
+            Some(Response::Answer(FetchAnswer::ForTheSession))
+        );
+        assert_ne!(
+            key(KeyCode::Char('s'), KeyModifiers::CONTROL),
+            Some(Response::Answer(FetchAnswer::ForTheSession))
+        );
+        assert!(FetchAnswer::ForTheSession.decision().keep_host);
+        assert_eq!(
+            FetchAnswer::ForTheSession.decision().decision,
+            bravebot_agent::confirm::Decision::Approve
+        );
+        assert!(!FetchAnswer::Plain(Answer::Approve).decision().keep_host);
+
+        // A draw cut too short to show what `s` covers takes no `s`.
+        let (_, cut_off) = fetch_screen(&request, (100, 4), 0);
+        assert_eq!(
+            fetch_answer_for(
+                KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+                &request,
+                true,
+                &cut_off
+            ),
+            None
+        );
+    }
+
+    /// FETCH-3, FETCH-4: `s` is drawn only where the agent says the question may keep its host. A
+    /// redirect's host is a server's choice, and a search or a download keeps no host, so each of
+    /// their questions has a yes and a no, whatever else it says. A caller here that keeps no host,
+    /// as the plugin installer does not, draws no `s` for a question that allows one.
+    #[test]
+    fn a_redirect_prompt_offers_no_session_key() {
+        let redirect = FetchRequest {
+            url: "https://docs.example.com/start".to_string(),
+            host: "cdn.example.net".to_string(),
+            redirected_from: Some("docs.example.com".to_string()),
+            classified: Default::default(),
+            may_keep_host: false,
+        };
+        // A search's question, or a download's host: no redirect, and no keep.
+        let unkept = FetchRequest {
+            redirected_from: None,
+            ..redirect.clone()
+        };
+        let allowed = FetchRequest {
+            may_keep_host: true,
+            ..unkept.clone()
+        };
+        for (request, keeps) in [(&redirect, true), (&unkept, true), (&allowed, false)] {
+            let (rows, drawn) = pinned_screen((100, 24), |frame| {
+                draw_fetch_keeping(frame, request, keeps, 0, &mut Seen::default())
+            });
+            let shown = box_words(&rows);
+            let screen = rows.join("\n");
+            assert!(drawn.answerable(), "{screen}");
+            assert!(
+                shown.contains(&keys_words(t!(fetch_yes), t!(fetch_no))),
+                "{screen}"
+            );
+            assert!(!shown.contains(&words(t!(fetch_session_key))), "{screen}");
+            assert!(
+                !shown.contains(&words(t!(fetch_session_unseen))),
+                "{screen}"
+            );
+            assert_eq!(
+                fetch_answer_for(
+                    KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+                    request,
+                    keeps,
+                    &drawn
+                ),
+                None,
+                "{keeps}"
+            );
+        }
     }
 
     /// FETCH-2: a scroll moves the URL from where the last draw put it. A terminal made taller

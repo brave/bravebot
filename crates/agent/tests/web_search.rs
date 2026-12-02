@@ -463,6 +463,11 @@ fn a_search_returns_a_reference_sends_the_key_in_one_header_and_asks_about_the_q
     );
     assert!(asked.searches[0].url.contains("q=rust%20async"));
     assert_eq!(asked.searches[0].host, "127.0.0.1");
+    // FETCH-3: a search keeps no host, so its question offers no answer that would.
+    assert!(
+        !asked.searches[0].may_keep_host,
+        "a search question offered to keep its host"
+    );
 }
 
 /// R3, WEBSEARCH-9 (FETCH-9): a search that asks to read, with permissions bypassed and no screening

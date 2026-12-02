@@ -969,6 +969,12 @@ export interface FetchRequest {
   host: string
   /** The host the fetch was approved for, set where `host` is one a redirect led it to. */
   redirectedFrom?: string | null
+  /**
+   * Whether the card may offer to fetch anything else from `host` for the rest of this chat
+   * (FETCH-3). False for a redirect, whose question keeps a yes and a no. Absent from an older
+   * bridge, which offers no such answer.
+   */
+  maySession?: boolean
   ambient?: Ambient[]
   summary: string
 }

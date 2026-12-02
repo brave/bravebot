@@ -5289,6 +5289,7 @@ mod tests {
             host: "other.example".to_string(),
             redirected_from: Some("example.com".to_string()),
             classified: Default::default(),
+            may_keep_host: false,
         };
         let mut asking = Prompting::new(
             std::io::BufReader::new(std::io::Cursor::new(b"y\n".to_vec())),
@@ -5674,6 +5675,7 @@ mod tests {
                     host: "example.com".to_string(),
                     redirected_from: None,
                     classified: Default::default(),
+                    may_keep_host: false,
                 });
             }),
             held(Held::Fetch)

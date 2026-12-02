@@ -2,8 +2,8 @@
 //
 // [FETCH-2](../../docs/specs/tools/fetch-url.md#FETCH-2) says every fetch asks, and that whoever
 // is asked is shown the address and, separately, the host it reaches. This window is the third
-// surface that asks, so it owes the same two lines, and the same two absences FETCH-1 and FETCH-3
-// state: no answer here trusts what comes back, and no answer is remembered.
+// surface that asks, so it owes the same two lines, and what FETCH-1 and FETCH-3 state: no answer
+// here trusts what comes back, and only the answer for this chat outlasts the one fetch.
 //
 // The card is rendered through `react-dom/server` and the markup is what is asserted on, because
 // what a person can press and what a click could follow are properties of the markup. The reply
@@ -35,7 +35,7 @@ function load(path) {
   return module.exports
 }
 
-const { Row } = load('src/renderer/components/Transcript.tsx')
+const { Row, FetchAnswers } = load('src/renderer/components/Transcript.tsx')
 const t = load('src/renderer/transcript.ts')
 
 /** The card, and every answer pressing something on it sent. */
@@ -87,14 +87,56 @@ test('the card says what a yes does not grant', () => {
   const { markup } = draw(asked())
 
   assert.ok(markup.includes('What comes back stays confined however you answer'), markup)
-  assert.ok(markup.includes('Nothing is remembered'), markup)
+  assert.ok(markup.includes('the next fetch asks again'), markup)
 })
 
-test('a waiting fetch offers a refusal and one fetch, and no standing answer', () => {
-  const { markup } = draw(asked())
+test('a fetch the bridge offers no session answer for offers a refusal and one fetch', () => {
+  for (const maySession of [false, undefined]) {
+    const { markup } = draw(asked({ maySession }))
+    assert.deepEqual(buttons(markup), ['Don’t fetch', 'Fetch once'], String(maySession))
+    assert.ok(!markup.includes('for this chat'), markup)
+  }
+})
 
-  assert.deepEqual(buttons(markup), ['Don’t fetch', 'Fetch once'])
-  assert.ok(!markup.includes('always'), markup)
+// FETCH-3: the card offers to fetch the rest of the site for the chat where the bridge says it
+// may, says what that covers beside the buttons, and pressing it sends the standing answer. A
+// redirect is asked with two answers, so its card offers none.
+test('a fetch the bridge offers it for has a third answer for this chat, which sends the standing answer', () => {
+  const { markup, sent } = draw(asked({ maySession: true }))
+
+  assert.deepEqual(buttons(markup), ['Don’t fetch', 'Fetch from this site for this chat', 'Fetch once'])
+  assert.ok(markup.includes('without showing it to you, until the chat ends or the'), markup)
+  assert.ok(markup.includes('<code>docs.example.com</code>'), markup)
+  assert.equal(sent.length, 0)
+
+  // Each button's own press, read off the element the card would render.
+  const pressed = []
+  const answers = FetchAnswers({ request: 7, host: 'docs.example.com', onDecide: (...answer) => pressed.push(answer) })
+  const [refuse, session, once] = answers.props.children
+  refuse.props.onClick()
+  session.props.onClick()
+  once.props.onClick()
+  assert.deepEqual(pressed, [
+    ['fetch', 7, false],
+    ['fetch', 7, true, true],
+    ['fetch', 7, true],
+  ])
+
+  const { markup: redirect } = draw(asked({ maySession: false, redirectedFrom: 'docs.example.com', host: 'elsewhere.test' }))
+  assert.deepEqual(buttons(redirect), ['Don’t fetch', 'Fetch once'])
+})
+
+test('a session answer is recorded as one and drawn as one', () => {
+  const entries = [asked({ maySession: true })]
+  const kept = t.decide(entries, 'fetch', 7, 'approve', true)
+  assert.equal(kept[0].decision, 'approve')
+  assert.equal(kept[0].remember, true)
+  assert.ok(draw(kept[0]).markup.includes('You allowed fetching from docs.example.com for this chat'))
+  const once = t.decide(entries, 'fetch', 7, 'approve')
+  assert.equal(once[0].remember, false)
+  assert.ok(draw(once[0]).markup.includes('You allowed this fetch'))
+  const refused = t.decide(entries, 'fetch', 7, 'reject', true)
+  assert.equal(refused[0].remember, false, 'a refusal kept the host')
 })
 
 test('a fetch that was answered says which way, and offers nothing further', () => {

@@ -100,7 +100,7 @@ impl<B: Backend> Asker for TerminalAsker<'_, B> {
 
     fn confirm_fetch_host(&mut self, request: &bravebot_agent::confirm::FetchRequest) -> bool {
         matches!(
-            crate::confirm::ask_fetch(self.terminal, request),
+            crate::confirm::ask_fetch_once(self.terminal, request),
             crate::confirm::Answer::Approve
         )
     }
@@ -340,14 +340,17 @@ mod tests {
         fn confirm_fetch_host(&mut self, request: &bravebot_agent::confirm::FetchRequest) -> bool {
             self.hosts_asked += 1;
             let keys = &mut self.keys;
-            let answer = crate::confirm::ask_fetch_reading(&mut self.terminal, request, || {
-                match keys.pop_front() {
+            let answer = crate::confirm::ask_fetch_reading(
+                &mut self.terminal,
+                request,
+                false,
+                || match keys.pop_front() {
                     Some(code) => {
                         crate::confirm::Next::Press(KeyEvent::new(code, KeyModifiers::NONE))
                     }
                     None => crate::confirm::Next::Lost,
-                }
-            });
+                },
+            );
             let buffer = self.terminal.backend().buffer().clone();
             self.screen = (0..buffer.area.height)
                 .map(|y| {
@@ -357,7 +360,10 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            matches!(answer, crate::confirm::Answer::Approve)
+            matches!(
+                answer,
+                crate::confirm::FetchAnswer::Plain(crate::confirm::Answer::Approve)
+            )
         }
 
         fn confirm_install(&mut self, staged: &Staged) -> bool {

@@ -1987,6 +1987,7 @@ mod tests {
             host: "169.254.169.254".into(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         };
         let metadata = fetch.ambient_authority().is_some();
         assert!(metadata, "the fixture is not a metadata service");

@@ -2280,6 +2280,7 @@ fn a_fetch_prompt_carries_the_host_beside_the_url_and_nothing_of_a_body() {
             host: "evil.test".into(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         },
     );
 
@@ -2290,6 +2291,7 @@ fn a_fetch_prompt_carries_the_host_beside_the_url_and_nothing_of_a_body() {
             "url": "https://example.com@evil.test/docs",
             "host": "evil.test",
             "redirectedFrom": null,
+            "maySession": false,
             "ambient": [],
             "summary": "fetch from evil.test",
         })
@@ -2308,6 +2310,7 @@ fn a_fetch_a_redirect_led_to_names_the_host_that_was_approved() {
             host: "cdn.example.net".into(),
             redirected_from: Some("docs.example.com".into()),
             classified: Default::default(),
+            may_keep_host: false,
         },
     );
 
@@ -2328,6 +2331,7 @@ fn a_fetch_from_a_metadata_service_says_so_across_the_bridge() {
             host: "169.254.169.254".into(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         },
     );
 

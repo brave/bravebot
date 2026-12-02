@@ -13935,13 +13935,16 @@ fn fetch_url_not_approved<S: Sink, C: Confirmer>(
     url: &str,
     host: &str,
 ) -> Option<Produced> {
-    let classified = match policy.fetch_needs_approval(url) {
+    let workspace = tools.workspace;
+    let kept = |host: &str| workspace.fetch_host_kept(host);
+    let classified = match policy.fetch_needs_approval_keeping(url, &kept) {
         true => consult_about_a_fetch(policy, tools, url, host),
         false => crate::confirm::Classified::NotAsked,
     };
     fetch_not_approved(
         policy,
         confirmer,
+        Some(tools.workspace),
         "fetch_url",
         url,
         host,
@@ -13953,16 +13956,26 @@ fn fetch_url_not_approved<S: Sink, C: Confirmer>(
 /// Puts a host that needs approval to the person (FETCH-2, FETCH-4) and returns the refusal when
 /// they reject it, shared by `fetch_url` and `download_url`, which `call` names for the trail
 /// (TRACE-1). The answer is the person's, so no labelled content is read here.
+///
+/// `keeping` is the workspace whose kept hosts answer the question and take a host the person keeps
+/// for the session, the one the request showed (FETCH-3). `fetch_url` passes it. `download_url`
+/// passes `None`, so its host is asked every time and its answer keeps nothing (DOWNLOAD-2).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the workspace holds the kept hosts, and the rest are what the question is about"
+)]
 fn fetch_not_approved<S: Sink, C: Confirmer>(
     policy: &mut Policy<'_, S>,
     confirmer: &mut C,
+    keeping: Option<&crate::workspace::Workspace>,
     call: &str,
     url: &str,
     host: &str,
     classified: crate::confirm::Classified,
     mode: crate::PermissionMode,
 ) -> Option<Produced> {
-    if !policy.fetch_needs_approval(url) {
+    let kept = |host: &str| keeping.is_some_and(|workspace| workspace.fetch_host_kept(host));
+    if !policy.fetch_needs_approval_keeping(url, &kept) {
         return None;
     }
     let request = crate::confirm::FetchRequest {
@@ -13970,8 +13983,17 @@ fn fetch_not_approved<S: Sink, C: Confirmer>(
         host: host.to_string(),
         redirected_from: None,
         classified,
+        may_keep_host: keeping.is_some(),
     };
-    let answer = confirmer.confirm_fetch(&request);
+    let crate::confirm::FetchDecision {
+        decision: answer,
+        keep_host,
+    } = confirmer.confirm_fetch_for_the_session(&request);
+    // A keep is taken only where the question offered it, whatever a front end sent back.
+    if let Some(workspace) = keeping.filter(|_| keep_host && answer == Decision::Approve) {
+        workspace.keep_fetch_host(host);
+        policy.record_fetch_host_kept(host);
+    }
     // Recorded for auto alone: no other mode's fetch answer has ever been, and its trail is not
     // changed here (AUTO-8).
     if mode == crate::PermissionMode::Auto {
@@ -14129,6 +14151,7 @@ fn fetch_followed_to<S: Sink, C: Confirmer>(
         host: host.clone(),
         redirected_from: Some(approved.to_string()),
         classified: crate::confirm::Classified::NotAsked,
+        may_keep_host: false,
     };
     if confirmer.confirm_fetch(&question) == Decision::Reject {
         policy.refuse_unapproved_fetch("fetch_url");
@@ -14245,6 +14268,7 @@ fn download_url<S: Sink, C: Confirmer>(
     if let Some(refusal) = fetch_not_approved(
         policy,
         confirmer,
+        None,
         "download_url",
         &url,
         &host,

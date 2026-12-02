@@ -17,9 +17,10 @@ use crate::protocol::Event;
 use crate::wire;
 use bravebot_agent::aside::Fork;
 use bravebot_agent::confirm::{
-    CallDecision, Confirmer, Decision, ExposureRequest, FetchRequest, HookRequest, HostRequest,
-    ManifestRequest, McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest,
-    ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
+    CallDecision, Confirmer, Decision, ExposureRequest, FetchDecision, FetchRequest, HookRequest,
+    HostRequest, ManifestRequest, McpCallRequest, MoveRequest, OutputRequest, RunDecision,
+    RunRequest, ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision,
+    WriteRequest,
 };
 use bravebot_agent::report::{self, Activity, CallId, Landing, Phase, Reporter, Shown, Why};
 use bravebot_core::ask::{Answer, AnswerMemo, Asking};
@@ -129,7 +130,7 @@ pub enum Reply {
     Output(Decision),
     Vouch(Decision),
     Vet(Decision),
-    Fetch(Decision),
+    Fetch(FetchDecision),
     Server(Decision),
     Manifest(Decision),
     Exposure(Decision),
@@ -177,10 +178,10 @@ impl Reply {
     pub fn decision(&self) -> Option<Decision> {
         match self {
             Reply::Write(write) => Some(write.decision),
+            Reply::Fetch(fetch) => Some(fetch.decision),
             Reply::Output(decision)
             | Reply::Vouch(decision)
             | Reply::Vet(decision)
-            | Reply::Fetch(decision)
             | Reply::Server(decision)
             | Reply::Manifest(decision)
             | Reply::Exposure(decision)
@@ -209,7 +210,7 @@ impl Kind {
             Kind::Output => Reply::Output(Decision::Reject),
             Kind::Vouch => Reply::Vouch(Decision::Reject),
             Kind::Vet => Reply::Vet(Decision::Reject),
-            Kind::Fetch => Reply::Fetch(Decision::Reject),
+            Kind::Fetch => Reply::Fetch(FetchDecision::once(Decision::Reject)),
             Kind::Server => Reply::Server(Decision::Reject),
             Kind::Manifest => Reply::Manifest(Decision::Reject),
             Kind::Exposure => Reply::Exposure(Decision::Reject),
@@ -1189,10 +1190,18 @@ impl Confirmer for BridgeConfirmer {
     /// consent to that one request: what comes back stays quarantined whatever is answered, and
     /// nothing is remembered, so the next fetch asks again (FETCH-1, FETCH-3).
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
+        self.confirm_fetch_for_the_session(request).decision
+    }
+
+    /// A window may keep the host for the session (FETCH-3) where the agent says the question may
+    /// keep it. A keep that arrives for a question that did not offer it is read as the one-time
+    /// yes it also is, so a window cannot widen an answer its card did not offer.
+    fn confirm_fetch_for_the_session(&mut self, request: &FetchRequest) -> FetchDecision {
         // A redirect's address is a remote server's choice, which a device is not shown, so the
         // question waits only on a connection that is not one.
         let mut asked = None;
-        let decision = self
+        let may_keep = request.may_keep_host;
+        let answered = self
             .ask_where(
                 Kind::Fetch,
                 request.redirected_from.is_some(),
@@ -1202,10 +1211,15 @@ impl Confirmer for BridgeConfirmer {
                     wire::fetch_request(id, request)
                 },
             )
-            .filter(|reply| reply.kind() == Kind::Fetch)
-            .and_then(|reply| reply.decision())
-            .unwrap_or(Decision::Reject);
-        if decision == Decision::Approve {
+            .filter(|reply| reply.kind() == Kind::Fetch);
+        let decision = match answered {
+            Some(Reply::Fetch(decision)) if decision.keep_host && !may_keep => {
+                FetchDecision::once(decision.decision)
+            }
+            Some(Reply::Fetch(decision)) => decision,
+            _ => FetchDecision::once(Decision::Reject),
+        };
+        if decision.decision == Decision::Approve {
             self.granted(crate::widening::Grant::Fetch, asked);
         }
         decision

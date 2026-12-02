@@ -4432,6 +4432,7 @@ mod tests {
             host: "example.invalid".to_string(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         });
         let gates: Vec<_> = unattended.declined().iter().map(|d| d.gate).collect();
         assert_eq!(gates, ["manifest_plan", "web_fetch"]);
@@ -4483,6 +4484,7 @@ mod tests {
             host: "example.invalid".to_string(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         });
         unattended.confirm_run(&run);
         unattended.confirm_manifest(&a_plan());
