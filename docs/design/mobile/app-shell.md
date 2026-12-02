@@ -1,10 +1,10 @@
 # Mobile app shell
 
-Status: not built. This page is what the native shells of the [native client track](implementation-plan.md#native-client-track) implement: Compose on Android, and UIKit on iPhone and iPad, over one Rust core. Where it and the native track differ, the native track governs. A connection whose answers are empty (a `read` grant) offers no send, cancel or answer (N4), and pairing, the kept pairing and pending-send records, and the wide-window layout are in the track's scope (N2, N5, N6).
+Status: not built. This page is what the native apps of the [remaining work](implementation-plan.md#remaining-work-in-order) implement: Compose on Android, and UIKit on iPhone and iPad, over one Rust core. Where it and the plan differ, the plan governs. A connection whose answers are empty (a `read` grant) offers no send, cancel or answer, and pairing, the kept pairing and pending-send records, and the wide-window layout are in the plan's scope.
 
 ## Purpose
 
-The shell is the phone app: a chat screen with a transcript, composer and approval card, a drawer that lists sessions, and a drawer that lists the calls a session made. Its screens draw a state the Rust core computes (N4), and they never depend on which target is behind it, so a target is added without changing the screens.
+The shell is the phone app: a chat screen with a transcript, composer and approval card, a drawer that lists sessions, and a drawer that lists the calls a session made. Its screens draw a state the Rust core computes, and they never depend on which target is behind it, so a target is added without changing the screens.
 
 ## Behavior
 
@@ -70,7 +70,7 @@ On a narrow window the sessions list and Calls made are drawers. On a wide windo
 
 ## Rendering untrusted text
 
-Escaping and the reading of approval payloads are the Rust core's ([N3](implementation-plan.md#native-client-track)), from `bravebot_core::invisible` and LAYER-3's marking rules, so neither platform keeps a copy. Native marking and label drawing are tested on each platform, since the desktop's DOM tests do not cover them ([LAYER-5](../../specs/layering.md#LAYER-5)).
+Escaping and the reading of approval payloads are the Rust core's ([work out each screen's content in Rust](implementation-plan.md#2-work-out-each-screens-content-in-rust)), from `bravebot_core::invisible` and LAYER-3's marking rules, so neither platform keeps a copy. Native marking and label drawing are tested on each platform, since the desktop's DOM tests do not cover them ([LAYER-5](../../specs/layering.md#LAYER-5)).
 
 ## Dependencies
 
