@@ -933,7 +933,6 @@ fn no_build_or_release_command_passes_a_seam_or_all_features_but_the_lint_runs_b
         "ui/scripts/build-bridge.sh",
         "ui/package.json",
         "ui/README.md",
-        "mobile/package.json",
         "npm/scripts/stage-platform-package.js",
         "extension/package.json",
         "packages/agent-client/package.json",
@@ -1417,7 +1416,7 @@ fn the_command_walk_reads_a_file_whatever_it_is_called_and_leaves_out_what_the_c
         "{} files were read, so this walk would pass by reading almost nothing",
         paths.len()
     );
-    for extension in ["css", "svg", "html", "ftl", "txt", "properties", "xml"] {
+    for extension in ["css", "svg", "html", "ftl", "txt"] {
         assert!(
             paths
                 .iter()

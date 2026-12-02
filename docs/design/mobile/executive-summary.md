@@ -39,7 +39,7 @@ flowchart TD
     SN1["N1 · Wire types<br/>Built"]
     SN1b["N2–N4 · Rust core<br/>Client, desktop on it, presenter"]
     SN2["N5–N6 · Native shells<br/>Compose and UIKit, first shell before 7"]
-    SN7["N7 · Retire mobile/"]
+    SN7["N7 · The phone back in the specs"]
     S5b["5b · Parallel<br/>Integrate the desktop app<br/>Supported prototype sessions"]
     S1 --> S3 --> S3d --> S4 --> S6 --> SN2 --> S7 --> S8
     SN2 --> SN7

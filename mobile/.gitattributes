@@ -1,2 +1,0 @@
-# The Windows batch wrapper keeps CRLF on checkout; git stores it with LF.
-android/gradlew.bat text eol=crlf

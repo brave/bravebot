@@ -305,8 +305,8 @@ class Session implements AgentSession {
 /**
  * A new id for one send. The bridge refuses a send without one, and a later step reads a repeated
  * id as the same send again. It needs only to differ from the session's other sends, so the time
- * and 64 random bits are enough, and neither React Native nor this package's common code has
- * `crypto.randomUUID` to rely on.
+ * and 64 random bits are enough, and this package's common code, which runs with no Node or DOM
+ * globals, has no `crypto.randomUUID` to rely on.
  */
 function newMessageId(): string {
   const random = (): string => Math.floor(Math.random() * 2 ** 32).toString(36)
