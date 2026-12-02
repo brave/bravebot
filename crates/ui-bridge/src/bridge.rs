@@ -6095,6 +6095,7 @@ fn work(work: Work) {
         &session,
         &project,
         &mcp_requested,
+        &permission_mode,
         &mut confirmer,
         &cancel,
     );
@@ -6205,9 +6206,9 @@ fn work(work: Work) {
     // Where this turn begins, in the recounted conversation the record's boundaries are offsets into.
     let begins = state.conversation.recounted().len();
     // Wrapped here and not before the servers start. Their questions go through `servers::Asker`,
-    // which no mode a window can choose answers: only bypassing does (SERVERS-13), and a window
-    // cannot reach it. The screening value is the task's, so the confirmer and the tools that fill
-    // in a verdict read the same answer.
+    // which `Confining` does not answer: `start_mcp` reads the mode for them (SERVERS-13). The
+    // screening value is the task's, so the confirmer and the tools that fill in a verdict read the
+    // same answer.
     let mut confining = Confining::new(&mut confirmer, permission_mode.clone(), task.auto_vetting);
     open_rewind_point(&mut state, &workspace, &prompt);
     #[cfg(test)]
@@ -6546,17 +6547,30 @@ fn end_the_session(state: &Mutex<State>) {
 /// The one place the desktop starts them, so a turn and a plan run start them the same way and the
 /// second of the two finds them started. A start stopped part way leaves the session unstarted, and
 /// the next turn or run asks again. Returns `None` where no server is held.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "start_mcp's, with the state that holds the servers"
+)]
 pub(crate) fn session_servers(
     state: &mut State,
     emitter: &Emitter,
     session: &str,
     project: &Path,
     requested: &[(PathBuf, String)],
+    permission_mode: &LiveMode,
     confirmer: &mut BridgeConfirmer,
     cancel: &Cancel,
 ) -> Option<bravebot_agent::mcp::Session> {
     if matches!(state.mcp, Mcp::Unstarted)
-        && let Some(started) = start_mcp(emitter, session, project, requested, confirmer, cancel)
+        && let Some(started) = start_mcp(
+            emitter,
+            session,
+            project,
+            requested,
+            permission_mode,
+            confirmer,
+            cancel,
+        )
     {
         state.mcp = Mcp::Started(started);
     }
@@ -6578,11 +6592,15 @@ pub(crate) fn session_servers(
 /// the turn or run says nothing else while it waits, and `mcp.started` after, naming what started
 /// and saying why each other request did not. `None` where the turn or run was stopped part way,
 /// which starts nothing and leaves the servers to the next one, so a stop is not read as a no.
+///
+/// Bypassing answers the question about a server a person declared, as it does in the terminal
+/// (SERVERS-13). The mode is read once, as the servers start, and every other mode asks the window.
 fn start_mcp(
     emitter: &Emitter,
     session: &str,
     project: &Path,
     requested: &[(PathBuf, String)],
+    permission_mode: &LiveMode,
     confirmer: &mut BridgeConfirmer,
     cancel: &Cancel,
 ) -> Option<Option<bravebot_agent::mcp::Session>> {
@@ -6598,7 +6616,10 @@ fn start_mcp(
     let reached = bravebot_agent::servers::reach_requested(
         requested.to_vec(),
         project,
-        bravebot_agent::servers::Asking::Person,
+        match permission_mode.get() {
+            PermissionMode::Bypass => bravebot_agent::servers::Asking::Bypass,
+            _ => bravebot_agent::servers::Asking::Person,
+        },
         confirmer,
         bravebot_sandbox::Stream::Null,
     );
@@ -9204,6 +9225,10 @@ mod published_tests;
 #[cfg(test)]
 #[path = "project_questions_tests.rs"]
 mod project_questions_tests;
+
+#[cfg(test)]
+#[path = "server_questions_tests.rs"]
+mod server_questions_tests;
 
 #[cfg(test)]
 #[path = "memory_list_tests.rs"]

@@ -1777,6 +1777,8 @@ not say beside each one whether it started unasked because of the mode.
 `verified-by: bravebot_agent::servers::plugin_tests::nothing_but_a_yes_to_that_server_approves_it`
 `verified-by: bravebot_agent::servers::a_server_started_in_bypass_gets_the_named_variables_and_the_stored_values_and_no_more`
 `verified-by: bravebot_tui::status::under_bypass_the_report_names_the_mode_and_lists_each_started_server_without_a_mark`
+`verified-by: bravebot_ui_bridge::server_questions_tests::bypass_alone_answers_the_server_question_of_a_turn`
+`verified-by: bravebot_ui_bridge::server_questions_tests::bypass_alone_answers_the_server_question_of_a_manifest_run`
 
 <a id="SERVERS-14"></a>
 ### SERVERS-14: what is reachable is visible without running anything
