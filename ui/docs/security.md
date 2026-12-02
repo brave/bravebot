@@ -72,7 +72,7 @@ records that. The check reads the file's name and mode and no other metadata.
 `scripts/open-in-app.test.mjs` holds this.
 Every call to `shell.openExternal`, `shell.openPath` and `shell.showItemInFolder` in `src/main` goes
 through `src/main/external-open.ts`, which deletes `BROWSER`, `GIO_LAUNCH_DESKTOP`, the four `XDG_`
-directories, `XDG_CACHE_HOME` and the GIO, Qt and KDE names of `OPENER_SELECTORS` (sixteen in all,
+directories, `XDG_CACHE_HOME` and the GIO, GVfs, Qt and KDE names of `OPENER_SELECTORS` (seventeen in all,
 the names in the opener's table in [SANDBOX-30](../../docs/specs/sandboxing.md#SANDBOX-30); the
 terminal client's list in `crates/tui/src/opener.rs` has the same names and also `HOME`,
 `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the eleven Windows names of the `rundll32` start, which the
@@ -115,7 +115,7 @@ the account's passwd home. The opener through Electron under a GNOME session wit
 the bus has not been run.
 `scripts/external-open.test.mjs` holds this against a stub of `shell`, and
 `scripts/external-open-electron.test.mjs` holds it against Electron itself on Linux, where the
-launcher it starts is a script that records which of the sixteen names it was started with. The
+launcher it starts is a script that records which of the seventeen names it was started with. The
 Electron test has a case for `openExternal` and `openPath` and a case for `showItemInFolder`. Both
 passed on Linux, and were not skipped, in CI run 43104226342 (the `Front end` job,
 `make check-ui-build`, on `ubuntu-latest` with `xvfb`, `libgtk-3-0`, `libnss3` and

@@ -7,7 +7,7 @@
 // `GIO_EXTRA_MODULES` and `GIO_MODULE_DIR`, and `kde-open` loads Qt plug-ins and a service cache.
 // A program a person approved with
 // `run` may have written what those name. `shell` is stubbed here and records, for each call, which
-// of the sixteen names were still set, and which of the eleven Windows names (`ShellExecute` expands
+// of the seventeen names were still set, and which of the eleven Windows names (`ShellExecute` expands
 // them in a handler's command) were set when the call was made and when the stub reads them, a few
 // milliseconds after the call has returned its promise, as Electron's own start does on Windows.
 import test from 'node:test'
@@ -20,7 +20,7 @@ import { buildSync } from 'esbuild'
 const require = createRequire(import.meta.url)
 const NAMES = [
   'BROWSER', 'GIO_LAUNCH_DESKTOP', 'XDG_DATA_HOME', 'XDG_DATA_DIRS', 'XDG_CONFIG_HOME', 'XDG_CONFIG_DIRS',
-  'XDG_CACHE_HOME', 'GIO_EXTRA_MODULES', 'GIO_MODULE_DIR', 'QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QT_QPA_PLATFORMTHEME',
+  'XDG_CACHE_HOME', 'GIO_EXTRA_MODULES', 'GIO_MODULE_DIR', 'GVFS_MOUNTABLE_DIR', 'QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QT_QPA_PLATFORMTHEME',
   'QT_QPA_GENERIC_PLUGINS', 'QT_QPA_PLATFORM', 'QT_STYLE_OVERRIDE', 'KDESYCOCA',
 ]
 
@@ -77,7 +77,7 @@ function planted() {
   calls.length = 0
 }
 
-test('the sixteen names are the ones the opener scripts read', () => {
+test('the seventeen names are the ones the opener scripts read', () => {
   // The fault is a list that drops one, or that adds `PATH`, which the opener's own reduced search
   // path already covers and which every other program needs.
   assert.deepEqual([...OPENER_SELECTORS].sort(), [...NAMES].sort())
