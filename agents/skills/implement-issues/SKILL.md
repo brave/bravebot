@@ -5,8 +5,8 @@ description:
   request with one commit for each item, and keep going until the pull request closes each of
   them. Takes issue numbers, links and search queries separated by commas. Items that are related
   share a worktree, the others get worktrees of their own, and the commits are combined on one
-  branch. A worker subagent does each group's work, and a verifier checks it against a checklist
-  written first, until no requirement is unmet. A dependency a requirement needs is added with a
+  branch. A worker subagent does the work of each group, and a verifier checks it against a
+  checklist written first, until no requirement is unmet. A dependency a requirement needs is added with a
   one-time hook bypass that the top of the pull request states. Choices a maintainer could reject
   are listed at the top of the pull request. Review comments are handled afterwards with pr-fix.
   Triggers on: /implement-issues <issues or query>, work through this label, one pull request for
