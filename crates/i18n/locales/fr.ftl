@@ -2385,11 +2385,11 @@ run-remember-every-session =
 # l'enregistrement. Le nom sous la première ligne est la portée en mots, et les deux lignes suivantes
 # disent ce qu'elle couvre et ce qui reste fixe.
 run-remember-scope-explained = s : ne plus rien demander pour cela, dans ce répertoire, à partir de maintenant :
-run-remember-scope-read-covers = elle couvre l'affichage et la liste des pull requests et des issues, et la lecture du diff, des vérifications, des fichiers, des revues et des commentaires d'une pull request et des commentaires d'une issue, avec n'importe quel numéro
-run-remember-scope-runs-covers = elle couvre la liste des exécutions de workflow, des versions et des étiquettes du dépôt
+run-remember-scope-read-covers = elle couvre l'affichage et la liste des pull requests et des issues, la lecture du diff, des vérifications, des fichiers, des revues, des commentaires et des fils de revue d'une pull request et des commentaires d'une issue, avec n'importe quel numéro, et les options --json, --limit, --state et --comments dans n'importe quel ordre
+run-remember-scope-runs-covers = elle couvre la liste des exécutions de workflow, des versions et des étiquettes du dépôt, et l'affichage d'une exécution et du journal de ses étapes en échec, avec les options --json et --limit dans n'importe quel ordre
 run-remember-scope-triage-covers = elle couvre la fermeture et la réouverture d'une pull request ou d'une issue, avec n'importe quel numéro
-run-remember-scope-read-fixed = tout le reste est toujours demandé : un autre dépôt, une autre option, et tout ce qui écrit
-run-remember-scope-triage-fixed = tout le reste est toujours demandé : un autre dépôt, une autre option, les commentaires, les revues, les modifications et les fusions
+run-remember-scope-read-fixed = tout le reste est toujours demandé : un autre dépôt, toute autre option comme --jq ou --web, et tout ce qui écrit
+run-remember-scope-triage-fixed = tout le reste est toujours demandé : un autre dépôt, toute autre option, les commentaires, les revues, les modifications et les fusions
 run-remember-scope-one-entry = elle est enregistrée comme une seule entrée dans le même fichier, et supprimer cette ligne reprend tout
 run-pattern-varies =
     ces arguments diffèrent de ceux qui vous ont déjà été soumis : aucune touche ici n'arrête la question

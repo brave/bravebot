@@ -283,7 +283,7 @@ replace: && crate::compare::same_routes(held_routes, routes) => && true
 
 mutation: RememberedStep::matches covers a step under any arguments
 file: crates/core/src/remembered.rs
-replace: && every_arg_admits(held_args, args) => && true
+replace: && every_arg_admits(held_args, &args[..held_args.len()]) => && true
 
 mutation: Shape::matches covers a line joined another way
 file: crates/core/src/remembered.rs
@@ -1041,3 +1041,35 @@ replace: self.reads(windows) > other.reads(windows), => self.reads(windows) < ot
 mutation: SandboxMode::is_looser_than reads a mode no looser as looser, so a managed pin refuses the mode it pins
 file: crates/sandbox-rules/src/mode.rs
 replace: self.looser_than(other).is_some() => self.looser_than(other).is_none()
+
+mutation: RememberedStep::matches covers a step with anything after its arguments
+file: crates/core/src/remembered.rs
+replace: && options_admit(held_options, &args[held_args.len()..]) => && true
+
+mutation: options_admit_from reads an option as usable twice
+file: crates/core/src/remembered.rs
+replace: let named = !used[at] => let named = true
+
+mutation: options_admit_from reads an option's flag as any argument
+file: crates/core/src/remembered.rs
+replace: && crate::compare::same_text(&held[at].flag, &seen[from]) => && true
+
+mutation: options_admit_from reads any value as one its option admits
+file: crates/core/src/remembered.rs
+replace: && (!takes || (from + 1 < seen.len() && held[at].value.admits(&seen[from + 1]))); => && (!takes || from + 1 < seen.len());
+
+mutation: every_required_used reads a missing required option as used
+file: crates/core/src/remembered.rs
+replace: if held[at].required && !used[at] { => if false {
+
+mutation: OptionValue::admits reads a list of fields as any text
+file: crates/core/src/remembered.rs
+replace: crate::compare::is_field_list(seen) => true
+
+mutation: one_of reads any text as one of the list
+file: crates/core/src/remembered.rs
+replace: if crate::compare::same_text(texts[at].as_str(), seen) { => if true {
+
+mutation: RememberedArg::admits lets an id slot admit any text
+file: crates/core/src/remembered.rs
+replace: // Digits only, as a number slot is, with a larger bound. => Self::Id => true,

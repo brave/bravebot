@@ -36,7 +36,8 @@
 
 use bravebot_core::command::{Route, Spelling};
 use bravebot_core::remembered::{
-    Remembered, RememberedArg, RememberedLine, RememberedStep, Scope, Shape, scopes,
+    OptionValue, Remembered, RememberedArg, RememberedLine, RememberedOption, RememberedStep,
+    Scope, Shape, scopes,
 };
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -405,8 +406,79 @@ struct WrittenStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     started_as: Option<WrittenPath>,
     args: Vec<WrittenArg>,
+    /// The options a scope's line may be given after its arguments, in any order. Written only
+    /// where there are any, so a line `r` recorded reads as it always did, and a build that does not
+    /// know the field refuses an entry holding it rather than reading its line without its options.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    options: Vec<WrittenOption>,
     environment: Vec<(String, String)>,
     routes: Vec<WrittenRoute>,
+}
+
+/// An option as it is spelled on disk: its flag, what it admits after the flag, and whether the line
+/// must carry it. A kind this build does not know fails to read, so the entry covers nothing.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenOption {
+    flag: String,
+    value: WrittenOptionValue,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    required: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "text",
+    rename_all = "kebab-case",
+    deny_unknown_fields
+)]
+enum WrittenOptionValue {
+    Flag,
+    Literal(String),
+    Integer,
+    Id,
+    Fields,
+    OneOf(Vec<String>),
+}
+
+impl From<&RememberedOption> for WrittenOption {
+    fn from(option: &RememberedOption) -> Self {
+        let RememberedOption {
+            flag,
+            value,
+            required,
+        } = option;
+        Self {
+            flag: flag.clone(),
+            value: match value {
+                OptionValue::Flag => WrittenOptionValue::Flag,
+                OptionValue::Literal(text) => WrittenOptionValue::Literal(text.clone()),
+                OptionValue::Number => WrittenOptionValue::Integer,
+                OptionValue::Id => WrittenOptionValue::Id,
+                OptionValue::Fields => WrittenOptionValue::Fields,
+                OptionValue::OneOf(texts) => WrittenOptionValue::OneOf(texts.clone()),
+            },
+            required: *required,
+        }
+    }
+}
+
+impl WrittenOption {
+    fn into_option(self) -> RememberedOption {
+        RememberedOption {
+            flag: self.flag,
+            value: match self.value {
+                WrittenOptionValue::Flag => OptionValue::Flag,
+                WrittenOptionValue::Literal(text) => OptionValue::Literal(text),
+                WrittenOptionValue::Integer => OptionValue::Number,
+                WrittenOptionValue::Id => OptionValue::Id,
+                WrittenOptionValue::Fields => OptionValue::Fields,
+                WrittenOptionValue::OneOf(texts) => OptionValue::OneOf(texts),
+            },
+            required: self.required,
+        }
+    }
 }
 
 /// One argument as it is spelled on disk.
@@ -438,6 +510,7 @@ struct WrittenSlot {
 #[serde(rename_all = "kebab-case")]
 enum WrittenSlotKind {
     Integer,
+    Id,
     IntegerBetween,
 }
 
@@ -447,6 +520,11 @@ impl From<&RememberedArg> for WrittenArg {
             RememberedArg::Literal(text) => Self::Text(text.clone()),
             RememberedArg::Number => Self::Slot(WrittenSlot {
                 slot: WrittenSlotKind::Integer,
+                before: None,
+                after: None,
+            }),
+            RememberedArg::Id => Self::Slot(WrittenSlot {
+                slot: WrittenSlotKind::Id,
                 before: None,
                 after: None,
             }),
@@ -469,6 +547,11 @@ impl WrittenArg {
                 before: None,
                 after: None,
             }) => Some(RememberedArg::Number),
+            Self::Slot(WrittenSlot {
+                slot: WrittenSlotKind::Id,
+                before: None,
+                after: None,
+            }) => Some(RememberedArg::Id),
             Self::Slot(WrittenSlot {
                 slot: WrittenSlotKind::IntegerBetween,
                 before: Some(before),
@@ -578,6 +661,7 @@ impl From<&RememberedStep> for WrittenStep {
             resolved,
             started_as,
             args,
+            options,
             environment,
             routes,
         } = step;
@@ -586,6 +670,7 @@ impl From<&RememberedStep> for WrittenStep {
             resolved: WrittenPath::of(resolved),
             started_as: (started_as != resolved).then(|| WrittenPath::of(started_as)),
             args: args.iter().map(WrittenArg::from).collect(),
+            options: options.iter().map(WrittenOption::from).collect(),
             environment: environment.clone(),
             routes: routes.iter().map(WrittenRoute::from).collect(),
         }
@@ -665,6 +750,11 @@ impl WrittenStep {
                 .into_iter()
                 .map(WrittenArg::into_arg)
                 .collect::<Option<Vec<_>>>()?,
+            options: self
+                .options
+                .into_iter()
+                .map(WrittenOption::into_option)
+                .collect(),
             environment: self.environment,
             routes: self
                 .routes
@@ -1306,7 +1396,82 @@ mod tests {
         assert_eq!(held.answered_in, "yesterday");
         assert_eq!(held.scope.repository, "brave/bravebot");
         assert_eq!(held.scope.kind, scopes::Kind::ReadPullRequestsAndIssues);
-        assert_eq!(held.scope.lines.len(), 15, "every line of the read group");
+        assert_eq!(held.scope.lines.len(), 14, "every line of the read group");
+    }
+
+    /// RUN-20: a scope's options are written beside its arguments and read back as they were, so a
+    /// line with its options in another order is covered after a restart. A line `r` records is
+    /// written without the field, as an earlier build wrote it, and a record from a build that knew
+    /// no options reads back as its group and covers what it covered then.
+    #[test]
+    fn a_scopes_options_are_written_and_read_back_and_an_earlier_record_still_reads() {
+        let scratch = Scratch::new("remembered-scope-options");
+        let store = scratch.store("/work");
+        store.remember_scope(&scoped(&plain_view("1081")), "today");
+        let written = std::fs::read_to_string(store.path()).unwrap();
+        assert!(
+            written.contains(r#"{"flag":"--repo","value":{"kind":"literal","text":"brave/bravebot"},"required":true}"#),
+            "{written}"
+        );
+        assert!(
+            written.contains(r#"{"flag":"--json","value":{"kind":"fields"}}"#),
+            "{written}"
+        );
+        let read = store.read();
+        let mut reordered = plain_view("1082");
+        if let Steps::Pipeline(steps) = &mut reordered.steps {
+            steps[0].args = [
+                "pr",
+                "view",
+                "1082",
+                "--json",
+                "body",
+                "--repo",
+                "brave/bravebot",
+            ]
+            .map(String::from)
+            .to_vec();
+        }
+        assert!(
+            read.covers(&reordered),
+            "a line with its options reordered was asked about"
+        );
+
+        let line = scratch.store("/elsewhere");
+        line.remember(&RememberedLine::of(&plain_view("7")), "today");
+        let exact = std::fs::read_to_string(line.path()).unwrap();
+        assert!(!exact.contains("options"), "{exact}");
+
+        // What a build that knew no options wrote: `--repo` and the repository as arguments.
+        let mut earlier: serde_json::Value = serde_json::from_str(written.trim()).unwrap();
+        for line in earlier["lines"].as_array_mut().unwrap() {
+            let step = &mut line["steps"]["steps"][0];
+            let options = step.as_object_mut().unwrap().remove("options");
+            let carries_repo = options.is_some_and(|options| {
+                options
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|option| option["flag"] == "--repo")
+            });
+            if carries_repo {
+                let args = step["args"].as_array_mut().unwrap();
+                args.push(serde_json::json!("--repo"));
+                args.push(serde_json::json!("brave/bravebot"));
+            }
+        }
+        std::fs::write(store.path(), format!("{earlier}\n")).unwrap();
+        let read = store.read();
+        assert_eq!(
+            read.scopes().count(),
+            1,
+            "the earlier record was not read back"
+        );
+        assert!(read.covers(&plain_view("1082")));
+        assert!(
+            !read.covers(&reordered),
+            "an earlier record covered an option it never held"
+        );
     }
 
     /// RUN-20: two directories whose names reduce to one key share a file, so the directory written
@@ -1414,13 +1579,30 @@ mod tests {
         let written = std::fs::read_to_string(store.path()).expect("the record");
         let untouched: serde_json::Value = serde_json::from_str(written.trim()).expect("json");
         type Edit = fn(&mut serde_json::Value);
-        let edits: [(&str, Edit); 10] = [
+        let edits: [(&str, Edit); 13] = [
             ("no lines", |v| v["lines"] = serde_json::json!([])),
             ("a sub-command that writes", |v| {
                 v["lines"][0]["steps"]["steps"][0]["args"][1] = serde_json::json!("merge")
             }),
             ("a line on another repository", |v| {
-                v["lines"][0]["steps"]["steps"][0]["args"][4] = serde_json::json!("other/repo")
+                v["lines"][0]["steps"]["steps"][0]["options"][0]["value"]["text"] =
+                    serde_json::json!("other/repo")
+            }),
+            ("a required option made optional", |v| {
+                v["lines"][0]["steps"]["steps"][0]["options"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("required");
+            }),
+            ("an option the table does not list", |v| {
+                v["lines"][0]["steps"]["steps"][0]["options"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(serde_json::json!({"flag": "--jq", "value": {"kind": "fields"}}))
+            }),
+            ("an option whose value is freed", |v| {
+                v["lines"][0]["steps"]["steps"][0]["options"][0]["value"] =
+                    serde_json::json!({"kind": "fields"})
             }),
             ("a name for another repository", |v| {
                 v["repository"] = serde_json::json!("other/repo")
