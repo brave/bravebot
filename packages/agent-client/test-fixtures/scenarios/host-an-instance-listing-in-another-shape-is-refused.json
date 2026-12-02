@@ -1,0 +1,22 @@
+{
+  "name": "host-an-instance-listing-in-another-shape-is-refused",
+  "description": "An instance listing with no instance, a session state the host does not have, no answers, or an answer kind it does not give is a protocol error.",
+  "steps": [
+    {"start": "i0", "call": "instance"},
+    {"expectRequest": "instance", "method": "instance.info", "params": {}},
+    {"send": [{"id": "$instance", "ok": {"sessions": [], "answers": []}}]},
+    {"await": "i0", "error": {"name": "ProtocolError"}},
+    {"start": "i1", "call": "instance"},
+    {"expectRequest": "instance", "method": "instance.info", "params": {}},
+    {"send": [{"id": "$instance", "ok": {"instance": "run-1", "sessions": [{"session": "s7", "state": "gone", "working": false, "attached": false}], "answers": []}}]},
+    {"await": "i1", "error": {"name": "ProtocolError"}},
+    {"start": "i2", "call": "instance"},
+    {"expectRequest": "instance", "method": "instance.info", "params": {}},
+    {"send": [{"id": "$instance", "ok": {"instance": "run-1", "sessions": []}}]},
+    {"await": "i2", "error": {"name": "ProtocolError"}},
+    {"start": "i3", "call": "instance"},
+    {"expectRequest": "instance", "method": "instance.info", "params": {}},
+    {"send": [{"id": "$instance", "ok": {"instance": "run-1", "sessions": [], "answers": ["write"]}}]},
+    {"await": "i3", "error": {"name": "ProtocolError"}}
+  ]
+}

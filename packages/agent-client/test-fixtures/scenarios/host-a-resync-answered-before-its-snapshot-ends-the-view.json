@@ -1,0 +1,18 @@
+{
+  "name": "host-a-resync-answered-before-its-snapshot-ends-the-view",
+  "description": "The host writes the snapshot before the resync answer, so a view still waiting when the answer arrives ends as a sequence gap.",
+  "steps": [
+    {"start": "a", "call": "createSession", "args": {"workspace": "work"}},
+    {"expectRequest": "info", "method": "agent.info", "params": {}},
+    {"send": [{"id": "$info", "ok": {"build": "build-1", "version": "0.24.0", "configured": true, "defaultModel": "stub-model", "capabilities": {"sessionView": {"version": 1, "start": "session.view.start", "scope": "fresh_session", "approvals": ["confirm", "run", "fetch", "ask"], "resync": "session.view.resync", "retainedRows": 256}, "actionTargets": {"version": 1, "questionIds": "session", "cancel": "expected_target", "trust": "once"}}}}]},
+    {"expectRequest": "new", "method": "session.new", "params": {"directory": "/work"}},
+    {"send": [{"id": "$new", "ok": {"session": "s1"}}]},
+    {"expectRequest": "view", "method": "session.view.start", "params": {"session": "s1", "version": 1}},
+    {"send": [{"event": "session.view.initial", "session": "s1", "data": {"sequence": 0, "turn": 1, "target": 1, "status": "running", "pending": null, "rows": []}}, {"id": "$view", "ok": {"version": 1}}]},
+    {"await": "a", "bindSession": "a"},
+    {"send": [{"event": "session.view.update", "session": "s1", "data": {"sequence": 1, "turn": 1, "target": 1, "status": "running", "pending": null, "rows": [{"id": 1, "turn": 1, "kind": "narration", "event": null, "data": "row 1", "resolved": false}], "omitted": 0}}, {"event": "session.view.update", "session": "s1", "data": {"sequence": 3, "turn": 1, "target": 1, "status": "running", "pending": null, "rows": [{"id": 3, "turn": 1, "kind": "narration", "event": null, "data": "row 3", "resolved": false}], "omitted": 0}}]},
+    {"expectRequest": "resync", "method": "session.view.resync", "params": {"session": "s1"}},
+    {"send": [{"id": "$resync", "ok": {"version": 1, "sequence": 3, "omitted": 0}}]},
+    {"expectView": "a", "sequence": 1, "ended": {"reason": "sequence_gap"}}
+  ]
+}

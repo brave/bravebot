@@ -886,7 +886,7 @@ check-agent-client:
 # platform SDK, so this runs on Linux and macOS alike. It fails on a warning, so a crate the phone
 # links stays clean for those targets as well as the host's.
 MOBILE_TARGETS := aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
-MOBILE_CRATES := bravebot-view-wire
+MOBILE_CRATES := bravebot-view-wire bravebot-session-client
 .PHONY: check-mobile
 check-mobile:
 	rustup target add $(MOBILE_TARGETS)

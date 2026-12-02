@@ -277,3 +277,139 @@ fn a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked
         .count();
     assert_eq!(denials, 1, "{:?}", sink.events());
 }
+
+/// What `dispatch` answers when a delegate of `kind_name` calls `name`, how many questions were
+/// put to the confirmer, and how many `delegate_tools` denials the trail holds.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn called_by_a_delegate(
+    name: &str,
+    kind_name: &'static str,
+    confined_to: Option<&[&str]>,
+    may_delegate: bool,
+    in_checkout: bool,
+) -> (String, usize, usize) {
+    let scratch = Scratch::new("delegate-refusal-cases");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let held: &'static CapabilitySet = Box::leak(Box::new(kind(kind_name).capabilities()));
+    let confined: Option<&'static [String]> = confined_to.map(|names| {
+        let names: Vec<String> = names.iter().map(|name| (*name).to_string()).collect();
+        &*Box::leak(names.into_boxed_slice())
+    });
+    let call: ToolCall = serde_json::from_value(serde_json::json!({
+        "id": "a",
+        "function": {
+            "name": name,
+            "arguments": serde_json::json!({ "why": "test" }).to_string()
+        }
+    }))
+    .expect("a call");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "plan");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+        &mut sink,
+    )
+    .expect("policy");
+    let mut confirmer = CountsQuestions::default();
+    let output = with_tools(&workspace, |tools| {
+        tools.delegated = true;
+        tools.confined_to = confined;
+        tools.delegate = Some(DelegateCall {
+            capabilities: held,
+            may_delegate,
+            in_checkout,
+            kind: kind_name,
+        });
+        dispatch(
+            &mut policy,
+            tools,
+            &mut confirmer,
+            &mut crate::report::IgnoreReports,
+            &call,
+        )
+    });
+    let said = told(&mut policy, &output.text);
+    drop(policy);
+    let denials = sink
+        .events()
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::GateBlocked {
+                    gate: "delegate_tools",
+                    ..
+                }
+            )
+        })
+        .count();
+    (said, confirmer.asked, denials)
+}
+
+/// DELEGATE-35. Each way a delegate can name a tool its kind may not call is refused through
+/// `dispatch`: a name no delegate is given, a tool that acts on the person's session,
+/// `spawn_agent` where the delegate may not delegate, `lsp` in a checkout, and a name outside the
+/// definition's `tools:` line. The refusal names the tool and the kind, nobody is asked and the
+/// trail holds one denial.
+///
+/// Rejects: a refusal that covers only the tools a capability lacks, so that one of these names
+/// reaches its arm; one that asks first; one that records no denial or two.
+#[test]
+fn a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_denial() {
+    struct Case {
+        name: &'static str,
+        kind: &'static str,
+        confined_to: Option<&'static [&'static str]>,
+        may_delegate: bool,
+        in_checkout: bool,
+    }
+    let case = |name, kind, confined_to, may_delegate, in_checkout| Case {
+        name,
+        kind,
+        confined_to,
+        may_delegate,
+        in_checkout,
+    };
+    let mut cases: Vec<Case> = Vec::new();
+    for name in NEVER_DELEGATED {
+        cases.push(case(name, "worker", None, true, false));
+    }
+    for name in ["advisor", "message_session", "propose_plan"] {
+        cases.push(case(name, "worker", None, true, false));
+    }
+    cases.push(case("spawn_agent", "worker", None, false, false));
+    cases.push(case("lsp", "checker", None, true, true));
+    cases.push(case(
+        "list_files",
+        "reader",
+        Some(&["read_file"]),
+        true,
+        false,
+    ));
+    cases.push(case("run", "worker", Some(&["read_file"]), true, false));
+
+    for Case {
+        name,
+        kind: kind_name,
+        confined_to,
+        may_delegate,
+        in_checkout,
+    } in cases
+    {
+        let (said, asked, denials) =
+            called_by_a_delegate(name, kind_name, confined_to, may_delegate, in_checkout);
+        assert_eq!(
+            said,
+            format!(
+                "error: the {kind_name} delegate may not call {name}; it can call the other \
+                 tools it was given."
+            ),
+            "{name}"
+        );
+        assert_eq!(asked, 0, "{name}: the refusal came after a question");
+        assert_eq!(denials, 1, "{name}: one denial belongs on the trail");
+    }
+}

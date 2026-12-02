@@ -1,0 +1,31 @@
+{
+  "name": "one-turn",
+  "description": "A session a phone joins on a host: a prompt, a fetched page the agent quarantined, a write it asks to make, and the reply after the person approves. Synthetic: no host sent it.",
+  "steps": [
+    {"on": "agent.info", "lines": [{"id": "$id", "ok": {"build": "recording", "version": "0.24.0", "configured": true, "defaultModel": "stub-model", "capabilities": {"sessionView": {"version": 1, "start": "session.view.start", "scope": "fresh_session", "approvals": ["confirm", "run", "fetch", "ask"], "resync": "session.view.resync", "retainedRows": 256}, "actionTargets": {"version": 1, "questionIds": "session", "cancel": "expected_target", "trust": "once"}}}}]},
+    {"on": "instance.info", "lines": [{"id": "$id", "ok": {"instance": "recording-1", "sessions": [{"session": "s1", "state": "open", "working": true, "attached": false}], "answers": ["confirm"]}}]},
+    {"on": "session.attach", "lines": [
+      {"event": "session.view.snapshot", "session": "s1", "data": {"sequence": 2, "turn": 1, "target": 1, "status": "running", "pending": null, "omitted": 0, "actor": "desktop", "rows": [
+        {"id": 1, "turn": 1, "kind": "prompt", "event": null, "data": {"text": "Summarise the release notes page into notes.md"}, "resolved": false},
+        {"id": 2, "turn": 1, "kind": "quarantined", "event": "quarantined", "data": {"label": "(U,pub)", "origin": "releases.example.test", "text": "Version 2 adds offline mode.", "preview": ["Version 2 adds offline mode."], "reach": "not_the_planner"}, "resolved": false}
+      ]}},
+      {"id": "$id", "ok": {"version": 1, "sequence": 2, "omitted": 0}}
+    ]},
+    {"lines": [
+      {"event": "session.view.update", "session": "s1", "data": {"sequence": 3, "turn": 1, "target": 1, "status": "waiting", "omitted": 0, "actor": "desktop", "pending": {"row": 3, "request": 1, "kind": "confirm", "supported": true, "data": {"request": 1, "path": "notes.md", "label": "(T,priv)"}}, "rows": [
+        {"id": 3, "turn": 1, "kind": "approval", "event": "confirm.request", "data": {"request": 1, "path": "notes.md", "label": "(T,priv)"}, "resolved": false}
+      ]}}
+    ]},
+    {"on": "confirm.reply", "lines": [
+      {"event": "session.view.update", "session": "s1", "data": {"sequence": 4, "turn": 1, "target": 1, "status": "running", "omitted": 0, "actor": "phone", "pending": null, "rows": [
+        {"id": 3, "turn": 1, "kind": "approval", "event": "confirm.request", "data": {"request": 1, "path": "notes.md", "label": "(T,priv)"}, "resolved": true}
+      ]}},
+      {"id": "$id", "ok": {}}
+    ]},
+    {"lines": [
+      {"event": "session.view.update", "session": "s1", "data": {"sequence": 5, "turn": 1, "target": 1, "status": "completed", "omitted": 0, "actor": "phone", "pending": null, "rows": [
+        {"id": 4, "turn": 1, "kind": "reply", "event": "turn.done", "data": {"text": "Wrote notes.md."}, "resolved": false}
+      ]}}
+    ]}
+  ]
+}

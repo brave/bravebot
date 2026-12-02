@@ -647,10 +647,16 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
     state.account.add_request(completion.usage);
     state.account.context_tokens = completion.context_tokens;
     conversation.measured(state.account.context_tokens);
-    reporter.spent(crate::outcome::Spent {
-        timing: state.spent.finish(&state.account),
-        ..state.account
-    });
+    reporter.request_spent(
+        crate::report::Request {
+            usage: completion.usage,
+            from: None,
+        },
+        crate::outcome::Spent {
+            timing: state.spent.finish(&state.account),
+            ..state.account
+        },
+    );
 
     // A reply the ceiling stopped part way through a call, after text. The text is
     // the planner's and goes into the conversation as any answer does; the call was
