@@ -142,6 +142,14 @@ test('a missing executable is reported with the command that builds that profile
   assert.equal(buildProfile(['--platform=win32', '--executables=/stage/amd64']).build, 'make app-bundles-windows')
 })
 
+// `make app-bundles` hands the packager the Mac pair on whatever host it runs on, and the packager
+// builds for the host's platform unless it is told another.
+test('the Makefile asks for the Mac bundles by platform, so that any host builds them', () => {
+  const makefile = readFileSync(fileURLToPath(new URL('../../Makefile', import.meta.url)), 'utf8')
+  const recipe = makefile.slice(makefile.indexOf('\napp-bundles:\n'), makefile.indexOf('\n.PHONY: app-dmg\n'))
+  assert.match(recipe, /node scripts\/package\.mjs .*--platform=darwin /)
+})
+
 // The cross-build writes the Windows pair with the suffix Windows gives an executable, and the
 // bundle carries them under the name they are copied in under, so packaging looking for the
 // unsuffixed names would refuse a pair that is sitting right there.
