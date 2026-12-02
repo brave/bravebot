@@ -7377,6 +7377,56 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// A name typed through this machine's own administrative share opens the file the drive
+    /// path names, and every caller of [`Workspace::trust_key`] (the file tools, a `run`
+    /// redirection's destination, the trust map's lookups) asks the map under that name, so a
+    /// share spelling reaches the key of the drive path and not a key of its own that no rule
+    /// covers (TRUST-4, TRUST-18). The host's answer is given, so this runs on any host: a `run`
+    /// redirection through `\\localhost\C$\...` can only be written on Windows. The same name is
+    /// an ordinary file name where a backslash does not separate, and keeps its spelling.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_name_on_this_machines_own_share_is_asked_of_the_map_as_the_drive_path_it_names() {
+        let root = crate::testutil::scratch_dir("bravebot-own-share-key");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("create scratch");
+        let mut workspace = Workspace::new(&root).expect("workspace");
+        workspace.root = PathBuf::from(r"\\?\C:\work\project");
+
+        let drive_key = workspace.keyed(r"C:\work\project\out.txt", true, None);
+        assert_eq!(
+            drive_key, "out.txt",
+            "the drive spelling was not keyed below the root"
+        );
+        for named in [
+            r"\\localhost\C$\work\project\out.txt",
+            r"\\?\UNC\localhost\C$\work\project\out.txt",
+            r"\\127.0.0.1\C$\work\project\out.txt",
+        ] {
+            assert_eq!(
+                workspace.below_root_where(named, true).as_deref(),
+                Some("out.txt"),
+                "'{named}' was not below the root it lands in"
+            );
+            assert_eq!(
+                workspace.keyed(named, true, None),
+                drive_key,
+                "'{named}' was keyed under a name of its own"
+            );
+        }
+        assert_eq!(
+            workspace.keyed(r"\\localhost\C$\elsewhere\secret.txt", true, None),
+            workspace.keyed(r"C:\elsewhere\secret.txt", true, None),
+            "a file outside the project has one key through either spelling"
+        );
+        assert_eq!(
+            workspace.keyed(r"\\localhost\C$\notes", false, None),
+            r"\\localhost\C$\notes",
+            "a file whose name holds backslashes was keyed as a share"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// What the drive-letter key is for: the project's own answer decides the project and nothing
     /// else on the disk, and a rule about a directory opened by name decides the files in it,
     /// including the project where that directory holds it (TRUST-18). Each would be decided by the
