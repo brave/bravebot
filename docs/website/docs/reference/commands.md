@@ -1906,7 +1906,11 @@ Review $1 for races, with attention to $ARGUMENTS.
   is in both places, the project's own file is used. A file cannot take a command's name, and a file
   whose text begins with a command word or would run an MCP prompt is refused, so no file carries
   out a command.
-- A file that is unreadable, over 64 KiB or empty is refused with a note, and the line stays as typed.
+- Vouching for the directory is not vouching for whatever a turn writes into it later. The file is
+  checked again when you press Enter, so a project's own prompt file a turn has written to since is
+  refused with its path named, and your own file of the same name is not used in its place.
+- A file that is unreadable, over 64 KiB or empty is refused with a note naming the file that was
+  read, and the line stays as typed.
 - Names are not listed or completed.
 
 ## Not a command, but typed in the same place

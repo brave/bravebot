@@ -984,36 +984,50 @@ fn words_after_the_request_command_make_a_prompt() {
     );
 }
 
-/// A session whose prompt directory holds the given files.
-fn with_prompt_files(name: &str, files: &[(&str, &str)]) -> Session {
+/// A fresh scratch directory holding `files`.
+fn prompt_directory(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
     let directory = crate::testutil::scratch_dir(name);
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     for (file, text) in files {
         std::fs::write(directory.join(file), text).unwrap();
     }
+    directory
+}
+
+/// A session whose prompt directory holds the given files.
+fn with_prompt_files(name: &str, files: &[(&str, &str)]) -> Session {
     let mut session = Session::new("none");
-    session.adopt_prompt_files(Some(directory));
+    session.adopt_prompt_files(Some(prompt_directory(name, files)));
     session
 }
 
-/// A session whose home prompt directory holds `home_files` and whose project prompt directory,
-/// adopted as [`Session::adopt_workspace_prompt_files`] would be once the trust map vouches for
-/// it, holds `workspace_files`.
+/// A session whose home prompt directory holds `home_files`, and whose project holds
+/// `project_files` in its own `prompts` directory, settled as the loop settles it once the trust
+/// map vouches for the checkout, with a rule distrusting each path in `distrusted`.
+///
+/// The project's own `prompts` directory is returned, so a test can name the file a refusal names.
 fn with_workspace_prompt_files(
     name: &str,
     home_files: &[(&str, &str)],
-    workspace_files: &[(&str, &str)],
-) -> Session {
+    project_files: &[(&str, &str)],
+    distrusted: &[&str],
+) -> (Session, std::path::PathBuf) {
     let mut session = with_prompt_files(&format!("{name}-home"), home_files);
-    let workspace = crate::testutil::scratch_dir(&format!("{name}-workspace"));
-    let _ = std::fs::remove_dir_all(&workspace);
-    std::fs::create_dir_all(&workspace).unwrap();
-    for (file, text) in workspace_files {
-        std::fs::write(workspace.join(file), text).unwrap();
+    let root = prompt_directory(&format!("{name}-workspace"), &[]);
+    let directory = root.join("prompts");
+    std::fs::create_dir_all(&directory).unwrap();
+    for (file, text) in project_files {
+        std::fs::write(directory.join(file), text).unwrap();
     }
-    session.adopt_workspace_prompt_files(Some(workspace));
-    session
+    let workspace = bravebot_agent::Workspace::new(&root).unwrap();
+    let mut trust = bravebot_core::trust::TrustStore::new(&root);
+    trust.trust(".");
+    for path in distrusted {
+        trust.distrust(path);
+    }
+    session.settle_workspace_prompt_files(&workspace, &trust);
+    (session, directory)
 }
 
 /// CMD-17: Enter on `/name args` puts the file's text in the box and sends nothing. The text
@@ -1052,14 +1066,15 @@ fn a_slash_word_with_no_file_is_sent_as_typed() {
     );
 }
 
-/// CMD-17: a project's own prompt file is read once the session has adopted a workspace prompt
+/// CMD-17: a project's own prompt file is read once the loop has settled a workspace prompt
 /// directory, which only happens where the trust map has vouched for it.
 #[test]
 fn a_workspace_prompt_file_expands_into_the_box() {
-    let mut session = with_workspace_prompt_files(
+    let (mut session, _) = with_workspace_prompt_files(
         "prompt-files-workspace",
         &[],
         &[("ship.md", "Ship $ARGUMENTS\n")],
+        &[],
     );
 
     assert_eq!(enter_line(&mut session, "/ship it"), Action::Redraw);
@@ -1070,34 +1085,100 @@ fn a_workspace_prompt_file_expands_into_the_box() {
 /// project's own shadowing the person's.
 #[test]
 fn a_name_in_both_directories_expands_the_workspace_file() {
-    let mut session = with_workspace_prompt_files(
+    let (mut session, _) = with_workspace_prompt_files(
         "prompt-files-shadow-workspace",
         &[("triage.md", "From home")],
         &[("triage.md", "From the workspace")],
+        &[],
     );
 
     assert_eq!(enter_line(&mut session, "/triage"), Action::Redraw);
     assert_eq!(session.input(), "From the workspace");
 }
 
-/// CMD-17: with no workspace prompt directory adopted, which is what an unvouched `prompts`
+/// CMD-17: with no workspace prompt directory settled, which is what an unvouched `prompts`
 /// directory leaves, a name only there is a prompt as typed.
 #[test]
 fn a_name_only_in_an_unadopted_workspace_directory_is_sent_as_typed() {
-    // `with_prompt_files` adopts the home directory alone, as a session whose workspace never
+    // `with_prompt_files` names the home directory alone, as a session whose workspace never
     // vouched for its own `prompts` directory does.
     let mut session = with_prompt_files("prompt-files-no-workspace", &[]);
-    let workspace = crate::testutil::scratch_dir("prompt-files-no-workspace-unadopted");
-    let _ = std::fs::remove_dir_all(&workspace);
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(workspace.join("ship.md"), "Ship it\n").unwrap();
+    let workspace = prompt_directory(
+        "prompt-files-no-workspace-unadopted",
+        &[("ship.md", "Ship it\n")],
+    );
     // The directory exists on disk, but the session was never told to read it, which is what
-    // `crate::prompt_files::workspace_directory` returns where the trust map does not vouch for
+    // `crate::prompt_files::Project::vouched_for` answers where the trust map does not vouch for
     // it (CMD-17, SKILL-4).
+    assert!(workspace.join("ship.md").is_file());
 
     assert_eq!(
         enter_line(&mut session, "/ship it"),
         Action::Submit("/ship it".to_string())
+    );
+}
+
+/// CMD-17: a project's own file that cannot be used is refused with the project's own path named,
+/// not the person's directory, so the note says which file was read.
+#[test]
+fn a_workspace_prompt_file_that_cannot_be_used_names_the_workspace_path() {
+    let (mut session, directory) = with_workspace_prompt_files(
+        "prompt-files-workspace-empty",
+        &[],
+        &[("blank.md", "---\n---\n\n")],
+        &[],
+    );
+
+    assert_eq!(enter_line(&mut session, "/blank now"), Action::Redraw);
+    assert_eq!(session.input(), "/blank now");
+    assert_eq!(session.status, Status::Idle);
+    let note = last_note(&session);
+    assert!(note.contains("nothing in it"), "{note}");
+    assert!(
+        note.contains(&directory.join("blank.md").display().to_string()),
+        "{note}"
+    );
+}
+
+/// CMD-17: a project's own file that cannot be used is refused even where the person has a file of
+/// the same name: the line stays as typed and the home file is not read in its place.
+#[test]
+fn an_unusable_workspace_file_does_not_fall_through_to_the_home_file() {
+    let (mut session, directory) = with_workspace_prompt_files(
+        "prompt-files-workspace-shadow-empty",
+        &[("blank.md", "From home")],
+        &[("blank.md", "---\n---\n\n")],
+        &[],
+    );
+
+    assert_eq!(enter_line(&mut session, "/blank"), Action::Redraw);
+    assert_eq!(session.input(), "/blank", "the home file was read instead");
+    let note = last_note(&session);
+    assert!(
+        note.contains(&directory.join("blank.md").display().to_string()),
+        "{note}"
+    );
+}
+
+/// CMD-17: a file the trust map no longer vouches for is refused when the line is expanded, which
+/// is what a turn that wrote untrusted bytes to `prompts/ship.md` leaves. The vouch for the
+/// directory stands, so the answer has to be asked of the file at the press.
+#[test]
+fn a_workspace_file_the_map_no_longer_vouches_for_is_refused() {
+    let (mut session, directory) = with_workspace_prompt_files(
+        "prompt-files-workspace-distrusted",
+        &[("ship.md", "From home")],
+        &[("ship.md", "Ship it\n")],
+        &["prompts/ship.md"],
+    );
+
+    assert_eq!(enter_line(&mut session, "/ship it"), Action::Redraw);
+    assert_eq!(session.input(), "/ship it", "the file was read anyway");
+    let note = last_note(&session);
+    assert!(note.contains("nothing vouches for"), "{note}");
+    assert!(
+        note.contains(&directory.join("ship.md").display().to_string()),
+        "{note}"
     );
 }
 
