@@ -7393,15 +7393,24 @@ mod tests {
         let mut workspace = Workspace::new(&root).expect("workspace");
         workspace.root = PathBuf::from(r"\\?\C:\work\project");
 
+        // Where a backslash separates and `C:\...` is an absolute path, the drive spelling is
+        // reduced to the name below the root; elsewhere it is the full drive key. The share
+        // spellings have to reach whichever key the drive spelling reaches.
         let drive_key = workspace.keyed(r"C:\work\project\out.txt", true, None);
+        let expected = match cfg!(windows) {
+            true => "out.txt",
+            false => "/C:/work/project/out.txt",
+        };
         assert_eq!(
-            drive_key, "out.txt",
-            "the drive spelling was not keyed below the root"
+            drive_key, expected,
+            "the drive spelling was keyed as {drive_key}"
         );
         for named in [
             r"\\localhost\C$\work\project\out.txt",
             r"\\?\UNC\localhost\C$\work\project\out.txt",
             r"\\127.0.0.1\C$\work\project\out.txt",
+            r"\\127.0.0.2\C$\work\project\out.txt",
+            r"\\localhost.\C$\work\project\out.txt",
         ] {
             assert_eq!(
                 workspace.below_root_where(named, true).as_deref(),
