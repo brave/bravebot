@@ -6629,8 +6629,8 @@ shown by running the program, or not entirely:
   `bin/npm` and `bin/node`, for `npm run`, `root -g`, `bin -g`, `prefix -g`, `config get prefix`, `ls`,
   `pack --dry-run`, `install --offline` and `-v`; it is removed anyway as an `npm_config_` name).
   `GNUMAKEFLAGS` and `MFLAGS` are in the suite's list because other versions of `make` read them.
-  `FFLAGS` and `CGO_FFLAGS` were first listed from the documentation alone, because no Fortran
-  compiler was installed on the macOS host; they were run on Linux (see the gfortran run below). `GCC_EXEC_PREFIX` is listed from the gcc manual
+  `FFLAGS` and `CGO_FFLAGS` were run on Linux with gfortran (see the gfortran run below) and not
+  on macOS, which had no Fortran compiler. `GCC_EXEC_PREFIX` is listed from the gcc manual
   (`invoke.texi`), ran nothing under Apple clang and ran a helper under gcc 15.2.0 on Linux (below). `OPENSSL_ENGINES` is listed from the OpenSSL 3.0
   `openssl-env` manual and was run on Linux (below); `OPENSSL_MODULES` and `OPENSSL_CONF` are the constants
   `crates/bedrock/src/credentials.rs` already shared. `PREPROCESS.S` was not run because the host's
