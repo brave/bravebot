@@ -1034,7 +1034,9 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   The date is in the system prompt and changes once a day, so the first request of each new day
   writes the system prompt again, and with it the conversation. On the Anthropic wire the tool
   schemas have a mark of their own in front of the system prompt and stay cached. The date stays in
-  the prompt: it is one line, and the cost is one write a day.
+  the prompt: it is one line, and the cost is one write a day. A delegate's system message holds
+  the same date line as its parent's ([DELEGATE-35](delegation.md#DELEGATE-35)), so a request
+  after midnight UTC writes again for the parent and for each delegate.
 - **The first request of each new process writes the end of its conversation to the prompt cache.**
   The conversation's cache mark goes on the last user message, which in a new process is or follows
   the message that names the session's directory. The system prompt and the tool schemas are read

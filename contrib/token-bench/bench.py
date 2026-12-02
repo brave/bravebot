@@ -144,6 +144,10 @@ class TurnResult:
     # its `read_file` calls in order. None where the tool does not say.
     by_tool: object = None
     reads: object = None
+    # One dict per model request of the turn, from the `request` object of each `usage` event of a
+    # `--json-stream` run: input, output, cache_read, cache_write and delegate_depth (None where the
+    # turn's own planner made the request). None where the tool does not say.
+    requests_detail: object = None
     # Compactions the conversation has made up to and including this turn, and the nested delegates
     # this turn started, as the `--trace` trail records them. None where the trail was not read.
     compactions: object = None
@@ -758,7 +762,8 @@ def parse_claude(stdout):
 
 
 def parse_bravebot(stdout):
-    """bravebot `--json`. `total` is prompt plus output, so the prompt is what is left of it.
+    """bravebot `--json-stream`. `total` is prompt plus output, so the prompt is what is left of it.
+    A request's `input` includes its cache read and written tokens.
 
     The totals already include what every delegate spent. `delegates` is the result object's
     `delegates` field, the number of delegates the run started at every level as the driver
@@ -793,8 +798,20 @@ def parse_bravebot(stdout):
         if not c.get("refused"):
             by_tool[c.get("tool")] = by_tool.get(c.get("tool"), 0) + 1
     reads = [c.get("target") for c in calls if c.get("tool") == "read_file" and not c.get("refused")]
+    detail = []
+    for line in stdout.strip().splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        own = event.get("request") if isinstance(event, dict) and event.get("event") == "usage" else None
+        if own:
+            detail.append({"input": own["input"], "output": own["output"],
+                           "cache_read": own["cache_read"], "cache_write": own["cache_written"],
+                           "delegate_depth": own.get("delegate_depth")})
     return (TurnResult(usage, result.get("reply") or "", len(calls), delegates=delegates,
-                       loaded=loaded, by_tool=by_tool, reads=reads),
+                       loaded=loaded, by_tool=by_tool, reads=reads,
+                       requests_detail=detail or None),
             result.get("session"))
 
 
@@ -1177,7 +1194,7 @@ def run_turn(contestant, workdir, prompt, state, extra_system, single, scenario_
         state["totals"] = now
         return result
     if tool == "bravebot":
-        cmd = [contestant.get("bin", "bravebot"), "-p", prompt, "--json", "--trust-workspace",
+        cmd = [contestant.get("bin", "bravebot"), "-p", prompt, "--json-stream", "--trust-workspace",
                "--dangerously-skip-permissions"]
         if single:
             cmd.append("--incognito")
@@ -1537,6 +1554,7 @@ def run_scenario(contestant, scenario, rep, sink):
                 record.update(ok=ok, reply=result.reply[:200], tool_calls=result.tool_calls,
                               delegates=result.delegates, loaded=result.loaded,
                               by_tool=result.by_tool, reads=result.reads,
+                              requests_detail=result.requests_detail,
                               fresh=result.usage.fresh, cache_read=result.usage.cache_read,
                               cache_write=result.usage.cache_write, output=result.usage.output,
                               requests=result.usage.requests,
@@ -3341,6 +3359,24 @@ def selftest():
     assert (brave.usage.fresh, brave.usage.cache_read, brave.usage.cache_write,
             brave.usage.output) == (6, 34745, 35012, 257), brave
     assert brave.usage.prompt == 69763 and brave.tool_calls == 2 and brave.usage.requests == 2
+
+    # A `--json-stream` run writes a `usage` event per request before the result object. Each
+    # event's `request` is that request's own figures, in order, with `delegate_depth` where a
+    # delegate made it. Events without `request` leave the detail None.
+    stream = "\n".join([
+        json.dumps({"event": "usage", "request": {"input": 10, "output": 5, "cache_read": 0,
+                                                  "cache_written": 900}}),
+        json.dumps({"event": "usage", "request": {"input": 20, "output": 7, "cache_read": 900,
+                                                  "cache_written": 100, "delegate_depth": 1}}),
+        BRAVEBOT_SAMPLE])
+    brave, _ = parse_bravebot(stream)
+    assert brave.requests_detail == [
+        {"input": 10, "output": 5, "cache_read": 0, "cache_write": 900, "delegate_depth": None},
+        {"input": 20, "output": 7, "cache_read": 900, "cache_write": 100, "delegate_depth": 1},
+    ], brave.requests_detail
+    bare = "\n".join([json.dumps({"event": "usage", "total": 1}), BRAVEBOT_SAMPLE])
+    assert parse_bravebot(bare)[0].requests_detail is None
+    assert parse_bravebot(BRAVEBOT_SAMPLE)[0].requests_detail is None
 
     # A delegate counts when the call was not refused. The tokens are the run's totals, which
     # already hold what the delegates spent, so nothing is added for them here. The sample has no

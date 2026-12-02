@@ -233,9 +233,36 @@ pub fn refusal_event(refusal: &Refusal) -> String {
     event("refusal", refusal_pairs(refusal))
 }
 
-/// The run's cumulative token usage changed.
-pub fn usage_event(tokens: &Tokens) -> String {
-    event("usage", vec![("tokens", token_fields(tokens))])
+/// What one model request cost on its own, as the `usage` event's `request` object holds it.
+///
+/// `delegate_depth` is `Some` where a delegate made the request and holds how far below the turn
+/// it sits (one for a delegate the turn spawned).
+#[derive(Default, PartialEq, Clone, Copy, Debug)]
+pub struct RequestTokens {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_written: u64,
+    pub delegate_depth: Option<usize>,
+}
+
+/// The run's cumulative token usage changed. `request` holds the figures of the request that
+/// changed it, where a request did.
+pub fn usage_event(tokens: &Tokens, request: Option<&RequestTokens>) -> String {
+    let mut fields = vec![("tokens", token_fields(tokens))];
+    if let Some(request) = request {
+        let mut own = vec![
+            ("input", request.input.to_string()),
+            ("output", request.output.to_string()),
+            ("cache_read", request.cache_read.to_string()),
+            ("cache_written", request.cache_written.to_string()),
+        ];
+        if let Some(depth) = request.delegate_depth {
+            own.push(("delegate_depth", depth.to_string()));
+        }
+        fields.push(("request", object(&own)));
+    }
+    event("usage", fields)
 }
 
 /// A question the planner asked, put to whatever sends the input lines (CLI-36).
@@ -701,8 +728,19 @@ mod tests {
             &refusal_line[r#"{"schema":1,"event":"refusal","#.len()..refusal_line.len() - 1]
         ));
         assert_eq!(
-            usage_event(&tokens),
+            usage_event(&tokens, None),
             r#"{"schema":1,"event":"usage","tokens":{"total":9,"output":2,"context":7,"cache_read":1,"cache_written":0}}"#
+        );
+        let request = RequestTokens {
+            input: 7,
+            output: 2,
+            cache_read: 1,
+            cache_written: 0,
+            delegate_depth: Some(1),
+        };
+        assert_eq!(
+            usage_event(&tokens, Some(&request)),
+            r#"{"schema":1,"event":"usage","tokens":{"total":9,"output":2,"context":7,"cache_read":1,"cache_written":0},"request":{"input":7,"output":2,"cache_read":1,"cache_written":0,"delegate_depth":1}}"#
         );
         // The result object is the one line that has no `event`.
         assert!(!object.contains(r#""event""#), "{object}");

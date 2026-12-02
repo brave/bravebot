@@ -1083,6 +1083,47 @@ impl Landing {
 /// whose decision it holds with the same number the screen names the run whose work it shows.
 pub use bravebot_core::delegate::DelegateId;
 
+/// One completed model request, as the backend counted it.
+///
+/// [`Reporter::spent`] reports running totals, from which a request's own cache read and write
+/// cannot be recovered, so a request reports its own figures beside the total.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Request {
+    /// What this request alone cost, including its cache read and cache written figures.
+    pub usage: bravebot_aichat::protocol::Usage,
+    /// The delegate that made the request. `None` where the turn's own handle reports it: a
+    /// delegate's handle names itself as the report passes through it.
+    pub from: Option<DelegateId>,
+}
+
+impl Request {
+    /// The prompt this request sent, which holds the cache read and written figures as a split.
+    pub fn input(&self) -> u64 {
+        self.usage.prompt_tokens
+    }
+
+    /// What the model wrote in this request.
+    pub fn output(&self) -> u64 {
+        self.usage.completion_tokens
+    }
+
+    /// Of the prompt, what the service served out of its cache.
+    pub fn cache_read(&self) -> u64 {
+        self.usage.cached.read_tokens
+    }
+
+    /// Of the prompt, what the service wrote into its cache.
+    pub fn cache_written(&self) -> u64 {
+        self.usage.cached.written_tokens
+    }
+
+    /// How far below the turn the delegate that made the request sits, or `None` where the turn's
+    /// own planner made it.
+    pub fn delegate_depth(&self) -> Option<usize> {
+        self.from.map(DelegateId::depth)
+    }
+}
+
 /// One delegate, for the person watching it work.
 ///
 /// Everything here reaches a screen and nothing else. The kind is the driver's own word out of
@@ -1211,6 +1252,13 @@ pub trait Reporter {
     /// Cumulative usage from completed requests, the delegates' included as each of theirs
     /// completes. Each report replaces the previous total.
     fn spent(&mut self, _spent: crate::outcome::Spent) {}
+
+    /// A request completed. `request` is that request's own usage and `spent` the cumulative
+    /// usage including it. A reporter that does not show a request's own figures keeps the
+    /// default, which reports the total as [`Reporter::spent`] does.
+    fn request_spent(&mut self, _request: Request, spent: crate::outcome::Spent) {
+        self.spent(spent);
+    }
 
     /// The task list changed. Rows are already shaped for display and released.
     fn todos(&mut self, rows: Vec<Row>);
@@ -1477,6 +1525,8 @@ pub struct RecordingReporter {
     /// Every output-token count reported, in order.
     pub written: Vec<u64>,
     pub spent: Vec<crate::outcome::Spent>,
+    /// Every request reported by `request_spent`, in order, with its own usage.
+    pub requests_spent: Vec<Request>,
     pub prompts: Vec<usize>,
     /// Every tool call announced as starting, in order.
     pub started: Vec<Activity>,
@@ -1561,6 +1611,11 @@ impl Reporter for RecordingReporter {
 
     fn spent(&mut self, spent: crate::outcome::Spent) {
         self.spent.push(spent);
+    }
+
+    fn request_spent(&mut self, request: Request, spent: crate::outcome::Spent) {
+        self.requests_spent.push(request);
+        self.spent(spent);
     }
 
     fn todos(&mut self, rows: Vec<Row>) {

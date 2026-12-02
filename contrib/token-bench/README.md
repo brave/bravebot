@@ -32,8 +32,8 @@ Each tool reports usage differently, so `bench.py` reduces every turn to five nu
 
 The tools differ in ways that would skew the numbers if read raw. `bench.py` handles each one:
 
-- **bravebot** `--json`: `total` is prompt plus output, so `fresh` is what is left after output
-  and both cache figures.
+- **bravebot** `--json-stream`: `total` is prompt plus output, so `fresh` is what is left after output
+  and both cache figures. A request's `input` includes its cache read and written tokens.
 - **Claude Code** `--output-format json`: `input_tokens` is net of the cache. The usage is already
   summed over every request in the invocation.
 - **Codex** `exec --json`: `input_tokens` includes the cached part, and a resumed turn reports the
@@ -46,6 +46,7 @@ The tools differ in ways that would skew the numbers if read raw. `bench.py` han
   cache mark on the system prompt and the last message.
 
 The selftest runs the parsers on output captured from the real tools, with totals checked by hand.
+For bravebot the row also holds `requests_detail`, a list with one `{input, output, cache_read, cache_write, delegate_depth}` entry per model request, read from the `request` object of each `--json-stream` `usage` event.
 
 ## Score
 
