@@ -17043,7 +17043,8 @@ fn read_git_narrows(query: crate::git::Query, showed: Option<crate::git::Showed>
         (Query::Log, _) => "narrow it with a path, a range or a smaller count",
         (Query::Search, _) => "narrow it with a path or a smaller count",
         (Query::Diff, _) => "narrow it with a path or a range",
-        (Query::Tags, _) => "narrow it with a smaller count",
+        (Query::Tags | Query::Branches | Query::Stashes, _) => "narrow it with a smaller count",
+        (Query::Resolve, _) => "ask about one revision at a time",
     }
 }
 
@@ -17073,6 +17074,8 @@ fn read_git_stopped_note(
         let (what, more) = match query {
             crate::git::Query::Tags => ("list of tags", "tags"),
             crate::git::Query::Search => ("search", "matching lines"),
+            crate::git::Query::Branches => ("list of branches", "branches"),
+            crate::git::Query::Stashes => ("list of stashes", "stash entries"),
             _ => ("log", "commits"),
         };
         return format!(
@@ -17115,7 +17118,8 @@ fn read_git<S: Sink, C: Confirmer>(
     let running = tools.running;
     let Some(named) = argument(arguments, "query") else {
         return Produced::problem(
-            "error: 'query' is required: one of log, show, diff, status, tags or search",
+            "error: 'query' is required: one of log, show, diff, status, tags, search, branches, \
+             resolve or stashes",
         );
     };
     // The question is routing, promoted like any other proposal and then matched against the
@@ -17126,8 +17130,8 @@ fn read_git<S: Sink, C: Confirmer>(
                 Some(query) => query,
                 None => {
                     return Produced::problem(format!(
-                        "error: read_git answers log, show, diff, status, tags and search, not \
-                         {}.{}",
+                        "error: read_git answers log, show, diff, status, tags, search, branches, \
+                         resolve and stashes, not {}.{}",
                         name.trim(),
                         if running.offered() {
                             " Use run to ask git for anything else."
