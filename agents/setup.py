@@ -47,6 +47,11 @@ Usage:
     python3 agents/setup.py link    # create the links (default)
     python3 agents/setup.py list    # show source vs. linked state
     python3 agents/setup.py unlink  # remove only the links we own
+
+`--root <checkout>` makes the links in another checkout, from that checkout's `agents/`, so the
+copy of this script `make hooks` keeps in the git directory can link a worktree whose branch
+it does not run. The `post-checkout` hook does that each time a worktree is made or a branch is
+checked out, so every worktree has its links without `make init`.
 """
 
 import argparse
@@ -489,7 +494,15 @@ def main() -> int:
                         '--quiet',
                         action='store_true',
                         help='Only log warnings and errors.')
+    parser.add_argument('--root',
+                        type=Path,
+                        help='The checkout to link, where it is not the one holding this script.')
     args = parser.parse_args()
+
+    global _ROOT, _SRC
+    if args.root is not None:
+        _ROOT = args.root.resolve()
+        _SRC = _ROOT / 'agents'
 
     logging.basicConfig(level=logging.WARNING if args.quiet else logging.INFO,
                         format='%(message)s')

@@ -139,7 +139,7 @@ hooks:
 	if [ "$$(git rev-parse --absolute-git-dir)" != "$$common" ]; then \
 		echo "hooks: nothing installed from a linked worktree, whose branch may track hooks nobody reviewed; run make hooks in the main checkout" >&2; \
 	else \
-		mkdir -p "$$common/bravebot-hooks" && cp -p .githooks/* "$$common/bravebot-hooks/" && \
+		mkdir -p "$$common/bravebot-hooks" && cp -p .githooks/* agents/setup.py "$$common/bravebot-hooks/" && \
 		git config core.hooksPath "$$common/bravebot-hooks" && echo "hooks: $$common/bravebot-hooks"; \
 	fi
 

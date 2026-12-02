@@ -7,6 +7,8 @@ import importlib.util
 import io
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -245,6 +247,24 @@ class Linking(unittest.TestCase):
             "gamma": "real path (not ours)",
             "old": "orphan (removed by link)",
         })
+
+
+class AnotherCheckout(unittest.TestCase):
+    def test_root_links_the_named_checkout_from_its_own_agents_and_not_this_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            other = Path(tmp).resolve()
+            (other / "agents" / "skills" / "demo").mkdir(parents=True)
+            (other / "agents" / "skills" / "demo" / "SKILL.md").write_text(
+                "---\nname: demo\ndescription: d\n---\n", encoding="utf-8")
+            done = subprocess.run(
+                [sys.executable, str(Path(setup.__file__)), "link", "--quiet", "--root", str(other)],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            linked = other / ".agents" / "skills" / "demo"
+            self.assertTrue(linked.is_symlink())
+            self.assertEqual(linked.resolve(), (other / "agents" / "skills" / "demo").resolve())
+            self.assertFalse((other / ".agents" / "skills" / "pr-fix").exists(),
+                             "a skill of the checkout holding setup.py was linked into the other")
 
 
 class CheckedIn(unittest.TestCase):
