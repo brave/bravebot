@@ -6388,13 +6388,13 @@ shown by running the program, or not entirely:
   or Electron fails them. The `ci.yml` job `Front end` runs `make check-ui-build` on `ubuntu-latest`
   after installing `xvfb`, `libgtk-3-0`, `libnss3` and `libasound2t64`, no workflow sets
   `ELECTRON_SKIP_BINARY_DOWNLOAD`, and the `Front end` log of run 43104226342 (image
-  `ubuntu-26.04`) lists both cases, as run over the sixteen names then listed, as passed (✔, 5.01 s and 1.67 s) and
+  `ubuntu-26.04`) lists both cases, run over sixteen names that did not include `GVFS_MOUNTABLE_DIR` or `DBUS_SYSTEM_BUS_ADDRESS`, as passed (✔, 5.01 s and 1.67 s) and
   not skipped, so Electron started there and `showItemInFolder` started `xdg-open`.
 
   The same two cases were run on a Linux desktop (Ubuntu 25.10, Electron 44.9.3, `node --test
   scripts/external-open-electron.test.mjs` in `ui/`) and neither skipped. With
   `DBUS_SESSION_BUS_ADDRESS` naming a missing socket, `showItemInFolder` on Electron's own `shell`
-  started `xdg-open` once, with the argument `.` and all sixteen names then listed set, and the same call
+  started `xdg-open` once, with the argument `.` and sixteen names set that did not include `GVFS_MOUNTABLE_DIR` or `DBUS_SYSTEM_BUS_ADDRESS`, and the same call
   through `external-open.ts` started it once with none of them. The call against the session bus of
   that desktop, which has the file manager registered, was not run, since the file manager would
   open a window for the person running the test. What Electron starts in that case is read from
