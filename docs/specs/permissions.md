@@ -401,7 +401,10 @@ one of its files succeeds shows the person a protection that is not there.
 `verified-by: bravebot_core::permissions::a_rule_anchored_at_a_home_on_a_drive_covers_the_file_it_names`
 `verified-by: bravebot_core::permissions::a_rule_written_from_a_drive_letter_is_about_the_full_path_it_names`
 `verified-by: bravebot_core::permissions::a_drive_letter_names_one_drive_whichever_case_it_is_written_in`
+`verified-by: bravebot_core::permissions::a_rule_about_a_file_on_a_drive_covers_it_through_this_machines_own_share`
 `verified-by: bravebot_core::spelling::a_name_rooted_at_a_drive_letter_is_keyed_from_slash_where_a_backslash_separates`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_keyed_as_the_drive_path_it_names`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_below_a_verbatim_root_it_lands_in`
 `verified-by: bravebot_core::spelling::a_name_with_no_slash_spelling_is_not_keyed_as_a_full_path`
 `verified-by: bravebot_core::spelling::a_name_below_a_root_is_respelled_where_a_backslash_separates`
 `verified-by: bravebot_core::spelling::a_name_holding_a_backslash_is_left_alone_where_a_slash_is_the_only_separator`
