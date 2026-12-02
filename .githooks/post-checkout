@@ -9,8 +9,9 @@
 # The copy of agents/setup.py run is the one `make hooks` keeps beside this hook in the git
 # directory, from the main checkout, and not the checkout's own: in the worktree of a pull request
 # its own copy is that pull request's code. It reads the checkout's `agents/` as data and writes
-# only the links and the files it owns. A checkout with no `agents/`, an older branch, has nothing
-# to link.
+# only the links and the files it owns, and only inside the checkout: a discovery directory the
+# branch tracks as a link out of it is refused and reported. A checkout with no `agents/`, an
+# older branch, has nothing to link.
 #
 # It never fails the checkout: a link it cannot make, as where a sandbox refuses writes under
 # `.agents/`, is reported and the checkout goes ahead.

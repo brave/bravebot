@@ -267,6 +267,32 @@ class AnotherCheckout(unittest.TestCase):
                              "a skill of the checkout holding setup.py was linked into the other")
 
 
+class LinkedDiscoveryDirectory(unittest.TestCase):
+    def test_a_discovery_directory_that_is_a_link_out_of_the_checkout_is_not_written_through(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp).resolve() / "outside"
+            outside.mkdir()
+            generated = outside / "stale.toml"
+            generated.write_text(setup._GENERATED.format(source="gone.md") + "\n", encoding="utf-8")
+            with repo({"alpha.md": ALPHA}) as root:
+                (root / "agents" / "skills" / "demo").mkdir(parents=True)
+                (root / "agents" / "skills" / "demo" / "SKILL.md").write_text(
+                    "---\nname: demo\ndescription: d\n---\n", encoding="utf-8")
+                (root / ".codex").mkdir()
+                (root / ".codex" / "agents").symlink_to(outside)
+                (root / ".claude").symlink_to(outside)
+                with self.assertLogs(level="ERROR") as said:
+                    self.assertFalse(setup.link(None))
+                self.assertTrue(any("REFUSED .codex/agents/alpha.toml" in line for line in said.output),
+                                said.output)
+                self.assertEqual(sorted(p.name for p in outside.iterdir()), ["stale.toml"],
+                                 "a link or a file was made, or a file removed, outside the checkout")
+                self.assertTrue((root / ".agents" / "skills" / "demo").is_symlink(),
+                                "a discovery directory inside the checkout was not linked")
+                setup.unlink(None)
+                self.assertTrue(generated.exists(), "unlink removed a file outside the checkout")
+
+
 class CheckedIn(unittest.TestCase):
     def test_every_checked_in_definition_converts_to_toml_codex_accepts(self):
         pairs = setup.planned_codex_agents()

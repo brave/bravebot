@@ -45,8 +45,10 @@ so a worktree, including one `/pr-fix` makes, lists the repository's skills as i
 `make init` there. A checkout of files alone changes no branch and is skipped. The hook runs the
 copy of `agents/setup.py` that `make hooks` keeps beside it in the git directory, with `--root`
 naming the checkout, and never the checkout's own: in the worktree of a pull request that copy is
-the pull request's code. A branch with no `agents/` has nothing to link. A link it cannot make is
-reported and the checkout goes ahead. A worktree made before the hook was installed has no links
+the pull request's code. It writes, links and removes nothing outside the checkout: a branch can
+track a discovery directory such as `.claude` or `.codex/agents` as a link, and a destination that
+leads out of the checkout through one is refused and reported. A branch with no `agents/` has
+nothing to link. A link it cannot make is reported and the checkout goes ahead. A worktree made before the hook was installed has no links
 until a checkout runs in it or `make init` does.
 
 The hooks are a copy because Git resolves a relative `core.hooksPath` against each worktree's own
