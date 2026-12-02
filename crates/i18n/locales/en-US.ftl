@@ -4799,7 +4799,7 @@ session-vetting-in-force =
 # check objects to or cannot assess has no question to fall back to: it is refused, and the
 # transcript would otherwise show only the planner's sentence about it.
 session-vetting-in-bypass =
-    bypass is on with auto-vetting: content a check objects to or cannot assess is refused and not asked about
+    Bypass is on with auto-vetting. Content that a check objects to or cannot assess is refused without asking you.
 # Drawn beside a read that was kept back under bypass with auto-vetting on, for the person only.
 # The planner is told that the reference was kept back and nothing about what decided it, so this
 # is the one place the transcript says that a check and the mode did, and how to change that.

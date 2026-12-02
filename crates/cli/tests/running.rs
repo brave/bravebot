@@ -11893,7 +11893,7 @@ fn a_session_in_lines_given_the_vet_flag_says_what_bypass_refuses() {
         said(&output).0
     };
     let flag_line = "--dangerously-skip-permissions: nothing will be asked";
-    let vetting_line = "bypass is on with auto-vetting";
+    let vetting_line = "Bypass is on with auto-vetting";
 
     let vetted = said_with("cli-running-plain-bypass-vet", &["--vet"]);
     let flag = vetted
@@ -22892,7 +22892,7 @@ fn a_one_shot_run_in_bypass_says_what_bypass_refuses_only_with_auto_vetting_on()
         stderr
     };
     let flag_line = "--dangerously-skip-permissions: nothing will be asked";
-    let vetting_line = "bypass is on with auto-vetting";
+    let vetting_line = "Bypass is on with auto-vetting";
 
     let vetted = run_with("cli-running-bypass-vet", &["--vet"]);
     let flag = vetted
