@@ -641,7 +641,10 @@ mod tests {
         client_end.write_all(b"secret\n").unwrap();
         let started = Instant::now();
         while locked(&relay.peers).is_empty() {
-            assert!(started.elapsed() < Duration::from_secs(10));
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the peer was never registered after it sent the secret"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
 
