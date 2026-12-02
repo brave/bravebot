@@ -913,7 +913,9 @@ export function Transcript({
 
   // Nothing said yet, nothing running and no reply from elsewhere to show: the composer is the
   // whole of the page.
-  const fresh = live.entries.length === 0 && !live.running && !(cards && (cards.end.length > 0 || cards.before.size > 0))
+  // A mode's notice is not something said: it stands with the notes over the composer while the mode
+  // holds, and is a line of the transcript from the first message on.
+  const fresh = live.entries.every(t.isModeNotice) && !live.running && !(cards && (cards.end.length > 0 || cards.before.size > 0))
   return (
     <main className={`transcript${fresh ? ' fresh' : ''}`} data-drop-session={live.handle}
       onDragEnter={(event) => { if (carriesFiles(event) && ++dragDepth.current === 1) setDragging(true) }}
@@ -962,13 +964,14 @@ export function Transcript({
           openLoops={live.openLoops ?? null}
           kept={live.trustRemembered ?? null}
           vetting={live.autoVetting === true}
+          modeNotice={fresh && live.permissionMode === 'bypass' ? live.entries.at(-1) : undefined}
           rules={live.rules ?? null}
           refused={live.foldersRefused ?? []}
           onOpenParent={onOpenParent}
           onManage={() => setPermissions(true)}
         />
         <EntryList
-          entries={entries}
+          entries={fresh ? NO_ENTRIES : entries}
           turns={live.turns}
           running={live.running}
           focused={focused}
@@ -1870,7 +1873,7 @@ function Questions({
  * of every export: a note this window wrote about a session is not something the session said.
  * The fork link is a button and not a link, because nothing in this window navigates.
  */
-export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = null, kept, vetting, rules, refused = [], onOpenParent, onManage }: {
+export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = null, kept, vetting, modeNotice, rules, refused = [], onOpenParent, onManage }: {
   forkedFrom: { title: string; prompt: number } | null
   /** The chat this one was started from with Hand Off to New Chat… (SESSION-34). */
   handedOffFrom?: { id: string; title: string } | null
@@ -1878,6 +1881,8 @@ export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = n
   openLoops?: string | null
   kept: KeptTrust | null
   vetting: boolean
+  /** The notice of the mode a fresh session is in (MODE-5). */
+  modeNotice?: t.Entry
   rules: SettingsRules | null
   /** The directories a settings file named that could not be opened, as the bridge's `foldersRefused` lists them. */
   refused?: RefusedFolder[]
@@ -1895,7 +1900,7 @@ export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = n
       </p>
     </div>
   )
-  if (!forkedFrom && !handedOffFrom && !kept && !vetting && !unheld) return pinned || null
+  if (!forkedFrom && !handedOffFrom && !kept && !vetting && !modeNotice && !unheld) return pinned || null
   return (<>
     {pinned}
     <div className="session-notices">
@@ -1932,6 +1937,7 @@ export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = n
           </span>
         </p>
       )}
+      {modeNotice?.kind === 'narration' && <ModeNotice text={modeNotice.text} />}
       {unheld && rules && <RulesBanner rules={rules} refused={refused} />}
     </div>
   </>)
@@ -2350,6 +2356,16 @@ type RowProps = {
  * are shown inside a container of their own is decided here rather than in the components below,
  * so `scripts/marking.test.mjs` renders this to assert it.
  */
+/** The bridge's sentence about the mode just entered (MODE-5), drawn as the notes about a session are. */
+function ModeNotice({ text }: { text: string }): React.JSX.Element {
+  return (
+    <p className="session-notice mode-notice" role="note" data-test="mode-notice">
+      <Icon name="warning-triangle-outline" />
+      <span className="notice-text">{text}</span>
+    </p>
+  )
+}
+
 /** The bridge's open-loops line (OPEN-3) as a narration row, drawn as sent: nothing here reads its words. */
 function OpenLoopsLine({ text }: { text: string }): React.JSX.Element {
   return <div className="open-loops" data-test="open-loops"><Icon name="list-checks" /><span>{text}</span></div>
@@ -2460,6 +2476,7 @@ function Card({
       return <OpenLoopsLine text={entry.text} />
 
     case 'narration':
+      if (entry.modeNotice) return <ModeNotice text={entry.text} />
       return <div className={entry.refused ? 'narration refused' : 'narration'}><Icon name={entry.refused ? 'warning-triangle-outline' : 'file-text'} /><span><FailureSentence text={entry.text} command={entry.command} /></span></div>
 
     case 'ask-settled':

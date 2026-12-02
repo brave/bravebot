@@ -84,7 +84,7 @@ test('a session.mode answer sets the mode and bypassReachable, and its notice is
   const entered = modeAnswered(live, { permissionMode: 'bypass', bypassReachable: true, notice: 'A refused read is not asked about.' })
   assert.equal(entered.permissionMode, 'bypass')
   assert.equal(entered.bypassReachable, true)
-  assert.deepEqual(entered.entries.map(({ kind, text }) => ({ kind, text })), [{ kind: 'narration', text: 'A refused read is not asked about.' }])
+  assert.deepEqual(entered.entries.map(({ kind, text, modeNotice }) => ({ kind, text, modeNotice })), [{ kind: 'narration', text: 'A refused read is not asked about.', modeNotice: true }], 'marked, so it does not end a fresh session')
   const left = modeAnswered(entered, { permissionMode: 'ask', bypassReachable: true })
   assert.deepEqual(left.entries, entered.entries, 'an answer without a notice adds no line')
 })
