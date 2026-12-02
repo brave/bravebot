@@ -357,7 +357,7 @@ function opened(session: Held, record: SessionSummary | undefined): OpenedSessio
     branchNote: null, buildNote: null,
     frontNote: session.id === IDS.long ? 'The terminal wrote this conversation, so some of its tool lines are drawn without their outcomes.' : null,
     archived: session.archived, rewind: everything ? REWIND : [],
-    autoVetting: everything, permissionMode: 'ask', sandboxMode: 'workspace-write', settingsRules: everything ? RULES : null,
+    autoVetting: everything, permissionMode: 'ask', bypassReachable: true, sandboxMode: 'workspace-write', settingsRules: everything ? RULES : null,
     remembered: everything ? { at: Math.floor(Date.now() / 1000) - 7 * 86400, path: DIRECTORY, shownPath: DIRECTORY } : null,
   }
 }
@@ -418,14 +418,14 @@ async function request(method: string, params: Record<string, unknown> = {}): Pr
       return ok({
         session: made.handle, directory, branch: 'main', model: 'sample/fast', shownDirectory: directory, keeping: `${directory}/.bravebot/trust.json`,
         shownKeeping: `${directory}/.bravebot/trust.json`, confinedLines: 'It also lets commands you approve run with this folder as their working directory.',
-        autoVetting: false, permissionMode: 'ask', sandboxMode: 'workspace-write', settingsRules: null,
+        autoVetting: false, permissionMode: 'ask', bypassReachable: true, sandboxMode: 'workspace-write', settingsRules: null,
       })
     }
     case 'trust.reply': return ok({ trusted: params.trusted === true, kept: params.trusted === true })
     case 'session.close':
       if (session) { remember(session); session.abort?.abort(); held.delete(session.handle) }
       return ok({})
-    case 'session.mode': return ok({ permissionMode: params.mode })
+    case 'session.mode': return ok({ permissionMode: params.mode, bypassReachable: true })
     case 'session.sandbox': return ok({ sandboxMode: params.mode })
     case 'turn.send': {
       if (!session) return failed('no-session', 'That session is closed.')
@@ -456,7 +456,7 @@ async function request(method: string, params: Record<string, unknown> = {}): Pr
       const forked: ForkedSession = {
         session: child.handle, id, directory: child.directory, branch: 'main', said, prefill: String(params.text ?? ''), context: 'trusted', turns: child.prompts, todos: {},
         trust: { known: true, rules: [] }, shownDirectory: child.directory, parent: { id: session.id ?? '', directory: session.directory, title: session.title, prompt: Number(params.prompt) },
-        autoVetting: false, permissionMode: 'ask', sandboxMode: 'workspace-write',
+        autoVetting: false, permissionMode: 'ask', bypassReachable: true, sandboxMode: 'workspace-write',
       }
       return ok(forked)
     }
