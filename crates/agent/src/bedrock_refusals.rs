@@ -56,10 +56,10 @@ struct Record {
     /// The models that refused the ask to show thinking, each with the seconds since the epoch at
     /// which the refusal was found.
     ///
-    /// Named for the adaptive ask. A file written before it holds its refusals under
-    /// `thinking_shown`, which recorded a refusal of the ask without a type; that key is read as
-    /// unknown and ignored, so no such refusal keeps a model off the adaptive ask, and the next
-    /// write drops it.
+    /// Named for the adaptive ask. The key `thinking_shown`, which a file may also hold, is read as
+    /// unknown and ignored, so an entry under it keeps no model off the adaptive ask, and the next
+    /// write drops it. Claude Sonnet 5.5 refuses a `thinking` field with only a display and takes
+    /// the adaptive one, so a refusal of the first is not a refusal of this ask.
     #[serde(default)]
     adaptive_thinking_shown: BTreeMap<String, u64>,
 }
@@ -340,17 +340,17 @@ mod tests {
         }
     }
 
-    /// BACKEND-63: a refusal kept before the ask named a type, under `thinking_shown`, keeps no
-    /// model off the adaptive ask, and the file is still read: a refusal of the adaptive ask beside
-    /// it is believed, and the next write keeps only that.
+    /// BACKEND-63: an entry under the key `thinking_shown` keeps no model off the adaptive ask, and
+    /// the file is still read: a refusal of the adaptive ask beside it is believed, and the next
+    /// write keeps only that.
     ///
-    /// The faults this rejects: the record read under the old key, which keeps Claude Sonnet 5.5,
-    /// found refusing the ask without a type, off the adaptive ask it takes for up to thirty days,
-    /// and a record that refuses the whole file for the key it does not know, which loses the
-    /// refusals of the adaptive ask kept beside it.
+    /// The faults this rejects: the record read under `thinking_shown` as well, which keeps Claude
+    /// Sonnet 5.5, found refusing a field with only a display, off the adaptive ask it takes for up
+    /// to thirty days, and a record that refuses the whole file for the key it does not know, which
+    /// loses the refusals of the adaptive ask kept beside it.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn a_refusal_kept_under_the_old_ask_keeps_no_model_off_the_adaptive_ask() {
+    fn an_entry_under_thinking_shown_keeps_no_model_off_the_adaptive_ask() {
         let home = scratch("old-ask");
         std::fs::create_dir_all(&home).expect("directory");
         let file = home.join(FILE);
@@ -363,7 +363,7 @@ mod tests {
             .expect("written");
         assert!(
             !Store::new(&home).refuses_showing_thinking(old, at(2_000)),
-            "a refusal of the old ask was believed"
+            "an entry under thinking_shown was believed"
         );
 
         std::fs::write(

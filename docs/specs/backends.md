@@ -1398,9 +1398,9 @@ the level, the assumed ceiling of [BACKEND-41](#BACKEND-41) and the ask for argu
 status, so they are given up in that order, each only where the request is refused again without the
 one before. Each is given up only by a request that carried it, so a request that carried no level
 never records the model as refusing one, and a stated ceiling is never given up. The order keeps
-what a model does read, measured: Claude Sonnet 5 refused the earlier ask to show thinking, which
-named no type, and read the level, so the ask goes first, where the other order would cost Sonnet its
-level and still be refused; Claude Haiku 4.5 refuses both and takes the ask for arguments, and giving that up first
+what a model does read, measured: Claude Sonnet 5 refuses a `thinking` field that carries only a
+display, 400 `thinking.type: Field required`, and reads the level, so the ask goes first, where the
+other order would cost a model like it its level and still be refused; Claude Haiku 4.5 refuses both and takes the ask for arguments, and giving that up first
 would cost it the field that keeps a long argument from being cut off and still be refused. The
 ceiling goes before the ask for arguments because, given up wrongly, it costs a model its replies
 longer than the fallback, where the ask costs it every long argument, written into a silence the
@@ -5170,9 +5170,9 @@ Where a streamed request to a Bedrock model was refused for carrying the ask to 
 ([BACKEND-46](#BACKEND-46)) and the same request without it was answered, the model's name is kept
 with the time of the finding in `bedrock-refusals.json` in the state directory, under the key
 `adaptive_thinking_shown`. The first streamed request to that model in a later session leaves the
-ask out, as a request after the finding in the same session does. A refusal kept under the key
-`thinking_shown` was a refusal of the earlier ask, which named no type. It is ignored, so it keeps no
-model off the adaptive ask, and the rest of the file is read as usual. The next write drops it.
+ask out, as a request after the finding in the same session does. The file may also hold the key
+`thinking_shown`, which is not read, so an entry under it keeps no model off the ask, and the rest of
+the file is read as usual. The next write drops it.
 
 An entry is believed while it is less than thirty days from now, in either direction. After that the
 model is asked again, and a model that refuses again is kept again from that time. A stamp far in the
@@ -5201,10 +5201,11 @@ or waiting out the period.
 **Why.** An inference-profile ARN does not name the model behind it, so a model is told from another
 only by asking. Measured on Bedrock on 2026-12-02: Claude Opus 5.5 and Claude Sonnet 5.5 take
 `thinking: {"type": "adaptive", "display": "summarized"}`, and Claude Haiku 4.5 answers 400
-`adaptive thinking is not supported on this model`. A refusal of the earlier ask is not carried
-over because Sonnet 5.5 refused that ask and takes this one: believed, it would keep Sonnet off the
-ask for up to thirty days, and Sonnet then sends nothing while it thinks, 88 seconds in one
-measured request. A refusal kept only for the process is paid for
+`adaptive thinking is not supported on this model`. Sonnet 5.5 refuses a `thinking` field that
+carries only a display, 400 `thinking.type: Field required`, and takes the adaptive one, so a
+refusal of a display-only field is not a reason to withhold this ask: believed, it would keep Sonnet
+off the ask for up to thirty days, and Sonnet then sends nothing while it thinks, 88 seconds in one
+measured request. That is why the key is `adaptive_thinking_shown` and `thinking_shown` is not read. A refusal kept only for the process is paid for
 again in every new process, as a refused request at the start of the session and a diagnostic log for a
 one-shot run that otherwise worked. Thirty days bounds how long a model that starts reading the ask
 goes without it, which costs the silence BACKEND-46 describes only for a model that thinks before it
@@ -5214,7 +5215,7 @@ writes.
 `verified-by: bravebot_agent::bedrock_refusals::a_refusal_is_believed_for_thirty_days_and_not_after`
 `verified-by: bravebot_agent::bedrock_refusals::a_stamp_in_the_future_is_believed_for_the_period_and_no_longer`
 `verified-by: bravebot_agent::bedrock_refusals::a_file_that_is_not_this_record_holds_nothing_and_is_replaced_by_the_next_finding`
-`verified-by: bravebot_agent::bedrock_refusals::a_refusal_kept_under_the_old_ask_keeps_no_model_off_the_adaptive_ask`
+`verified-by: bravebot_agent::bedrock_refusals::an_entry_under_thinking_shown_keeps_no_model_off_the_adaptive_ask`
 `verified-by: bravebot_agent::bedrock_refusals::the_file_keeps_the_newest_sixty_four_models_and_none_that_expired`
 `verified-by: bravebot_bedrock::lib::a_model_an_earlier_session_found_refusing_the_ask_is_not_sent_it`
 `verified-by: bravebot_agent::bedrock_refusals::what_an_earlier_session_kept_is_put_back_before_the_request_and_not_written_again`

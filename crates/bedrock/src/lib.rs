@@ -3479,8 +3479,8 @@ mod tests {
         );
     }
 
-    /// Measured on Bedrock: Claude Sonnet 5 refused the earlier ask to show thinking, which said
-    /// only how thinking is shown, 400 "thinking.type: Field required", and read the level. Claude
+    /// Measured on Bedrock: Claude Sonnet 5 refuses a `thinking` field that carries only the display,
+    /// 400 "thinking.type: Field required", and reads the level. Claude
     /// Haiku 4.5 refuses the adaptive ask, 400 "adaptive thinking is not supported on this model".
     /// The ask and the level are refused with one status, so giving the level up first would cost
     /// a model that reads it the level, and the request would still be refused.
