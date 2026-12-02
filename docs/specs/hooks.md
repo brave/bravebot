@@ -543,6 +543,9 @@ A check is announced the same way, for the same reason.
 `verified-by: bravebot_tui::app::tests::loops_and_goals::a_hook_running_after_a_summary_is_named_and_its_trouble_said`
 `verified-by: bravebot_agent::hooks::a_session_start_hook_is_announced_once_however_often_it_is_asked`
 `verified-by: bravebot_ui_bridge::session_hooks::a_start_hook_holding_the_first_turn_is_announced_while_it_runs`
+`verified-by: bravebot_agent::plugin_hooks::a_watched_session_start_asks_before_it_announces_any_hook`
+`verified-by: bravebot_agent::plugin_hooks::a_no_at_a_watched_session_start_runs_and_announces_nothing_of_the_plugin`
+`verified-by: bravebot_agent::plugin_hooks::a_watched_session_start_with_no_answers_kept_announces_only_the_persons_own_hook`
 
 `prompt-shown` is the exception to the first sentence: it fires from the confirmer, which has no
 display to hand, and a running status drawn over the prompt it precedes would be gone before the

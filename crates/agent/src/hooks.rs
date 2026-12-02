@@ -314,17 +314,24 @@ impl SessionMoments {
         &mut self,
         confirmer: &mut C,
     ) -> Vec<String> {
+        self.started_asking_watched(confirmer, &mut |_| {})
+    }
+
+    /// [`Self::started_asking`], telling `watch` as each hook starts and ends (HOOK-9).
+    ///
+    /// Every question is answered before the first hook is announced, so nobody is told a hook is
+    /// running while they are being asked about one. A hook answered no is never announced.
+    pub fn started_asking_watched<C: crate::confirm::Confirmer + ?Sized>(
+        &mut self,
+        confirmer: &mut C,
+        watch: &mut dyn FnMut(Watch<'_>),
+    ) -> Vec<String> {
+        let Some(account) = &self.account else {
+            return self.started_watched(watch);
+        };
         if std::mem::replace(&mut self.started, true) {
             return Vec::new();
         }
-        let Some(account) = &self.account else {
-            return crate::turn::trouble_sentences(fire(
-                &self.hooks,
-                Moment::SessionStarted,
-                None,
-                &self.directory,
-            ));
-        };
         let answers = account.plugin_hook_answers();
         let joined = self.plugins.joined_with(
             &self.hooks,
@@ -333,11 +340,13 @@ impl SessionMoments {
             answers,
             confirmer,
         );
-        let mut said = crate::turn::trouble_sentences(fire(
+        let mut said = crate::turn::trouble_sentences(fire_watched(
             &joined,
             Moment::SessionStarted,
             None,
             &self.directory,
+            default_limit(Moment::SessionStarted),
+            watch,
         ));
         said.extend(answers.stopped_sentences());
         said
