@@ -1366,7 +1366,10 @@ has spent `--max-tokens` tokens (no limit where it is not given). Each takes a w
 does for a [one-shot run](#--max-rounds-n-and---max-tokens-n). A stopped run is reported as stopped
 and has no score. Under each
 case line the report counts, for each arm, the runs, how many searched for skills, how many loaded
-the skill, and how many stopped, failed or were refused a call.
+the skill, and how many stopped, failed or were refused a call. It also counts the runs with a
+rubric verdict withheld by the gate, and the runs with no rubric verdict because the request to the
+judge was denied or failed. A run in either count has no score. A run where the gate withheld a
+verdict is counted only as withheld.
 
 A name that matches no skill, including one only in a project you have not vouched for, a skill only
 you can load, a skill with no accepted case and a case file that is not valid are refused with status
