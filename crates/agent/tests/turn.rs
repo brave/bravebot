@@ -33322,12 +33322,9 @@ fn the_planner_is_told_to_spawn_before_doing_the_work_itself() {
     );
 }
 
-/// The paragraphs that tell a planner when to ask the person say to decide what is a
-/// conventional choice and to look up what it can find out, but neither named the request itself
-/// as a source of an answer: a planner reading only those examples could still ask whether to do
-/// what it was asked, or ask something the request already said, since the request is nowhere
-/// named as a thing to read before asking. A recorded session asked "How should the email be
-/// sent?" after the request said to send it from Gmail.
+/// A planner that does not read the request as a source of answers asks whether to do what it was
+/// asked, or asks something the request already said. A recorded session asked "How should the
+/// email be sent?" after the request said to send it from Gmail.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_planner_is_told_not_to_ask_what_the_request_already_answered() {

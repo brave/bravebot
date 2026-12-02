@@ -1056,7 +1056,7 @@ where nothing offered to it can show the file.
 
 `FOR_A_PERSON` in [`prompts.rs`](../../crates/agent/src/turn/prompts.rs) tells a turn a person is
 watching when to decide something itself and when to ask. Its paragraph on deciding what the planner
-can decide, and its paragraph on not asking what can be found out, now name the request itself as a
+can decide, and its paragraph on not asking what can be found out, name the request itself as a
 thing the planner reads before asking, not only the workspace.
 
 **Whether to act is not asked.** The paragraph on deciding what the planner can decide says that
