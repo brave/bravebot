@@ -221,6 +221,7 @@ export const OPENER_SELECTORS = [
   'QT_QPA_PLATFORM',
   'QT_STYLE_OVERRIDE',
   'KDESYCOCA',
+  'DBUS_SYSTEM_BUS_ADDRESS',
 ] as const
 
 /**

@@ -75,6 +75,11 @@ use std::process::Stdio;
 /// `unix:runtime=yes`. A path is judged where it leads on the disk, a path that does not exist is
 /// removed, and the file at it is not required to be a socket.
 ///
+/// `DBUS_SYSTEM_BUS_ADDRESS` is judged the same way, as [`Names::BusAddress`]. `gio open` does not
+/// use the system bus for the call it makes, but libdbus runs the program a `unixexec:path=` entry
+/// names, and it is not established that no program on the path of `gio open` links libdbus, so a
+/// value that leads into a directory a stage may write is removed.
+///
 /// The last eleven names are those of the Windows start, `rundll32 url.dll,FileProtocolHandler`
 /// (brave/bravebot#3860). Ten were taken from Wine's and ReactOS's source and Microsoft's
 /// `ShellExecute` page, and `PSModulePath` from a run. The `sandbox-windows` job registered a handler
@@ -102,7 +107,7 @@ use std::process::Stdio;
 /// shows nothing about it, since its handler names the helper by a path and the helper ran with
 /// and no source read shows this start reading it, but `ShellExecute` expanded it in a handler's
 /// command in the run above. The opener does not start PowerShell.
-const CODE_SELECTORS: [(&str, Names); 31] = [
+const CODE_SELECTORS: [(&str, Names); 32] = [
     selectors::BROWSER,
     ("HOME", Names::Directory),
     ("XDG_DATA_HOME", Names::Directory),
@@ -111,6 +116,7 @@ const CODE_SELECTORS: [(&str, Names); 31] = [
     ("XDG_CONFIG_DIRS", Names::Directories),
     selectors::XDG_RUNTIME_DIR,
     selectors::DBUS_SESSION_BUS_ADDRESS,
+    selectors::DBUS_SYSTEM_BUS_ADDRESS,
     ("XDG_CACHE_HOME", Names::Directory),
     selectors::GIO_EXTRA_MODULES,
     selectors::GIO_MODULE_DIR,
@@ -1314,10 +1320,11 @@ mod tests {
     /// rejects: the opener hands a `DBUS_SYSTEM_BUS_ADDRESS` a stage wrote, here
     /// `unixexec:path=<script>`, to a program that executes the program a `unixexec:` address
     /// names, so a script in a directory a stage may write runs outside the sandbox when the
-    /// sign-in opens a page. There is no run of the same address naming an installed script to show
-    /// that `gio open` or a program it starts executes it, so a pass says only that the script did
-    /// not run here. It prints `skipped` and passes where `xdg-open` or `gio` is missing, except
-    /// with `CI` set, where that fails it.
+    /// sign-in opens a page. The opener removes the name when it leads into a directory a stage may
+    /// write (it is in `CODE_SELECTORS` as a bus address). There is no run of the same address
+    /// naming an installed script to show that `gio open` or a program it starts executes it, so a
+    /// pass says only that the script did not run here. It prints `skipped` and passes where
+    /// `xdg-open` or `gio` is missing, except with `CI` set, where that fails it.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_system_bus_address_naming_a_script_a_stage_wrote_is_not_executed_by_the_installed_xdg_open_under_gnome()
@@ -2095,7 +2102,7 @@ mod tests {
                 std::fs::write(place.join("sycoca"), "").unwrap();
                 place.join("sycoca").display().to_string()
             }
-            "DBUS_SESSION_BUS_ADDRESS" => {
+            "DBUS_SESSION_BUS_ADDRESS" | "DBUS_SYSTEM_BUS_ADDRESS" => {
                 std::fs::write(place.join("bus"), "").unwrap();
                 format!("unix:path={}", place.join("bus").display())
             }
@@ -3345,6 +3352,10 @@ mod tests {
                 "DBUS_SESSION_BUS_ADDRESS",
                 "unix:path=/safe/run/bus"
             ));
+            assert!(!withheld(
+                "DBUS_SYSTEM_BUS_ADDRESS",
+                "unix:path=/safe/run/bus"
+            ));
         }
     }
 
@@ -3379,6 +3390,25 @@ mod tests {
             "unix:path=/safe/run/bus"
         ));
         assert!(!withheld("DBUS_SESSION_BUS_ADDRESS", "unix:runtime=yes"));
+
+        assert!(withheld(
+            "DBUS_SYSTEM_BUS_ADDRESS",
+            "unix:path=/stage/run/bus"
+        ));
+        assert!(withheld(
+            "DBUS_SYSTEM_BUS_ADDRESS",
+            "unix:path=/safe/run/bus;unix:path=/stage/run/bus"
+        ));
+        assert!(withheld(
+            "DBUS_SYSTEM_BUS_ADDRESS",
+            "unixexec:path=/stage/helper"
+        ));
+        assert!(withheld(
+            "DBUS_SYSTEM_BUS_ADDRESS",
+            "unixexec:path=/safe/bin/helper"
+        ));
+        assert!(withheld("DBUS_SYSTEM_BUS_ADDRESS", ""));
+        assert!(!withheld("DBUS_SYSTEM_BUS_ADDRESS", "unix:runtime=yes"));
     }
 
     /// SANDBOX-30, `gio open`: a bus address that is not text is removed and not judged by its
@@ -3392,11 +3422,13 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let name = "DBUS_SESSION_BUS_ADDRESS";
 
-        assert!(withheld_bytes(
-            name,
-            OsStr::from_bytes(b"unix:path=/safe/run/bus\xff")
-        ));
-        assert!(!withheld(name, "unix:path=/safe/run/bus\u{fffd}"));
+        for name in [name, "DBUS_SYSTEM_BUS_ADDRESS"] {
+            assert!(withheld_bytes(
+                name,
+                OsStr::from_bytes(b"unix:path=/safe/run/bus\xff")
+            ));
+            assert!(!withheld(name, "unix:path=/safe/run/bus\u{fffd}"));
+        }
         assert!(withheld_bytes(
             "XDG_RUNTIME_DIR",
             OsStr::from_bytes(b"/stage/run\xff")
@@ -3446,10 +3478,12 @@ mod tests {
         let address = |path: &Path| format!("unix:path={}", path.display());
         let name = "DBUS_SESSION_BUS_ADDRESS";
 
-        assert!(!removed(name, address(&genuine)));
-        assert!(removed(name, address(&planted)));
-        assert!(removed(name, address(&linked)));
-        assert!(removed(name, address(&safe.join("not-yet"))));
+        for name in [name, "DBUS_SYSTEM_BUS_ADDRESS"] {
+            assert!(!removed(name, address(&genuine)));
+            assert!(removed(name, address(&planted)));
+            assert!(removed(name, address(&linked)));
+            assert!(removed(name, address(&safe.join("not-yet"))));
+        }
         assert!(!removed("XDG_RUNTIME_DIR", safe.display().to_string()));
         assert!(removed("XDG_RUNTIME_DIR", session.display().to_string()));
         let _ = std::fs::remove_dir_all(&session);

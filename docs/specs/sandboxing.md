@@ -4844,8 +4844,8 @@ file. A new spawn that looks a name up through
   The browser opener adds `BROWSER`, the four `XDG_` directories that `xdg-open` reads to choose
   the handler it runs (`XDG_DATA_DIRS` is also in the generic table), `XDG_CACHE_HOME` (the
   directory `kde-open` reads its service cache from when `KDESYCOCA` is not set),
-  `GIO_LAUNCH_DESKTOP`, `HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`
-  and the GIO, GVfs, Qt, KDE and Windows names in its table below, 31 names in `CODE_SELECTORS` in
+  `GIO_LAUNCH_DESKTOP`, `HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
+  `DBUS_SYSTEM_BUS_ADDRESS` and the GIO, GVfs, Qt, KDE and Windows names in its table below, 32 names in `CODE_SELECTORS` in
   `crates/tui/src/opener.rs`. `GIO_LAUNCH_DESKTOP` is one file
   (`Names::File`): `gio open` executes the wrapper it names
   with the whole command line of the handler it starts (GLib 2.88.4, `gdesktopappinfo.c` line
@@ -4864,7 +4864,11 @@ file. A new spawn that looks a name up through
   path is not required to be a socket. A value that is not text is removed, since its path is
   not read from a lossy rendering; `XDG_RUNTIME_DIR` is judged by its bytes.
   An abstract socket, a `tcp:` or other transport, an unknown or repeated key and a `%` in a value
-  fail the whole value. `HOME` is a
+  fail the whole value. `DBUS_SYSTEM_BUS_ADDRESS` is a `Names::BusAddress` judged the same way.
+  `gio open` does not use the system bus for the call it makes, but libdbus runs the program that a
+  `unixexec:path=` entry names and no run shows that no process on the path of `gio open` links
+  libdbus, so the opener removes a value that leads into a directory a stage may write, and a
+  `unixexec:` value, which is a transport the judgment refuses. `HOME` is a
   directory: `gio open`, which `xdg-open` runs under a GNOME session, reads
   `$HOME/.config/mimeapps.list` and `$HOME/.local/share/applications` when `XDG_CONFIG_HOME` and
   `XDG_DATA_HOME` are not set. The opener removes `HOME` when it does not name an existing directory
@@ -4889,11 +4893,13 @@ file. A new spawn that looks a name up through
   Python's `webbrowser`, which runs each entry of `BROWSER` and then `xdg-open`, and a credential
   helper that git's configuration names can do the same. `xdg-open` itself reads `BROWSER` only in
   its generic path, so under GNOME with `gio` installed it is not read. The desktop application
-  deletes `BROWSER`, `GIO_LAUNCH_DESKTOP`, the four `XDG_` directories, `XDG_CACHE_HOME` and the GIO,
-  GVfs, Qt and KDE names of the opener's table below from its own environment (`OPENER_SELECTORS`, 17
-  names: the opener's 31 without `HOME`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, which are
-  handled as described below, and without the eleven Windows names, which `WINDOWS_SELECTORS` holds
-  and which are handled as described below), and `XDG_CURRENT_DESKTOP` and
+  deletes `BROWSER`, `GIO_LAUNCH_DESKTOP`, the four `XDG_` directories, `XDG_CACHE_HOME`, the GIO,
+  GVfs, Qt and KDE names of the opener's table below and `DBUS_SYSTEM_BUS_ADDRESS` from its own
+  environment (`OPENER_SELECTORS`, 18 names: the opener's 32 without `HOME`, `XDG_RUNTIME_DIR` and
+  `DBUS_SESSION_BUS_ADDRESS`, which are handled as described below, and without the eleven Windows
+  names, which `WINDOWS_SELECTORS` holds and which are handled as described below).
+  `DBUS_SYSTEM_BUS_ADDRESS` is deleted whatever it holds and is not judged through the agent. The
+  application also deletes `XDG_CURRENT_DESKTOP` and
   `XDG_MENU_PREFIX` when the value contains a `/` (`FILE_NAME_PREFIXES` in
   `ui/src/main/external-open.ts`, tested by `a file-name prefix is deleted only when it has a slash,
   by the pure function and before each call` in `ui/scripts/external-open.test.mjs`, which fails on
@@ -5367,6 +5373,7 @@ file. A new spawn that looks a name up through
   | `GIO_LAUNCH_DESKTOP` | a file | the wrapper `gio open` executes with the command line of the handler it starts |
   | `XDG_RUNTIME_DIR` | a directory | holds the session bus socket `gio open` connects to when `DBUS_SESSION_BUS_ADDRESS` is not set |
   | `DBUS_SESSION_BUS_ADDRESS` | a D-Bus address | the session bus `gio open` connects to, which answers the calls that choose or start a handler |
+  | `DBUS_SYSTEM_BUS_ADDRESS` | a D-Bus address | the system bus. `gio open` does not use it for the call it makes. libdbus runs the program a `unixexec:path=` entry names, and no run shows that no process on the path of `gio open` links libdbus |
   | `QT_PLUGIN_PATH` | a list of directories | where Qt, and so `kde-open`, loads plug-ins from |
   | `QT_QPA_PLATFORM_PLUGIN_PATH` | a directory | where Qt loads the platform plug-in from |
   | `QT_QPA_PLATFORMTHEME`, `QT_QPA_GENERIC_PLUGINS`, `QT_QPA_PLATFORM`, `QT_STYLE_OVERRIDE` | options | name the plug-in Qt loads from the directories above |
@@ -5376,9 +5383,9 @@ file. A new spawn that looks a name up through
   | `PSModulePath` | a list of directories | with the name left set, a handler whose command is `%PSModulePath%\helper.cmd`, as a `REG_EXPAND_SZ` value, runs the helper in the directory the name is set to through the opener's start, which is why the opener removes it (the run under "What a checked start does not cover"). No source read shows this start reading it, and the opener does not start PowerShell |
   | `PATHEXT` | options | the extensions tried for a bare command name. No source read shows this start reading it. It is removed whatever it holds. The Windows CI runs removed it and `rundll32` exited with status 0; whether a page opened was not observed |
 
-  That is 31 names, the `CODE_SELECTORS` list in `crates/tui/src/opener.rs`. The desktop
+  That is 32 names, the `CODE_SELECTORS` list in `crates/tui/src/opener.rs`. The desktop
   application's `OPENER_SELECTORS` in `ui/src/main/external-open.ts` holds the same names without
-  `HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the eleven Windows names, 17, and
+  `HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the eleven Windows names, 18, and
   `make check-code-selectors` fails when the two differ in anything else. The application judges
   `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` through the agent instead of listing them. It
   holds the eleven Windows names in `WINDOWS_SELECTORS`, and `WINDOWS_NAMES` in
@@ -6337,15 +6344,15 @@ shown by running the program, or not entirely:
   for `https`. It sets `XDG_CURRENT_DESKTOP` on a host with no GNOME session.
 
   Per name, for the two stand-in tests (`gio` and `kde-open`), on macOS with the stub `PATH` above.
-  That run predates `GVFS_MOUNTABLE_DIR`, so its figures are those of the table without it: 19
-  names that are not Windows names and 13 that are not options, where the table now holds 20 and
-  14. With a name put back into the opener's environment after its judging, each of the 20 names of
-  `CODE_SELECTORS` that are not Windows names (`HOME`, `XDG_RUNTIME_DIR`,
-  `DBUS_SESSION_BUS_ADDRESS` and the 17 of `OPENER_SELECTORS`) reaches `gio` and `kde-open`, and both
+  The run covered 19 names that are not Windows names and 13 that are not options. It did not cover
+  `GVFS_MOUNTABLE_DIR` or `DBUS_SYSTEM_BUS_ADDRESS`, which the table now holds besides, so the table
+  has 21 names that are not Windows names and 15 that are not options. With a name put back into the
+  opener's environment after its judging, each of the 19 names it covered (`HOME`, `XDG_RUNTIME_DIR`,
+  `DBUS_SESSION_BUS_ADDRESS` and 16 of `OPENER_SELECTORS`) reaches `gio` and `kde-open`, and both
   tests fail with `<NAME> reached gio: ARGS https://example.invalid/` and `<NAME> reached kde-open:
   ARGS https://example.invalid/`. Both pass without it. With a name removed after the judging, each
-  of the 14 names that are not options (`BROWSER`, `HOME`, the five `XDG_` directories,
-  `GIO_EXTRA_MODULES`, `GIO_MODULE_DIR`, `GVFS_MOUNTABLE_DIR`, `GIO_LAUNCH_DESKTOP`, `QT_PLUGIN_PATH`,
+  of the 13 names that are not options and that it covered (`BROWSER`, `HOME`, the five `XDG_` directories,
+  `GIO_EXTRA_MODULES`, `GIO_MODULE_DIR`, `GIO_LAUNCH_DESKTOP`, `QT_PLUGIN_PATH`,
   `QT_QPA_PLATFORM_PLUGIN_PATH`, `KDESYCOCA`) fails both tests with `<NAME> was not kept`, so a safe
   value of each reaches the program `xdg-open` starts. The eleven Windows names were in neither run.
   This is what the opener hands on, not a trace
@@ -6359,14 +6366,14 @@ shown by running the program, or not entirely:
   same two calls made on Electron's `shell` without the deletion started `xdg-open` with all five,
   so Electron hands its environment to `xdg-open` and the deletion is what removes them. The
   by-hand run was made before `GIO_LAUNCH_DESKTOP` was listed, so it set five names; the test sets
-  seventeen. `ui/scripts/external-open-electron.test.mjs` repeats that run as the test case `electron
-  on linux starts xdg-open without the seventeen names for openExternal and openPath through
+  eighteen. `ui/scripts/external-open-electron.test.mjs` repeats that run as the test case `electron
+  on linux starts xdg-open without the eighteen names for openExternal and openPath through
   external-open.ts and with them without it`, which expects exactly two starts in each run. It
   needed `--no-sandbox` and `--disable-dev-shm-usage` on the host that ran it. The case `electron
-  on linux starts any xdg-open for showItemInFolder without the seventeen names through
+  on linux starts any xdg-open for showItemInFolder without the eighteen names through
   external-open.ts and with them without it` asserts no start count, since how many times Electron
   starts `xdg-open` is Electron's choice, and fails when either run starts none. Each start through
-  `external-open.ts` must carry none of the names and each control start all seventeen. It sets
+  `external-open.ts` must carry none of the names and each control start all eighteen. It sets
   `DBUS_SESSION_BUS_ADDRESS` to a missing socket so that Electron falls back to `xdg-open`. In
   Electron 44.9.3 (`shell/common/platform_util_linux.cc`, read at tag v44.9.3) `ShowItemInFolder`
   asks the session bus, which libdbus finds through `DBUS_SESSION_BUS_ADDRESS`, for the portal and
@@ -6381,13 +6388,13 @@ shown by running the program, or not entirely:
   or Electron fails them. The `ci.yml` job `Front end` runs `make check-ui-build` on `ubuntu-latest`
   after installing `xvfb`, `libgtk-3-0`, `libnss3` and `libasound2t64`, no workflow sets
   `ELECTRON_SKIP_BINARY_DOWNLOAD`, and the `Front end` log of run 43104226342 (image
-  `ubuntu-26.04`) lists both cases, with the sixteen names, as passed (✔, 5.01 s and 1.67 s) and
+  `ubuntu-26.04`) lists both cases, as run over the sixteen names then listed, as passed (✔, 5.01 s and 1.67 s) and
   not skipped, so Electron started there and `showItemInFolder` started `xdg-open`.
 
   The same two cases were run on a Linux desktop (Ubuntu 25.10, Electron 44.9.3, `node --test
   scripts/external-open-electron.test.mjs` in `ui/`) and neither skipped. With
   `DBUS_SESSION_BUS_ADDRESS` naming a missing socket, `showItemInFolder` on Electron's own `shell`
-  started `xdg-open` once, with the argument `.` and all sixteen names set, and the same call
+  started `xdg-open` once, with the argument `.` and all sixteen names then listed set, and the same call
   through `external-open.ts` started it once with none of them. The call against the session bus of
   that desktop, which has the file manager registered, was not run, since the file manager would
   open a window for the person running the test. What Electron starts in that case is read from
@@ -6566,7 +6573,8 @@ shown by running the program, or not entirely:
   `DBUS_SESSION_BUS_ADDRESS` or `DBUS_SYSTEM_BUS_ADDRESS` of `unixexec:path=<program>` runs a program
   in a process that links libdbus. GDBus accepts only `unix`, `tcp`, `nonce-tcp` and `autolaunch:`
   (`gdbusaddress.c` lines 404-415) and has no `unixexec`. Whether a process on the path of
-  `gio open` links libdbus was not established. libdbus runs `dbus-launch` from the build-time
+  `gio open` links libdbus was not established, so the opener lists both names and removes a value
+  that leads into a directory a stage may write or that names a `unixexec:` program. libdbus runs `dbus-launch` from the build-time
   `DBUS_BINDIR` (`dbus-sysdeps-unix.c` line 4362, overridable only in an embedded-tests build), so
   `PATH` does not select it there.
   `DBUS_SYSTEM_BUS_ADDRESS` is read by GDBus at `gdbusaddress.c` line 1333 and ignored when setuid.
@@ -6606,7 +6614,9 @@ shown by running the program, or not entirely:
   filters the file names in the directory above and cannot lead out of it. `GVFS_MONITOR_DIR` is
   not added: it is read as key files and chooses a bus name, never a program or a library.
   `G_DBUS_COOKIE_SHA1_KEYRING_DIR` is not added: it supplies cookie data. `DBUS_SYSTEM_BUS_ADDRESS`
-  is not added: GDBus has no `unixexec` transport and `gio open` does not use libdbus.
+  is in the opener's list (`Names::BusAddress`): GDBus has no `unixexec` transport and `gio open`
+  does not use libdbus, but libdbus runs a `unixexec:path=<program>` address and no run shows that no
+  process on the path of `gio open` links libdbus.
   `dbus-launch` is covered by the reduced `PATH`, and `DISPLAY` only decides whether GDBus tries it.
   `kde-open` was read at the release tags recorded in its entry above, in `kioclient.cpp`,
   `openurljob.cpp`, `kprocessrunner.cpp` and `desktopexecparser.cpp`, and in Qt's
@@ -6679,12 +6689,16 @@ shown by running the program, or not entirely:
   `QT_PLUGIN_PATH`, `QT_QPA_PLATFORM_PLUGIN_PATH` and `KDESYCOCA` set, `gio open` under GNOME opened
   neither the planted nor the installed value, so under GNOME those three change nothing and are
   listed for `kde-open`.
+  `GVFS_MOUNTABLE_DIR` and `DBUS_SYSTEM_BUS_ADDRESS` are the names the opener adds from this list, and
+  the unit tests remove the second where it leads into a directory a stage may write or names a
+  `unixexec:` program (`the_opener_removes_the_runtime_directory_and_bus_address_that_lead_to_a_socket_a_stage_may_write`).
   Two tests of the #4845 list are Linux-only and are run by the Linux job of `ci.yml`, which installs
   `xdg-utils libglib2.0-bin kde-cli-tools dbus`. They were not run on the macOS host that wrote this
   text. `a_system_bus_address_naming_a_script_a_stage_wrote_is_not_executed_by_the_installed_xdg_open_under_gnome`
   asserts that with `DBUS_SYSTEM_BUS_ADDRESS=unixexec:path=<script in a directory a stage may write>`
   the installed `xdg-open` under `XDG_CURRENT_DESKTOP=GNOME` does not run the script. There is no
-  control with the script in an installed directory, so a pass shows only that it did not run.
+  control with the script in an installed directory, so a pass shows only that it did not run, and
+  only the Linux job of `ci.yml` runs it.
   `a_dbus_launch_in_a_path_entry_a_stage_may_write_is_not_run_by_the_installed_xdg_open_under_gnome`
   asserts that with no session bus, a `DISPLAY` set, and a `dbus-launch` in an absolute, an empty and
   a relative `PATH` entry in the session directory, the script is not run. It has no installed control
@@ -6840,7 +6854,8 @@ shown by running the program, or not entirely:
   They are tracked by #3822. The GVfs, dconf, GDBus and libdbus items of #4845 are recorded in the
   survey and in the paragraph above, as two Linux tests run by CI and source traces, except where a
   trace is partial: the portal service's own code is not in the clones, whether a process on the
-  path of `gio open` links libdbus is not established (`GVFS_MOUNTABLE_DIR` is in the opener's list).
+  path of `gio open` links libdbus is not established (`GVFS_MOUNTABLE_DIR` and
+  `DBUS_SYSTEM_BUS_ADDRESS` are in the opener's list).
 - **The reach of the session bus judgment.** The terminal browser opener, the AWS CLI
   (`crates/bedrock/src/credentials.rs`), the gcloud launcher (`crates/agent/src/gcloud.rs`), the
   programs of `doctor --push-identity` (`crates/cli/src/push_identity.rs`) and the desktop
@@ -6869,7 +6884,7 @@ shown by running the program, or not entirely:
     made earlier in start-up, and the agent's proxy socket directory (`socket_parents` in
     `crates/sandbox/src/proxy.rs`, which falls back to the temporary directory) are affected was
     not run; no Linux host ran it. The Electron test (`ui/scripts/external-open-electron.test.mjs`)
-    stands in for the agent with a judge that keeps both names, so it shows the other seventeen
+    stands in for the agent with a judge that keeps both names, so it shows the other eighteen
     names and not these two.
   - The sandbox usability suite (`crates/agent/src/usability.rs`) lists neither name, and its list
     has `BROWSER` for the commands `cargo doc --open` opens the documentation with.
@@ -7750,7 +7765,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_tui::opener::a_windows_name_is_removed_in_whatever_case_it_is_set`
 `verified-by: bravebot_tui::opener::the_windows_start_given_names_that_point_at_a_stage_written_helper_does_not_run_it`
 `verified-by: bravebot_tui::opener::a_handler_that_expands_a_name_the_opener_removed_does_not_run_a_stage_written_helper`
-`verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so ui/scripts/external-open-electron.test.mjs starts Electron under xvfb-run with a logging xdg-open first on PATH and asserts that openExternal and openPath of external-open.ts start it with none of the seventeen names set and the same calls on Electron's shell start it with all seventeen; it runs only on Linux with Electron and xvfb-run installed and prints skipped elsewhere; make check-ui-build runs it; make check-code-selectors holds its list and OPENER_SELECTORS to the opener's apart from HOME, XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS and the ten Windows names, which the application keeps; the run stands in for the agent with a judge that keeps both session bus names, so it does not cover them)`
+`verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so ui/scripts/external-open-electron.test.mjs starts Electron under xvfb-run with a logging xdg-open first on PATH and asserts that openExternal and openPath of external-open.ts start it with none of the eighteen names set and the same calls on Electron's shell start it with all eighteen; it runs only on Linux with Electron and xvfb-run installed and prints skipped elsewhere; make check-ui-build runs it; make check-code-selectors holds its list and OPENER_SELECTORS to the opener's apart from HOME, XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS and the eleven Windows names, which the application keeps; the run stands in for the agent with a judge that keeps both session bus names, so it does not cover them)`
 `verified-by: bravebot_tui::opener::a_browser_or_xdg_name_a_stage_may_write_is_not_read_by_the_program_xdg_open_hands_the_address_to_under_kde`
 `verified-by: bravebot_tui::opener::kde_open_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_opener_removes`
 `verified-by: bravebot_tui::powershell::a_module_path_with_a_directory_a_stage_may_write_is_removed_whole_and_a_safe_one_is_kept`
@@ -7801,8 +7816,8 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_has_this_agents_credentials_removed`
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_has_the_generic_code_selectors_removed_as_well`
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_is_given_a_path_the_lookup_has_reduced`
-`verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so the deletion of the seventeen names before each call of electron shell is pinned instead by ui/scripts/external-open.test.mjs, which asserts that the seventeen names are the ones the opener scripts read, that each of openExternal, openPath and showItemInFolder reaches electron with them already deleted, that PATH, EDITOR and HOME are left alone, and that no other file in ui/src/main calls the opening functions of shell; make check-ui runs it)`
-`verified-by: by-construction (the same deletion is pinned against Electron itself on Linux by ui/scripts/external-open-electron.test.mjs, which asserts that openExternal, openPath and showItemInFolder each start xdg-open without the seventeen names where Electron's own shell starts it with all seventeen; its showItemInFolder case is a test case of its own, asserts a start of xdg-open and passed on Linux in CI run 43104226342; the ui job of CI runs it through make check-ui-build on ubuntu-latest and fails on Linux when Electron or xvfb-run is missing)`
+`verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so the deletion of the eighteen names before each call of electron shell is pinned instead by ui/scripts/external-open.test.mjs, which asserts that the eighteen names are the ones the opener scripts read, that each of openExternal, openPath and showItemInFolder reaches electron with them already deleted, that PATH, EDITOR and HOME are left alone, and that no other file in ui/src/main calls the opening functions of shell; make check-ui runs it)`
+`verified-by: by-construction (the same deletion is pinned against Electron itself on Linux by ui/scripts/external-open-electron.test.mjs, which asserts that openExternal, openPath and showItemInFolder each start xdg-open without the eighteen names where Electron's own shell starts it with all eighteen; its showItemInFolder case is a test case of its own, asserts a start of xdg-open and passed on Linux in CI run 43104226342; the ui job of CI runs it through make check-ui-build on ubuntu-latest and fails on Linux when Electron or xvfb-run is missing)`
 `verified-by: bravebot_agent::workspace::each_alias_in_the_table_that_spells_a_directory_is_removed_from_a_browser_or_xdg_value_unless_it_is_a_listed_gap`
 `verified-by: bravebot_agent::confine::tests::a_directory_a_policy_grants_writes_in_is_kept_out_of_the_search_for_programs`
 `verified-by: bravebot_agent::confine::tests::describing_a_line_keeps_nothing_out_of_the_search_for_programs`
