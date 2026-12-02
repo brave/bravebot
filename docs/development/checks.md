@@ -497,7 +497,7 @@ as an empty one. It also fails when `OPENER_SELECTORS` in `ui/src/main/external-
 does, except `HOME`, which the desktop application leaves set because it and the agent it starts
 read it, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, which the desktop application asks the agent to judge (`opener.judge`) and deletes only where they lead to a socket a stage may write, and the eleven Windows names of the `rundll32` start (`PATHEXT`, `COMSPEC`,
 `SystemRoot`, `windir`, `ProgramFiles`, `ProgramW6432`, `ProgramFiles(x86)`, `LOCALAPPDATA`, `APPDATA`, `USERPROFILE`, `PSModulePath`),
-which the desktop application leaves set (`APPLICATION_EXCEPTIONS` in the script). Without `HOME`, `gio` reads the account's
+which the desktop application holds in `WINDOWS_SELECTORS` and not in `OPENER_SELECTORS`, since it removes them from its environment for the length of one call to Electron and sets them again (`windows_complaints` in the script compares that list, and `WINDOWS_NAMES` in `crates/ui-bridge/src/opener_names.rs`, with the opener's, by name and by kind). Without `HOME`, `gio` reads the account's
 passwd home, which is a further reason for `HOME`
 ([SANDBOX-30](../specs/sandboxing.md#SANDBOX-30)). An options variable needs only the second. `make check` runs it and so does CI. It
 cannot tell that a list is complete, which
@@ -575,7 +575,8 @@ check: the cross-build produces the shipped binary and lints nothing, and compil
 at all, so a Windows arm that does not build or that trips a lint reaches main with CI green. It
 cross-compiles, which clippy allows because it stops before linking, so no Windows host is
 involved and the suite is not run on one. CI's `Desktop on Windows` job runs the file helper's
-suite and the walkthrough on a Windows runner, and CI's `Awkward names on Windows` job runs the
+suite, Electron's own start of a registered handler (`ui/scripts/external-open-electron-windows.test.mjs`,
+[SANDBOX-30](../specs/sandboxing.md#SANDBOX-30)) and the walkthrough on a Windows runner, and CI's `Awkward names on Windows` job runs the
 pair tests over file names there and asks the volume which characters it opens as an ASCII letter
 (`program_word_fold`), which no local target does. CI's `Sandbox on Windows` job runs the search
 for programs ([SANDBOX-30](../specs/sandboxing.md#SANDBOX-30)): `checkout_in_search` and the named

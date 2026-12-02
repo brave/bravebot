@@ -596,9 +596,9 @@ impl TrustStore {
         let from = self.key(from);
         let to = self.key(to);
         let at_root = self.decision_at_key(&from).flatten();
-        // A trust is copied only from a name every volume that folds case joins with `from`, the
-        // way a trust is matched ([`fold_simple`]). A rule that withholds trust is copied from every
-        // name either fold joins with it, as a refusal is read: [`Name::is`] reads it by
+        // A trust is copied only from a name [`fold_simple`] joins with `from`, the way a trust is
+        // matched. A rule that withholds trust is copied from every name either fold joins with it,
+        // as a refusal is read: [`Name::is`] reads it by
         // [`fold_simple`] and [`Name::is_equivalent`] by [`fold_case`], and the two joins differ
         // (`\u{df}` and `\u{1e9e}` are one name to the first and two to the second). Copying a trust
         // from a name only the full fold joins would trust a place under `to` that nobody vouched
@@ -1265,13 +1265,17 @@ pub fn fold_case(key: &str) -> String {
         .collect()
 }
 
-/// `key` with its letter case folded out by the mapping that gives every letter exactly one letter,
-/// which is how NTFS compares names.
+/// `key` with its letter case folded out by the mapping that gives every letter exactly one letter.
 ///
 /// [`fold_case`] takes `\u{df}` to `ss`, so it joins `cla\u{df}.md` with `class.md`, which APFS opens
 /// as one file and NTFS holds apart. A letter whose upper or lower case is more than one character
 /// stays as it is here, so a trust, which the map cannot tell the volume's mapping of, reaches only
-/// the spelling it was written about and the spellings every volume that folds case joins with it.
+/// the spelling it was written about and the spellings this mapping joins with it.
+///
+/// This mapping joins more than NTFS does. APFS opens `\u{17f}rc` as `src`; NTFS does not open
+/// `\u{17f}`, `\u{131}` or the Kelvin sign as an ASCII letter, and holds apart 268 pairs of characters
+/// below U+10000 that this joins. Every pair NTFS joins is joined here. A trust therefore reaches
+/// names NTFS holds apart from the vouched name, which TRUST-2 records as a Known cost.
 pub fn fold_simple(key: &str) -> String {
     key.chars()
         .map(|letter| {
@@ -1356,8 +1360,8 @@ impl<'a> Name<'a> {
         }
     }
 
-    /// Whether `rule` is this name as every volume that folds case reads it: the same bytes, or the
-    /// same bytes with case folded one letter to one letter ([`fold_simple`]). A rule of either
+    /// Whether `rule` is this name as a map that folds case reads it: the same bytes, or the same
+    /// bytes with case folded one letter to one letter ([`fold_simple`]). A rule of either
     /// polarity about such a name decides it. A name only [`fold_case`] joins, such as `cla\u{df}.md`
     /// and `class.md`, is [`Name::is_equivalent`] and decides by a refusal only.
     fn is(&self, rule: &str) -> bool {
@@ -2179,8 +2183,9 @@ mod tests {
         assert!(!covers("src", "SRCFOO", true));
     }
 
-    /// APFS and NTFS open `\u{17f}rc` as `src`, and `\u{17f}` is its own lower case, so folding by
-    /// lower case alone leaves that spelling past every rule written about the file.
+    /// APFS opens `\u{17f}rc` as `src`, and `\u{17f}` is its own lower case, so folding by lower case
+    /// alone leaves that spelling past every rule written about the file. NTFS does not open it as
+    /// `src`; a trust that reaches it there is the Known cost the next test pins.
     #[test]
     fn a_folding_volume_reads_a_long_s_as_the_letter_it_opens_as() {
         assert!(covers("src/fetched.json", "\u{17f}rc/fetched.json", true));
@@ -2198,6 +2203,46 @@ mod tests {
             store.integrity_beneath("\u{17f}rc"),
             Some(Integrity::Untrusted)
         );
+    }
+
+    /// The one-letter fold a trust is compared by joins `\u{17f}` with `s`, `\u{131}` with `i` and the
+    /// Kelvin sign with `k`, which NTFS holds apart (`trust_fold_volume` asks the volume). On such a
+    /// volume a trust for one name decides a file under the other, a Known cost of TRUST-2. A refusal
+    /// recorded under the lookalike, which is what a write of bravebot's own leaves under the name it
+    /// wrote, decides over the trust, since the weakest rule decides every spelling. A map that holds
+    /// spellings apart, or could not ask the volume, does not read the trust for the other name.
+    #[test]
+    fn a_trust_reaches_the_names_the_simple_fold_joins_and_a_refusal_under_them_wins() {
+        for (vouched, lookalike) in [
+            ("src/a.md", "\u{17f}rc/a.md"),
+            ("inc/a.md", "\u{131}nc/a.md"),
+            ("kit/a.md", "\u{212a}it/a.md"),
+        ] {
+            let mut store = TrustStore::new("/work").folding_case(true);
+            store.trust(vouched);
+            assert_eq!(
+                store.integrity_of(lookalike),
+                Some(Integrity::Trusted),
+                "a trust of {vouched} no longer decides {lookalike}"
+            );
+            store.distrust(lookalike);
+            for name in [vouched, lookalike] {
+                assert_eq!(
+                    store.integrity_of(name),
+                    Some(Integrity::Untrusted),
+                    "a refusal under {lookalike} did not decide {name}"
+                );
+            }
+            for case in [CaseFolding::Keeps, CaseFolding::Unknown] {
+                let mut store = TrustStore::new("/work").with_case_folding(case);
+                store.trust(vouched);
+                assert_eq!(
+                    store.integrity_of(lookalike),
+                    None,
+                    "a trust of {vouched} was read for {lookalike} on a map that {case:?}"
+                );
+            }
+        }
     }
 
     /// Both polarities carry across the spellings of a folding volume, since a distrust that missed

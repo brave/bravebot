@@ -996,6 +996,12 @@ jobs:
           pnpm --dir ui install --frozen-lockfile
           BRAVEBOT_BUILD_UNCONFIGURED=1 pnpm --dir ui run build
 
+      # Electron's own Windows start, with a handler that expands a name SANDBOX-30 lists. It
+      # registers and removes a scheme under HKCU. The Front end job skips it (not Windows).
+      - name: Electron's own start without the Windows names
+        timeout-minutes: 10
+        run: cd ui && node --test --test-timeout=540000 scripts/external-open-electron-windows.test.mjs
+
       - name: Walkthrough regression
         timeout-minutes: 10
         run: make check-ui-walkthrough
@@ -1222,11 +1228,12 @@ jobs:
   # The job also runs the tests that pin how a `deny` or `ask` command rule folds the spellings of a
   # program that Windows ignores, and refuses an 8.3 short name (#3926). They pass on every host,
   # but a test that passes on the Linux host does not show the name handling is the same on a
-  # Windows host. The step before the last runs the check of a named settings file, the record of
+  # Windows host. The third step from the end runs the check of a named settings file, the record of
   # directories a stage may write and the test that a program found off Unix is started as the file
-  # it resolved to (SANDBOX-30, PERM-14, CMDLINE-8, #3901). The last step asks the volume which
+  # it resolved to (SANDBOX-30, PERM-14, CMDLINE-8, #3901). The second from the end asks the volume which
   # characters it opens as an ASCII letter and whether a deny rule covers the program word spelled
-  # with each (PERM-5).
+  # with each (PERM-5). The last step asks the volume which characters it opens as one file and
+  # holds the trust map's folds against that (TRUST-2).
   names-windows:
     name: Awkward names on Windows
     runs-on: windows-latest
@@ -1373,6 +1380,19 @@ jobs:
             a_deny_rule_covers_exactly_the_pinned_spellings_and_the_extra_ones_are_listed \
             --nocapture | tee "$RUNNER_TEMP/program-word.log"
           grep -q 'test result: ok. 2 passed' "$RUNNER_TEMP/program-word.log"
+
+      - name: Test the trust fold against the names the volume joins
+        # Makes a file for every character below U+10000 and reads back which character made each
+        # existing one. The tests ask a refusal about every pair the volume joins, pin the three
+        # characters a trust joins with an ASCII letter that the volume holds apart, and read a
+        # file under one of them as trusted by a trust for the ASCII name (TRUST-2, #4002).
+        run: |
+          cargo test -p bravebot-agent --locked --test trust_fold_volume -- --exact \
+            a_trust_for_one_name_labels_a_file_ntfs_holds_apart_from_it_as_trusted \
+            a_refusal_about_one_name_decides_every_name_ntfs_joins_with_it \
+            the_trust_fold_joins_exactly_three_non_ascii_characters_with_ascii_letters_ntfs_holds_apart \
+            --nocapture | tee "$RUNNER_TEMP/trust-fold.log"
+          grep -q 'test result: ok. 3 passed' "$RUNNER_TEMP/trust-fold.log"
 
   # The installers a release ships, built as a release builds them from the cross-built helpers,
   # and each installed on a runner of its own architecture by the job after this one. Beside each

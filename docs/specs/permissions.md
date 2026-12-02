@@ -296,7 +296,10 @@ case and then to lower case, so `ſrc` meets the `src` APFS opens it as, though 
 case, and `Read(claß.md)` covers `class.md`. An `allow` rule is matched with a letter whose upper or
 lower case is more than one character left as written, so `Edit(claß.md)` covers `claß.md`,
 `CLAß.md` and `claẞ.md` and does not cover `class.md`. NTFS holds `claß.md` and `class.md` apart,
-and a grant must not reach a file that may not be the one approved. The copy of a rule for a
+and a grant must not reach a file that may not be the one approved. The fold a grant is matched in
+also joins `ſ`, `ı` and the Kelvin sign with `s`, `i` and `k`, which NTFS holds apart, so on NTFS an
+`allow` rule for `src/a.md` also covers `ſrc/a.md`. The trust map records that as a Known cost
+([TRUST-2](trust-map.md#TRUST-2)). The copy of a rule for a
 checkout ([CHECKOUT-9](checkouts.md#CHECKOUT-9)) follows the same split: a `deny` or `ask` rule
 written with `class` is copied under a checkout of `claß`, and an `allow` rule for `class` is not.
 A `deny` or `ask` rule written under one Unicode form of a directory is likewise copied under a

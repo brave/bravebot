@@ -56,12 +56,12 @@ governs:
 key_step_allowed:
   - crates/core/src/trust.rs::fold_case to_uppercase: a key is folded to upper case and then to lower, so two spellings a volume that folds case opens as one file are one key, and only a map told the directory folds compares them so (TRUST-2, Case)
   - crates/core/src/trust.rs::fold_case to_lowercase: the second half of that fold, taken after upper case so a letter whose lower case is itself still meets the letter the volume folds it to (TRUST-2, Case)
-  - crates/core/src/trust.rs::fold_simple to_uppercase: a key is folded one letter to one letter, so a trust compares two names as one only where every volume that folds case does, and `claß.md` stays apart from `class.md` (TRUST-2, Case)
+  - crates/core/src/trust.rs::fold_simple to_uppercase: a key is folded one letter to one letter, so a trust compares two names as one only where this fold joins them, which is every pair NTFS joins and also pairs NTFS holds apart (a Known cost, below), and `claß.md` stays apart from `class.md` (TRUST-2, Case)
   - crates/core/src/trust.rs::fold_simple to_lowercase: the second half of that fold, taken after upper case for the reason `fold_case` is (TRUST-2, Case)
   - crates/core/src/trust.rs::canonical_form fold_case x2: a key is folded before its form is taken, again only where the volume folds case (TRUST-2, Case)
   - crates/core/src/trust.rs::canonical_form decompose x2: a name is compared in the form every canonically equivalent spelling shares, which joins the NFC and NFD spellings of a name for a refusal and a writer on purpose and never for a trust (TRUST-2, Normalization)
-  - crates/core/src/permissions.rs::key_of fold: a rule and a path are compared in one case only where the directory a segment is looked up in folds case, which joins two spellings that directory opens as one file (TRUST-2, Case)
-  - crates/core/src/permissions.rs::fold fold_simple: a rule and a path are folded a segment at a time, one letter to one letter, so the separators and the anchor are left as they were and a grant about `claß.md` stays apart from `class.md` (TRUST-2, Case)
+  - crates/core/src/permissions.rs::key_of fold: a rule and a path are compared in one case only where the directory a segment is looked up in folds case, which joins two spellings that directory opens as one file and, for a grant, spellings NTFS holds apart (the Known cost of a trust that reaches names NTFS holds apart) (TRUST-2, Case)
+  - crates/core/src/permissions.rs::fold fold_simple: a rule and a path are folded a segment at a time, one letter to one letter, so the separators and the anchor are left as they were and a grant about `claß.md` stays apart from `class.md`; the fold is the one a trust is read by, so a grant reaches the same pairs NTFS holds apart (TRUST-2, Case)
   - crates/core/src/permissions.rs::drive_in_upper_case make_ascii_uppercase: a drive letter is one drive in either case on a host that separates with a backslash, and a directory called `d:` elsewhere is left as written (TRUST-2, Drive letter row)
 guards:
   - symbol: TrustStore::trust
@@ -156,12 +156,12 @@ about. The settings file `--settings` names is held as a protected path, which o
 compared under the full fold where a directory could not be asked and a write under another case of its
 name is protected. A map made without the answer compares bytes throughout, and a map moved to another
 directory takes the answers for that directory and the ones below it, including that they could not be asked. Folding takes each letter to upper case and then to lower case, since APFS opens `ſrc`
-as `src` and `ſ` is its own lower case. A letter whose upper or lower case is more than one
+as `src` and `ſ` is its own lower case. NTFS does not open `ſ`, `ı` or the Kelvin sign as an ASCII letter, so on NTFS a trust, which is compared by the one-letter fold below, reaches names the volume holds apart from the name it was written about. That is accepted and recorded under Known costs ("A trust reaches names NTFS holds apart from the name it was written about"), together with what was measured. A letter whose upper or lower case is more than one
 character, such as `ß` (`SS`), is the one place volumes differ: APFS opens `class.md` as `claß.md`
 and NTFS holds them apart. The map is not told which, and the volume cannot be asked without
 creating a file, so a distrust and an undecided boundary compare under the full fold and reach both
 spellings, and a trust compares under a fold that leaves such a letter as it is and reaches only
-the spellings every volume that folds case joins (`claß.md` and `CLAß.md`, `claẞ.md`). A trust of
+spellings that fold joins (`claß.md` and `CLAß.md`, `claẞ.md`). A trust of
 `claß.md` leaves `class.md` undecided. Where two rules differ only in case on a volume that folds,
 the weaker decides every spelling, whichever sorts first and whichever was written last: untrusted
 over undecided, and undecided over trusted. A decision about one spelling replaces the rule about
@@ -227,7 +227,7 @@ untrusted under the other name too.
 | `..`, `~` and absolute spellings | `src/../a.md`, `~/n/a.md`, `/work/src/a.md` | refused unless a directory a person opened holds the file, then one rule under that directory's name (TRUST-10, TRUST-18); a `run` redirection is not refused, and is recorded under the key of the spelling and under each name `Workspace::names_reached` gives: the spelling with each `..` taken out, where no link is on the way, and the place the path lands | covered | `bravebot_agent::workspace::a_leading_tilde_and_the_home_it_stands_for_give_the_same_trust_key`, `bravebot_agent::tools::tests::arguments::a_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted`, `bravebot_agent::tools::tests::arguments::an_absolute_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted`, `bravebot_agent::tools::tests::arguments::a_redirection_through_a_link_and_a_dotdot_leaves_the_file_it_lands_on_untrusted` |
 | Drive letter, `\` and `\\?\` prefix | `C:\work\a.md` | one key where the host separates with `\` (TRUST-18) | covered | `bravebot_core::spelling::a_name_rooted_at_a_drive_letter_is_keyed_from_slash_where_a_backslash_separates` |
 | Letter case | `SRC/a.md` | one rule where the volume folds case | covered, in either case the file is stored in | `bravebot_agent::workspace::a_case_variant_spelling_of_a_distrusted_file_is_read_as_untrusted` |
-| Long s | `ſrc/a.md` | one rule where the volume folds case | covered | `bravebot_core::trust::a_folding_volume_reads_a_long_s_as_the_letter_it_opens_as` |
+| Long s | `ſrc/a.md` | where the volume opens `ſ` as `s` (APFS), one rule. NTFS does not, so there it is a second file, and a distrust of either name decides both while a trust of `src/a.md` also decides `ſrc/a.md` (Known cost: a trust reaches names NTFS holds apart from the name it was written about) | covered | `bravebot_core::trust::a_folding_volume_reads_a_long_s_as_the_letter_it_opens_as`, `bravebot_core::trust::a_trust_reaches_the_names_the_simple_fold_joins_and_a_refusal_under_them_wins`, and on Windows `bravebot_agent::trust_fold_volume::a_trust_for_one_name_labels_a_file_ntfs_holds_apart_from_it_as_trusted` |
 | Letter whose case is two letters | `claß.md` and `class.md` | a distrust, an undecided boundary and the writer reservation join the two; a trust reaches only the spelling it was written about | covered | `bravebot_core::trust::a_trust_does_not_reach_a_spelling_only_full_case_folding_joins`, `bravebot_core::trust::a_refusal_about_a_spelling_only_full_case_folding_joins_decides_the_other` |
 | NFC and NFD | `café.md` in either form | a distrust, an undecided boundary and the writer reservation join the forms; a trust reaches only the spelling it was written about | covered, whichever form the rule and the file are in | `bravebot_agent::workspace::a_canonically_equivalent_spelling_of_a_distrusted_file_is_read_as_untrusted`, `bravebot_core::permissions::a_deny_or_ask_rule_covers_every_canonical_spelling_of_a_name` |
 | Symbolic link | a link to the file, or on the way to it | the other names are found by following the link, so a read, `read_git` of a repository reached through a link included, is untrusted where the map distrusts any of them, a write, a `run` redirection, a rewind and a `/hunks` put back included, distrusts all of them, and a writer under one name refuses a writer under the other (TRUST-4) | covered | `bravebot_agent::workspace::each_alias_in_the_table_reads_a_distrusted_file_as_untrusted_unless_it_is_a_listed_gap`, `each_alias_in_the_table_reads_back_an_untrusted_write_as_untrusted_unless_it_is_a_listed_gap`, `each_alias_in_the_table_is_refused_as_a_second_writer_unless_it_is_a_listed_gap`, `bravebot_agent::workspace::a_trusted_write_does_not_read_back_as_trusted_through_a_name_in_a_distrusted_directory`, `bravebot_agent::workspace::a_commit_shown_through_a_link_is_untrusted_where_the_map_distrusts_the_file_it_lands_on`, `bravebot_agent::workspace::a_repository_reached_through_a_link_is_not_opened_where_the_map_distrusts_its_git_directory`, `bravebot_agent::workspace::a_status_through_a_link_is_declined_where_the_map_distrusts_the_tree_it_lands_on`, `bravebot_agent::turn::a_redirection_distrusts_every_name_of_the_file_it_wrote`, `bravebot_agent::turn::a_line_naming_one_file_under_two_of_its_names_is_refused_as_a_second_writer`, `bravebot_agent::turn::each_alias_in_the_table_reads_back_a_redirection_through_it_as_untrusted_unless_it_is_a_listed_gap` |
@@ -396,6 +396,11 @@ kind then has one rule instead of two that could disagree.
 `verified-by: bravebot_core::trust::a_folding_volume_applies_a_rule_in_both_polarities_to_the_other_spelling`
 `verified-by: bravebot_core::trust::a_folding_volume_lets_the_weakest_case_variant_decide_every_spelling`
 `verified-by: bravebot_core::trust::a_folding_volume_reads_a_long_s_as_the_letter_it_opens_as`
+`verified-by: bravebot_core::trust::a_trust_reaches_the_names_the_simple_fold_joins_and_a_refusal_under_them_wins`
+`verified-by: bravebot_core::permissions::an_allow_rule_covers_the_names_the_simple_fold_joins_where_the_volume_folds_case`
+`verified-by: bravebot_agent::trust_fold_volume::a_trust_for_one_name_labels_a_file_ntfs_holds_apart_from_it_as_trusted`
+`verified-by: bravebot_agent::trust_fold_volume::a_refusal_about_one_name_decides_every_name_ntfs_joins_with_it`
+`verified-by: bravebot_agent::trust_fold_volume::the_trust_fold_joins_exactly_three_non_ascii_characters_with_ascii_letters_ntfs_holds_apart`
 `verified-by: bravebot_core::trust::a_trust_does_not_reach_a_spelling_only_full_case_folding_joins`
 `verified-by: bravebot_core::trust::a_refusal_about_a_spelling_only_full_case_folding_joins_decides_the_other`
 `verified-by: bravebot_core::trust::withdrawing_a_trust_reaches_a_spelling_only_full_case_folding_joins`
@@ -2738,3 +2743,49 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   applies the rule to the name without the whitespace, and resuming cannot correct it. A record
   this build writes keeps names as written. A person who wants a resumed session without such a
   rule starts a new one.
+- **A trust reaches names NTFS holds apart from the name it was written about.** A map told the
+  volume folds case compares a trust by `fold_simple`, which joins `ſ` (U+017F) with `s`, `ı`
+  (U+0131) with `i` and the Kelvin sign (U+212A) with `k`. APFS opens those as the ASCII letter and
+  NTFS does not, so on NTFS `src/a.md` and `ſrc/a.md` are two files and a trust written for the
+  first decides the second, which nobody was asked about. On a Windows host (Windows 11
+  build 26200, NTFS, measured by the tests named below) the volume opens no character outside
+  ASCII as an ASCII letter and joins 973 pairs of
+  characters below U+10000 (1,946 characters, each in one pair only). Every one of them is joined by
+  `fold_simple` and by `fold_case`, so a refusal reaches each name the volume joins and the
+  direction that withholds trust has no gap. The other direction is the cost: below U+10000 the
+  fold joins 268 pairs the volume holds apart. Six have an ASCII letter (the three characters, each
+  with the upper and the lower case of its letter) and 262 are between other characters, among them the Greek
+  variant forms (`ϐ`, `ϑ`, `ϕ`, `ϖ`, `ϰ`, `ϱ`, `ϵ`, `ς` with their letters), Georgian Mtavruli
+  against Mkhedruli, Cherokee, Cyrillic Extended, Latin Extended letters such as `ɒ` and `Ɒ`, the Angstrom sign with `Å`, the micro sign with the Greek mu, and `ß` with
+  `ẞ`. A character above U+FFFF was not asked about. The table is the volume's, so it follows the
+  Windows version that formatted it.
+
+  The cost is accepted and the fold is not narrowed. Leaving the three characters apart fixes 6 of
+  the 268 pairs, still joins the 262 others, and stops a trust of `src/a.md` from covering
+  `ſrc/a.md` on APFS, where both are one file. Leaving every non-ASCII letter apart for a trust,
+  which is the narrowest fold, stops a trust of `Café.md` from covering `CAFÉ.md` on APFS and on
+  NTFS, where both are one file, and so adds a question for every non-ASCII name that is spelled in
+  two cases. It needs a second fold beside `fold_simple`, which `Name::is`,
+  `copy_beneath`, `withdraw_beneath` and the permission rule's `fold` all call, and a change to
+  `key_step_allowed` and to the functions `make check-security` reads. The map is told whether the
+  volume folds case and not which volume it is, so no narrower reading is available for NTFS
+  alone. A person who keeps a file named with one of these characters beside a file named with the
+  ASCII letter, in a tree where only the ASCII-named file was vouched for, is not asked about the
+  other file on NTFS. The `allow` list of the permission rules reads a path through the same fold, so
+  `Edit(src/a.md)` also grants `ſrc/a.md` there. A map that does not fold case, and one that could
+  not ask the volume, does not join them. A refusal recorded under either spelling decides both,
+  since the weakest rule among the spellings of a name decides each. On NTFS that refusal reaches a
+  name the volume does not open as that file (a distrust of `src/a.md` also refuses `ſrc/a.md`),
+  which costs a question and never a grant, as TRUST-2 accepts for every refusal. A reader who wants
+  the other reading changes `fold_simple` for a trust in `crates/core/src/trust.rs` and this entry,
+  the `Long s` row of TRUST-2 and the tests named below in the same commit.
+
+  Pinned on Windows by `bravebot_agent::trust_fold_volume::a_trust_for_one_name_labels_a_file_ntfs_holds_apart_from_it_as_trusted`
+  (a file under each lookalike, made on the volume, is read as trusted after a trust of the ASCII
+  name), `bravebot_agent::trust_fold_volume::the_trust_fold_joins_exactly_three_non_ascii_characters_with_ascii_letters_ntfs_holds_apart`
+  (the ASCII pairs the fold joins and the volume does not are these six and no other, and the volume
+  opens none as an ASCII letter) and `bravebot_agent::trust_fold_volume::a_refusal_about_one_name_decides_every_name_ntfs_joins_with_it`
+  (a distrust of one of the 1,946 characters the volume joins decides the other, in both orders),
+  and on every host by `bravebot_core::trust::a_trust_reaches_the_names_the_simple_fold_joins_and_a_refusal_under_them_wins`.
+  CI runs the three Windows tests in the `Awkward names on Windows` job. The probe is
+  `crates/agent/test-support/volume_folds.rs`, shared with `program_word_fold`.

@@ -1902,7 +1902,8 @@ fn segments_of(path: &str) -> Vec<&str> {
 /// A letter whose upper or lower case is more than one character, such as `ß`, is left as it is:
 /// NTFS holds `claß.md` and `class.md` apart and APFS opens one as the other, and the rules are not
 /// told which. The key is the one a grant is matched in, so a grant reaches only the spellings
-/// every volume that folds case joins. A rule that restricts is also matched in the full fold
+/// [`fold_simple`](crate::trust::fold_simple) joins, which includes pairs NTFS holds apart
+/// (TRUST-2, Known costs). A rule that restricts is also matched in the full fold
 /// ([`Pattern::canonical`]), so it covers both spellings.
 fn fold(path: &str, folds: bool) -> String {
     if !folds {
@@ -4253,9 +4254,35 @@ mod tests {
         }
     }
 
+    /// The one-letter fold a grant is matched in joins `\u{17f}` with `s`, `\u{131}` with `i` and the
+    /// Kelvin sign with `k`, which NTFS holds apart, so an allow rule for one name covers the other on
+    /// a volume that folds case. A volume that does not fold case keeps them apart. This is the cost
+    /// TRUST-2 records for a trust, read through the rules.
+    #[test]
+    fn an_allow_rule_covers_the_names_the_simple_fold_joins_where_the_volume_folds_case() {
+        for (written, other) in [
+            ("Edit(src/a.md)", "\u{17f}rc/a.md"),
+            ("Edit(inc/a.md)", "\u{131}nc/a.md"),
+            ("Edit(kit/a.md)", "\u{212a}it/a.md"),
+        ] {
+            let folding = rules_on_a_volume_that_folds_case(true, &[], &[], &[written]);
+            assert_eq!(
+                folding.for_path(Subject::Edit, other),
+                Decision::Ruled(Ruling::Allow),
+                "{written} no longer grants {other:?} on a volume that folds case"
+            );
+            let keeping = rules_on_a_volume_that_folds_case(false, &[], &[], &[written]);
+            assert_eq!(
+                keeping.for_path(Subject::Edit, other),
+                Decision::Unmatched,
+                "{written} grants {other:?} on a volume that keeps case"
+            );
+        }
+    }
+
     /// NTFS holds `claß.md` and `class.md` apart and APFS opens one as the other, and the rules are
-    /// not told which. A grant covers the spellings every volume that folds case joins and not the
-    /// one only full case folding joins, so `Edit(claß.md)` never reaches a `class.md` that may be
+    /// not told which. A grant covers the spellings the one-letter fold joins and not the one only
+    /// full case folding joins, so `Edit(claß.md)` never reaches a `class.md` that may be
     /// another file.
     #[test]
     fn an_allow_rule_does_not_reach_a_spelling_only_full_case_folding_joins() {
@@ -5212,7 +5239,7 @@ mod tests {
 
     /// CHECKOUT-9, PERM-3. A rule that restricts is copied from every name the full case fold
     /// joins with the working directory, as a refusal is read, and a rule that grants only from a
-    /// name every volume that folds case joins with it, as a grant is read. A deny or ask rule
+    /// name the one-letter fold joins with it, as a grant is read. A deny or ask rule
     /// written with `class` therefore reaches a checkout of `cla\u{df}`, which APFS opens as the same
     /// directory, and an allow rule for `class` does not, which NTFS holds apart.
     #[test]

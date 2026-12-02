@@ -3,8 +3,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this file,
 // You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! `opener.judge`: which of the two session-bus names the desktop app's main process holds lead to
-//! a socket a stage may write ([SANDBOX-30](../../../docs/specs/sandboxing.md#SANDBOX-30)).
+//! `opener.judge`: which of the two session-bus names, and on Windows which of the eleven names that
+//! `ShellExecute` expands in a handler's command, the desktop app's main process holds lead to a
+//! socket or a place a stage may write ([SANDBOX-30](../../../docs/specs/sandboxing.md#SANDBOX-30)).
 //!
 //! The opener Electron starts on Linux (`xdg-open`, and `gio open` under GNOME) finds the session
 //! bus from `DBUS_SESSION_BUS_ADDRESS` and otherwise from `XDG_RUNTIME_DIR/bus`. The main process
@@ -14,6 +15,14 @@
 //! is [`bravebot_sandbox::programs::may_be_run`], the one the terminal client's opener and the
 //! AWS, gcloud and push-identity starts apply, so the desktop app does not keep a second copy of
 //! it.
+//!
+//! On Windows Electron's own start reads the command of the handler a person registered and expands
+//! each `%name%` in it from the main process's environment. The main process removes the names
+//! listed here, for the length of one call, and puts the others back, so the name `SystemRoot`,
+//! which Electron's start cannot do without, is removed only where its value leads to a place a
+//! stage may write. [`WINDOWS_NAMES`] repeats the Windows names of `CODE_SELECTORS` in
+//! `crates/tui/src/opener.rs` with the kind each has there, since this crate does not depend on
+//! that one; `contrib/check-code-selectors.py` holds the two lists to each other.
 
 use bravebot_sandbox::programs::{self, Names, selectors};
 use serde_json::{Value, json};
@@ -25,6 +34,22 @@ use crate::protocol::{Failure, Request};
 pub const NAMES: [(&str, Names); 2] = [
     selectors::XDG_RUNTIME_DIR,
     selectors::DBUS_SESSION_BUS_ADDRESS,
+];
+
+/// The names `ShellExecute` expands in a handler's command, with the kind each names, as
+/// `CODE_SELECTORS` in `crates/tui/src/opener.rs` has them for the `rundll32` start.
+pub const WINDOWS_NAMES: [(&str, Names); 11] = [
+    ("PATHEXT", Names::Options),
+    ("COMSPEC", Names::File),
+    ("SystemRoot", Names::Directory),
+    ("windir", Names::Directory),
+    ("ProgramFiles", Names::Directory),
+    ("ProgramW6432", Names::Directory),
+    ("ProgramFiles(x86)", Names::Directory),
+    ("LOCALAPPDATA", Names::Directory),
+    ("APPDATA", Names::Directory),
+    ("USERPROFILE", Names::Directory),
+    ("PSModulePath", Names::Directories),
 ];
 
 /// Which names the opener must not be handed, from the values the request carries.
@@ -41,7 +66,7 @@ fn judge_with(
     outside_stage_writable: &impl Fn(&Path) -> bool,
 ) -> Result<Value, Failure> {
     let mut remove = Vec::new();
-    for (name, names) in NAMES {
+    for (name, names) in NAMES.into_iter().chain(WINDOWS_NAMES) {
         match request.param(name) {
             Value::Null => {}
             Value::String(value) => {
@@ -139,6 +164,111 @@ mod tests {
                 "DBUS_SESSION_BUS_ADDRESS": "unix:path=/safe/run/bus\u{FFFD}",
             })),
             ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
+        );
+    }
+
+    /// A directory outside the ones a stage may write: the judgment in these tests is that only
+    /// paths under it are outside.
+    fn safe_directory() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
+    }
+
+    /// Which names are to be deleted when only paths under [`safe_directory`] are outside the
+    /// directories a stage may write.
+    fn removed_under_the_safe_directory(params: Value) -> Vec<String> {
+        let safe = safe_directory();
+        let answer = judge_with(&asked(params), &|path: &Path| path.starts_with(&safe)).unwrap();
+        serde_json::from_value(answer["remove"].clone()).unwrap()
+    }
+
+    /// The regression it rejects: a Windows name left out of the list the agent judges, so the
+    /// application keeps a variable that `ShellExecute` expands in a handler's command, a name judged
+    /// as the wrong kind (`PATHEXT` kept because it looks like a path, `PSModulePath` judged as one
+    /// directory so a list with one entry a stage may write is kept), and a name removed whatever it
+    /// holds, which takes `SystemRoot` from a process that cannot start a handler without it.
+    #[test]
+    fn a_windows_name_is_deleted_when_it_leads_to_a_place_a_stage_may_write_and_kept_otherwise() {
+        let safe = safe_directory();
+        let safe_file = safe.join("Cargo.toml");
+        let stage = std::env::temp_dir().join(format!(
+            "bravebot-opener-names-stage-{}",
+            std::process::id()
+        ));
+        let list = |entries: &[&Path]| {
+            std::env::join_paths(entries)
+                .unwrap()
+                .into_string()
+                .unwrap()
+        };
+        for (name, _) in WINDOWS_NAMES {
+            let (kept, written) = match name {
+                "PATHEXT" => continue,
+                "COMSPEC" => (safe_file.clone(), stage.join("cmd.exe")),
+                _ => (safe.clone(), stage.clone()),
+            };
+            assert!(
+                removed_under_the_safe_directory(json!({ (name): kept.to_str().unwrap() }))
+                    .is_empty(),
+                "{name} outside every directory a stage may write was deleted"
+            );
+            assert_eq!(
+                removed_under_the_safe_directory(json!({ (name): written.to_str().unwrap() })),
+                [name],
+                "{name} in a directory a stage may write was kept"
+            );
+            assert_eq!(
+                removed_under_the_safe_directory(json!({ (name): "relative" })),
+                [name],
+                "{name} holding a relative path was kept"
+            );
+        }
+        // A list is kept only when every entry is, and an empty entry is the current directory.
+        assert!(
+            removed_under_the_safe_directory(
+                json!({ "PSModulePath": list(&[&safe, &safe.join("src")]) })
+            )
+            .is_empty()
+        );
+        for entries in [list(&[&safe, &stage]), list(&[&stage, &safe])] {
+            assert_eq!(
+                removed_under_the_safe_directory(json!({ "PSModulePath": entries })),
+                ["PSModulePath"]
+            );
+        }
+        // `PATHEXT` is a list of extensions, removed whatever it holds.
+        assert_eq!(
+            removed_under_the_safe_directory(json!({ "PATHEXT": ".COM;.EXE;.BAT;.CMD" })),
+            ["PATHEXT"]
+        );
+        // Only the names the request carries are answered about.
+        assert!(removed_under_the_safe_directory(json!({ "USERPROFILE": null })).is_empty());
+        assert_eq!(
+            removed_under_the_safe_directory(json!({ "EDITOR": "vim", "USERPROFILE": "relative" })),
+            ["USERPROFILE"]
+        );
+    }
+
+    /// The regression it rejects: a Windows name added to or dropped from the list this crate
+    /// repeats without the same change to the opener's, which `contrib/check-code-selectors.py` also
+    /// compares. The opener's `CODE_SELECTORS` is in a crate this one does not depend on.
+    #[test]
+    fn the_windows_names_are_the_eleven_the_terminal_opener_removes() {
+        let names: Vec<&str> = WINDOWS_NAMES.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            names,
+            [
+                "PATHEXT",
+                "COMSPEC",
+                "SystemRoot",
+                "windir",
+                "ProgramFiles",
+                "ProgramW6432",
+                "ProgramFiles(x86)",
+                "LOCALAPPDATA",
+                "APPDATA",
+                "USERPROFILE",
+                "PSModulePath",
+            ]
         );
     }
 
