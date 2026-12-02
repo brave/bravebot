@@ -186,8 +186,9 @@ and labelled `proof-assumes`, since a wrong `ensures` on such a wrapper still ma
 calls it prove nothing. The ledger names an item by its file and name, so a new function that shares
 a name with a contracted one in the same file is counted as the contracted one, which errs toward
 `proof-weakened`. An edit to one of those files weakens nothing by itself, and is listed apart and
-labelled `proof-tooling-changed`. Each asks bbondy and darkdh to review, and a label whose list is
-empty comes off. It runs from
+labelled `proof-tooling-changed`. Each asks bbondy and darkdh to review, except the author and a reviewer
+whose latest review of the pull request approves it, so a push after an approval, a merge of the
+base included, does not ask that reviewer again. A label whose list is empty comes off. It runs from
 the default branch with that branch's copy of the script, on the commit GitHub says CI ran on, so a
 pull request can change neither the script nor which pull request is labelled, and its code is
 read with `git show` and never run.
