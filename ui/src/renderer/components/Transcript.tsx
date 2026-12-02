@@ -84,6 +84,7 @@ interface Live {
   focus: number | null
   autoVetting?: boolean
   permissionMode: PermissionMode
+  bypassReachable: boolean
   sandboxMode: SandboxMode
   trustRemembered?: KeptTrust | null
   rules?: SettingsRules | null
@@ -1063,6 +1064,7 @@ export function Transcript({
           onModel={chooseModelFor}
           permissionMode={live.permissionMode}
           onMode={chooseMode}
+          bypassReachable={live.bypassReachable}
           sandboxMode={live.sandboxMode}
           onSandbox={chooseSandbox}
           attachments={attachments}

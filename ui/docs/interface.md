@@ -171,13 +171,16 @@ scrolls it instead of cropping it.
 The **Approvals** group says how much the session asks before it acts: **Ask** (every
 write and command is put to you), **Accept edits** (writes go through, commands and writes that
 would create a credential are still asked about), **Plan** (nothing is written, commands are still
-asked about) or **Auto** (writes go through as in Accept edits, and a model decides whether to run
-a command or fetch a URL; anything it does not allow is still put to you, as in Ask). Each is
+asked about), **Auto** (writes go through as in Accept edits, and a model decides whether to run
+a command or fetch a URL; anything it does not allow is still put to you, as in Ask) or **Bypass**
+(permission questions are answered yes without being put to you, so use it only in a sandbox). Each is
 drawn in a hue of its own, on the button and on the chosen item: yellow for Ask, green for Accept
-edits, blue for Plan and pink for Auto. Every session
+edits, blue for Plan, pink for Auto and red for Bypass. Every session
 opens in Ask, including a resumed one and a fork. A change while a turn runs applies to the rest
-of that turn. Bypassing every check is not offered here, because it is reached
-only through the terminal's `--dangerously-skip-permissions` flag.
+of that turn. The shortcut goes from Auto to Bypass and from Bypass to Ask. Nothing is asked on
+entering Bypass. With auto-vetting on, one transcript line says that a read a check does not pass is
+refused. Where `permissions.bypassUnreachable` or locked mode forbids Bypass, its item is absent and
+the shortcut goes from Auto to Ask.
 
 The **Sandbox** group says how much a program the agent runs is held to: **Workspace write**
 (the machine can be read except credential locations, and writes stay in the session), **Read only**
