@@ -6018,11 +6018,14 @@ shown by running the program, or not entirely:
       code ([PATH-008](../best-practices/paths.md#PATH-008)).
     - **Not run**: the Homebrew `awscli` formula on Linux, `kde-open` in a KDE session (the run above
       was in no session: `XDG_CURRENT_DESKTOP=KDE` and `KDE_FULL_SESSION=true` were set by the test),
-      `kde-open5` and KIO 5, and a Frameworks release other than 6.4.5 by running. The release the
-      source was read at (6.29.0) is not the release that ran.
+      and a Frameworks release other than 6.4.5 by running. `kde-open5` (KIO 5) is covered by the
+      entry on Plasma 5 below. The release the source was read at (6.29.0) is not the release that ran.
     That is all of #3809.
   - **`kde-open`** cannot run to the point of a handler on macOS. On Linux (ubuntu-latest, under
-    `dbus-run-session`, the `ci.yml` step `Run kde-open with each name set to a marker handler`)
+    `dbus-run-session`, the `ci.yml` step `Run kde-open with each name set to a marker handler`; the
+    job `kde-open5-observation` runs the same test on ubuntu-24.04, where kde-cli-tools 5.27.12
+    ships `kde-open5` as a link to `kde-open`, and the job sets `BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5`
+    to select the program; the Plasma 6 package also ships a `kde-open5` link)
     the installed `kde-open` started with the baseline environment of the test and exited with
     status 1 while both configuration directories were empty:
     `/usr/bin/kde-open ended with exit status: 1; stdout: ""; stderr: "\"applications.menu\"  not
@@ -6063,8 +6066,8 @@ shown by running the program, or not entirely:
     `xdg-open`, which removes them when they contain a `/`), `KDE_SESSION_VERSION`, `KDEHOME` and `KDEDIRS`
     (read for the theme only when `KDE_SESSION_VERSION` is 4), `DEFAULT_BROWSER` and `SNAP` (the
     Qt fallback above), `DESKTOP_SESSION`, `KDE_FULL_SESSION` and `GNOME_DESKTOP_SESSION_ID`
-    (fallbacks when `XDG_CURRENT_DESKTOP` is empty; a `DESKTOP_SESSION` containing `/` makes Qt read a
-    file of that name; `xdg-open` and `xdg-mime` 1.2.1 only compare it with fixed names in a `case`
+    (fallbacks when `XDG_CURRENT_DESKTOP` is empty; a `DESKTOP_SESSION` containing `/` is read by Qt as a
+    file name in the source, which the runs of #4843 did not reproduce (the entry below); `xdg-open` and `xdg-mime` 1.2.1 only compare it with fixed names in a `case`
     in `xdg-utils-common.in` and read no file named by it), `QT_IM_MODULE` and `QT_IM_MODULES` (an
     input-context plug-in, not traced to
     `kde-open`'s start), and any variable a configuration value or `qt.conf` names as `$X` or `$(X)`.
@@ -6074,7 +6077,8 @@ shown by running the program, or not entirely:
     start, and no run shows otherwise. `DBUS_SESSION_BUS_ADDRESS` is read by libdbus, which was not
     read, and plasma-integration, `KStartupInfo` and a setuid check were not read. Plasma 5's
     `kde-open5` (`Plasma/5.27`, 6358bcf65828) also only creates an `OpenUrlJob` at
-    `kioclient.cpp` line 251; KIO 5 was not read. `QT_PLUGIN_PATH` (`qcoreapplication.cpp`) and
+    `kioclient.cpp` line 251; KIO 5 was not read. The entry on Plasma 5 below records a run of it.
+    `QT_PLUGIN_PATH` (`qcoreapplication.cpp`) and
     `QT_QPA_PLATFORM_PLUGIN_PATH` (`qguiapplication.cpp`) name directories plug-ins load from,
     `QT_QPA_PLATFORMTHEME`, `QT_QPA_GENERIC_PLUGINS` and `QT_QPA_PLATFORM` (`qguiapplication.cpp`)
     and `QT_STYLE_OVERRIDE` (`qapplication.cpp`) name the plug-in loaded from them, and
@@ -6100,7 +6104,7 @@ shown by running the program, or not entirely:
     (406), clears a relative `XDG_CACHE_HOME` and `XDG_DATA_HOME`, and drops relative entries of
     the lists. A search of `ksycoca.cpp`, `kmimeassociations.cpp` and `vfolder_menu.cpp` for
     `qgetenv`, `qEnvironmentVariable` and `getenv` found only `KDESYCOCA`, `XDG_CURRENT_DESKTOP`
-    and `XDG_MENU_PREFIX`. The `kde-open5` path (Plasma 5, KIO 5) was not read.
+    and `XDG_MENU_PREFIX`. The `kde-open5` path (Plasma 5, KIO 5) was not read; the entry below records a run.
     `XDG_CACHE_HOME` is in the opener's list for that reason. Handler selection was read at the
     default-branch commits kio ad78db8a, KService 2bd4461c and KConfig eb4dec9c, and qtbase `dev`
     7d402fc0: `KIO::OpenUrlJob` (`openurljob.cpp`) asks
@@ -6122,6 +6126,111 @@ shown by running the program, or not entirely:
     `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` unset. The `ci.yml` step that runs `kde-open`
     does so under `dbus-run-session`, so a bus exists there. A run of `kde-open` in a KDE session is
     tracked by #3884.
+- **`kde-open5` of Plasma 5, run** (#4844). Release and host: `kde-cli-tools` 4:5.27.12-0ubuntu0.1,
+  KIO 5.115.0-0ubuntu6 and Qt 5.15.13 (all from noble-updates), the package and its amd64
+  dependencies unpacked with `dpkg -x` on Ubuntu 25.10 (kernel 6.17). `kde-open5` was started
+  directly, offscreen (`QT_QPA_PLATFORM=offscreen`), under `dbus-run-session` and `strace`, with
+  `KDE_SESSION_VERSION=5`, `XDG_CURRENT_DESKTOP=KDE` and `KDE_FULL_SESSION=true`, in the environment
+  `kde_open_marker_outcome` builds. The Qt 5.15 sources were not read; the behaviour below is from
+  the run.
+  - Plasma 5 reads `menus/kf5-applications.menu`, not `menus/applications.menu`. With only
+    `applications.menu` in the empty configuration directory the first baseline run exited with
+    status 1 and `"kf5-applications.menu"  not found in`, and neither handler ran; that run is
+    recorded from the worker's log only and its output was not retained. With the menu written under
+    that name too, the baseline ran the genuine handler.
+  - The planted handler ran for `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `XDG_CONFIG_HOME`,
+    `XDG_CONFIG_DIRS` and `HOME` (with the three `XDG_` home names unset). All five are in the
+    opener's list. Only the genuine handler ran for `BROWSER`, `GIO_LAUNCH_DESKTOP`, `KDESYCOCA`,
+    `KDEHOME` and `KDEDIRS`. This is the split `kde-open` 6.4.5 showed. Each of the ten-name runs and
+    the baseline run retained ended with status 0 in under a second.
+  - `XDG_MENU_PREFIX` had no effect for the three values tried: `foo-`, `kf5-` and a value reaching a
+    stage-planted `x-applications.menu` through `../../` (`../../session/x-`). Each run used the
+    genuine handler, and `strace` shows `kf5-applications.menu` opened each time.
+  - The observation test `kde_open_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_opener_removes`
+    writes both menu files and sets `KDE_SESSION_VERSION` to `5` when the program found is named
+    `kde-open5` and to `6` otherwise. It ran locally with `BRAVEBOT_OBSERVE_KDE_OPEN=1` against
+    this `kde-open5` and passed, printing the ten results above. With one menu and version `6` the
+    first baseline run exited 1 with the stderr above (not retained). The test also passed against
+    `kde-open` 6.4.5. The `ci.yml` job `kde-open5-observation` runs it
+    on ubuntu-24.04 and selects the program with `BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5`.
+  - No name was found that the opener does not remove, so `CODE_SELECTORS` is unchanged.
+  - Not run: a real Plasma 5 session (#3884, #3822); `xdg-open` choosing `kde-open5` through
+    `KDE_SESSION_VERSION=5` (the program was started directly); other names on Plasma 5 (`QT_`,
+    `GVFS_`, `DESKTOP_SESSION`, `FONTCONFIG_FILE` and the rest).
+    These runs are of one release and one host and do not show that no other value or name selects
+    code ([PATH-008](../best-practices/paths.md#PATH-008)).
+- **Qt and KDE names that name a file, a plug-in key or a library, run against `kde-open`**
+  (#4843). Release and host: `kde-open` 6.4.5 (`kde-cli-tools` 4:6.4.5-0ubuntu2 and its amd64
+  dependencies unpacked with `dpkg -x`, as in the entry above), Qt 6.9.2, `qt6-wayland` 6.9.2-1, on
+  Ubuntu 25.10 (kernel 6.17). Method: `strace -f -e trace=execve,execveat,openat,mkdir,mkdirat`, one
+  name set at a time, with the environment rebuilt as
+  `kde_open_marker_outcome` builds it (a genuine and a planted handler for one scheme), under
+  `dbus-run-session`. The `wayland` runs connected to the host's Wayland compositor, which was not a
+  KDE session. None of the names ran code: in no run did the planted handler or a stage-planted
+  library run, and no `execve` other than `kde-open`'s own was traced. A name whose library or
+  plug-in was not loaded was not exercised by this: `IBUS_ADDRESS_FILE` with `QT_IM_MODULE` unset, and
+  `QT_DESKTOP_STYLE_KEY`, whose string is in no unpacked library. So none was added to
+  `CODE_SELECTORS`, and the opener list stays at 30 names.
+  - `QT_QPA_DBUS_SIGNALS_SAVE` (string only in `libQt6Gui.so.6.9.2`): on the `wayland` platform
+    `kde-open` did `openat(<value>, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666)` and left an 899-byte
+    JSON file. On `offscreen` it wrote nothing. In one `wayland` run the value was a symbolic link to
+    a file, which ended 899 bytes long, and `strace` shows
+    `openat(<link>, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666)`; the file's size before the run was
+    not retained. Not run on `eglfs` or `xcb`.
+  - `QT_GUI_GTK_JSON_SAVE`: written only when the `gtk3` platform theme loaded. It was written with
+    `QT_QPA_PLATFORMTHEME=gtk3` on `offscreen`, `wayland` and `xcb`, and with
+    `XDG_CURRENT_DESKTOP=GNOME` on `wayland` only. The string exists only in `libqgtk3.so` (package
+    `qt6-gtk-platformtheme`, not a dependency of `kde-cli-tools`, and unpacked for these runs). With
+    the default platform theme on `offscreen`, `wayland` and `eglfs`, and with `xdgdesktopportal`,
+    nothing was written. A write on a default platform was not reproduced.
+  - `FONTCONFIG_FILE`: with a configuration whose `<cachedir>` names a stage directory, on
+    `offscreen`, `kde-open` read the file, made the cache directory and created `CACHEDIR.TAG` and a
+    `.cache-9` file in it. This was observed once and was not repeated with a second run.
+  - `DESKTOP_SESSION`, on `wayland` and `offscreen`, as a path to a file, a file holding a desktop
+    entry, the planted program and a planted library: 13 retained runs. All exited with status 0, only
+    the genuine handler ran, and no planted handler or planted library ran. `XDG_CURRENT_DESKTOP` was
+    empty or unset in the four runs named for that (`-empty`, `-unset`); its setting in the other nine
+    is not recorded. The platform theme directories and `libqxdgdesktopportal` and
+    `libqgtk3` were probed. The statement above that Qt reads a file of that name is from source and
+    was not reproduced with these values. A value with a `/` that Qt maps to a theme name was not
+    tried, so the source reading is neither confirmed nor ruled out for other values.
+  - `QT_DESKTOP_STYLE_KEY` (in no unpacked library), `TMPDIR`, `IBUS_ADDRESS_FILE` (string only in
+    `libibusplatforminputcontextplugin.so`, which was not loaded since `QT_IM_MODULE` was unset) and
+    `GVFS_BACKEND`, `GVFS_REMOTE_VOLUME_MONITOR_IGNORE`, `GVFS_MONITOR_DIR`, `GVFS_DEBUG`,
+    `GVFS_DISABLE_FUSE`, `GVFS_MOUNTABLE_DIR` and `GVFS_MOUNTABLE_EXTENSION`: each set to a stage path
+    on `offscreen`, `wayland` and `eglfs` (`IBUS_ADDRESS_FILE` also on `xcb`). Nothing was opened or
+    created under the value. No unpacked library holds a `GVFS_` name. `kde-open` loaded no `gio`
+    module and no `libgvfs`.
+  - `QT_WAYLAND_SHELL_INTEGRATION`: Qt looks the value up as a plug-in name and does not load it as a
+    path. With a stage path or a library path it found no plug-in and the process aborted (status 134)
+    with `No shell integration named ... found`; nothing was opened at the path.
+    `QT_WAYLAND_CLIENT_BUFFER_INTEGRATION`, `QT_WAYLAND_DECORATION`,
+    `QT_WAYLAND_INPUTDEVICE_INTEGRATION`, `QT_WAYLAND_SERVER_BUFFER_INTEGRATION`,
+    `QT_WAYLAND_TEXT_INPUT_PROTOCOL` and `QT_WAYLAND_HARDWARE_INTEGRATION`, each set to a planted
+    library and to a stage path: nothing was opened or loaded, and the exit status was 0. The other
+    `QT_WAYLAND_` names (`DISABLED_INTERFACES`, `FORCE_DPI` and similar) are flags and were not run.
+  - `xcb` under `Xvfb` (640x480): the baseline run and the `IBUS_ADDRESS_FILE` and planted-library
+    runs each ended in under a second (0.18 to 0.54 s) with status 0 in the retained runs.
+  - Not run: Plasma 5 for these names (`kde-open5` was run for the names of #3809 only, see the entry
+    on Plasma 5); a KDE session (#3884); the variables and the other open question of #3822 and #3809.
+    These runs are of one release and one host and do not show that no other value or name selects
+    code ([PATH-008](../best-practices/paths.md#PATH-008)).
+  - **Write targets are not judged (known cost).** `kde-open` writes through
+    `QT_QPA_DBUS_SIGNALS_SAVE` (on `wayland`), `QT_GUI_GTK_JSON_SAVE` (with the `gtk3` theme) and the
+    `<cachedir>` of a `FONTCONFIG_FILE` configuration. A write is not code selection: no run showed
+    the written file being run or loaded by the opener's start, so these names have no `CODE_SELECTORS`
+    entry and no `Names` kind, and the opener does not judge a write at a path an environment name
+    gives. The opener starts unconfined (first paragraph of this clause) with bravebot's own process
+    environment (`std::env::vars_os()` in `open_address`, `crates/tui/src/opener.rs`), less the
+    agent's credentials and the names the opener removes. [SANDBOX-8](#SANDBOX-8) covers only the
+    environment of a stage. SANDBOX-8, [SANDBOX-18](#SANDBOX-18) and this clause were read, and none
+    states whether a stage can set a variable in bravebot's own environment. That was not tested.
+    SANDBOX-18 lists files a stage cannot write for persistence (shell startup files,
+    `~/.config/environment.d`), which does not cover every file that sets a variable. The write at
+    a path an environment name gives is not judged and is accepted as a known cost. If such a path
+    lies in a directory a stage may write, a stage can leave a symbolic link at it, and one
+    `wayland` run showed `kde-open` opening a link for writing. The files written in the runs held
+    JSON that Qt produced.
 - Five more names `xdg-open` and `xdg-mime` 1.2.1 read, judged from the real scripts (read in full
   for these names, and the first two run) on macOS with `uname` stubbed to print `Linux`, not on a
   Linux host:
@@ -6555,14 +6664,16 @@ shown by running the program, or not entirely:
   see the Linux runs entry; `XDG_CACHE_HOME` and `XDG_CURRENT_DESKTOP` were not) (Qt's `QDesktopServices` and
   `QStandardPaths` and KDE's `KService`, `KSycoca` and `KConfig` are read, see the `kde-open` entry
   above); a start of `kde-open` by a Frameworks release other than 6.29.0
-  or by Plasma 5 (only `kde-open5`'s `kioclient.cpp` was read, not KIO 5);
+  or by Plasma 5 (`kde-open5` was run for the names of the #3809 observation test and `XDG_MENU_PREFIX`, see the entry
+  on Plasma 5; no real Plasma 5 session, and not the names of #4843);
   `DBUS_SESSION_BUS_ADDRESS`, which libdbus reads and was not read; plasma-integration,
   `KStartupInfo` and any setuid check in Qt or KDE; the parts of GLib not
   read (the `gcontenttype` implementations are read for `xdgmime.c` only, and `gsandbox.c`, the splitting of `PATH` in `gspawn.c` and
   the passwd fallback for `HOME` were read and not run); and a run of `gio open` or `kde-open` with `GIO_LAUNCH_DESKTOP`
   set, which is shown only by a test of the opener's judgment of the value, and by a run with a stand-in `gio`: the real `xdg-open` 1.2.1 (`uname` stubbed) with `XDG_CURRENT_DESKTOP=GNOME` started the stand-in with `GIO_LAUNCH_DESKTOP` still in its environment, and through the opener `a_name_a_stage_may_write_is_not_passed_to_the_gio_the_installed_xdg_open_starts_under_gnome` shows the value is kept for an installed wrapper and not seen by `gio` for one in a stage-writable directory (with its judging disabled it failed with `GIO_LAUNCH_DESKTOP reached gio`). The real `gio open` executing the wrapper was not run: Homebrew `gio` on macOS cannot launch a handler. The list of variables
   the launchers read is therefore complete only for `xdg-open` and `xdg-mime` 1.2.1 and, for the
-  files named above, `gio open` and `kde-open`.
+  files named above, `gio open` and `kde-open`. The Qt and KDE names of #4843 were run against
+  `kde-open` 6.4.5 and are recorded in their own entry above, with what was not run.
   They are tracked by #3822.
 - **The reach of the session bus judgment.** The terminal browser opener, the AWS CLI
   (`crates/bedrock/src/credentials.rs`), the gcloud launcher (`crates/agent/src/gcloud.rs`), the
