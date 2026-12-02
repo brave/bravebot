@@ -215,6 +215,7 @@ def classify_by_area(path, desktop, fuzz):
         return frozenset({"npm"})
     if path in (
         "contrib/check-lint-increase.py",
+        "contrib/check-mobile.py",
         "contrib/check-code-selectors.py",
         "contrib/check-refused-locations.py",
         "contrib/drive_tui.py",
@@ -523,6 +524,7 @@ CASES = (
     ("packages/agent-client/pnpm-workspace.yaml", {"ui", "npm"}),
     ("contrib/check-pnpm-lockfiles.py", {"npm"}),
     ("contrib/check-lint-increase.py", {"rust"}),
+    ("contrib/check-mobile.py", {"rust"}),
     ("contrib/check-code-selectors.py", {"rust"}),
     ("contrib/check-refused-locations.py", {"rust"}),
     ("contrib/drive_tui.py", {"rust"}),
