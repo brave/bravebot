@@ -404,7 +404,18 @@ fn the_keepalive_keeps_a_phone_the_host_sends_no_heartbeat() {
 fn a_phone_that_connects_again_joins_from_the_snapshot_and_settles_a_send_cut_off() {
     let scratch = Scratch::new();
     let kept = Kept::default();
-    let mut host = listening_host(&scratch, &kept, &[]);
+    // A model service no turn reaches, since only the host's taking of the send is read. Without
+    // one, a build with no service built in refuses the send.
+    let nowhere = OsStr::new("http://127.0.0.1:9");
+    let mut host = listening_host(
+        &scratch,
+        &kept,
+        &[
+            ("BRAVE_AI_CHAT_ENDPOINT", nowhere),
+            ("BRAVE_AI_CHAT_PREMIUM_ENDPOINT", nowhere),
+            ("BRAVEBOT_DEFAULT_MODEL", OsStr::new("stub-model")),
+        ],
+    );
     let _client = host.client();
     host.says("listening on");
     let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
@@ -429,7 +440,11 @@ fn a_phone_that_connects_again_joins_from_the_snapshot_and_settles_a_send_cut_of
         match heard {
             Ok(Some(line)) => {
                 let answer: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
-                if answer.get("id").is_some() && answer["ok"]["turn"].is_number() {
+                if answer.get("id").is_some() {
+                    assert!(
+                        answer["ok"]["turn"].is_number(),
+                        "the send was refused: {line}"
+                    );
                     break;
                 }
             }
