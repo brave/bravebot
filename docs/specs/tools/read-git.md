@@ -644,8 +644,8 @@ shows no path and is labelled by `.git` alone. It pages by `count` and `skip` as
 ([GIT-12](#GIT-12)), naming the skip that lists the next of them.
 
 **Why.** Which branch a session is on, and which branches a remote has, decide where a commit goes
-and what a pull request compares against. Asked through `run`, every such question was put to the
-person, and the answer then needed a second question before the planner could read it.
+and what a pull request compares against. Asked through `run`, every such question is put to the
+person, and the answer needs a second question before the planner can read it.
 
 `verified-by: bravebot_agent::git::branches_lists_local_then_remote_branches_with_the_current_one_marked`
 `verified-by: bravebot_agent::git::branches_marks_a_detached_head_and_an_unborn_branch`
@@ -686,8 +686,8 @@ for any other. A message is text the person or a program wrote when the entry wa
 labelled as the rest of `.git` is, and nothing is decided from it: it is printed and not read.
 
 **Why.** Whether work was set aside, and what it was called, is a question asked before a
-checkout or a rebase, and it was one more line put to the person. The reflog is where git keeps the
-stash, and a reader that did not open it would have no way to answer.
+checkout or a rebase, and through `run` it is one more line put to the person. The reflog is where
+git keeps the stash, and a reader that did not open it would have no way to answer.
 
 `verified-by: bravebot_agent::git::stashes_lists_the_entries_newest_first_as_git_stash_list_does`
 `verified-by: bravebot_agent::git::a_repository_with_no_stash_says_so`
