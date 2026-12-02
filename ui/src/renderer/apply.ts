@@ -15,7 +15,7 @@ export function modeAnswered(old: Live, answer: SessionModeAnswer): Live {
     ...old,
     permissionMode: answer.permissionMode,
     bypassReachable: answer.bypassReachable ?? false,
-    entries: answer.notice ? [...old.entries, t.narrated(answer.notice)] : old.entries,
+    entries: answer.notice ? [...old.entries, t.modeNoticed(answer.notice)] : old.entries,
   }
 }
 

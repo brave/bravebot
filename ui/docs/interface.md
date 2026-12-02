@@ -165,8 +165,8 @@ The composer has two controls on the right, before Send: the session controls me
 picker, the model last. The menu has two groups, **Approvals** and **Sandbox**. Its button shows the approval mode, and
 adds the sandbox mode when it is not Workspace write, so nothing that changes what the session
 does is hidden in the closed menu. The button's accessible name lists both, and `⇧⌘M` still cycles the approval mode.
-The menu opens upward from the button and is no taller than the space above it, so a short window
-scrolls it instead of cropping it.
+The menu opens upward from the button, or beside it where the space above does not hold it. It stays
+below the header, and a short window scrolls it instead of cropping it.
 
 The **Approvals** group says how much the session asks before it acts: **Ask** (every
 write and command is put to you), **Accept edits** (writes go through, commands and writes that
@@ -179,7 +179,7 @@ edits, blue for Plan, pink for Auto and red for Bypass. Every session
 opens in Ask, including a resumed one and a fork. A change while a turn runs applies to the rest
 of that turn. The shortcut goes from Auto to Bypass and from Bypass to Ask. Nothing is asked on
 entering Bypass. With auto-vetting on, one transcript line says that a read a check does not pass is
-refused. Where `permissions.bypassUnreachable` or locked mode forbids Bypass, its item is absent and
+refused. In a chat with no message yet, it stands with the notes over the composer while Bypass holds. Where `permissions.bypassUnreachable` or locked mode forbids Bypass, its item is absent and
 the shortcut goes from Auto to Ask.
 
 Bypass skips the questions about writes, commands, command output, fetches, trusting files and the

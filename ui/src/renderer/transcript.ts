@@ -86,7 +86,7 @@ export type Entry = (
    * `agent` is set on the note about the agent the chat runs under: `gone` where the one it named
    * does not exist.
    */
-  | { kind: 'narration'; id: string; text: string; command?: string | null; refused?: true; agent?: 'standing' | 'gone' }
+  | { kind: 'narration'; id: string; text: string; command?: string | null; refused?: true; agent?: 'standing' | 'gone'; modeNotice?: true }
   /**
    * The questions an `ask_user` call put and what became of each, worded by the kernel and drawn
    * under the call once the series is settled (ASK-13). The words are the kernel's; nothing here
@@ -446,6 +446,9 @@ export const narrated = (text: string, command?: string | null): Entry => ({ kin
 /** What a `session.agent` event says: its notice, marked as a warning where it names no definition. */
 export const agentNoted = (notice: string, definition: string | null): Entry =>
   ({ kind: 'narration', id: nextId(), text: notice, agent: definition === null ? 'gone' : 'standing' })
+/** What the mode a person chose does (MODE-5). A session that holds nothing else is still fresh. */
+export const modeNoticed = (text: string): Entry => ({ kind: 'narration', id: nextId(), text, modeNotice: true })
+export const isModeNotice = (entry: Entry): boolean => entry.kind === 'narration' && entry.modeNotice === true
 export const askSettled = (settled: AskSettled): Entry => ({ kind: 'ask-settled', id: nextId(), rows: settled.rows })
 /** What `/schedule` answered, drawn as a narration: for the person to read and never part of the conversation. */
 export const scheduleAnswered = (answer: { lines: string[]; refused: boolean }): Entry => ({
