@@ -45,7 +45,7 @@ class CheckTargets(unittest.TestCase):
         self.log = self.root / "calls"
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         CALL_LOG=str(self.log), FAIL_COMMAND="", TEST_PLATFORM="Darwin")
-        for name in ("pnpm", "node", "xvfb-run", "python3", "cargo"):
+        for name in ("pnpm", "node", "xvfb-run", "python3", "cargo", "rustup"):
             tool = self.bin / name
             tool.write_text('#!/bin/sh\ncommand="$(basename "$0") $*"\n'
                             'printf "%s\\n" "$command" >> "$CALL_LOG"\n'
@@ -199,6 +199,20 @@ class CheckTargets(unittest.TestCase):
         for failing in ("", *commands):
             with self.subTest(failing=failing):
                 result = self.run_make("check-agent-client", FAIL_COMMAND=failing)
+                self.assertEqual(result.returncode != 0, bool(failing), result.stderr)
+                expected = commands[:commands.index(failing) + 1] if failing else commands
+                self.assertEqual(self.log.read_text().splitlines(), expected)
+
+    def test_the_mobile_gate_checks_every_phone_target_and_stops_at_the_first_that_fails(self):
+        """Each phone target is checked in turn, so a target that fails must fail the gate and stop
+        the targets after it, rather than leave the last target's result as the gate's."""
+        targets = ["aarch64-linux-android", "x86_64-linux-android", "aarch64-apple-ios",
+                   "aarch64-apple-ios-sim"]
+        commands = ["rustup target add " + " ".join(targets)] + [
+            f"cargo check --locked -p bravebot-view-wire --target {target}" for target in targets]
+        for failing in ("", *commands):
+            with self.subTest(failing=failing):
+                result = self.run_make("check-mobile", FAIL_COMMAND=failing)
                 self.assertEqual(result.returncode != 0, bool(failing), result.stderr)
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
