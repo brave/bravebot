@@ -308,11 +308,34 @@ is no setting for the number.
 The session controls menu beside the model in the composer offers asking, accepting edits, plan mode,
 auto and bypassing in its Approvals group, and `⇧⌘M` (`Ctrl+Shift+M` on Windows and Linux) walks them
 in that order, from bypassing back to asking. Nothing is asked when you enter bypassing; the button
-shows the word Bypass in red for as long as it holds. Where a settings file sets
-`permissions.bypassUnreachable`, or locked mode is on, bypassing is not in the menu and the shortcut
-goes from auto to asking. The mode belongs to the open session. A session opens asking, or in auto where
+shows the word Bypass in red for as long as it holds. The mode belongs to the open session. A session opens asking, or in auto where
 `permissions.startInAuto` is `true` in your own settings file, a resumed one and a fork included. A change made while a turn
 runs applies to the rest of that turn.
+
+Bypassing in the desktop application skips the questions listed under [Bypassing](#bypassing):
+writes, commands, reading command output, fetches, trusting files and the directory, and starting
+and using requested MCP servers. So everything the planner reads is shown to it as trusted. These
+are still put to you:
+
+- a command that asks to run with no sandbox (`unconfined`)
+- starting a language server
+- a question the planner asks you, and a finished plan
+- installing or updating a plugin in Settings
+
+Bypassing does not approve a plugin's server: one you have not already approved does not start, and
+you are not asked. A plugin's hooks never run in the desktop application. A `deny` rule still refuses.
+
+**Where bypassing is hidden.** With `permissions.bypassUnreachable` set in a settings file or the
+managed file, or with locked mode on, bypassing is not in the menu and the shortcut goes from auto to
+asking. If the key is added while a session is bypassing, the session goes back to asking when its
+next turn or manifest run starts. Removing the key does not bring bypassing back until the session is
+closed and opened again.
+
+**Terminal only.** The desktop application takes no launch flags, so
+`--dangerously-skip-permissions`, `--auto`, `--accept-edits` and
+`--dangerously-bypass-approvals-and-sandbox` work only in the terminal. The sandbox mode `off` is
+terminal-only too: the menu does not list it, and `off` in a settings file is read as
+`workspace-write`. Accepting runs needs that mode, so it is not offered.
 
 ## A mode belongs to the sitting it was chosen in
 

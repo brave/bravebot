@@ -173,6 +173,14 @@ entering Bypass. With auto-vetting on, one transcript line says that a read a ch
 refused. Where `permissions.bypassUnreachable` or locked mode forbids Bypass, its item is absent and
 the shortcut goes from Auto to Ask.
 
+Bypass skips the questions about writes, commands, command output, fetches, trusting files and the
+directory, opening named folders, and requested MCP servers. A command that asks to run with no
+sandbox, a language server start, the planner's own questions, a finished plan, and installing or
+updating a plugin in Settings are still put to you. A plugin's server that you have not already
+approved does not start in Bypass and is not asked about. A `deny` rule still refuses. The launch
+flags, such as `--dangerously-skip-permissions` and `--dangerously-bypass-approvals-and-sandbox`, are
+terminal-only.
+
 The **Sandbox** group says how much a program the agent runs is held to: **Workspace write**
 (the machine can be read except credential locations, and writes stay in the session), **Read only**
 (the same reads and no writes in the session) or **Strict** (a program reads only what its command
