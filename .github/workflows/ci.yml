@@ -228,9 +228,7 @@ jobs:
   # ubuntu-24.04 ships kde-cli-tools 5.27.12 (Plasma 5, KIO 5). In that package `kde-open5` is a
   # link to `kde-open`, and the Plasma 6 package also ships a `kde-open5` link, so the job selects
   # the program with BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5 and the test then runs it with the Plasma 5
-  # settings (it sets them when the program's file name is `kde-open5`). A `kde-open5` run was
-  # observed on a local unpack of these packages. This job has not run yet, so its result is not
-  # known.
+  # settings (it sets them when the program's file name is `kde-open5`).
   kde-open5-observation:
     name: Run kde-open5 with each name set to a marker handler
     runs-on: ubuntu-24.04

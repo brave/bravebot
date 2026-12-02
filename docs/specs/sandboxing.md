@@ -6025,7 +6025,7 @@ shown by running the program, or not entirely:
     `dbus-run-session`, the `ci.yml` step `Run kde-open with each name set to a marker handler`; the
     job `kde-open5-observation` runs the same test on ubuntu-24.04, where kde-cli-tools 5.27.12
     ships `kde-open5` as a link to `kde-open`, and the job sets `BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5`
-    to select the program; the Plasma 6 package also ships a `kde-open5` link; the job has not run yet)
+    to select the program; the Plasma 6 package also ships a `kde-open5` link)
     the installed `kde-open` started with the baseline environment of the test and exited with
     status 1 while both configuration directories were empty:
     `/usr/bin/kde-open ended with exit status: 1; stdout: ""; stderr: "\"applications.menu\"  not
@@ -6152,12 +6152,11 @@ shown by running the program, or not entirely:
     this `kde-open5` and passed, printing the ten results above. With one menu and version `6` the
     first baseline run exited 1 with the stderr above (not retained). The test also passed against
     `kde-open` 6.4.5. The `ci.yml` job `kde-open5-observation` runs it
-    on ubuntu-24.04 and selects the program with `BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5`; that job has
-    not run yet.
+    on ubuntu-24.04 and selects the program with `BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5`.
   - No name was found that the opener does not remove, so `CODE_SELECTORS` is unchanged.
   - Not run: a real Plasma 5 session (#3884, #3822); `xdg-open` choosing `kde-open5` through
     `KDE_SESSION_VERSION=5` (the program was started directly); other names on Plasma 5 (`QT_`,
-    `GVFS_`, `DESKTOP_SESSION`, `FONTCONFIG_FILE` and the rest); the `ci.yml` job until CI runs it.
+    `GVFS_`, `DESKTOP_SESSION`, `FONTCONFIG_FILE` and the rest).
     These runs are of one release and one host and do not show that no other value or name selects
     code ([PATH-008](../best-practices/paths.md#PATH-008)).
 - **Qt and KDE names that name a file, a plug-in key or a library, run against `kde-open`**
