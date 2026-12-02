@@ -15,6 +15,7 @@ import type {
   PermissionMode,
   SandboxMode,
   RunRecord,
+  SessionModeAnswer,
   SessionSettled,
   SessionSummary,
 } from '../shared/protocol'
@@ -80,7 +81,7 @@ import { AskDialog } from './components/AskDialog'
 import { BackgroundConfirm } from './components/BackgroundConfirm'
 import { continueInBackground, stopBackground as askStopBackground } from './backgrounding'
 import { CaffeinateConfirm, KEPT_OFF, keepAwakeAgreed, keepAwakeChosen, type KeepAwake } from './components/CaffeinateConfirm'
-import { apply } from './apply'
+import { apply, modeAnswered } from './apply'
 import { hadConversation, listSessions } from './session-list'
 import { type Live, NEW_CHAT, cameFrom, liveKey, newLive, preIdKey, promoteDraft, settledBy, thinking } from './live'
 import { foldedIn, restaged } from './staging'
@@ -544,8 +545,8 @@ export function App(): React.JSX.Element {
     const handle = handleRef.current
     if (!handle) return
     try {
-      const { permissionMode } = await call<{ permissionMode: PermissionMode }>('session.mode', { session: handle, mode })
-      updateSession(handle, (old) => (old ? { ...old, permissionMode } : old))
+      const answer = await call<SessionModeAnswer>('session.mode', { session: handle, mode })
+      updateSession(handle, (old) => (old ? modeAnswered(old, answer) : old))
     } catch (error) { setProblem(String(error)) }
   }, [updateSession])
 
@@ -1137,7 +1138,7 @@ export function App(): React.JSX.Element {
       document.dispatchEvent(new Event(FOCUS_COMPOSER_EVENT))
     },
     cancel: () => void cancel(),
-    cycleMode: () => { if (liveRef.current) void chooseMode(nextPermissionMode(liveRef.current.permissionMode)) },
+    cycleMode: () => { if (liveRef.current) void chooseMode(nextPermissionMode(liveRef.current.permissionMode, false)) },
     toggle,
     resetColumns,
     find: () => document.dispatchEvent(new Event(FIND_EVENT)),
