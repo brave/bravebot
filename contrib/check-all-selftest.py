@@ -209,7 +209,7 @@ class CheckTargets(unittest.TestCase):
         targets = ["aarch64-linux-android", "x86_64-linux-android", "aarch64-apple-ios",
                    "aarch64-apple-ios-sim"]
         commands = ["rustup target add " + " ".join(targets)] + [
-            f"cargo check --locked -p bravebot-view-wire --target {target}" for target in targets]
+            f"cargo check --locked -p bravebot-view-wire -p bravebot-session-client --target {target}" for target in targets]
         for failing in ("", *commands):
             with self.subTest(failing=failing):
                 result = self.run_make("check-mobile", FAIL_COMMAND=failing)
