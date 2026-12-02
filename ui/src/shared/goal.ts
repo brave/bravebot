@@ -44,6 +44,8 @@ export interface GoalJudged {
   /**
    * The bridge's sentences for the notice row, one to a line. A goal that is met, cannot be met or
    * runs out of rounds also says how long it was set and what was spent since (GOAL-13).
+   * A goal that runs out of rounds or stalls also says the last check's reason where the judge gave
+   * one (GOAL-9, GOAL-20).
    */
   line: string
   rounds: number
