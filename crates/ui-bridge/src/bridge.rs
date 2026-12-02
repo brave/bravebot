@@ -1227,11 +1227,17 @@ impl Bridge {
             .open
             .get(&handle)
             .ok_or_else(Failure::no_such_session)?;
-        let model = open.model.clone().or_else(|| {
-            crate::settings::config(Some(&open.project), self.settings.as_deref())
-                .ok()
-                .map(|config| config.default_model)
-        });
+        // The definition's own model is what its turns ask for, so it goes before the session's.
+        let model = open
+            .standing
+            .model()
+            .map(str::to_string)
+            .or_else(|| open.model.clone())
+            .or_else(|| {
+                crate::settings::config(Some(&open.project), self.settings.as_deref())
+                    .ok()
+                    .map(|config| config.default_model)
+            });
         let mut status = json!({
             "project": open.project.display().to_string(),
             "folders": open
@@ -1241,6 +1247,7 @@ impl Bridge {
                 .collect::<Vec<_>>(),
             "model": model,
             "definition": open.standing.name(),
+            "definitionSource": open.standing.source(),
             "permissionMode": wire::permission_mode_name(open.permission_mode.get()),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(&open.project, open.sandbox)),
         });

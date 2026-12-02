@@ -208,6 +208,22 @@ impl StandingDefinition {
             Settlement::NotYet | Settlement::Nothing => None,
         }
     }
+
+    /// Where the settled definition was named, as a window is sent it.
+    pub fn source(&self) -> Option<&'static str> {
+        match &self.settled {
+            Settlement::Under(_, source) => Some(source.wire()),
+            Settlement::NotYet | Settlement::Nothing => None,
+        }
+    }
+
+    /// The model the settled definition names. `None` for a bot's, whose model is not held.
+    pub fn model(&self) -> Option<&str> {
+        match &self.settled {
+            Settlement::Under(addressed, _) => addressed.model.as_deref(),
+            Settlement::NotYet | Settlement::Nothing => None,
+        }
+    }
 }
 
 /// What a `session.agent` request asks for.

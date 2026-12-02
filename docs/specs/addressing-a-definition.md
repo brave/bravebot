@@ -630,8 +630,10 @@ turns after it use that match, `/loop` ticks and `/goal` rounds included. The wi
 in the transcript, that the setting chose the definition or that the name matches nothing. Where the
 definition's model is refused or needs a sign-in, the turn is refused, nothing is sent, and a turn
 sent after the definition is fixed is matched again. The setting is not applied in a bot's
-conversation ([MEMORY-10](definition-memory.md#MEMORY-10)). A desktop session's status names the
-definition and does not say that the setting chose it.
+conversation ([MEMORY-10](definition-memory.md#MEMORY-10)). A desktop session's Session
+Status names the settled definition, says that every turn runs under it, and says that the setting
+chose it where it did. Where the definition names a model, the status gives that model in place of
+the session's. It does not do so for a bot's definition, whose model the bridge does not hold.
 
 **Why.** [ADDRESS-3](#ADDRESS-3) allows only what a person typed, and a person's own settings file
 is the person's own writing: it is read before any turn exists, from under the state directory, and
@@ -667,6 +669,8 @@ reason in [ADDRESS-11](#ADDRESS-11).
 `verified-by: bravebot_ui_bridge::addressing::a_recorded_definition_outranks_the_agent_setting`
 `verified-by: bravebot_ui_bridge::addressing::an_agent_setting_naming_nothing_is_said_and_the_chat_goes_on`
 `verified-by: bravebot_ui_bridge::addressing::an_agent_setting_whose_definitions_model_cannot_be_used_refuses_the_turn`
+`verified-by: bravebot_ui_bridge::addressing::status_says_where_the_definition_was_named_and_gives_its_model`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/reports.test.mjs holds Session Status to an Agent row that says every turn runs under the agent and names the agent setting only where definitionSource is setting; make check-ui runs it)`
 
 ## Open questions
 

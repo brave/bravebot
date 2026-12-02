@@ -389,6 +389,82 @@ fn status_names_a_bots_definition_and_not_one_summoned_for_a_turn() {
     assert_eq!(named(&mut window), "harbour");
 }
 
+/// ADDRESS-13: status says where the settled definition was named, for each source, and gives the
+/// model the definition names in place of the session's. A definition that names none leaves the
+/// session's model, and so does one addressed for a single turn. No source is said before a turn.
+#[test]
+fn status_says_where_the_definition_was_named_and_gives_its_model() {
+    let scratch = Scratch::new("bridge-addressing-status-source");
+    scratch.define("harbour");
+    std::fs::write(
+        scratch.home().join(".bravebot/agents/lantern.md"),
+        format!(
+            "---\nname: lantern\ndescription: Keeps the lights.\nkind: reader\nmodel: lantern-model\n---\n\n{PURPOSE}\n"
+        ),
+    )
+    .expect("a definition");
+    let (endpoint, _received) = stub_service();
+    let said = |window: &mut Window| {
+        let session = window.session.clone();
+        let answer = window.call("session.report.status", json!({"session": session}));
+        assert!(answer.get("ok").is_some(), "status was refused: {answer}");
+        let status = &answer["ok"];
+        // `get`, so a key the answer leaves out is told from one it gives as null.
+        ["definition", "definitionSource", "model"].map(|key| status.get(key).cloned())
+    };
+    let is = |definition: Value, source: Value, model: &Value| {
+        [Some(definition), Some(source), Some(model.clone())]
+    };
+    let close = |mut window: Window| {
+        let session = window.session.clone();
+        window.call("session.close", json!({"session": session}));
+    };
+
+    // Under no definition, then under a bot's. One addressed for its own turn changes neither.
+    let mut window = Window::open(&scratch, &endpoint);
+    let plain = json!("stub-model");
+    let own = json!("lantern-model");
+    assert_eq!(said(&mut window), is(Value::Null, Value::Null, &plain));
+    window.turn(json!({"prompt": "GUEST-TURN", "address": "lantern"}));
+    assert_eq!(said(&mut window), is(Value::Null, Value::Null, &plain));
+    window.turn(json!({"prompt": "BOT-TURN", "definition": "harbour"}));
+    assert_eq!(
+        said(&mut window),
+        is(json!("harbour"), json!("bot"), &plain)
+    );
+    close(window);
+
+    // Under the setting's, which names a model.
+    set_agent_in(&scratch.home(), "lantern");
+    let mut window = Window::open(&scratch, &endpoint);
+    assert_eq!(said(&mut window), is(Value::Null, Value::Null, &plain));
+    let done = window.turn(json!({"prompt": "SETTING-TURN"}));
+    let id = done["data"]["id"].as_str().expect("an id").to_string();
+    assert_eq!(
+        said(&mut window),
+        is(json!("lantern"), json!("setting"), &own)
+    );
+    close(window);
+
+    // Under the one the record names, which is the one the setting chose.
+    let mut window = Window::reopen(&scratch, &endpoint, &id);
+    window.turn(json!({"prompt": "RECORDED-TURN"}));
+    assert_eq!(
+        said(&mut window),
+        is(json!("lantern"), json!("recorded"), &own)
+    );
+    close(window);
+
+    // Under a picked one, which names no model.
+    let mut window = Window::open(&scratch, &endpoint);
+    window.agent(json!({"name": "harbour"}));
+    window.turn(json!({"prompt": "PICKED-TURN"}));
+    assert_eq!(
+        said(&mut window),
+        is(json!("harbour"), json!("chosen"), &plain)
+    );
+}
+
 /// MEMORY-10: a definition that does not resolve runs nothing and says so, naming it. The service
 /// is never asked, so the session's own planner did not quietly take the turn.
 #[test]
