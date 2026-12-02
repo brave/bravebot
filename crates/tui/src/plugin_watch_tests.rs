@@ -131,16 +131,15 @@ fn questions_put_to(session: &Session, state: &Path, decision: Decision) -> usiz
     person.asked.len()
 }
 
-/// R11, R12, PLUGIN-11: `/plugin disable` and `/plugin enable` keep what the session answered
-/// about the plugin's hooks, so enabling asks nothing new where the files are the ones answered for.
-/// A yes that nothing recorded (an incognito session writes none, so the file is removed here to
-/// stand for it) and a no are held by the session alone, so only the session's answers can keep
-/// them from being asked again.
+/// R11, R12, PLUGIN-11: `/plugin disable` and `/plugin enable` each drop what the session
+/// answered about the plugin's hooks, so the hooks are asked about again. A yes that nothing
+/// recorded (an incognito session writes none, so the file is removed here to stand for it) and a
+/// no are held by the session alone, so only dropping the session's answers asks about them again.
 ///
-/// Rejects: a disable or an enable that drops the session's answers, which would ask again about
-/// files whose digest equals the one answered for.
+/// Rejects: a disable or an enable that keeps the session's answers, which would run a hook on a
+/// yes, or stay silent on a no, that was given before the plugin was turned off.
 #[test]
-fn disable_and_enable_keep_the_answers_the_session_gave() {
+fn disable_and_enable_drop_the_answers_the_session_gave() {
     let (root, state) = installed("plugin-watch-enabled-answers", false);
     let mut watching = None;
 
@@ -152,8 +151,8 @@ fn disable_and_enable_keep_the_answers_the_session_gave() {
     typed(&mut said_yes, &root, &state, &mut watching, "enable demo");
     assert_eq!(
         questions_put_to(&said_yes, &state, Decision::Approve),
-        0,
-        "a yes held by the session was asked again after enable"
+        1,
+        "a yes held by the session was not asked again after enable"
     );
 
     // The yes above was recorded for every session, so a no needs a state with no such line.
@@ -164,8 +163,8 @@ fn disable_and_enable_keep_the_answers_the_session_gave() {
     typed(&mut said_no, &root, &state, &mut watching, "enable demo");
     assert_eq!(
         questions_put_to(&said_no, &state, Decision::Reject),
-        0,
-        "a no held by the session was asked again after enable"
+        1,
+        "a no held by the session was not asked again after enable"
     );
 }
 
