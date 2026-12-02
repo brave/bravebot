@@ -6063,8 +6063,8 @@ shown by running the program, or not entirely:
     `xdg-open`, which removes them when they contain a `/`), `KDE_SESSION_VERSION`, `KDEHOME` and `KDEDIRS`
     (read for the theme only when `KDE_SESSION_VERSION` is 4), `DEFAULT_BROWSER` and `SNAP` (the
     Qt fallback above), `DESKTOP_SESSION`, `KDE_FULL_SESSION` and `GNOME_DESKTOP_SESSION_ID`
-    (fallbacks when `XDG_CURRENT_DESKTOP` is empty; a `DESKTOP_SESSION` containing `/` makes Qt read a
-    file of that name; `xdg-open` and `xdg-mime` 1.2.1 only compare it with fixed names in a `case`
+    (fallbacks when `XDG_CURRENT_DESKTOP` is empty; a `DESKTOP_SESSION` containing `/` is read by Qt as a
+    file name in the source, which the runs of #4843 did not reproduce (the entry below); `xdg-open` and `xdg-mime` 1.2.1 only compare it with fixed names in a `case`
     in `xdg-utils-common.in` and read no file named by it), `QT_IM_MODULE` and `QT_IM_MODULES` (an
     input-context plug-in, not traced to
     `kde-open`'s start), and any variable a configuration value or `qt.conf` names as `$X` or `$(X)`.
@@ -6122,6 +6122,78 @@ shown by running the program, or not entirely:
     `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` unset. The `ci.yml` step that runs `kde-open`
     does so under `dbus-run-session`, so a bus exists there. A run of `kde-open` in a KDE session is
     tracked by #3884.
+- **Qt and KDE names that name a file, a plug-in key or a library, run against `kde-open`**
+  (#4843). Release and host: `kde-open` 6.4.5 (`kde-cli-tools` 4:6.4.5-0ubuntu2 and its amd64
+  dependencies unpacked with `dpkg -x`, as in the entry above), Qt 6.9.2, `qt6-wayland` 6.9.2-1, on
+  Ubuntu 25.10 (kernel 6.17). Method: `strace -f -e trace=execve,execveat,openat,mkdir,mkdirat`, one
+  name set at a time, with the environment rebuilt as
+  `kde_open_marker_outcome` builds it (a genuine and a planted handler for one scheme), under
+  `dbus-run-session`. The `wayland` runs connected to the host's Wayland compositor, which was not a
+  KDE session. None of the names ran code: in no run did the planted handler or a stage-planted
+  library run, and no `execve` other than `kde-open`'s own was traced. A name whose library or
+  plug-in was not loaded was not exercised by this: `IBUS_ADDRESS_FILE` with `QT_IM_MODULE` unset, and
+  `QT_DESKTOP_STYLE_KEY`, whose string is in no unpacked library. So none was added to
+  `CODE_SELECTORS`, and the opener list stays at 30 names.
+  - `QT_QPA_DBUS_SIGNALS_SAVE` (string only in `libQt6Gui.so.6.9.2`): on the `wayland` platform
+    `kde-open` did `openat(<value>, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666)` and left an 899-byte
+    JSON file. On `offscreen` it wrote nothing. In one `wayland` run the value was a symbolic link to
+    a file, which ended 899 bytes long, and `strace` shows
+    `openat(<link>, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666)`; the file's size before the run was
+    not retained. Not run on `eglfs` or `xcb`.
+  - `QT_GUI_GTK_JSON_SAVE`: written only when the `gtk3` platform theme loaded. It was written with
+    `QT_QPA_PLATFORMTHEME=gtk3` on `offscreen`, `wayland` and `xcb`, and with
+    `XDG_CURRENT_DESKTOP=GNOME` on `wayland` only. The string exists only in `libqgtk3.so` (package
+    `qt6-gtk-platformtheme`, not a dependency of `kde-cli-tools`, and unpacked for these runs). With
+    the default platform theme on `offscreen`, `wayland` and `eglfs`, and with `xdgdesktopportal`,
+    nothing was written. A write on a default platform was not reproduced.
+  - `FONTCONFIG_FILE`: with a configuration whose `<cachedir>` names a stage directory, on
+    `offscreen`, `kde-open` read the file, made the cache directory and created `CACHEDIR.TAG` and a
+    `.cache-9` file in it. This was observed once and was not repeated with a second run.
+  - `DESKTOP_SESSION`, on `wayland` and `offscreen`, as a path to a file, a file holding a desktop
+    entry, the planted program and a planted library: 13 retained runs. All exited with status 0, only
+    the genuine handler ran, and no planted handler or planted library ran. `XDG_CURRENT_DESKTOP` was
+    empty or unset in the four runs named for that (`-empty`, `-unset`); its setting in the other nine
+    is not recorded. The platform theme directories and `libqxdgdesktopportal` and
+    `libqgtk3` were probed. The statement above that Qt reads a file of that name is from source and
+    was not reproduced with these values. A value with a `/` that Qt maps to a theme name was not
+    tried, so the source reading is neither confirmed nor ruled out for other values.
+  - `QT_DESKTOP_STYLE_KEY` (in no unpacked library), `TMPDIR`, `IBUS_ADDRESS_FILE` (string only in
+    `libibusplatforminputcontextplugin.so`, which was not loaded since `QT_IM_MODULE` was unset) and
+    `GVFS_BACKEND`, `GVFS_REMOTE_VOLUME_MONITOR_IGNORE`, `GVFS_MONITOR_DIR`, `GVFS_DEBUG`,
+    `GVFS_DISABLE_FUSE`, `GVFS_MOUNTABLE_DIR` and `GVFS_MOUNTABLE_EXTENSION`: each set to a stage path
+    on `offscreen`, `wayland` and `eglfs` (`IBUS_ADDRESS_FILE` also on `xcb`). Nothing was opened or
+    created under the value. No unpacked library holds a `GVFS_` name. `kde-open` loaded no `gio`
+    module and no `libgvfs`.
+  - `QT_WAYLAND_SHELL_INTEGRATION`: Qt looks the value up as a plug-in name and does not load it as a
+    path. With a stage path or a library path it found no plug-in and the process aborted (status 134)
+    with `No shell integration named ... found`; nothing was opened at the path.
+    `QT_WAYLAND_CLIENT_BUFFER_INTEGRATION`, `QT_WAYLAND_DECORATION`,
+    `QT_WAYLAND_INPUTDEVICE_INTEGRATION`, `QT_WAYLAND_SERVER_BUFFER_INTEGRATION`,
+    `QT_WAYLAND_TEXT_INPUT_PROTOCOL` and `QT_WAYLAND_HARDWARE_INTEGRATION`, each set to a planted
+    library and to a stage path: nothing was opened or loaded, and the exit status was 0. The other
+    `QT_WAYLAND_` names (`DISABLED_INTERFACES`, `FORCE_DPI` and similar) are flags and were not run.
+  - `xcb` under `Xvfb` (640x480): the baseline run and the `IBUS_ADDRESS_FILE` and planted-library
+    runs each ended in under a second (0.18 to 0.54 s) with status 0 in the retained runs.
+  - Not run: Plasma 5 (`kde-open5`, `KDE_SESSION_VERSION=5`), since no `kde-cli-tools` 5 package was
+    available; a KDE session (#3884); the variables and the other open question of #3822 and #3809.
+    These runs are of one release and one host and do not show that no other value or name selects
+    code ([PATH-008](../best-practices/paths.md#PATH-008)).
+  - **Write targets are not judged (known cost).** `kde-open` writes through
+    `QT_QPA_DBUS_SIGNALS_SAVE` (on `wayland`), `QT_GUI_GTK_JSON_SAVE` (with the `gtk3` theme) and the
+    `<cachedir>` of a `FONTCONFIG_FILE` configuration. A write is not code selection: no run showed
+    the written file being run or loaded by the opener's start, so these names have no `CODE_SELECTORS`
+    entry and no `Names` kind, and the opener does not judge a write at a path an environment name
+    gives. The opener starts unconfined (first paragraph of this clause) with bravebot's own process
+    environment (`std::env::vars_os()` in `open_address`, `crates/tui/src/opener.rs`), less the
+    agent's credentials and the names the opener removes. [SANDBOX-8](#SANDBOX-8) covers only the
+    environment of a stage. SANDBOX-8, [SANDBOX-18](#SANDBOX-18) and this clause were read, and none
+    states whether a stage can set a variable in bravebot's own environment. That was not tested.
+    SANDBOX-18 lists files a stage cannot write for persistence (shell startup files,
+    `~/.config/environment.d`), which does not cover every file that sets a variable. The write at
+    a path an environment name gives is not judged and is accepted as a known cost. If such a path
+    lies in a directory a stage may write, a stage can leave a symbolic link at it, and one
+    `wayland` run showed `kde-open` opening a link for writing. The files written in the runs held
+    JSON that Qt produced.
 - Five more names `xdg-open` and `xdg-mime` 1.2.1 read, judged from the real scripts (read in full
   for these names, and the first two run) on macOS with `uname` stubbed to print `Linux`, not on a
   Linux host:
@@ -6562,7 +6634,8 @@ shown by running the program, or not entirely:
   the passwd fallback for `HOME` were read and not run); and a run of `gio open` or `kde-open` with `GIO_LAUNCH_DESKTOP`
   set, which is shown only by a test of the opener's judgment of the value, and by a run with a stand-in `gio`: the real `xdg-open` 1.2.1 (`uname` stubbed) with `XDG_CURRENT_DESKTOP=GNOME` started the stand-in with `GIO_LAUNCH_DESKTOP` still in its environment, and through the opener `a_name_a_stage_may_write_is_not_passed_to_the_gio_the_installed_xdg_open_starts_under_gnome` shows the value is kept for an installed wrapper and not seen by `gio` for one in a stage-writable directory (with its judging disabled it failed with `GIO_LAUNCH_DESKTOP reached gio`). The real `gio open` executing the wrapper was not run: Homebrew `gio` on macOS cannot launch a handler. The list of variables
   the launchers read is therefore complete only for `xdg-open` and `xdg-mime` 1.2.1 and, for the
-  files named above, `gio open` and `kde-open`.
+  files named above, `gio open` and `kde-open`. The Qt and KDE names of #4843 were run against
+  `kde-open` 6.4.5 and are recorded in their own entry above, with what was not run.
   They are tracked by #3822.
 - **The reach of the session bus judgment.** The terminal browser opener, the AWS CLI
   (`crates/bedrock/src/credentials.rs`), the gcloud launcher (`crates/agent/src/gcloud.rs`), the
