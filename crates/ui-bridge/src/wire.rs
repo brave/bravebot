@@ -112,7 +112,8 @@ pub fn status(status: Status) -> &'static str {
 }
 
 /// The name a front end knows a permission mode by. The inverse of [`permission_mode`] for the
-/// four a window may choose.
+/// four a window may choose. A window cannot reach bypass or accepting runs (MODE-11), so their
+/// names are only ever sent.
 pub fn permission_mode_name(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask => "ask",
@@ -120,6 +121,7 @@ pub fn permission_mode_name(mode: PermissionMode) -> &'static str {
         PermissionMode::Plan => "plan",
         PermissionMode::Bypass => "bypass",
         PermissionMode::Auto => "auto",
+        PermissionMode::AcceptRuns => "acceptRuns",
     }
 }
 
@@ -287,8 +289,19 @@ pub fn change(change: &Change) -> Value {
 /// `waitedSeconds` is what the call spent at a model of its own, null for the nearly all of
 /// them that asked none. Whole seconds, as `remainingSeconds` is: what it answers is whether a
 /// slow call was slow because a model was, and that question is not decided in milliseconds.
+///
+/// `writtenText` is `{ old, new }`, the whole text of the file a landed write left and replaced
+/// (`old` is null for a file the write created),
+/// for a client that draws a diff of it, and is absent for every other call, for a write that
+/// failed, was refused or changed nothing, and for one past [`WRITTEN_TEXT_BYTES`] on either side.
+/// The session view does not keep it in its rows.
+///
+/// `output` is `{ lines, total }`, what a command printed, for a client that draws it under the
+/// call: the lines the agent kept (at most its kept-lines figure, each cut to its kept width) and
+/// how many there were. Absent for a call no command produced. The session view does not keep it
+/// in its rows either.
 pub fn activity(activity: &Activity) -> Value {
-    json!({
+    let mut data = json!({
         "call": activity.call.map(CallId::get),
         "verb": activity.verb,
         "target": activity.target,
@@ -300,7 +313,43 @@ pub fn activity(activity: &Activity) -> Value {
         "untrusted": activity.untrusted,
         "changes": activity.changes.iter().map(change).collect::<Vec<_>>(),
         "waitedSeconds": activity.waited.map(|waited| waited.as_secs()),
-    })
+    });
+    // Added only where a write landed, so every other call's data is as it was. The text is
+    // carried and never read here: only its length is measured against the bound.
+    if let Some(texts) = activity.texts.as_ref().filter(|texts| fits(texts))
+        && let Some(object) = data.as_object_mut()
+    {
+        object.insert(
+            "writtenText".to_string(),
+            json!({ "old": texts.old, "new": texts.new }),
+        );
+    }
+    // What a command printed, as the agent released it for a screen: its lines, already bounded,
+    // and how many there were. Present for a call a command produced, which the agent says and
+    // nothing here decides from the lines.
+    if let Some(output) = &activity.output
+        && let Some(object) = data.as_object_mut()
+    {
+        object.insert(
+            "output".to_string(),
+            json!({ "lines": output.lines, "total": output.total }),
+        );
+    }
+    data
+}
+
+/// The most bytes of either side of a write that [`activity`] carries as `writtenText`.
+///
+/// A write past it is carried with its counts and hunks and with no whole text, so a client that
+/// draws a diff of the file draws none for it. A cut text would draw as a file that was never
+/// there. The bound keeps one event, and the trace beside it, from holding a whole large file twice.
+pub const WRITTEN_TEXT_BYTES: usize = 256 * 1024;
+
+/// Whether both sides of a write are within [`WRITTEN_TEXT_BYTES`]. A measurement of lengths and
+/// nothing else.
+fn fits(texts: &bravebot_agent::report::WrittenText) -> bool {
+    texts.old.as_ref().map_or(0, String::len) <= WRITTEN_TEXT_BYTES
+        && texts.new.len() <= WRITTEN_TEXT_BYTES
 }
 
 /// Quarantined content, released for a screen and stopping there.

@@ -129,7 +129,7 @@ pub(super) fn with_standing<R>(
         asides: session.asides(),
         trust,
         programs,
-        directories: &workspace.added_directories(),
+        directories: &workspace.added_session_directories(),
         // None, and it stays none however many runs this session starts. Its presence is what
         // makes a record a manifest run, and this record is a conversation that can be resumed;
         // the run has a record of its own where that field is filled.

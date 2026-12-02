@@ -122,7 +122,7 @@ each step names the same way, wherever the tool's contract says the field is a p
 reading `note.md ` is not drawn as `note.md`. The rows of the `/hunks` list and the lines that say a
 hunk went back, or that a file has no hunk to take, draw the file each names the same way, with
 the hunk number kept apart from the name, so the activity that carries the row is drawn as it is and
-the desktop window and the mobile app do not spell the name a second time. The run
+the desktop window does not spell the name a second time. The run
 prompt also draws the directory the line runs in, in its header, on the summary line and beside each
 command `a` would vouch for, and the file each step runs (the path that starts it and the file it
 leads to, each spelled on its own), the same way, and so do the rows that say which file a yes is
@@ -130,16 +130,15 @@ recorded in: the remembered-lines record, the settings file a pattern would go i
 kept reach and the record and the key files of a chosen key. The terminal's trust questions draw the
 file a yes is kept in and the file each proposed rule came from the same way, and so does the
 question in lines for the file a yes is kept in. The question about the rules a checkout proposed
-draws the text of each rule the same way, except that a space in it is never marked, since a rule is not a name. The startup trust question the bridge puts to an editor or
-to the mobile app carries the directory and the file a yes is kept in spelled for a person, and both
-draw those. The desktop window's startup question does the same with the spelled directory and file
+draws the text of each rule the same way, except that a space in it is never marked, since a rule is not a name. The startup trust question the bridge puts to an editor
+carries the directory and the file a yes is kept in spelled for a person, and the editor draws
+those. The desktop window's startup question does the same with the spelled directory and file
 that the responses opening a session carry, and the list of rules a checkout proposed draws each
 rule's text and file as the bridge spelled them. The notice above a transcript and the permissions
 list that say a yes was kept draw the file it is kept in, and the directory it is about, as spelled.
-The mobile app's write, run and trust cards, and the line its transcript keeps for a
-waiting write, draw the spelled paths the bridge sends and never the paths as held. The line the
+The line the
 transcript draws for a call about a file, such as `Write(note.md )`, draws the name spelled in the
-terminal, in lines, in the editor, in the desktop window (`shownTarget`) and in the mobile app, and so
+terminal, in lines, in the editor and in the desktop window (`shownTarget`), and so
 does the list of files a turn wrote in the terminal and the lists of files read and written in the
 desktop window's Context panel, which draw the name the bridge sent for the file (`shownFile`). A call about anything else, such as a search for a pattern, is drawn
 as written, and the target a call carries to a program or is matched on is the name as held. The
@@ -276,7 +275,6 @@ bound to the arguments as held.
 `verified-by: bravebot_ui_bridge::rules::every_list_the_window_shows_is_sent_spelled_for_a_person`
 `verified-by: bravebot_ui_bridge::rules::the_sentence_about_an_unreadable_rule_quotes_it_spelled`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/settings-rules.test.mjs renders the rules in force, the filesystem lists, the rules banner and the manifest card's list of rules through react-dom/server and asserts each draws the spelled field and not the value as held, and make check-ui runs it)`
-`verified-by: by-construction (the mobile app is not a crate this workspace compiles; mobile/src/__tests__/approvals.test.tsx and transcript.test.tsx render the write, run and trust cards, the waiting-write line and a call's line through react-test-renderer and assert each draws the path the bridge spelled and not the path as held, mobile/src/__tests__/calls.test.ts asserts the list of calls does the same, mobile/src/__tests__/payloads.test.ts asserts a request without the spelled fields is not offered, and make check-mobile runs them)`
 `verified-by: bravebot_agent::turn::approval_prompts_carry_the_labels_the_gates_released_their_bytes_under`
 `verified-by: bravebot_tui::trust_prompt::the_named_prompt_shows_the_directory_it_would_open`
 `verified-by: bravebot_tui::confirm::grants::the_plan_prompt_shows_the_task_and_every_step`

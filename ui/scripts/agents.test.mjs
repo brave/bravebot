@@ -31,7 +31,10 @@ function session() {
   return state
 }
 
-const agent = (id, kind, task, state) => ({ id, kind, task, state })
+/** One entry as the bridge sends it: a working agent's note is null, a finished one's is the driver's note (GROUND-3). */
+const agent = (id, kind, task, state, note = null) => ({ id, kind, task, state, note })
+
+const NOTE = 'd2 finished: it ran 2 commands and made 1 write in the project and 1 in the session directory'
 
 /** The event the bridge sends: the whole list, with its two counts. */
 const listing = (...agents) => ({ agents, started: agents.length, working: agents.filter((one) => one.state === 'working').length })
@@ -175,6 +178,27 @@ test('a later event that leaves an agent working draws it as working, and one th
   assert.equal(markup.match(/<li\b/g).length, 1)
   assert.ok(markup.includes('Did not finish'))
   assert.ok(!markup.includes('Working'))
+})
+
+test('the window holds the note each entry carried, and null where it carried none (GROUND-3)', () => {
+  const s = session()
+  s.send('agents', listing(agent('d1', 'reader', 'look', 'working'), agent('d2', 'checker', 'run the tests', 'finished', NOTE)))
+  assert.deepEqual(s.live.agents.map((one) => one.note), [null, NOTE])
+})
+
+test('a finished row shows the driver\'s note under its task as sent, and a working row shows none (GROUND-3)', async () => {
+  const { Agents } = await components()
+  const s = session()
+  s.send('agents', listing(agent('d1', 'reader', 'look', 'working'), agent('d2', 'checker', 'run the tests', 'finished', NOTE)))
+  const markup = renderToStaticMarkup(React.createElement(Agents, { agents: s.live.agents, onClose() {} }))
+  const rows = markup.match(/<li\b.*?<\/li>/gs)
+  assert.equal(rows.length, 2)
+  assert.ok(!rows[0].includes('data-test="agent-note"'), `the working row has a note: ${rows[0]}`)
+  const note = rows[1].match(/<span\b[^>]*data-test="agent-note"[^>]*>(.*?)<\/span>/s)
+  assert.ok(note, `the finished row has no note: ${rows[1]}`)
+  assert.equal(note[1], NOTE, 'the note was changed on its way to the row')
+  assert.ok(rows[1].indexOf('run the tests') < rows[1].indexOf(NOTE), 'the note is not under the task')
+  assert.equal(markup.match(/data-test="agent-note"/g).length, 1, 'more than one note was drawn')
 })
 
 test('the agents view says so when none has started, and has a way back', async () => {

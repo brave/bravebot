@@ -153,6 +153,16 @@ fn is_real(protocol: ProtocolType) -> bool {
     !matches!(protocol, ProtocolType::Halfblocks)
 }
 
+/// Whether a thumbnail is drawn, given what the terminal draws and whether it is one that cannot
+/// draw 24-bit colour ([`crate::depth::limited`]).
+///
+/// A picture in half blocks there is a scatter of squares in the wrong colours, which is worse
+/// than no picture: the marker `[Image #1]` is in the line either way. A real graphics protocol is
+/// drawn wherever the terminal answered for one, and every other terminal keeps its half blocks.
+fn draws_a_thumbnail(protocol: ProtocolType, limited: bool) -> bool {
+    is_real(protocol) || !limited
+}
+
 /// Whether a vetting prompt draws a picture of this media type, given what the terminal draws.
 ///
 /// Only a real graphics protocol. A picture drawn in blocks of colour is too coarse to show small
@@ -257,7 +267,15 @@ impl Preview {
         let Some(picker) = picker() else {
             return Self::nothing();
         };
-        Self::start_with(picker.clone(), source, fit)
+        Self::start_for(picker.clone(), crate::depth::limited(), source, fit)
+    }
+
+    /// [`Preview::start`] for a terminal that `limited` says cannot draw 24-bit colour.
+    pub(crate) fn start_for(picker: Picker, limited: bool, source: Source, fit: Fit) -> Self {
+        if !draws_a_thumbnail(picker.protocol_type(), limited) {
+            return Self::nothing();
+        }
+        Self::start_with(picker, source, fit)
     }
 
     pub(crate) fn start_with(picker: Picker, source: Source, fit: Fit) -> Self {
@@ -528,6 +546,46 @@ pub(crate) mod tests {
         let large = thumbnail_with(&picker, &png(1200, 300), Fit::Within(60, 20)).expect("decodes");
         assert!(large.width() > COLUMNS, "{} columns", large.width());
         assert!(large.width() <= 60 && large.height() <= 20);
+    }
+
+    /// A terminal that cannot draw 24-bit colour and draws no real picture is given no thumbnail,
+    /// since half blocks there are the wrong colours. Rejects drawing them anyway, and also
+    /// rejects withholding a real protocol or withholding half blocks from a terminal that draws
+    /// colour.
+    #[test]
+    fn half_blocks_are_not_drawn_where_the_terminal_cannot_draw_their_colours() {
+        assert!(!draws_a_thumbnail(ProtocolType::Halfblocks, true));
+        assert!(draws_a_thumbnail(ProtocolType::Halfblocks, false));
+        for real in [
+            ProtocolType::Kitty,
+            ProtocolType::Iterm2,
+            ProtocolType::Sixel,
+        ] {
+            assert!(draws_a_thumbnail(real, true), "{real:?}");
+            assert!(draws_a_thumbnail(real, false), "{real:?}");
+        }
+    }
+
+    /// A preview started for such a terminal is not decoding and will not produce a picture,
+    /// where one started for a terminal that draws colour is. Rejects a gate that is not on the
+    /// path a pasted or dropped picture takes.
+    #[test]
+    fn a_preview_for_a_terminal_that_cannot_draw_block_colours_makes_no_picture() {
+        let blocks = || Picker::halfblocks();
+        let limited =
+            Preview::start_for(blocks(), true, Source::Bytes(png(64, 64)), Fit::Thumbnail);
+        assert!(!limited.is_pending() && limited.thumb().is_none());
+
+        let plain = Preview::start_for(blocks(), false, Source::Bytes(png(64, 64)), Fit::Thumbnail);
+        assert!(plain.is_pending());
+
+        let real = Preview::start_for(
+            drawing_with(ProtocolType::Kitty),
+            true,
+            Source::Bytes(png(64, 64)),
+            Fit::Thumbnail,
+        );
+        assert!(real.is_pending());
     }
 
     #[test]

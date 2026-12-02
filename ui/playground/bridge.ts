@@ -492,6 +492,21 @@ async function request(method: string, params: Record<string, unknown> = {}): Pr
         shownRoot: '/Users/example/Library/Application Support/bravebot-ui-b',
       },
     })
+    // One row for each standing `/memory` reports, and the definitions left without a memory. The
+    // Review Bot's memory is withheld, so its panel says so in place of the file; the Release Bot's
+    // is kept, so its panel shows the file.
+    case 'memory.list': return ok({
+      memories: [
+        { name: 'review-bot', path: `${BOT_HOME}/.bravebot/memory/review-bot.md`, standing: 'withheld', recorded: true },
+        { name: 'release-bot', path: `${BOT_HOME.replace('review-bot', 'release-bot')}/.bravebot/memory/release-bot.md`, standing: 'kept', recorded: false },
+        { name: 'reviewer', path: '/Users/example/work/.bravebot/agent-memory/reviewer/MEMORY.md', standing: 'kept', recorded: false },
+        { name: 'planner', path: '/Users/example/work/.bravebot/agent-memory/planner/MEMORY.md', standing: 'empty', recorded: false },
+        { name: 'linked', path: '/Users/example/work/.bravebot/agent-memory/linked/MEMORY.md', standing: 'notRead', recorded: false },
+        { name: 'scraper', path: '/Users/example/work/.bravebot/agent-memory/scraper/MEMORY.md', standing: 'withheld', recorded: true },
+        { name: 'vendor', path: '/Users/example/work/vendor/.bravebot/agent-memory/vendor/MEMORY.md', standing: 'withheld', recorded: false },
+      ],
+      left: ['notes', 'journal'],
+    })
     case 'permissions.check': return ok({
       decision: 'deny',
       rule: 'Bash(git push:*)',

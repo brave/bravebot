@@ -23,6 +23,23 @@ fn escape_enters_normal_mode_without_discarding_the_line() {
     assert_eq!(session.vi_mode(), Some(crate::vim::Mode::Normal));
 }
 
+/// The caret in NORMAL mode is on the last character typed and not past it, so the list a slash word
+/// at the end of the line was offered stays what it was, and Enter on a command typed in full still
+/// runs it where the character under the caret would have been left out of the word (CMD-9).
+#[test]
+fn escape_leaves_what_a_slash_word_at_the_end_of_the_line_was_offered() {
+    let mut session = editing_vis_way();
+    type_with_skills(&mut session, "/status");
+    let offered = session.offered();
+    assert!(!session.completion_would_change_the_line());
+
+    handle_key(&mut session, key(KeyCode::Esc));
+
+    assert_eq!(session.vi_mode(), Some(crate::vim::Mode::Normal));
+    assert_eq!(session.offered(), offered);
+    assert!(!session.completion_would_change_the_line());
+}
+
 /// The other spelling of the same request. A terminal asked to disambiguate reports this chord
 /// where another sends the byte Escape already is, and which arrives is the terminal's choice
 /// rather than the person's: a binding answering one spelling reads as broken on the other machine.

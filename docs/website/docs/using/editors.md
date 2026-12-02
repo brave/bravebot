@@ -51,9 +51,27 @@ are the same sentences `bravebot doctor` prints, which an editor has no terminal
 ## What the editor can send
 
 Text you type is a prompt, exactly as in the terminal, and a `/` word in it is text for the model,
-not a command. A picture you attach arrives as a pasted picture and a file you link arrives as a
+not a command, unless you turned on [`acp.slashCommands`](#commands-in-the-editor). A picture you attach arrives as a pasted picture and a file you link arrives as a
 dropped file. An embedded selection or other resource is refused, because it could only be carried
 by putting its text in your words. MCP servers an editor lists are not started.
+
+## Commands in the editor
+
+Set `acp.slashCommands` to `true` in `~/.bravebot/settings.json`, or in the file `--settings` names,
+to let the editor offer two commands. It is off by default. A file inside the project or the managed
+file cannot turn it on, and `bravebot doctor` says so where one names it. See
+[`acp.slashCommands`](../customize/configuration.md#acpslashcommands).
+
+With it on, the editor lists `/compact` (which takes an optional focus after a space) and `/status`
+once a session has opened. A prompt whose first text block starts with exactly one of those words
+runs it in Brave Bot, and no model request is made for it. `/status` says the session's title, id,
+directory, model, agent, permission mode, sandbox mode, turns and tokens. `/compact` shortens the
+conversation and says what it kept. Each answer is a message in the conversation.
+
+The text is trimmed first, as the terminal trims a line, so a leading space or a trailing newline
+does not stop a command. Other words stay text for the model: `/statuses`, `/model`, `/add-dir`, `/status please`, and a
+command word that is not at the start of the first text block. A command sent while a prompt is
+running is refused as a second prompt is. Bypass stays unreachable from the editor.
 
 ## Several workspace roots
 
@@ -95,10 +113,27 @@ side, as it is in the terminal. A question the editor integration has no lines f
 without being shown. A picture, an HTML tag with an attribute, and a `<script>` or `<style>` tag even with none, in a message is cut by a space, so the editor shows its
 address and does not load it.
 
+## What the editor draws for a finished call
+
+When a write has landed, the editor is sent the file's text from before and after as a diff, under
+the path as Brave Bot spells it, so a name that draws as another is visible. This holds whether you
+approved the write or the mode `acceptEdits` answered it. The texts are the whole file, not the
+condensed hunks the terminal draws, so the editor is sent more than the terminal showed. A write
+that failed, was refused or changed
+nothing sends no diff, and neither does one over a file that was not valid UTF-8 or one whose text
+is over 256 KiB on either side. A file the
+write created is a diff with no earlier text.
+
+When a command has finished, the editor is sent what it printed, in the form the terminal shows it: each
+line behind a bar with its control characters made visible, and a line saying how many were left out.
+That holds for a failed command too. A command that printed nothing sends nothing. Nothing is
+sent to the model by this, and no terminal is created in the editor.
+
 ## Settings that approve for you
 
 Whether you are asked is partly the editor's setting. If you configure the editor to allow every
 permission request, or requests of one kind, it answers for you, including the trust question and
 each later one, and Brave Bot cannot tell that from you choosing. The mode `acceptEdits` also
-answers writes inside the directory before they reach the editor. Leave both off in a directory you
+answers writes inside the directory before they reach the editor, so no question is put for them,
+and the editor is still sent the diff once the write has landed. Leave both off in a directory you
 have not read.

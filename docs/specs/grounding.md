@@ -129,6 +129,8 @@ The note you see when a delegate finishes gains the same counts: "it ran 2 comma
 
 `verified-by: bravebot_agent::turn::the_note_for_a_finished_delegate_counts_its_commands_and_writes`
 `verified-by: bravebot_agent::turn::a_delegate_that_wrote_in_the_session_directory_is_said_to_have_done_so`
+`verified-by: bravebot_ui_bridge::reporting::a_finished_delegates_note_lands_on_its_own_agent`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/agents.test.mjs pins it: it folds an agents event through the window's own reducer and asserts each entry's note is held as sent, and it renders the real Agents view and asserts a finished row shows the note under its task, unchanged, and a working row shows none; make check-ui runs it)`
 
 <a id="GROUND-4"></a>
 ### GROUND-4: give the goal judge the record since the goal was set

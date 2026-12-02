@@ -35,8 +35,9 @@ that untrusted content never reaches the driver or the planner is
 ### AUTO-1: the key, `--auto`, the person's own setting and the desktop window's menu reach auto, and nothing else does
 
 The mode key stops on auto between planning and bypassing, so the press after planning lands in auto
-and the one after that in bypassing where that is reachable ([MODE-5](permission-modes.md#MODE-5)).
-A click on the mode under the box passes it by ([MOUSE-14](mouse.md#MOUSE-14)). `--auto` opens a
+and the one after that in bypassing where that is reachable, or in accepting runs first where the
+sandbox mode is `off` ([MODE-5](permission-modes.md#MODE-5), [MODE-15](permission-modes.md#MODE-15)).
+A click on the mode under the box moves it the same way ([MOUSE-14](mouse.md#MOUSE-14)). `--auto` opens a
 one-shot run in it, and opens a session in it where the line starts one in the terminal (a bare
 `bravebot`, `-i`, `--fork`, `--from-pr`, `--resume` and `--continue` with no task). It is refused
 beside `--dangerously-skip-permissions` and `--accept-edits`, and on a line that starts neither, such
@@ -85,11 +86,12 @@ meets the refusal of `/bg` in every new session until the mode key leaves auto
 
 **The way back.** From auto the mode key goes to bypassing where it is reachable and to asking after
 that, and goes straight to asking where a layer wrote `permissions.bypassUnreachable`
-([MODE-5](permission-modes.md#MODE-5)). In the desktop window it goes to asking. Setting the key to
+([MODE-5](permission-modes.md#MODE-5)). Where the sandbox mode is `off` it goes to accepting runs
+before either ([MODE-15](permission-modes.md#MODE-15)). In the desktop window it goes to asking. Setting the key to
 `false`, or removing it, opens sessions asking again.
 
 `verified-by: bravebot_agent::permission_mode::the_key_reaches_auto_after_planning_and_before_bypass`
-`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_permission_mode_moves_as_the_key_does_and_never_into_bypass`
+`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_permission_mode_moves_as_the_key_does_into_auto_and_bypass`
 `verified-by: bravebot_ui_bridge::wire::a_window_chooses_auto_and_never_bypass`
 `verified-by: bravebot_ui_bridge::permission_mode::auto_writes_unasked_and_lets_the_classifier_answer_a_command`
 `verified-by: bravebot_session::jobs::a_background_session_cannot_be_in_auto`

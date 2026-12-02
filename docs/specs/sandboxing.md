@@ -39,6 +39,7 @@ governs:
   - ui/src/main/external-open.ts
   - ui/scripts/external-open.test.mjs
   - ui/scripts/external-open-electron.test.mjs
+  - ui/scripts/external-open-electron-windows.test.mjs
 guards:
   - symbol: find_in
     sites:
@@ -1863,11 +1864,17 @@ list is the common desktops, and a list for a name outside it is not refused. Th
 are refused for writing only and are read as the rest of the home directory is. A session
 opened on the home directory or on a directory above it therefore writes beneath it except the
 credential locations and the persistence locations, on Linux as on macOS, and a session opened on a directory that holds
-none of them has nothing to refuse. A session opened on a persistence location itself, such as
+none of them has nothing to refuse. A session started in a persistence location itself, such as
 `~/.local/share/applications`, is not refused: its row is on the location, so a stage may write there.
-`/add-dir`,
-`--add-dir` and `additionalDirectories` refuse the same directories before they are added, so a
-person is not shown a session directory the stage would be refused for.
+`/add-dir`, `--add-dir`, a settings `references` entry and `additionalDirectories` refuse a directory
+that is or lies inside a credential location or a persistence location before it is added, on every
+platform, where the path leads through its links and with the reason that names which of the two it
+is, so a person is not shown a session directory the stage would be refused for. A directory that
+holds a location, the home directory among them, is added, since the stage is refused the location
+inside it. A persistence location the table adds is refused here without another edit. A file the
+file tools refuse for leaving the workspace is offered `/add-dir` only where the directory it is in
+would be added, so the sentence for a path inside a persistence location names no directory to open
+and does not say the place holds credentials ([TRUST-10](trust-map.md#TRUST-10)).
 
 A stage is refused, on every platform that has a scratch directory, once the name of the session's
 scratch directory leads to a link or a file. Every stage may write the temporary directory the
@@ -1907,8 +1914,24 @@ name already changed when a line's confinement is built is given no row. A direc
 or is a credential location is judged as before, by where its name leads. Where no identity is
 recorded, as on Windows, the name is held to being a directory and not a link, so a directory made
 in place of the original is given the row. The file tools hold the name the workspace stored and
-do not follow a link made later. The interval between the check and the sandbox opening the row
-remains: a name relinked in it is not caught, as for the scratch directory.
+do not follow a link made later.
+
+The session's record keeps the device and inode of each added directory beside its name, and a
+resume reopens a directory only where its name leads to the identity the record holds. The
+identity is compared where the name resolves at the resume, so a name moved aside and replaced by
+a link to another directory between the sessions does not open that directory. A name that leads
+to another directory, to a link or a file, or to nothing is reported with the note given to a
+directory that cannot be reopened, and gets no session directory row, no writable root and no
+keep-out. A record that holds no identity for a name restores nothing on a platform that reads an
+identity and is reported the same way, since a resume asks nothing and has nothing to compare the
+name with. Where no identity is read, as on Windows, nothing is stored and the compare has nothing
+to hold: a resume reopens the name by its path as a directory and not a link, whatever it leads
+to, and this is a known cost there. The other directories the record holds
+are reopened. The desktop holds the identity of each folder from when it was opened, added or
+restored, reopens each folder for a turn by that identity, and writes that held identity when it
+saves, so a folder whose name was replaced while the window was open is not recorded as the
+replacement. The interval between the check and the sandbox opening the row remains: a name
+relinked in it is not caught, as for the scratch directory.
 
 A stage's program is git where the file it resolved to, with its links followed, is named `git`, or
 `git.exe` in any case on Windows, and lies beneath none of the rows the stage writes and none of the
@@ -2005,9 +2028,10 @@ refuses the credential locations and the persistence locations, and keeps its ch
 reading what a stage could have written ([SANDBOX-30](#SANDBOX-30)). It does not refuse a file that
 a program the person chose reads later: an editor's configuration, a program in `~/.local/bin`
 (above), or a `~/.config/<desktop>-mimeapps.list` for a desktop outside the list of this clause. A
-session opened on a persistence location itself, such as `~/.local/share/applications`, is not
-refused. A person avoids these by opening sessions on a project directory, or narrows a wider one
-with `denyWrite`. What the clipboard tools, `osascript`, the inhibitor, the scheduler's programs,
+session started in a persistence location itself, such as `~/.local/share/applications`, is not
+refused, though `/add-dir` refuses to add that directory. A person avoids these by opening sessions
+on a project directory, or narrows a wider one with `denyWrite`. What the clipboard tools,
+`osascript`, the inhibitor, the scheduler's programs,
 the stored-login `gh`, `xcode-select` and the OpenShell command line read under the home was not
 checked. `kde-open` under KDE and Qt's fallback with `HOME` unset, macOS `open`'s per-user handler
 and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
@@ -2078,6 +2102,14 @@ and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
 `verified-by: bravebot_agent::confine::an_added_directory_made_again_by_a_program_does_not_stop_the_stages_after`
 `verified-by: bravebot_agent::tools::tests::arguments::a_turns_confinement_holds_each_session_directory_to_the_one_the_workspace_recorded`
 `verified-by: bravebot_tui::sessions::a_resumed_session_holds_the_directory_it_reopened_to_the_directory_it_reopened`
+`verified-by: bravebot_tui::sessions::a_directory_relinked_since_is_reported_on_resume_and_not_reopened`
+`verified-by: bravebot_tui::sessions::a_record_with_no_identity_for_a_directory_does_not_reopen_it`
+`verified-by: bravebot_session::sessions::a_record_keeps_the_identity_of_each_added_directory_and_reopens_it`
+`verified-by: bravebot_session::sessions::a_record_written_before_directory_identities_loads_and_is_not_reopened`
+`verified-by: bravebot_agent::workspace::a_refused_reopen_leaves_no_programs_entry_and_opens_nothing`
+`verified-by: bravebot_agent::workspace::an_open_directory_is_refused_by_a_reopen_whose_record_holds_another_identity`
+`verified-by: bravebot_ui_bridge::folders_tests::a_resumed_folder_whose_name_was_relinked_is_neither_opened_nor_writable`
+`verified-by: bravebot_ui_bridge::folders_tests::a_save_records_the_identity_the_folder_had_when_it_was_opened_not_the_replacement`
 `verified-by: bravebot_agent::confine::tests::a_linux_session_is_compared_to_the_credential_locations_with_case`
 `verified-by: bravebot_agent::workspace::a_directory_at_or_inside_a_credential_location_is_refused`
 `verified-by: bravebot_sandbox::rules::a_directory_at_or_inside_a_credential_location_is_inside_one_and_its_neighbours_are_not`
@@ -2098,6 +2130,10 @@ and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
 `verified-by: bravebot_agent::confine::a_bypass_stage_in_a_session_on_the_home_cannot_rename_the_directory_above_a_refusal`
 `verified-by: bravebot_sandbox::macos::a_tree_built_elsewhere_is_not_moved_to_a_missing_directory_above_a_refusal`
 `verified-by: bravebot_agent::confine::a_stage_cannot_move_a_tree_to_a_missing_directory_above_a_persistence_location`
+`verified-by: bravebot_agent::workspace::a_directory_at_or_inside_a_persistence_location_is_refused`
+`verified-by: bravebot_agent::workspace::a_reference_at_a_persistence_location_is_a_problem_and_is_not_opened`
+`verified-by: bravebot_agent::workspace::a_refusal_inside_a_persistence_location_offers_no_directory_to_open`
+`verified-by: bravebot_agent::workspace::a_request_for_writing_above_a_persistence_location_is_refused_where_adding_the_directory_is_not`
 
 <a id="SANDBOX-19"></a>
 ### SANDBOX-19: the planner is told its programs are confined, and a failed step says what it ran under
@@ -2568,17 +2604,21 @@ and so is `CARGO_HOME` (a host variable that moves a read row, above); `GOENV` n
 linker or a credential provider. `GIT_SSH`,
 `GIT_EXTERNAL_DIFF`, `RUSTC`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `RUSTDOC`,
 `CARGO_BUILD_RUSTC`, `CARGO_BUILD_RUSTC_WRAPPER`, `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`,
-`CARGO_BUILD_RUSTDOC`, `RUSTUP_TOOLCHAIN`, `PKG_CONFIG` and `PYTHONEXECUTABLE` are kept only when they name a
+`CARGO_BUILD_RUSTDOC`, `RUSTUP_TOOLCHAIN`, `PKG_CONFIG`, `PYTHONEXECUTABLE`, `PYTHON`,
+`NODE_GYP_FORCE_PYTHON` and `GCCGO` are kept only when they name a
 program outside every directory a stage may write, `BROWSER` (the commands `cargo doc --open` runs)
-only when each command is one such program, and `RUSTUP_HOME`, `NODE_PATH` and `COMPILER_PATH`
+only when each command is one such program, and `RUSTUP_HOME`, `_PYTHON_SYSCONFIGDATA_PATH`, `NODE_PATH` and `COMPILER_PATH`
 only when they name a directory (`NODE_PATH` and `COMPILER_PATH` a list of them) outside every
-one; `GIT_SSH_COMMAND`,
+one; `PYTHON` and `NODE_GYP_FORCE_PYTHON` are the interpreter `node-gyp` starts for `npm install` and
+`npm rebuild` of a package with a `binding.gyp`, and `GCCGO` the compiler of `go build -compiler=gccgo`,
+so a bare name such as `python3` is kept and a path in a directory a stage may write is removed;
+`GIT_SSH_COMMAND`,
 `GIT_PROXY_COMMAND`, `GIT_SEQUENCE_EDITOR`, `MAKEFLAGS`, `GNUMAKEFLAGS`, `MFLAGS`, `RUSTFLAGS`,
 `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS`, `RUSTDOCFLAGS`, `CARGO_ENCODED_RUSTDOCFLAGS`,
 `CARGO_BUILD_RUSTDOCFLAGS`, `CARGO_REGISTRY_CREDENTIAL_PROVIDER`,
 `CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS`, `GOFLAGS`, `GOCACHEPROG`, `CC`, `CXX`,
 `CROSS_COMPILE`, `CGO_LDFLAGS`, `CGO_CFLAGS`, `CGO_CPPFLAGS`, `GCC_EXEC_PREFIX`,
-`_PYTHON_SYSCONFIGDATA_NAME`, `RANLIB`, `NVCC`, `ARFLAGS`, `RANLIBFLAGS`, the make variables
+`_PYTHON_SYSCONFIGDATA_NAME`, `PY_SAX_PARSER`, `RANLIB`, `NVCC`, `ARFLAGS`, `RANLIBFLAGS`, the make variables
 `MAKE`, `RM`, `AR`, `AS`, `ASFLAGS`, `FC`, `PC`, `M2C`, `LEX`,
 `YACC`, `LINT`, `TEXI2DVI`, `MAKEINFO`, `GET` and `CO`, and the make flag variables `CFLAGS`,
 `CPPFLAGS`, `CXXFLAGS`, `LDFLAGS`, `LDLIBS` and `TARGET_ARCH` are removed, as are the make variables
@@ -2592,7 +2632,12 @@ forms of `CC`, `CXX`, `AR`, `RANLIB`, `NVCC`, `CFLAGS`, `CXXFLAGS`, `ARFLAGS`, `
 and the others, as the next paragraphs state) and every name that begins `npm_config_` in any case
 (this includes `npm_config_prefix`). A
 `RUSTUP_HOME` that is removed, or that the environment checked does not hold, is set to the account's `.rustup`, since the `cargo` proxy finds
-its toolchains there. `PYTHONPATH`, `PYTHONUSERBASE`, `PYTHONHOME`, `PYTHONPYCACHEPREFIX`, `PYTHONEXECUTABLE` and
+its toolchains there. A `RUSTUP_HOME` that the person set to a directory other than `$HOME/.rustup` is therefore not what a setup stage
+starts with. The `cargo` proxy of a host whose rustup is installed under another `RUSTUP_HOME`
+reports that no default toolchain is configured in the stage, and
+`a_setup_cargo_is_not_handed_a_toolchain_or_a_toolchain_directory` fails there while its control,
+which uses the account's `RUSTUP_HOME`, passes. This is a known defect tracked in
+[brave/bravebot#3811](https://github.com/brave/bravebot/issues/3811). `PYTHONPATH`, `PYTHONUSERBASE`, `PYTHONHOME`, `PYTHONPYCACHEPREFIX`, `PYTHONEXECUTABLE` and
 `NODE_OPTIONS` are in the generic table ([SANDBOX-30](#SANDBOX-30)), which a stage is given too.
 
 A session records the directories a stage may write when its first confined stage starts, which is
@@ -2606,14 +2651,16 @@ outside every directory a stage may write is kept. `GOENV`, `GOCACHEPROG`, `PKG_
 `PYTHONPYCACHEPREFIX`, `PYTHONEXECUTABLE`, `PYTHONSTARTUP`, `MAKEFLAGS` with `-I`, the make rule
 variables and linker flags, `CGO_CFLAGS`, `CGO_CPPFLAGS`, `_PYTHON_SYSCONFIGDATA_NAME`, `ASFLAGS` and
 the cargo credential providers each have a test of the same kind against the real program.
-`COMPILER_PATH` has one that ran on macOS. `GCC_EXEC_PREFIX` has one whose control runs the helper
-on no recorded host, so only the unit test of the list pins its removal
+`COMPILER_PATH` has one that ran on macOS and on Linux. `GCC_EXEC_PREFIX` has one whose control
+runs the helper on Linux with gcc 15.2.0 and on no other recorded host
 ([SANDBOX-30](#SANDBOX-30)).
 
 The suite also removes files, which are not variables. Before every unconfined start (a setup stage
 or a stage of the control re-run) it removes `GNUmakefile`, `makefile`, `.cargo/config.toml`,
-`.cargo/config`, `.npmrc` and `.npm-init.js` from the scratch home, the session directory and the
-directory of each file the workflow writes, since `make`, `cargo` and `npm` read these to choose
+`.cargo/config`, `.npmrc`, `.npm-init.js`, `rust-toolchain.toml` and `rust-toolchain` from the scratch
+home, the session directory and the
+directory of each file the workflow writes, since `make`, `cargo` (through rustup's proxy) and `npm`
+read these to choose
 code. A removal that fails for any reason other than the file being absent (a directory of that
 name, or a directory that cannot be written) stops the start: the suite is unavailable with the
 error and no program runs. A `.cargo` that is a link is removed as the link and the file behind it
@@ -2666,7 +2713,7 @@ handled above. It did not run under
 `GIT_TRACE_CURL`, `GIT_DIFF_OPTS`, `GIT_SSL_NO_VERIFY`, `GIT_ALLOW_PROTOCOL`, `GIT_SSH_VARIANT`,
 `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`,
 `GIT_REDIRECT_STDERR`, `GIT_NO_REPLACE_OBJECTS`, `TOOLCHAINS`, `SDKROOT`, `XCODE_DEVELOPER_DIR_PATH`,
-or, for `make`, `MFLAGS`, `GNUMAKEFLAGS`, `MAKEOVERRIDES`, `MAKELEVEL`, `SHELL` and
+or, for `make` on macOS, `MFLAGS`, `GNUMAKEFLAGS`, `MAKEOVERRIDES`, `MAKELEVEL`, `SHELL` and
 `MAKEFILE_LIST`. Those commands start no rebase, so they do not settle `GIT_SEQUENCE_EDITOR`, which
 stays in the suite's list, as do `GIT_SSH`, `GIT_SSH_COMMAND` and `GIT_PROXY_COMMAND`, which only a
 remote transport reads and a local remote does not use. `GIT_ASKPASS` and `SSH_ASKPASS` are removed
@@ -2738,6 +2785,7 @@ program printed goes to a log file under the suite's directory, and neither the 
 `verified-by: bravebot_agent::usability::a_program_a_shell_line_starts_is_skipped_by_name_when_it_is_not_installed`
 `verified-by: bravebot_agent::usability::the_report_holds_no_program_output`
 `verified-by: bravebot_agent::usability::the_suite_will_not_run_under_the_temporary_directory`
+`verified-by: bravebot_agent::usability::the_suite_will_not_run_with_a_temporary_directory_inside_its_root`
 `verified-by: bravebot_agent::usability::a_login_the_sandbox_refuses_is_reported_as_a_login_failure`
 `verified-by: bravebot_agent::usability::a_login_the_sandbox_lets_through_passes`
 `verified-by: bravebot_agent::usability::a_login_file_on_the_allow_read_list_passes`
@@ -2790,6 +2838,10 @@ program printed goes to a log file under the suite's directory, and neither the 
 `verified-by: bravebot_agent::usability::a_setup_cargo_is_not_handed_a_per_target_compiler_archiver_or_flags`
 `verified-by: bravebot_agent::usability::the_plain_ranlib_nvcc_and_archiver_flag_names_the_cc_crate_reads_are_removed`
 `verified-by: bravebot_agent::usability::a_setup_python_venv_is_not_handed_a_sysconfig_module_name`
+`verified-by: bravebot_agent::usability::a_setup_python_is_not_handed_a_sax_parser_module_name`
+`verified-by: bravebot_agent::usability::a_setup_python_venv_is_not_handed_a_sysconfig_module_directory`
+`verified-by: bravebot_agent::usability::a_setup_npm_is_not_handed_a_python_for_node_gyp`
+`verified-by: bravebot_agent::usability::a_setup_go_is_not_handed_a_gccgo_compiler`
 `verified-by: bravebot_agent::usability::a_setup_make_is_not_handed_assembler_flags_that_name_an_assembler`
 `verified-by: bravebot_agent::usability::a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs`
 `verified-by: bravebot_agent::usability::a_setup_make_is_not_handed_gnumakeflags_that_name_a_makefile`
@@ -2817,6 +2869,15 @@ program printed goes to a log file under the suite's directory, and neither the 
 `verified-by: bravebot_agent::usability::a_setup_npm_does_not_read_an_npmrc_in_the_home`
 `verified-by: bravebot_agent::usability::a_setup_npm_does_not_run_an_init_script_from_the_home`
 `verified-by: bravebot_agent::usability::a_setup_go_does_not_switch_toolchain_from_an_environment_file_in_the_home`
+`verified-by: bravebot_agent::usability::a_setup_cargo_does_not_take_a_toolchain_from_a_file_in_its_directory`
+`verified-by: bravebot_agent::usability::a_setup_make_is_not_handed_gcc_compare_debug_options`
+`verified-by: bravebot_agent::usability::a_setup_go_is_not_handed_gcc_compare_debug_options`
+`verified-by: bravebot_agent::usability::a_setup_cargo_is_not_handed_gcc_compare_debug_options`
+`verified-by: bravebot_agent::usability::a_setup_make_is_not_handed_makeoverrides_that_name_a_shell`
+`verified-by: bravebot_agent::usability::a_setup_make_does_not_read_a_lowercase_makefile_in_its_directory`
+`verified-by: bravebot_agent::usability::a_setup_make_does_not_read_a_gnumakefile_in_a_directory_below_the_session`
+`verified-by: bravebot_agent::usability::a_setup_npm_does_not_read_an_npmrc_in_a_project_directory_below_the_session`
+`verified-by: bravebot_agent::usability::a_setup_python_does_not_run_a_pth_file_from_the_home`
 `verified-by: bravebot_agent::usability::a_confined_stage_writes_a_configuration_file_in_the_session_and_nowhere_a_start_reads_one`
 `verified-by: bravebot_agent::usability_loader::the_gh_the_login_row_starts_is_not_handed_a_dyld_variable`
 `verified-by: bravebot_agent::usability_loader::the_gh_the_login_row_starts_is_not_handed_an_ld_variable`
@@ -4815,7 +4876,7 @@ file. A new spawn that looks a name up through
   because GLib reads the same directories without it (below), so what covers a session opened on
   `~/.config` is that a stage may not write
   `~/.config/mimeapps.list`, `~/.config/<desktop>-mimeapps.list` or `~/.local/share/applications`,
-  which are persistence locations ([SANDBOX-18](#SANDBOX-18)). A session opened on
+  which are persistence locations ([SANDBOX-18](#SANDBOX-18)). A session started in
   `~/.local/share/applications` itself holds a row on that location and is not covered, which
   SANDBOX-18 records as a known cost. The generic table does not list `HOME`. The AWS CLI lists it as a directory (below), and gcloud, `ssh`
   and `git` keep it. The AWS CLI, the gcloud launcher and the `ssh-keygen`, `ssh` and `git` of
@@ -4831,8 +4892,8 @@ file. A new spawn that looks a name up through
   deletes `BROWSER`, `GIO_LAUNCH_DESKTOP`, the four `XDG_` directories, `XDG_CACHE_HOME` and the GIO,
   Qt and KDE names of the opener's table below from its own environment (`OPENER_SELECTORS`, 16
   names: the opener's 30 without `HOME`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, which are
-  handled as described below, and without the eleven Windows names, as `APPLICATION_EXCEPTIONS` in
-  `contrib/check-code-selectors.py` records), and `XDG_CURRENT_DESKTOP` and
+  handled as described below, and without the eleven Windows names, which `WINDOWS_SELECTORS` holds
+  and which are handled as described below), and `XDG_CURRENT_DESKTOP` and
   `XDG_MENU_PREFIX` when the value contains a `/` (`FILE_NAME_PREFIXES` in
   `ui/src/main/external-open.ts`, tested by `a file-name prefix is deleted only when it has a slash,
   by the pure function and before each call` in `ui/scripts/external-open.test.mjs`, which fails on
@@ -4866,6 +4927,41 @@ file. A new spawn that looks a name up through
   directory falls back as stated, was not run. For a person whose runtime directory and bus are
   outside every directory a session
   may write, nothing is deleted.
+  On Windows Electron's own start of a handler (`shell.openExternal` and `shell.openPath`) expands each
+  `%name%` in the registered command from the application's environment, as the opener's
+  `rundll32` start does. The application holds the eleven Windows names in `WINDOWS_SELECTORS` and
+  does not delete them for good, since `SystemRoot` removed from the application stops Electron's
+  start and the agent and the file helper it starts need `SystemRoot` and `USERPROFILE`. Before each
+  call it sends the Windows names it holds to the agent in the same `opener.judge` request
+  (`WINDOWS_NAMES` in `crates/ui-bridge/src/opener_names.rs`, with the kind each has in
+  `CODE_SELECTORS`). The agent answers with the names that lead to a place a stage may write, and
+  with `PATHEXT` whatever it holds (`Names::Options`). A name that is not listed stays set. The
+  application removes each listed name from `process.env` (every spelling of it, since Windows
+  compares names whatever their case), calls Electron, and sets the name again, in the spelling and
+  with the value it had, when the call's promise has settled or `HOLD_MS` (ten seconds) has passed, or
+  when the call throws. The deletion and the call are made in the same turn of the event loop, with
+  nothing awaited between them. Calls are made one at a time, so a second call never finds a name
+  missing and a first call never sets a name again under a second. `agentEnvironment` in
+  `ui/src/main/external-open.ts` gives the agent (`bridge.ts`) and the file helper
+  (`project-files.ts`), which are the processes the application starts from Node, the names that
+  are off for a call, so they start with them wherever the start falls. When the agent cannot be
+  asked, or its answer is not a list of those names, every Windows name the application holds is
+  removed for that call, `SystemRoot` included, and the open fails (Electron reports `0x7E`), as it
+  does for the session bus names on Linux. A process Chromium starts while a call is waiting
+  inherits the environment as it is at that moment, without the listed names. The wait is a few
+  milliseconds for a handler that starts, and `HOLD_MS` for one whose promise does not settle.
+  Electron reads the names after `openExternal` and `openPath` have returned their promises, so a
+  name set again at the return of the call is read with its real value and the stage's helper runs
+  (observed with the removal restored at the return: the helper ran for `USERPROFILE` through
+  `external-open.ts`); `ui/scripts/external-open.test.mjs` rejects that with a stub that reads the environment after the
+  call has returned its promise. What was observed on Windows is under "What a checked start does
+  not cover".
+  `shell.showItemInFolder` on Windows is not covered by this removal. It returns no promise, so the
+  application has no moment at which to set a name again, and the call goes to Explorer and not to
+  the command of a registered handler. Neither what it reads nor whether a folder handler a person
+  registered with a `%name%` command runs there was read or observed. The application deletes the
+  Linux names before it, as before. Nothing observed shows that it reads a name, so no defect is
+  recorded for it; #3884 is the `kde-open` observation on Linux and does not cover Windows.
   For `HOME` there is a further reason. GLib takes the home directory from `HOME` and, when `HOME`
   is unset, from the account's passwd entry (`g_get_home_dir`, `g_get_user_data_dir` and
   `g_get_user_config_dir` of GLib 2.90.1 on macOS return the passwd home and its `.local/share` and
@@ -4887,7 +4983,7 @@ file. A new spawn that looks a name up through
   file manager on the bus is not observed.
   [#3904](https://github.com/brave/bravebot/issues/3904) is the issue for `HOME`. The names another program
   reads are added to its start when that program is audited. The usability suite's list
-  (`CODE_SELECTORS` in `crates/agent/src/usability.rs`, 85 names) adds the names `git`, `make`
+  (`CODE_SELECTORS` in `crates/agent/src/usability.rs`, 92 names) adds the names `git`, `make`
   (the programs and flags of its built-in rules, `MAKE_COMMAND`, `CPP`, `TARGET_MACH`, and `COMPILER_PATH` and
   `GCC_EXEC_PREFIX` of the compiler driver it starts), `cargo` (with `rustc`, `rustdoc`, `rustup`,
   the `BROWSER` and `CARGO_DOC_BROWSER` of `cargo doc --open`, the credential providers, and the
@@ -4902,11 +4998,15 @@ file. A new spawn that looks a name up through
   per-target names below, and every `npm_config_` name in any case. `python3` is also given the
   generic table, which holds
   `PYTHONPLATLIBDIR` and `PYTHONEXECUTABLE` beside `PYTHONHOME`. `CL`, `_CL_`, `LINK` and `_LINK_`, which the Visual C++
-  compiler and linker read, are not listed: the suite starts `make`, `cargo`, `go` and `python3`
-  only on Unix (`crates/agent/src/usability.rs` is compiled under `cfg(unix)`), the generic table
+  compiler and linker read, are not listed: the check starts `make`, `cargo`, `go` and `python3`
+  only on Unix (`crates/agent/src/usability.rs` is compiled under `cfg(unix)` and `doctor
+  --sandbox-check` runs nothing on Windows), the generic table
   applies to every checked start (`gcloud`, `aws`, `ssh` and `git` among them), none of which reads
-  them, and no list in `crates/sandbox/src/programs.rs` is selected by `cfg(windows)`. That row of
-  [#3811](https://github.com/brave/bravebot/issues/3811) stays open.
+  them, and no list in `crates/sandbox/src/programs.rs` is selected by `cfg(windows)`. `COMSPEC` and
+  `MAKESHELL` are not listed either, for the same reason; a Windows `make`'s use of them is unread
+  (SANDBOX-30 below). That row of
+  [#3811](https://github.com/brave/bravebot/issues/3811) stays open for a Windows run of the five
+  programs, which no code starts.
   `CC`, `CXX` and `PKG_CONFIG` are in this list and not in the generic table, because the generic
   table is applied to every checked start and only these starts compile or link. A run with a
   planted helper on the host recorded in the bullet that begins "The unconfined `make`, `cargo`, `npm`, `go` and `python3`" in "What a checked start does not cover"
@@ -4953,9 +5053,11 @@ file. A new spawn that looks a name up through
   `the_per_target_names_the_cc_crate_reads_are_removed_whatever_they_hold`. `TARGET_CC` and the
   other `TARGET_` names are read only for a cross compile; a build for the host reads the `HOST_`
   names. The three flag cases pass `-fno-integrated-as -B<dir>` on macOS and `-B<dir>` elsewhere,
-  because gcc rejects `-fno-integrated-as`. The test was run on macOS only. The `-B<dir>` form was
-  not run with gcc, so whether those three cases run the helper on Linux is not recorded; where
-  the control does not run it they print `skipped`.
+  because gcc rejects `-fno-integrated-as`. The test ran on macOS 26 (arm64) and on Linux (Ubuntu
+  25.10, x86_64) with cargo 1.101.0-nightly, gcc 15.2.0 and the locked `cc` from the account's
+  registry cache. On Linux all ten cases ran the helper in their control and none printed `skipped`,
+  including the three flag cases with `-B<dir>`. Where the control does not run the helper a case
+  prints `skipped`.
   `a_setup_cargo_is_not_handed_a_per_target_compiler_archiver_or_flags` builds such a
   package from the locked `cc`, `find-msvc-tools` and `shlex` in the account's registry cache as path
   dependencies, with `--offline`, and skips and says so where the cache lacks one; where it lacks
@@ -4969,6 +5071,10 @@ file. A new spawn that looks a name up through
   |---|---|---|
   | `ASFLAGS` | options | the flags make's built-in rule for a `.S` file gives the assembler; `-fno-integrated-as -B<dir>/` ran an `as` in the directory on macOS 26 (nothing for a `.s` file or a link) |
   | `_PYTHON_SYSCONFIGDATA_NAME` | options | the name of the module `sysconfig` imports for its build variables, from `sys.path`, which holds the working directory for `-c` and `-m`; it ran a file a stage wrote there for `python3 -c` and `python3 -m venv` |
+  | `_PYTHON_SYSCONFIGDATA_PATH` | a directory | the directory `sysconfig` loads that module from by path; python3 3.13.7 on Linux (`/usr/bin/python3` and a build under `target`) ran a module planted in it for `python3 -m venv` and `python3 -m sysconfig`, and ran nothing for `python3 -c pass` or without the variable. Found by reading `Lib/sysconfig/__init__.py` of the 3.13.7 source |
+  | `PY_SAX_PARSER` | options | the module names `xml.sax.make_parser` imports first, from `sys.path`; python3 3.13.7 on Linux ran a file in the working directory for `python3 -c "import xml.sax; xml.sax.make_parser()"`. Found by reading `Lib/xml/sax/__init__.py` |
+  | `PYTHON`, `NODE_GYP_FORCE_PYTHON` | a program | the interpreter `node-gyp` starts to read its version in `npm install` and `npm rebuild` of a package with a `binding.gyp`; npm 11.13.0 on Linux ran a planted program through each, in both commands, and ran nothing without them. No workflow of the suite builds such a package, so the names are listed for the class of commands a workflow may hold |
+  | `GCCGO` | a program | the compiler `go build -compiler=gccgo` starts; go 1.27.4 on Linux ran a planted program through it, and `GOTMPDIR`, `GOPACKAGESDRIVER`, `NETRC` and `GOWORK` ran nothing. No workflow passes `-compiler=gccgo` |
   | `COMPILER_PATH` | a list of directories | the directories gcc searches for the programs it runs (`cc1`, `as`, `ld`); Apple clang on macOS 26 ran a helper `ld` found through it |
   | `GCC_EXEC_PREFIX` | options | the prefix gcc searches first for the programs it runs, as `-B` does |
   | `CROSS_COMPILE` | options | the `cc` crate puts it in front of the names of the compiler, `ar` and `ranlib` it looks for, so a value with a directory in it picks the program. Read from the crate source |
@@ -5273,7 +5379,10 @@ file. A new spawn that looks a name up through
   application's `OPENER_SELECTORS` in `ui/src/main/external-open.ts` holds the same names without
   `HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the eleven Windows names, 16, and
   `make check-code-selectors` fails when the two differ in anything else. The application judges
-  `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` through the agent instead of listing them.
+  `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` through the agent instead of listing them. It
+  holds the eleven Windows names in `WINDOWS_SELECTORS`, and `WINDOWS_NAMES` in
+  `crates/ui-bridge/src/opener_names.rs` holds them with the kind each has here. The check fails
+  when either list differs from the Windows names of `CODE_SELECTORS` in a name or a kind.
 
   What was run and what was read for these names is in "What a checked start does not cover".
 
@@ -5458,6 +5567,11 @@ reconnect. A program named by an absolute path is not judged by any lookup and s
 caller lists, and a name nobody listed reaches the program. Each bullet says what was read from a
 program's documentation or launcher, what was read from source and what was run. These were not
 shown by running the program, or not entirely:
+
+- The starts classified here and not run are, by program: the Windows `powershell` starts of the
+  clipboard tool and of the inhibitor (below, #3808); `make`, `cargo`, `npm`, `go` and `python3` on
+  Windows, which the sandbox check does not start ([#3811](https://github.com/brave/bravebot/issues/3811));
+  and `systemctl --user enable --now` as the scheduler runs it, which was not traced (below).
 
 - The Windows `powershell` starts of the clipboard tool (`crates/tui/src/clipboard.rs`) and of the
   inhibitor (`crates/tui/src/caffeinate.rs`) are given the generic table and the list in
@@ -6406,6 +6520,29 @@ shown by running the program, or not entirely:
   select the program stay in the list, since the run tried one command form on one image.
   A variable outside the list and these eleven was not tried, and #3822 owns the rest of the
   opener list.
+  Electron's own Windows start was run on one host, a Windows workstation (build 10.0.26200) with
+  Electron 44.9.3 and Node 26.13.1, by `ui/scripts/external-open-electron-windows.test.mjs`. This is
+  a run of the real Electron binary, and the `Desktop on Windows` job of `ci.yml` runs it. The test registers a scheme for the current
+  user as a `REG_EXPAND_SZ`
+  command `"%NAME%\helper.cmd" "%1"` and opens an address of that scheme with `NAME` set to a
+  directory a stage may write. Electron's own `shell`, with nothing removed, ran the helper for
+  `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `windir`, `ProgramW6432`, `ProgramFiles(x86)`,
+  `PSModulePath` and `ProgramFiles`, so Electron's start does expand those eight from the
+  application's environment. Through `external-open.ts`, with the agent listing the name, the
+  helper did not run for any of the eight, `USERPROFILE` held its value again afterwards, and a
+  handler written with the helper's own path still ran. With a handler of `%COMSPEC%`, neither
+  Electron's own `shell` nor `external-open.ts` ran the helper (both reported `Access is denied`,
+  `0x5`), so Electron's start was not seen to read `COMSPEC`. With `SystemRoot` set to the stage
+  directory Electron's own `shell` failed with `0x7E` (module not found), and so did
+  `external-open.ts` with `SystemRoot` removed for the call, so a handler that expands it cannot be
+  observed that way. `PATHEXT` was not observed in Electron's start, and is removed whatever it
+  holds, as the opener does. `openPath` was not run by the test, so what Electron's `openPath`
+  reads, and what happens when `SystemRoot` or `windir` is removed for it, was not observed. The
+  test asserts that Electron's own `shell` runs the helper through the `%NAME%` handler and that
+  `external-open.ts` does not. Which of the names
+  Electron's start reads on a Windows version other than the one above, and whether
+  `showItemInFolder` reads any, was not observed. The removal is a rule of the
+  application's code and of those eight observed names, not a record that the other three are read.
   These were not run: `kde-open` in a KDE session
   (`XDG_CURRENT_DESKTOP=KDE` with `kde-open`), because no host with one was available. `kde-open` itself
   was run on Linux outside a session, and the Linux runs entry above records what it showed, so what it
@@ -6536,9 +6673,9 @@ shown by running the program, or not entirely:
   `SHELL` in the environment, `MAKESHELL`, `CONFIG_SHELL`, `MAKE_TERMOUT`,
   `MAKE_TERMERR`, `-L`, `-l`, `-W` and the `getenv("SHELL")` fallback of an unexecutable recipe ran
   nothing on 3.81 and on 4.0 to 4.4.1 on macOS (`make` does not export `SHELL`). `.SHELLFLAGS` ran
-  nothing on macOS and ran the helper on GNU Make 4.4.1 on Linux (see the Linux run below). GNU Make 4.1 was not run,
-  and no Guile-enabled build was run (`GUILE_LOAD_PATH` is read by libguile and a `$(guile)` call
-  needs makefile text, so it is reachable only through routes already withheld).
+  nothing on macOS and ran the helper on GNU Make 4.0, 4.1, 4.2.1, 4.3, 4.4 and 4.4.1 on Linux (see the Linux run below). On macOS GNU Make 4.1 was not run.
+  A GNU Make 4.4.1 built with Guile 3.0.10 on Linux was run (see the Linux run below): `GUILE_LOAD_PATH` reached a
+  module only through makefile text or `--eval`, which are already withheld routes.
   `make` implicit-rule variables `LD`, `F77` and `SHELL` (`ARFLAGS` is in the list
   because the `cc` crate reads it; nothing from a
   built-in rule on macOS; a recipe that uses `$(CPP)` runs it, and on Linux `CPP` ran from the rule that
@@ -6554,10 +6691,10 @@ shown by running the program, or not entirely:
   `bin/npm` and `bin/node`, for `npm run`, `root -g`, `bin -g`, `prefix -g`, `config get prefix`, `ls`,
   `pack --dry-run`, `install --offline` and `-v`; it is removed anyway as an `npm_config_` name).
   `GNUMAKEFLAGS` and `MFLAGS` are in the suite's list because other versions of `make` read them.
-  `FFLAGS` and `CGO_FFLAGS` are listed from the documentation alone: no Fortran compiler was
-  installed on the host, so neither was run. `GCC_EXEC_PREFIX` is listed from the gcc manual
-  (`invoke.texi`) and ran nothing under Apple clang. `OPENSSL_ENGINES` is listed from the OpenSSL 3.0
-  `openssl-env` manual and was not run; `OPENSSL_MODULES` and `OPENSSL_CONF` are the constants
+  `FFLAGS` and `CGO_FFLAGS` were run on Linux with gfortran (see the gfortran run below) and not
+  on macOS, which had no Fortran compiler. `GCC_EXEC_PREFIX` is listed from the gcc manual
+  (`invoke.texi`), ran nothing under Apple clang and ran a helper under gcc 15.2.0 on Linux (below). `OPENSSL_ENGINES` is listed from the OpenSSL 3.0
+  `openssl-env` manual and was run on Linux (below); `OPENSSL_MODULES` and `OPENSSL_CONF` are the constants
   `crates/bedrock/src/credentials.rs` already shared. `PREPROCESS.S` was not run because the host's
   file system ignores case, so `x.s` and `x.S` are one file; `PREPROCESS.r` was run in its place.
   `GOENV` and `CARGO_HOME` are removed from every start by the suite's `HOST_VARIABLES`, and
@@ -6572,16 +6709,21 @@ shown by running the program, or not entirely:
   the directory for a `.S` file and nothing for a `.s` file or a link. Both are in the list.
   `COMPILER_PATH` (a list of directories) and `GCC_EXEC_PREFIX` (a prefix) are taken from the gcc
   manual section "Environment Variables Affecting GCC", which says gcc searches them for the
-  programs it runs (`cc1`, `as`, `ld`). `cc` is gcc on Linux, and `make` and cgo start it. Neither
-  was run with gcc. `a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs` runs `make` on
-  a C file with the helper planted as `as` and as `ld`, with a control first, and is not gated on a
+  programs it runs (`cc1`, `as`, `ld`). `cc` is gcc on Linux, and `make` and cgo start it.
+  `a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs` runs `make` on
+  a C file with the helper planted as `cc1`, `as` and `ld`, with a control first, and is not gated on a
   platform. On macOS 26 (arm64) Apple clang ran a helper `ld` found through `COMPILER_PATH` on a
   plain link, and a helper `as` with `-fno-integrated-as`, so that half passes there with its
   control running the helper, and fails when `COMPILER_PATH` is taken out of the list. Apple clang
-  ran nothing through `GCC_EXEC_PREFIX`, and gcc looks in machine and version subdirectories of
-  the prefix, so a helper placed directly in the prefix is probably not found. The control of the
-  `GCC_EXEC_PREFIX` half therefore prints `skipped make-gcc-exec-prefix` on every host recorded
-  here, the half cannot fail on any of them, and only the unit test of the list pins the removal.
+  ran nothing through `GCC_EXEC_PREFIX`. gcc 15.2.0 on Linux (Ubuntu 25.10, x86_64) does not
+  look in the prefix itself: `GCC_EXEC_PREFIX=/p/a/b/prefix/ cc -print-search-dirs` listed
+  `/p/a/libexec/gcc/x86_64-linux-gnu/15/` and `/p/a/x86_64-linux-gnu/bin/` among others, which are
+  relative to the prefix by `../..`. The test plants `cc1`, `as` and `ld` in each directory
+  `-print-search-dirs` lists under the planted directory, and on that host the control ran the
+  helper and the test passed. Where the `cc` on `PATH`
+  lists no directory under the planted one, as Apple clang does not, the helper is put in the prefix,
+  the control does not run it and the half prints `skipped make-gcc-exec-prefix`. That is the case
+  on macOS, so the half cannot fail there and only the unit test of the list pins the removal.
   On Linux with GNU Make 4.4.1, gcc and python3 3.13.7, the controls of the tests for
   `PKG_CONFIG` with `CGO_ENABLED=1`, `CGO_CFLAGS` with `-fno-integrated-as -B<dir>` (a clang
   option) and `PYTHONEXECUTABLE` did not run the helper, so those tests print `skipped`. The three
@@ -6600,7 +6742,10 @@ shown by running the program, or not entirely:
     `LEX.l`, `YACC.y`, `LINT.c` and `.SHELLFLAGS`. `CPP`, `TARGET_MACH` and `.SHELLFLAGS` ran on Linux and
     are the names the macOS list lacks; the others are listed. The `-f` cases from `GNUMAKEFLAGS` and
     `MAKEFLAGS` ran the file, as on 4.4.1 on macOS.
-  - `cargo`: the same names as on macOS, and `COMPILER_PATH` when cargo linked.
+  - `cargo`: the same names as on macOS, and `COMPILER_PATH` when cargo linked. `cargo doc --open`
+    ran `xdg-open` first on every run, with a stub for each of `open` and `xdg-open` first on `PATH`
+    (cargo 1.101.0-nightly), so `a_setup_cargo_doc_open_is_not_handed_a_browser` requires the
+    stub to have run on Linux as on macOS.
   - `npm`: `npm_config_script_shell`, `NPM_CONFIG_SCRIPT_SHELL`, `npm_config_init_module`,
     `npm_config_userconfig` and `npm_config_globalconfig` (each naming a file with `script-shell` or
     `node-options`), `npm_config_node_options` and `NODE_OPTIONS`.
@@ -6610,15 +6755,201 @@ shown by running the program, or not entirely:
   - `python3`: `PYTHONPATH`, and `OPENSSL_CONF`, whose provider module is loaded when `hashlib` is imported,
     when `ssl.create_default_context` is called and by `python3 -m pip --version`, and not by `-c`,
     `-m unittest`, `-m venv --without-pip` or a bare `import ssl`. `-m venv` without `--without-pip` runs
-    `pip` through `ensurepip`, which this host does not have, so whether the workflow's `-m venv` reaches
-    the name was not run; it is listed because `pip` reaches it.
+    `pip` through `ensurepip`. On Linux with python 3.13.7, the `ensurepip` of `python3.13-venv`
+    3.13.7-1ubuntu0.4 unpacked into a directory (the host has none installed) and pip 25.1.1 (Ubuntu
+    25.10, x86_64), `python3 -m venv` loaded a shared object that an `OPENSSL_CONF` `engines` entry
+    named and exited 0, and with a `providers` entry loaded it and failed in `ensurepip` (exit 1), so
+    the name reaches the workflow's `-m venv`. The three venv tests of the suite (the sysconfig name,
+    the startup file and `every_workflow_works_under_the_default`) passed with that python.
+  - Other versions, each program with an older version than the first Linux run, same layout (`env -i`
+    with `PATH`, `HOME`, `LANG`, one variable per run, a planted helper, a control with none that ran
+    nothing). Every name that ran the helper is in `CODE_SELECTORS`, the generic table or the
+    `npm_config_` prefix, except `EDITOR` and `VISUAL` under `npm config edit` (below):
+    - cargo 1.80.0 (rustup 1.29.3, `rustup toolchain install 1.80.0 --profile minimal`, the toolchain's
+      `cargo` run directly, so rustup was not in the path): `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`,
+      `RUSTC`, their `CARGO_BUILD_` forms, `RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`,
+      `CARGO_TARGET_<triple>_LINKER`, `_RUNNER` and `_RUSTFLAGS`, `RUSTDOC` (`cargo doc`), `CARGO_HOME`
+      (a `config.toml` with `rustc-wrapper`), `COMPILER_PATH` (an `ld`), and `CARGO_DOC_BROWSER` and
+      `BROWSER` with `cargo doc --open`. Nothing ran under `GCC_EXEC_PREFIX` (a prefix with an `ld`),
+      `CC` (no build script), `CARGO_ALIAS_b` (cargo said `running the file ... failed`),
+      `CARGO_NET_GIT_FETCH_WITH_CLI`, `CARGO` and `RUSTFMT`. `RUSTDOCFLAGS` with `--test-runtool` was
+      not run: cargo 1.80.0's rustdoc rejects the option (`Unrecognized option: 'test-runtool'`).
+    - npm 10.9.11 on node v24.16.0 (`npm install --prefix <directory> npm@10`): `npm_config_script_shell`,
+      `NPM_CONFIG_SCRIPT_SHELL`, `npm_config_userconfig` and `npm_config_globalconfig` naming a file with
+      `script-shell`, `NODE_OPTIONS`, `npm_config_init_module` (`npm init -y`) and `NODE_PATH` (a script
+      that requires a module found there) ran the helper. `npm_config_node_options` and a `node-options`
+      line in a file `npm_config_userconfig` names ran nothing, and so did `npm_config_prefix` with a
+      `bin/node` and `bin/npm`, `npm_config_git` and `npm_config_node_gyp`. These are all `npm_config_`
+      names and are removed anyway. `EDITOR` and `VISUAL` ran the helper under `npm config edit`, and
+      `npm_config_editor` did too. No workflow starts `npm config edit`, and they are not in any list
+      of these starts, so they are not claimed as removed. This is left unfixed and tracked in
+      [#3811](https://github.com/brave/bravebot/issues/3811).
+    - go 1.22.12 (the official tarball, sha256 4fa4f869...4d43 checked against go.dev's list): `GOFLAGS`
+      (`-toolexec=`, `-exec=` for `go run` and `go test`, `-vettool=`), `GOENV` (a file with `GOFLAGS`),
+      `GOTOOLCHAIN=go1.99.0+path`, `CC`, `PKG_CONFIG`, `CGO_CPPFLAGS`, `CGO_LDFLAGS` (`-B<dir>`) and
+      `COMPILER_PATH` ran the helper. `CGO_CFLAGS` with `-fno-integrated-as -B<dir>`, `GCC_EXEC_PREFIX`,
+      `GOCACHEPROG`, `GOAUTH`, `GODEBUG`, `GOBIN`, `GOPATH`, `GOWORK`, `GOMODCACHE` and `GOGCCFLAGS` ran nothing
+      (go 1.22's source was not read for why `GOCACHEPROG` and `GOAUTH` ran nothing)
+      (`CXX` was set for a package with no `.cc` file and so was not exercised).
+    - python3 3.10.19 (python-build-standalone installed with `uv python install 3.10`): `PYTHONPATH` and
+      `PYTHONUSERBASE` (a `sitecustomize` and a `usercustomize`), `PYTHONHOME` (a copy of the standard
+      library with a `sitecustomize`) and `_PYTHON_SYSCONFIGDATA_NAME` for `python3 -c` with
+      `sysconfig.get_config_vars()` ran a module. `PYTHONSTARTUP` with `-c` and `-m venv`,
+      `PYTHONINSPECT=1` with `PYTHONSTARTUP`, `PYTHONEXECUTABLE` (`-m venv --without-pip`),
+      `PYTHONBREAKPOINT`, `PYTHONPYCACHEPREFIX`, `PYTHONSAFEPATH`, `PYTHONDEVMODE`, `PYTHONMALLOC`,
+      `OPENSSL_CONF` (no engine or provider named) and `_PYTHON_SYSCONFIGDATA_NAME` with `-m venv`
+      ran nothing. `PYTHONWARNINGS=always::foo.Bar` with a `foo.py` in the working directory printed
+      `Invalid -W option ignored: invalid module name: 'foo'` and ran nothing on 3.10.19 and on
+      3.13.7 (the second run set `always::foo.Bar:`). A module found on `PYTHONPATH` was not tried.
+      `PYTHONWARNINGS` is in the `aws`
+      list of `crates/bedrock/src/credentials.rs` and not in the list of these starts.
+    - `make` was run on 3.81, 4.0, 4.1, 4.2.1, 4.3, 4.4 and 4.4.1 (above). Debian trixie's `make`
+      4.4.1-2 and `python3.13` 3.13.5-2+deb13u5 were unpacked with `dpkg -x` from `deb.debian.org`
+      under `target/debian/root` and run on the Ubuntu 25.10 host, which supplies their libc: the
+      make probe over `GCC_COMPARE_DEBUG`, `MAKEOVERRIDES`, `MAKEFLAGS`, `CPP`, `.SHELLFLAGS` and
+      `MAKE` ran the helper for each of them and not for the control, as the Ubuntu 4.4.1 does, and
+      `_PYTHON_SYSCONFIGDATA_PATH` (`-m venv`, `-m sysconfig`) and `PY_SAX_PARSER` ran the planted
+      module as they do under Ubuntu's python 3.13.7. A Debian system, with its own libc, shell and
+      gcc, was not run, and the Debian `make` did not run the other names of the list. No Linux
+      python with `ensurepip` other than 3.13.7 and no macOS older than 26 was run.
   - Every program: `LD_PRELOAD`, which is in the generic table.
+  - gcc plug-ins and Fortran, run on Linux with gcc 15.2.0 and `gfortran-15` 15.2.0-4ubuntu4 (the
+    `gcc-15-plugin-dev` headers and the gfortran packages unpacked with `dpkg -x` into a
+    directory), a plug-in whose `plugin_init` creates a marker file, and `-fplugin=<library>` in the
+    variable. `gcc -fplugin=<library> -c x.c` ran `plugin_init`, and a library that does not exist
+    stopped `cc1` with `cannot load plugin`. Under `make` 4.4.1 the marker was created by `CFLAGS`,
+    `CPPFLAGS` and `ASFLAGS` (a `.S` file), and by `FFLAGS` with `FC` naming `gfortran-15` and a
+    `.f` file (the `-B` directory of the unpacked `f951` also in `FFLAGS`). `OBJCFLAGS` made no
+    marker because gcc has no `cc1obj` on that host, and `FFLAGS` with the default `f77` stopped
+    with `f77: No such file or directory`. Under go 1.27.4 with `CGO_ENABLED=1`, a package with a
+    `.f` file and a `.cc` file, `FC` naming `gfortran-15` and `go build -x`, `CGO_FFLAGS` with
+    `-fplugin=<library>` made `go` run `gfortran-15 ... -fplugin=<library> -c f.f` and created the
+    marker, and `CGO_CXXFLAGS` with the same flag created it through the `.cc` file. A control with
+    no plug-in flag created none. `FFLAGS`, `ASFLAGS`, `CGO_CXXFLAGS` and `CGO_FFLAGS` are
+    removed from every start, so none of the five names is handed to a stage as the person set it.
+  - `OPENSSL_ENGINES` with python3 3.13.7 (OpenSSL 3.5.3): a directory holding `libfoo.so` and
+    `foo.so` whose constructor creates a marker was named. `ssl.create_default_context()`,
+    `hashlib.sha256`, `hashlib.new("md5")`, `hashlib.pbkdf2_hmac` and `import urllib.request` created
+    no marker, and `strace -e openat` of an `ssl` and `hashlib` run showed no open under the
+    directory. `ctypes` calling `ENGINE_load_builtin_engines()` and `ENGINE_by_id("foo")` in
+    `libcrypto.so.3` created the marker, so the library reads the name and python's `ssl` and
+    `hashlib` do not reach it. It stays in the list because the library reads it.
+  - `PYTHONPLATLIBDIR` with python3 3.13.7: a copy of `/usr/lib/python3.13` holding a
+    `sitecustomize.py` that creates a marker, placed under a directory `D` as `D/python3.13`,
+    created the marker when `PYTHONPLATLIBDIR` was `D` or a relative path that climbs from
+    `sys.prefix` to `D`, and no marker when it was `lib`. It is in the list of
+    `crates/sandbox/src/programs.rs`.
+  - `PYTHONINSPECT=1` with `PYTHONSTARTUP` naming a file that creates a marker, python3 3.13.7 on
+    Linux, `python3 -c pass`: no marker with stdin from `/dev/null`, with stdin a pipe that sends
+    `exit()`, and under `script(1)` (a pseudo-terminal), where the interpreter entered its
+    interactive prompt after the `-c` command and still did not read the startup file. The
+    control, `python3` with no `-c` on the pseudo-terminal, created the marker. `python3 -i -c
+    pass` on the pseudo-terminal created none. `PYTHONSTARTUP` is read only when the prompt is the
+    main interactive session without `-c`. It is not listed, and no workflow starts `python3` with
+    no `-c`, `-m` or script argument.
+  - Cache entries a stage wrote, with go 1.27.4 and node v24.16.0, a cache directory named in the
+    environment, and the helper being replaced code in the entry. Go: `go build` of source A
+    with a cache that held, under A's action name, the compiled archive of source B (taken from a
+    second cache that built B) linked and printed B's output, and the planted code created a marker
+    when the binary ran. `go build` of the same package with the largest cache output replaced by a script of the
+    same size ran nothing planted (the build produced a 1.9 MB binary and no marker; the sizes
+    were not compared with a rebuild, so whether `go` rebuilt or ignored the entry is not shown).
+    Node: `NODE_COMPILE_CACHE` holding, under A's file name, the cache entry B produced was
+    ignored, `node` printed A's output and no marker was created, and a random 200-byte entry was
+    also ignored. `GOCACHE`, `GOMODCACHE` and `NODE_COMPILE_CACHE` are not listed, and no probe
+    shows a stage-written entry reaching an unconfined start. The reason is in the code, not a
+    probe. `stage_command` sets `HOME` to the scratch home and removes `XDG_CACHE_HOME`, so the
+    default go directories (`$HOME/.cache/go-build`, `$HOME/go/pkg/mod`) are under the scratch
+    home; node's compile cache is read only where `NODE_COMPILE_CACHE` names a directory. Each attempt is made in places created afresh, and the
+    unconfined stages of an attempt run before its confined ones (`attempt` in
+    `crates/agent/src/usability.rs`), so no unconfined start reads a cache a confined stage of
+    that attempt wrote. A confined go stage can write the `go-build` and `go/pkg/mod` rows under
+    the scratch home (`Toolchain::grant_caches`) and no row elsewhere, so a variable that names a
+    directory outside the scratch home, the session and the temporary directory names one no stage
+    can write. The case this does not cover is a `GOCACHE`, `GOMODCACHE` or `NODE_COMPILE_CACHE`
+    the person's shell sets to a directory under the system temporary directory, which a confined
+    stage may write and a later workflow's unconfined stage would then read; that was not run. This
+    case is left unfixed and tracked in [#3811](https://github.com/brave/bravebot/issues/3811).
+    To reverse: list the names as `Names::Directory` in `CODE_SELECTORS` with a removal and a
+    safe-value test.
 
-  Not run on Linux: `rustup` (absent), `-m venv` with `pip` (no `ensurepip`), and the `CGO_CFLAGS`,
-  `CGO_CPPFLAGS` and `LDFLAGS` cases that need clang, which skip under gcc. Other Linux distributions
-  and other versions of the five programs were not
-  run, and Windows was not run: the suite runs nothing there. [#3811](https://github.com/brave/bravebot/issues/3811)
-  and [#3863](https://github.com/brave/bravebot/issues/3863) stay open for those.
+  - Further Linux runs for #3811, one variable per run under `env -i` with `PATH`, `HOME` and `LANG`,
+    one scenario per rule suffix and per workflow argv, and a control with no
+    variable that ran no helper. GNU Make 3.81, 4.0, 4.1, 4.2.1, 4.3, 4.4 and 4.4.1 were built from the
+    ftp.gnu.org tarballs with gcc 15.2.0; 3.81, 4.0, 4.1 and 4.2.1 needed
+    `CFLAGS="-std=gnu89 -w -D__alloca=alloca -D__stat=stat"`, since the default build fails in
+    `glob.c`, so they are working binaries and not a distribution build. The probe ran to the end for
+    3.81, 4.0, 4.1, 4.2.1, 4.3, 4.4 and 4.4.1. Across those, `GCC_COMPARE_DEBUG` (the options gcc reads, with
+    `-fno-integrated-as -B<directory>/`, ran an `as` in the directory on every version) and
+    `MAKEOVERRIDES` (`SHELL=<program>`: on 4.3 and 4.4 for the recipe lines of a recursive
+    `$(MAKE)`, the probe scenarios `wf-sub` and `plus-make`; on 4.4.1 for those and for the
+    scenarios `wf-all` and `wf-clean` and 38 more; on none of 3.81, 4.0, 4.1 and 4.2.1) ran the
+    helper and were in no list; both are now in `CODE_SELECTORS` as options, with
+    `a_setup_make_is_not_handed_gcc_compare_debug_options` and
+    `a_setup_make_is_not_handed_makeoverrides_that_name_a_shell`. `GCC_COMPARE_DEBUG` is read by
+    gcc, which cgo and the `cc` crate also start: with go 1.27.4 (`CGO_ENABLED=1`, a package with
+    `import "C"`) and with cargo 1.101.0-nightly (a build script using the locked `cc`) it ran the
+    planted `as`, and a control with no variable ran none. It stays in the suite's list and not in
+    the generic table of `crates/sandbox/src/programs.rs`, as `COMPILER_PATH` and `GCC_EXEC_PREFIX`
+    do: that table applies to every checked start, which includes `gcloud`, `aws`, `ssh` and
+    `git`, and the suite's list applies to all of `make`, `go` and `cargo`. Go and cargo have the
+    tests `a_setup_go_is_not_handed_gcc_compare_debug_options` and
+    `a_setup_cargo_is_not_handed_gcc_compare_debug_options`. The two make tests run the helper in
+    the control on the GNU Make 4.4.1 of the host.
+    `SHELL=` ran on 4.0 to 4.4.1 and not on 3.81; `.SHELLFLAGS`, `OBJC`, `OBJCFLAGS` and `COMPILE.m` ran
+    on 4.0 to 4.4.1 and not on 3.81; `CPP` ran on 4.4 and 4.4.1 only; `GCC_EXEC_PREFIX` ran on every version. A
+    value of `--eval=$(shell ...)` in the other variables make expands (`CFLAGS`, `VPATH`, `COFLAGS`,
+    `GFLAGS`, `LFLAGS`, `YFLAGS`, `LINTFLAGS`, `MODFLAGS`, `PFLAGS`, `RFLAGS`, `LOADLIBES`, `ARFLAGS`)
+    ran the shell function, since make expands those values, and is not a name of its own; no name
+    was added for it.
+  - GNU Make 4.4.1 built `--with-guile` against Guile 3.0.10 (the library files unpacked without
+    root): `$(guile (+ 1 2))` printed 3. With `GUILE_LOAD_PATH` naming a directory whose module wrote a
+    marker, a plain makefile and the argv of the workflows wrote none, and the module ran only when the
+    makefile or `--eval=` called `(use-modules ...)` through `$(guile)`.
+  - clang 19.1.7 (Ubuntu package, unpacked, first on `PATH`) with GNU Make 4.4.1: `ASFLAGS` (`.S`),
+    `CFLAGS`, `CPPFLAGS`, `LDFLAGS` and `OUTPUT_OPTION` with `-fno-integrated-as -B<directory>/`
+    ran the helper `as` or `ld`. The go test for `CGO_CFLAGS`, `CGO_CPPFLAGS` and `CGO_CXXFLAGS`
+    (`a_setup_go_is_not_handed_cgo_compiler_flags_that_name_an_assembler`) ran and passed, not skipped.
+    `a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs` passed with its `COMPILER_PATH` half
+    running the helper and its `GCC_EXEC_PREFIX` half printing `skipped`, since clang lists no program
+    directory under the prefix. The `ASFLAGS` test of the make rules printed `skipped` under clang:
+    on a host that is not macOS it passes `-B<directory>/` without `-fno-integrated-as`, so clang
+    did not run its `as`.
+  - rustup 1.29.3 (rustup-init, checksum verified) with cargo 1.100.1 on Linux x86_64 under `env -i`:
+    a planted toolchain ran under `RUSTUP_TOOLCHAIN=<path>`, under a `RUSTUP_HOME` holding a
+    toolchain and `settings.toml`, and under `CARGO_HOME` holding a `config.toml` with
+    `build.rustc-wrapper` or a `bin/cargo` (the last made `cargo` fail with "rustc -vV didn't have a
+    line for host" after it started); the first two names and `CARGO_HOME` are already removed. It ran
+    nothing under `RUSTUP_DIST_SERVER`, `RUSTUP_UPDATE_ROOT`, `RUSTUP_TERM_COLOR`, `RUSTUP_FORCE_ARG0`,
+    `RUSTUP_AUTO_INSTALL`, `RUSTUP_LOG`, `RUSTUP_SELF_UPDATE`, `RUSTUP_PERMIT_COPY_RENAME`,
+    `RUSTUP_USE_CURL`, `RUSTUP_NO_BACKTRACE`, `RUSTUP_TOOLCHAIN_SOURCE`, `RUSTUP_OVERRIDE_HOST`,
+    `RUSTUP_IO_THREADS`, `RUSTUP_UNPACK_RAM` or `RUSTUP_MAX_RETRIES`. A `RUSTUP_TOOLCHAIN` naming an
+    uninstalled channel, with `RUSTUP_DIST_SERVER` at a closed port, made the proxy try the network and
+    ran no helper. A file ran one: `rust-toolchain.toml` with a `path` toolchain (in the list of files above). With
+    `PATH` starting at the rustup `cargo` directory and `HOME` set to an account directory whose
+    `.rustup` and `.cargo` are links to that install, the rustup cases of the suite passed
+    (`a_setup_cargo_is_not_handed_a_toolchain_or_a_toolchain_directory` and the 16 `a_setup_cargo`
+    tests, one of which printed `skipped cc-target-dashes` because the registry cache lacked the
+    locked `cc`).
+
+  Versions that ran on Linux (Ubuntu 25.10, x86_64): GNU Make 3.81, 4.0, 4.1, 4.2.1, 4.3, 4.4 and
+  4.4.1; cargo 1.101.0-nightly, 1.80.0 and, through rustup 1.29.3, 1.100.1; npm 11.13.0 and 10.9.11;
+  go 1.27.4 and 1.22.12; python3 3.13.7 and 3.10.19. The probe of the variables ran on every one of
+  them. The probe of the configuration files ran on GNU Make 4.4.1, cargo 1.101.0-nightly, npm
+  11.13.0, go 1.27.4 and python3 3.13.7 only, and the toolchain files also on cargo 1.100.1 through
+  rustup.
+
+  Not run on Linux: the go `CGO_LDFLAGS` case under clang on its own, a Linux system other
+  than Ubuntu 25.10 (Debian trixie's `make` and `python3.13` packages were unpacked and run on the
+  Ubuntu host for the names recorded above, which does not run a Debian system), any version of the five programs not listed above, the configuration files
+  with the older versions, and Windows (the suite runs nothing there). The `python3` that ran
+  `-m venv` is a copy of the installed python 3.13.7 and its standard library with the `ensurepip`
+  directory of `python3.13-venv` added and its wheel directory pointed at the `pip` wheel of
+  `python3-pip-whl` 25.1.1; the installed `python3` has no `ensurepip`, so the three tests that run
+  `-m venv` still fail on a host with only that package set. A Linux distribution other than
+  Ubuntu 25.10, the versions of the five programs not listed above and Windows were not run: the
+  suite runs nothing on Windows. [#3811](https://github.com/brave/bravebot/issues/3811)
+  stays open for those.
   Each test runs the program with the variable as the person set it first. Where the program does
   not run the helper, the test prints that it skipped and why, and asserts nothing further: a helper
   the program never reaches proves nothing. Where the control passes, the strict check runs on every
@@ -6632,7 +6963,7 @@ shown by running the program, or not entirely:
   `lib/python3.<minor>/site-packages` for other builds. A skipped name stays in the lists and is
   removed on every host. The tests of `OBJC` and `OBJCFLAGS` print `skipped` where the `make` on
   `PATH` is 3.81, which has no Objective-C rule. No test covers `FFLAGS`, `CGO_FFLAGS`,
-  `GCC_EXEC_PREFIX`, `PYTHONPLATLIBDIR` through a start or `OPENSSL_ENGINES`: unit tests pin their
+  `PYTHONPLATLIBDIR` through a start or `OPENSSL_ENGINES`: unit tests pin their
   kind and value rules. The results for the `cc` and `pkg-config`
   crates, for GNU Make 3.81, and for the names that ran nothing (`GOPATH`, `GOBIN`, `GOWORK`,
   `GOPROXY`, `CARGO_PROFILE_*`, `CARGO_ALIAS_*`,
@@ -6692,23 +7023,55 @@ shown by running the program, or not entirely:
   Windows machine outside CI. Off Unix a directory is compared by name only and the account is taken
   to own and be able to write every path, so the comparison by device and inode, a link into a
   directory left out and the ownership check of a row under bypass have no Windows test.
-  [#3901](https://github.com/brave/bravebot/issues/3901) tracks it.
 - A checkout marked by something other than a `.git`, such as `.hg` or `.jj`, is not found by
   `with_checkout`, and neither is a layout with no `.git` above the working directory. The directory
   itself is still recorded, so only a `bin` above it is searched.
 - Names and effects of the make, cargo, npm, go and python3 starts that are not settled, each with the
   run that would settle it:
-  - Whether a `-fplugin=<library>` value in `FFLAGS`, `ASFLAGS`, `OBJCFLAGS`, `CGO_CXXFLAGS` or
-    `CGO_FFLAGS` loads the library. The five are removed whatever they hold, so the question is
-    whether the removal was needed. A Linux host with gcc and a `.f` rule or a cgo package with a
-    `.cc` file would settle it.
-  - `GCC_EXEC_PREFIX` with a prefix holding a fake `cc1`, on a Linux gcc.
-  - `PYTHONINSPECT=1` with `PYTHONSTARTUP`. With python3 3.15.2, stdin from `/dev/null` and no
-    terminal the startup file did not run. That is weak evidence, since the interpreter had no
-    terminal. It is not listed.
-  - How far node trusts a cache entry a stage wrote under `NODE_COMPILE_CACHE`, and how far go
-    trusts one under `GOCACHE` or `GOMODCACHE`. None is listed. That is a question about the
-    integrity checks of those caches, which a probe of one host does not settle.
+  - `OBJCFLAGS` with `-fplugin=<library>` was not run: the host's gcc 15.2.0 has no `cc1obj`, so a
+    `.m` rule stopped with `cannot execute 'cc1obj'`. It is removed whatever it holds.
+  - `PYTHONINSPECT=1` with `PYTHONSTARTUP` was run with python3 3.13.7 on Linux and did not run
+    the startup file (above). Python 3.15 and a terminal on macOS were not run with it.
+  - How far node trusts a cache entry a stage wrote under `NODE_COMPILE_CACHE` and how far go
+    trusts one under `GOMODCACHE` were not run. Go's `GOCACHE` was run, and the three cache names
+    are decided in the cache-entry bullet above.
+  - Names read from source that are in none of the suite's lists (`CODE_SELECTORS`, the generic
+    table and the prefixes), each with the result of running it on Linux (Ubuntu 25.10, x86_64):
+    - GNU Make 4.4.1 (`getenv` in `src/*.c` of the tarball): `GNU_MAKE_NO_CUSTOMS`,
+      `POSIXLY_CORRECT`, `SHELL` and `UNIXROOT`. Each was set, one name per run, to the six values of
+      the probe (a helper path, `-fno-integrated-as -B<dir>/`, `-f <makefile>`, `SHELL=<helper>`,
+      `--eval=` text, and `-B` with `-o x.o`) over its rule scenarios (a rule for each language,
+      `$(MAKE)` and `-j2`) on `/usr/bin/make` 4.4.1 on Linux, and the only line the probe printed
+      was its control (`CONTROL none`), so none ran the helper. They are not listed. `SHELL` is the shell make runs, and make ignores the environment
+      value for recipes.
+    - npm 11.13.0 (`process.env` in the `lib` of the installed npm): `PYTHON` and
+      `NODE_GYP_FORCE_PYTHON` ran a planted program under `npm install` and `npm rebuild` of a
+      package with a `binding.gyp`, and nothing ran without them; `SHELL` and `EDITOR` ran nothing
+      there. The two that ran are in `CODE_SELECTORS` as programs. Removing `PYTHON` reaches every
+      stage, so a stage that needs an interpreter for `node-gyp` finds it through `PATH`, and a
+      `PYTHON` that names a program outside every directory a stage may write is kept. No workflow
+      or test of the suite passes `PYTHON` (the only use in the tree is the `PYTHON` variable of
+      `.github/workflows/test-determinism.yml`, which is not a stage).
+    - go 1.27.4 (`os.Getenv`, `cfg.Getenv` in `cmd/go`): of `GCCGO`, `GOPACKAGESDRIVER`, `GOTMPDIR`,
+      `NETRC` and `GOWORK`, only `GCCGO` ran the planted program, under `go build
+      -compiler=gccgo`. It is in `CODE_SELECTORS` as a program, although no workflow passes
+      `-compiler=gccgo`, since an argument vector of the same kind of command can.
+    - CPython 3.13.7 (`Python-3.13.7.tgz` from python.org, sha256
+      `6c9d80839cfa20024f34d9a6dd31ae2a9cd97ff5e980e969209746037a5153b2`, not checked against a
+      published value): the names after `getenv`, `Py_GETENV`, `os.environ` and `os.getenv` in the `.c`, `.h`
+      and `.py` files outside the tests, 82 of them in none of the lists. Of those, `_PYTHON_SYSCONFIGDATA_PATH` ran a planted
+      module under `python3 -m venv` and `-m sysconfig`, and `PY_SAX_PARSER` ran a file from the
+      working directory under `xml.sax.make_parser()`; both are listed. `PYTHON_DOM` (the same
+      kind of name for `xml.dom.getDOMImplementation`), `_PYTHON_PROJECT_BASE`, `PYTHONSTARTUP` and
+      `PYTHONINSPECT` (decided above) ran nothing. The other names the script printed (colour and
+      terminal settings, `wsgiref` and CGI request variables, Windows account variables,
+      debugging and tuning options of `initconfig.c`, `PYTHONHASHSEED`, `PYTHONTZPATH`,
+      `PYTHONDOCS`, `SSLKEYLOGFILE`, `PYTHON_HISTORY`, `PIP_CONFIG_FILE`, `ARCHFLAGS`, and the rest)
+      were not run and not each read to the line, so they are not settled. The `pip.conf` and
+      `PIP_CONFIG_FILE` start is recorded above, and no stage runs `pip`.
+    - The source of cargo, rustc and the `cc` crate 1.4.3 was not compared for the environment
+      names it reads beyond the per-target names above; the cargo documentation was not on this
+      host.
   - Other `npm` names besides `npm_config_`: the public page of npm's configuration could not be
     retrieved, so the list for npm is `npm_config_` and `NODE_OPTIONS` and `NODE_PATH` only.
   - On Windows, `CL`, `_CL_` (which the MSVC compiler prepends and appends to its command line, and
@@ -6716,7 +7079,7 @@ shown by running the program, or not entirely:
     `VSCMD_ARG_VCVARS_SPECTRE` that the `cc` crate reads to locate a toolset, are not listed and
     were not run. make's use of `COMSPEC` and `MAKESHELL` on Windows is unread. The `ComSpec` of
     Python's `subprocess` is used only with `shell=True`.
-  - A GNU Make built with Guile, and GNU Make 4.1.
+  - A GNU Make 4.1 on macOS.
 - The configuration files of `make`, `cargo`, `npm`, `go` and `python3` were each planted with a
   helper that only creates a marker file, under `env -i` with `HOME` set to a scratch directory,
   and the workflows' own commands were run, on macOS 26 (arm64) with GNU Make 3.81, cargo 1.99.0,
@@ -6739,9 +7102,15 @@ shown by running the program, or not entirely:
   - pip: `python =` in `pip.conf` under `$HOME/.config/pip`, `$HOME/.pip`,
     `$HOME/Library/Application Support/pip` and in `PIP_CONFIG_FILE`, when `python3 -m pip` is run.
     No stage of the suite runs pip.
+  - `cargo` through rustup 1.29.3 on Linux x86_64 (cargo 1.100.1): `rust-toolchain.toml` with
+    `[toolchain] path = "<directory>"` in the working directory or in its parent, and the same
+    text in a file named `rust-toolchain`. `cargo` started the `bin/cargo` and `bin/rustc` of that
+    directory. It was not run on macOS. An empty
+    `RUSTUP_TOOLCHAIN` is ignored by rustup and a set one wins over the file, so the test
+    `a_setup_cargo_does_not_take_a_toolchain_from_a_file_in_its_directory` sets it empty.
 
-  The suite removes `GNUmakefile`, `makefile`, `.cargo/config.toml`, `.cargo/config`, `.npmrc`
-  and `.npm-init.js` from the scratch home, the session directory and the directory of each file
+  The suite removes `GNUmakefile`, `makefile`, `.cargo/config.toml`, `.cargo/config`, `.npmrc`,
+  `.npm-init.js`, `rust-toolchain.toml` and `rust-toolchain` from the scratch home, the session directory and the directory of each file
   a workflow writes, before every unconfined start (the setup stages and every stage of the control
   re-run). It decides from the names it chose and never reads a file. A removal that fails for any
   reason but the file being absent stops the start with the error, so a directory named `.npmrc`
@@ -6773,24 +7142,146 @@ shown by running the program, or not entirely:
   - `python3`: `sitecustomize.py` in the user site; `sitecustomize.py`, `usercustomize.py` and
     `.pth` files in the working directory or its parent; `pyvenv.cfg` in the working directory,
     and a `home =` line in a venv's `pyvenv.cfg`.
-  - pip through `python3 -m venv`: none of the files above. `ensurepip` removes every `PIP_`
-    variable and sets `PIP_CONFIG_FILE` to the null device.
+  - pip through `python3 -m venv`: none of the files above. On Linux (python 3.13.7, pip 25.1.1),
+    `python3 -m venv` with a `pip.conf` whose `python =` names a program, in `$HOME/.config/pip`
+    and in `$HOME/.pip` or in `PIP_CONFIG_FILE`, installed pip and did not start the program. The
+    same `pip.conf` files made `python3 -m pip list` in the venv start it, so the files were read
+    by pip and not by `ensurepip`. `ensurepip` removes every `PIP_` variable and sets
+    `PIP_CONFIG_FILE` to the null device, from its source.
 
   `cargo` reads `.cargo/config.toml` in every parent of its working directory up to `/`. The
   working directory is the session directory, and a confined stage writes nothing above it, so the
-  suite does not clean the parents.
+  suite does not clean the parents. On Linux cargo 1.101.0-nightly ran `build.rustc-wrapper` and
+  `build.rustflags` from `.cargo/config.toml` in the parent and in the grandparent of the session
+  directory, as on macOS. No confined stage can write an ancestor of the session in a layout the
+  suite accepts. A write row allows writes in the directory it names and below it, and never above
+  it, so an ancestor of the session is written only if a row names it or an ancestor of it. The
+  rows of a suite stage are the session directory, the system temporary directory, `/dev/null` and
+  the toolchain cache directories named under the scratch home (`~/.cargo/registry` and the like),
+  which are beside the session and not above it. The suite refuses a root that is the system
+  temporary directory or below it (`the_suite_will_not_run_under_the_temporary_directory`), and a
+  root that holds the system temporary directory
+  (`the_suite_will_not_run_with_a_temporary_directory_inside_its_root`). With both refusals, no
+  layout the suite accepts puts a write row above the session. A `TMPDIR` naming a directory inside
+  the root would make the temporary row a directory above a session, so that a confined stage could
+  write the parent's `.cargo/config.toml`, which a later unconfined `cargo` reads.
+  On Linux with Landlock,
+  `a_confined_stage_writes_a_configuration_file_in_the_session_and_nowhere_a_start_reads_one`
+  refuses a stage's write of `.cargo/config.toml`, `.npmrc`, `GNUmakefile`, `rust-toolchain.toml`
+  and `rust-toolchain` in the parent of the session. The claim that no accepted layout has a
+  writable ancestor rests on the rows listed here (`Confinement::composed` and
+  `Toolchain::grant_caches`) and on those refusals. No run has a stage write an ancestor in a
+  layout the suite refuses to start in. A
+  setup stage runs without confinement and can write any ancestor the account can, which is why the
+  parents are named as a gap here and are not cleaned.
   `npm_config_userconfig` and `npm_config_globalconfig` are removed with the other
   `npm_config_` names and not set: the default user file is `$HOME/.npmrc`, which is removed, and
-  the default global file is under the prefix npm is installed in, which no stage writes.
-  The Linux file names for `make`, `cargo` and `npm` are the same, from their documentation and not from a run. `go` reads
-  `$XDG_CONFIG_HOME/go/env` or `$HOME/.config/go/env`, and `python3` reads the user site
-  `~/.local/lib/python3.<minor>/site-packages`; `GOENV=off`, `PYTHONNOUSERSITE=1` and the removal of
-  `XDG_CONFIG_HOME` leave neither read. `a_setup_go_does_not_read_an_environment_file_in_the_home`
-  plants both go paths and `a_setup_python_does_not_import_a_usercustomize_from_the_home` takes
-  the user site from `site.getusersitepackages()`, so they run against the Linux locations on
-  Linux. No Linux run was made of any of this: the Linux versions of these programs are not
-  recorded, GNU Make 4.x was not run, and that is tracked by #3811 and #3863. The suite runs
-  nothing on Windows.
+  the default global file is under the prefix npm is installed in, which no stage writes. On Linux
+  npm 11.13.0 ran `<prefix>/etc/npmrc` when the prefix was a scratch directory, and the default
+  prefix of the host (`~/.nvm/versions/node/v24.16.0`) is not a place a stage writes.
+
+  The same files were planted on Linux with the same method (`env -i` with `PATH`, `HOME` and `LANG`,
+  one planted file per run, a control with nothing planted that ran no helper). The host was Ubuntu
+  25.10, kernel 6.17 on x86_64, with GNU Make 4.4.1, cargo 1.101.0-nightly, npm 11.13.0 (node 24.16.0),
+  go 1.27.4 (the official tarball, its checksum compared with go.dev's), python3 3.13.7 and pip
+  25.1.1. The helper ran from these files:
+  - `make`: `GNUmakefile` and `makefile` in the working directory and in the directory of a `make -C`,
+    ahead of the workflow's `Makefile`. The file system was case sensitive, so `makefile` is a file
+    of its own.
+  - `cargo`: the same locations and keys as on macOS, including `.cargo/config` in the working
+    directory and in `$HOME/.cargo`, and the `[env]` table with `PATH` and `force = true`, which
+    makes cargo run another `cc` to link. The same files hold that key, so the removal covers it.
+    `CARGO_HOME` named a directory with a `config.toml` that ran, and is in `HOST_VARIABLES`.
+  - `npm`: `.npmrc` in the project directory and in `$HOME`, naming `script-shell` (`npm run`,
+    `npm test`), `node-options` (the same) and `init-module` (`npm init`), `.npm-init.js` in `$HOME`,
+    and a `.npmrc` in a parent that holds a `package.json`, which is the project directory.
+  - `go`: the file `go env GOENV` names, which is `$HOME/.config/go/env` or
+    `$XDG_CONFIG_HOME/go/env` on Linux, with `GOFLAGS=-toolexec=`, `-exec=`, `GOCACHEPROG`, `CC` and
+    `PKG_CONFIG`, and `GOTOOLCHAIN=go1.99.0+path`, which ran a `go1.99.0` found on `PATH` when
+    `GOTOOLCHAIN` was not set. With `GOENV=off` neither file was read, and with `GOTOOLCHAIN=local` in
+    the environment the toolchain line was not read.
+  - `python3`: `usercustomize.py` and a `.pth` file with an `import` line in
+    `~/.local/lib/python3.13/site-packages`, at `python3 -c`, `-m unittest` and `-m venv`. With
+    `PYTHONNOUSERSITE=1` neither ran.
+  - pip: `python =` in `pip.conf` under `$HOME/.config/pip`, `$HOME/.pip`, `$XDG_CONFIG_HOME/pip`
+    and `$XDG_CONFIG_DIRS/pip`, and in `PIP_CONFIG_FILE`, when `python3 -m pip` is run. With
+    `PIP_CONFIG_FILE=/dev/null`, which `ensurepip` sets, the file under `$HOME/.config/pip` did not
+    run. `/etc/pip.conf` was not present on the host and `/etc` is not a place a stage writes. No
+    stage of the suite runs pip, so the pip files are not removed. `XDG_CONFIG_DIRS` is in no list of
+    the suite. If a stage starts to run pip, the same probe is needed on every platform it runs on,
+    with a test, and the Windows names (`%APPDATA%\pip\pip.ini`, `%PROGRAMDATA%\pip\pip.ini`) are
+    from pip's documentation and were not run.
+
+  These ran nothing on Linux either, as on macOS: `GNUmakefile` and `makefile` in the parent, the
+  grandparent and `HOME`; `.makerc`, `.make`, `.makefile`, `makefile.mk` and `Makefile.in`; an
+  `include` of a file that exists only in the parent; `.cargo/config.toml` below the working
+  directory, so `demo/.cargo/config.toml` is not read by `cargo --manifest-path demo/Cargo.toml`,
+  since cargo looks for configuration from the working directory and not from the manifest;
+  `$HOME/.config/cargo/config.toml` and `$XDG_CONFIG_HOME/cargo/config.toml`; `.npmrc` in a session, a parent or a grandparent
+  with no `package.json` or `node_modules`; `.npmrc` during `npm pack`, `npm install` of a tarball and
+  `node -e`; `go.work` in a parent, with and without a `toolchain` line; `go.mod` with a `toolchain`
+  line, which go rejects; `sitecustomize.py` in the user site; `usercustomize.py`, `sitecustomize.py`
+  and `.pth` files in the working directory or its parent; `pyvenv.cfg` in the working directory and
+  a `home =` line in a venv's `pyvenv.cfg`. The go environment file ran from `$HOME/.config/go/env`
+  and `$XDG_CONFIG_HOME/go/env`, and ran nothing from `$HOME/go/env` or from the macOS path.
+  `CXX` was set in the go environment file and ran nothing because the package had no C++ file,
+  which is not evidence either way.
+
+  For the configuration files, GNU Make was run as 3.81 on macOS and as 4.4.1 on Linux, and no other
+  version. For the variables, GNU Make 4.0, 4.2.1, 4.3, 4.4 and 4.4.1 were built from tarballs and
+  run on macOS beside 3.81 ([SANDBOX-30](#SANDBOX-30) above). GNU Make 3.81, 4.0, 4.1, 4.2.1, 4.3,
+  4.4 and 4.4.1 were also built on Linux, and the probe of the variables ran to the end for each of them; a 4.4.1 built with Guile 3.0.10 was run too. Versions of GNU Make not named here,
+  the versions of cargo, npm, go and python3 not listed above, Linux distributions other than Ubuntu 25.10 and Windows were not run.
+  rustup 1.29.3 and clang 19.1.7 were run on Linux (SANDBOX-30 above). `python3 -m venv` with `pip` was run on
+  Linux with the `ensurepip` of `python3.13-venv` 3.13.7-1ubuntu0.4 unpacked beside the installed
+  python 3.13.7 (SANDBOX-30 above), and not on macOS. Runs were made
+  on macOS and on Linux only. The suite runs nothing on Windows: `crates/agent/src/usability.rs` is
+  compiled under `cfg(unix)`, and `doctor --sandbox-check` prints `doctor-sandbox-not-here` on a
+  platform that is not Unix (`crates/cli/src/sandbox_check.rs`). No `make`, `cargo`, `npm`, `go` or
+  `python3` is started there by the check, so none of `CL`, `_CL_`, `LINK`, `_LINK_`, `COMSPEC` and
+  `MAKESHELL` is read by a start the check makes on Windows. None of the six is in `CODE_SELECTORS` or in the
+  generic table (`COMSPEC` is in the browser opener's own list, `crates/tui/src/opener.rs`, which is
+  not a start of the check). The file names the five programs
+  read on Windows were not observed, and no pip file was run there. The Windows names for pip
+  (`%APPDATA%\pip\pip.ini`, `%PROGRAMDATA%\pip\pip.ini`) are from pip's documentation. A pip probe
+  on a platform is required only if a stage of the suite starts to run pip on that platform.
+  [#3811](https://github.com/brave/bravebot/issues/3811) stays open for Windows,
+  other Linux distributions and other versions of the programs.
+
+  Each file that ran a helper on Linux is covered by one of these tests, which plant it and run the
+  same program: `GNUmakefile` in the working directory by
+  `a_setup_make_does_not_read_a_gnumakefile_in_its_directory`; `makefile` by
+  `a_setup_make_does_not_read_a_lowercase_makefile_in_its_directory`, which prints `skipped` and
+  returns on a volume that ignores case, a CI machine included, since `makefile` and `Makefile` are
+  one file there; `GNUmakefile` in the directory of a `make -C` by
+  `a_setup_make_does_not_read_a_gnumakefile_in_a_directory_below_the_session`; `.cargo/config.toml` and
+  `.cargo/config` by `a_setup_cargo_does_not_read_a_cargo_configuration_in_its_directory` and
+  `a_setup_cargo_does_not_read_a_cargo_configuration_in_the_home`; `.npmrc` by
+  `a_setup_npm_does_not_read_an_npmrc_in_its_directory`,
+  `a_setup_npm_does_not_read_an_npmrc_in_a_project_directory_below_the_session` and
+  `a_setup_npm_does_not_read_an_npmrc_in_the_home`; `.npm-init.js` by
+  `a_setup_npm_does_not_run_an_init_script_from_the_home`; the go environment file by
+  `a_setup_go_does_not_read_an_environment_file_in_the_home`; `usercustomize.py` by
+  `a_setup_python_does_not_import_a_usercustomize_from_the_home`; a `.pth` file with an `import`
+  line in the user site by `a_setup_python_does_not_run_a_pth_file_from_the_home`. Each has a
+  control that runs the program with the file in place and skips where the helper does not run.
+  `stage_command` sets `PYTHONNOUSERSITE=1`, which both Python tests depend on. A go found under the
+  system temporary directory is never found by the suite, so the go tests need a go outside it and
+  skip without one. On Linux with go 1.27.4 installed in the checkout's `target` directory, every
+  `a_setup_go_` test passed, and four cases (`CGO_LDFLAGS`, `CGO_CFLAGS`, `CGO_CPPFLAGS`,
+  `CGO_CXXFLAGS`) printed `skipped`, since their controls did not run the helper under gcc.
+  `rust-toolchain.toml` and `rust-toolchain` are in `CONFIGURATION_FILES`, with
+  `a_setup_cargo_does_not_take_a_toolchain_from_a_file_in_its_directory`; no file needed a change
+  to `stage_command`.
+  On Linux the confined-write test also refused `GNUmakefile`, `.config/cargo/config.toml` and
+  `usercustomize.py` in the Python user site of the scratch home, and allowed `makefile` in the
+  session.
+  The `a_setup_python_venv_is_not_handed_a_sysconfig_module_name`,
+  `a_setup_python_the_workflows_start_does_not_read_a_startup_file` and
+  `every_workflow_works_under_the_default` tests fail on a host without `python3-venv`, which
+  includes this one, because `python3 -m venv` cannot run there. With the `ensurepip` of
+  `python3.13-venv` unpacked beside a copy of the installed python (SANDBOX-30 above), the three
+  passed together with the other eight `python` tests of the suite.
 
 `verified-by: bravebot_sandbox::programs::a_program_in_a_directory_a_stage_may_write_is_not_found`
 `verified-by: bravebot_sandbox::programs::a_bare_name_is_refused_and_a_value_with_a_separator_is_kept`
@@ -7011,6 +7502,10 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_ui_bridge::opener_names::a_runtime_directory_and_bus_address_outside_every_directory_a_stage_may_write_are_kept`
 `verified-by: bravebot_ui_bridge::opener_names::a_value_holding_a_replacement_character_is_deleted_whatever_it_spells`
 `verified-by: bravebot_ui_bridge::opener_names::the_directories_a_session_here_may_write_are_the_ones_judged`
+`verified-by: bravebot_ui_bridge::opener_names::a_windows_name_is_deleted_when_it_leads_to_a_place_a_stage_may_write_and_kept_otherwise`
+`verified-by: bravebot_ui_bridge::opener_names::the_windows_names_are_the_eleven_the_terminal_opener_removes`
+`verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so ui/scripts/external-open.test.mjs, with the platform set to win32, asserts that the eleven Windows names are the ones the opener removes, that each name the agent lists is off while a stub of shell reads the environment after it has returned its promise and is set again, in its own case and spelling, once the promise has settled or the hold has passed or the call throws, that a name the agent does not list stays set, that every name held is off when the agent cannot be asked, that two calls made together do not overlap, that agentEnvironment gives a child the names that are off, and that no other platform is asked about or loses a Windows name; make check-ui runs it)`
+`verified-by: by-construction (Electron's own start on Windows is pinned by ui/scripts/external-open-electron-windows.test.mjs, which registers a REG_EXPAND_SZ handler that expands one name and asserts that Electron's own shell runs a helper in the directory the name holds and external-open.ts does not, for eight names, that USERPROFILE is set again, and that a handler written with the helper's own path still runs; it runs only on Windows with Electron installed and prints skipped elsewhere; it was run on Windows build 10.0.26200, and the Desktop on Windows job runs it)`
 `verified-by: bravebot_cli::push_identity::a_browser_entry_that_is_not_text_is_removed_from_the_programs_started_here`
 `verified-by: bravebot_cli::push_identity::a_list_of_xdg_directories_outside_every_directory_a_stage_may_write_is_kept_for_the_programs_started_here`
 `verified-by: bravebot_bedrock::credentials::an_aws_xdg_list_of_directories_outside_every_directory_a_stage_may_write_is_kept`
@@ -7689,9 +8184,12 @@ reported as what it is.
   denied. (os error 5)`, and the test prints `junction not made by a stage by either route` and
   returns before the observation. Neither `junction grant crossed` nor `junction grant did not
   cross` is printed, so whether a grant crosses a junction a stage made is unobserved, and no clause
-  is claimed from it. The probe's output does not say which of its calls is refused. Where the grant
-  crosses, `set_entry` has to skip reparse points; it is not changed, because the grant has not been
-  seen to cross. The session's own `temp` directory, which a stage can replace by a
+  is claimed from it. The probe's output does not say which of its calls is refused. The case is
+  recorded as refused in a stage by both routes on the Windows runner, so no stage-made junction
+  exists there for a grant to cross, and nothing is left to run on that host. A host where a stage
+  can make a junction would show whether the grant crosses it, and the test prints which on such a
+  host. Where the grant crosses, `set_entry` has to skip reparse points; it is not changed, because
+  the grant has not been seen to cross. The session's own `temp` directory, which a stage can replace by a
   link, is checked by name as the scratch directory is, and the junction case of that check is
   reasoned and not run on Windows.
 - A stage started with a named environment of `SystemRoot` and one more variable fails to start

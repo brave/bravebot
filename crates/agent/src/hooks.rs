@@ -416,6 +416,42 @@ fn stays_in_the_directory(path: &Path) -> bool {
     named_something
 }
 
+/// Add to `watched` an entry for each `file-changed` hook of `plugins` (of the plugin named `only`
+/// where one is named) whose path stays in `directory`, up to [`MAX_WATCHED`] entries in all, taking
+/// the first look at each file now.
+fn push_plugin_entries(
+    watched: &mut Vec<Watched>,
+    directory: &Path,
+    plugins: &PluginHooks,
+    only: Option<&str>,
+    now: Instant,
+) {
+    for carried in plugins.entries_for(Moment::FileChanged) {
+        if watched.len() >= MAX_WATCHED {
+            break;
+        }
+        if only.is_some_and(|name| name != carried.plugin()) {
+            continue;
+        }
+        let Some(named) = carried.hook().path() else {
+            continue;
+        };
+        if !stays_in_the_directory(Path::new(named)) {
+            continue;
+        }
+        let path = directory.join(named);
+        watched.push(Watched {
+            hook: carried.hook().clone(),
+            plugin: Some(carried),
+            seen: looked_at(&path),
+            path,
+            next_look: now + BETWEEN_LOOKS,
+            pending: false,
+            not_before: now,
+        });
+    }
+}
+
 struct Watched {
     hook: Hook,
     /// The plugin this entry came from and what an approval of it is a digest of. `None` for the
@@ -489,27 +525,7 @@ impl FileChanged {
         now: Instant,
     ) -> Self {
         let plugins = PluginHooks::read(home);
-        for carried in plugins.entries_for(Moment::FileChanged) {
-            if self.watched.len() >= MAX_WATCHED {
-                break;
-            }
-            let Some(named) = carried.hook().path() else {
-                continue;
-            };
-            if !stays_in_the_directory(Path::new(named)) {
-                continue;
-            }
-            let path = self.directory.join(named);
-            self.watched.push(Watched {
-                hook: carried.hook().clone(),
-                plugin: Some(carried),
-                seen: looked_at(&path),
-                path,
-                next_look: now + BETWEEN_LOOKS,
-                pending: false,
-                not_before: now,
-            });
-        }
+        push_plugin_entries(&mut self.watched, &self.directory, &plugins, None, now);
         self.plugins = std::sync::Arc::new(plugins);
         self.account = Some(account);
         self
@@ -551,6 +567,8 @@ impl FileChanged {
         ) -> bool,
     ) -> Vec<String> {
         let mut fired = Vec::new();
+        // The plugins found stale in this pass, read again once the loop has ended.
+        let mut stale: Vec<String> = Vec::new();
         for entry in &mut self.watched {
             if now >= entry.next_look {
                 entry.next_look = now + self.between_looks;
@@ -563,11 +581,25 @@ impl FileChanged {
             if entry.pending && now >= entry.not_before {
                 entry.pending = false;
                 if let (Some(carried), Some(account)) = (&entry.plugin, &self.account) {
+                    let mut found_stale = false;
                     let may = match self.plugins.verdict(carried, account.plugin_hook_answers()) {
                         Verdict::Fire => true,
-                        Verdict::Silent => false,
+                        Verdict::Silent => {
+                            // An entry read before an update, or before a remove and an add, is
+                            // read again and run through the verdict once more, which asks.
+                            if self.plugins.is_stale(carried) {
+                                found_stale = true;
+                                if !stale.iter().any(|name| name == carried.plugin()) {
+                                    stale.push(carried.plugin().to_string());
+                                }
+                            }
+                            false
+                        }
                         Verdict::Ask => ask(&self.plugins, carried, account),
                     };
+                    if found_stale {
+                        entry.pending = true;
+                    }
                     if !may {
                         continue;
                     }
@@ -591,11 +623,50 @@ impl FileChanged {
                 });
             }
         }
+        for plugin in &stale {
+            self.refresh(plugin, now);
+        }
         let mut said = crate::turn::trouble_sentences(fired);
         if let Some(account) = &self.account {
             said.extend(account.plugin_hook_answers().stopped_sentences());
         }
         said
+    }
+
+    /// Read the hooks of `plugin` again from its current files and watch those in place of the
+    /// entries read before (PLUGIN-7, PLUGIN-9, HOOK-11).
+    ///
+    /// An entry whose watched path is the same keeps what it had seen, whether a change is waiting
+    /// and when it may run next, so a change that was found is not lost and the entry that found it
+    /// is still pending for the next pass, which asks. An entry the update removed is dropped, and
+    /// one it added is watched under the limit and the rule that [`Self::with_plugins`] applies. The
+    /// plugins held are replaced by the ones just read, so later verdicts compare with the digest
+    /// the record holds now. Nothing is read out of the plugin's files except by the reader of
+    /// hooks, and which entries are replaced was decided by comparing two digests.
+    fn refresh(&mut self, plugin: &str, now: Instant) {
+        let Some(home) = self.plugins.home().map(Path::to_path_buf) else {
+            return;
+        };
+        let fresh = PluginHooks::read(Some(&home));
+        let (old, mut kept): (Vec<Watched>, Vec<Watched>) = std::mem::take(&mut self.watched)
+            .into_iter()
+            .partition(|entry| {
+                entry
+                    .plugin
+                    .as_ref()
+                    .is_some_and(|carried| carried.plugin() == plugin)
+            });
+        let first_new = kept.len();
+        push_plugin_entries(&mut kept, &self.directory, &fresh, Some(plugin), now);
+        for entry in &mut kept[first_new..] {
+            if let Some(before) = old.iter().find(|before| before.path == entry.path) {
+                entry.seen = before.seen;
+                entry.pending = before.pending;
+                entry.not_before = before.not_before;
+            }
+        }
+        self.watched = kept;
+        self.plugins = std::sync::Arc::new(fresh);
     }
 }
 

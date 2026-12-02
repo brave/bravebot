@@ -25,56 +25,21 @@
     reason = "a test that unwraps fails at the line that did"
 )]
 
+#[expect(
+    dead_code,
+    reason = "test-support/volume_folds.rs is shared with trust_fold_volume.rs, and this file asks only for the letters"
+)]
+#[path = "../test-support/volume_folds.rs"]
+mod volume_folds;
+
 use bravebot_core::permissions::{Anchors, Decision, Permissions, Ruling};
-use std::fs;
+use volume_folds::letters_the_volume_folds_to_ascii;
 
 fn denies(rule: &str) -> Permissions {
     let (permissions, rejected) =
         Permissions::parse(&[rule.to_string()], &[], &[], &Anchors::none());
     assert!(rejected.is_empty(), "{rule} did not parse");
     permissions
-}
-
-/// The characters outside ASCII that the volume opens as an ASCII letter, with the letter.
-///
-/// A file named for a letter opens by that name, which shows the probe reads what it wrote. A
-/// volume that folds ASCII case also has to open `\u{c9}` as the file named `\u{e9}`, which shows
-/// the probe sees a fold outside ASCII there, so finding no character is the volume's answer.
-fn letters_the_volume_folds_to_ascii() -> Vec<(char, char)> {
-    let directory = tempfile::tempdir().expect("a temporary directory");
-    for letter in 'a'..='z' {
-        fs::write(
-            directory.path().join(letter.to_string()),
-            letter.to_string(),
-        )
-        .expect("a file named for the letter");
-    }
-    assert_eq!(
-        fs::read_to_string(directory.path().join("k")).expect("the file opens by its own name"),
-        "k"
-    );
-    if fs::read_to_string(directory.path().join("K")).is_ok() {
-        let control = tempfile::tempdir().expect("a temporary directory");
-        fs::write(control.path().join("\u{e9}"), "e").expect("a file named for e acute");
-        assert_eq!(
-            fs::read_to_string(control.path().join("\u{c9}"))
-                .ok()
-                .as_deref(),
-            Some("e"),
-            "the volume folds ASCII case and does not open E acute as e acute, so the probe cannot see a fold outside ASCII"
-        );
-    }
-    (0x80..=0xFFFF_u32)
-        .filter_map(char::from_u32)
-        .filter_map(|spelled| {
-            let opened = fs::read_to_string(directory.path().join(spelled.to_string())).ok()?;
-            let mut letters = opened.chars();
-            match (letters.next(), letters.next()) {
-                (Some(letter), None) => Some((spelled, letter)),
-                _ => None,
-            }
-        })
-        .collect()
 }
 
 #[test]

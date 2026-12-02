@@ -9,6 +9,23 @@ use bravebot_i18n::t;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+/// Refuse `found`, a directory as it stands at its resolved path, unless it is the directory a
+/// session record holds `recorded` for (SANDBOX-18). The comparison is
+/// [`ScratchDirectory::stands_as_recorded`].
+fn refuse_unless_recorded(
+    found: &ScratchDirectory,
+    recorded: Option<(u64, u64)>,
+    directory: &str,
+) -> Result<(), WorkspaceError> {
+    if found.stands_as_recorded(recorded) {
+        return Ok(());
+    }
+    Err(WorkspaceError::Invalid {
+        path: directory.to_string(),
+        reason: t!(session_reopen_not_the_recorded_directory),
+    })
+}
+
 /// The checks a directory name a person typed has to pass before anything is asked about where it
 /// sits: absolute, resolvable, and a directory, reported in that order. It reads only the name and
 /// file system metadata and assigns no label. The caller's own earlier and later checks stay with
@@ -239,6 +256,9 @@ impl Workspace {
     /// reachable already, and adding it would put a rule the user wrote over a directory whose whole
     /// point is carrying none.
     ///
+    /// So is a directory at or inside a credential location or a persistence location (SANDBOX-18,
+    /// SANDBOX-30). A directory that holds one is not refused for it.
+    ///
     /// Every name is refused, before any of that, where a settings layer asked for the file tools to
     /// stay inside the workspace: see [`Workspace::with_reads_kept_inside`] and PERM-16. A caller
     /// that would have put the name to a person reports the refusal instead, which is what PERM-13
@@ -270,6 +290,10 @@ impl Workspace {
     /// separates, which a caller outside the tests takes from the workspace's host answer
     /// (`BACKSLASH_SEPARATES` unless a test supplied one): asked of a name from another host, it
     /// lets the refusal of an unkeyable name be exercised everywhere.
+    ///
+    /// It refuses a directory inside the workspace, another path to an open tree, the session's own
+    /// directory, a directory at or inside a credential location or a persistence location, and a
+    /// name the trust map cannot key.
     pub(super) fn admit_resolved_directory(
         &self,
         directory: &str,
@@ -318,6 +342,19 @@ impl Workspace {
             });
         }
 
+        // A file a stage writes in a persistence location runs later outside the sandbox, and a
+        // row on a directory at or inside one keeps its write, so such a directory is refused here
+        // on every platform as a credential location is (SANDBOX-18, SANDBOX-30). A directory that
+        // holds a location is not inside one and is still added.
+        if self.home.as_deref().is_some_and(|home| {
+            bravebot_sandbox::rules::inside_a_persistence_location(&canonical, home)
+        }) {
+            return Err(WorkspaceError::Invalid {
+                path: directory.to_string(),
+                reason: "is or lies inside a persistence location, which cannot be added",
+            });
+        }
+
         refuse_unkeyable(&canonical, directory, backslash_separates)?;
 
         Ok(canonical)
@@ -349,13 +386,45 @@ impl Workspace {
     /// for it only while its name still leads there (SANDBOX-18). The file tools hold the name
     /// that is returned.
     pub fn open_directory(&self, directory: &str) -> Result<PathBuf, WorkspaceError> {
+        self.open_directory_as(directory, None)
+    }
+
+    /// [`Workspace::open_directory`] for a directory a session record holds, which opens only
+    /// where `directory` still leads to the directory the record holds `recorded` for: its device
+    /// and inode, or None where the record holds none (SANDBOX-18).
+    ///
+    /// The name is resolved once, and the resolved path is the one compared with `recorded` and
+    /// the one the row is made for. A name that leads elsewhere now, or a record that holds no
+    /// identity where this platform reads one, is refused and nothing is opened. The interval
+    /// between this and the sandbox opening the row remains, as it does for any row.
+    pub fn reopen_directory(
+        &self,
+        directory: &str,
+        recorded: Option<(u64, u64)>,
+    ) -> Result<PathBuf, WorkspaceError> {
+        self.open_directory_as(directory, Some(recorded))
+    }
+
+    /// `expected` is what a record holds for the directory, where it is being reopened from one.
+    fn open_directory_as(
+        &self,
+        directory: &str,
+        expected: Option<Option<(u64, u64)>>,
+    ) -> Result<PathBuf, WorkspaceError> {
         let canonical = self.resolve_directory(directory)?;
 
-        // Kept out before the directory is open, as it always was, so there is no moment when a
-        // stage may write a directory the programs list does not hold.
-        bravebot_sandbox::programs::keep_out_with_checkout(&canonical);
+        // The programs list is written after the identity check and before the directory is open,
+        // so a refused reopen leaves nothing behind and there is still no moment when a stage may
+        // write a directory the programs list does not hold.
         let mut added = locked(&self.added);
-        if !added.iter().any(|open| open.path() == canonical) {
+        if let Some(open) = added.iter().find(|open| open.path() == canonical) {
+            // Already open, as the directory it was when it was opened: that is the one the record
+            // has to hold.
+            if let Some(recorded) = expected {
+                refuse_unless_recorded(open, recorded, directory)?;
+            }
+            bravebot_sandbox::programs::keep_out_with_checkout(&canonical);
+        } else {
             // Asked again under the lock: two opens of two paths to one tree both pass the check in
             // `resolve_directory` while neither is in the list, and the second to take the lock
             // would otherwise add the pair (TRUST-9).
@@ -378,6 +447,10 @@ impl Workspace {
                     reason: "must be a directory",
                 }
             })?;
+            if let Some(recorded) = expected {
+                refuse_unless_recorded(&made, recorded, directory)?;
+            }
+            bravebot_sandbox::programs::keep_out_with_checkout(&canonical);
             added.push(made);
         }
         Ok(canonical)
@@ -534,6 +607,14 @@ impl Workspace {
             .cloned()
             .chain(locked(&self.added).iter().cloned())
             .collect()
+    }
+
+    /// The directories added by name, each as the directory it was when the session added it, in
+    /// the order they were added. The working directory is not among them, as it is in
+    /// [`Workspace::session_directories`]. A session record keeps these by device and inode, so a
+    /// resume can tell a name that has been relinked (SANDBOX-18).
+    pub fn added_session_directories(&self) -> Vec<ScratchDirectory> {
+        locked(&self.added).iter().cloned().collect()
     }
 
     /// Let programs reach `path` for the rest of the session. A second grant of a path already

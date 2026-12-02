@@ -18,6 +18,20 @@ overrides:
   "glob@>=9.0.0 <14.0.2": "^14.0.2"
   "minimatch@>=7.0.0": "11.0.8"
 
+# @electron/packager, app-builder-lib and builder-util reach cross-spawn 7.0.6, which carries
+# GHSA-ghv9-86vm-4v8m (command injection on Windows when spawning batch files). 7.1.0 fixes it.
+# Remove this once the Electron tooling depends on 7.1.0 or later.
+  "cross-spawn@>=7.0.0 <7.1.0": "^7.1.0"
+
+# storybook reaches ws 8.22.0, which carries GHSA-37g9-w4hg-h9qr (unbounded memory use for automatic
+# pong responses). ws 8.23.0 fixes it. Remove this once storybook depends on 8.23.0 or later.
+  "ws@>=8.0.0 <8.23.0": "^8.23.0"
+
+# app-builder-lib and node-gyp reach tar 7.5.22, which carries GHSA-25mm-r35j-6hgm (UnpackSync does
+# not complete after a failing entry). tar 8.0.0 fixes it. Remove this once the Electron tooling
+# depends on 8.0.0 or later.
+  "tar@>=7.5.22 <8.0.0": "^8.0.0"
+
 # Known high advisories the dependency tree still carries; braces and picomatch (GHSA-fc5q-39xc-vjpf,
 # a ReDoS in extglob matching, reached through build-time tooling) have no patched release.
 # Remove the picomatch entry once a release above 4.0.7 is published and the lockfile uses it.

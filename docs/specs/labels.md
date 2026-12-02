@@ -22,7 +22,7 @@ guards:
       - crates/agent/src/tools.rs: 32
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/turn.rs: 1
-      - crates/agent/src/workspace.rs: 19
+      - crates/agent/src/workspace.rs: 20
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/workspace.rs: 47
       - crates/aichat/src/anthropic.rs: 6
@@ -88,7 +88,7 @@ guards:
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
       - crates/agent/src/styles.rs: 1
-      - crates/agent/src/tools.rs: 16
+      - crates/agent/src/tools.rs: 17
       - crates/agent/src/tools/tests/activity.rs: 3
       - crates/agent/src/tools/tests/editing.rs: 9
       - crates/agent/src/tools/tests/todos.rs: 1
@@ -98,6 +98,7 @@ guards:
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/turn.rs: 2
+      - crates/agent/tests/trust_fold_volume.rs: 1
       - crates/agent/tests/workspace.rs: 330
       - crates/core/src/policy.rs: 32
       - crates/core/src/value.rs: 3
@@ -181,7 +182,7 @@ guards:
       - crates/core/src/policy.rs: 7
   - symbol: Policy::render_pair_in_place
     sites:
-      - crates/agent/src/tools.rs: 1
+      - crates/agent/src/tools.rs: 2
       - crates/core/src/policy.rs: 1
   - symbol: note_for
     sites:
@@ -1465,8 +1466,8 @@ arrives at all.
 
   Nothing a device sends reaches a turn, a prompt or a tool, and no byte of it reaches the planner.
   A branch in the listener on any other byte of a connection, or a service that gives a device a way
-  to a session before the scope check and the destination policy of stage 6 exist, is a violation
-  and not one of these four.
+  to a session without the host's scope check and its policy of what a device is sent
+  ([local-host.md](local-host.md)), is a violation and not one of these four.
 
 - **A bounded listing's counts of the files and the subdirectories left out of each directory it
   cut are not one of the eleven.** A listing with a depth takes at most 200 files and at most 200

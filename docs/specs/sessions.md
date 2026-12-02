@@ -797,7 +797,9 @@ what keeps an edited file from putting an unrecognised level into a request fiel
 
 On Unix platforms, session directories are created with mode 0700, and session files (records,
 temporary files, and audit trails) are written with mode 0600. Existing files and directories
-are tightened on write.
+are tightened on write. A record's temporary file is created exclusively, as `<id>.<32 hexadecimal
+digits>.tmp`, so a link planted at a name another process could guess is not written through
+([STATE-1](state-directory.md#STATE-1)).
 
 **Why.** Per SESSION-3, session records hold the full conversation history, prompts, model
 responses, file snippets shown to the planner, and accumulated standing permissions. Without
@@ -808,6 +810,9 @@ any local account on multi-user machines and shared hosts.
 `verified-by: bravebot_tui::sessions::session_records_and_audit_trails_are_written_mode_0600`
 `verified-by: bravebot_tui::sessions::pre_existing_session_files_and_directories_are_tightened_on_write`
 `verified-by: bravebot_tui::sessions::forking_narrows_the_session_directory_it_writes_into`
+`verified-by: bravebot_session::sessions::a_save_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_session::sessions::an_amendment_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_session::sessions::a_stored_rename_is_not_written_through_a_link_at_the_old_temporary_name`
 
 <a id="SESSION-17"></a>
 ### SESSION-17: a transcript can be written out as markdown, inside the working directory
@@ -1997,11 +2002,25 @@ stay behind because they were given for work that the brief describes only in wo
   recorded path is a folder the bot may run in without a `/cd`, and a continued conversation there
   takes its map from its record, as any resume does.
 
-  Closing it means recording the project root's identity, as [TRUST-23](trust-map.md#TRUST-23)
-  records it for a remembered answer (when the directory was made and its number on the volume), and
-  restoring the map, the vouched commands and the `/add-dir` directories only where it matches. A
-  move or rename on one volume would keep them; a copy, a restore from backup or a re-clone of the
-  same project would be asked again.
+  A resume reopens a directory added with `/add-dir` only where its name leads to the directory
+  the record holds by device and inode. A name moved aside and replaced by a link to another
+  directory is reported, gets no row, no writable root and no keep-out, and keeps no trust rule
+  ([TRUST-9](trust-map.md#TRUST-9), [SANDBOX-18](sandboxing.md#SANDBOX-18)). The interval between
+  that check and the sandbox opening the row remains, as it does for any row. A rule recorded for
+  an added directory is withdrawn by a check separate from the reopen, so a name relinked between
+  the two can keep a rule for a directory that was then refused. Nothing opens that path without
+  `/add-dir`, which asks. A record that holds no identity for an added directory restores it on no
+  Unix platform. Where no identity is read, as on Windows, nothing is stored and an added
+  directory comes back by its path as a directory and not a link, with the trust rules beneath it,
+  whatever the name leads to. This is a known cost there. The desktop holds each folder's identity
+  from when it was opened, added or restored, and its save writes that held identity.
+
+  The project root, the trust map and the vouched commands are restored under whatever stands at
+  the recorded path. Closing that means recording the project root's identity, as
+  [TRUST-23](trust-map.md#TRUST-23) records it for a remembered answer (when the directory was
+  made and its number on the volume), and restoring the map and the vouched commands only where it
+  matches. A move or rename on one volume would keep them; a copy, a restore from backup or a
+  re-clone of the same project would be asked again.
 
 - **A record grows with what its turns wrote over.** Every rewind point carries a copy of the
   conversation and the bytes the turn overwrote, and the whole record is rewritten after every

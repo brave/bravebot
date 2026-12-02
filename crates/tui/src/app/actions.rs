@@ -451,7 +451,15 @@ impl Held<'_> {
         );
     }
 
-    pub(super) fn plugin(&mut self, terminal: &mut Tty, argument: &str) {
+    /// `/plugin`, then what the interface read from the plugins before it ran is brought up to date
+    /// in `watching` and the session's answers ([`super::plugin_command`]).
+    pub(super) fn plugin(
+        &mut self,
+        terminal: &mut Tty,
+        opened_in: &std::path::Path,
+        argument: &str,
+        watching: &mut Option<bravebot_agent::hooks::Watching>,
+    ) {
         let home = bravebot_agent::home::directory();
         // What a session finds today, so the prompt marks a name a higher-ranked source takes.
         let catalogue = bravebot_agent::skills::resolved(
@@ -468,16 +476,18 @@ impl Held<'_> {
             self.answers.rules.permissions.clone(),
             &mut Trail::new(),
         );
-        crate::plugin_command::run(
+        super::plugin_command(
             self.session,
             home.as_deref(),
             self.workspace.root(),
+            opened_in,
             argument,
             &mut crate::plugin_command::TerminalAsker {
                 terminal,
                 catalogue: &catalogue,
                 definitions: &definitions,
             },
+            watching,
         );
     }
 

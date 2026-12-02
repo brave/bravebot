@@ -156,9 +156,15 @@ changes the window held. An entry does not run again
 until 5 seconds after its last run ended, and a change seen in that time runs it when they are up. A
 session keeps the first 8 `file-changed` entries and no more. It begins no turn and sends the planner
 nothing, so [FSWATCH-4](file-watches.md#FSWATCH-4) and [FSWATCH-6](file-watches.md#FSWATCH-6) are
-untouched, and the looks stop with the interface, since the entries are read once when it begins
-([FSWATCH-11](file-watches.md#FSWATCH-11)). A session in lines and a session the bridge holds look at
-the person's own entries alone: a plugin's `file-changed` entry fires in the full-screen interface
+untouched, and the looks stop with the interface ([FSWATCH-11](file-watches.md#FSWATCH-11)). The
+entries are read when the interface begins, and again after a `/plugin` command that added, updated,
+removed, enabled or disabled a plugin, which replaces the looks with new ones. A file that changed
+between the two sets of looks is not reported, since each takes its own first look. A plugin's entry
+that was read before the plugin was updated, or removed and added again, by any means, is read again
+from the plugin's current files at the next change of its watched file, which is then asked about as
+the first time (HOOK-11). A session in lines
+and a session the bridge holds look at the person's own entries alone: a plugin's `file-changed` entry
+fires in the full-screen interface
 only (HOOK-11). A session a background process holds, and a one-shot run, look at no file. The looks
 and the command run on a thread of their own, so a slow command does not stop the interface drawing
 or the session waiting for input or running a turn. What it says when it goes wrong is said where
@@ -584,8 +590,9 @@ is closed and nothing else. What `session-started` says when it goes wrong is ca
 that end that first turn, and `session-ended` has no turn and no window to say it to, so it says it to
 nobody (Known costs).
 
-The hooks are read once, when the session begins, and the same ones fire at its end. Both moments run
-in the directory the session opened in. A `session-ended` hook that states no `timeout` is held to 5
+The hooks of the two session moments are read once, when the session begins, and the same ones fire
+at its end. Both moments run in the directory the session opened in. A `session-ended` hook that
+states no `timeout` is held to 5
 seconds, and one that states a `timeout` keeps it (HOOK-7). A hook is told the moment and nothing else
 (HOOK-5) and decides nothing (HOOK-6). What it says when it goes wrong is said where the interface has
 somewhere to say it: in the transcript when the full-screen interface opens, on the terminal once that
@@ -599,7 +606,10 @@ and a hook already running ends at its bound (HOOK-7). They run while the sessio
 during turns, in the workspace root. A bridge-held session begins them with its first turn and ends
 them when it is closed, before `session-ended` fires, in the directory the session opened in. Each
 session looks for itself: a window that holds two sessions runs a hook twice for one change, and so
-do two sessions in one directory.
+do two sessions in one directory. A `/plugin` command in the full-screen interface that added, updated,
+removed, enabled or disabled a plugin ends the looks and begins new ones that read the entries again
+(HOOK-2). A plugin updated, or removed and added again, by another means has its entries read again
+by the looks that are running, at the next change of the file an entry watches (HOOK-11).
 
 **Why.** A session is many turns, so a command meant to run once when it opens would run at every
 turn if a turn fired it. The interface that opens a session is the one place that knows when it begins
@@ -609,8 +619,9 @@ and when it ends, so it fires the moments and a turn never does.
 nothing on the screen explains the wait. A hook that needs longer writes a `timeout`, which HOOK-7
 keeps as written.
 
-The hooks are read once for the reason a turn reads them once: a file edited halfway through would
-give a session an end it did not begin with. Both moments run where the session opened, so a relative
+The session moments' hooks are read once for the reason a turn reads them once: a file edited
+halfway through would give a session an end it did not begin with. Both moments run where the
+session opened, so a relative
 path in the hook that ends a session is the path its twin started from, whatever `/cd` has done since.
 
 A `file-changed` look belongs to one session for the same reason a session moment does: the session
@@ -711,9 +722,39 @@ directory that differs, cannot be read or has no record stops every hook of the 
 asked, nothing fires, and a notice names the plugin once in the session. The recorded yes stays in the
 file. A plugin turned off after a yes fires nothing from the next moment on, with its yes unchanged,
 and turned on again it asks nothing for a directory that still matches. Removing a plugin takes its
-lines out of `hooks-approved`, so installing the same files again is asked about again. A hook of a
+lines out of `hooks-approved`, so installing the same files again is asked about again. The file is
+rewritten through a temporary file beside it, created exclusively under a name that cannot be guessed,
+so a link planted at a name a process could guess is not written through
+([STATE-1](state-directory.md#STATE-1)). A hook of a
 plugin is told the moment and nothing else, its output is not read and it decides nothing, as HOOK-5
 and HOOK-6 say of every hook.
+
+A hook is stopped as well when the record holds another digest than the one it was read at, which is
+so for a plugin that is enabled and was updated, or removed and added again, since the hooks were
+read. Such a hook is not run and no notice is given, since no file changed on disk, and a yes the
+session gave for the earlier files is not honoured. What happens next depends on the moment:
+
+- `file-changed`, in the full-screen interface. At the next change of the file an entry watches, the
+  looks find the entry stale, read that plugin's hooks again from its current files, keep the change
+  that was found and ask about the entry as the first time, at that change. A no runs nothing and is
+  asked again only at a later session. An entry the update removed is dropped, so nothing is asked,
+  run or watched for it, and an entry the update added is watched. This needs no `/plugin` command in
+  the session, so it covers a plugin updated in another terminal or on the desktop Plugins page. A
+  plugin that is disabled stays silent and is not read again.
+- `turn-started`, `turn-finished`, `tool-finished`, `checkout-made`, `compacted` and `prompt-shown`.
+  `PluginHooks::read` runs at the start of each turn (`crates/agent/src/turn.rs`), so an update made
+  outside the session is seen at the next turn and the hook is asked about as the first time. For
+  `prompt-shown`, which never asks, the hook fires only where the updated files have an answer of
+  yes, which is none until another moment asks.
+- `session-started` fires once, at the start, so an update made later does not concern it.
+- `session-ended` uses the hooks `SessionMoments::keep_answers` read when the session began
+  (`crates/agent/src/hooks.rs`) and is never asked. A plugin updated after the session began has its
+  `session-ended` hook stopped with no notice, until the next session (Known costs).
+
+In the full-screen interface a `/plugin` command that added, updated, removed, enabled or disabled a
+plugin rebuilds the watcher at once, from the plugin's files as they are, and drops what the session
+answered about that plugin, so the hooks are asked about as the first time. An enable or a disable
+drops no recorded yes, and an update that found nothing to replace drops nothing.
 
 **Why.** A hook is a program that runs on the person's machine with their access, and a plugin is
 files somebody else wrote. The yes to the install listing was about reading a list, and running a
@@ -755,6 +796,8 @@ another moment.
 `verified-by: bravebot_agent::plugin_hooks::a_turn_nobody_can_ask_about_fires_no_plugin_hook`
 `verified-by: bravebot_agent::plugin_hooks::a_script_edited_after_a_yes_stops_the_hook_and_the_turn_names_the_plugin_once`
 `verified-by: bravebot_agent::plugin_hooks::a_hook_on_tool_finished_asks_through_the_lent_confirmer_and_fires_after_a_yes`
+`verified-by: bravebot_config::hooks_approved::a_withdrawal_writes_through_no_link_planted_at_the_old_temporary_name`
+`verified-by: bravebot_config::hooks_approved::a_withdrawal_leaves_no_temporary_and_uses_no_fixed_name`
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_hook_on_session_started_fires_only_after_a_yes_in_a_watched_session`
 `verified-by: bravebot_agent::plugin_hooks::a_no_at_session_started_is_asked_again_in_a_later_session`
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_hook_on_session_ended_fires_only_one_already_answered_and_never_asks`
@@ -762,6 +805,17 @@ another moment.
 `verified-by: bravebot_agent::plugin_hooks::a_no_at_file_changed_is_asked_once_and_again_in_a_later_session`
 `verified-by: bravebot_agent::plugin_hooks::a_changed_tree_stops_the_session_moments_and_file_changed`
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_entry_naming_a_file_outside_the_directory_is_not_watched`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_an_update_asks_again_at_the_next_change`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_a_remove_and_an_add_asks_again_at_the_next_change`
+`verified-by: bravebot_agent::plugin_hooks::a_no_after_an_update_runs_nothing_and_is_asked_once`
+`verified-by: bravebot_agent::plugin_hooks::a_yes_given_before_an_update_does_not_carry_over_to_the_updated_plugin`
+`verified-by: bravebot_agent::plugin_hooks::an_update_that_removes_the_file_changed_entry_leaves_nothing_to_ask_run_or_watch`
+`verified-by: bravebot_agent::plugin_hooks::a_plugin_disabled_after_the_watcher_began_stays_silent_and_is_not_read_again`
+`verified-by: bravebot_agent::plugin_hooks::a_hook_read_before_an_update_is_stopped_with_no_notice`
+`verified-by: bravebot_tui::plugin_watch_tests::add_builds_the_watcher_for_the_new_plugin`
+`verified-by: bravebot_tui::plugin_watch_tests::update_builds_the_watcher_from_the_new_version`
+`verified-by: bravebot_tui::plugin_watch_tests::remove_builds_the_watcher_without_the_plugin`
+`verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_build_the_watcher_again`
 `verified-by: bravebot_agent::permission_mode::no_mode_answers_the_question_about_a_plugins_hook`
 `verified-by: bravebot_config::hooks_approved::the_digest_follows_the_plugin_the_moment_the_argv_and_the_tree`
 `verified-by: bravebot_config::hooks_approved::the_digest_is_a_sha256_over_the_documented_length_prefixed_fields`
@@ -885,6 +939,14 @@ another moment.
 - **A one-shot run looks at no file.** A run is one turn, so an entry for `file-changed` fires
   nowhere in it. A session a background process holds looks at none either. A plugin's `file-changed`
   entry fires in the full-screen interface alone (HOOK-11).
+- **A `/plugin` command in the full-screen interface starts the looks again.** The new looks take
+  their own first look, so a change to a watched file made in the moment between the two is not
+  reported, and an entry that ran a moment before may run again at its next change without waiting
+  out the 5 seconds.
+- **A plugin's `session-ended` hook stops after the plugin is updated during the session.** The hook
+  is read when the session begins and is never asked (HOOK-11), so a plugin updated, or removed and
+  added again, after that has its `session-ended` hook stopped with no notice until the next session,
+  which asks about the updated files.
 - **One change runs a hook once for each open session.** Each session looks for itself (HOOK-10), so a
   window holding two sessions, or two sessions in one directory, run the same hook twice for one
   change, and each session pays the cost of its own looks.

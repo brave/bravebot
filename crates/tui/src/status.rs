@@ -282,6 +282,7 @@ pub fn named_mode(
         PermissionMode::Plan => Some(t!(mode_plan)),
         PermissionMode::Bypass => Some(t!(mode_bypass)),
         PermissionMode::Auto => Some(t!(mode_auto)),
+        PermissionMode::AcceptRuns => Some(t!(mode_accept_runs)),
     }
 }
 

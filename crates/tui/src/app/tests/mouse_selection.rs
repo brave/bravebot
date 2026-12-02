@@ -2247,7 +2247,41 @@ fn the_notice_of_a_copy_names_the_pane_it_was_taken_from() {
     assert!(!footer.contains("to clipboard"), "{footer}");
 }
 
-/// MOUSE-5: the info panel draws a long session id over two rows and a copy of the panel reads
+/// MOUSE-1 and MOUSE-5: the info panel draws the directory the session works out of over as many
+/// rows as it takes, and a selection over those rows copies one path: no line break between them and
+/// no blank where a row was padded. The rows are not links and not click targets, so the press that
+/// begins the drag begins a selection.
+///
+/// Rejects: rows not listed as continued, which copy a line break at each wrap, and a row padded
+/// with blanks that the copy keeps.
+#[test]
+fn a_selection_over_the_wrapped_worktree_path_copies_one_path() {
+    const PATH: &str = "/work/dir-one/dir-two/dir-three/dir-four/dir-five/dir-six/dir-seven/END";
+    let mut session = Session::new("none");
+    session.laid.columns = 120;
+    session.toggle_panel();
+    session.identify("PANELMARK", PATH.to_string(), None);
+    let buffer = drawn_at(&mut session, 120, 24);
+    let panel = session
+        .laid
+        .panes
+        .iter()
+        .find(|(pane, _)| *pane == crate::select::Pane::Panel)
+        .map(|(_, area)| *area)
+        .unwrap_or_default();
+    assert!(panel.width > 0, "the panel was not recorded");
+    let (first, column) = find_cell(&buffer, "/work/dir-one");
+    let (last, _) = find_cell(&buffer, "END");
+    assert!(last > first, "the path is not drawn over several rows");
+    let joined = crate::panel::continued_rows(&session, panel);
+    let wanted: Vec<u16> = (first..last).collect();
+    assert_eq!(joined, wanted, "every row but the last continues");
+
+    let handed = dragged_and_released(&mut session, (120, 24), (first, column), (last, 119));
+    assert_eq!(handed, vec![PATH.to_string()]);
+}
+
+/// MOUSE-1 and MOUSE-5: the info panel draws a long session id over two rows and a copy of the panel reads
 /// them as one line. The transcript beside it is drawn on the same rows, and its lines are not
 /// joined there: they are the lines their author broke.
 #[test]

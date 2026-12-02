@@ -36,7 +36,8 @@ use std::sync::Mutex;
 /// handle shares this, and nothing here is written to disk.
 #[derive(Debug, Default)]
 pub struct Answers {
-    said: Mutex<BTreeMap<Digest, bool>>,
+    /// Each answer, with the plugin it was about so that [`Answers::forget_plugin`] can drop them.
+    said: Mutex<BTreeMap<Digest, (String, bool)>>,
     /// The plugins whose directory was found not to match its record when a hook was considered.
     hooks: Told,
     /// The plugins whose directory was found not to match its record when a server was started,
@@ -117,14 +118,58 @@ impl Answers {
             .lock()
             .unwrap_or_else(|held| held.into_inner())
             .get(digest)
-            .copied()
+            .map(|(_, yes)| *yes)
     }
 
-    fn note(&self, digest: Digest, yes: bool) {
+    fn note(&self, plugin: &str, digest: Digest, yes: bool) {
         self.said
             .lock()
             .unwrap_or_else(|held| held.into_inner())
-            .insert(digest, yes);
+            .insert(digest, (plugin.to_string(), yes));
+    }
+
+    /// Drop every answer this session gave about a hook of `plugin`, a yes and a no alike, so each
+    /// of its hooks is asked about again. Answers about other plugins stay, and so do the lines in
+    /// `hooks-approved`, which the plugin commands withdraw themselves.
+    fn forget_plugin(&self, plugin: &str) {
+        self.said
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .retain(|_, (about, _)| about != plugin);
+    }
+
+    /// What a front end does with this session's answers after `change` was made to `plugin`: drops
+    /// the answers about it where the change did anything, so each of its hooks is asked about
+    /// again, and keeps them where an update found nothing to replace (PLUGIN-9, PLUGIN-11). The
+    /// one place that maps a change to what is dropped, so the terminal and the desktop Plugins
+    /// page treat a change alike.
+    pub fn after_plugin_change(&self, plugin: &str, change: PluginChange) {
+        if change.changed_something() {
+            self.forget_plugin(plugin);
+        }
+    }
+}
+
+/// What a person's `/plugin` command or Plugins-page action did to one plugin that succeeded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginChange {
+    /// The plugin was installed.
+    Added,
+    /// An update ran. Only one that replaced the plugin changed it.
+    Updated(plugins::Updated),
+    /// The plugin's directory and record were deleted.
+    Removed,
+    /// The enabled flag was set.
+    Enabled,
+    /// The enabled flag was cleared.
+    Disabled,
+}
+
+impl PluginChange {
+    /// Whether anything about the plugin changed: false for an update that found the installed
+    /// tree already current.
+    pub fn changed_something(self) -> bool {
+        !matches!(self, Self::Updated(plugins::Updated::Unchanged { .. }))
     }
 }
 
@@ -143,7 +188,8 @@ pub(crate) enum Verdict {
 #[derive(Debug, Clone)]
 pub(crate) struct Carried {
     plugin: String,
-    /// The tree digest the install recorded for the plugin.
+    /// The tree digest the install recorded for the plugin when this hook was read. A record that
+    /// holds another digest later makes the hook stale ([`PluginHooks::tree_intact`]).
     tree: String,
     /// The hook as the reader returns it, with `${PLUGIN_ROOT}` already replaced.
     hook: Hook,
@@ -153,6 +199,11 @@ impl Carried {
     /// The hook as the reader returns it.
     pub(crate) fn hook(&self) -> &Hook {
         &self.hook
+    }
+
+    /// The name of the plugin the hook came from, as the install recorded it.
+    pub(crate) fn plugin(&self) -> &str {
+        &self.plugin
     }
 
     fn digest(&self) -> Digest {
@@ -198,6 +249,26 @@ impl PluginHooks {
             home: Some(home.to_path_buf()),
             hooks,
         }
+    }
+
+    /// The state directory the hooks were read from, `None` where none was named or the session is
+    /// safe.
+    pub(crate) fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
+    /// Whether the plugin is enabled and its record holds another tree digest than the one this
+    /// hook was read at, which is so for a plugin updated, or removed and added again, since.
+    ///
+    /// Compares two digests the driver computed and reads nothing out of the plugin. A plugin that
+    /// is disabled, has no record or has a record that cannot be read is not stale: it keeps the
+    /// verdict [`Verdict::Silent`] with no refresh (PLUGIN-11).
+    pub(crate) fn is_stale(&self, carried: &Carried) -> bool {
+        let Some(home) = self.home.as_deref() else {
+            return false;
+        };
+        plugins::read_record(home, &carried.plugin)
+            .is_some_and(|record| record.enabled && record.digest != carried.tree)
     }
 
     /// Whether any enabled plugin carries a hook, so a turn with none does no more work.
@@ -266,7 +337,15 @@ impl PluginHooks {
         };
         // A plugin disabled after the turn read its hooks fires none (PLUGIN-11). Its recorded
         // answers stay, and no notice is given: nothing changed in its files.
-        if !plugins::read_record(home, &carried.plugin).is_some_and(|record| record.enabled) {
+        //
+        // A record whose digest is not the one this hook was read at belongs to a plugin updated,
+        // or removed and added again, since. The hook stops with no notice, for the same reason,
+        // and no yes given for the earlier tree is honoured. Both digests are ones the driver
+        // computed, so the comparison reads nothing out of the plugin (PLUGIN-7, PLUGIN-9).
+        let Some(record) = plugins::read_record(home, &carried.plugin) else {
+            return false;
+        };
+        if !record.enabled || record.digest != carried.tree {
             return false;
         }
         if plugins::tree_matches_record(home, &carried.plugin).is_ok() {
@@ -382,7 +461,7 @@ impl PluginHooks {
             records,
         };
         let yes = confirmer.confirm_hook(&request) == Decision::Approve;
-        answers.note(digest, yes);
+        answers.note(&carried.plugin, digest, yes);
         if yes && records {
             // A yes that could not be written still holds for this session, which `answers` kept.
             hooks_approved::record(home, &carried.plugin, &digest).ok();
@@ -480,6 +559,173 @@ mod tests {
         let line = std::fs::read_to_string(hooks_approved::approvals_file(&home)).unwrap();
         assert_eq!(line.lines().count(), 1, "{line}");
         assert!(line.ends_with(" demo\n"), "{line}");
+    }
+
+    /// An asker for `/plugin update` that says yes to the update and has no host to ask about.
+    struct UpdateYes;
+
+    impl plugins::Asker for UpdateYes {
+        fn anybody_there(&self) -> bool {
+            true
+        }
+
+        fn confirm_fetch_host(&mut self, _request: &crate::confirm::FetchRequest) -> bool {
+            false
+        }
+
+        fn confirm_install(&mut self, _staged: &plugins::Staged) -> bool {
+            false
+        }
+
+        fn confirm_update(
+            &mut self,
+            _staged: &plugins::Staged,
+            _installed: &plugins::Installed,
+            _before: &plugins::Before,
+        ) -> bool {
+            true
+        }
+    }
+
+    /// PLUGIN-9: a session drops what it answered about one plugin, a yes and a no, and keeps what
+    /// it answered about the others.
+    ///
+    /// Rejects: a drop that clears every plugin's answers, one that leaves a no or a yes behind, and
+    /// one that matches a plugin by prefix.
+    #[test]
+    fn forgetting_a_plugin_drops_only_its_answers() {
+        let answers = Answers::default();
+        let argv = ["/x".to_string()];
+        let yes = Digest::of("demo", "turn-started", &argv, "aa");
+        let no = Digest::of("demo", "turn-finished", &argv, "aa");
+        let other = Digest::of("demo-two", "turn-started", &argv, "aa");
+        answers.note("demo", yes, true);
+        answers.note("demo", no, false);
+        answers.note("demo-two", other, true);
+
+        answers.forget_plugin("demo");
+
+        assert_eq!(answers.said(&yes), None, "a yes about the plugin stayed");
+        assert_eq!(answers.said(&no), None, "a no about the plugin stayed");
+        assert_eq!(
+            answers.said(&other),
+            Some(true),
+            "another plugin's answer was dropped"
+        );
+        answers.forget_plugin("absent");
+        assert_eq!(answers.said(&other), Some(true));
+    }
+
+    /// Answers holding a yes and a no about `demo` and a yes about `demo-two`, after `change` was
+    /// made to `demo`: whether each of the three is still held.
+    fn held_after(change: PluginChange) -> (bool, bool, bool) {
+        let answers = Answers::default();
+        let argv = ["/x".to_string()];
+        let yes = Digest::of("demo", "turn-started", &argv, "aa");
+        let no = Digest::of("demo", "turn-finished", &argv, "aa");
+        let other = Digest::of("demo-two", "turn-started", &argv, "aa");
+        answers.note("demo", yes, true);
+        answers.note("demo", no, false);
+        answers.note("demo-two", other, true);
+
+        answers.after_plugin_change("demo", change);
+
+        (
+            answers.said(&yes) == Some(true),
+            answers.said(&no) == Some(false),
+            answers.said(&other) == Some(true),
+        )
+    }
+
+    /// PLUGIN-9: an add drops what the session answered about the plugin, a yes and a no, and
+    /// nothing about another plugin.
+    ///
+    /// Rejects: an add that keeps the answers, which would honour a yes for files that were
+    /// written since, and one that drops every plugin's.
+    #[test]
+    fn an_add_drops_the_plugins_answers_and_no_others() {
+        assert_eq!(held_after(PluginChange::Added), (false, false, true));
+    }
+
+    /// PLUGIN-9: an update that replaced the plugin drops its answers, and no other plugin's.
+    ///
+    /// Rejects: an update that is treated as a flag change and keeps the answers.
+    #[test]
+    fn an_update_that_replaced_the_plugin_drops_its_answers() {
+        assert_eq!(
+            held_after(PluginChange::Updated(plugins::Updated::Replaced)),
+            (false, false, true)
+        );
+    }
+
+    /// PLUGIN-9: an update that found the installed tree current changes nothing, so it drops
+    /// nothing and a front end has nothing to bring up to date.
+    ///
+    /// Rejects: dropping on every update, which asks the person again about files they already
+    /// answered for, and reporting an unchanged update as a change.
+    #[test]
+    fn an_update_that_changed_nothing_keeps_the_answers() {
+        for newer_commit in [false, true] {
+            let change = PluginChange::Updated(plugins::Updated::Unchanged { newer_commit });
+            assert_eq!(held_after(change), (true, true, true));
+            assert!(!change.changed_something());
+        }
+        assert!(PluginChange::Updated(plugins::Updated::Replaced).changed_something());
+        assert!(PluginChange::Added.changed_something());
+    }
+
+    /// PLUGIN-9: a remove drops what the session answered about the plugin, and no other plugin's.
+    ///
+    /// Rejects: a remove that keeps the answers, so a plugin installed again under the name with
+    /// the same files is not asked about.
+    #[test]
+    fn a_remove_drops_the_plugins_answers_and_no_others() {
+        assert_eq!(held_after(PluginChange::Removed), (false, false, true));
+    }
+
+    /// PLUGIN-11: an enable and a disable drop what the session answered about the plugin, a yes
+    /// and a no, and nothing about another plugin, so each hook is asked about again.
+    ///
+    /// Rejects: a mapping that treats a change of the flag as no change and keeps the answers, and
+    /// one that drops every plugin's.
+    #[test]
+    fn an_enable_and_a_disable_drop_the_plugins_answers_and_no_others() {
+        assert_eq!(held_after(PluginChange::Enabled), (false, false, true));
+        assert_eq!(held_after(PluginChange::Disabled), (false, false, true));
+    }
+
+    /// PLUGIN-7, PLUGIN-9: a hook read before the plugin was updated is stopped with no question and
+    /// no notice, though the tree on disk matches its record and a yes was given for it. A hook read
+    /// after the update is asked about.
+    ///
+    /// Rejects: a gate that compares the directory with the current record only, a stop that queues
+    /// the "files no longer match" notice, and a yes honoured for a tree the hook was not read at.
+    #[test]
+    fn a_hook_read_before_an_update_is_stopped_with_no_notice() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (home, marker) = installed(scratch.path());
+        let answers = Answers::default();
+        let mut person = AnswersHooks::new(Decision::Approve);
+        let before = PluginHooks::read(Some(&home));
+        assert_eq!(fire(&home, &answers, &mut person), 1);
+
+        // Version two of the same plugin, with the same hook argv.
+        std::fs::write(
+            scratch.path().join("src/hook.sh"),
+            format!("#!/bin/sh\necho v2 >> '{}'\n", marker.display()),
+        )
+        .unwrap();
+        plugins::update_typed("demo", &home, &mut UpdateYes).unwrap();
+        assert!(plugins::tree_matches_record(&home, "demo").is_ok());
+
+        let carried = &before.entries_for(Moment::TurnStarted)[0];
+        assert_eq!(before.verdict(carried, &answers), Verdict::Silent);
+        assert!(!before.answered_yes(carried, &answers));
+        assert!(answers.take_stopped().is_empty(), "a notice was queued");
+
+        let after = PluginHooks::read(Some(&home));
+        let carried = &after.entries_for(Moment::TurnStarted)[0];
+        assert_eq!(after.verdict(carried, &answers), Verdict::Ask);
     }
 
     /// S12: a yes is put once in a session, and a second turn of it fires the hook with no

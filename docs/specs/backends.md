@@ -1537,7 +1537,7 @@ read as the table says.
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
 | `language`, `retentionDays` | home layer alone; any other layer naming one is ignored and reported the same way |
-| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto`, and `doctor` says so where it names it ([AUTO-1](auto-mode.md#AUTO-1)) |
+| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)) or for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)), and `doctor` says so where it names either |
 | `webSearch.keyFile`, `webSearch.env` | home layer, and the file `--settings` names; a project or local layer naming either is ignored and reported, and the rest of that layer's `webSearch` block is read as before ([WEBSEARCH-6](tools/web-search.md#WEBSEARCH-6)) |
 | `limit` | home layer, and the file `--settings` names, decide it as they would any key; a project or local layer may only narrow what they settled on (below) |
 | `updateCheck` | the same as `limit`: a project or local layer may turn it off and may not turn it on over the person's `false` |
@@ -2285,9 +2285,12 @@ prompt and differ about tenfold in money and in latency. Without the split, BACK
 requirement whose effect nothing can observe, and a regression in it costs an order of magnitude
 while every figure reported stays where it was.
 
-**Summed rather than kept per round.** A turn's first round writes the prefix that its later rounds
-read back, so the round that pays and the rounds that profit are different rounds. One round's
-figure reports one or the other.
+**Summed in the totals, and stated per request in the stream.** A turn's first round writes the
+prefix that its later rounds read back, so the round that pays and the rounds that profit are
+different rounds, and one round's figure reports one or the other. The session record and the
+status panel hold the totals. The `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)) also
+holds each finished request's own input, output, cache read and cache written figures, which a
+caller reads to tell the request that wrote a prefix from the requests that read it back.
 
 **Zero is silence, not a miss.** Both figures at zero says a service that reports nothing about a
 cache exactly as much as it says a round whose cache missed, and nothing here distinguishes them.
@@ -6110,12 +6113,13 @@ cancel kills it rather than asking it to stop.
   suggests, and a miss looks identical to a service that reports nothing: the reply carries a zero
   read either way.
   Neither figure says when the last request was, so nothing can distinguish a prefix that expired
-  from one that was never established. A request does not record the time since the previous one
-  or its own read and write figures, and this is left unbuilt: a measurement run can capture them
-  outside the code, and nothing a request does depends on them.
+  from one that was never established. A request does not record the time since the previous one,
+  and nothing a request does depends on it. A request's own cache read and write figures are in the
+  `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)).
 
-  The tools entry can miss inside its lifetime for a reason that is not found, and no request
-  records its own cache read and write, so such a miss cannot be told from an entry that expired.
+  The tools entry can miss inside its lifetime for a reason that is not found. The usage event
+  holds each request's own read and write, so the request that missed is found, and no field
+  records the time since the previous request.
 
 - **The aichat endpoint Brave runs reports nothing about a cache, so BACKEND-31 measures nothing
   there.** That server does not answer `include_usage` with an OpenAI `usage` block at all: it sends

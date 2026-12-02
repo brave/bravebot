@@ -1469,6 +1469,52 @@ fn a_write_step_carries_its_counts_and_the_file_it_landed_on() {
     assert!(counted[0].landed.ends_with("in.md"), "{:?}", counted[0]);
 }
 
+/// Issue 3477: a write step of a manifest that changed a file carries the whole old and new text
+/// of the file, as a `write_file` call of a turn does. The regression it rejects is a step that
+/// finishes with counts and no texts, which leaves the editor no diff to draw.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_write_step_carries_the_old_and_new_text_of_the_file() {
+    let scratch = Scratch::new("write-step-texts");
+    std::fs::write(scratch.path.join("in.md"), "raw text").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve(vec![
+        any_shape(),
+        plan(json!([
+            {"capability": "FILE_READ", "args": {"path": "in.md", "out_slot": "raw"}},
+            {"capability": "TRANSFORM", "args": {"reads": ["raw"], "instruction": "shout", "out_slot": "loud"}},
+            {"capability": "FILE_WRITE", "args": {"path": "in.md", "from_slot": "loud"}},
+        ])),
+        processor_reply("RAW TEXT"),
+    ]);
+    let config = config_for(&endpoint);
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("shout in.md"),
+        skipping_permissions!(),
+        &mut reporter,
+        &mut sink,
+        TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("the run");
+
+    let texted: Vec<_> = reporter
+        .finished
+        .iter()
+        .filter_map(|call| call.texts.as_ref())
+        .collect();
+    assert_eq!(texted.len(), 1, "{:?}", reporter.finished);
+    assert_eq!(texted[0].old.as_deref(), Some("raw text"));
+    assert_eq!(texted[0].new, "RAW TEXT");
+}
+
 /// MANIFEST-10, PROMPT-1: the line a step shows while it runs spells the file it names as the
 /// summary, the question and the record do, and is not marked as a file name a second time.
 #[test]

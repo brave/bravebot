@@ -1,0 +1,26 @@
+{
+  "name": "host-a-send-cut-off-names-the-message-id-it-went-out-under",
+  "description": "A send whose answer is lost with the connection fails as unknown, naming its message id; one answered internal is unknown too; a refusal is a rejection.",
+  "steps": [
+    {"start": "a", "call": "createSession", "args": {"workspace": "work"}},
+    {"expectRequest": "info", "method": "agent.info", "params": {}},
+    {"send": [{"id": "$info", "ok": {"build": "build-1", "version": "0.24.0", "configured": true, "defaultModel": "stub-model", "capabilities": {"sessionView": {"version": 1, "start": "session.view.start", "scope": "fresh_session", "approvals": ["confirm", "run", "fetch", "ask"], "resync": "session.view.resync", "retainedRows": 256}, "actionTargets": {"version": 1, "questionIds": "session", "cancel": "expected_target", "trust": "once"}}}}]},
+    {"expectRequest": "new", "method": "session.new", "params": {"directory": "/work"}},
+    {"send": [{"id": "$new", "ok": {"session": "s1"}}]},
+    {"expectRequest": "view", "method": "session.view.start", "params": {"session": "s1", "version": 1}},
+    {"send": [{"event": "session.view.initial", "session": "s1", "data": {"sequence": 0, "turn": 1, "target": 1, "status": "running", "pending": null, "rows": []}}, {"id": "$view", "ok": {"version": 1}}]},
+    {"await": "a", "bindSession": "a"},
+    {"start": "busy", "call": "send", "session": "a", "args": {"text": "hello"}},
+    {"expectRequest": "busy", "method": "turn.send", "params": {"session": "s1", "prompt": "hello", "messageId": "$fresh"}},
+    {"send": [{"id": "$busy", "error": {"code": "busy", "message": "a turn is running"}}]},
+    {"await": "busy", "error": {"name": "RpcError", "code": "busy", "outcome": "rejected"}},
+    {"start": "internal", "call": "send", "session": "a", "args": {"text": "hello"}},
+    {"expectRequest": "internal", "method": "turn.send", "params": {"session": "s1", "prompt": "hello", "messageId": "$fresh"}},
+    {"send": [{"id": "$internal", "error": {"code": "internal", "message": "bridge failed"}}]},
+    {"await": "internal", "error": {"name": "UnknownSendError", "code": "internal", "outcome": "unknown", "messageIdOf": "internal"}},
+    {"start": "lost", "call": "send", "session": "a", "args": {"text": "hello"}},
+    {"expectRequest": "lost", "method": "turn.send", "params": {"session": "s1", "prompt": "hello", "messageId": "$fresh"}},
+    {"closeTransport": "eof"},
+    {"await": "lost", "error": {"name": "UnknownSendError", "code": "agent_gone", "outcome": "unknown", "messageIdOf": "lost"}}
+  ]
+}

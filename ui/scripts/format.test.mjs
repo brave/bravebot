@@ -38,3 +38,30 @@ test('a long path loses its middle, never its filename', () => {
   assert.equal(windows.length, 30)
   assert.ok(windows.endsWith('\\important-report.ts'))
 })
+
+test('a memory path keeps the segment that names its definition', () => {
+  const { middleTruncateKeeping } = load('src/renderer/truncate.ts')
+  const path = '/Users/example/work/.bravebot/agent-memory/reviewer/MEMORY.md'
+  assert.equal(middleTruncateKeeping(path, 80), path)
+  const cut = middleTruncateKeeping(path, 32)
+  assert.equal(cut.length, 32)
+  assert.ok(cut.endsWith('/reviewer/MEMORY.md'), cut)
+  assert.ok(cut.startsWith('/Users/'), cut)
+  // Where the two segments do not fit, the filename is still kept.
+  const tight = middleTruncateKeeping(path, 16)
+  assert.equal(tight.length, 16)
+  assert.ok(tight.endsWith('MEMORY.md'), tight)
+})
+
+test('a path is cut to the width it is given, not a count of characters', () => {
+  const { fitPath } = load('src/renderer/truncate.ts')
+  const path = '/Users/example/work/.bravebot/agent-memory/reviewer/MEMORY.md'
+  // One unit a character: the longest cut that fits is exactly as long as the width.
+  for (const width of [24, 40, 61]) {
+    const cut = fitPath(path, (text) => text.length <= width)
+    assert.equal(cut.length, width, `width ${width}`)
+    assert.ok(cut.endsWith('MEMORY.md'))
+  }
+  assert.equal(fitPath(path, (text) => text.length <= 200), path)
+  assert.ok(fitPath(path, (text) => text.length <= 40).endsWith('/reviewer/MEMORY.md'))
+})

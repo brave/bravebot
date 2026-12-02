@@ -146,6 +146,7 @@ mode-accept-edits = ⏵ modifications acceptées
 mode-plan = ⏸ mode plan
 mode-bypass = ⏵⏵ permissions contournées
 mode-auto = ⏵⏵ mode automatique
+mode-accept-runs = ⏵⏵ modifications et exécutions acceptées
 
 cli-options-heading = Options :
 cli-option-file = Inclure un fichier de l'espace de travail comme contexte (répétable)
@@ -694,6 +695,9 @@ doctor-settings-ask-idle-ignored =
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
 doctor-settings-start-in-auto-ignored =
     permissions.startInAuto dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-slash-commands-ignored =
+    acp.slashCommands dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
 # Un nom de run.scrubEnv peut empêcher une restriction de s'appliquer à un programme autant qu'un
 # secret de lui parvenir : la liste d'une copie de travail n'est pas lue et ses noms ne retirent rien.
@@ -2381,8 +2385,11 @@ run-remember-every-session =
 # l'enregistrement. Le nom sous la première ligne est la portée en mots, et les deux lignes suivantes
 # disent ce qu'elle couvre et ce qui reste fixe.
 run-remember-scope-explained = s : ne plus rien demander pour cela, dans ce répertoire, à partir de maintenant :
-run-remember-scope-read-covers = elle couvre l'affichage d'une pull request ou d'une issue et la lecture du diff et des vérifications d'une pull request, avec n'importe quel numéro
+run-remember-scope-read-covers = elle couvre l'affichage et la liste des pull requests et des issues, et la lecture du diff, des vérifications, des fichiers, des revues et des commentaires d'une pull request et des commentaires d'une issue, avec n'importe quel numéro
+run-remember-scope-runs-covers = elle couvre la liste des exécutions de workflow, des versions et des étiquettes du dépôt
+run-remember-scope-triage-covers = elle couvre la fermeture et la réouverture d'une pull request ou d'une issue, avec n'importe quel numéro
 run-remember-scope-read-fixed = tout le reste est toujours demandé : un autre dépôt, une autre option, et tout ce qui écrit
+run-remember-scope-triage-fixed = tout le reste est toujours demandé : un autre dépôt, une autre option, les commentaires, les revues, les modifications et les fusions
 run-remember-scope-one-entry = elle est enregistrée comme une seule entrée dans le même fichier, et supprimer cette ligne reprend tout
 run-pattern-varies =
     ces arguments diffèrent de ceux qui vous ont déjà été soumis : aucune touche ici n'arrête la question
@@ -2396,6 +2403,8 @@ run-yes = l'exécuter
 run-always = toujours pour cette session
 run-remember = s'en souvenir
 run-remember-scope-read-pull-requests-and-issues = lire les pull requests et les issues de { $repository }
+run-remember-scope-read-runs-and-releases = lire les exécutions et les versions de { $repository }
+run-remember-scope-triage-pull-requests-and-issues = fermer et rouvrir les pull requests et les issues de { $repository }
 run-no = ne pas l'exécuter
 run-unseen =
     { $count ->
@@ -2800,6 +2809,8 @@ status-trusted-commands = Commandes fiables
 status-trusted-commands-note = exécutées sans rien demander, et leur sortie est fiable
 status-command-in = dans { $directory }
 scope-read-pull-requests-and-issues = Lire les pull requests et les issues de { $repository }
+scope-read-runs-and-releases = Lire les exécutions et les versions de { $repository }
+scope-triage-pull-requests-and-issues = Fermer et rouvrir les pull requests et les issues de { $repository }
 status-remembered = Lignes mémorisées
 status-remembered-note =
     exécutées sans rien demander dans ce répertoire, et leur sortie reste en quarantaine
@@ -2913,6 +2924,7 @@ turn-cancelled = tour { $turn } annulé
 ## Reprendre une session qui tournait ailleurs, ou sur autre chose
 
 session-reopen-failed = impossible de rouvrir { $directory } : { $problem }
+session-reopen-not-the-recorded-directory = ce nom ne mène plus au répertoire que cette session avait ajouté, il n'a donc pas été ouvert
 session-checkout-not-restored =
     { $count ->
         [one] le checkout { $ids } était gardé par cette session mais n'est plus où il a été créé, il n'est donc pas listé
@@ -3368,8 +3380,11 @@ session-cd-needs-a-path = /cd demande un répertoire, comme /cd ~/projets/autre
 session-directory-changed = travail désormais dans { $directory }, et approuvé pour cette session
 # Le mode où se trouvait la personne, retiré par une couche de réglages du répertoire où elle est allée.
 session-bypass-made-unreachable = permissions.bypassUnreachable est défini ici : le contournement est désactivé et la session demande de nouveau
+# Dit quand /sandbox a quitté off alors que la session acceptait les exécutions, qui ne répond qu'aux lignes que le bac à sable ne confine pas.
+session-accept-runs-left-for-the-sandbox = les programmes sont de nouveau confinés : la session n'accepte plus les exécutions et demande de nouveau
 session-bg-auto = /bg est refusé en mode automatique, car une session que personne ne regarde n'a personne à qui poser la question lorsque le classificateur ne l'autorise pas. Passez d'abord dans un autre mode, ou utilisez une exécution unique.
 session-bg-bypass = /bg est refusé en contournement, car une session que personne ne surveille ne tourne pas dans un mode qui répond à toutes les questions. Changez de mode d'abord, ou utilisez une exécution ponctuelle.
+session-bg-accept-runs = /bg est refusé quand les exécutions sont acceptées, car personne ne verrait les commandes qu'une session que personne ne surveille a lancées sans demander. Changez de mode d'abord, ou utilisez une exécution ponctuelle.
 session-bg-option-lost = /bg est refusé, car cette session a été démarrée avec { $flag }, que la session en arrière-plan ne reçoit pas. Démarrez une session sans cette option pour utiliser /bg.
 session-bg-sandbox-moved = /bg est refusé, car /sandbox a placé cette session en mode { $mode }, et une session en arrière-plan démarre en mode { $settled }. Lancez /sandbox { $settled } d'abord pour utiliser /bg.
 session-bg-keeps-nothing-running = /bg est refusé tant qu'une boucle, un objectif ou une surveillance est en cours, car la session en arrière-plan ne l'exécuterait pas. Arrêtez-le d'abord.
@@ -3517,6 +3532,9 @@ crash-reports-notice =
     votre système d'exploitation et la ligne du code source de bravebot qui a échoué, jamais vos
     invites, vos fichiers ni vos clés. Pour l'éviter, lancez /crash-reports off, mettez crashReports
     à false dans votre fichier de réglages, ou définissez BRAVEBOT_CRASH_REPORTS=0.
+acp-command-compact = raccourcit la conversation
+acp-command-compact-hint = ce qu'il faut garder en priorité (facultatif)
+acp-command-status = affiche l'état de la session
 usage-ping-notice =
     une fois par jour, bravebot envoie à Brave un signal d'utilisation anonyme : la version, votre
     système d'exploitation, la façon dont bravebot a été installé, l'interface et le type de service
@@ -4545,6 +4563,7 @@ open-takes =
     /open liste les liens de la dernière réponse, /open <numéro>, /open <adresse> ou /open <chemin>
     en ouvre un, et /open edit <numéro> ou /open edit <chemin> ouvre un fichier dans votre éditeur
 panel-session = Session
+panel-worktree = Arbre de travail
 panel-model = Modèle
 panel-goal = Objectif
 panel-goal-paused = suspendu
@@ -4869,7 +4888,7 @@ cli-doctor-sandbox-takes-nothing-else = doctor --sandbox-check n'accepte aucun a
 doctor-sandbox-not-here = doctor --sandbox-check exécute des programmes dans le bac à sable sous Linux et macOS. Cette plateforme confine les programmes autrement, et les flux de travail n'y sont pas exécutés.
 doctor-sandbox-cannot-confine = Cette machine ne peut pas confiner un programme, il n'y a donc rien à vérifier. bravebot doctor indique le confinement qu'il peut appliquer.
 doctor-sandbox-no-place = Il n'y a pas de répertoire d'état où exécuter les flux de travail. bravebot doctor indique quelles variables en nomment un.
-doctor-sandbox-temporary = Le répertoire d'état { $path } se trouve sous le répertoire temporaire, où le bac à sable laisse écrire tout programme, si bien qu'une écriture refusée ne pourrait pas être distinguée d'une écriture permise. Déplacez le répertoire d'état.
+doctor-sandbox-temporary = Le répertoire d'état { $path } est le répertoire temporaire, se trouve sous lui ou le contient. Le bac à sable laisse tout programme écrire dans le répertoire temporaire, si bien qu'une écriture refusée n'y pourrait pas être distinguée d'une écriture permise. Déplacez le répertoire d'état ou le répertoire temporaire.
 doctor-sandbox-io = Impossible de préparer { $path } : { $detail }
 doctor-sandbox-passed = réussi
 doctor-sandbox-failed = ÉCHEC

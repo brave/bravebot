@@ -45,7 +45,7 @@ class CheckTargets(unittest.TestCase):
         self.log = self.root / "calls"
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         CALL_LOG=str(self.log), FAIL_COMMAND="", TEST_PLATFORM="Darwin")
-        for name in ("pnpm", "node", "xvfb-run", "python3", "cargo"):
+        for name in ("pnpm", "node", "xvfb-run", "python3", "cargo", "rustup"):
             tool = self.bin / name
             tool.write_text('#!/bin/sh\ncommand="$(basename "$0") $*"\n'
                             'printf "%s\\n" "$command" >> "$CALL_LOG"\n'
@@ -203,13 +203,13 @@ class CheckTargets(unittest.TestCase):
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
 
-    def test_the_mobile_gate_builds_the_client_before_the_app_checks_and_preserves_each_failure(self):
-        """The app resolves the client through its built dist, so a client that fails to build
-        must stop the gate before the app is type-checked or tested."""
-        commands = ["pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts",
-                    "pnpm --dir packages/agent-client run build",
-                    "pnpm --dir mobile install --frozen-lockfile --ignore-scripts",
-                    "pnpm --dir mobile run check"]
+    def test_the_mobile_gate_checks_every_phone_target_and_stops_at_the_first_that_fails(self):
+        """Each phone target is checked in turn, so a target that fails must fail the gate and stop
+        the targets after it, rather than leave the last target's result as the gate's."""
+        targets = ["aarch64-linux-android", "x86_64-linux-android", "aarch64-apple-ios",
+                   "aarch64-apple-ios-sim"]
+        commands = ["rustup target add " + " ".join(targets)] + [
+            f"cargo check --locked -p bravebot-view-wire -p bravebot-session-client --target {target}" for target in targets]
         for failing in ("", *commands):
             with self.subTest(failing=failing):
                 result = self.run_make("check-mobile", FAIL_COMMAND=failing)
@@ -255,7 +255,6 @@ class CheckTargets(unittest.TestCase):
                     "pnpm --dir ui install --frozen-lockfile --lockfile-only",
                     "pnpm --dir docs/website install --frozen-lockfile --lockfile-only",
                     "pnpm --dir packages/agent-client install --frozen-lockfile --lockfile-only",
-                    "pnpm --dir mobile install --frozen-lockfile --lockfile-only",
                     "python3 contrib/check-pnpm-lockfiles.py"]
         for failing in ("", *commands):
             with self.subTest(failing=failing):

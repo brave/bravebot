@@ -446,9 +446,9 @@ fn pair(id: &str, state: &str) -> (String, String) {
 }
 
 /// VIEW-35: a delegate crosses as the whole list of agents, sent each time one starts or ends. An
-/// agent is its number in the driver's own spelling, its kind, the task the planner gave it and its
-/// state, and the event carries the counts. It carries neither the driver's note, nor what the
-/// delegate reported, nor anything it printed.
+/// agent is its number in the driver's own spelling, its kind, the task the planner gave it, its
+/// state and the driver's note once it has finished (null before), and the event carries the
+/// counts. It carries neither what the delegate reported nor anything it printed.
 #[test]
 fn a_delegate_crosses_in_the_agents_event_carrying_none_of_its_lines() {
     use bravebot_agent::report::Reported;
@@ -478,26 +478,88 @@ fn a_delegate_crosses_in_the_agents_event_carrying_none_of_its_lines() {
         sent,
         vec![
             serde_json::json!({ "started": 1, "working": 1, "agents": [
-                { "id": "d1", "kind": "checker", "task": "run the tests", "state": "working" } ] }),
+                { "id": "d1", "kind": "checker", "task": "run the tests", "state": "working",
+                  "note": null } ] }),
             serde_json::json!({ "started": 2, "working": 2, "agents": [
-                { "id": "d1", "kind": "checker", "task": "run the tests", "state": "working" },
-                { "id": "d2", "kind": "reader", "task": "read the spec", "state": "working" } ] }),
+                { "id": "d1", "kind": "checker", "task": "run the tests", "state": "working",
+                  "note": null },
+                { "id": "d2", "kind": "reader", "task": "read the spec", "state": "working",
+                  "note": null } ] }),
             serde_json::json!({ "started": 2, "working": 1, "agents": [
-                { "id": "d1", "kind": "checker", "task": "run the tests", "state": "working" },
-                { "id": "d2", "kind": "reader", "task": "read the spec", "state": "finished" } ] }),
+                { "id": "d1", "kind": "checker", "task": "run the tests", "state": "working",
+                  "note": null },
+                { "id": "d2", "kind": "reader", "task": "read the spec", "state": "finished",
+                  "note": "d2 finished: a note" } ] }),
             serde_json::json!({ "started": 2, "working": 0, "agents": [
-                { "id": "d1", "kind": "checker", "task": "run the tests", "state": "failed" },
-                { "id": "d2", "kind": "reader", "task": "read the spec", "state": "finished" } ] }),
+                { "id": "d1", "kind": "checker", "task": "run the tests", "state": "failed",
+                  "note": "d1 failed" },
+                { "id": "d2", "kind": "reader", "task": "read the spec", "state": "finished",
+                  "note": "d2 finished: a note" } ] }),
         ],
-        "the list named the wrong agent, or carried more than id, kind, task and state"
+        "the list named the wrong agent, or carried more than id, kind, task, state and note"
     );
     let text = serde_json::to_string(&sent).expect("serialises");
-    for private in ["a note", "a report the planner reads", "d1 failed"] {
-        assert!(
-            !text.contains(private),
-            "the agents event carried {private:?}"
-        );
-    }
+    assert!(
+        !text.contains("a report the planner reads"),
+        "the agents event carried what the delegate reported"
+    );
+}
+
+/// GROUND-3, VIEW-35: the driver's note, with the commands and writes it counted, goes to the
+/// agent that finished, matched by its number, when delegates finish out of order and when a
+/// number is used again. An agent that already ended keeps its own note.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_finished_delegates_note_lands_on_its_own_agent() {
+    use bravebot_core::delegate::DelegateId;
+
+    let first = "d1 finished: it ran 2 commands and made 1 write in the project and 1 in the \
+                 session directory";
+    let second = "d2 finished: it ran 1 command and made 0 writes in the project";
+    let again = "d1 finished: it ran 0 commands and made 3 writes in the project";
+
+    let (mut reporter, events) = harness();
+    reporter.delegate_started(delegation(1, "checker", "first"));
+    reporter.delegate_started(delegation(2, "reader", "second"));
+    reporter.delegate_finished(DelegateId::nth(2), second.into(), false, None);
+
+    let sent = rosters(&events);
+    let last = sent.last().expect("a list was sent");
+    assert_eq!(last["agents"][0]["note"], serde_json::Value::Null);
+    assert_eq!(last["agents"][1]["note"], second);
+
+    reporter.delegate_finished(DelegateId::nth(1), first.into(), false, None);
+    reporter.delegate_started(delegation(1, "writer", "again"));
+    reporter.delegate_finished(DelegateId::nth(1), again.into(), false, None);
+
+    let sent = rosters(&events);
+    let last = sent.last().expect("a list was sent");
+    let notes: Vec<&str> = last["agents"]
+        .as_array()
+        .expect("a list of agents")
+        .iter()
+        .map(|a| a["note"].as_str().expect("every agent has finished"))
+        .collect();
+    assert_eq!(
+        notes,
+        vec![first, second, again],
+        "a note went to the wrong agent"
+    );
+}
+
+/// GROUND-3, VIEW-35: an agent marked failed because its turn ended never got a note from the
+/// driver, so its note crosses as null.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_agent_cut_off_by_the_end_of_its_turn_has_no_note() {
+    let (mut reporter, events) = harness();
+    reporter.delegate_started(delegation(1, "checker", "left running"));
+    reporter.turn_ended();
+
+    let sent = rosters(&events);
+    let last = sent.last().expect("a list was sent");
+    assert_eq!(states(last), vec![pair("d1", "failed")]);
+    assert_eq!(last["agents"][0]["note"], serde_json::Value::Null);
 }
 
 /// VIEW-35: a delegate finishing before an earlier one is matched by its number and not by

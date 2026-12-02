@@ -1182,6 +1182,28 @@ session record is edited. The alternative is to match a rendering of the tree, w
 revoke for one tree remove the entry for another that renders alike
 ([RUN-9](../../docs/specs/tools/run.md#RUN-9)).
 
+#### Memories
+
+`memory.list` takes `session` and returns `{ memories, left }`, the listing the terminal's
+`/memory` draws ([MEMORY-12](../../docs/specs/definition-memory.md#MEMORY-12)), from the same
+function, `bravebot_agent::agents::memories_with_left`. The definitions are resolved as a turn
+starting now resolves them, and the map is the session's with the untrusted-memory record applied.
+No memory file is read.
+- Each `memories` entry is `{ name, path, standing, recorded }` for a definition that keeps a
+  memory. `path` is absolute, under the resolved working directory, spelled as `permissions.list`
+  spells a path, with no `~` for the home directory.
+- `standing` is `withheld` where the map does not trust the path, whatever is on disk; `notRead`
+  where the path is trusted and is a link, is reached through one or is not a file; `empty` where
+  it is trusted and nothing is there; and `kept` where it is trusted and a file is there.
+- `recorded` is true where the record of memories a write left untrusted names the path, which is
+  then the reason a `withheld` memory is withheld.
+- `left` names the definitions that keep no memory because the working directory is the home
+  directory, so their memory would be under the state directory.
+
+It refuses with `no_such_session` for an unknown handle, and with `turn_in_flight` while a turn
+holds the session's state. It reads, writes, grants and revokes nothing. A client of the host may
+not call it.
+
 ### 7.3 Trust and diagnostics
 
 #### Connectors
@@ -1445,6 +1467,21 @@ call that asked none, which is nearly every call: only a confined check and a pr
 own round ask one. A client has no clock on a tool call, so without it a call that was slow
 because a model was slow is indistinguishable from a slow program. A wait under a second
 arrives as `0` and is not worth drawing.
+
+`writtenText` is `{ "old": …, "new": … }`, the whole text of the file a write landed on and the text
+it left (`old` is `null` for a file the write created). It is on a `tool.finished` only, only for a
+write that landed, and is absent where the write failed, was refused or changed nothing, where the
+file it replaced was not valid UTF-8 and where
+either side is over 262144 bytes. It is released for the screen with `changes`, and is the whole
+file where `changes` is the condensed hunks, so it is more than a terminal draws. A client that
+draws a diff of the file draws it. The session view does not keep it in the row of the call, and
+nothing is released to the model by it.
+
+`output` is `{ "lines": […], "total": N }`, what a command printed: the lines the engine kept (at
+most 2000, each cut to 400 characters, the last ones) and how many there were. It is on the
+`tool.finished` of a call a command produced, for a failed command as well, and is absent for
+every other call. It is released for the screen by the release that gives the terminal its lines
+and is not what the model is told. The session view does not keep it in the row of the call.
 
 `check.started` and `check.finished` bracket a confined check that runs *inside* a call
 already reported, over `lines` of quarantined content, or over one `file` that is a

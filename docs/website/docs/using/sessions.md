@@ -350,9 +350,13 @@ is in [the mouse](transcript.md#what-a-click-does). It holds
 
 - the session's name, with a GitHub pull request or issue address in it shown as
   `brave/bravebot#1975` and still a link to the address in a terminal that supports links,
-  its directory and its branch, and below them its id over two rows, the one
+  its branch, and below them its id over two rows, the one
   `bravebot --resume`, `--fork` and `/resume` take, so you can resume or fork a running session from
   another terminal without `/status`; it appears once the session has been saved,
+- a Worktree section with the directory the session works out of, written from `~`, over as many
+  rows as it takes and never cut with an ellipsis. It is not a link or a click target, and copying it
+  across its rows gives one path with no line break. It is left out while the session has no
+  directory,
 - the model you chose and the effort level in force. A model your configuration names is drawn by the
   name the `/model` picker gives it, with the service after a tier's name, as `Sonnet (Bedrock)`, rather
   than by the inference-profile ARN a Bedrock tier is requested by; `/status` draws it the same way and

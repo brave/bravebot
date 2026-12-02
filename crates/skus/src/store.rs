@@ -328,32 +328,30 @@ fn prepare_directory(path: &Path) -> Result<(), StoreError> {
     })
 }
 
-/// Create `path`, empty, reachable by the account this process runs as and by no other.
+/// Create `path`, empty, reachable by the account this process runs as and by no other, failing with
+/// `AlreadyExists` if the name is taken.
 ///
 /// Created 0600 before anything is written to it, rather than written and then chmod'ed: the other
-/// order leaves the secret world-readable for the moment in between.
+/// order leaves the secret world-readable for the moment in between. A name that is taken is refused,
+/// a link included and a dangling one too, and is never opened, so a link planted where a temporary
+/// is about to be made is not written through.
 ///
 /// Public because this is the one crate whose root may name the Win32 calls the Windows version
 /// makes, and the gateway keys `bravebot auth login gateway` stores are a bearer token too.
 #[cfg(unix)]
 pub fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    use std::os::unix::fs::PermissionsExt;
 
-    let file = std::fs::OpenOptions::new()
+    // New whenever this succeeds, so there is no earlier mode to narrow.
+    std::fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
-        .open(path)?;
-    // The mode above is asked for as the file is created and says nothing about one already there,
-    // which is what a temporary a killed write left behind is. Narrowed after the open and before
-    // the write, so the file is private before it holds a token.
-    let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
-    Ok(file)
+        .open(path)
 }
 
-/// Create `path`, empty, reachable by the account this process runs as and by no other.
+/// Create `path`, empty, reachable by the account this process runs as and by no other, failing with
+/// `AlreadyExists` if the name is taken.
 ///
 /// Windows has no mode, so what says the same thing is an access-control list, and the list is asked
 /// for as the file is created rather than set afterwards: the other order leaves the secret readable
@@ -397,43 +395,131 @@ pub fn create_private(_path: &Path) -> std::io::Result<std::fs::File> {
     ))
 }
 
+/// How many names [`create_temporary_with`] tries before it gives up.
+///
+/// A name's random component is not one another process can compute, so a name that is taken was
+/// planted on purpose and not a collision. Giving up after a few costs a stage that fills names
+/// with links a failed write and nothing else.
+const TEMPORARY_ATTEMPTS: usize = 16;
+
+/// The name of the next temporary beside `destination`: its file name, a random component of 32
+/// hexadecimal digits, and `.tmp`.
+///
+/// Built as an OS string: a name that is not UTF-8 stays the name it is, so two such names do not
+/// share a temporary. The component comes from the operating system's random source, and not from
+/// the process number or a count, which another process can read or guess.
+fn temporary_name(destination: &Path) -> PathBuf {
+    let mut random = [0u8; 16];
+    crate::fill_random(&mut random);
+    let mut name = destination.file_name().unwrap_or_default().to_os_string();
+    name.push(".");
+    name.push(
+        random
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>(),
+    );
+    name.push(".tmp");
+    destination.with_file_name(name)
+}
+
+/// Create a file beside `destination` that no other process had made, with `open`, and return its
+/// name with the file open for writing.
+///
+/// `open` refuses a name that is taken with `AlreadyExists`, and a taken name is replaced by another
+/// up to [`TEMPORARY_ATTEMPTS`] times before the error is returned.
+fn create_temporary_with(
+    destination: &Path,
+    open: impl Fn(&Path) -> std::io::Result<std::fs::File>,
+) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let mut last = None;
+    for _ in 0..TEMPORARY_ATTEMPTS {
+        let name = temporary_name(destination);
+        match open(&name) {
+            Ok(file) => return Ok((name, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => last = Some(err),
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
+}
+
 /// Fill a temporary beside `destination` with `fill` and rename it over, removing the temporary
 /// when any step fails.
 ///
 /// The temporary holds tokens, so one left by a failed write (a full disk, for one) would stay in
-/// the directory, and each failing process would leave another named for its id.
+/// the directory, and each failing process would leave another beside it. It is created by
+/// [`create_private`], which refuses a name that is taken, a link included, under a name from
+/// [`temporary_name`] that a stage which can write the directory cannot predict, so a link planted
+/// there is not written through.
 pub(crate) fn write_through(
     destination: &Path,
     fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Result<(), StoreError> {
-    // Built as an OS string: a name that is not UTF-8 stays the name it is, so two such names do not
-    // share a temporary.
-    let mut name = destination.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.tmp", std::process::id()));
-    let temporary = destination.with_file_name(name);
-    let placed = stage_and_rename(&temporary, destination, fill);
+    let unusable = |detail: String| StoreError::Unusable { detail };
+
+    #[cfg(test)]
+    if refused::is_refused(destination) {
+        return Err(unusable(format!(
+            "{}: a test refused the write",
+            destination.display()
+        )));
+    }
+    let (temporary, mut file) = create_temporary_with(destination, create_private)
+        .map_err(|e| unusable(format!("{}: {e}", destination.display())))?;
+    let filled = fill(&mut file);
+    // Closed before the rename, which Windows refuses while a handle is still open on either name,
+    // and before the removal below, which it refuses for the same reason.
+    drop(file);
+    let placed = filled
+        .map_err(|e| unusable(format!("{}: {e}", temporary.display())))
+        .and_then(|()| {
+            std::fs::rename(&temporary, destination)
+                .map_err(|e| unusable(format!("{}: {e}", destination.display())))
+        });
     if placed.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
     placed
 }
 
-/// The steps of [`write_through`] that can fail, in order: create the temporary, fill it, rename it.
-fn stage_and_rename(
-    temporary: &Path,
-    destination: &Path,
-    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> Result<(), StoreError> {
-    let unusable = |detail: String| StoreError::Unusable { detail };
+/// Destinations a test has made refuse a write. A temporary has a name no test can stand something
+/// at, so a write that fails is had by refusing the file it is for.
+#[cfg(test)]
+pub(crate) mod refused {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
 
-    let mut file = create_private(temporary)
-        .map_err(|e| unusable(format!("{}: {e}", destination.display())))?;
-    fill(&mut file).map_err(|e| unusable(format!("{}: {e}", temporary.display())))?;
-    // Closed before the rename, which Windows refuses while a handle is still open on either name.
-    drop(file);
+    static DESTINATIONS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-    std::fs::rename(temporary, destination)
-        .map_err(|e| unusable(format!("{}: {e}", destination.display())))
+    /// Refuse writes to `destination` until the returned guard is dropped.
+    pub(crate) fn destination(destination: &Path) -> Guard {
+        DESTINATIONS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(destination.to_path_buf());
+        Guard(destination.to_path_buf())
+    }
+
+    pub(super) fn is_refused(destination: &Path) -> bool {
+        DESTINATIONS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|refused| refused == destination)
+    }
+
+    /// Writes are refused for as long as this is held.
+    pub(crate) struct Guard(PathBuf);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let mut held = DESTINATIONS.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(at) = held.iter().position(|refused| *refused == self.0) {
+                held.remove(at);
+            }
+        }
+    }
 }
 
 /// The Win32 calls behind the Windows [`create_private`], the only unsafe in this crate outside the
@@ -463,29 +549,27 @@ mod acl {
         TOKEN_QUERY, TOKEN_USER, TokenUser,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        OPEN_ALWAYS, WRITE_DAC,
+        CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, WRITE_DAC,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    /// Open `path`, creating it if it is not there, reachable by the account this process runs as and
-    /// by no other, and empty ready to be written.
+    /// Create `path`, failing with `AlreadyExists` if it is there, reachable by the account this
+    /// process runs as and by no other, and empty ready to be written.
     pub fn create_granted_to_this_account_only(path: &Path) -> Result<File> {
         let descriptor = SecurityDescriptor::of(&super::dacl_granting_only(&current_account()?))?;
         let file = open(path, &descriptor)?;
-        // The list asked for in the open is the list a file gets when the open creates it, and says
-        // nothing about one already there, which here is a temporary a killed write left behind
-        // carrying whatever the directory it was made in offers, an inheritable entry for `Users`
-        // included. So it is set again on the handle, before anything is written.
+        // The list asked for in the open is the list a file gets when the open creates it. It is
+        // set again on the handle before anything is written, so that what the file carries does not
+        // depend on how the platform merged the list with the directory's.
         descriptor.apply_to(&file)?;
-        // Emptied once the list is settled rather than by the open, so that nothing is written into
-        // a file whose list this could not settle.
-        file.set_len(0)?;
         Ok(file)
     }
 
-    /// Open `path` for writing, creating it if it is not there, asking for `descriptor` as it is
-    /// created.
+    /// Create `path`, which has to be new, asking for `descriptor` as it is created.
+    ///
+    /// `CREATE_NEW` fails when the name is taken, a link included and a dangling one too, as
+    /// `create_new` does elsewhere, so a link planted at the name of a temporary is not opened.
     #[allow(unsafe_code, reason = "calls `CreateFileW`")]
     fn open(path: &Path, descriptor: &SecurityDescriptor) -> Result<File> {
         let path = wide(path.as_os_str());
@@ -503,7 +587,7 @@ mod acl {
                 GENERIC_WRITE | WRITE_DAC,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 &attributes,
-                OPEN_ALWAYS,
+                CREATE_NEW,
                 FILE_ATTRIBUTE_NORMAL,
                 std::ptr::null_mut(),
             )
@@ -870,6 +954,177 @@ mod tests {
                 "the last good file was changed by a write that failed"
             );
         });
+    }
+
+    /// STATE-1: a link standing at the name the temporary used to have, which is its file's name and
+    /// this process's number, is not written through. A stage that may write the state directory
+    /// can read the number from `/proc` and plant the link, and a write that opened it with create
+    /// and truncate would empty the file it leads to, or make the one it leads to where there is none.
+    ///
+    /// Rejects: a temporary named from this process's number again, and `create_new` under that
+    /// name, which fails the write while the link stands. A truncating open under a random name is
+    /// rejected by `a_private_file_is_not_created_through_a_link_standing_at_its_name`, since no test
+    /// can stand a link at a random name.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_write_goes_through_no_link_planted_at_the_name_a_temporary_used_to_have() {
+        with_temp_home("planted", || {
+            let directory = path()
+                .expect("a path")
+                .parent()
+                .expect("a directory")
+                .to_path_buf();
+            std::fs::create_dir_all(&directory).expect("the directory");
+            let old_name = directory.join(format!("{FILE}.{}.tmp", std::process::id()));
+            let victim = directory.join("victim");
+            let absent = directory.join("absent");
+
+            std::fs::write(&victim, "keep").expect("a victim");
+            std::os::unix::fs::symlink(&victim, &old_name).expect("a link to a file");
+            save().expect("a write beside a link to a file");
+            assert_eq!(
+                std::fs::read_to_string(&victim).expect("the victim"),
+                "keep",
+                "a write went through a link planted at the old temporary name"
+            );
+            std::fs::remove_file(&old_name).expect("the link");
+
+            std::os::unix::fs::symlink(&absent, &old_name).expect("a link to nothing");
+            save().expect("a write beside a link to nothing");
+            assert!(
+                !absent.exists(),
+                "a write made the file a dangling link at the old temporary name led to"
+            );
+            assert_eq!(
+                std::fs::read(path().expect("a path")).expect("the file"),
+                b"{}"
+            );
+        });
+    }
+
+    /// The temporary of a write is not named from the process number, which another process can read
+    /// from `/proc`: each is the file's name, 32 hexadecimal digits and `.tmp`, and no two are alike.
+    /// A name made from the process number alone, or a count, fails the digits or the repetition.
+    ///
+    /// A component built from the process number, a counter or the clock and padded to 32 digits
+    /// passes those, so the halves are read as two 64-bit numbers too: such a component has a half
+    /// that is zero, constant or a few steps from the same half of the one before it, and a random
+    /// component has none of those but with a probability of about 2^-28.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_temporary_name_is_not_derived_from_the_process_number() {
+        let destination = Path::new("/state/sign-in.json");
+        let pid = std::process::id().to_string();
+        let mut seen = std::collections::HashSet::new();
+        let mut halves: Vec<(u64, u64)> = Vec::new();
+        for _ in 0..64 {
+            let name = temporary_name(destination);
+            assert_eq!(name.parent(), destination.parent());
+            let name = name
+                .file_name()
+                .expect("a name")
+                .to_string_lossy()
+                .into_owned();
+            let component = name
+                .strip_prefix("sign-in.json.")
+                .and_then(|rest| rest.strip_suffix(".tmp"))
+                .unwrap_or_else(|| panic!("{name} is not sign-in.json.<component>.tmp"));
+            assert_eq!(component.len(), 32, "{name}");
+            assert!(
+                component.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "{name} is not 32 hexadecimal digits"
+            );
+            assert_ne!(component, pid, "{name} is made from the process number");
+            assert!(seen.insert(name.clone()), "{name} was made twice");
+            let (first, second) = component.split_at(16);
+            halves.push((
+                u64::from_str_radix(first, 16).expect("hexadecimal"),
+                u64::from_str_radix(second, 16).expect("hexadecimal"),
+            ));
+        }
+        for pair in halves[..8].windows(2) {
+            let (first, second) = (pair[0], pair[1]);
+            assert!(
+                first.0.abs_diff(second.0) > 1 << 32,
+                "two names in a row share their first half or step it: {first:x?} {second:x?}"
+            );
+            assert!(
+                first.1.abs_diff(second.1) > 1 << 32,
+                "two names in a row share their second half or step it: {first:x?} {second:x?}"
+            );
+        }
+    }
+
+    /// A name that is taken makes the write try another, and a stage that takes every name it is
+    /// offered costs a failed write with `AlreadyExists` after as many tries as
+    /// `TEMPORARY_ATTEMPTS`. A writer that tried once would fail on a single planted name, and one
+    /// that tried without a bound would never return.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_taken_temporary_name_is_replaced_by_another_up_to_a_bound() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let taken_once = AtomicUsize::new(0);
+        let taken_always = AtomicUsize::new(0);
+        let destination = crate::testutil::scratch_dir("bravebot-skus-retry").join("sign-in.json");
+        let directory = destination.parent().expect("a directory");
+        let _ = std::fs::remove_dir_all(directory);
+        std::fs::create_dir_all(directory).expect("a directory");
+
+        let (name, _) = create_temporary_with(&destination, |path| {
+            if taken_once.fetch_add(1, Ordering::Relaxed) == 0 {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            create_private(path)
+        })
+        .expect("a second name was not tried");
+        assert_eq!(taken_once.load(Ordering::Relaxed), 2);
+        assert!(name.exists());
+
+        let refused = create_temporary_with(&destination, |_| {
+            taken_always.fetch_add(1, Ordering::Relaxed);
+            Err(std::io::ErrorKind::AlreadyExists.into())
+        })
+        .expect_err("every name was taken");
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(taken_always.load(Ordering::Relaxed), TEMPORARY_ATTEMPTS);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    /// A temporary is created, never opened: a name that is taken, a link included, is refused with
+    /// `AlreadyExists` and what the link leads to is not touched. An open that created and truncated
+    /// would empty the victim, or make the file a dangling link leads to.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_private_file_is_not_created_through_a_link_standing_at_its_name() {
+        let directory = crate::testutil::scratch_dir("bravebot-skus-exclusive");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a directory");
+        let victim = directory.join("victim");
+        std::fs::write(&victim, "keep").expect("a victim");
+        let to_a_file = directory.join("to-a-file");
+        let to_nothing = directory.join("to-nothing");
+        std::os::unix::fs::symlink(&victim, &to_a_file).expect("a link");
+        std::os::unix::fs::symlink(directory.join("absent"), &to_nothing).expect("a link");
+
+        for planted in [&to_a_file, &to_nothing] {
+            let refused = create_private(planted).expect_err("a taken name was opened");
+            assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        }
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert!(!directory.join("absent").exists(), "a link was followed");
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// The claim is a file in the state directory, so STATE-1 asks for it at 0600 as it is created.

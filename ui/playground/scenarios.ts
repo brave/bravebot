@@ -140,9 +140,9 @@ const WORKING: Described[] = [
   { id: 'agents', title: 'Delegates at work', run: working(async (s) => {
     s.emit('phase', { phase: 'planning' })
     s.emit('agents', { started: 3, working: 2, agents: [
-      { id: '1', kind: 'explore', task: 'Find every caller of Cache.open', state: 'finished' },
-      { id: '2', kind: 'review', task: 'Check the migration against the old schema', state: 'working' },
-      { id: '3', kind: 'tests', task: 'Write a regression test for the lock', state: 'working' },
+      { id: '1', kind: 'explore', task: 'Find every caller of Cache.open', state: 'finished', note: 'd1 finished: it ran 2 commands and made 0 writes in the project' },
+      { id: '2', kind: 'review', task: 'Check the migration against the old schema', state: 'working', note: null },
+      { id: '3', kind: 'tests', task: 'Write a regression test for the lock', state: 'working', note: null },
     ] })
   }) },
   { id: 'busy', title: 'Todos, tokens and a running call', run: working(async (s) => {

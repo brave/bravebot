@@ -78,6 +78,7 @@ pub mod language;
 mod looking;
 mod loop_command;
 pub mod manifest;
+pub mod memories;
 pub mod mentions;
 pub mod models;
 mod open_loops;

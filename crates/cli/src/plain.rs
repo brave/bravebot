@@ -3010,14 +3010,15 @@ mod tests {
     /// that draws as nothing written out, says how many, and a yes approves.
     ///
     /// Rejects: a lines question that writes a bidirectional, zero-width or tag character to the
-    /// terminal as it is, one that leaves out the count sentence, and one that does not approve on a
-    /// yes.
+    /// terminal as it is, whether in an argv word or in the plugin's name, one that leaves out the
+    /// count sentence, one that counts the name's character wrongly, and one that does not approve
+    /// on a yes.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_plugin_hook_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them() {
         use bravebot_agent::confirm::{Confirmer, HookRequest};
         let request = HookRequest {
-            plugin: "demo".to_string(),
+            plugin: "de\u{200d}mo".to_string(),
             moment: "turn-started",
             argv: vec![
                 "/bin/echo".to_string(),
@@ -3034,14 +3035,15 @@ mod tests {
         assert_eq!(asking.confirm_hook(&request), Decision::Approve);
         let said = String::from_utf8(asking.output).expect("utf-8");
         assert!(
-            !said.contains(['\u{202e}', '\u{200b}', '\u{e0041}']),
+            !said.contains(['\u{202e}', '\u{200b}', '\u{200d}', '\u{e0041}']),
             "{said:?}"
         );
         for written in [
+            "de‹U+200D›mo",
             "2. ‹U+202E›gnirts",
             "3. a‹U+200B›b",
             "4. c‹U+E0041 A›d",
-            &t!(plugin_hook_hidden_characters, count = 3usize).to_string(),
+            &t!(plugin_hook_hidden_characters, count = 4usize).to_string(),
         ] {
             assert!(said.contains(written), "{written} in {said:?}");
         }

@@ -257,6 +257,14 @@ mutation: same_texts reads two different arguments as the same
 file: crates/core/src/compare.rs
 replace: let same = same_text(&a[at], &b[at]); => let same = true;
 
+mutation: RememberedArg::admits reads a number between two texts as admitting any argument
+file: crates/core/src/remembered.rs
+replace: crate::compare::is_number_between(before, after, seen) => true
+
+mutation: RememberedArg::admits reads a number between two texts as a plain number
+file: crates/core/src/remembered.rs
+replace: crate::compare::is_number_between(before, after, seen) => crate::compare::is_number(seen)
+
 mutation: RememberedStep::matches covers a step carrying an expansion
 file: crates/core/src/remembered.rs
 replace: expansions.is_empty() => true
@@ -709,6 +717,10 @@ replace: } else if self == Self::Machine { => } else if self == Self::Unconfined
 mutation: Approvals::rank ranks auto as bypassing
 file: crates/core/src/scope.rs
 replace: } else if self == Self::Auto { => } else if self == Self::Bypass {
+
+mutation: Approvals::rank ranks accepting runs as bypassing
+file: crates/core/src/scope.rs
+replace: } else if self == Self::AcceptRuns { => } else if self == Self::Bypass {
 
 mutation: Scope::covers lets a confined run line start unasked after the ceiling asked
 file: crates/core/src/scope.rs

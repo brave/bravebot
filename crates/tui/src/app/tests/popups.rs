@@ -803,6 +803,9 @@ fn draw_at(session: &mut Session, columns: u16, rows: u16) -> ratatui::buffer::B
 /// the context reading in it.
 fn a_small_frame_with_a_context() -> (Session, (u16, u16)) {
     let (mut session, _) = panel_with_a_context();
+    session.set_panel_sections(
+        crate::panel::Sections::default().toggled(crate::panel::Section::Worktree),
+    );
     let buffer = draw_at(&mut session, 100, 14);
     let cell = find_on(&buffer, &render::context_reading(&session));
     (session, cell)

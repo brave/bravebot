@@ -303,6 +303,10 @@ pub struct Output {
     /// Recorded on the slot by the turn loop, since only a slot minted from a command may be
     /// offered to the user for reading.
     pub printed_by: Option<crate::report::Command>,
+    /// The lines that command printed, released once for a screen by dispatch, so the turn loop's
+    /// report of the output and the finished call carry the same lines without a second release.
+    /// `Some` exactly where `printed_by` is.
+    pub printed: Option<crate::report::CommandOutput>,
     /// Which lines of a job's whole output this result holds and which references earlier looks at
     /// it became, where it is a look at a background job. Counts and driver-minted names only.
     pub look: Option<Look>,
@@ -1953,6 +1957,8 @@ struct Produced {
     changes: Vec<crate::diff::Change>,
     /// What the kernel counted for the diff behind `changes`, set where a write changed a file.
     written: Option<crate::report::Written>,
+    /// The whole old and new text of the file a write landed on, set with `written`.
+    texts: Option<crate::report::WrittenText>,
     /// Whether those lines are content nobody vouched for.
     untrusted: bool,
     /// Whether this call left a file on disk different from how it found it.
@@ -2025,6 +2031,8 @@ struct Produced {
     /// Recorded on the slot by the turn loop, because only a slot minted from a command may be
     /// offered to the user for reading.
     printed_by: Option<crate::report::Command>,
+    /// As [`Output::printed`], set once dispatch has released the lines.
+    printed: Option<crate::report::CommandOutput>,
     /// As [`Output::look`].
     look: Option<Look>,
     /// Whether the line ran unasked because a record already covers it.
@@ -2109,6 +2117,7 @@ impl Produced {
             told: None,
             changes: Vec::new(),
             written: None,
+            texts: None,
             untrusted: false,
             changed_a_file: false,
             wrote_in_the_session_directory: false,
@@ -2131,6 +2140,7 @@ impl Produced {
             inference_interval: None,
             unanswered: false,
             printed_by: None,
+            printed: None,
             look: None,
             covered_by_record: false,
             read_asked: false,
@@ -2376,6 +2386,11 @@ impl Produced {
 
     fn with_written(mut self, written: Option<crate::report::Written>) -> Self {
         self.written = written;
+        self
+    }
+
+    fn with_texts(mut self, texts: Option<crate::report::WrittenText>) -> Self {
+        self.texts = texts;
         self
     }
 
@@ -2927,6 +2942,11 @@ pub(crate) struct Reviewed {
     /// What the diff counted and where its rows stand, made with it. `None` for a write of a file
     /// that already existed and that left every line as it was.
     pub written: Option<crate::report::Written>,
+    /// The whole old and new text, released with the hunks, for a client that draws a diff of the
+    /// file. `Some` where `written` is, since both come from the one comparison, except for an
+    /// overwrite of a file whose bytes were not valid UTF-8: the old text is then unknown, and
+    /// sending the new text against an empty one would draw the whole file as added.
+    pub texts: Option<crate::report::WrittenText>,
     /// The whole comparison, for the prompt a person approves from.
     pub diff: Diff,
 }
@@ -2940,11 +2960,21 @@ pub(crate) struct Reviewed {
 /// afterwards would be counting and searching bytes under a witness minted to put them on a
 /// screen, which is the read `docs/specs/labels.md` LABEL-6 refuses: reshaping content for
 /// display is not a fourth destination, and it is not a read a driver may do for itself.
+///
+/// `old_was_text` is whether `existing` holds the file as it is, from the peek of the file
+/// ([`Workspace::peek_labelled_for_write`]). It is a bool inside the labelled value and is read only
+/// by a second reshape in the kernel, which drops `texts` where the file was overwritten and its
+/// bytes were not text. No driver code branches on it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the policy is an exclusive borrow and the rest is one write's labelled inputs and its landing, which no caller holds as one value"
+)]
 pub(crate) fn review_a_write<S: Sink>(
     policy: &mut Policy<'_, S>,
     tool: &str,
     intent: Intent,
     existing: &Labelled<String>,
+    old_was_text: &Labelled<bool>,
     body: &Labelled<String>,
     replaced_age: Option<std::time::Duration>,
     landed: &std::path::Path,
@@ -2958,20 +2988,45 @@ pub(crate) fn review_a_write<S: Sink>(
         let (note, changes) = change_report(intent, &diff, replaced_age);
         // A new file is a change whatever it holds. A file that was there and has every line it
         // had is not, so its call carries no counts and nothing lists it (FILES-1).
-        let written =
-            (intent == Intent::Create || !diff.is_empty()).then(|| crate::report::Written {
-                landed: landed.to_path_buf(),
-                added: diff.added(),
-                removed: diff.removed(),
-                numbers: diff.condensed_numbers(DIFF_CONTEXT),
-            });
+        let landing = (intent == Intent::Create || !diff.is_empty()).then(|| {
+            (
+                crate::report::Written {
+                    landed: landed.to_path_buf(),
+                    added: diff.added(),
+                    removed: diff.removed(),
+                    numbers: diff.condensed_numbers(DIFF_CONTEXT),
+                },
+                // Released with the rest and carried, never read: the two sides are moved into
+                // the value the same way the hunks are.
+                crate::report::WrittenText {
+                    old: (intent != Intent::Create).then_some(existing),
+                    new: written,
+                },
+            )
+        });
+        let (written, texts) = match landing {
+            Some((written, texts)) => (Some(written), Some(texts)),
+            None => (None, None),
+        };
         Reviewed {
             note,
             changes,
             written,
+            texts,
             diff,
         }
     });
+    let reviewed = policy.render_pair_in_place(
+        tool,
+        &reviewed,
+        old_was_text,
+        |mut reviewed, old_was_text| {
+            if intent != Intent::Create && !old_was_text {
+                reviewed.texts = None;
+            }
+            reviewed
+        },
+    );
     let proof = policy.authorise_display_release("what a write would change");
     reviewed.declassify(&proof)
 }
@@ -3832,6 +3887,24 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     // its arguments were read.
     produced.references = std::mem::take(&mut tools.found);
 
+    // What a command printed, for a client that draws it under the call (issue 3477). Released
+    // for a screen by the function that releases `Printed`'s lines, with the same bounds, so the
+    // terminal's view and an editor's call hold the same lines. Where a command produced the
+    // result is the driver's own record (`printed_by`), and the text is carried and never read.
+    // Nothing of it reaches the planner: that stays what the turn presents.
+    let printed = produced.printed_by.is_some().then(|| {
+        let (lines, total) = crate::turn::released_lines(
+            policy,
+            &name,
+            &produced.text,
+            crate::turn::KEPT_LINES,
+            crate::turn::KEPT_WIDTH,
+            false,
+        );
+        crate::report::CommandOutput { lines, total }
+    });
+    // Kept for the turn loop, which reports the same lines and so releases nothing a second time.
+    produced.printed = printed.clone();
     // The wait the call already measured, on the line the call already draws. The turn's totals
     // have it too, as part of what the turn spent at the model, but a total cannot answer which
     // call was the slow one or whether a model or this machine was what took the time.
@@ -3844,6 +3917,8 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         .loading_skill(produced.skill.clone())
         .with_changes(std::mem::take(&mut produced.changes))
         .with_written(produced.written.take())
+        .with_texts(produced.texts.take())
+        .with_output(printed)
         .marked_untrusted(produced.untrusted)
         .after_waiting(
             produced
@@ -3905,6 +3980,7 @@ fn output_of(
         inference_interval: produced.inference_interval,
         unanswered: produced.unanswered,
         printed_by: produced.printed_by,
+        printed: produced.printed,
         look: produced.look,
         covered_by_record: produced.covered_by_record,
         read_asked: produced.read_asked,
@@ -4835,7 +4911,7 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
                 crate::memory::trusted_again(
                     workspace.memories(),
                     &policy.file_authority().key(&keyed),
-                    crate::workspace::volume_case_folding(workspace.root()).restricts(),
+                    &crate::workspace::volume_case(workspace.root()),
                 );
             }
         }
@@ -7094,14 +7170,15 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
     // inside the same boundary, so it and the bytes are of one state of the map. The stamp is the
     // revision and the count of `run` lines started, so a program that started while the question
     // was open voids the yes even if it touched no path the authority was told of (TRUST-4).
-    let (existing, pre_image, other_encoding, replaces, approved_at) =
-        policy.capture_files_shared(|policy| {
+    let (existing, pre_image, other_encoding, old_was_text, replaces, approved_at) = policy
+        .capture_files_shared(|policy| {
             let key = workspace.trust_key(&proposed_path);
             let peeks = workspace.peek_labelled_for_write(policy, &proposed_path);
             (
                 peeks.0,
                 peeks.1,
                 peeks.2,
+                peeks.3,
                 workspace.names_a_file(&proposed_path),
                 policy.file_authority().stamp_of(&key),
             )
@@ -7233,6 +7310,7 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
             "write_file",
             intent,
             &replaced,
+            &old_was_text,
             &body,
             replaced_age,
             &landed,
@@ -7347,6 +7425,7 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
                 note,
                 changes,
                 written,
+                texts,
                 ..
             } = reviewed;
             let checked = if check_with_server {
@@ -7397,6 +7476,7 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
             confirmed(done, carried_note(note, &scanned))
                 .with_changes(changes)
                 .with_written(written)
+                .with_texts(texts)
                 .marked_untrusted(!body_label.is_trusted())
                 .having_changed_a_file_at(workspace, &landed)
         }
@@ -8413,6 +8493,7 @@ fn edit_file<S: Sink, C: Confirmer>(
         "edit_file",
         Intent::Edit,
         &source,
+        &Labelled::trusted(true),
         &body,
         None,
         &landed,
@@ -8490,6 +8571,7 @@ fn edit_file<S: Sink, C: Confirmer>(
                 note,
                 changes,
                 written,
+                texts,
                 ..
             } = reviewed;
             let note = carried_note(note, &scanned);
@@ -8581,6 +8663,7 @@ fn edit_file<S: Sink, C: Confirmer>(
                         )
                         .with_changes(changes)
                         .with_written(written)
+                        .with_texts(texts)
                         .marked_untrusted(false)
                         .having_changed_a_file_at(workspace, &landed);
                     }
@@ -8599,6 +8682,7 @@ fn edit_file<S: Sink, C: Confirmer>(
             edit_result(shows, headline, note, lines)
                 .with_changes(changes)
                 .with_written(written)
+                .with_texts(texts)
                 .having_changed_a_file_at(workspace, &landed)
         }
         // As the read above: the name the planner is told is the one it asked with. `Stale` is the
@@ -12370,7 +12454,10 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     // Read before the question is put, for the reason a write's is.
     let mode = tools.permission_mode.get();
     let answer = confirmer.confirm_run(&request);
-    policy.record_answer(mode.answers_this_run_unasked(&request).then(|| mode.name()));
+    policy.record_answer(
+        mode.answers_this_run_unasked(&request, tools.sandbox)
+            .then(|| mode.name()),
+    );
     keep_the_note(policy, "run", answer.approved(), answer.note());
     if !answer.approved() {
         policy.refuse_unapproved_run();
@@ -13196,7 +13283,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     // and for the credential scan below: there is no later moment to ask, because afterwards
     // every answer is the line's own.
     let mut standing: Vec<Standing> = Vec::new();
-    let folds = crate::workspace::volume_case_folding(tools.workspace.root()).restricts();
+    let folds = crate::workspace::volume_case(tools.workspace.root());
     tools
         .workspace
         .mark_rewind_gap(crate::rewind::CoverageGap::Command);
@@ -13378,7 +13465,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 // Whatever the line's label: a line that stops short leaves every destination
                 // untrusted, and whether it will is not known until it has (MEMORY-5).
                 for name in std::iter::once(&key).chain(&fresh) {
-                    crate::memory::record_before_write(tools.workspace.memories(), name, folds)
+                    crate::memory::record_before_write(tools.workspace.memories(), name, &folds)
                         .map_err(|e| crate::exec::ExecError::Io(e.to_string()))?;
                 }
                 if effects.contains_key(&key) {
@@ -13571,12 +13658,12 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         }
     }
     for name in &gained_names {
-        crate::memory::after_write(policy, tools.workspace.memories(), name, folds);
+        crate::memory::after_write(policy, tools.workspace.memories(), name, &folds);
     }
     for destination in &standing {
-        crate::memory::after_write(policy, tools.workspace.memories(), &destination.key, folds);
+        crate::memory::after_write(policy, tools.workspace.memories(), &destination.key, &folds);
         for other in &destination.others {
-            crate::memory::after_write(policy, tools.workspace.memories(), other, folds);
+            crate::memory::after_write(policy, tools.workspace.memories(), other, &folds);
         }
         // The line is the planner's own words, so the name in it is one it typed. Recorded by
         // `told`, the directory spelled as typed, and not by `shown`, which holds the place a link
@@ -16970,7 +17057,8 @@ fn read_git_narrows(query: crate::git::Query, showed: Option<crate::git::Showed>
         (Query::Log, _) => "narrow it with a path, a range or a smaller count",
         (Query::Search, _) => "narrow it with a path or a smaller count",
         (Query::Diff, _) => "narrow it with a path or a range",
-        (Query::Tags, _) => "narrow it with a smaller count",
+        (Query::Tags | Query::Branches | Query::Stashes, _) => "narrow it with a smaller count",
+        (Query::Resolve, _) => "ask about one revision at a time",
     }
 }
 
@@ -17000,6 +17088,8 @@ fn read_git_stopped_note(
         let (what, more) = match query {
             crate::git::Query::Tags => ("list of tags", "tags"),
             crate::git::Query::Search => ("search", "matching lines"),
+            crate::git::Query::Branches => ("list of branches", "branches"),
+            crate::git::Query::Stashes => ("list of stashes", "stash entries"),
             _ => ("log", "commits"),
         };
         return format!(
@@ -17042,7 +17132,8 @@ fn read_git<S: Sink, C: Confirmer>(
     let running = tools.running;
     let Some(named) = argument(arguments, "query") else {
         return Produced::problem(
-            "error: 'query' is required: one of log, show, diff, status, tags or search",
+            "error: 'query' is required: one of log, show, diff, status, tags, search, branches, \
+             resolve or stashes",
         );
     };
     // The question is routing, promoted like any other proposal and then matched against the
@@ -17053,8 +17144,8 @@ fn read_git<S: Sink, C: Confirmer>(
                 Some(query) => query,
                 None => {
                     return Produced::problem(format!(
-                        "error: read_git answers log, show, diff, status, tags and search, not \
-                         {}.{}",
+                        "error: read_git answers log, show, diff, status, tags, search, branches, \
+                         resolve and stashes, not {}.{}",
                         name.trim(),
                         if running.offered() {
                             " Use run to ask git for anything else."

@@ -286,6 +286,15 @@ or altered, and the result is one bounded fact: how many of the oldest rows to d
 connection is too far behind. A label, a kind or any part of a payload in that comparison would be a
 violation of shape 1 or 3 and is not covered by this paragraph.
 
+The size bound on a written file's text in the editor bridge (`fits` and `WRITTEN_TEXT_BYTES` in
+`crates/ui-bridge/src/wire.rs`, ACP-12) is a measurement of the same kind. Whether the diff of a
+landed write is sent depends on the length of file content nobody may have vouched for: the
+bridge adds `String::len` of the old and new text and compares each with a fixed budget. The text
+is moved into the item and is not read, searched or altered, and the result is one bounded fact:
+whether a diff is sent. A reviewer who sees the texts compared, matched or searched, or the item
+chosen from anything but the two lengths, has found a violation of shape 1 or 3. The same holds
+for the count of lines of a command's output, which the agent's release cuts to a fixed figure.
+
 `load_skill` also names the directory a project skill's link lands on inside the workspace. That
 path is file-name content, so the rules and the trust map are asked about it first, and only a path
 they let the planner read is examined further: it is dropped when it equals the name the skill is

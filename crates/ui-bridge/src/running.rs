@@ -61,7 +61,12 @@ pub struct State {
     /// cannot express — an absolute path is refused unless its directory is open, whatever the
     /// map says. Held so a turn taken here restores the reach beside the rules it inherited,
     /// and so saving writes the grant back rather than dropping it on the session's behalf.
-    pub directories: Vec<PathBuf>,
+    ///
+    /// Each is the directory it was when it was opened, added or restored from a record, and
+    /// not what its name leads to now: the record is written from these and a turn reopens each
+    /// by its identity, so a name that is replaced while the window is open is never taken for
+    /// the folder (SANDBOX-18).
+    pub directories: Vec<bravebot_agent::ScratchDirectory>,
     /// Bypass was on at some point while this session ran, so the map and the directories above
     /// may hold what the mode answered, and the record says so (MODE-4).
     pub answered_by_mode: bool,
@@ -259,6 +264,15 @@ pub fn begin_named(
 }
 
 impl State {
+    /// The names of the folders open beside the project, for a reader that needs only where they
+    /// are. The identity each was opened with is in [`State::directories`].
+    pub fn directory_paths(&self) -> Vec<PathBuf> {
+        self.directories
+            .iter()
+            .map(|directory| directory.path().to_path_buf())
+            .collect()
+    }
+
     /// The id the session's record is written under, named now where it has none yet. Writes
     /// nothing: the handle made later, by the first turn, takes this id.
     pub fn id(&mut self, project: &Path) -> String {
@@ -369,7 +383,7 @@ impl State {
             directories: record
                 .restorable_directories()
                 .iter()
-                .map(PathBuf::from)
+                .filter_map(bravebot_session::sessions::RecordedDirectory::found)
                 .collect(),
             handle: Some(handle),
             turns: record.turns,
@@ -440,7 +454,7 @@ impl State {
         before: Snapshot,
         trust: TrustStore,
         programs: TrustedPrograms,
-        directories: Vec<PathBuf>,
+        directories: Vec<bravebot_agent::ScratchDirectory>,
         turns: usize,
         todos: BTreeMap<usize, Vec<Row>>,
         first_prompt: Option<String>,

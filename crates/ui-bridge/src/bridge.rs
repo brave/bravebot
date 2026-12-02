@@ -177,7 +177,7 @@ impl Open {
     ) -> Self {
         Self {
             project,
-            folders: state.directories.clone(),
+            folders: state.directory_paths(),
             // Measured against no budget until a turn starts, which reads it from the settings.
             reports: Arc::new(Mutex::new(crate::reports::Held::of(&state, 0))),
             spend_limit: state.spend_limit.clone(),
@@ -661,6 +661,7 @@ impl Bridge {
             "permissions.list" => self.permissions(request, false),
             "permissions.revoke" => self.permissions(request, true),
             "permissions.check" => self.permissions_check(request),
+            "memory.list" => self.list_memories(request),
             "settings.inspect" => Ok(crate::settings::report(
                 self.project_of(request),
                 self.settings.as_deref(),
@@ -680,11 +681,17 @@ impl Bridge {
             "connectors.remove" => crate::connectors::remove(request),
             "hooks.inspect" => crate::hooks::inspect(),
             "plugins.list" => crate::plugins::list(),
-            "plugins.enable" => crate::plugins::set_enabled(request, true),
-            "plugins.disable" => crate::plugins::set_enabled(request, false),
-            "plugins.remove" => crate::plugins::remove(request),
-            "plugins.add" => self.plugin_jobs.add(request, &self.emitter),
-            "plugins.update" => self.plugin_jobs.update(request, &self.emitter),
+            "plugins.enable" => crate::plugins::set_enabled(request, true, &self.accounts()),
+            "plugins.disable" => crate::plugins::set_enabled(request, false, &self.accounts()),
+            "plugins.remove" => crate::plugins::remove(request, &self.accounts()),
+            "plugins.add" => {
+                let sessions = self.accounts();
+                self.plugin_jobs.add(request, &self.emitter, sessions)
+            }
+            "plugins.update" => {
+                let sessions = self.accounts();
+                self.plugin_jobs.update(request, &self.emitter, sessions)
+            }
             "plugins.reply" => self.plugin_jobs.reply(request),
             "plugins.cancel" => self.plugin_jobs.cancel(request),
             "effort.get" => {
@@ -1264,7 +1271,7 @@ impl Bridge {
             .map(|state| {
                 (
                     state.answers.rules.json(),
-                    json!(folders::folders_json(&state.directories)),
+                    json!(folders::folders_json(&state.directory_paths())),
                 )
             })
             .unwrap_or((Value::Null, Value::Null));
@@ -1491,16 +1498,17 @@ impl Bridge {
                 .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?
                 .with_reads_kept_inside(reads_stay_inside);
             for path in strings(request, "directories")? {
-                let canonical = probe
+                probe
                     .add_directory(&path)
                     .map_err(|error| Failure::bad_request(error.to_string()))?;
-                additional.push(canonical);
             }
             // Counted for the settings layered from here on, which decide whether the file the
             // process was started on may grant where the sandbox cannot hold it back (#2599). Kept
             // for the life of the process, so a closed session leaves a root that only withholds.
-            for added in &additional {
-                bravebot_config::add_writable_directory(added.clone());
+            // Each is held as the directory the probe recorded when it opened it (SANDBOX-18).
+            for added in probe.added_session_directories() {
+                bravebot_config::add_writable_directory(added.path().to_path_buf());
+                additional.push(added);
             }
         }
 
@@ -2738,21 +2746,25 @@ impl Bridge {
         let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
         let project = open.project.clone();
         let settings = crate::settings::layers(Some(&project), self.settings.as_deref());
-        let mut workspace =
-            turn_workspace(project.clone(), &settings, open.reads_stay_in_workspace)
-                .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        let workspace = turn_workspace(project.clone(), &settings, open.reads_stay_in_workspace)
+            .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
         let state = Arc::clone(&open.state);
         let (conversation, account, trust, turns) = {
             let mut state = state.lock().map_err(|_| {
                 Failure::new(ErrorCode::Internal, "the session's state is unavailable")
             })?;
             // The hooks run in the workspace a turn would have, with the folders opened beside it.
+            // Reopened as the directory it was, so a name replaced since is left out, as a turn
+            // leaves it out (SANDBOX-18).
             for directory in &state.directories {
                 #[expect(
                     clippy::let_underscore_must_use,
                     reason = "a folder that can no longer be opened is left out, as a turn leaves it"
                 )]
-                let _ = workspace.add_directory(&directory.display().to_string());
+                let _ = workspace.reopen_directory(
+                    &directory.path().display().to_string(),
+                    directory.identity(),
+                );
             }
             (
                 std::mem::take(&mut state.conversation),
@@ -4023,7 +4035,7 @@ impl Bridge {
                 }
             };
         if let Ok(state) = open.state.lock() {
-            open.folders.clone_from(&state.directories);
+            open.folders.clone_from(&state.directory_paths());
         }
         let folders = folders::folders_json(&open.folders);
         open.questions = Questions::next_folder(rest, settings, &mut self.project_questions);
@@ -4037,6 +4049,54 @@ impl Bridge {
             "folders": folders,
             "folderQuestion": next,
         }))
+    }
+
+    /// Each definition's memory path and what the session's map says of it, and the definitions
+    /// left without a memory because the working directory is the home directory (MEMORY-12).
+    ///
+    /// The listing the terminal's `/memory` draws, from the same function, so the map is the
+    /// session's with the record applied and the definitions are resolved as a turn starting now
+    /// resolves them. No memory file is read.
+    ///
+    /// A turn holds the session's state for its length and dispatch is one thread, so the state is
+    /// taken without waiting. While a turn holds it the request is refused.
+    fn list_memories(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        self.reap(&handle);
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        let state = match open.state.try_lock() {
+            Ok(state) => state,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(Failure::new(
+                    ErrorCode::TurnInFlight,
+                    "Wait for the current turn to finish before listing memories.",
+                ));
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(Failure::new(
+                    ErrorCode::Internal,
+                    "Session state unavailable",
+                ));
+            }
+        };
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        let workspace = turn_workspace(
+            open.project.clone(),
+            &settings,
+            open.reads_stay_in_workspace,
+        )
+        .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        let (listed, left) = bravebot_agent::agents::memories_with_left(
+            &workspace,
+            bravebot_agent::home::directory().as_deref(),
+            &state.answers.trust,
+            state.answers.rules.permissions.clone(),
+            &mut bravebot_session::audit::Trail::default(),
+        );
+        Ok(crate::memories::listing(&listed, &left))
     }
 
     /// Inspect or reduce existing grants. No operation on this channel can add trust.
@@ -5013,6 +5073,16 @@ impl Bridge {
         })
     }
 
+    /// The account of every session open now, which holds what that session answered about
+    /// plugin hooks. A plugin belongs to the person, not to a session, so a change to one reaches
+    /// them all (PLUGIN-9).
+    fn accounts(&self) -> Vec<bravebot_agent::chatgpt::AccountSession> {
+        self.open
+            .values()
+            .map(|open| open.account.clone())
+            .collect()
+    }
+
     fn mint(&mut self, session: Open) -> String {
         self.next_handle += 1;
         let handle = format!("s{}", self.next_handle);
@@ -5500,12 +5570,24 @@ fn workspace_of(
     Ok(workspace)
 }
 
-/// Reopen the directories a session added, in `workspace` and in the set the sandbox may write.
-/// One that can no longer be opened is left out.
-fn open_session_directories(workspace: &mut Workspace, directories: &[PathBuf]) {
+/// Reopen the directories a session added, in `workspace` and in the set the sandbox may write,
+/// each as the directory it was when the session opened it (SANDBOX-18). One whose name leads
+/// elsewhere now, or that can no longer be opened, is left out of both, so a directory nothing
+/// opened is never counted as one a stage may write.
+fn open_session_directories(
+    workspace: &mut Workspace,
+    directories: &[bravebot_agent::ScratchDirectory],
+) {
     for directory in directories {
-        let _ = workspace.add_directory(&directory.display().to_string());
-        bravebot_config::add_writable_directory(directory.clone());
+        if workspace
+            .reopen_directory(
+                &directory.path().display().to_string(),
+                directory.identity(),
+            )
+            .is_ok()
+        {
+            bravebot_config::add_writable_directory(directory.path().to_path_buf());
+        }
     }
 }
 
@@ -5525,7 +5607,7 @@ fn open_unasked(
         }
     }
     if let Ok(state) = open.state.lock() {
-        open.folders.clone_from(&state.directories);
+        open.folders.clone_from(&state.directory_paths());
     }
     opened_any
 }
@@ -6783,6 +6865,10 @@ pub(crate) fn save(
     // asking for a second copy to read one number off it would double the cost of every turn.
     let snapshot = state.conversation.snapshot();
     let archived = snapshot.archive.len();
+    // The identity each folder had when it was opened, added or restored, which the record keeps
+    // beside the name (SANDBOX-18). Not read from the name now: a folder replaced by another
+    // directory while the window is open must not be recorded as the replacement.
+    let directories = &state.directories;
     handle.save(
         &first,
         Standing {
@@ -6799,7 +6885,7 @@ pub(crate) fn save(
             rewind: state.rewind.points(),
             trust: &state.answers.trust,
             programs: &state.answers.programs,
-            directories: &state.directories,
+            directories,
             // Every session this window writes is a turn session. `Standing` carries the
             // manifest so the picker can mark a run that may be read and not continued, and
             // marking one of ours would be a claim about a session nobody can resume.
@@ -8425,7 +8511,7 @@ mod additional_directories_tests {
         let open = bridge.open.get(&handle).unwrap();
         let state = open.state.lock().unwrap();
         assert_eq!(
-            state.directories,
+            state.directory_paths(),
             vec![beside.path().canonicalize().unwrap()],
             "the directory session.new was given was not kept on the session"
         );
@@ -8490,12 +8576,16 @@ mod additional_directories_tests {
     fn reopening_the_directories_skips_one_that_is_gone_and_opens_the_rest() {
         let project = tempfile::tempdir().unwrap();
         let beside = tempfile::tempdir().unwrap();
-        let gone = project.path().join("deleted-since");
+        let gone_path = project.path().join("deleted-since");
+        std::fs::create_dir(&gone_path).unwrap();
+        let gone = bravebot_agent::ScratchDirectory::observed(gone_path.clone()).unwrap();
+        std::fs::remove_dir(&gone_path).unwrap();
         let beside_path = beside.path().canonicalize().unwrap();
+        let beside_held = bravebot_agent::ScratchDirectory::observed(beside_path.clone()).unwrap();
         let mut workspace =
             turn_workspace(project.path().to_path_buf(), &Settings::default(), false).unwrap();
 
-        open_session_directories(&mut workspace, &[gone, beside_path.clone()]);
+        open_session_directories(&mut workspace, &[gone, beside_held]);
 
         assert!(
             workspace.added_directories().contains(&beside_path),
@@ -9095,9 +9185,17 @@ mod link_tests;
 mod account_session_tests;
 
 #[cfg(test)]
+#[path = "plugin_answers_tests.rs"]
+mod plugin_answers_tests;
+
+#[cfg(test)]
 #[path = "published_tests.rs"]
 mod published_tests;
 
 #[cfg(test)]
 #[path = "project_questions_tests.rs"]
 mod project_questions_tests;
+
+#[cfg(test)]
+#[path = "memory_list_tests.rs"]
+mod memory_list_tests;

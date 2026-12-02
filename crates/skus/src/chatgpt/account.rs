@@ -464,13 +464,17 @@ mod tests {
         })
         .expect("a write");
 
-        let mut wanted = b"account-\xff.json.".to_vec();
-        wanted.extend(std::process::id().to_string().as_bytes());
-        wanted.extend(b".tmp");
+        let prefix = b"account-\xff.json.";
         assert!(
-            staged
-                .iter()
-                .any(|name| name.as_bytes() == wanted.as_slice()),
+            staged.iter().any(|name| {
+                let bytes = name.as_bytes();
+                bytes.len() == prefix.len() + 32 + 4
+                    && bytes.starts_with(prefix)
+                    && bytes.ends_with(b".tmp")
+                    && bytes[prefix.len()..prefix.len() + 32]
+                        .iter()
+                        .all(u8::is_ascii_hexdigit)
+            }),
             "no temporary named from the destination's bytes: {staged:?}"
         );
     }

@@ -883,6 +883,14 @@ pub(crate) fn scope_name(scope: &Scope) -> String {
             scope_read_pull_requests_and_issues,
             repository = scope.repository.as_str()
         ),
+        scopes::Kind::ReadRunsAndReleases => t!(
+            scope_read_runs_and_releases,
+            repository = scope.repository.as_str()
+        ),
+        scopes::Kind::TriagePullRequestsAndIssues => t!(
+            scope_triage_pull_requests_and_issues,
+            repository = scope.repository.as_str()
+        ),
     }
 }
 
@@ -894,6 +902,14 @@ fn scope_label(scope: &Scope) -> String {
             run_remember_scope_read_pull_requests_and_issues,
             repository = scope.repository.as_str()
         ),
+        scopes::Kind::ReadRunsAndReleases => t!(
+            run_remember_scope_read_runs_and_releases,
+            repository = scope.repository.as_str()
+        ),
+        scopes::Kind::TriagePullRequestsAndIssues => t!(
+            run_remember_scope_triage_pull_requests_and_issues,
+            repository = scope.repository.as_str()
+        ),
     }
 }
 
@@ -903,6 +919,14 @@ fn scope_rows(scope: &Scope) -> Vec<Line<'static>> {
         scopes::Kind::ReadPullRequestsAndIssues => (
             t!(run_remember_scope_read_covers),
             t!(run_remember_scope_read_fixed),
+        ),
+        scopes::Kind::ReadRunsAndReleases => (
+            t!(run_remember_scope_runs_covers),
+            t!(run_remember_scope_read_fixed),
+        ),
+        scopes::Kind::TriagePullRequestsAndIssues => (
+            t!(run_remember_scope_triage_covers),
+            t!(run_remember_scope_triage_fixed),
         ),
     };
     vec![
@@ -2744,7 +2768,7 @@ mod tests {
         for wanted in [
             "Read pull requests and issues in brave/bravebot",
             "read pull requests and issues in brave/bravebot",
-            "viewing a pull request or an issue and reading a pull request's diff and checks",
+            "viewing and listing pull requests and issues",
             "everything else is still asked about: another repository, another flag, and anything that writes",
             "deleting that line takes all of it back",
         ] {

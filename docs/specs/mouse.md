@@ -206,13 +206,15 @@ column resizes the panel ([MOUSE-2](#MOUSE-2)). A selection that begins on the s
 first column of the text, and the highlight stops at the end of each row's
 text. The copy takes the text alone, with no border, indent or trailing blanks. The session id is
 drawn over two rows because it does not fit on one, and a copy that spans both rows reads it as one
-line. Only a selection of the panel reads them so: the transcript is drawn beside the panel on the
+line. The directory in the Worktree section is drawn over as many rows as it needs and is read the
+same way, as one path. Only a selection of the panel reads them so: the transcript is drawn beside the panel on the
 same rows, and its lines are not joined by it.
 
 `verified-by: bravebot_tui::select::a_panel_selection_takes_the_text_and_not_the_border_or_indent`
 `verified-by: bravebot_tui::select::a_panel_highlight_covers_the_text_and_not_the_chrome_or_padding`
 `verified-by: bravebot_tui::select::a_joined_row_runs_on_into_the_next_without_a_break`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_drag_over_the_session_id_copies_the_id_alone`
+`verified-by: bravebot_tui::app::tests::mouse_selection::a_selection_over_the_wrapped_worktree_path_copies_one_path`
 `verified-by: bravebot_tui::select::the_rows_the_panel_joins_are_joined_only_in_a_selection_of_the_panel`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_copy_of_the_transcript_beside_the_session_id_keeps_its_lines_apart`
 
@@ -385,23 +387,23 @@ the listing is the session's own, with nothing a tool returned in it
 
 On the row under the box, a left click that sweeps nothing on the permission mode, where the row
 draws one, moves to the next mode round the ladder the key that cycles it goes round
-([MODE-8](permission-modes.md#MODE-8)), except that it never moves into bypass or auto. As for
+([MODE-8](permission-modes.md#MODE-8)), so it reaches auto, accepting runs and bypass where the key does. As for
 [MOUSE-12](#MOUSE-12), the press and the release are on one cell and the press is a single click, so a
 drag is a selection, and a click over the scroller or a history search does nothing. The rest of the row is not a target, nor is a mode the row does not draw: the
 ordinary mode has no name there, and a row too narrow for the mode is cleared whole. While a command
 the person typed is running the click does nothing, as the key does not: nothing reads the keys of
 the row then ([MOUSE-48](#MOUSE-48)). The other hints of the row are [MOUSE-48](#MOUSE-48)'s.
 
-Bypass answers every later question without asking ([MODE-5](permission-modes.md#MODE-5)). A click
-can be made by accident, or by a terminal that reports a position it was not at, and it must not be
-able to grant that. From plan a click moves to the ordinary mode, and a click in bypass moves to the
-ordinary mode too. Auto hands the run and fetch questions to a model
-([AUTO-1](auto-mode.md#AUTO-1)), so a click passes it by in the same way: from plan a click moves to
-the ordinary mode. The key reaches bypass where it is reachable. The key stays the way to do it
-without a mouse, and is the only way into bypass and into auto.
+The click and the key step the same ladder: from plan a click moves to auto
+([AUTO-1](auto-mode.md#AUTO-1)), from auto to accepting runs where the sandbox mode is `off`
+([MODE-15](permission-modes.md#MODE-15)) and otherwise to bypass, from accepting runs to bypass,
+and from bypass back to the ordinary mode. Bypass is not on the ladder where a settings layer made
+it unreachable ([PERM-17](permissions.md#PERM-17)), so a click does not reach it there either.
+Entering bypass by a click says what entering it by the key says, when auto-vetting is on. The key
+stays the way to do it without a mouse.
 
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_footers_permission_mode_cycles_it`
-`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_permission_mode_moves_as_the_key_does_and_never_into_bypass`
+`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_permission_mode_moves_as_the_key_does_into_auto_and_bypass`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_permission_mode_in_bypass_moves_out_of_it`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_drag_over_the_mode_or_a_click_beside_it_leaves_the_permission_mode_alone`
 
@@ -935,7 +937,8 @@ replaced. While a turn runs the note is said as a command's answer is, so stoppi
 prompt back as it does when nothing was clicked ([CMD-8](commands.md#CMD-8)). As for
 [MOUSE-12](#MOUSE-12), the press and the release
 are on one cell and the press is a single click, so a drag is a selection, and a click over the scroller or a history search puts nothing in the box. The heading,
-the directory, the branch and the id are not targets. `/rename` stays the way to do it without a
+the branch and the id are not targets, and neither are the heading and the rows of the Worktree
+section ([PANEL-9](info-panel.md#PANEL-9)). `/rename` stays the way to do it without a
 mouse.
 
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_session_name_puts_rename_and_the_name_in_the_box`

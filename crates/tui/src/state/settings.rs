@@ -37,9 +37,22 @@ impl Session {
 
     /// Move the mode for the rest of the process. A turn running now follows it from its next
     /// call, and a program already started keeps the profile it started under.
+    ///
+    /// A session accepting runs is put back to asking by a move away from `off`, and told so: the
+    /// mode answers only lines the sandbox does not confine, so under another sandbox mode it would
+    /// be named under the box while answering nothing (MODE-15).
     pub fn set_sandbox_mode(&mut self, mode: bravebot_sandbox::SandboxMode) {
         self.sandbox = crate::sandbox_command::Sandboxed::typed(mode);
         self.live_sandbox.set(mode);
+        if mode != bravebot_sandbox::SandboxMode::Off
+            && self.permission_mode.get() == bravebot_agent::PermissionMode::AcceptRuns
+        {
+            self.permission_mode.set_by(
+                bravebot_agent::PermissionMode::Ask,
+                bravebot_agent::ModeCause::SandboxConfines,
+            );
+            self.note(t!(session_accept_runs_left_for_the_sandbox));
+        }
     }
 
     /// Say what the configuration allows, for the opening screen to draw.
@@ -94,6 +107,12 @@ impl Session {
         }
     }
 
+    /// Whether programs `run` starts have no profile, which is what puts accepting runs on the
+    /// ladder (MODE-15).
+    fn sandbox_off(&self) -> bool {
+        self.sandbox.choice.mode == bravebot_sandbox::SandboxMode::Off
+    }
+
     /// How much this session asks before it acts.
     pub fn permission_mode(&self) -> bravebot_agent::PermissionMode {
         self.permission_mode.get()
@@ -119,10 +138,17 @@ impl Session {
     /// finds out otherwise only from a refusal written for the planner. Said on the step that
     /// enters it, not on the others and not on leaving.
     pub fn cycle_permission_mode(&mut self) {
+        self.step_permission_mode(bravebot_agent::ModeCause::Key);
+    }
+
+    /// Move to the next mode round the ladder, naming what asked for the move.
+    ///
+    /// The key and a click on the mode under the box both come here, so the two cannot walk
+    /// different ladders (MODE-8, MOUSE-14).
+    fn step_permission_mode(&mut self, cause: bravebot_agent::ModeCause) {
         let was = self.permission_mode.get();
-        let next = was.cycle(self.bypass_reachable);
-        self.permission_mode
-            .set_by(next, bravebot_agent::ModeCause::Key);
+        let next = was.cycle(self.bypass_reachable, self.sandbox_off());
+        self.permission_mode.set_by(next, cause);
         self.say_bypass_screens(was, next);
     }
 
@@ -151,22 +177,14 @@ impl Session {
         }
     }
 
-    /// Move to the next mode the ladder has short of the two that stop asking a person, which is
-    /// what a click on the mode under the box does (MOUSE-14).
+    /// Move to the next mode round the ladder the key walks, which is what a click on the mode
+    /// under the box does (MOUSE-14).
     ///
-    /// Bypassing answers every later question without asking and auto hands the run and fetch
-    /// questions to a model. A click is the one input a stray press or a terminal that reports a
-    /// position wrongly can make, so a click grants neither. The key does, from the line that names
-    /// the mode, and from either of them both come back to the first mode.
+    /// The ladder includes auto, accepting runs where the sandbox is off, and bypass where it is
+    /// reachable, so a click reaches each of them as the key does, with the same note on entering
+    /// bypass. Only the cause written to the trail differs.
     pub fn cycle_permission_mode_by_click(&mut self) {
-        use bravebot_agent::PermissionMode;
-        let next = self.permission_mode.get().cycle(false);
-        let next = match next {
-            PermissionMode::Auto => next.cycle(false),
-            _ => next,
-        };
-        self.permission_mode
-            .set_by(next, bravebot_agent::ModeCause::Click);
+        self.step_permission_mode(bravebot_agent::ModeCause::Click);
     }
 
     /// Set plan mode, from whichever mode the session is in, and say nothing for the reason

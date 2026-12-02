@@ -68,6 +68,7 @@ pub fn drawn(session: &Session, columns: u16) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Session,
+    Worktree,
     Model,
     Sandbox,
     Goal,
@@ -82,8 +83,9 @@ pub enum Section {
 
 impl Section {
     /// Every section in the order the panel draws them.
-    pub const ALL: [Section; 11] = [
+    pub const ALL: [Section; 12] = [
         Section::Session,
+        Section::Worktree,
         Section::Model,
         Section::Sandbox,
         Section::Goal,
@@ -100,6 +102,7 @@ impl Section {
     pub fn id(self) -> &'static str {
         match self {
             Section::Session => "session",
+            Section::Worktree => "worktree",
             Section::Model => "model",
             Section::Sandbox => "sandbox",
             Section::Goal => "goal",
@@ -125,6 +128,7 @@ impl Section {
     pub fn heading(self) -> &'static str {
         match self {
             Section::Session => t!(panel_session),
+            Section::Worktree => t!(panel_worktree),
             Section::Model => t!(panel_model),
             Section::Sandbox => t!(panel_sandbox),
             Section::Goal => t!(panel_goal),
@@ -226,6 +230,38 @@ fn wrapped_over(text: &str, width: usize, most: usize) -> Vec<String> {
     if rows.len() > most {
         let rest = rows.split_off(most - 1).join(" ");
         rows.push(crate::status::cut(&rest, width));
+    }
+    rows
+}
+
+/// `text` over as many rows of at most `width` columns as it takes, cut only where a row is full
+/// and with nothing left out: a path is copied, and a copy of the rows must be the path.
+///
+/// Blanks that would end a row begin the next one, since a copy drops the blanks that end a row.
+fn split_whole(text: &str, width: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthChar;
+    let width = width.max(1);
+    let mut rows: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let wide = c.width().unwrap_or(0);
+        if used + wide > width && !current.is_empty() {
+            let kept = current.trim_end_matches(' ').len();
+            let carried = if kept == 0 {
+                String::new()
+            } else {
+                current.split_off(kept)
+            };
+            rows.push(std::mem::take(&mut current));
+            used = crate::wrap::display_width(&carried);
+            current = carried;
+        }
+        current.push(c);
+        used += wide;
+    }
+    if !current.is_empty() {
+        rows.push(current);
     }
     rows
 }
@@ -734,9 +770,9 @@ fn wants_references(session: &Session) -> bool {
 
 /// The rows the two sections of references may take together in a panel `height` rows high.
 ///
-/// The Session, Model, Goal and Context sections, the language and MCP servers and the Files
-/// section come first and are never cut for them, and the Plan keeps [`PLAN_RESERVE`] rows, or what
-/// its own rows and heading need where that is fewer.
+/// The Session, Worktree, Model, Goal and Context sections, the language and MCP servers and the
+/// Files section come first and are never cut for them, and the Plan keeps [`PLAN_RESERVE`] rows,
+/// or what its own rows and heading need where that is fewer.
 fn room_for_references(session: &Session, text: usize, height: usize) -> usize {
     let shown = session.panel_sections();
     // A section turned off takes no rows, so it counts for none.
@@ -821,9 +857,9 @@ fn text_width(width: u16) -> usize {
     usize::from(width).saturating_sub(usize::from(INSET)).max(1)
 }
 
-/// The Session, Model, Goal, Pull requests, Issues and Context sections, each left out where it has
-/// nothing to say but for the context, which always has a reading, or where the person turned it
-/// off (PANEL-17), where in them the links are, and which rows continue on the row below.
+/// The Session, Worktree, Model, Goal, Pull requests, Issues and Context sections, each left out
+/// where it has nothing to say but for the context, which always has a reading, or where the person
+/// turned it off (PANEL-17), where in them the links are, and which rows continue on the row below.
 ///
 /// The two sections of references take at most `refs_room` rows between them, pull requests first,
 /// and are left out where it is 0.
@@ -858,12 +894,6 @@ fn head(session: &Session, text: usize, refs_room: usize) -> Body {
         }
         about.push(row(name_row, Style::default()));
     }
-    if !identity.directory.is_empty() {
-        about.push(row(
-            ending(&crate::render::printable(&identity.directory), text),
-            dim(),
-        ));
-    }
     if let Some(branch) = &identity.branch {
         about.push(row(ending(&crate::render::printable(branch), text), dim()));
     }
@@ -891,6 +921,20 @@ fn head(session: &Session, text: usize, refs_room: usize) -> Body {
             row: first + link.row,
             ..link
         }));
+    }
+
+    // The directory the session works out of, whole over as many rows as it takes and with no
+    // place and no link: a person copies it, and a copy of the rows is one path (PANEL-9).
+    if !identity.directory.is_empty() && shown.shows(Section::Worktree) {
+        let rows = split_whole(&crate::render::printable(&identity.directory), text);
+        let count = rows.len();
+        section(
+            &mut body,
+            t!(panel_worktree).to_string(),
+            rows.into_iter().map(|part| row(part, dim())).collect(),
+        );
+        let first = body.len() - count;
+        continued.extend(first..first + count - 1);
     }
 
     let mut model = Vec::new();
@@ -1629,6 +1673,216 @@ mod tests {
                 .iter()
                 .all(|place| place.target != Target::Sandbox),
             "a hidden section kept its click target"
+        );
+    }
+
+    /// A path longer than the panel's rows, in the tests of the Worktree section.
+    const LONG_DIRECTORY: &str =
+        "~/projects/netzenbot/bravebot/.worktrees/fix-sidebar-worktree-section";
+
+    /// PANEL-9. The directory the session works out of is drawn once, under its own heading between
+    /// Session and Model, over as many rows as it takes and with no ellipsis, so the rows read back
+    /// as the path. The Session section keeps the branch and the id.
+    ///
+    /// Rejects: a path cut with an ellipsis or to one row, a character lost where a row breaks, the
+    /// directory drawn in the Session section as well, and a section drawn after Model.
+    #[test]
+    fn the_worktree_section_is_drawn_between_session_and_model_with_the_directory_whole() {
+        let mut session = with_every_section();
+        session.identify(
+            "the info panel",
+            LONG_DIRECTORY.to_string(),
+            Some("fix-panel"),
+        );
+        let drawn = texts(&lines(&session, WIDTH, 60));
+        let at = |needle: &str| {
+            let found = drawn.iter().position(|row| row == needle);
+            assert!(found.is_some(), "{needle:?} is not drawn: {drawn:#?}");
+            found.unwrap_or_default()
+        };
+        let (worktree, model) = (
+            at(Section::Worktree.heading()),
+            at(Section::Model.heading()),
+        );
+        assert!(at(Section::Session.heading()) < worktree, "{drawn:#?}");
+        assert!(worktree < model, "{drawn:#?}");
+
+        let rows = rows_under(&drawn, Section::Worktree.heading());
+        assert!(rows.len() > 1, "the path fits one row: {drawn:#?}");
+        assert_eq!(rows.concat(), LONG_DIRECTORY, "{drawn:#?}");
+        assert!(
+            rows.iter()
+                .all(|row| crate::wrap::display_width(row) <= usize::from(WIDTH) - 2),
+            "a row is wider than the panel: {rows:#?}"
+        );
+        assert!(!drawn.iter().any(|row| row.contains('…')), "{drawn:#?}");
+
+        // Drawn once: the Session section holds the name and the branch and no part of the path.
+        let session_rows = rows_under(&drawn, Section::Session.heading());
+        assert_eq!(session_rows, ["the info panel", "fix-panel"], "{drawn:#?}");
+    }
+
+    /// A blank where a row breaks is kept, at the start of the next row, because a copy drops the
+    /// blanks that end a row and the path would lose it.
+    ///
+    /// Rejects: a split that leaves the blank at the end of a row, and one that drops it.
+    #[test]
+    fn a_path_split_over_rows_keeps_every_character_including_blanks() {
+        assert_eq!(split_whole("ab cd", 3), ["ab", " cd"]);
+        assert_eq!(split_whole("abcdef", 3), ["abc", "def"]);
+        assert_eq!(split_whole("abc", 3), ["abc"]);
+        assert_eq!(split_whole("", 3), Vec::<String>::new());
+        // A wide character that does not fit begins the next row and is not cut.
+        assert_eq!(split_whole("a漢漢", 3), ["a漢", "漢"]);
+        for text in ["a b  c d", "~/my dir/with  spaces/x"] {
+            for width in 1..12 {
+                assert_eq!(
+                    split_whole(text, width).concat(),
+                    text,
+                    "{text:?} at {width}"
+                );
+            }
+        }
+    }
+
+    /// PANEL-9, MOUSE-30. A person copies the path and does not click it: no cell of the Worktree
+    /// rows is a click target and none is a terminal link, though the Session rows above are.
+    ///
+    /// Rejects: a place given to the rows, which would make a click act, and a link around the path,
+    /// which would open it.
+    #[test]
+    fn the_worktree_path_is_not_a_click_target_and_not_a_link() {
+        let mut session = with_every_section();
+        session.identify(
+            "the info panel",
+            LONG_DIRECTORY.to_string(),
+            Some("fix-panel"),
+        );
+        let (rows, links, _, places) = laid_out(&session, WIDTH, 60);
+        let drawn = texts(&rows);
+        let heading = drawn
+            .iter()
+            .position(|row| row == Section::Worktree.heading());
+        assert!(heading.is_some(), "no Worktree heading: {drawn:#?}");
+        let heading = heading.unwrap_or_default();
+        let count = rows_under(&drawn, Section::Worktree.heading()).len();
+        let own = heading..=heading + count;
+        assert!(
+            places.iter().all(|place| !own.contains(&place.row)),
+            "a click target on the Worktree rows: {places:?}"
+        );
+        assert!(
+            links.iter().all(|link| !own.contains(&link.row)),
+            "a link on the Worktree rows"
+        );
+        // The same through the cells a click reads, and the cells a terminal is sent.
+        let area = Rect::new(84, 0, WIDTH, 60);
+        for row in own {
+            let y = area.y + u16::try_from(row).unwrap_or_default();
+            for column in 0..WIDTH {
+                assert_eq!(
+                    target_at(&session, area, y, area.x + column),
+                    None,
+                    "row {row} column {column}"
+                );
+            }
+        }
+        let mut buffer = Buffer::empty(area);
+        draw(&mut buffer, area, &session);
+        for row in heading..=heading + count {
+            let y = area.y + u16::try_from(row).unwrap_or_default();
+            for column in 0..WIDTH {
+                let symbol = buffer[(area.x + column, y)].symbol();
+                assert!(!symbol.contains('\x1b'), "a link at {row},{column}");
+            }
+        }
+    }
+
+    /// PANEL-9. A session with no directory has no Worktree heading, and the heading does not go
+    /// where the directory is not known.
+    ///
+    /// Rejects: a heading drawn over nothing.
+    #[test]
+    fn a_section_with_no_directory_has_no_worktree_heading() {
+        let mut session = with_every_section();
+        session.identify("the info panel", String::new(), Some("fix-panel"));
+        let drawn = texts(&lines(&session, WIDTH, 60));
+        let drawn = &drawn[..drawn
+            .iter()
+            .position(|row| row == Section::Plan.heading())
+            .unwrap_or(0)];
+        assert!(
+            !drawn.iter().any(|row| row == Section::Worktree.heading()),
+            "{drawn:#?}"
+        );
+        assert!(
+            drawn.iter().any(|row| row == Section::Model.heading()),
+            "{drawn:#?}"
+        );
+        assert!(
+            !drawn
+                .windows(2)
+                .any(|pair| pair[0].is_empty() && pair[1].is_empty()),
+            "two blank rows in a row: {drawn:#?}"
+        );
+    }
+
+    /// PANEL-17. The Worktree section turned off leaves no heading, no rows and no blank row, and
+    /// takes no other section with it. The branch stays in the Session section.
+    ///
+    /// Rejects: a section that ignores its flag, a heading left over the rows, a blank row left
+    /// behind, and a flag shared with the Session section.
+    #[test]
+    fn the_worktree_section_turned_off_leaves_no_heading_rows_or_blank_row() {
+        let mut session = with_every_section();
+        session.identify(
+            "the info panel",
+            LONG_DIRECTORY.to_string(),
+            Some("fix-panel"),
+        );
+        let on = texts(&lines(&session, WIDTH, 60));
+        session.set_panel_sections(Sections::default().toggled(Section::Worktree));
+        let off = texts(&lines(&session, WIDTH, 60));
+        assert!(!off.iter().any(|row| row == Section::Worktree.heading()));
+        assert!(!off.iter().any(|row| row.starts_with("~/")), "{off:#?}");
+        for kept in [
+            Section::Session,
+            Section::Model,
+            Section::Sandbox,
+            Section::Plan,
+        ] {
+            assert!(off.iter().any(|row| row == kept.heading()), "{off:#?}");
+        }
+        assert!(off.iter().any(|row| row == "fix-panel"), "{off:#?}");
+        // Exactly the heading, the rows and the blank row after them are gone: the rows of the
+        // panel in front of the Plan section are that many fewer.
+        let before_plan = |rows: &[String]| {
+            rows.iter()
+                .position(|row| row == Section::Plan.heading())
+                .unwrap_or(0)
+        };
+        let rows = rows_under(&on, Section::Worktree.heading());
+        assert_eq!(before_plan(&on) - rows.len() - 2, before_plan(&off));
+    }
+
+    /// PANEL-17. A sidebar choice written before the Worktree section existed does not name it and
+    /// still draws it, and one that names it by id hides it.
+    ///
+    /// Rejects: a section drawn only when a file names it, and an id other than `worktree`.
+    #[test]
+    fn the_worktree_section_is_drawn_for_a_choice_written_before_it_existed() {
+        let mut session = with_every_section();
+        session.set_panel_sections(Sections::from_ids(&["goal", "plan"]));
+        let drawn = texts(&lines(&session, WIDTH, 60));
+        assert!(
+            drawn.iter().any(|row| row == Section::Worktree.heading()),
+            "{drawn:#?}"
+        );
+        session.set_panel_sections(Sections::from_ids(&["worktree"]));
+        let drawn = texts(&lines(&session, WIDTH, 60));
+        assert!(
+            !drawn.iter().any(|row| row == Section::Worktree.heading()),
+            "{drawn:#?}"
         );
     }
 
@@ -2849,16 +3103,16 @@ mod tests {
         );
         let reading = crate::render::context_reading(&session);
 
-        // Six rows of Session, a blank, three of Sandbox, a blank, and two of Context: the hint line
-        // and the key that hides the panel need two rows more than that.
-        let short = screen(&mut session, 100, 13);
+        // Five rows of Session, a blank, two of Worktree, a blank, two of Sandbox, a blank, and two
+        // of Context: the hint line and the key that hides the panel need two rows more than that.
+        let short = screen(&mut session, 100, 15);
         assert!(
-            short[12].contains(&reading),
+            short[14].contains(&reading),
             "the hint line dropped {reading:?} for a panel with no room for it: {short:#?}"
         );
-        let tall = screen(&mut session, 100, 14);
+        let tall = screen(&mut session, 100, 16);
         assert!(
-            !tall[13].contains(&reading) && panel_column(&tall, 100).contains(&reading),
+            !tall[15].contains(&reading) && panel_column(&tall, 100).contains(&reading),
             "the reading did not move into a panel with room for it: {tall:#?}"
         );
     }
@@ -3519,39 +3773,31 @@ mod tests {
         let mut session = Session::new("none");
         session.identify(&"a very long name ".repeat(12), "~/b".to_string(), None);
         let drawn = texts(&lines(&session, WIDTH, 30));
-        let heading = t!(panel_session).to_string();
-        let first = drawn
-            .iter()
-            .position(|row| *row == heading)
-            .expect("a session heading");
-        let directory = drawn
-            .iter()
-            .position(|row| row == "~/b")
-            .expect("the directory");
+        let name = name_rows(&session);
         assert_eq!(
-            directory - first - 1,
+            name.len(),
             MOST_ROWS,
             "the name took other than three rows: {drawn:#?}"
         );
         assert!(
-            drawn[directory - 1].ends_with('…'),
+            name[name.len() - 1].ends_with('…'),
             "the cut row has no ellipsis: {drawn:#?}"
         );
     }
 
-    /// The name rows under the Session heading, for a name that leaves the directory `~/b`.
+    /// The rows under the Session heading, which hold the name alone for a session with no branch
+    /// and no id: the directory is in the Worktree section.
     fn name_rows(session: &Session) -> Vec<String> {
         let drawn = texts(&lines(session, WIDTH, 30));
         let heading = t!(panel_session).to_string();
-        let first = drawn
-            .iter()
-            .position(|row| *row == heading)
-            .expect("a session heading");
-        let directory = drawn
-            .iter()
-            .position(|row| row == "~/b")
-            .expect("the directory");
-        drawn[first + 1..directory].to_vec()
+        rows_under(&drawn, &heading)
+    }
+
+    /// The rows under a heading, which the test asserts are drawn.
+    fn rows_under(drawn: &[String], heading: &str) -> Vec<String> {
+        let rows = section_rows(drawn, heading);
+        assert!(rows.is_some(), "no {heading:?} heading: {drawn:#?}");
+        rows.unwrap_or_default()
     }
 
     /// A session started on a pull request is usually named by a prompt holding its address,
@@ -4125,25 +4371,30 @@ mod tests {
     /// Two checkouts of one project, or two branches off one prefix, differ at the end, so a row
     /// cut like the name would draw them the same.
     #[test]
-    fn a_long_directory_and_branch_keep_their_ends() {
+    fn a_long_branch_keeps_its_end_and_a_long_directory_is_drawn_whole() {
+        let directory = format!("~/{}checkout-two", "deep/".repeat(8));
         let mut session = Session::new("none");
         session.identify(
             "name",
-            format!("~/{}checkout-two", "deep/".repeat(8)),
+            directory.clone(),
             Some(&format!("{}fix-two", "feature/".repeat(5))),
         );
         let drawn = texts(&lines(&session, WIDTH, 30));
         let text = usize::from(WIDTH) - 2;
-        for end in ["checkout-two", "fix-two"] {
-            let row = drawn
-                .iter()
-                .find(|row| row.ends_with(end))
-                .unwrap_or_else(|| panic!("no row keeps {end:?}: {drawn:#?}"));
-            assert!(
-                row.starts_with('…') && row.chars().count() == text,
-                "{row:?} is not cut from the left to the panel's {text} columns"
-            );
-        }
+        let row = drawn
+            .iter()
+            .find(|row| row.ends_with("fix-two"))
+            .cloned()
+            .unwrap_or_default();
+        assert!(!row.is_empty(), "no row keeps the branch's end: {drawn:#?}");
+        assert!(
+            row.starts_with('…') && row.chars().count() == text,
+            "{row:?} is not cut from the left to the panel's {text} columns"
+        );
+        // The directory is not cut: the Worktree section draws all of it over as many rows as it
+        // takes.
+        let worktree = rows_under(&drawn, Section::Worktree.heading());
+        assert_eq!(worktree.concat(), directory, "{drawn:#?}");
     }
 
     /// A session that has asked nothing of a language has no server, and a heading over nothing
@@ -6161,7 +6412,8 @@ mod tests {
         let session = with_every_section();
         // A row only that section draws.
         let row_of = |section| match section {
-            Section::Session => "~/bravebot".to_string(),
+            Section::Session => "fix-panel".to_string(),
+            Section::Worktree => "~/bravebot".to_string(),
             Section::Model => "claude-sonnet".to_string(),
             Section::Sandbox => session.sandbox_mode().name().to_string(),
             Section::Goal => "the tests pass".to_string(),
@@ -6423,6 +6675,7 @@ mod tests {
             ids,
             [
                 "session",
+                "worktree",
                 "model",
                 "sandbox",
                 "goal",

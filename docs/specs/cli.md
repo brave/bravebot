@@ -1777,7 +1777,12 @@ line, to stdout as each of these happens, in the order they happen:
   gives them for each entry of `refusals`;
 - the run's cumulative token usage changes, which is when a model request finishes: `event` is
   `usage`, with `tokens` holding the counts CLI-12 gives under that name. A report that leaves the
-  counts as they were is not an event.
+  counts as they were is not an event. The event of a finished model request also holds `request`,
+  an object of that request's own `input` (the prompt it sent, the cache read and written figures
+  included), `output`, `cache_read` and `cache_written`, and `delegate_depth` where a delegate made
+  the request (1 for one the turn spawned); `tokens` stays the cumulative counts. A request that
+  leaves the cumulative counts unchanged, such as all-zero usage from a backend that reports none,
+  produces no usage event, so the requests the stream holds are the ones that moved the totals.
 
 The last line is the result object of CLI-12, byte for byte what `--json` writes for the same run.
 A run given `--input-format lines` runs several turns and writes one result object for each, after
@@ -1802,6 +1807,8 @@ A separate flag rather than a change to `--json`, because a caller written again
 would otherwise receive several lines it never expected.
 
 `verified-by: bravebot_cli::running::a_stream_writes_each_event_as_it_happens_and_ends_on_the_result_object`
+`verified-by: bravebot_cli::progress::each_request_usage_event_carries_that_requests_own_figures_and_not_the_cumulative_ones`
+`verified-by: bravebot_agent::turn::each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figures`
 `verified-by: bravebot_cli::running::a_streamed_run_that_stops_before_the_turn_writes_only_the_result_object`
 `verified-by: bravebot_cli::json::an_event_carries_the_fields_the_result_object_carries_for_the_same_thing`
 `verified-by: bravebot_cli::json::a_refusal_is_streamed_when_the_gate_takes_it`
@@ -2427,6 +2434,7 @@ that broke, and from one that found nothing to connect to.
   turn of a run without the flag.
 
 `verified-by: bravebot_cli::running::a_goal_run_sends_the_work_back_until_the_judge_says_met`
+`verified-by: bravebot_cli::running::each_planner_request_of_a_goal_run_extends_the_one_before_it`
 `verified-by: bravebot_cli::running::a_goal_met_the_first_time_sends_nothing_back`
 `verified-by: bravebot_cli::running::a_goal_never_met_stops_after_ten_rounds_on_its_own_status`
 `verified-by: bravebot_cli::running::a_goal_the_judge_cannot_settle_ends_the_run_without_sending_the_work_back`

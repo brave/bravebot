@@ -987,7 +987,16 @@ as before.
 it and prints its text, `Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA`, at the top of the screen. That terminal
 draws no protocol the question could find, so leaving it out loses no picture.
 
+Where the terminal draws no graphics protocol and cannot draw 24-bit colour
+([`depth`](../../crates/tui/src/depth.rs): Apple's Terminal build 455 and earlier that does not set
+`COLORTERM` to `truecolor` or `24bit`), a picture pasted or dropped on the box has no thumbnail
+under it. The marker `[Image #1]` in the line is all that shows it. A thumbnail in half blocks
+there is a scatter of squares in the wrong colours. A terminal that draws a graphics protocol
+keeps its picture, and a terminal that draws 24-bit colour keeps its half blocks.
+
 `verified-by: bravebot_tui::preview::apple_terminal_is_not_sent_the_kitty_query_and_other_terminals_are`
+`verified-by: bravebot_tui::preview::half_blocks_are_not_drawn_where_the_terminal_cannot_draw_their_colours`
+`verified-by: bravebot_tui::preview::a_preview_for_a_terminal_that_cannot_draw_block_colours_makes_no_picture`
 `verified-by: bravebot_tui::lib::only_the_name_apple_terminal_sets_is_apple_terminal`
 
 
@@ -1255,7 +1264,9 @@ and sends the whole list in an `agents` event each time a delegate starts, each 
 when a turn or plan run ends with one still working. The event carries `agents`, one entry for each
 agent in the order started, and the counts `started` and `working`. An entry holds `id`, the
 driver's own spelling of the delegate's number (`d1`, `d2.1`), `kind`, `task`, the words the planner
-gave it, and `state`, which is `working`, `finished` or `failed`. A finish is applied to the latest
+gave it, `state`, which is `working`, `finished` or `failed`, and `note`, the note the driver wrote
+when the agent ended, with the counts [GROUND-3](grounding.md#GROUND-3) gives, or null for an agent
+still working or one its turn's end marked `failed`. A finish and its note are applied to the latest
 agent with that number that is still working, so delegates ending in any order are each marked, and
 a number used again after its first agent ended is a second agent. The list is kept for the session,
 so it lasts across turns, and is not saved: a reopened session and a fork start with none.
@@ -1264,8 +1275,9 @@ An agent still working when a turn or plan run ends did not finish, because a de
 outlive the turn that started it, so the bridge marks it `failed` and sends the list before
 `turn.done`, `turn.error`, `manifest.done` or `manifest.error`.
 
-The event carries no line a delegate printed, no thought, no tool call, no note the driver wrote
-about how it ended and nothing it reported back, and the stop token is not sent. What a delegate
+The event carries no line a delegate printed, no thought, no tool call and nothing it reported back,
+and the stop token is not sent. The note is the driver's own sentence with its counts filled in
+([GROUND-6](grounding.md#GROUND-6)), not anything the delegate wrote. What a delegate
 said reaches no screen of the window and is written to no record
 ([WATCH-12](watching.md#WATCH-12)). A window that counts or lists agents does so from this event and
 from nothing a delegate wrote.
@@ -1275,10 +1287,12 @@ or how much. The terminal draws it from the same type, so the two clients do not
 copy of when an agent starts, ends or is counted. The `task` is the planner's own line, and the
 planner holds no untrusted content, so it is words the driver already carries to a screen. What a
 delegate that met untrusted content printed is not, and no event here can carry it because the
-payload is built from the agent's number, kind, task and state alone, and nothing branches on the
-task.
+payload is built from the agent's number, kind, task, state and the driver's note alone, and
+nothing branches on the task.
 
 `verified-by: bravebot_ui_bridge::reporting::a_delegate_crosses_in_the_agents_event_carrying_none_of_its_lines`
+`verified-by: bravebot_ui_bridge::reporting::a_finished_delegates_note_lands_on_its_own_agent`
+`verified-by: bravebot_ui_bridge::reporting::an_agent_cut_off_by_the_end_of_its_turn_has_no_note`
 `verified-by: bravebot_ui_bridge::reporting::a_delegate_finishing_before_an_earlier_one_marks_its_own_agent`
 `verified-by: bravebot_ui_bridge::reporting::a_delegate_number_used_again_is_a_second_agent`
 `verified-by: bravebot_ui_bridge::reporting::an_end_of_turn_or_run_leaves_no_agent_working`
@@ -1291,17 +1305,20 @@ The sidebar's foot has an Agents entry beside Settings. It shows the number of a
 conversation has started, and after it the number still working while any is. With none started it
 shows the label alone. Choosing it opens a list over the conversation, one row for each agent in the
 order started, holding the agent's kind, its number, what it was asked, and whether it is working,
-finished or did not finish. The list says so when there are none, and its Done control closes it and
+finished or did not finish. Once an agent has finished, its row shows under the task the note VIEW-35
+sends for it, the driver's note with the counts
+[GROUND-3](grounding.md#GROUND-3) asks for, as plain text that wraps in a narrow row rather than
+being cut. The list says so when there are none, and its Done control closes it and
 returns focus to the entry.
 
 The window draws the list and counts VIEW-35 sends and keeps no rule of its own for when an agent
-starts, ends or is counted, and counts none itself: its number, kind and task, and its state, are the bridge's. A new
+starts, ends or is counted, and counts none itself: its number, kind and task, its state and its note, are the bridge's. The window draws the note as sent and does not translate or parse it. A new
 conversation starts with none. Nothing a delegate printed is kept
 or drawn here, as the watching spec says.
 
 The accelerator that focuses the composer is not changed by this entry.
 
-`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/agents.test.mjs pins it: it folds the agents event through the window's own event reducer and asserts that the list it carries replaces the window's, that a number sent twice is two rows, that no turn.done, turn.error, manifest.done or manifest.error changes an agent, that the sidebar counts are the two the bridge sent, and that a new conversation starts with none; it renders the real Agents view and sidebar foot through react-dom and asserts the rows, the empty sentence, the Done control, the label alone for none started, the count, and the count of those working; make check-ui runs it)`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/agents.test.mjs pins it: it folds the agents event through the window's own event reducer and asserts that the list it carries replaces the window's, that a number sent twice is two rows, that each entry's note is held as sent, that no turn.done, turn.error, manifest.done or manifest.error changes an agent, that the sidebar counts are the two the bridge sent, and that a new conversation starts with none; it renders the real Agents view and sidebar foot through react-dom and asserts the rows, the note under a finished row's task and none on a working row, the empty sentence, the Done control, the label alone for none started, the count, and the count of those working; make check-ui runs it)`
 
 <a id="VIEW-37"></a>
 ### VIEW-37: a plan printed on request is drawn whole, behind a margin its text cannot draw

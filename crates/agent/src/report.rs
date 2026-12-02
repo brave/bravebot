@@ -318,6 +318,20 @@ pub struct Activity {
     /// that changed a file. `None` for everything else, and for a write that was refused, failed or
     /// changed nothing, so a screen listing what was written needs no reading of `changes`.
     pub written: Option<Written>,
+    /// The whole old and new text of the file a write landed on, released for a screen with the
+    /// hunks in `changes`, for a client that draws a diff of the file. `None` wherever `written`
+    /// is `None`, and for everything else.
+    ///
+    /// Carried to a screen and read by no driver code: nothing branches on it. Its size decides
+    /// whether a client is sent it, and the bridge measures that as a length.
+    pub texts: Option<WrittenText>,
+    /// What the command this call ran printed, released for a screen with the bound and the gate
+    /// that release [`Printed`]'s lines, for a client that draws the output under the call. `None`
+    /// for every call that is not a command's, and for a command that was refused or not run.
+    ///
+    /// Carried to a screen and read by no driver code: nothing branches on it. What the planner is
+    /// told of the output is unchanged by it.
+    pub output: Option<CommandOutput>,
     /// Whether those lines are content nobody vouched for.
     ///
     /// Drawn with the same mark the transcript puts on everything the model was not allowed to
@@ -352,6 +366,8 @@ impl Activity {
             failed: false,
             changes: Vec::new(),
             written: None,
+            texts: None,
+            output: None,
             untrusted: false,
             waited: None,
         }
@@ -416,6 +432,18 @@ impl Activity {
     /// Attach the counts and line numbers the write's diff was made with.
     pub fn with_written(mut self, written: Option<Written>) -> Self {
         self.written = written;
+        self
+    }
+
+    /// Attach the whole old and new text of the file the write landed on.
+    pub fn with_texts(mut self, texts: Option<WrittenText>) -> Self {
+        self.texts = texts;
+        self
+    }
+
+    /// Attach what the command printed.
+    pub fn with_output(mut self, output: Option<CommandOutput>) -> Self {
+        self.output = output;
         self
     }
 
@@ -524,6 +552,33 @@ pub struct Written {
     pub removed: usize,
     /// The line numbers of each row of [`Activity::changes`], in the same order.
     pub numbers: Vec<crate::diff::Numbered>,
+}
+
+/// The text of a file before and after a write, released for a screen by the same gate as the
+/// hunks of [`Activity::changes`] ([`crate::tools::review_a_write`]).
+///
+/// A screen draws it and nothing else reads it: it is carried to the bridge and out to an editor.
+/// The agent makes no comparison, count or branch on it, and the bridge measures its length only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WrittenText {
+    /// The file as it was. `None` for a file the write created, which the editor's protocol draws
+    /// as a new file, so a created file is told by the kind of write and not by the text.
+    pub old: Option<String>,
+    /// The file as the write left it.
+    pub new: String,
+}
+
+/// The lines a command printed, released for a screen by the one release that gives
+/// [`Printed::lines`] its lines, so the terminal's view and an editor's call are the same lines.
+///
+/// A screen draws them and nothing else reads them. The planner is told what OUTPUT-1 and the
+/// vouch prompt release and no more.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandOutput {
+    /// As far back as is kept, each line already trimmed to a sensible width.
+    pub lines: Vec<String>,
+    /// How many lines there were altogether, so a screen can say what it left out.
+    pub total: usize,
 }
 
 /// When a failed request will be sent again, as the driver announces it.
@@ -1028,6 +1083,47 @@ impl Landing {
 /// whose decision it holds with the same number the screen names the run whose work it shows.
 pub use bravebot_core::delegate::DelegateId;
 
+/// One completed model request, as the backend counted it.
+///
+/// [`Reporter::spent`] reports running totals, from which a request's own cache read and write
+/// cannot be recovered, so a request reports its own figures beside the total.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Request {
+    /// What this request alone cost, including its cache read and cache written figures.
+    pub usage: bravebot_aichat::protocol::Usage,
+    /// The delegate that made the request. `None` where the turn's own handle reports it: a
+    /// delegate's handle names itself as the report passes through it.
+    pub from: Option<DelegateId>,
+}
+
+impl Request {
+    /// The prompt this request sent, which holds the cache read and written figures as a split.
+    pub fn input(&self) -> u64 {
+        self.usage.prompt_tokens
+    }
+
+    /// What the model wrote in this request.
+    pub fn output(&self) -> u64 {
+        self.usage.completion_tokens
+    }
+
+    /// Of the prompt, what the service served out of its cache.
+    pub fn cache_read(&self) -> u64 {
+        self.usage.cached.read_tokens
+    }
+
+    /// Of the prompt, what the service wrote into its cache.
+    pub fn cache_written(&self) -> u64 {
+        self.usage.cached.written_tokens
+    }
+
+    /// How far below the turn the delegate that made the request sits, or `None` where the turn's
+    /// own planner made it.
+    pub fn delegate_depth(&self) -> Option<usize> {
+        self.from.map(DelegateId::depth)
+    }
+}
+
 /// One delegate, for the person watching it work.
 ///
 /// Everything here reaches a screen and nothing else. The kind is the driver's own word out of
@@ -1156,6 +1252,13 @@ pub trait Reporter {
     /// Cumulative usage from completed requests, the delegates' included as each of theirs
     /// completes. Each report replaces the previous total.
     fn spent(&mut self, _spent: crate::outcome::Spent) {}
+
+    /// A request completed. `request` is that request's own usage and `spent` the cumulative
+    /// usage including it. A reporter that does not show a request's own figures keeps the
+    /// default, which reports the total as [`Reporter::spent`] does.
+    fn request_spent(&mut self, _request: Request, spent: crate::outcome::Spent) {
+        self.spent(spent);
+    }
 
     /// The task list changed. Rows are already shaped for display and released.
     fn todos(&mut self, rows: Vec<Row>);
@@ -1422,6 +1525,8 @@ pub struct RecordingReporter {
     /// Every output-token count reported, in order.
     pub written: Vec<u64>,
     pub spent: Vec<crate::outcome::Spent>,
+    /// Every request reported by `request_spent`, in order, with its own usage.
+    pub requests_spent: Vec<Request>,
     pub prompts: Vec<usize>,
     /// Every tool call announced as starting, in order.
     pub started: Vec<Activity>,
@@ -1506,6 +1611,11 @@ impl Reporter for RecordingReporter {
 
     fn spent(&mut self, spent: crate::outcome::Spent) {
         self.spent.push(spent);
+    }
+
+    fn request_spent(&mut self, request: Request, spent: crate::outcome::Spent) {
+        self.requests_spent.push(request);
+        self.spent(spent);
     }
 
     fn todos(&mut self, rows: Vec<Row>) {

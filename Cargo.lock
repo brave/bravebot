@@ -455,6 +455,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bravebot-session-client"
+version = "0.24.0"
+dependencies = [
+ "bravebot-view-wire",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bravebot-signing"
 version = "0.24.0"
 dependencies = [
@@ -540,6 +549,7 @@ dependencies = [
  "bravebot-stamp",
  "bravebot-update",
  "bravebot-usage-ping",
+ "bravebot-view-wire",
  "libc",
  "rustix 1.1.6",
  "serde",
@@ -584,6 +594,14 @@ dependencies = [
  "bravebot-net",
  "bravebot-session",
  "tempfile",
+]
+
+[[package]]
+name = "bravebot-view-wire"
+version = "0.24.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

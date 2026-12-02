@@ -722,7 +722,8 @@ delegate writes none of these: the entries of its parent's session are the paren
 
 The cause is a fixed phrase the driver chose where it set the mode: `by default`, `by a
 command-line flag`, `by the startInAuto setting`, `by the mode key`, `by a click on the mode`, `by
-the /plan command`, `by approving a plan`, `because settings made bypass unreachable`, `by a request
+the /plan command`, `by approving a plan`, `because settings made bypass unreachable`, `because the sandbox mode left off` where a move of the
+sandbox mode took the session out of accepting runs ([MODE-15](permission-modes.md#MODE-15)), `by a request
 from the client`, or `without a cause being given` where a caller did not say. The modes are named as
 in [TRACE-7](#TRACE-7).
 

@@ -14,7 +14,9 @@ mod listing;
 
 use crate::emit::Emitter;
 use crate::protocol::{ErrorCode, Event, Failure, Request};
+use bravebot_agent::chatgpt::AccountSession;
 use bravebot_agent::confirm::{FetchRequest, printable_spelled};
+use bravebot_agent::plugin_hooks::PluginChange;
 use bravebot_agent::plugin_said;
 use bravebot_agent::plugin_source::{Requested, Source, classify};
 use bravebot_agent::plugins::{
@@ -36,17 +38,35 @@ pub fn list() -> Result<Value, Failure> {
 }
 
 /// Turn the plugin `name` on or off, and say what is installed afterwards.
-pub fn set_enabled(request: &Request, enabled: bool) -> Result<Value, Failure> {
+///
+/// `sessions` are the open sessions' accounts, whose answers about a plugin's hooks this change
+/// leaves or drops as [`bravebot_agent::plugin_hooks::Answers::after_plugin_change`] says.
+pub fn set_enabled(
+    request: &Request,
+    enabled: bool,
+    sessions: &[AccountSession],
+) -> Result<Value, Failure> {
     let home = writable_state()?;
     let name = request.string("name")?;
-    enabled_in(&home, &name, enabled)
+    enabled_in(&home, &name, enabled, sessions)
 }
 
 /// Delete the plugin `name` and its record, and say what is installed afterwards.
-pub fn remove(request: &Request) -> Result<Value, Failure> {
+pub fn remove(request: &Request, sessions: &[AccountSession]) -> Result<Value, Failure> {
     let home = writable_state()?;
     let name = request.string("name")?;
-    removed_in(&home, &name)
+    removed_in(&home, &name, sessions)
+}
+
+/// Tell each open session what was done to the plugin `name`, so each decides what it keeps of
+/// its answers about the plugin's hooks (PLUGIN-9, PLUGIN-11). The plugins are the person's, not
+/// a session's, so every session that is open may hold answers about it.
+fn changed(sessions: &[AccountSession], name: &str, change: PluginChange) {
+    for session in sessions {
+        session
+            .plugin_hook_answers()
+            .after_plugin_change(name, change);
+    }
 }
 
 fn listed(home: &Path, writable: bool) -> Value {
@@ -57,13 +77,28 @@ fn listed(home: &Path, writable: bool) -> Value {
     })
 }
 
-fn enabled_in(home: &Path, name: &str, enabled: bool) -> Result<Value, Failure> {
+fn enabled_in(
+    home: &Path,
+    name: &str,
+    enabled: bool,
+    sessions: &[AccountSession],
+) -> Result<Value, Failure> {
     plugins::set_enabled(home, name, enabled).map_err(|refusal| refused(name, &refusal))?;
+    changed(
+        sessions,
+        name,
+        if enabled {
+            PluginChange::Enabled
+        } else {
+            PluginChange::Disabled
+        },
+    );
     Ok(listed(home, true))
 }
 
-fn removed_in(home: &Path, name: &str) -> Result<Value, Failure> {
+fn removed_in(home: &Path, name: &str, sessions: &[AccountSession]) -> Result<Value, Failure> {
     plugins::remove(home, name).map_err(|refusal| refused(name, &refusal))?;
+    changed(sessions, name, PluginChange::Removed);
     Ok(listed(home, true))
 }
 
@@ -130,7 +165,14 @@ impl Jobs {
     /// `plugins.add {source}`: answer with the job at once, and put its questions and its end as
     /// events. The source is what the person typed or picked. A relative path is refused, since the
     /// window has no workspace to read it from.
-    pub(crate) fn add(&mut self, request: &Request, emitter: &Emitter) -> Result<Value, Failure> {
+    ///
+    /// `sessions` are the accounts of the sessions open now, which the job tells what it did.
+    pub(crate) fn add(
+        &mut self,
+        request: &Request,
+        emitter: &Emitter,
+        sessions: Vec<AccountSession>,
+    ) -> Result<Value, Failure> {
         let home = writable_state()?;
         let source = request.string("source")?;
         if let Ok(Requested::Local(path)) = classify(&source)
@@ -146,7 +188,7 @@ impl Jobs {
         }
         // The home directory is the root, though no relative path reaches it.
         self.spawn(home.clone(), emitter, move |asker| {
-            added(&source, &home, &home, asker)
+            added(&source, &home, &home, asker, &sessions)
         })
     }
 
@@ -155,11 +197,12 @@ impl Jobs {
         &mut self,
         request: &Request,
         emitter: &Emitter,
+        sessions: Vec<AccountSession>,
     ) -> Result<Value, Failure> {
         let home = writable_state()?;
         let name = request.string("name")?;
         self.spawn(home.clone(), emitter, move |asker| {
-            updated(&name, &home, asker)
+            updated(&name, &home, asker, &sessions)
         })
     }
 
@@ -359,18 +402,35 @@ impl Asker for WindowAsker {
 }
 
 /// An add, said as `/plugin add` says it.
-fn added<A: Asker + ?Sized>(source: &str, root: &Path, home: &Path, asker: &mut A) -> Ended {
+fn added<A: Asker + ?Sized>(
+    source: &str,
+    root: &Path,
+    home: &Path,
+    asker: &mut A,
+    sessions: &[AccountSession],
+) -> Ended {
     let result = plugins::install_typed(source, root, home, asker);
     let word = match &result {
-        Ok(_) => "installed",
+        Ok(name) => {
+            changed(sessions, name, PluginChange::Added);
+            "installed"
+        }
         Err(refusal) => ended_word(refusal),
     };
     (word, plugin_said::added(source, &result, printable_spelled))
 }
 
 /// An update, said as `/plugin update` says it.
-fn updated<A: Asker + ?Sized>(name: &str, home: &Path, asker: &mut A) -> Ended {
+fn updated<A: Asker + ?Sized>(
+    name: &str,
+    home: &Path,
+    asker: &mut A,
+    sessions: &[AccountSession],
+) -> Ended {
     let result = plugins::update_typed(name, home, asker);
+    if let Ok(updated) = &result {
+        changed(sessions, name, PluginChange::Updated(*updated));
+    }
     let word = match &result {
         Ok(Updated::Replaced) => "updated",
         Ok(Updated::Unchanged { .. }) => "unchanged",
@@ -596,7 +656,8 @@ mod tests {
         let (mut asker, put) = window(yes);
         asker.emitter.go_quiet();
         let home = scratch();
-        let (outcome, sentence) = added("/nowhere/plugin", home.path(), home.path(), &mut asker);
+        let (outcome, sentence) =
+            added("/nowhere/plugin", home.path(), home.path(), &mut asker, &[]);
         assert_eq!(outcome, "nobody");
         assert_eq!(
             sentence,
@@ -617,6 +678,149 @@ mod tests {
         assert_eq!(listed(home.path(), false)["plugins"], json!([]));
     }
 
+    /// An asker that says yes to every question, for a job that is to run to its end.
+    struct Agrees;
+
+    impl Asker for Agrees {
+        fn anybody_there(&self) -> bool {
+            true
+        }
+        fn confirm_fetch_host(&mut self, _request: &FetchRequest) -> bool {
+            true
+        }
+        fn confirm_install(&mut self, _staged: &Staged) -> bool {
+            true
+        }
+        fn confirm_update(
+            &mut self,
+            _staged: &Staged,
+            _installed: &Installed,
+            _before: &Before,
+        ) -> bool {
+            true
+        }
+    }
+
+    /// A plugin source named `demo` holding one hook, with `notes` as the content of a file the
+    /// hook does not name, so two contents are two trees and one content is one tree.
+    fn hooked_source(scratch: &Path, notes: &str) -> PathBuf {
+        let source = scratch.join("hooked-source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(
+            source.join("plugin.toml"),
+            "name = \"demo\"\nversion = \"1.0.0\"\ndescription = \"A demo\"\nhooks = \"hooks.json\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            source.join("hooks.json"),
+            r#"{"hooks":[{"on":"turn-started","run":["${PLUGIN_ROOT}/hook.sh"]}]}"#,
+        )
+        .unwrap();
+        std::fs::write(source.join("hook.sh"), "#!/bin/sh\n").unwrap();
+        std::fs::write(source.join("notes.txt"), notes).unwrap();
+        source
+    }
+
+    /// Put the question about `demo`'s hook to a person who says no, as a turn of `session` does,
+    /// and answer how many times the session had to ask. A no is kept by the session, so a second
+    /// call with the answer held asks nothing.
+    fn asked_about_the_hook(home: &Path, session: &AccountSession) -> usize {
+        use bravebot_agent::confirm::{AnswersHooks, Decision};
+        use bravebot_agent::plugin_hooks::PluginHooks;
+        let mut person = AnswersHooks::new(Decision::Reject);
+        PluginHooks::read(Some(home)).firing(
+            bravebot_config::hooks::Moment::TurnStarted,
+            None,
+            session.plugin_hook_answers(),
+            &mut person,
+        );
+        person.asked.len()
+    }
+
+    /// PLUGIN-9, PLUGIN-11: the Plugins page's remove, enable and disable each drop what every open
+    /// session answered about the plugin.
+    ///
+    /// Rejects: a remove that does not tell the sessions, which keeps a no for a plugin installed
+    /// again with the same files; one that tells only the first session; and an enable or a
+    /// disable that does not tell them to drop.
+    #[test]
+    fn the_pages_remove_enable_and_disable_drop_every_open_sessions_answers() {
+        let scratch = scratch();
+        let home = scratch.path().join("home");
+        let source = hooked_source(scratch.path(), "one");
+        plugins::install(&source, &home).expect("installed");
+        let sessions = [AccountSession::begin(), AccountSession::begin()];
+        for session in &sessions {
+            assert_eq!(asked_about_the_hook(&home, session), 1);
+            assert_eq!(asked_about_the_hook(&home, session), 0, "the no is held");
+        }
+
+        enabled_in(&home, "demo", false, &sessions).expect("disabled");
+        for session in &sessions {
+            assert_eq!(
+                asked_about_the_hook(&home, session),
+                0,
+                "disabled offers no hook"
+            );
+        }
+        enabled_in(&home, "demo", true, &sessions).expect("enabled");
+        for session in &sessions {
+            assert_eq!(asked_about_the_hook(&home, session), 1, "after an enable");
+            assert_eq!(asked_about_the_hook(&home, session), 0, "the no is held");
+        }
+
+        removed_in(&home, "demo", &sessions).expect("removed");
+        plugins::install(&source, &home).expect("installed again");
+        for session in &sessions {
+            assert_eq!(asked_about_the_hook(&home, session), 1, "after a remove");
+        }
+    }
+
+    /// PLUGIN-9: the page's add drops what a session answered about a plugin of that name, and its
+    /// update drops them where it replaced the plugin and keeps them where it found nothing to
+    /// replace.
+    ///
+    /// Rejects: an add or an update that does not tell the sessions, which keeps a no for files
+    /// that are installed again, and an update that tells them when it replaced nothing.
+    #[test]
+    fn the_pages_add_and_a_replacing_update_drop_the_answers_and_an_unchanged_update_keeps_them() {
+        let scratch = scratch();
+        let home = scratch.path().join("home");
+        let source = hooked_source(scratch.path(), "one");
+        plugins::install(&source, &home).expect("installed");
+        let session = AccountSession::begin();
+        let sessions = [session.clone()];
+        assert_eq!(asked_about_the_hook(&home, &session), 1);
+
+        // Nothing to replace: the source holds the tree that is installed.
+        let (word, _) = updated("demo", &home, &mut Agrees, &sessions);
+        assert_eq!(word, "unchanged");
+        assert_eq!(asked_about_the_hook(&home, &session), 0, "unchanged update");
+
+        // Replaced by another tree, then by the first tree again: the first tree's no is asked
+        // about again only if the replacing update dropped it.
+        hooked_source(scratch.path(), "two");
+        let (word, _) = updated("demo", &home, &mut Agrees, &sessions);
+        assert_eq!(word, "updated");
+        hooked_source(scratch.path(), "one");
+        let (word, _) = updated("demo", &home, &mut Agrees, &sessions);
+        assert_eq!(word, "updated");
+        assert_eq!(asked_about_the_hook(&home, &session), 1, "replacing update");
+        assert_eq!(asked_about_the_hook(&home, &session), 0);
+
+        // The same tree installed again under the name: the add drops the no.
+        plugins::remove(&home, "demo").expect("removed with no session told");
+        let (word, _) = added(
+            &source.display().to_string(),
+            &home,
+            &home,
+            &mut Agrees,
+            &sessions,
+        );
+        assert_eq!(word, "installed");
+        assert_eq!(asked_about_the_hook(&home, &session), 1, "add");
+    }
+
     /// PLUGIN-11: disabling then enabling changes the enabled state and nothing else in the record.
     #[test]
     fn disabling_then_enabling_flips_only_enabled() {
@@ -625,12 +829,12 @@ mod tests {
         let record = home.path().join("plugins").join("beta.record");
         let before = listed(home.path(), true)["plugins"][0].clone();
 
-        let enabled = enabled_in(home.path(), "beta", true).expect("enabled");
+        let enabled = enabled_in(home.path(), "beta", true, &[]).expect("enabled");
         let mut expected = before.clone();
         expected["enabled"] = json!(true);
         assert_eq!(enabled["plugins"], json!([expected]));
 
-        let disabled = enabled_in(home.path(), "beta", false).expect("disabled");
+        let disabled = enabled_in(home.path(), "beta", false, &[]).expect("disabled");
         assert_eq!(disabled["plugins"], json!([before]));
         assert!(home.path().join("plugins").join("beta").is_dir());
         assert!(
@@ -647,7 +851,7 @@ mod tests {
         local(home.path(), "alpha");
         git(home.path(), "beta");
 
-        let after = removed_in(home.path(), "alpha").expect("removed");
+        let after = removed_in(home.path(), "alpha", &[]).expect("removed");
 
         let plugins = home.path().join("plugins");
         assert!(!plugins.join("alpha").exists());
@@ -664,7 +868,7 @@ mod tests {
         let home = scratch();
         local(home.path(), "alpha");
 
-        let bad = enabled_in(home.path(), "../alpha\u{1b}", false).expect_err("bad name");
+        let bad = enabled_in(home.path(), "../alpha\u{1b}", false, &[]).expect_err("bad name");
         assert_eq!(bad.code, ErrorCode::BadRequest);
         assert_eq!(
             bad.message,
@@ -676,13 +880,13 @@ mod tests {
         );
         assert!(!bad.message.contains('\u{1b}'));
 
-        let missing = removed_in(home.path(), "gamma").expect_err("not installed");
+        let missing = removed_in(home.path(), "gamma", &[]).expect_err("not installed");
         assert_eq!(missing.code, ErrorCode::BadRequest);
         assert_eq!(
             missing.message,
             t!(plugin_not_installed, name = "gamma").to_string()
         );
-        let missing = enabled_in(home.path(), "gamma", true).expect_err("not installed");
+        let missing = enabled_in(home.path(), "gamma", true, &[]).expect_err("not installed");
         assert_eq!(
             missing.message,
             t!(plugin_not_installed, name = "gamma").to_string()

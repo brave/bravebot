@@ -479,6 +479,7 @@ fn approvals_word(approvals: Approvals) -> &'static str {
         Approvals::Ask => "ask, which asks before every effect",
         Approvals::AcceptEdits => "accept edits, which writes without asking",
         Approvals::Auto => "auto, which writes and runs confined programs on a classifier's word",
+        Approvals::AcceptRuns => "accept runs, which writes and runs programs without asking",
         Approvals::Bypass => "bypass, which asks nothing",
     }
 }

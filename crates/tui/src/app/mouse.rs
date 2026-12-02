@@ -571,8 +571,7 @@ pub(super) fn click_command(session: &mut Session, line: &str) -> Action {
 fn click_footer(session: &mut Session, target: crate::state::Footer) -> Action {
     use crate::state::Footer;
     match target {
-        // The ladder short of bypassing: a click never grants what stops every later question
-        // being asked (MOUSE-14).
+        // The same ladder the key walks (MOUSE-14).
         Footer::Mode => session.cycle_permission_mode_by_click(),
         Footer::Trail => session.toggle_trail(),
         Footer::Shortcuts => session.toggle_shortcuts(),

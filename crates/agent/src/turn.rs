@@ -263,20 +263,20 @@ const EXPANDED_LINES: usize = 500;
 ///
 /// Far enough back to cover what somebody opens a run to ask about, and bounded because a program
 /// can print without end and these are held in memory for a person who may never look.
-const KEPT_LINES: usize = 2000;
+pub(crate) const KEPT_LINES: usize = 2000;
 
 /// How wide a kept line may be before it is cut.
 ///
 /// Wider than a preview, since this is the view somebody opened to read the thing, and still
 /// bounded: a program printing one line of a million characters must not become a million-cell
 /// row.
-const KEPT_WIDTH: usize = 400;
+pub(crate) const KEPT_WIDTH: usize = 400;
 
 /// The first `cap` lines of `content`, or the last, each cut to `width`, released for a screen.
 ///
 /// One release for the whole shaping, so the trail records that content was released once rather
 /// than leaving it implicit in a loop.
-fn released_lines<S: Sink>(
+pub(crate) fn released_lines<S: Sink>(
     policy: &mut Policy<'_, S>,
     tool: &str,
     content: &Labelled<String>,
@@ -5371,14 +5371,20 @@ where
                 // a model's context, and a screen is not a context. It is their directory,
                 // and a line saying "12 lines, quarantined" does not tell them what ran.
                 if let Some(command) = &output.printed_by {
-                    let (lines, total) = released_lines(
-                        policy,
-                        &output.tool,
-                        &output.text,
-                        KEPT_LINES,
-                        KEPT_WIDTH,
-                        false,
-                    );
+                    // Released once, by dispatch, for the finished call; the same lines are
+                    // reported here. A result that did not come through dispatch's release is
+                    // released now.
+                    let (lines, total) = match output.printed.clone() {
+                        Some(printed) => (printed.lines, printed.total),
+                        None => released_lines(
+                            policy,
+                            &output.tool,
+                            &output.text,
+                            KEPT_LINES,
+                            KEPT_WIDTH,
+                            false,
+                        ),
+                    };
                     reporter.printed(crate::report::Printed {
                         command: command.line.clone(),
                         lines,

@@ -338,6 +338,7 @@ fn every_permission_mode_has_a_place_in_the_order() {
         (PermissionMode::Ask, Approvals::Ask),
         (PermissionMode::AcceptEdits, Approvals::AcceptEdits),
         (PermissionMode::Auto, Approvals::Auto),
+        (PermissionMode::AcceptRuns, Approvals::AcceptRuns),
         (PermissionMode::Bypass, Approvals::Bypass),
     ] {
         assert_eq!(approvals_of(mode), expected);
@@ -382,7 +383,10 @@ fn each_list_the_state_holds_moves_its_own_field_of_the_scope() {
     widened_by(
         &|bridge, handle| {
             let state = &bridge.open[handle].state;
-            state.lock().unwrap().directories.push("/work/lib".into());
+            let folder = tempfile::tempdir().unwrap();
+            let held =
+                bravebot_agent::ScratchDirectory::observed(folder.path().to_path_buf()).unwrap();
+            state.lock().unwrap().directories.push(held);
         },
         Field::Directories,
     );
