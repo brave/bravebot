@@ -262,9 +262,17 @@ specifier written from a drive letter without the `//`: `Read(D:\added\**)` is t
 The drive letter is read in upper case on both sides, since that host never tells `d:` from `D:`:
 `Read(//D:/added/**)` covers `d:\added\secret`. Nothing else in a name is folded.
 
+A name on this machine's own administrative share opens the file the drive path names, so it is
+spelled as that drive path too: `\\localhost\D$\added\secret`, `\\?\UNC\localhost\D$\added\secret`
+and `\\127.0.0.1\D$\added\secret` are `/D:/added/secret`, and `Read(//D:/added/**)` covers them. The
+host is `localhost` in any case or `127.0.0.1`, and the share is a drive letter and `$`. A share on
+any other host, another share of this one, and a name for this machine that the rules cannot know,
+such as its host name, are not respelled (see the Known costs of [trust-map.md](trust-map.md)).
+
 Two things are left as they arrive. A command specifier is matched against argv, where a backslash
 is an argument's own byte because there is no shell (PERM-1). And a name carrying a root there is no
-`/`-spelling for stays one opaque name: a share, a device path, a name from the current drive's root
+`/`-spelling for stays one opaque name: a share on another host or one of this machine's that is not a
+drive, a device path, a name from the current drive's root
 such as `\x`, and one such as `C:x` that is relative to wherever the process last was on that drive.
 Respelling decides how a name is spelled and not which of the two namespaces it is in. Such a name
 reads as relative here, so cutting it into segments would match it against the patterns written
