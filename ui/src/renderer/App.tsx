@@ -1356,6 +1356,7 @@ export function App(): React.JSX.Element {
         onDismissRefusal={() => setLive((old) => old ? { ...old, sendRefused: null } : old)}
         onNew={create}
         bot={openBotRecord}
+        botChat={!!live?.bot}
         doing={openDoing}
         live={live}
         pending={pending}

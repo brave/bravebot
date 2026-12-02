@@ -115,7 +115,7 @@ export type Said =
        * addressed (`wire::addressed_to`). `standing` is true for a definition the conversation
        * keeps, such as a bot's own, and false for one that answered this turn alone.
        */
-      address?: { definition: string; standing: boolean; at?: number } | null
+      address?: TurnAddress | null
     }
   | { kind: 'assistant'; text: string }
   | { kind: 'tool'; text: string; why: string }
@@ -806,7 +806,12 @@ export interface ConfirmRequest {
   changes: Change[]
 }
 
+/** The definition the driver matched for a turn, and whether the conversation stands under it (ADDRESS-12). */
+export interface TurnAddress { definition: string; standing: boolean; at?: number }
+
 export interface TurnDone {
+  /** The definition this turn was addressed to, and `null` where it was addressed to none. */
+  address?: TurnAddress | null
   /**
    * Where this turn's prompt landed among the things the user said, or `null` where the
    * conversation does not hold it.

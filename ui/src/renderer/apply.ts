@@ -181,7 +181,7 @@ export function apply(
           hook: null,
           composing: null,
           thinking: '',
-          entries: [...t.number(old.entries, old.awaitingOrdinal ?? '', message.data.prompt), t.replied(message.data.reply, message.data.turn), ...saidOpen(message.data.openLoops, message.data.turn)],
+          entries: [...t.number(old.entries, old.awaitingOrdinal ?? '', message.data.prompt), t.replied(message.data.reply, message.data.turn, message.data.address), ...saidOpen(message.data.openLoops, message.data.turn)],
           awaitingOrdinal: null,
           archived: message.data.archived,
           rewind: message.data.rewind ?? [],

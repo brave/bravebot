@@ -165,6 +165,8 @@ interface Props {
   reading?: SavedRun | null
   /** The bot whose session this is, if one is. Its name is what the header says instead of a title. */
   bot: Bot | null
+  /** Whether the open conversation is a bot's, whose own replies carry no definition label (MEMORY-10). */
+  botChat: boolean
   /** What that bot is doing, for its face in the header. Derived in `App`, where the turn is known. */
   doing: Doing
   pending: t.Asking | null
@@ -361,6 +363,7 @@ export function Transcript({
   onRemoveQueued,
   live,
   bot,
+  botChat,
   doing,
   pending,
   problem,
@@ -968,6 +971,7 @@ export function Transcript({
           rewind={live.rewind ?? NO_POINTS}
           onRewind={stableRewind}
           faces={faces}
+          botChat={botChat}
           cards={cards}
           onOpenSummon={openSummon}
         />
@@ -1325,10 +1329,12 @@ export function runs(entries: t.Entry[]): Run[] {
 const EntryList = memo(function EntryList({
   entries, turns, running, focused, matched, marked,
   onTurnDisclosure, onAudit, onRecover, onChooseModel, onDecide, onAnswer, onFork, rewind, onRewind,
-  faces, cards, onOpenSummon,
+  faces, botChat, cards, onOpenSummon,
 }: {
   /** Each bot's name and face, by slug. */
   faces: Map<string, Face>
+  /** Whether this is a bot's conversation, whose own replies carry no definition label (MEMORY-10). */
+  botChat: boolean
   /** Where the "Replied to" cards go, in a bot's own conversation. */
   cards: Placement | null
   onOpenSummon: (summon: Summon) => void
@@ -1360,7 +1366,7 @@ const EntryList = memo(function EntryList({
   const undoing = useMemo(() => undoRow(entries, rewind), [entries, rewind])
   const undo = useMemo(() => rewind[0] && { running, onUndo: () => onRewind(rewind[0]!.steps) }, [rewind, running, onRewind])
   const answeredBy = useMemo(() => t.summonedReplies(entries), [entries])
-  const addressedBy = useMemo(() => t.addressedReplies(entries), [entries])
+  const addressedBy = useMemo(() => t.addressedReplies(entries, botChat), [entries, botChat])
   // The open-loops line a reply or error card ended its turn with, by that card's id. Drawn
   // between the card and its footer so the footer stays the turn's last row (OPEN-3).
   const loopsAfter = useMemo(() => {
@@ -1486,7 +1492,7 @@ function AgentLabel({ name, tooltip, test }: { name: string; tooltip: string; te
   )
 }
 
-/** The agent that answered a message alone, over its reply (ADDRESS-3), its icon on the reply's left text edge. */
+/** The agent that answered, over its reply (ADDRESS-12), its icon on the reply's left text edge. */
 function AddressLabel({ name }: { name: string }): React.JSX.Element {
   return (
     <div className="summon-label address-label">

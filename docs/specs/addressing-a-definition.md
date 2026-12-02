@@ -580,6 +580,13 @@ a resumed reply is drawn under the name it was given.
 under the name the bot is shown under instead. That name comes from the row the person opened, as
 the definition's name does, so no reply chooses it there either.
 
+The desktop labels a reply with the definition from `address` on `turn.done`, and from the prompt's
+row when a session is reopened, rewound or forked. It labels replies from a definition addressed for
+one turn. In a chat that is no bot's it also labels replies from the definition the session stands
+under, `/loop` ticks and `/goal` rounds included. In a bot's chat a reply from the standing
+definition has no such label. A reopened watch's row carries no `address`, so its reply is not
+labelled then, though it was when it arrived.
+
 **Why.** A reply is model output. An interface reading one to decide which definition produced it
 would be taking that decision from model output, which is the thing this repository refuses
 everywhere else. Which definition was addressed is a fact the driver already holds, because it is
@@ -594,6 +601,7 @@ record is where the prompt is, and it already travels with them.
 `verified-by: bravebot_agent::turn::a_record_without_an_address_still_loads_and_one_with_it_round_trips`
 `verified-by: bravebot_ui_bridge::addressing::a_turn_and_a_reopened_session_say_which_definition_was_addressed_and_whether_it_stands`
 `verified-by: bravebot_tui::state::tests::a_resumed_reply_is_drawn_under_the_definition_its_prompt_was_addressed_to`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds the window to labelling a live and a reopened reply whose address is standing in a chat that is no bot's, and to no such label in a bot's chat; make check-ui runs it)`
 
 <a id="ADDRESS-13"></a>
 ### ADDRESS-13: the `agent` setting names the definition a session starts under, from the person's own file only
@@ -711,9 +719,8 @@ reason in [ADDRESS-11](#ADDRESS-11).
   cannot schedule the next one ([ADDRESS-8](#ADDRESS-8)). A `/loop` with an interval is scheduled
   by the session and keeps running.
 
-- **The name is drawn only in the session that addressed it.** The session record does not keep
-  which definition answered, so a resumed session and an exported transcript show the reply as the
-  session's own. What the reply says is kept whole; only the heading is missing.
+- **An exported transcript does not name the definition.** It shows the reply as the session's own.
+  What the reply says is kept whole; only the heading is missing.
 
 - **A definition's body is trusted exactly as far as a configuration file somebody pasted is.**
   That cost is already recorded for a definition a planner spawns, and addressing one does not add
