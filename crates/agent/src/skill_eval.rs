@@ -41,7 +41,7 @@ pub fn load_cases<S: bravebot_core::event::Sink>(
 ) -> Loaded {
     let prefix = format!("{CASES_DIRECTORY}/");
     let mut loaded = Loaded {
-        not_read: crate::skills::unlisted_beside(skill, workspace),
+        not_read: skill.unlisted(),
         ..Loaded::default()
     };
     for name in skill
@@ -208,37 +208,76 @@ pub const VOTES: usize = 3;
 /// How many of those verdicts must be a pass for the grader to pass.
 pub const PASSES_NEEDED: usize = 2;
 
-/// What one verdict from the goal judge counts for, or `None` where the driver may not hold it.
+/// What one request to the goal judge came to.
 ///
-/// [`goal::Verdict::Quarantined`](crate::goal::Verdict::Quarantined) is the variant the gate
-/// produces when the exchange the judge read had met something untrusted. It carries no text, and
-/// it counts for nothing: no pass and no fail. A verdict the judge wrote that is not one of the
-/// three words is a fail, since a rubric the judge could not rule met has not been shown to hold.
-/// The match is on the variant the gate released and never on the judge's prose.
-pub fn vote_of(verdict: &crate::goal::Verdict) -> Option<bool> {
-    use crate::goal::Verdict;
-    match verdict {
-        Verdict::Met { .. } => Some(true),
-        Verdict::NotMet { .. } | Verdict::Impossible { .. } | Verdict::Unreadable => Some(false),
-        Verdict::Quarantined => None,
+/// The three results are kept apart so the report can say which happened. None of them carries a
+/// word the judge wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vote {
+    /// The gate released the verdict: a pass where the judge said MET, a fail for any other answer.
+    Released(bool),
+    /// The gate withheld the verdict because the exchange the judge read had met something
+    /// untrusted. It counts for nothing.
+    Withheld,
+    /// No verdict was had: the answer was refused on its way past a gate, the request failed, or
+    /// the model that was to serve it could not be used. It counts for nothing.
+    Unobtained,
+}
+
+impl Vote {
+    /// What one verdict from the goal judge counts for.
+    ///
+    /// [`goal::Verdict::Quarantined`](crate::goal::Verdict::Quarantined) is the variant the gate
+    /// produces when the exchange the judge read had met something untrusted. It carries no text,
+    /// and it counts for nothing: no pass and no fail. A verdict the judge wrote that is not one of
+    /// the three words is a fail, since a rubric the judge could not rule met has not been shown to
+    /// hold. The match is on the variant the gate released and never on the judge's prose.
+    pub fn of(verdict: &crate::goal::Verdict) -> Self {
+        use crate::goal::Verdict;
+        match verdict {
+            Verdict::Met { .. } => Self::Released(true),
+            Verdict::NotMet { .. } | Verdict::Impossible { .. } | Verdict::Unreadable => {
+                Self::Released(false)
+            }
+            Verdict::Quarantined => Self::Withheld,
+        }
     }
 }
 
-/// Whether a rubric passed, from the votes the judge was asked for, or `None` where the grader
-/// has no result.
+/// What a rubric came to over its votes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rubric {
+    /// Whether it passed, from votes the gate released.
+    Result(bool),
+    /// At least one vote was withheld by the gate, so the rubric has no result.
+    Withheld,
+    /// No vote was withheld and at least one could not be had, so the rubric has no result.
+    Unobtained,
+}
+
+/// What a rubric came to, from the votes the judge was asked for.
 ///
-/// It passes when at least [`PASSES_NEEDED`] of [`VOTES`] votes are a pass. A vote the driver was
-/// not allowed to hold, or one that could not be had because the request failed, is `None`, and
-/// one such vote leaves the whole grader without a result: the votes are over one exchange, so the
-/// label that withheld one applies to the rest, and a pass counted from the votes left would let
-/// the withheld one be chosen by omission. A number of votes other than [`VOTES`] also gives none.
-pub fn rubric_passes(votes: &[Option<bool>]) -> Option<bool> {
+/// It passes when at least [`PASSES_NEEDED`] of [`VOTES`] votes are a pass. A vote the gate withheld
+/// or one that could not be had leaves the whole grader without a result: the votes are over one
+/// exchange, so the label that withheld one applies to the rest, and a pass counted from the votes
+/// left would let the withheld one be chosen by omission. Where one vote was withheld and another
+/// could not be had, the rubric is [`Rubric::Withheld`]. A number of votes other than [`VOTES`] is
+/// [`Rubric::Unobtained`].
+pub fn rubric_of(votes: &[Vote]) -> Rubric {
     if votes.len() != VOTES {
-        return None;
+        return Rubric::Unobtained;
     }
-    let held: Option<Vec<bool>> = votes.iter().copied().collect();
-    let held = held?;
-    Some(held.iter().filter(|passed| **passed).count() >= PASSES_NEEDED)
+    if votes.contains(&Vote::Withheld) {
+        return Rubric::Withheld;
+    }
+    if votes.contains(&Vote::Unobtained) {
+        return Rubric::Unobtained;
+    }
+    let passes = votes
+        .iter()
+        .filter(|vote| **vote == Vote::Released(true))
+        .count();
+    Rubric::Result(passes >= PASSES_NEEDED)
 }
 
 /// A case or a whole evaluation in both arms.
@@ -411,14 +450,20 @@ mod tests {
     fn a_verdict_counts_as_a_pass_only_where_the_judge_said_met() {
         use crate::goal::Verdict;
         let reason = || "because".to_string();
-        assert_eq!(vote_of(&Verdict::Met { reason: reason() }), Some(true));
-        assert_eq!(vote_of(&Verdict::NotMet { reason: reason() }), Some(false));
         assert_eq!(
-            vote_of(&Verdict::Impossible { reason: reason() }),
-            Some(false)
+            Vote::of(&Verdict::Met { reason: reason() }),
+            Vote::Released(true)
         );
-        assert_eq!(vote_of(&Verdict::Unreadable), Some(false));
-        assert_eq!(vote_of(&Verdict::Quarantined), None);
+        assert_eq!(
+            Vote::of(&Verdict::NotMet { reason: reason() }),
+            Vote::Released(false)
+        );
+        assert_eq!(
+            Vote::of(&Verdict::Impossible { reason: reason() }),
+            Vote::Released(false)
+        );
+        assert_eq!(Vote::of(&Verdict::Unreadable), Vote::Released(false));
+        assert_eq!(Vote::of(&Verdict::Quarantined), Vote::Withheld);
     }
 
     /// SKILLEVAL-7: a rubric passes on two of three votes. Rejects a threshold of three (unanimity),
@@ -426,13 +471,13 @@ mod tests {
     /// there are votes".
     #[test]
     fn a_rubric_passes_on_two_of_three_votes() {
-        let yes = Some(true);
-        let no = Some(false);
-        assert_eq!(rubric_passes(&[yes, yes, yes]), Some(true));
-        assert_eq!(rubric_passes(&[yes, no, yes]), Some(true));
-        assert_eq!(rubric_passes(&[no, yes, yes]), Some(true));
-        assert_eq!(rubric_passes(&[yes, no, no]), Some(false));
-        assert_eq!(rubric_passes(&[no, no, no]), Some(false));
+        let yes = Vote::Released(true);
+        let no = Vote::Released(false);
+        assert_eq!(rubric_of(&[yes, yes, yes]), Rubric::Result(true));
+        assert_eq!(rubric_of(&[yes, no, yes]), Rubric::Result(true));
+        assert_eq!(rubric_of(&[no, yes, yes]), Rubric::Result(true));
+        assert_eq!(rubric_of(&[yes, no, no]), Rubric::Result(false));
+        assert_eq!(rubric_of(&[no, no, no]), Rubric::Result(false));
     }
 
     /// SKILLEVAL-7: a vote the driver could not hold leaves the rubric with no result, even when
@@ -440,11 +485,31 @@ mod tests {
     /// the label that withheld a vote choose the outcome by omission.
     #[test]
     fn a_withheld_vote_leaves_the_rubric_without_a_result() {
-        let yes = Some(true);
-        assert_eq!(rubric_passes(&[yes, yes, None]), None);
-        assert_eq!(rubric_passes(&[None, None, None]), None);
-        assert_eq!(rubric_passes(&[yes, yes]), None, "too few votes");
-        assert_eq!(rubric_passes(&[yes, yes, yes, yes]), None, "too many");
-        assert_eq!(rubric_passes(&[]), None);
+        let yes = Vote::Released(true);
+        assert_eq!(rubric_of(&[yes, yes, Vote::Withheld]), Rubric::Withheld);
+        assert_eq!(rubric_of(&[Vote::Withheld; 3]), Rubric::Withheld);
+        assert_eq!(rubric_of(&[yes, yes]), Rubric::Unobtained, "too few votes");
+        assert_eq!(
+            rubric_of(&[yes, yes, yes, yes]),
+            Rubric::Unobtained,
+            "too many"
+        );
+        assert_eq!(rubric_of(&[]), Rubric::Unobtained);
+    }
+
+    /// SKILLEVAL-7: a vote that could not be had is not a vote the gate withheld, and neither
+    /// leaves a result. Rejects a rubric that reads a failed request as a fail or as a withheld
+    /// verdict, which would make a denied or failed judge look like the gate's decision, and one
+    /// that passes on the two votes left.
+    #[test]
+    fn a_vote_that_could_not_be_had_is_told_apart_from_one_the_gate_withheld() {
+        let yes = Vote::Released(true);
+        assert_eq!(rubric_of(&[yes, yes, Vote::Unobtained]), Rubric::Unobtained);
+        assert_eq!(rubric_of(&[Vote::Unobtained; 3]), Rubric::Unobtained);
+        assert_eq!(
+            rubric_of(&[yes, Vote::Unobtained, Vote::Withheld]),
+            Rubric::Withheld,
+            "a withheld vote is the gate's decision over the whole exchange"
+        );
     }
 }

@@ -71,6 +71,13 @@ count is said without a name ([skills.md](skills.md) says the same of skills). A
 never put to the planner as anything but the prompt of a run the person asked for, and a name
 outside the listing, such as a path with `..`, is not read.
 
+A case `prompt` is treated as typed by a person, the owner of the skill. The case file sits beside
+the skill and is read through the gate the skill was read through, so it is read only where the
+person vouched for the skill's directory. The prompt is therefore that person's text. A run sends
+it as the prompt of an ordinary task, which the turn labels as the user's instruction and the only
+trusted input, and not as untrusted content. Whether a skill's directory is trusted is the question
+the trust map already answers for the `SKILL.md` beside the case file.
+
 `verified-by: bravebot_agent::skill_eval::cases_of_a_users_skill_and_of_a_vouched_project_skill_are_loaded`
 `verified-by: bravebot_agent::skill_eval::a_case_file_nobody_vouched_for_is_counted_and_never_read`
 `verified-by: bravebot_agent::skill_eval::a_name_the_catalogue_did_not_list_is_not_read`
@@ -119,6 +126,13 @@ runs searched for the skill and how many loaded it, so a skill nobody finds is v
 reads the reply or the target a call was drawn with, and the tally branches on counts, names the
 driver holds and statuses only.
 
+`tool_called` and `tool_not_called` compare a name with the tool name the record holds for each
+call. Dispatch strips a leading `functions.` or `functions_` from the name the model wrote and
+records what is left, whether or not a tool of that name exists, so a call to a name that matches no
+tool is recorded under that name and is a refused call. `tool_called` also passes on a call the gate
+refused or that failed, because the check reads only the name and not whether the call was refused.
+The name decides a score and never what the call does.
+
 `verified-by: bravebot_cli::skill_eval::a_deterministic_grader_reads_the_record_and_not_the_reply`
 `verified-by: bravebot_cli::skill_eval::the_record_ignores_the_target_a_call_was_drawn_with`
 `verified-by: bravebot_cli::skill_eval::a_skill_counts_as_loaded_only_when_the_catalogue_entry_it_resolved_to_was_answered`
@@ -131,14 +145,33 @@ A `rubric` grader gives a model with no tools the exchange and the rubric, and a
 The grader passes when at least two verdicts are a pass. A verdict counts only where the gate
 releases it to the driver. A verdict whose label is untrusted is counted nowhere, so it changes no
 score, and a rubric that has no released verdict leaves its run without a score for that grader.
-The report counts the runs whose rubric verdicts were withheld.
+The report counts the runs whose rubric verdicts were withheld, and counts apart the runs whose judge
+request was denied or failed, so a judge that could not be used is not reported as a decision of the
+gate.
+
+**Why a judged run that read files is still sound.** The judge is `turn::goal`, the call the goal
+judge of a session makes ([GOAL-3](goal.md#GOAL-3), [GOAL-5](goal.md#GOAL-5)), and it is given the
+exchange the planner was given. A file nobody vouched for that the run read is a reference in that
+exchange and its bytes are not, so the judge is not shown them. The request carries no tools, so
+the judge cannot read anything either. Where the judged exchange had met content nobody vouched
+for, the gate returns `Verdict::Quarantined`, no verdict is read, and the rubric has no result. The
+driver compares the verdict only after the gate released it, so it takes no branch on the content.
+It branches on the released `Verdict` variants and on the `Rubric` enum built from them, which says
+whether a rubric passed, was withheld or could not be obtained.
+`skill eval` reads no piped input, attaches no file and resumes no conversation, so no run of it
+ends with an untrusted exchange today. The unit tests of the vote and of the tally pin the withheld
+case.
 
 `verified-by: bravebot_agent::skill_eval::a_verdict_counts_as_a_pass_only_where_the_judge_said_met`
+`verified-by: bravebot_agent::skill_eval::a_vote_that_could_not_be_had_is_told_apart_from_one_the_gate_withheld`
+`verified-by: bravebot_cli::skill_eval::a_withheld_rubric_and_a_failed_judge_are_counted_apart`
+`verified-by: bravebot_cli::skill_eval::a_judge_that_cannot_be_used_is_counted_apart_from_a_withheld_verdict`
 `verified-by: bravebot_agent::skill_eval::a_rubric_passes_on_two_of_three_votes`
 `verified-by: bravebot_agent::skill_eval::a_withheld_vote_leaves_the_rubric_without_a_result`
 `verified-by: bravebot_cli::skill_eval::a_rubric_passes_on_two_of_the_three_verdicts_the_judge_gives`
 `verified-by: bravebot_cli::skill_eval::a_rubric_with_one_met_of_three_fails`
 `verified-by: bravebot_cli::skill_eval::a_judge_is_never_shown_a_file_nobody_vouched_for`
+`verified-by: bravebot_cli::skill_eval::a_withheld_verdict_leaves_a_run_without_a_score_and_is_counted_in_the_report`
 
 <a id="SKILLEVAL-8"></a>
 ### SKILLEVAL-8: a run scores the weight of the graders that passed over the weight of all of them, and a case is the mean of its scored runs
