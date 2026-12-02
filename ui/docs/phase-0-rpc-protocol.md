@@ -1453,7 +1453,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `mcp-call.request` | `{ request, alias, tool, name, arguments, description, mayStand, askedForPrivateArguments, also }` | call a server's tool (SERVERS-7) |
 | `mcp-move.request` | `{ request, alias, declared, destination, authority, mayRecord }` | a remote server's reply pointed elsewhere (SERVERS-11) |
 | `host.request` | `{ request, hosts }` | let programs reach hosts `sandbox.network.allowedHosts` does not list (SANDBOX-24) |
-| `plugin-hook.request` | `{ request, plugin, moment, argv, records, hidden, hiddenNote }` | run a hook a plugin carries (HOOK-11); not sent yet |
+| `plugin-hook.request` | `{ request, plugin, moment, argv, records, hidden, hiddenNote }` | run a hook a plugin carries (HOOK-11) |
 | `ask.request` | `{ request, prompts }` | user questions |
 | `trust.request` | `{ directory, shownDirectory, keeping, shownKeeping, confinedLines }` | initial project trust; `keeping` as §9 |
 | `rules.request` | `{ request, rules, grantedBefore, keeping, shownKeeping }` | grant the checkout's proposed `allow` rules, §9.1 |
@@ -2181,8 +2181,8 @@ Still open:
 - An approval covers the file for the session, as the agent keeps it. It is not written to the
   record, so a reopened or new session asks again.
 - `plugin-hook.request` asks whether a plugin's hook may run, before it first does
-  ([HOOK-11](../../docs/specs/hooks.md#HOOK-11)). No session turns the question on yet, so it is
-  not sent. `plugin` is the plugin's name and `argv` is the command, one string for each word. A
+  ([HOOK-11](../../docs/specs/hooks.md#HOOK-11)). A desktop session sends it during a
+  turn. An editor's session and the local host's never do. `plugin` is the plugin's name and `argv` is the command, one string for each word. A
   client does not join the words. The name and the words are the plugin's text, drawn as plain text
   in a marked container. Characters that draw as nothing arrive written out in them; `hidden` counts
   those and `hiddenNote` is the sentence saying so, or null where there are none. `moment` is the

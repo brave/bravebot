@@ -6084,7 +6084,10 @@ fn work(work: Work) {
     .remembering(Arc::clone(&state.question_answers))
     .taking_interjections(interjections)
     .watched_by(scope_watch)
-    .answered_locally_by(locally);
+    .answered_locally_by(locally)
+    // A plugin's hook is asked about in a desktop session alone (HOOK-11). An editor is another
+    // front end, and the confirmer refuses a local host's session, whose answerers are named.
+    .asking_about_hooks(front_end == bravebot_agent::FrontEnd::Desktop);
 
     // The session's MCP servers (SERVERS-9), started by its first turn or first plan run and held
     // until it closes. Here rather than when the session opened, so that the questions about them
