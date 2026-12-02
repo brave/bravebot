@@ -41,7 +41,10 @@ export interface GoalJudged {
   /** What the goal does next: send the work back, end, or stay set and send nothing more. */
   next: 'carry-on' | 'ended' | 'stalled'
   reason: string | null
-  /** The bridge's sentence for the notice row. */
+  /**
+   * The bridge's sentences for the notice row, one to a line. A goal that is met, cannot be met or
+   * runs out of rounds also says how long it was set and what was spent since (GOAL-13).
+   */
   line: string
   rounds: number
   left: number

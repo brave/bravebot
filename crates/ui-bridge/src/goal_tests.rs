@@ -1430,3 +1430,166 @@ fn a_turn_under_a_goal_starts_no_loop_even_when_the_goal_was_set_while_it_ran() 
         assert!(chat.slot().running.is_some());
     }
 }
+
+/// A slot whose goal was set with 100 tokens on the chat, and has been sent back `sent_back` times
+/// by turns that made a tool call.
+fn a_slot(sent_back: usize) -> crate::goal::GoalSlot {
+    let mut running = bravebot_agent::goal::Running::begin("a.txt says two".into(), 100, false);
+    for _ in 0..sent_back {
+        running.not_met("earlier".into(), 1);
+    }
+    crate::goal::GoalSlot {
+        running: Some(running),
+        ..Default::default()
+    }
+}
+
+/// The `goal.judged` data of a check that came back `seconds` after the goal in `slot` was set,
+/// with `tokens` on the chat.
+fn judged_in(
+    slot: &mut crate::goal::GoalSlot,
+    judged: Result<bravebot_agent::goal::Verdict, String>,
+    seconds: u64,
+    tokens: u64,
+) -> Value {
+    let goal_started = slot.running.as_ref().unwrap().started();
+    slot.judging = Some(crate::goal::Judging {
+        cancel: Cancel::new(),
+        goal_started,
+    });
+    let now = goal_started + Duration::from_secs(seconds);
+    slot.judged(judged, false, tokens, now)
+        .expect("a verdict for the goal in force is reported")
+}
+
+/// The `line` a fresh goal's check is told with.
+fn line_of(
+    judged: Result<bravebot_agent::goal::Verdict, String>,
+    seconds: u64,
+    tokens: u64,
+) -> String {
+    let data = judged_in(&mut a_slot(0), judged, seconds, tokens);
+    data["line"].as_str().unwrap().to_string()
+}
+
+fn met(reason: &str) -> Result<bravebot_agent::goal::Verdict, String> {
+    Ok(bravebot_agent::goal::Verdict::Met {
+        reason: reason.into(),
+    })
+}
+
+fn not_met(reason: &str) -> Result<bravebot_agent::goal::Verdict, String> {
+    Ok(bravebot_agent::goal::Verdict::NotMet {
+        reason: reason.into(),
+    })
+}
+
+/// GOAL-13: a goal that is met, can never be met or runs out of rounds says, under its verdict, how
+/// long it was set and what was spent since. The regressions it rejects: no figures, one ending
+/// left out, and the chat's whole token total in place of the goal's spend.
+#[test]
+fn a_goal_that_ends_says_how_long_it_was_set_and_what_was_spent() {
+    let usage = t!(
+        desktop_goal_usage,
+        elapsed = "2m 05s",
+        tokens = "4.2k tokens"
+    );
+    let impossible = Ok(bravebot_agent::goal::Verdict::Impossible {
+        reason: "no a.txt".into(),
+    });
+    for (judged, verdict) in [
+        (met("it does"), t!(desktop_goal_met, reason = "it does")),
+        (met(""), t!(desktop_goal_met_unsaid).to_string()),
+        (impossible, t!(desktop_goal_impossible, reason = "no a.txt")),
+    ] {
+        assert_eq!(line_of(judged, 125, 4_300), format!("{verdict}\n{usage}"));
+    }
+
+    let rounds = bravebot_agent::goal::MAX_ROUNDS;
+    let mut slot = a_slot(rounds);
+    slot.calls = 1;
+    let data = judged_in(&mut slot, not_met(""), 125, 4_300);
+    assert_eq!(data["outcome"], "spent", "{data}");
+    let verdict = t!(desktop_goal_spent, rounds = rounds);
+    assert_eq!(data["line"], format!("{verdict}\n{usage}"));
+}
+
+/// GOAL-13: every other outcome says its sentence alone. The regression it rejects: figures under a
+/// goal that carries on or is stalled, which is still set, or under a check that gave no verdict.
+#[test]
+fn a_check_that_does_not_end_the_goal_on_a_verdict_gives_no_figures() {
+    use bravebot_agent::goal::Verdict;
+    for (judged, expected) in [
+        (
+            not_met("still one"),
+            t!(desktop_goal_not_met, reason = "still one"),
+        ),
+        (not_met(""), t!(desktop_goal_not_met_unsaid).to_string()),
+        (
+            Ok(Verdict::Unreadable),
+            t!(desktop_goal_unreadable).to_string(),
+        ),
+        (
+            Ok(Verdict::Quarantined),
+            t!(desktop_goal_quarantined).to_string(),
+        ),
+        (
+            Err("no answer".to_string()),
+            t!(desktop_goal_failed, problem = "no answer"),
+        ),
+    ] {
+        assert_eq!(line_of(judged, 125, 4_300), expected);
+    }
+
+    let mut slot = a_slot(0);
+    let mut data = Value::Null;
+    for _ in 0..=bravebot_agent::goal::MAX_IDLE_ROUNDS {
+        data = judged_in(&mut slot, not_met(""), 125, 4_300);
+        if data["outcome"] == "stalled" {
+            break;
+        }
+    }
+    assert_eq!(data["outcome"], "stalled", "{data}");
+    assert_eq!(data["line"], t!(desktop_goal_stalled));
+}
+
+/// GOAL-13: the figures read as the terminal's do, at the edges of a minute and of a thousand
+/// tokens. The regression it rejects: a unit that changes one too early or one too late.
+#[test]
+fn the_figures_a_goal_ends_with_change_unit_at_a_minute_and_at_a_thousand_tokens() {
+    for (seconds, elapsed) in [(0, "0s"), (59, "59s"), (60, "1m 00s"), (3_725, "62m 05s")] {
+        let usage = t!(desktop_goal_usage, elapsed = elapsed, tokens = "0 tokens");
+        assert_eq!(
+            line_of(met(""), seconds, 100).lines().last(),
+            Some(&*usage),
+            "{seconds} seconds"
+        );
+    }
+    for (spent, tokens) in [(1, "1 token"), (999, "999 tokens"), (1_000, "1.0k tokens")] {
+        let usage = t!(desktop_goal_usage, elapsed = "5s", tokens = tokens);
+        assert_eq!(
+            line_of(met(""), 5, 100 + spent).lines().last(),
+            Some(&*usage),
+            "{spent} tokens"
+        );
+    }
+}
+
+/// GOAL-13: a control character in the judge's reason is drawn as a symbol, and the break between
+/// the verdict and the figures stays a real one. The regressions it rejects: the joined text
+/// cleaned, which draws the break as a symbol, and a reason that adds a line of its own.
+#[test]
+fn a_reason_with_a_line_break_adds_no_line_to_the_goals_notice() {
+    let line = line_of(met("it does\nsay\u{1b}two"), 125, 4_300);
+    assert_eq!(
+        line.split('\n').collect::<Vec<_>>(),
+        [
+            t!(desktop_goal_met, reason = "it does␊say␛two"),
+            t!(
+                desktop_goal_usage,
+                elapsed = "2m 05s",
+                tokens = "4.2k tokens"
+            )
+        ]
+    );
+}
