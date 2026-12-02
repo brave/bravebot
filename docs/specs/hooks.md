@@ -710,8 +710,8 @@ and argv share one yes, and the tree digest pins the set of hooks and every fiel
 |---|---|
 | `turn-started`, `turn-finished`, `checkout-made`, `tool-finished`, `compacted` | asked at its first firing, then fires after a yes. A desktop session asks too |
 | `prompt-shown` | fires only where an earlier answer was yes. It fires while another question is on screen and puts none |
-| `session-started` | asked after the opening screen is drawn in the full-screen interface, and before the first prompt in a session in lines, then fires after a yes. It does not fire in a desktop session |
-| `session-ended` | fires only where an earlier answer was yes, in this session or recorded. It is never asked, since the interface is being left. It does not fire in a desktop session |
+| `session-started` | asked after the opening screen is drawn in the full-screen interface, and before the first prompt in a session in lines, then fires after a yes. A desktop session asks as its first turn begins, before the turn sends anything |
+| `session-ended` | fires only where an earlier answer was yes, in this session or recorded. It is never asked, since the interface is being left or the desktop session is being closed |
 | `file-changed` | in the full-screen interface alone, asked at the first change that would run the entry. An entry whose `path` is empty, absolute, holds `..` or has a drive prefix is not watched and says nothing; the person's own entries are not held to this. The question waits while the input box holds a draft or the Sessions screen is open, so a key typed for something else is not taken as the answer |
 
 A one-shot run, an editor over ACP and the local host fire no hook of a plugin at any moment, even
@@ -844,6 +844,9 @@ another moment.
 `verified-by: bravebot_ui_bridge::plugin_hooks::a_changed_plugin_file_gives_the_window_one_notice_and_no_question`
 `verified-by: bravebot_ui_bridge::plugin_hooks::a_tool_finished_and_a_turn_finished_hook_each_ask_the_window_and_run_after_a_yes`
 `verified-by: bravebot_ui_bridge::plugin_hooks::a_prompt_shown_hook_runs_in_the_window_only_with_an_earlier_yes_and_never_asks`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_session_started_hook_asks_before_the_turn_sends_anything_and_is_announced_after_the_yes`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_no_or_a_stop_at_session_started_runs_nothing_and_is_asked_again_in_a_new_session`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_session_ended_hook_runs_in_a_desktop_session_only_with_an_earlier_yes_and_never_asks`
 `verified-by: bravebot_ui_bridge::plugin_hooks::an_editor_over_acp_runs_no_plugin_hook_even_with_a_saved_yes`
 `verified-by: bravebot_ui_bridge::plugin_hooks::the_local_host_runs_no_plugin_hook_even_with_a_saved_yes`
 `verified-by: bravebot_ui_bridge::answering_tests::a_plugin_hook_is_asked_about_only_by_a_session_that_asks_and_one_client_that_answers_all`
@@ -989,8 +992,10 @@ another moment.
   question the interface leaves unanswered is a no that records nothing.
 - **An editor over ACP and the local host cannot approve a plugin hook, so none runs there.** Neither
   puts the question, and a yes recorded elsewhere does not make one run (HOOK-11).
-- **A desktop session fires no `session-started`, `session-ended` or `file-changed` hook of a plugin.**
-  It asks about the moments inside a turn (HOOK-11).
+- **A desktop session fires no `file-changed` hook of a plugin.** A file can change while no turn is
+  running, and the bridge can ask only while one is (HOOK-11).
+- **A plugin's `session-started` question in a desktop session holds the first turn until it is
+  answered.** Stopping the turn is a no, and the session does not ask about the hook again.
 - **The plugin hooks file's dropped entries are counted in the install listing and not shown.** The
   reader leaves out an entry it cannot use (HOOK-7), and the install prompt says how many it passed
   over and not what they said, since a dropped entry's text is not carried anywhere.

@@ -740,7 +740,7 @@ work lands, in the same commit as the code.
 - A plugin hook that fires only on `session-ended` or `prompt-shown` fires only after an earlier yes,
   a `file-changed` question waits while the person has a draft, and an editor over ACP and the local
   host cannot approve a plugin hook, so none runs there. A desktop session fires no plugin hook on
-  `session-started`, `session-ended` or `file-changed` ([HOOK-11](hooks.md#HOOK-11)).
+  `file-changed` ([HOOK-11](hooks.md#HOOK-11)).
 - A plugin's server is not moved when its host redirects ([SERVERS-27](mcp-servers.md#SERVERS-27)).
 - `bravebot doctor` says whether OpenShell can start the servers declared for it from `mcp.json` alone,
   so a server a plugin carries that declares the OpenShell backend is not reported there

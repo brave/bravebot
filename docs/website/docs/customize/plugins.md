@@ -232,13 +232,12 @@ These moments fire a plugin's hook:
 | Moment | For a plugin hook |
 |---|---|
 | `turn-started`, `turn-finished`, `checkout-made`, `tool-finished`, `compacted` | after the question |
-| `session-started` | in the full-screen interface and in lines (`--plain`), after the question |
+| `session-started` | after the question, which the desktop app asks when you send the first message |
 | `file-changed` | in the full-screen interface only, after the question |
 | `prompt-shown` | only for a hook you already answered yes to |
 | `session-ended` | only for a hook you already answered yes to, and it never asks |
 
-The desktop app covers the first row and `prompt-shown`. It does not run a plugin's
-`session-started`, `session-ended` or `file-changed` hook.
+The desktop app covers every row except `file-changed`.
 
 A `file-changed` entry whose `path` is absolute, holds `..`, is empty or has a drive prefix is not
 watched. A `file-changed` question waits while you have a draft in the input box, so a key you

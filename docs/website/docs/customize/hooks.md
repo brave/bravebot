@@ -160,11 +160,11 @@ hooks are shown in full when you install the plugin, and none runs until you ans
 - No permission mode answers it, `--dangerously-skip-permissions` included.
 - Where nobody can be asked, no plugin hook fires: a one-shot run, an editor over ACP and the local
   host. `--safe` reads none.
-- `turn-started`, `turn-finished`, `checkout-made`, `tool-finished` and `compacted` ask and fire, in
-  the desktop app too. `session-started` does in the full-screen interface and in lines, and
-  `file-changed` in the full-screen interface only. `prompt-shown` and `session-ended` fire only a
-  hook you already answered yes to, and neither asks. The desktop app does not run a plugin's
-  `session-started`, `session-ended` or `file-changed` hook.
+- `session-started`, `turn-started`, `turn-finished`, `checkout-made`, `tool-finished` and
+  `compacted` ask and fire in the full-screen interface, in lines and in the desktop app. The desktop
+  app asks about a `session-started` hook when you send the first message, and the turn waits for
+  your answer. `file-changed` asks and fires in the full-screen interface only. `prompt-shown` and
+  `session-ended` fire only a hook you already answered yes to, and neither asks.
 - Before a plugin hook fires, the plugin's folder is hashed again. If it no longer matches what was
   installed, the hook is stopped, no question is put, and a notice names the plugin once per session.
 
@@ -304,7 +304,7 @@ since you mistyped its path.
 - **A plugin hook only on `session-ended` fires only after an earlier yes.** That moment never asks.
 - **A plugin's `file-changed` question waits while you have a draft in the input box.**
 - **An editor over ACP and the local host cannot approve a plugin hook,** so none runs there.
-- **The desktop app runs no plugin hook on `session-started`, `session-ended` or `file-changed`.**
+- **The desktop app runs no plugin hook on `file-changed`.**
 
 - **A one-shot run looks at no file.** A session in the background looks at none either, and a
   plugin's `file-changed` entry fires in the full-screen interface alone.

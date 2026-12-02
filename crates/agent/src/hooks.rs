@@ -252,7 +252,7 @@ impl SessionMoments {
     /// [`Self::started_asking`] then puts the question for a plugin's `session-started` hook, and
     /// [`Self::ended`] fires a plugin's `session-ended` hook that already has a yes and asks about
     /// nothing. An interface that never calls this fires no plugin hook at either end: a one-shot
-    /// run, the bridge and ACP have nobody to ask.
+    /// run, an editor over ACP and the local host cannot put the question.
     pub fn keep_answers(&mut self, account: crate::chatgpt::AccountSession) {
         self.plugins = PluginHooks::read(self.home.as_deref());
         self.account = Some(account);

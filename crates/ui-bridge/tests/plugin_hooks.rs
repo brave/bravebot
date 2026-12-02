@@ -42,6 +42,14 @@ use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// Both ends of a session and of a turn.
+const EVERY_END: [&str; 4] = [
+    "session-started",
+    "turn-started",
+    "turn-finished",
+    "session-ended",
+];
+
 fn home() -> PathBuf {
     bravebot_agent::home::directory().expect("the isolated state directory")
 }
@@ -83,10 +91,10 @@ fn installed(project: &Path, moments: &[&str]) -> PathBuf {
     log
 }
 
-/// The person's own hook on each turn moment, which appends `own <moment>` to `log`. It shows that
-/// the moment was reached where a plugin's hook is expected not to run.
+/// The person's own hook on each of [`EVERY_END`], which appends `own <moment>` to `log`. It shows
+/// that the moment was reached where a plugin's hook is expected not to run.
 fn declare_own_hooks(log: &Path) {
-    let hooks: Vec<Value> = ["turn-started", "turn-finished"]
+    let hooks: Vec<Value> = EVERY_END
         .iter()
         .map(|moment| {
             json!({"on": moment, "run": ["/bin/sh", "-c",
@@ -220,6 +228,21 @@ impl Window {
             assert!(Instant::now() < until, "none of {names:?} came: {events:?}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// Every event after `skipped` that is named in `names`, in order.
+    fn named(&self, skipped: usize, names: &[&str]) -> Vec<Value> {
+        let events = self.events.lock().unwrap();
+        events
+            .iter()
+            .skip(skipped)
+            .filter(|event| {
+                event["event"]
+                    .as_str()
+                    .is_some_and(|name| names.contains(&name))
+            })
+            .cloned()
+            .collect()
     }
 
     /// The question after `skipped`. A turn that ends without one fails the test.
@@ -475,6 +498,144 @@ fn a_prompt_shown_hook_runs_in_the_window_only_with_an_earlier_yes_and_never_ask
     window.close(&session);
 }
 
+/// A `session-started` hook is asked about as the first turn begins. The turn sends nothing while
+/// the card waits. After the yes the hook is announced, runs once, and only then does the turn go on.
+///
+/// Rejects: a session start that never asks, a turn that goes on past the waiting card, a hook
+/// announced or run before the answer, and a hook run again at the second turn.
+#[test]
+fn a_session_started_hook_asks_before_the_turn_sends_anything_and_is_announced_after_the_yes() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("session-started");
+    let log = installed(&project, &["session-started"]);
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 3], None);
+    let mut window = Window::on(&config.endpoint, &project);
+    let session = window.session(&project);
+
+    let sent = window.send(&session);
+    let question = window.question(sent);
+    assert_eq!(question["moment"], "session-started");
+    // Time for a turn that did not wait to reach the model service.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        requests.try_recv().is_err(),
+        "the turn sent a request while the card waited"
+    );
+    assert!(lines(&log).is_empty(), "the hook ran while the card waited");
+    let early = window.named(sent, &["hook.started", "turn.done", "turn.error"]);
+    assert!(early.is_empty(), "{early:?}");
+
+    window.answer(&session, &question, "approve");
+    window.next_of(sent, &["turn.done"]);
+    assert_eq!(lines(&log), ["plugin session-started"]);
+    assert_eq!(saved().len(), 1, "{:?}", saved());
+    let order = window.named(
+        sent,
+        &[
+            "plugin-hook.request",
+            "hook.started",
+            "hook.finished",
+            "turn.done",
+        ],
+    );
+    let names: Vec<&Value> = order.iter().map(|event| &event["event"]).collect();
+    assert_eq!(
+        names,
+        [
+            "plugin-hook.request",
+            "hook.started",
+            "hook.finished",
+            "turn.done"
+        ]
+    );
+    assert_eq!(order[1]["data"]["moment"], "session-started");
+    assert!(requests.try_recv().is_ok(), "the turn never went on");
+
+    let sent = window.send(&session);
+    window.ended_unasked(sent);
+    assert_eq!(lines(&log).len(), 1, "the session began twice");
+    window.close(&session);
+
+    let later = window.session(&project);
+    let sent = window.send(&later);
+    window.ended_unasked(sent);
+    assert_eq!(lines(&log).len(), 2, "the saved yes did not hold");
+    window.close(&later);
+}
+
+/// A no at `session-started` runs and saves nothing, and neither does stopping the turn or closing
+/// the session while the card waits. The session does not ask again, and a new one does.
+///
+/// Rejects: a hook that runs after any of the three, a question put again at the next turn, and a
+/// no that outlives its session.
+#[test]
+fn a_no_or_a_stop_at_session_started_runs_nothing_and_is_asked_again_in_a_new_session() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("session-started-no");
+    let log = installed(&project, &["session-started"]);
+    let (config, _requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 3], None);
+    let mut window = Window::on(&config.endpoint, &project);
+
+    for stopped in [false, true] {
+        let session = window.session(&project);
+        let sent = window.send(&session);
+        let question = window.question(sent);
+        assert_eq!(question["moment"], "session-started");
+        if stopped {
+            window.call("turn.cancel", json!({"session": session}));
+        } else {
+            window.answer(&session, &question, "reject");
+        }
+        window.ended(sent);
+        let sent = window.send(&session);
+        window.ended_unasked(sent);
+        window.close(&session);
+    }
+
+    let session = window.session(&project);
+    let sent = window.send(&session);
+    window.question(sent);
+    window.close(&session);
+
+    assert!(lines(&log).is_empty(), "the hook ran without a yes");
+    assert!(saved().is_empty(), "a no was saved");
+}
+
+/// A `session-ended` hook runs when a desktop session is closed only with a yes already saved, and
+/// is never asked about.
+///
+/// Rejects: a hook with no yes that runs, a question about it at either end, and a window where a
+/// saved yes does not count.
+#[test]
+fn a_session_ended_hook_runs_in_a_desktop_session_only_with_an_earlier_yes_and_never_asks() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("session-ended");
+    let log = installed(&project, &["session-ended"]);
+    let (config, _requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 2], None);
+    let mut window = Window::on(&config.endpoint, &project);
+
+    for (yes, ran) in [(false, 0), (true, 1)] {
+        if yes {
+            saved_yes();
+        }
+        let session = window.session(&project);
+        let sent = window.send(&session);
+        window.ended_unasked(sent);
+        assert!(lines(&log).is_empty(), "the hook ran before the end");
+        window.close(&session);
+        assert_eq!(lines(&log).len(), ran, "with a saved yes: {yes}");
+    }
+    assert_eq!(lines(&log), ["plugin session-ended"]);
+    let asked = window.named(0, &["plugin-hook.request"]);
+    assert!(asked.is_empty(), "{asked:?}");
+}
+
 /// An editor over ACP runs no plugin hook, though its one client answers everything and a yes is
 /// saved. The person's own hooks run, so the moments were reached.
 ///
@@ -485,7 +646,7 @@ fn an_editor_over_acp_runs_no_plugin_hook_even_with_a_saved_yes() {
         return;
     }
     let project = project("editor");
-    let log = installed(&project, &["turn-started", "turn-finished"]);
+    let log = installed(&project, &EVERY_END);
     declare_own_hooks(&log);
     saved_yes();
     let (config, _requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
@@ -532,7 +693,7 @@ fn an_editor_over_acp_runs_no_plugin_hook_even_with_a_saved_yes() {
     }
     assert!(acp.finish(PATIENCE), "work was still running");
 
-    assert_eq!(lines(&log), ["own turn-started", "own turn-finished"]);
+    assert_eq!(lines(&log), EVERY_END.map(|moment| format!("own {moment}")));
 }
 
 /// The local host runs no plugin hook, though its sessions count as desktop ones, its client may
@@ -545,7 +706,7 @@ fn the_local_host_runs_no_plugin_hook_even_with_a_saved_yes() {
         return;
     }
     let project = project("host");
-    let log = installed(&project, &["turn-started", "turn-finished"]);
+    let log = installed(&project, &EVERY_END);
     declare_own_hooks(&log);
     saved_yes();
     let (config, _requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
@@ -607,5 +768,5 @@ fn the_local_host_runs_no_plugin_hook_even_with_a_saved_yes() {
     }
     assert!(host.shutdown(PATIENCE), "work was still running");
 
-    assert_eq!(lines(&log), ["own turn-started", "own turn-finished"]);
+    assert_eq!(lines(&log), EVERY_END.map(|moment| format!("own {moment}")));
 }

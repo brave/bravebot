@@ -6037,38 +6037,6 @@ fn work(work: Work) {
         .publishing(published.exchange_slot())
         .watching_mode(permission_mode.clone());
 
-    // The session begins with its first turn (HOOK-10), here on the worker so the request that
-    // sent the turn is answered at once, and before anything else the turn does, so a hook that
-    // starts something the turn uses has started it. Said as a running hook while it holds the
-    // turn (HOOK-9), and what goes wrong is carried by the notices of this turn's end.
-    let session_began = state
-        .moments
-        .get_or_insert_with(|| {
-            bravebot_agent::hooks::SessionMoments::read(
-                bravebot_agent::home::directory().as_deref(),
-                &project,
-            )
-        })
-        .started_watched(&mut |edge| match edge {
-            bravebot_agent::hooks::Watch::Starting { moment, program } => {
-                reporter.hook_started(moment, program.to_string())
-            }
-            bravebot_agent::hooks::Watch::Over => reporter.hook_finished(),
-        });
-    // The session's `file-changed` entries are looked at from its first turn until it is closed
-    // (HOOK-2), read once, in the session's own directory, with no plugin entry. Trouble they
-    // report while no turn is running is held, and said in the notices of the next turn that ends
-    // (HOOK-7). The held sentences are read through a handle, and the collecting thread never
-    // takes the state, which a turn holds for as long as it runs.
-    if !state.looked {
-        state.looked = true;
-        state.looking = crate::looking::Looking::begin(bravebot_agent::hooks::FileChanged::read(
-            bravebot_agent::home::directory().as_deref(),
-            &project,
-            std::time::Instant::now(),
-        ));
-    }
-    let held_by_looking = state.looking.as_ref().map(crate::looking::Looking::handle);
     // Whether this session's answerers can draw a line asked to run with no sandbox, which decides
     // whether the planner is pointed at the `unconfined` argument (SANDBOX-29).
     let asks_about_unconfined = answerers.draws_unconfined_runs();
@@ -6088,6 +6056,47 @@ fn work(work: Work) {
     // A plugin's hook is asked about in a desktop session alone (HOOK-11). An editor is another
     // front end, and the confirmer refuses a local host's session, whose answerers are named.
     .asking_about_hooks(front_end == bravebot_agent::FrontEnd::Desktop);
+
+    // The session begins with its first turn (HOOK-10), here on the worker so the request that
+    // sent the turn is answered at once, and before anything else the turn does, so a hook that
+    // starts something the turn uses has started it. Said as a running hook while it holds the
+    // turn (HOOK-9), and what goes wrong is carried by the notices of this turn's end. Where the
+    // confirmer can ask about a plugin's hooks, the moments keep the session's answers about them,
+    // so a plugin's `session-started` hook is asked about here (HOOK-11). Elsewhere they read no
+    // plugin hook and fire only the person's own.
+    let account = state.account.clone();
+    let session_began = state
+        .moments
+        .get_or_insert_with(|| {
+            let mut moments = bravebot_agent::hooks::SessionMoments::read(
+                bravebot_agent::home::directory().as_deref(),
+                &project,
+            );
+            if bravebot_agent::confirm::Confirmer::can_ask_about_a_hook(&confirmer) {
+                moments.keep_answers(account);
+            }
+            moments
+        })
+        .started_asking_watched(&mut confirmer, &mut |edge| match edge {
+            bravebot_agent::hooks::Watch::Starting { moment, program } => {
+                reporter.hook_started(moment, program.to_string())
+            }
+            bravebot_agent::hooks::Watch::Over => reporter.hook_finished(),
+        });
+    // The session's `file-changed` entries are looked at from its first turn until it is closed
+    // (HOOK-2), read once, in the session's own directory, with no plugin entry. Trouble they
+    // report while no turn is running is held, and said in the notices of the next turn that ends
+    // (HOOK-7). The held sentences are read through a handle, and the collecting thread never
+    // takes the state, which a turn holds for as long as it runs.
+    if !state.looked {
+        state.looked = true;
+        state.looking = crate::looking::Looking::begin(bravebot_agent::hooks::FileChanged::read(
+            bravebot_agent::home::directory().as_deref(),
+            &project,
+            std::time::Instant::now(),
+        ));
+    }
+    let held_by_looking = state.looking.as_ref().map(crate::looking::Looking::handle);
 
     // The session's MCP servers (SERVERS-9), started by its first turn or first plan run and held
     // until it closes. Here rather than when the session opened, so that the questions about them
