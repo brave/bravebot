@@ -514,6 +514,34 @@ The benchmark controls these, and each can change a result:
   lines: each delegate scenario is reported as larger than, smaller than or about the same as the
   `multi_turn` gap of the same pair. Compare the delegate figures across tools only after checking that
   each tool's totals include its sub-agents.
+- Prompt caching through OpenRouter, `multi_turn` with one repeat per route, bravebot `--safe`
+  (`bravebot-openrouter`, `bravebot-openrouter-gpt` and `bravebot-openrouter-gemini` in the example
+  config). The five turns are read as "cache hit", the share of prompt tokens read from the cache:
+
+  | Model | Cache hit | What each turn after the first shows |
+  |---|---|---|
+  | `anthropic/claude-haiku-5.5` | 81% | reads 31,338 tokens and writes 2,000 to 2,400 new ones |
+  | `anthropic/claude-sonnet-5.5` | 79% | the same reads and writes as Haiku |
+  | `openai/gpt-6.2-sol-pro` | 78% | reads about 45,500 of about 54,000 prompt tokens and writes 0 to 257 |
+  | `google/gemini-3.8-flash` | not measured | every request returns HTTP 404 |
+
+  The Claude runs read 31,338 prefix tokens on every turn after the first, so the breakpoints bravebot
+  sends are honoured through OpenRouter, and the next run's first turn read the prefix the earlier
+  run wrote. GPT reads most of each prompt without any figure for writes, as OpenAI caches by prefix.
+
+  Setting `options.setCacheKey` on the `openrouter` block gave 95% on Sonnet 5.5 and 49% on GPT.
+  The Sonnet figure is not an effect of the key: that run followed the run without the key on the
+  same prompt, and its first turn read the prefix the earlier run had written (62,855 read, 179
+  written). On GPT, turns 1 and 2 read 22,700 tokens and report the same number as written, and
+  turns 3 and 4 read 23,000 with 31,600 fresh. The cause is not known. One repeat is too few to say
+  that the key lowers the hit rate, so run `bravebot-openrouter-gpt` with and without the key at
+  five repeats before changing the default.
+
+  Gemini returns HTTP 404 on an account that requires zero data retention, because the body says
+  `0 endpoints out of 1 requested are available matching your guardrail restrictions and data
+  policy` with a `ZDR violation` reason for the one endpoint. `gemini-2.5-flash`, `gemini-2.5-pro`,
+  `gemini-3.6-flash` and `gemini-3.7-flash` fail the same way. Gemini's cache figures need a key whose
+  account allows the endpoint, under OpenRouter's privacy settings.
 - A route that needs an account (Brave's premium gateway) fails every scenario with HTTP 401 until
   the account is set up. The benchmark records that as a failed turn.
 - Brave names models by its own keys. Its roster lists Sonnet 5.5 as `claude-3-sonnet`, with access
