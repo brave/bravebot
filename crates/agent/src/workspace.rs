@@ -5428,6 +5428,14 @@ impl Workspace {
         // `resolve` refuses it.
         let expanded = self.spelled(named, home).ok().flatten();
         let named = expanded.as_deref().and_then(Path::to_str).unwrap_or(named);
+        // A name on this machine's own share is the drive path it names, so it is reduced the way
+        // that path is. Left as it arrived it is not below a root spelled `\\?\C:\..`, since its
+        // canonical form is `\\?\UNC\localhost\..`, and a rule about the file would not be asked
+        // under it.
+        let on_the_drive = backslash_separates
+            .then(|| bravebot_core::spelling::own_share_drive_path(named))
+            .flatten();
+        let named = on_the_drive.as_deref().unwrap_or(named);
         let candidate = Path::new(named);
         let climbs = candidate
             .components()
@@ -7411,6 +7419,8 @@ mod tests {
             r"\\127.0.0.1\C$\work\project\out.txt",
             r"\\127.0.0.2\C$\work\project\out.txt",
             r"\\localhost.\C$\work\project\out.txt",
+            r"\\?\unc\localhost\C$\work\project\out.txt",
+            r"\\.\UNC\localhost\C$\work\project\out.txt",
         ] {
             assert_eq!(
                 workspace.below_root_where(named, true).as_deref(),
