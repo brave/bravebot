@@ -31,6 +31,9 @@ pub const EXPORTER_CONTEXT: &[u8] = b"bravebot";
 /// The method of the one line a device that is not paired may send.
 pub const BEGIN: &str = "pair.begin";
 
+/// The longest label a phone may give itself, in bytes. A longer one is dropped.
+pub const MAX_LABEL: usize = 64;
+
 /// What the secret of an invitation is: 32 bytes.
 pub type Secret = [u8; 32];
 

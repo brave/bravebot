@@ -82,7 +82,11 @@ pub(crate) struct Recorder {
 
 impl Transport for Recorder {
     fn write_line(&self, line: &str) -> Result<(), String> {
-        let parsed = serde_json::from_str(line).map_err(|error| error.to_string())?;
+        // A blank line, which a phone writes to show it is there, is kept as an empty string.
+        let parsed = match line.trim() {
+            "" => Value::String(String::new()),
+            text => serde_json::from_str(text).map_err(|error| error.to_string())?,
+        };
         self.lines.lock().unwrap().push(parsed);
         Ok(())
     }

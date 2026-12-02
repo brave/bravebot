@@ -16,6 +16,9 @@ workspace = true
 scripted = []
 
 [dependencies]
+# The host's own functions for the key hash, the certificate's encoding, the invitation, the
+# pairing proof and the confirmation code, so the phone computes each as the host checks it.
+bravebot-listener = { path = "../listener" }
 bravebot-view-wire = { path = "../view-wire" }
 serde = { workspace = true }
 # A row's payload is the bridge's JSON, carried whole and never read.

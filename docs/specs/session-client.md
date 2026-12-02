@@ -12,6 +12,9 @@ governs:
   - crates/session-client/src/reply.rs
   - crates/session-client/src/error.rs
   - crates/session-client/src/scripted.rs
+  - crates/session-client/src/pairing.rs
+  - contrib/check-mobile.py
+  - crates/ui-bridge/tests/session_client.rs
   - crates/session-client/recordings/one-turn.json
   - crates/session-client/src/scenarios.rs
   - crates/session-client/src/tests.rs
@@ -23,7 +26,9 @@ documented-by: none (internal: no phone app links the client yet, and nothing a 
 
 The client of a bridge session or of the local host, in Rust, that the phone apps link: reading and writing the newline-delimited JSON the bridge speaks, matching each answer to its request, applying the session view the bridge computes ([session-view.md](session-view.md)), joining a session the host holds ([local-host.md](local-host.md)), and a message id on every send with its lookup. It does what the TypeScript client in `packages/agent-client` does, and both play the same scenarios in `packages/agent-client/test-fixtures/scenarios`. This crate is to be the one implementation of those rules: [item 6 of the mobile plan](../design/mobile/implementation-plan.md#6-move-the-desktop-and-the-host-test-client-onto-the-rust-client) makes the TypeScript client an adapter that calls it, and until then the second copy is a known cost below.
 
-Not here: pairing a phone with a host, checking the host's key against its pin, the phone's certificate, when to connect and how an ended connection is told apart, the heartbeat a phone writes, and keeping a send across a restart of the app. Those are the rest of the first item of the [mobile plan](../design/mobile/implementation-plan.md#1-write-the-phones-client-in-rust), with the bindings the platforms call it through.
+The phone's side of a connection to the host is here too: checking the host's key against the pin, the phone's certificate, reading an invitation and pairing, answering the host's heartbeat and writing a blank line at each tick of a keepalive, and telling apart why the host refused a join. Each is computed with the functions the host checks the same thing with, from `bravebot-listener`.
+
+Not here: when to connect and how an ended connection is told apart, holding a connection only in the foreground, and keeping a send across a restart of the app. Those are the rest of the first item of the [mobile plan](../design/mobile/implementation-plan.md#1-write-the-phones-client-in-rust), with the bindings the platforms call it through.
 
 ## Clauses
 
@@ -125,6 +130,7 @@ When the runtime offers a snapshot on request, an update whose sequence is not t
 `verified-by: bravebot_session_client::scenarios::the_shared_scenarios_pass_under_every_chunking`
 `verified-by: bravebot_session_client::scripted::a_recording_played_through_the_client_shows_its_session_and_takes_an_answer`
 `verified-by: bravebot_session_client::tests::a_session_whose_caller_stopped_waiting_and_that_opened_is_among_the_clients_sessions`
+`verified-by: bravebot_ui_bridge::session_client::a_phone_that_connects_again_joins_from_the_snapshot_and_settles_a_send_cut_off`
 
 <a id="CLIENT-8"></a>
 ### CLIENT-8: every send carries a new message id, a send cut off names it, and a resend goes out only after a lookup that found nothing
@@ -132,6 +138,7 @@ When the runtime offers a snapshot on request, an update whose sequence is not t
 Each send carries a message id of 1 to 64 ASCII letters, digits, `-` and `_` that no other send of the client carried. A send whose failure leaves its outcome unknown (the connection ending, a failed write, a deadline or an `internal` error) fails naming the id it went out under, and a refused send is a rejection. `message_status(id)` sends `turn.lookup` with the handle and the id and returns accepted with its turn and target, refused with its error, or not received; another shape is a protocol error, and a failure of the lookup leaves the outcome unknown. `resend(id, text)` sends `turn.send` under that id. It is refused as stale without sending unless the latest lookup of that id on this session answered not received, each such answer allows one resend, and any later lookup removes it unless it too answers not received. The client never resends on its own.
 
 `verified-by: bravebot_session_client::scenarios::the_shared_scenarios_pass_under_every_chunking`
+`verified-by: bravebot_ui_bridge::session_client::a_phone_that_connects_again_joins_from_the_snapshot_and_settles_a_send_cut_off`
 
 <a id="CLIENT-9"></a>
 ### CLIENT-9: an answer goes only to the question on screen, once at a time
@@ -149,6 +156,57 @@ The scripted transport plays a recording through the real client: it answers eac
 `verified-by: bravebot_session_client::scripted::a_request_the_recording_does_not_answer_before_its_next_batch_is_refused`
 `verified-by: bravebot_session_client::scripted::a_recording_that_is_not_a_list_of_steps_is_refused`
 `verified-by: by-construction (crates/session-client/src/lib.rs compiles the scripted module only for tests or the scripted feature, and stops the build with compile_error! when that feature is asked for without debug assertions)`
+
+<a id="CLIENT-11"></a>
+### CLIENT-11: the host's key is checked against the pin with the host's own hash
+
+The platform's TLS stack hands the client the certificate the host showed, and the client compares the hash of its key, made with the function the host names its own key by, with the pin the phone kept. It answers that the key matches, that it is another key, or that the certificate holds no key it reads, and the platform ends the handshake on either of the last two. The comparison is the client's alone, so it is written once for both platforms.
+
+`verified-by: bravebot_session_client::pairing::the_pin_check_tells_the_pinned_key_from_another_and_from_an_unreadable_certificate`
+
+<a id="CLIENT-12"></a>
+### CLIENT-12: the phone's certificate is the host's encoding around a key the platform holds
+
+The phone's key is held by its platform, which signs with it and never gives it out. The client builds the phone's self-signed certificate around the key's public point with the encoding the host's own certificate uses, a random serial number among its fields, and has the platform sign it. It checks the signature against the point before it returns the certificate, so a platform that signed with another key, or did not sign, gets no certificate rather than a handshake the host refuses. The certificate names the key by the hash the host keeps a paired device by.
+
+`verified-by: bravebot_session_client::pairing::the_phones_certificate_names_the_platforms_key_and_needs_its_signature`
+`verified-by: bravebot_listener::identity::a_certificate_built_around_a_key_held_elsewhere_names_that_key`
+`verified-by: bravebot_listener::identity::a_certificate_is_not_made_with_a_wrong_signature_a_failed_signer_or_a_wrong_key`
+`verified-by: bravebot_ui_bridge::session_client::the_client_pairs_with_the_host_and_is_served_with_the_certificate_its_core_built`
+
+<a id="CLIENT-13"></a>
+### CLIENT-13: the phone pairs with the host's own proof and code, and keeps the pairing only once the host pairs it
+
+The client reads an invitation from the link the host shows, which names the host's key, its addresses and the secret, and never writes the secret out. To pair, the platform connects to one of the invitation's addresses with the host's key pinned, and gives the client the value both ends take from the connection's TLS session, the certificate the host showed on it, which the client refuses unless it holds the invitation's key, and the certificate the phone showed on it, from which the client takes the phone's key hash, refusing a certificate that holds no key the host reads. A pairing on a connection that has ended fails as the connection's loss. While a pairing waits for the host's answer, every other request is refused without sending, since the host reads nothing but the pairing on a connection until it pairs it. The storage keeps the new pairing in place of any other, so the app asks the person before it pairs a phone that already has one, which decision 21 of the plan's decisions requires. The client sends `pair.begin` as the connection's first line, refused without sending if any line, a blank one included, went out before it, with the proof the host checks and a label of at most 64 bytes, and shows at once the six-digit code the host's own function gives, for the person to type on the host. The request has no deadline, since the host ends the pairing window itself. Only when the host answers that the phone is paired does the client keep the pairing, through the platform's storage: the address, the host's key hash as the pin, the label and the platform's name for the phone's key, never the key. A pairing the host ends, an answer in another shape, and a record the storage cannot keep, or a storage that panics, each fail, and nothing is kept.
+
+`verified-by: bravebot_session_client::pairing::an_invitation_is_read_from_the_hosts_link_and_hides_its_secret`
+`verified-by: bravebot_session_client::pairing::pairing_sends_the_hosts_proof_and_shows_the_hosts_code`
+`verified-by: bravebot_session_client::tests::pairing_sends_the_proof_first_shows_the_code_and_keeps_the_record_once_paired`
+`verified-by: bravebot_session_client::tests::a_pairing_the_host_does_not_confirm_or_that_cannot_be_kept_keeps_nothing`
+`verified-by: bravebot_session_client::tests::pairing_is_refused_after_any_line_and_a_keepalive_does_not_get_in_first`
+`verified-by: bravebot_session_client::tests::a_storage_that_panics_fails_the_pairing`
+`verified-by: bravebot_session_client::tests::a_tick_while_the_pairing_line_is_written_writes_nothing_ahead_of_it`
+`verified-by: bravebot_ui_bridge::session_client::the_client_pairs_with_the_host_and_is_served_with_the_certificate_its_core_built`
+
+<a id="CLIENT-14"></a>
+### CLIENT-14: the phone answers the host's heartbeat, and writes a blank line at each tick of its keepalive
+
+The client answers the host's `heartbeat` with a blank line, which reaches no service on the host. Given a keepalive, it also writes a blank line at each of its ticks once it has sent a request, whatever else it wrote, at an interval the platform makes shorter than the host's silence limit and the client raises to at least 100 milliseconds, so the host never goes longer than one tick without a line from it and a phone watching a turn whose events keep the host from sending a heartbeat is not taken for one that went quiet. It writes none until a request's line has gone out, since the host reads a connection's first line as a request to pair. The ticks are run by the platform's timer on the thread that reads the connection, and stop when the connection ends. A blank line grants nothing and answers no request.
+
+`verified-by: bravebot_session_client::tests::a_heartbeat_is_answered_with_a_blank_line`
+`verified-by: bravebot_session_client::tests::the_phone_writes_a_blank_line_at_every_tick_once_it_has_sent_a_request`
+`verified-by: bravebot_session_client::tests::a_keepalive_interval_below_the_floor_is_raised_to_it`
+`verified-by: bravebot_ui_bridge::session_client::a_phone_that_answers_the_hosts_heartbeats_keeps_its_connection`
+`verified-by: bravebot_ui_bridge::session_client::the_keepalive_keeps_a_phone_the_host_sends_no_heartbeat`
+
+<a id="CLIENT-15"></a>
+### CLIENT-15: a join the host refuses says which of its two reasons holds, and is not tried again
+
+A join the host refuses with `not_allowed` and a reason is told apart by that reason, never by the message, which is for a person: `past_ceiling` is a session the phone is stopped for until the person approves it on the host, and `one_turn_grant` is a session a grant for one turn holds in, which keeps out a phone not already approved for it. Each is a refusal of its own kind, which the screen shows with a Join again the person presses. A refusal with no reason the client reads stays the host's error. Nothing is retried on the client's own.
+
+`verified-by: bravebot_session_client::tests::a_refused_join_says_which_of_the_two_reasons_holds`
+`verified-by: bravebot_session_client::wire::a_refusal_keeps_the_reason_it_gives`
+`verified-by: bravebot_ui_bridge::session_client::a_join_refused_as_stopped_succeeds_once_the_person_approves_it`
 
 ## Known costs
 

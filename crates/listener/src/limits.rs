@@ -51,3 +51,77 @@ impl Default for Limits {
         }
     }
 }
+
+/// The variable a test build reads a shorter silence from, in milliseconds.
+#[cfg(feature = "test-limits")]
+pub const TEST_SILENCE: &str = "BRAVEBOT_TEST_DEVICE_SILENCE_MS";
+
+impl Limits {
+    /// The limits a host listens with. In a build with the `test-limits` feature, which only the
+    /// host's own tests turn on, `BRAVEBOT_TEST_DEVICE_SILENCE_MS` sets the silence, and the
+    /// heartbeat to a third of it, as the defaults are, so a test sees a quiet device ended in
+    /// seconds. `SILENCE,HEARTBEAT` sets both, so a test can have the host send no heartbeat before
+    /// the silence is up. A build without the feature holds no code that reads it.
+    pub fn for_this_build() -> Self {
+        #[cfg(feature = "test-limits")]
+        if let Some(limits) = Self::with_test_silence(std::env::var(TEST_SILENCE).ok().as_deref()) {
+            return limits;
+        }
+        Self::default()
+    }
+
+    /// The defaults with the silence `milliseconds` gives, and a heartbeat a third of it or the
+    /// one given after a comma, or `None` for a value that is not one or two whole numbers, the
+    /// silence above 2 and a heartbeat above 0.
+    #[cfg(any(test, feature = "test-limits"))]
+    fn with_test_silence(milliseconds: Option<&str>) -> Option<Self> {
+        let (silence, heartbeat) = match milliseconds?.split_once(',') {
+            Some((silence, heartbeat)) => (silence, Some(heartbeat)),
+            None => (milliseconds?, None),
+        };
+        let silence = silence.parse::<u64>().ok().filter(|ms| *ms >= 3)?;
+        let heartbeat = match heartbeat {
+            Some(heartbeat) => heartbeat.parse::<u64>().ok().filter(|ms| *ms >= 1)?,
+            None => silence / 3,
+        };
+        Some(Self {
+            heartbeat: Duration::from_millis(heartbeat),
+            silence: Duration::from_millis(silence),
+            ..Self::default()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A test build reads the silence it is given and a heartbeat a third of it, and keeps the
+    /// defaults for a value it cannot use.
+    #[test]
+    fn a_test_build_reads_a_silence_and_a_heartbeat_a_third_of_it() {
+        let limits = Limits::with_test_silence(Some("900")).unwrap();
+        assert_eq!(
+            (limits.heartbeat, limits.silence),
+            (Duration::from_millis(300), Duration::from_millis(900))
+        );
+        assert_eq!(limits.connections, Limits::default().connections);
+        let quiet = Limits::with_test_silence(Some("900,5000")).unwrap();
+        assert_eq!(
+            (quiet.heartbeat, quiet.silence),
+            (Duration::from_millis(5000), Duration::from_millis(900))
+        );
+        for unusable in [
+            None,
+            Some(""),
+            Some("soon"),
+            Some("2"),
+            Some("-5"),
+            Some("900,"),
+            Some("900,0"),
+            Some("900,x"),
+        ] {
+            assert_eq!(Limits::with_test_silence(unusable), None, "{unusable:?}");
+        }
+    }
+}
