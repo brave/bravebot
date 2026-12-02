@@ -27734,6 +27734,63 @@ fn a_goal_run_sends_the_work_back_until_the_judge_says_met() {
     );
 }
 
+/// CLI-35: every request the planner sends in a goal run holds the messages of the planner's
+/// request before it byte for byte and adds to them, across the rounds the judge sends back, so
+/// the cache entry a round writes is read by the next one. The first round lists a directory and
+/// the second does too, so the earlier requests end at a tool result as well as at an answer.
+///
+/// Rejects: a goal run that rewrites an earlier message when it sends the work back, such as
+/// rendering the condition or the date again, or replacing the earlier answer.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn each_planner_request_of_a_goal_run_extends_the_one_before_it() {
+    let gateway = a_gateway_for_a_goal(&["NOT MET\nred", "NOT MET\nred", "MET\ngreen"], 2);
+
+    let (output, requests) = a_goal_run("cli-running-goal-prefix", &gateway, &[]);
+
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    // The cache breakpoint sits on the last message of a request, so it moves between requests and
+    // turns that message's content into a block list. The comparison is of what a message says.
+    let as_said = |message: &serde_json::Value| {
+        let mut message = message.clone();
+        if let Some(blocks) = message["content"].as_array().cloned() {
+            let text: String = blocks
+                .iter()
+                .filter_map(|block| block["text"].as_str())
+                .collect();
+            message["content"] = serde_json::Value::String(text);
+        }
+        message.to_string()
+    };
+    let planner: Vec<serde_json::Value> = requests
+        .iter()
+        .filter(|body| !body.contains(THE_JUDGES_WORDS))
+        .map(|body| serde_json::from_str(body).expect("a JSON body"))
+        .collect();
+    assert!(
+        planner.len() >= 5,
+        "the run did not send three rounds with two listings: {stderr}"
+    );
+    for (at, pair) in planner.windows(2).enumerate() {
+        let earlier = pair[0]["messages"].as_array().expect("messages");
+        let later = pair[1]["messages"].as_array().expect("messages");
+        assert!(
+            later.len() > earlier.len(),
+            "planner request {} added nothing to the one before it",
+            at + 1
+        );
+        for (index, message) in earlier.iter().enumerate() {
+            assert_eq!(
+                as_said(message),
+                as_said(&later[index]),
+                "message {index} of planner request {at} was rewritten before request {} sent it",
+                at + 1
+            );
+        }
+    }
+}
+
 /// SCHED-6: the first round of a `--goal` run carries the person's line, and the goal sends the
 /// work back while the condition is unmet, so that round is told the goal takes the next look
 /// rather than that nothing will ask again. The round the goal sends back is the driver's

@@ -234,11 +234,11 @@ which is [DELEGATE-4](#DELEGATE-4)'s sentence read backwards.
 
 The words are in the delegate's first user message, not in its system message, whose bytes are its
 parent's ([DELEGATE-35](#DELEGATE-35)). The order in that message is the kind sentence, the
-may-delegate sentence, the budget sentence, the definition body, the memory sentence, and the
-limits of the kind last, then the task, the entry and the checkout notice. The limits are last of
-the driver's words so that a body cannot displace them. They include a plain list of the tools the
-delegate cannot call and a sentence saying the delegate is not the addressed definition or skill
-role the parent's system text describes.
+may-delegate sentence, the budget sentence, the sentence that a delegate cannot fetch a URL, the
+sentence that the delegate is not the agent of any definition, skill or role the parent's system
+text describes, the definition body, the memory sentence, the limits of the kind, and the list of
+the tools the delegate cannot call last, then the task, the entry and the checkout notice. The
+limits and the list come after the body so that a body cannot displace them.
 
 [MEMORY-4](definition-memory.md#MEMORY-4) adds a sentence of the driver's after the body: where the
 definition's memory is and what the trust map says of it. No word of the memory itself goes in,
@@ -1143,11 +1143,12 @@ block ([RECALL-9](recall.md#RECALL-9)), and where no fact was injected the bytes
 Two delegates of one call therefore share that prefix with each other and with the parent.
 
 What differs between a delegate and its parent goes in the delegate's first user message, in this
-order: the kind sentence, the may-delegate sentence, the budget sentence, the definition body
-(with the trusted provenance it has today), the memory sentence, and then the driver limits of its
-kind, last, so that a body cannot displace them ([DELEGATE-5](#DELEGATE-5)). The limits include a
-plain list of the tools the delegate cannot call and a sentence saying it is not the addressed
-definition or skill role that the parent's system text describes. The task, the entry `each` gave
+order: the kind sentence, the may-delegate sentence, the budget sentence (where the delegate has a
+token budget), the sentence that the delegate cannot fetch a URL, the sentence that it is not the
+agent of any definition, skill or role that the parent's system text describes, the definition body
+(with its trusted-file provenance), the memory sentence, the driver limits of its kind, and last
+the plain list of the tools the delegate cannot call. The limits and the list come after the body so
+that a body cannot displace them ([DELEGATE-5](#DELEGATE-5)). The task, the entry `each` gave
 it and a checkout's commit and path follow. The checkout's sentence is in the same message as the
 task, so a compaction that sends the task again sends the kind, the body, the limits and the
 checkout sentence too ([COMPACT-19](compaction.md#COMPACT-19)). The working directory line of the
@@ -1177,7 +1178,8 @@ does.
 
 **What the refusal reads.** The delegate's held capability set, the `NEVER_DELEGATED` constant,
 `gating_capability(name)`, whether the delegate may delegate (the depth limit), whether the
-workspace is a checkout, the definition's `tools:` line and the tool name. All but the name are
+workspace is a checkout, the definition's `tools:` line, the command line's tool limit
+(`bravebot_core::tool_set::allows(name)`) and the tool name. All but the name are
 fixed by the driver before the run, and the name selects a row and is compared with constants
 only. It reads no path, no argument and no result.
 
@@ -1218,31 +1220,64 @@ user message and not in the shared prefix, so the shared prefix does not differ 
 Delegates started by separate calls do not wait for each other. A delegate spawned after the
 parent's tool list or system message changed (for example a server that connected or a fact
 injected) is sent the parent's bytes as at its own spawn time, which may differ from an earlier
-delegate's.
+delegate's. Each delegate takes its own copy when it is spawned and nothing sends an earlier
+copy again or brings it up to date. `a_delegate_spawned_in_a_later_round_is_sent_the_parents_system_message_as_it_then_stands`
+pins this.
 
-**What is not measured.** No request records its own cache read and write, and the token-bench
-rows hold only per-turn sums. A delegate's first request starts with the parent's bytes, so
-its cache write can be told from the parent's only by the byte-count test
-`a_delegates_first_request_starts_with_its_parents_tools_and_system_message`. Per-request cache
-figures are unrecorded. The test
+A turn that spawned a delegate and read its result leaves the parent's conversation as the next turn
+of the session sends it: the next turn's first request holds the messages of the earlier turn's last
+request unchanged and adds to them, so the cache entry the earlier turn wrote is read.
+`a_second_turns_first_request_extends_the_first_turns_last_request_after_a_delegate_round_trip`
+pins this on the gateway stand-in. It does not measure the tokens an Anthropic or Bedrock cache writes
+in a bench scenario.
+
+A goal run's planner requests keep the same property across the rounds the judge sends back: each
+planner request holds the messages of the one before it unchanged and adds to them.
+`each_planner_request_of_a_goal_run_extends_the_one_before_it` pins this on the gateway stand-in, and
+it does not measure the tokens a bench scenario writes.
+
+**Known cost.** The dispatch refusal skips `write_file` and `edit_file`, which keep the
+[DELEGATE-31](#DELEGATE-31) refusal. Where a definition's `tools:` line leaves one of them out and
+the delegate holds file-write, the call is refused by the arm that answers a name outside the
+line, with `error: no such tool '<name>'` and not the text above, and nothing is written. That arm
+calls no policy method, so it records no `delegate_tools` denial.
+
+**What is not measured.** The `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)) holds each
+request's own cache read and write, and `contrib/token-bench/bench.py` keeps them in a row's
+`requests_detail` where its stdout holds the events. A
+delegate's first request starts with the parent's bytes, and its cache write is told from the
+parent's by the byte-count test
+`a_delegates_first_request_starts_with_its_parents_tools_and_system_message` and by the `request`
+object whose `delegate_depth` is set. The test
 `the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_parents` measures one
 thing: on the gateway stand-in, the delegates of one call write one prefix between them, and that
 prefix is no larger than the parent's. It does not show what the shared prefix saves in tokens on
-Anthropic or Bedrock.
+Anthropic or Bedrock, which needs a bench run with a credential for each.
 
 **The known limits stay.** Delegates of separate calls that run one after the other need no wait:
 the earlier call's first request has returned, so a later delegate reads the prefix it wrote for as
-long as the entry lives. No test pins this. Separate calls whose delegates start together each
-write, since the wait covers one call's delegates only. That case stays a limit until a
+long as the entry lives. A delegate of a later call does not wait for an earlier call's delegates,
+even while the first request of one of them is out. Separate calls whose delegates start together
+each write, since the wait covers one call's delegates only. That case stays a limit until a
 measurement shows it is common.
 
 `verified-by: bravebot_agent::turn::a_delegates_first_request_starts_with_its_parents_tools_and_system_message`
+`verified-by: bravebot_agent::turn::a_delegates_model_request_is_reported_with_the_delegate_that_made_it`
 `verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_denial`
+`verified-by: bravebot_agent::delegate_tool_limit::a_delegate_may_not_call_a_tool_the_command_line_took_away`
+`verified-by: bravebot_agent::turn::a_delegates_inherited_system_message_is_its_parents_without_the_kept_facts_block`
 `verified-by: bravebot_agent::turn::a_delegates_kind_body_and_limits_come_after_the_shared_part`
+`verified-by: bravebot_agent::turn::a_delegates_requests_after_a_compaction_still_hold_its_kind_body_and_limits`
 `verified-by: bravebot_agent::turn::delegates_of_one_call_send_the_same_tools_and_system_prompt`
 `verified-by: bravebot_agent::turn::delegates_in_checkouts_of_one_call_are_told_their_checkout_in_the_first_message`
 `verified-by: bravebot_agent::delegate::the_others_of_a_call_wait_for_the_first_request_and_no_longer`
 `verified-by: bravebot_agent::turn::the_others_of_a_call_ask_nothing_while_the_first_delegates_first_request_is_out`
+`verified-by: bravebot_agent::turn::delegates_of_separate_calls_send_their_first_requests_without_waiting_on_each_other`
+`verified-by: bravebot_agent::turn::a_nested_delegates_first_request_starts_with_its_own_parents_bytes_and_a_tools_line_only_refuses`
+`verified-by: bravebot_agent::turn::a_delegate_spawned_in_a_later_round_is_sent_the_parents_system_message_as_it_then_stands`
+`verified-by: bravebot_agent::turn::a_second_turns_first_request_extends_the_first_turns_last_request_after_a_delegate_round_trip`
+`verified-by: bravebot_cli::running::each_planner_request_of_a_goal_run_extends_the_one_before_it`
 `verified-by: bravebot_agent::turn::the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_parents`
 
 ## Definitions
