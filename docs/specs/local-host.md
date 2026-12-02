@@ -39,6 +39,7 @@ When it starts, the host starts every client at once, in the order of the comman
 `verified-by: bravebot_ui_bridge::host_process::every_client_starts_once_at_once_and_a_launch_starts_one_that_ended`
 `verified-by: bravebot_ui_bridge::host_process::a_launch_of_an_unknown_or_connected_client_is_refused_and_not_kept`
 `verified-by: bravebot_ui_bridge::host_process::quit_with_two_clients_connected_ends_both_and_closes_every_session`
+`verified-by: bravebot_ui_bridge::host::a_channel_shut_from_another_descriptor_ends_the_connection_as_closed`
 `verified-by: bravebot_ui_bridge::host_process::the_host_stops_when_told_to_or_when_its_input_ends`
 `verified-by: bravebot_ui_bridge::device_listener::a_listen_that_does_not_name_one_address_is_refused_before_anything_is_made`
 `verified-by: bravebot_ui_bridge::device_listener::a_listen_that_cannot_be_bound_stops_the_host_before_its_client_starts`
@@ -178,7 +179,7 @@ When an attached connection ends it leaves the set, and the session's other conn
 <a id="HOST-8"></a>
 ### HOST-8: a request line has a limit
 
-The host queues each line for a connection, and a thread of the connection's own writes them, so a client that reads slowly holds up no turn and no other event. A queue of 1024 lines that is full, or one holding more than 16 MiB of lines the writer has not yet taken, ends the connection, as a client that far behind is treated as gone. A line of any length is queued while the lines waiting are within 16 MiB, so a long event and its view update, written back to back, do not end a connection that is keeping up. Only each line's length is counted; nothing in it is read. It joins its sessions again with `session.attach` to be sent where they stand ([HOST-11](#HOST-11)). A write to a client that waits more than five seconds, or fails, ends the connection: requests already read are not executed after that, because nobody can hear their answers. The channel is shut when the write gives up, so the host's read of it ends and the connection is lost even if the client sends nothing more. A client that reads nothing therefore cannot stop the host reading the connection and seeing it end. The answer to a `session.close` is written before the `session.closed` that follows it.
+The host queues each line for a connection, and a thread of the connection's own writes them, so a client that reads slowly holds up no turn and no other event. A queue of 1024 lines that is full, or one holding more than 16 MiB of lines the writer has not yet taken, ends the connection, as a client that far behind is treated as gone. A line of any length is queued while the lines waiting are within 16 MiB, so a long event and its view update, written back to back, do not end a connection that is keeping up. Only each line's length is counted; nothing in it is read. It joins its sessions again with `session.attach` to be sent where they stand ([HOST-11](#HOST-11)). A write to a client that waits more than five seconds, or fails, ends the connection: requests already read are not executed after that, because nobody can hear their answers. The host's read of a connection waits at most a quarter of a second at a time, and each time a wait passes it looks at whether the host still writes to the connection. When the write gives up, the host stops writing to it, so the read ends and the connection is lost within that time even if the client sends nothing more and nothing wakes the read. A line partly read when a wait passes is kept and completed by the next read. The channel is also shut, so that the client sees the end; the read does not depend on it. A client that reads nothing therefore cannot stop the host reading the connection and seeing it end. The answer to a `session.close` is written before the `session.closed` that follows it.
 
 A request line is at most 8 MiB, newline excluded. A line that reaches the limit without ending ends the connection without being answered or dispatched. A line of exactly the limit is read. Bytes that arrive without their end of line before the client closes its end are not a request and are not run.
 
@@ -191,6 +192,9 @@ A request line is at most 8 MiB, newline excluded. A line that reaches the limit
 `verified-by: bravebot_ui_bridge::host::a_long_event_and_its_view_update_are_queued_together`
 `verified-by: bravebot_ui_bridge::host::a_write_that_gives_up_ends_the_connection_the_host_is_reading`
 `verified-by: bravebot_ui_bridge::host::a_slow_client_holds_up_no_event_and_a_full_queue_ends_its_connection`
+`verified-by: bravebot_ui_bridge::host::a_connection_the_host_stopped_writing_to_ends_though_nothing_wakes_its_read`
+`verified-by: bravebot_ui_bridge::host::a_line_cut_by_a_wait_is_completed_by_the_next_read`
+`verified-by: bravebot_ui_bridge::host::a_read_that_waited_sees_the_end_the_client_makes_after`
 `verified-by: bravebot_ui_bridge::host_process::quit_stops_the_host_while_a_client_is_connected`
 `verified-by: bravebot_ui_bridge::host_process::a_line_of_input_that_is_not_text_does_not_stop_the_host`
 `verified-by: bravebot_ui_bridge::host_process::a_client_path_that_is_not_utf8_is_not_a_panic`

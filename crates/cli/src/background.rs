@@ -454,7 +454,7 @@ fn attach_answered(answer: Option<&str>, name: &str) -> Result<(), String> {
 
 #[cfg(unix)]
 fn talk(roster: &Roster, seen: &Seen) -> ExitCode {
-    use std::io::{BufRead, BufReader, Read};
+    use std::io::{BufRead, BufReader};
 
     let name = shown(&seen.job.name);
     let Some(mut stream) = roster
@@ -483,12 +483,18 @@ fn talk(roster: &Roster, seen: &Seen) -> ExitCode {
     if let Err(told) = attach_answered(crate::host::bounded_line(&mut from).as_deref(), &name) {
         return fail(Ending::Failed, told);
     }
+    // From here the read of the session's output waits at most `ATTACH_POLL` and then looks at
+    // whether the person's input has ended. macOS refuses this for a socket the session already
+    // closed, and a read of that ends at once.
+    from.get_ref().set_read_timeout(Some(ATTACH_POLL)).ok();
     eprintln!("{}", t!(attach_joined, name = name.clone()));
     eprintln!("{}", mode_line(seen.job.mode));
 
     let sending = stream;
     let detached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let typed_detach = std::sync::Arc::clone(&detached);
+    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let input_finished = std::sync::Arc::clone(&finished);
     std::thread::spawn(move || {
         let mut sending = sending;
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -500,15 +506,47 @@ fn talk(roster: &Roster, seen: &Seen) -> ExitCode {
                 return;
             }
         }
+        // The read below looks at this each time its wait passes. The shutdown is for the session
+        // to see the end; the read does not depend on it.
+        input_finished.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = sending.shutdown(std::net::Shutdown::Both);
     });
 
-    let mut out = std::io::stdout().lock();
+    draw_until_finished(&mut from, &mut std::io::stdout().lock(), &finished);
+    if detached.load(std::sync::atomic::Ordering::SeqCst) {
+        eprintln!("{}", t!(attach_detached, name = name));
+    } else {
+        eprintln!("{}", t!(attach_left));
+    }
+    ExitCode::SUCCESS
+}
+
+/// How long the attached terminal waits in one read of the session's socket before it looks at
+/// whether the person's input has ended. It bounds how long the terminal stays attached after
+/// `/detach` or the end of its input if the shutdown of the socket does not wake the read.
+#[cfg(unix)]
+const ATTACH_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Draw what the session sends until it closes its end, or until `finished` is set and a read of
+/// the socket has waited out its timeout. What came of a character cut by a read is kept for the
+/// next.
+#[cfg(unix)]
+fn draw_until_finished(
+    from: &mut impl std::io::Read,
+    out: &mut impl Write,
+    finished: &std::sync::atomic::AtomicBool,
+) {
+    use std::io::ErrorKind;
     let mut pending: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
         match from.read(&mut chunk) {
-            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                if finished.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+            }
             Ok(0) | Err(_) => break,
             Ok(read) => {
                 pending.extend_from_slice(&chunk[..read]);
@@ -523,12 +561,6 @@ fn talk(roster: &Roster, seen: &Seen) -> ExitCode {
             }
         }
     }
-    if detached.load(std::sync::atomic::Ordering::SeqCst) {
-        eprintln!("{}", t!(attach_detached, name = name));
-    } else {
-        eprintln!("{}", t!(attach_left));
-    }
-    ExitCode::SUCCESS
 }
 
 /// Whether a line typed in an attached terminal leaves the session running and goes no further
@@ -932,6 +964,44 @@ mod tests {
         assert_eq!(drawable(&mut pending), "caf");
         pending.extend_from_slice(&"caf\u{e9}".as_bytes()[4..]);
         assert_eq!(drawable(&mut pending), "\u{e9}");
+    }
+
+    /// BG-9: an attached terminal whose input has ended stops drawing without the session's socket
+    /// being woken: the read waits out its timeout and looks at the flag the input thread set. A
+    /// loop that reads until the session closes its end stays in the read while the session sends
+    /// nothing, and one that stops at the first timeout leaves while the input is still open.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_attached_terminal_whose_input_ended_stops_though_the_session_sends_nothing() {
+        use std::io::Write as _;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, mpsc};
+        use std::time::Duration;
+
+        let (mut from, mut session) = std::os::unix::net::UnixStream::pair().unwrap();
+        from.set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        session.write_all(b"drawn").unwrap();
+        let finished = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&finished);
+        let (done, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            draw_until_finished(&mut from, &mut out, &flag);
+            done.send(out).ok();
+        });
+
+        assert!(
+            ended.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the terminal left while its input was still open"
+        );
+        finished.store(true, Ordering::SeqCst);
+        let out = ended
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the terminal stayed attached to a session that sent nothing");
+        assert_eq!(out, b"drawn");
+        drop(session);
     }
 
     /// BG-16: `bravebot sessions` opens the list only for no other word, with standard input,

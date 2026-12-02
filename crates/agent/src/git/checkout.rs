@@ -770,6 +770,22 @@ pub fn unlisted(directory: &Path, listed: &dyn Fn(&str) -> bool) -> Vec<(String,
 /// A link is never followed. A `worktrees` directory that is one is left alone, as [`make`] would
 /// not have written through it, and so is an `id` that is not a plain name.
 pub fn remove(git_dir: &Path, target: &Path, id: &str) -> Result<(), Refused> {
+    let entry = entry_of(git_dir, id)?;
+    gone(target)?;
+    gone(&entry)
+}
+
+/// Remove the `worktrees/<id>` entry [`make`] wrote for a checkout, and nothing else, so that no
+/// entry names a checkout once its directory is taken whole by something else.
+///
+/// The refusals are [`remove`]'s: a link is never followed, and an `id` that is not a plain name,
+/// or a `worktrees` directory that is a link, is left alone.
+pub fn remove_worktree_entry(git_dir: &Path, id: &str) -> Result<(), Refused> {
+    gone(&entry_of(git_dir, id)?)
+}
+
+/// Where the entry for checkout `id` is, where `id` is a plain name and `worktrees` is not a link.
+fn entry_of(git_dir: &Path, id: &str) -> Result<PathBuf, Refused> {
     let plain = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric());
     let worktrees = git_dir.join("worktrees");
     if !plain
@@ -777,12 +793,15 @@ pub fn remove(git_dir: &Path, target: &Path, id: &str) -> Result<(), Refused> {
     {
         return Err(Declined::Linked.into());
     }
-    let gone = |path: &Path| match std::fs::remove_dir_all(path) {
+    Ok(worktrees.join(id))
+}
+
+/// Remove `path` and what is in it. A path that is not there is removed.
+fn gone(path: &Path) -> Result<(), Refused> {
+    match std::fs::remove_dir_all(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Refused::Unwritable),
         _ => Ok(()),
-    };
-    gone(target)?;
-    gone(&worktrees.join(id))
+    }
 }
 
 /// Why a file was not put into, or taken out of, a checkout by [`carry`] or [`uncarry`]

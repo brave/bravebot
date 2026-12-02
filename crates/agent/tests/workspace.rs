@@ -14077,8 +14077,9 @@ fn each_checkout_is_a_numbered_workspace_under_the_state_directory() {
 }
 
 /// CHECKOUT-6. Where the session has no state directory a checkout is made under the system
-/// temporary directory, outside the working directory, and the checkout and its entry in the
-/// repository are gone once the session's last workspace is.
+/// temporary directory, outside the working directory. Once the session's last workspace is
+/// gone its entry in the repository is gone, and the checkout is gone soon after, since ending a
+/// session waits for the removal of a directory for a quarter of a second at most (TRUST-15).
 #[test]
 fn a_session_with_no_state_directory_makes_its_checkouts_in_the_temporary_directory() {
     let scratch = Scratch::new("checkout-temporary");
@@ -14114,11 +14115,15 @@ fn a_session_with_no_state_directory_makes_its_checkouts_in_the_temporary_direct
     drop(policy);
     drop(workspace);
 
-    assert!(!root.exists(), "the checkout outlived the session");
     assert!(
         !entry.exists(),
-        "the repository still names a checkout that is gone"
+        "the repository still names a checkout the session removed"
     );
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while root.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!root.exists(), "the checkout outlived the session");
 }
 
 /// CHECKOUT-7. A checkout is refused, and nothing is written, where it would sit in the working
