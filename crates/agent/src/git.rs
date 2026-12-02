@@ -1174,7 +1174,7 @@ mod tests {
     /// shown as a right one.
     #[test]
     fn revisions_resolve_through_names_ancestry_and_peels_as_git_does() {
-        let (h, side, merge, tag) = branchy("resolve");
+        let (h, side, merge, tag) = branchy("revisions");
         let repository = h.repo.opened().expect("opened");
         let full = h.third.to_hex().to_string();
         for (text, want) in [
@@ -3032,7 +3032,7 @@ mod tests {
     /// differ only in such a byte are shown differing rather than as one line twice.
     #[test]
     fn bytes_that_are_not_utf8_are_shown_escaped_and_diffed_as_bytes() {
-        let repo = Repo::new("not-utf8");
+        let repo = Repo::new("not-utf8-diff");
         let before = repo.object(Kind::Blob, b"caf\xe9\n");
         let after = repo.object(Kind::Blob, b"caf\xe8\n");
         let first = repo.commit(repo.tree(&[("100644", "menu", before)]), &[], T1, "one");

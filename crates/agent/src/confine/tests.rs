@@ -470,6 +470,18 @@ fn reading_confinement(prelude: Prelude, roots: &[&str]) -> Confinement {
     .with_requests_offered(true)
 }
 
+/// The policy `confined.policy` returns, without recording its writable rows for the program
+/// search. A row of `/` recorded by `policy` hides every program from `find_on` for the rest of
+/// the test process, so a test that grants the whole machine reads the policy through this
+/// (SANDBOX-30).
+fn policy_without_recording(
+    confined: &Confinement,
+    step: &Step,
+    directory: &Path,
+) -> SandboxPolicy {
+    confined.composed(step, &[]).0.starting_in(directory)
+}
+
 fn held(confined: &Confinement, steps: &[&Step]) -> Containment {
     confined.holds(steps, Path::new("/work/project"))
 }
@@ -2320,7 +2332,8 @@ fn the_scratch_directory_the_session_made_is_a_row_and_starts_a_stage() {
 fn a_macos_session_at_or_above_home_cannot_write_where_it_cannot_read() {
     for root in [HOME, "/"] {
         let confined = reading_confinement(Prelude::MacOs, &[root]);
-        let policy = confined.policy(&step("/bin/cat", &["f"]), Path::new(root), &[]);
+        let policy =
+            policy_without_recording(&confined, &step("/bin/cat", &["f"]), Path::new(root));
         for name in [".ssh", ".aws", ".bravebot"]
             .into_iter()
             .chain(PERSISTENCE_NAMES.iter().copied())
@@ -2356,7 +2369,8 @@ fn a_macos_session_at_or_above_home_cannot_write_where_it_cannot_read() {
 fn a_linux_session_at_or_above_home_cannot_write_where_a_write_runs_later() {
     for root in [HOME, "/"] {
         let confined = reading_confinement(Prelude::Linux, &[root]);
-        let policy = confined.policy(&step("/bin/cat", &["f"]), Path::new(root), &[]);
+        let policy =
+            policy_without_recording(&confined, &step("/bin/cat", &["f"]), Path::new(root));
         for name in PERSISTENCE_NAMES {
             let path = Path::new(HOME).join(name);
             assert!(
@@ -2387,6 +2401,33 @@ fn a_linux_session_at_or_above_home_cannot_write_where_a_write_runs_later() {
         &[],
     );
     assert!(policy.unwritable.is_empty(), "{:?}", policy.unwritable);
+}
+
+/// SANDBOX-30: a test that grants the whole machine does not record the row `/` for the program
+/// search. The regression it rejects: a test that records `/` with `policy`, which hides the
+/// installed `git` from `plugin_git::locate()` in every later test of the same process, so the
+/// library tests fail under `cargo test` and pass under one process per test.
+///
+/// Two limits. It fails when `policy_without_recording` starts calling `policy`, which is what it
+/// guards. It also fails when any other test in the same process records `/`, since the registry
+/// is shared by the whole process, so a failure here can come from a test elsewhere.
+#[test]
+fn no_session_root_of_the_whole_machine_is_recorded_as_a_row_that_hides_programs() {
+    let confined = reading_confinement(Prelude::Linux, &["/"]);
+    let _ = policy_without_recording(&confined, &step("/bin/cat", &["f"]), Path::new("/"));
+    assert!(
+        !bravebot_sandbox::programs::registered().contains(&PathBuf::from("/")),
+        "the row / is recorded: {:?}",
+        bravebot_sandbox::programs::registered()
+    );
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if std::env::split_paths(&path).any(|entry| entry.join("git").is_file()) {
+        assert!(
+            bravebot_sandbox::programs::find_on(OsStr::new("git"), &path).is_some(),
+            "an installed git is hidden from the program search by a recorded row: {:?}",
+            bravebot_sandbox::programs::registered()
+        );
+    }
 }
 
 #[test]
