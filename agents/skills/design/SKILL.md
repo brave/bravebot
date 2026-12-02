@@ -234,11 +234,13 @@ Compose from these before inventing a new pattern.
   with tabular figures on the condition's left edge.
 - **Goal notice** (`.goal-notice`, `activity.css`): what `/goal` answered and each verdict, as a
   caption notice whose 16px icon sits on the first line and whose single line is the working row's
-  height, so a verdict takes the check's place. `flag` by default, `check-circle-filled` in
-  `--status-success` with secondary ink for MET, `warning-triangle-outline` or `pause-circle` in
-  `--status-warning` for a goal that ended unmet, stalled or is paused. Each whole command it names
-  is one code span at the sentence's size. A check is the working row's phase, with no token count
-  and no row of its own.
+  height, so a verdict takes the check's place. Each further line is a block of its own,
+  `--leo-spacing-s` under the one before. Where a goal was met, ended unmet or stalled, the verdict
+  is in secondary ink and the lines under it (the figures, the last reason) in tertiary. `flag` by
+  default, `check-circle-filled` in `--status-success` for MET, `warning-triangle-outline` or
+  `pause-circle` in `--status-warning` for a goal that ended unmet, stalled or is paused. Each whole
+  command it names is one code span at the sentence's size. A check is the working row's phase, with
+  no token count and no row of its own.
 - **Driver's turn row** (`.watch-turn`, `activity.css`): a turn the app started rather than the
   person (a watch firing, a goal carrying the work on) is a caption meta line with an icon, a
   strong head and "Automatic turn · …", never a `.bubble.user`. A goal's row has a turn's space

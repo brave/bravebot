@@ -402,7 +402,7 @@ about to give up.
 `verified-by: bravebot_ui_bridge::goal_tests::a_check_that_does_not_end_the_goal_on_a_verdict_gives_no_figures`
 `verified-by: bravebot_ui_bridge::goal_tests::the_figures_a_goal_ends_with_change_unit_at_a_minute_and_at_a_thousand_tokens`
 `verified-by: bravebot_ui_bridge::goal_tests::a_reason_with_a_line_break_adds_no_line_to_the_goals_notice`
-`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/goal-command.test.mjs asserts that a check ends with its verdict as a row, that a verdict of several lines is one row drawn and copied with every line, that the row's style keeps the line breaks, that the goal panel shows the condition, rounds left, time set and tokens spent, and that a paused or stalled goal says so in words; make check-ui runs it)`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/goal-command.test.mjs asserts that a check ends with its verdict as a row, that a verdict of several lines is one row drawn and copied with every line, that the row's style draws each line as a block with a gap between them, that the goal panel shows the condition, rounds left, time set and tokens spent, and that a paused or stalled goal says so in words; make check-ui runs it)`
 
 ## What a turn is told
 

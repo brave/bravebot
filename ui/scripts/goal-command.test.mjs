@@ -281,7 +281,7 @@ test('a goal notice draws its mark, and every whole command it names as one code
 // of its own, a copy that leaves a line out, and a style that runs the lines together.
 test('a verdict of several lines is one row, drawn and copied with every line', async () => {
   const { Row, transcript: own } = await loaded()
-  const figures = 'It has run for 2m 05s and the chat has spent 4.2k tokens since it was set.'
+  const figures = 'It ran for 2m 05s and the chat spent 4.2k tokens since it was set.'
   const last = 'The last check said: a.txt is missing'
   const cases = [
     { outcome: 'met', tone: 'met', next: 'ended', goal: null, lines: ['The goal is met: a.txt is there', figures] },
@@ -296,14 +296,19 @@ test('a verdict of several lines is one row, drawn and copied with every line', 
     assert.equal(entry.kind, 'goal-notice', fields.outcome)
     const markup = renderToStaticMarkup(React.createElement(Row, { entry, onDecide() {}, onAnswer() {}, onFork() {}, forkable: false }))
     assert.ok(markup.includes(`class="goal-notice ${tone}"`), markup)
-    assert.ok(markup.includes(`<span>${line}</span>`), markup)
+    const blocks = lines.map((each) => `<div>${each}</div>`).join('')
+    assert.ok(markup.includes(`<div class="goal-notice-lines">${blocks}</div>`), markup)
     assert.equal(own.plainText(entry), line, `${fields.outcome}: copies every line`)
   }
 })
 
-test('the goal notice\'s style keeps its line breaks', () => {
+test('a goal notice spaces its lines, and its verdict leads where the goal was met, ended unmet or stalled', () => {
   const css = readFileSync('src/renderer/styles/activity.css', 'utf8')
-  assert.match(css, /^\.goal-notice \{[^}]*white-space: pre-wrap;/m)
+  assert.match(css, /^\.goal-notice \{[^}]*color: var\(--ink-tertiary\);[^}]*white-space: pre-wrap;/m)
+  assert.match(css, /^\.goal-notice-lines \{ display: flex; flex-direction: column; gap: var\(--leo-spacing-s\);/m)
+  assert.match(css, /^\.goal-notice\.met \.goal-notice-lines > :first-child,\n\.goal-notice\.warning \.goal-notice-lines > :first-child \{ color: var\(--ink-secondary\); \}/m)
+  // The lines under the verdict keep the notice's tertiary ink.
+  assert.doesNotMatch(css, /^\.goal-notice\.(met|warning) \{[^}]*[{;]\s*color:/m)
 })
 
 test('a check is drawn in the working row with its own word and no token count', () => {
