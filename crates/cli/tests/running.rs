@@ -11650,6 +11650,41 @@ fn auth_status_google_asks_the_cli_for_a_token_without_signing_in() {
     assert!(stdout.contains("gcloud"), "{stdout}");
 }
 
+/// SANDBOX-30 over the process: `auth status google` asks the installed Google Cloud CLI for a
+/// token, and not one in a `bin` of the checkout or of the directory it runs in. It opens no
+/// session, so nothing but the record `main` makes before the command is dispatched leaves those
+/// directories out.
+///
+/// Rejects a `main` that records the directory after the command is chosen: the planted `gcloud`
+/// is then found first and its marker is made.
+#[cfg(unix)]
+#[test]
+fn auth_status_google_starts_no_gcloud_from_the_checkout_it_runs_in() {
+    let scratch = Scratch::new("cli-running-auth-status-google-planted")
+        .with_settings(A_RECORDED_GOOGLE_BLOCK)
+        .with_file("gcloud-signed", "");
+    let planted = plant_and_install(&scratch, &[("gcloud", GCLOUD_THAT_SIGNS_IN)]);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", planted.path.as_str()));
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &planted.here,
+        &environment,
+        &["auth", "status", "google"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    planted.assert_none_started(&format!("{stdout}{stderr}"));
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.starts_with("google: signed in: "), "{stdout}");
+    assert_eq!(
+        gcloud_starts(&scratch),
+        ["auth application-default print-access-token"],
+        "the installed gcloud was not the one asked"
+    );
+}
+
 /// CLI-18: the list of ways shows the Google way as held where a project the CLI signs in is named
 /// and the CLI gives a token, which it is asked without a browser and which is never printed, and
 /// shows nothing held where it gives none.

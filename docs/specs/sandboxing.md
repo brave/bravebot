@@ -4705,7 +4705,7 @@ file. A new spawn that looks a name up through
   it serves. The checkout
   holding a directory is left out in the process that opened the directory and is not appended with
   it. A command added later is covered without a call of its own, and `bravebot schedule`, `bravebot auth login chatgpt`,
-  `bravebot auth login bedrock`, `bravebot auth status` and both `doctor` commands start the
+  `bravebot auth login bedrock`, `bravebot auth login google`, `bravebot auth status` and both `doctor` commands start the
   programs they look up under that record. A deep link that moves the process to another directory
   records that directory as well. Where the working directory cannot be read nothing is recorded.
   The checkout is the nearest of the directory itself and its ancestors with a `.git`, a file
@@ -7664,6 +7664,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_cli::running::schedule_remove_starts_no_crontab_from_the_checkout_it_runs_in`
 `verified-by: bravebot_cli::running::auth_login_bedrock_starts_no_aws_from_the_checkout_it_runs_in`
 `verified-by: bravebot_cli::running::auth_status_bedrock_starts_no_aws_from_the_checkout_it_runs_in`
+`verified-by: bravebot_cli::running::auth_status_google_starts_no_gcloud_from_the_checkout_it_runs_in`
 `verified-by: bravebot_cli::chatgpt_account::auth_login_chatgpt_opens_the_address_with_no_program_from_the_checkout_it_runs_in`
 `verified-by: bravebot_cli::running::schedule_add_and_list_start_no_crontab_from_the_checkout_it_runs_in`
 `verified-by: bravebot_cli::running::a_command_run_in_the_checkouts_root_starts_no_program_from_its_bin`
@@ -7737,6 +7738,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::process_start_lint::a_start_is_refused_whatever_names_its_program`
 `verified-by: bravebot_sandbox::process_start_lint::the_same_starts_with_a_mark_and_a_reason_pass`
 `verified-by: by-construction (make check, make check-linux and make check-windows run clippy over every target, so a start with no mark fails them; make check-security fails a clippy.toml that no longer lists std::process::Command::new, a second clippy configuration inside a crate, which clippy reads in place of the root one, and a mark with no reason, and its selftest pins each)`
+`verified-by: by-construction (make check-security runs agents/skills/security-audit/security-audit.py over the merged tree, and it fails a program lookup, in any spelling, in a file that LOOKUPS_LISTED does not list or beyond the count it gives, a PATH walk of a file's own that WALKS_LISTED does not list or count, and a call in main before the record that PRE_RECORD_CALLS does not allow, so a lookup placed before the working directory and its checkout are recorded is found; agents/skills/security-audit/selftest.py pins each with a case that fails without it)`
 
 <a id="SANDBOX-31"></a>
 ### SANDBOX-31: on macOS a confined process looks up a fixed list of Mach services and no others
