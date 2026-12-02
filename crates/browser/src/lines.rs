@@ -30,9 +30,30 @@ pub fn read_line(input: &mut impl BufRead, limit: usize) -> io::Result<Line> {
 pub fn read_line_observed(
     input: &mut impl BufRead,
     limit: usize,
+    observe: impl FnMut(&[u8]),
+) -> io::Result<Line> {
+    read_line_resumed(input, limit, &mut Partial::default(), observe)
+}
+
+/// What has been read of a line when a read returns an error, so that the read that follows
+/// carries on with the same line.
+#[derive(Debug, Default)]
+pub struct Partial {
+    /// The bytes kept so far, at most the limit.
+    line: Vec<u8>,
+    /// The line passed the limit and its rest is being drained.
+    draining: bool,
+}
+
+/// Reads as [`read_line_observed`] does, and keeps what it has read of a line in `partial` when
+/// the stream returns an error such as a read timeout. Calling it again with the same `partial`
+/// reads the rest of that line, and `observe` has been given each byte once.
+pub fn read_line_resumed(
+    input: &mut impl BufRead,
+    limit: usize,
+    partial: &mut Partial,
     mut observe: impl FnMut(&[u8]),
 ) -> io::Result<Line> {
-    let mut line = Vec::new();
     loop {
         let available = match input.fill_buf() {
             Ok(available) => available,
@@ -40,6 +61,10 @@ pub fn read_line_observed(
             Err(error) => return Err(error),
         };
         if available.is_empty() {
+            let line = std::mem::take(&mut partial.line);
+            if std::mem::take(&mut partial.draining) {
+                return Ok(Line::TooLong);
+            }
             return Ok(if line.is_empty() {
                 Line::End
             } else {
@@ -51,27 +76,21 @@ pub fn read_line_observed(
             None => (available.len(), false),
         };
         observe(&available[..taken]);
-        if line.len() + taken > limit {
+        if partial.draining || partial.line.len() + taken > limit {
             input.consume(if ends { taken + 1 } else { taken });
-            let mut ended = ends;
-            while !ended {
-                let available = input.fill_buf()?;
-                if available.is_empty() {
-                    break;
-                }
-                let newline = available.iter().position(|&byte| byte == b'\n');
-                let consumed = newline.map_or(available.len(), |at| at + 1);
-                let content = newline.unwrap_or(available.len());
-                observe(&available[..content]);
-                input.consume(consumed);
-                ended = newline.is_some();
+            if ends {
+                partial.line.clear();
+                partial.draining = false;
+                return Ok(Line::TooLong);
             }
-            return Ok(Line::TooLong);
+            partial.line.clear();
+            partial.draining = true;
+            continue;
         }
-        line.extend_from_slice(&available[..taken]);
+        partial.line.extend_from_slice(&available[..taken]);
         input.consume(if ends { taken + 1 } else { taken });
         if ends {
-            return Ok(Line::Read(line));
+            return Ok(Line::Read(std::mem::take(&mut partial.line)));
         }
     }
 }
@@ -121,6 +140,69 @@ mod tests {
         assert_eq!(observed, b"0123456789abcdef!");
         assert_eq!(
             read_line(&mut input, 16).unwrap(),
+            Line::Read(b"next".to_vec())
+        );
+    }
+
+    /// A read that waits out a timeout in the middle of a line keeps what came of it: the line sent
+    /// in two parts is read whole, a line past the limit is drained across a wait and still too
+    /// long, and the observer is given each byte once. A read that starts the line again returns only
+    /// the second part.
+    #[test]
+    fn a_line_cut_by_a_wait_is_completed_by_the_next_read() {
+        struct Waits(Vec<Result<&'static [u8], io::ErrorKind>>);
+        impl io::Read for Waits {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                match self.0.pop() {
+                    Some(Ok(bytes)) => {
+                        buf[..bytes.len()].copy_from_slice(bytes);
+                        Ok(bytes.len())
+                    }
+                    Some(Err(kind)) => Err(kind.into()),
+                    None => Ok(0),
+                }
+            }
+        }
+        let reads = |mut parts: Vec<Result<&'static [u8], io::ErrorKind>>| {
+            parts.reverse();
+            io::BufReader::new(Waits(parts))
+        };
+
+        let mut input = reads(vec![
+            Ok(b"{\"id\":"),
+            Err(io::ErrorKind::WouldBlock),
+            Ok(b"1}\nnext\n"),
+        ]);
+        let mut partial = Partial::default();
+        let mut observed: Vec<u8> = Vec::new();
+        let first = read_line_resumed(&mut input, 16, &mut partial, |b| observed.extend(b));
+        assert_eq!(first.unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(
+            read_line_resumed(&mut input, 16, &mut partial, |b| observed.extend(b)).unwrap(),
+            Line::Read(b"{\"id\":1}".to_vec())
+        );
+        assert_eq!(observed, b"{\"id\":1}");
+        assert_eq!(
+            read_line_resumed(&mut input, 16, &mut partial, |_| {}).unwrap(),
+            Line::Read(b"next".to_vec())
+        );
+
+        let mut input = reads(vec![
+            Ok(b"0123456789"),
+            Err(io::ErrorKind::TimedOut),
+            Ok(b"abcdefghij\nnext\n"),
+        ]);
+        let mut partial = Partial::default();
+        let mut observed: Vec<u8> = Vec::new();
+        let first = read_line_resumed(&mut input, 16, &mut partial, |b| observed.extend(b));
+        assert_eq!(first.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(
+            read_line_resumed(&mut input, 16, &mut partial, |b| observed.extend(b)).unwrap(),
+            Line::TooLong
+        );
+        assert_eq!(observed, b"0123456789abcdefghij");
+        assert_eq!(
+            read_line_resumed(&mut input, 16, &mut partial, |_| {}).unwrap(),
             Line::Read(b"next".to_vec())
         );
     }
