@@ -30,6 +30,11 @@ const PERMISSIONS: Record<PermissionMode, Choice> = {
     icon: 'product-brave-leo',
     says: 'Writes freely. A model checks commands',
   },
+  bypass: {
+    label: 'Bypass',
+    icon: 'warning-triangle-outline',
+    says: 'Asks for nothing. Use only in a sandbox',
+  },
 }
 
 const SANDBOXES: Record<SandboxMode, Choice> = {
@@ -150,6 +155,7 @@ export function SessionControlsMenu({
   if (permissions) {
     groups.push(<div key="permission" className="controls-heading" role="presentation">Approvals</div>)
     for (const choice of PERMISSION_MODES) {
+      if (choice === 'bypass') continue
       groups.push(row(choice, permissionMode, PERMISSIONS, `mode-option-${choice}`, onPermissionMode))
     }
   }
