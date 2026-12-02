@@ -1249,8 +1249,8 @@ mod tests {
         let label = test.rsplit("::").next().unwrap_or(test);
         let session = crate::testutil::scratch_dir(&format!("opener-{label}-{name}-session"));
         let installed = crate::testutil::scratch_dir(&format!("opener-{label}-{name}-installed"));
-        let _ = std::fs::remove_dir_all(&session);
-        let _ = std::fs::remove_dir_all(&installed);
+        std::fs::remove_dir_all(&session).ok();
+        std::fs::remove_dir_all(&installed).ok();
         let applications = installed.join("data/applications");
         let home = installed.join("home");
         for directory in [&session, &applications, &home] {
@@ -1305,8 +1305,8 @@ mod tests {
             String::from_utf8_lossy(&child.stderr)
         );
         let ran = session.join("planted-ran").exists();
-        let _ = std::fs::remove_dir_all(&session);
-        let _ = std::fs::remove_dir_all(&installed);
+        std::fs::remove_dir_all(&session).ok();
+        std::fs::remove_dir_all(&installed).ok();
         ran
     }
 
