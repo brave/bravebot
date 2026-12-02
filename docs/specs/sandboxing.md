@@ -6701,8 +6701,10 @@ shown by running the program, or not entirely:
   only the Linux job of `ci.yml` runs it.
   `a_dbus_launch_in_a_path_entry_a_stage_may_write_is_not_run_by_the_installed_xdg_open_under_gnome`
   asserts that with no session bus, a `DISPLAY` set, and a `dbus-launch` in an absolute, an empty and
-  a relative `PATH` entry in the session directory, the script is not run. It has no installed control
-  either.
+  a relative `PATH` entry in the session directory, and an installed `dbus-launch` that records it ran
+  after them, the script in the session directory is not run and the installed one is. The test
+  prints `skipped` and passes where the installed script did not run, except with `CI` set, where it
+  fails. Only the Linux job of `ci.yml` runs it.
   The other #4845 items are recorded as unreachable from the source trace and were not run, because
   they need a Linux session bus and services that this host does not have.
   - OpenFile portal call (R5). `g_openuri_portal_open_file` opens the file itself with `g_open`

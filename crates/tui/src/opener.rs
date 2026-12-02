@@ -1244,14 +1244,16 @@ mod tests {
     /// `plant` gets the session directory, which the child keeps out as a stage's directory, and an
     /// installed directory, and returns the variables to set (`Some`) or remove (`None`) in the
     /// child. The child runs in the session directory. Says whether `planted-ran` was created
-    /// there, which is what a script a stage wrote records when it is run.
+    /// there, which is what a script a stage wrote records when it is run, and whether
+    /// `installed-ran` was created in the installed directory, which is what an installed script
+    /// records.
     #[cfg(target_os = "linux")]
     fn gio_open_with(
         test: &str,
         name: &str,
         opener: &Path,
         plant: impl FnOnce(&Path, &Path) -> Vec<(&'static str, Option<OsString>)>,
-    ) -> bool {
+    ) -> (bool, bool) {
         let label = test.rsplit("::").next().unwrap_or(test);
         let session = crate::testutil::scratch_dir(&format!("opener-{label}-{name}-session"));
         let installed = crate::testutil::scratch_dir(&format!("opener-{label}-{name}-installed"));
@@ -1310,7 +1312,10 @@ mod tests {
             "{name}: {}",
             String::from_utf8_lossy(&child.stderr)
         );
-        let ran = session.join("planted-ran").exists();
+        let ran = (
+            session.join("planted-ran").exists(),
+            installed.join("installed-ran").exists(),
+        );
         std::fs::remove_dir_all(&session).ok();
         std::fs::remove_dir_all(&installed).ok();
         ran
@@ -1343,7 +1348,7 @@ mod tests {
             println!("skipped: no xdg-open and gio on this host");
             return;
         };
-        let ran = gio_open_with(
+        let (ran, _) = gio_open_with(
             "opener::tests::a_system_bus_address_naming_a_script_a_stage_wrote_is_not_executed_by_the_installed_xdg_open_under_gnome",
             "system-bus",
             &opener,
@@ -1373,10 +1378,11 @@ mod tests {
     /// on `PATH`, and that is a script a stage wrote. The `PATH` holds a directory in the session
     /// directory, an empty entry and `.`, and the child runs in the session directory, so the
     /// script is found by an absolute, an empty and a relative entry alike. `DISPLAY` names no X
-    /// server ([`NO_X_SERVER`]) because GDBus only checks that it is set. There is no run with the
-    /// script in an installed directory, so a pass says only that the script did not run here. It
-    /// prints `skipped` and passes where `xdg-open` or `gio` is missing, except with `CI` set, where
-    /// that fails it.
+    /// server ([`NO_X_SERVER`]) because GDBus only checks that it is set. An installed
+    /// `dbus-launch` that records it ran follows the three entries on `PATH`, and the test asserts it
+    /// ran in the same run, which shows `gio open` reached the lookup and passed over the planted
+    /// entries. It prints `skipped` and passes where `xdg-open` or `gio` is missing, or where the
+    /// installed script did not run, except with `CI` set, where either fails it.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_dbus_launch_in_a_path_entry_a_stage_may_write_is_not_run_by_the_installed_xdg_open_under_gnome()
@@ -1395,7 +1401,7 @@ mod tests {
             println!("skipped: no xdg-open and gio on this host");
             return;
         };
-        let ran = gio_open_with(
+        let (planted_ran, installed_ran) = gio_open_with(
             "opener::tests::a_dbus_launch_in_a_path_entry_a_stage_may_write_is_not_run_by_the_installed_xdg_open_under_gnome",
             "dbus-launch",
             &opener,
@@ -1406,6 +1412,15 @@ mod tests {
                 std::fs::create_dir_all(&bin).unwrap();
                 an_executable_script(&bin.join("dbus-launch"), &body);
                 an_executable_script(&session.join("dbus-launch"), &body);
+                let installed_bin = installed.join("bin");
+                std::fs::create_dir_all(&installed_bin).unwrap();
+                an_executable_script(
+                    &installed_bin.join("dbus-launch"),
+                    &format!(
+                        "#!/bin/sh\n: > '{}'\nexit 1\n",
+                        installed.join("installed-ran").display()
+                    ),
+                );
                 // The runtime directory is installed and holds no `bus`, so only `PATH` can lead
                 // `gio open` to a script a stage wrote.
                 let runtime = installed.join("run");
@@ -1414,6 +1429,7 @@ mod tests {
                     bin,
                     std::path::PathBuf::new(),
                     std::path::PathBuf::from("."),
+                    installed_bin,
                 ];
                 path.extend(std::env::split_paths(
                     &std::env::var_os("PATH").unwrap_or_default(),
@@ -1428,9 +1444,16 @@ mod tests {
             },
         );
         assert!(
-            !ran,
+            !planted_ran,
             "a dbus-launch in a PATH entry a stage may write was run"
         );
+        if !installed_ran {
+            assert!(
+                !the_runner_must_run_the_handlers(),
+                "CI is set and gio open did not run the dbus-launch in the installed directory"
+            );
+            println!("skipped: gio open here did not look up dbus-launch");
+        }
     }
 
     /// SANDBOX-30, through the installed `xdg-open` in generic-desktop mode, where it reads the
