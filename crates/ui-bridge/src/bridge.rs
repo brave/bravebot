@@ -2245,16 +2245,89 @@ impl Bridge {
     ///
     /// Accepted while a turn runs, and the turn follows it from its next decision: it holds this
     /// session's own handle on the mode (MODE-8). A write already on screen keeps its question.
+    ///
+    /// Bypass is refused where the session cannot reach it (MODE-11).
     fn set_permission_mode(&mut self, request: &Request) -> Result<Value, Failure> {
         let handle = request.string("session")?;
         let mode = wire::permission_mode(request.param("mode"))?;
+        if mode == PermissionMode::Bypass {
+            self.refuse_unreachable_bypass(&handle)?;
+        }
         let open = self
             .open
             .get_mut(&handle)
             .ok_or_else(Failure::no_such_session)?;
+        let was = open.permission_mode.get();
         open.permission_mode
             .set_by(mode, bravebot_agent::ModeCause::Request);
-        Ok(json!({ "permissionMode": wire::permission_mode_name(mode) }))
+        // The mode's name cannot say that a read a check does not pass is refused with nobody
+        // asked (MODE-5).
+        let notice = (mode == PermissionMode::Bypass && was != mode && open.auto_vetting)
+            .then(bravebot_agent::report::vetting_in_bypass);
+        let mut reply = json!({
+            "permissionMode": wire::permission_mode_name(mode),
+            "bypassReachable": self.bypass_reachable(&handle),
+        });
+        if let Some(notice) = notice {
+            reply["notice"] = json!(notice);
+        }
+        Ok(reply)
+    }
+
+    /// Refuse bypass to the session opened as `handle` where it may not enter it: on a bridge that
+    /// opens every session asking (ACP-7, HOST-2), and where a setting or locked mode forbids it
+    /// (PERM-17), which is read again here.
+    fn refuse_unreachable_bypass(&mut self, handle: &str) -> Result<(), Failure> {
+        let open = self.open.get(handle).ok_or_else(Failure::no_such_session)?;
+        if self.opening_in_ask {
+            return Err(Failure::bad_request(
+                "`mode` may not be `bypass` for this client",
+            ));
+        }
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        let managed = bravebot_config::Managed::load();
+        self.hold_to_bypass_settings(handle, &settings, &managed);
+        if self.bypass_reachable(handle) {
+            return Ok(());
+        }
+        // No file names the key now where one did and it was removed while the session was open.
+        Err(Failure::bad_request(
+            crate::rules::bypass_refusal(&settings, &managed).unwrap_or_else(|| {
+                "Bypass is refused: permissions.bypassUnreachable was set earlier, and it holds until this session is closed."
+                    .to_string()
+            }),
+        ))
+    }
+
+    /// Hold the session opened as `handle` to what `settings`, `managed` and locked mode say about
+    /// bypass now. A restriction found here is kept for the rest of the session, and one it already
+    /// has is never lifted (PERM-17). A session in bypass that may no longer be in it goes back to
+    /// asking, and the window is told (MODE-11).
+    fn hold_to_bypass_settings(
+        &mut self,
+        handle: &str,
+        settings: &bravebot_config::Settings,
+        managed: &bravebot_config::Managed,
+    ) {
+        let Some(open) = self.open.get_mut(handle) else {
+            return;
+        };
+        open.bypass_unreachable |= crate::rules::bypass_unreachable(settings, managed);
+        if !open.bypass_unreachable || open.permission_mode.get() != PermissionMode::Bypass {
+            return;
+        }
+        open.permission_mode.set_by(
+            PermissionMode::Ask,
+            bravebot_agent::ModeCause::BypassUnreachable,
+        );
+        self.emitter.send(Event::new(
+            "session.mode",
+            handle,
+            json!({
+                "permissionMode": wire::permission_mode_name(PermissionMode::Ask),
+                "bypassReachable": false,
+            }),
+        ));
     }
 
     /// Set, clear or read the session's spend limit: the desktop window's `/limit` (TURN-8).
@@ -2486,6 +2559,9 @@ impl Bridge {
         }
 
         let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
+        // Past every refusal of the turn, and before anything reads its mode (PERM-17).
+        self.hold_to_bypass_settings(&handle, &settings, &bravebot_config::Managed::load());
+        let open = ready_session(&self.open, &handle)?;
         // Read afresh for every turn, so a level or a mode picked between turns applies to the
         // next one.
         let RunSettings {
@@ -3307,9 +3383,12 @@ impl Bridge {
             sandbox,
             mcp_requested,
         } = RunSettings::read(&settings, open.sandbox);
+        let workspace = session_workspace(open, &settings)?;
+        // Past every refusal of the run, and before anything reads its mode (PERM-17).
+        self.hold_to_bypass_settings(&handle, &settings, &bravebot_config::Managed::load());
+        let open = ready_session(&self.open, &handle)?;
         // The session's own handle, as a turn holds it (MODE-8).
         let permission_mode = open.permission_mode.clone();
-        let workspace = session_workspace(open, &settings)?;
 
         let project = open.project.clone();
         let state = Arc::clone(&open.state);

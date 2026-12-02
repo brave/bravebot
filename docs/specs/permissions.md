@@ -1532,7 +1532,12 @@ an administrator pinned is read at both points with the settings layers, and the
 holds. A session already in the mode when a layer wrote the key is put back to asking.
 
 The desktop reads the key, the managed file and locked mode when a session opens, and tells the window
-whether any of them forbids the mode. A fork has its parent's answer.
+whether any of them forbids the mode. A fork has its parent's answer. It reads them again when a window
+asks for the mode and when a turn or a manifest run starts. A window's request for a forbidden mode is
+refused, and the refusal names the key and the file that set it, or locked mode where that is the
+reason. A session in the mode goes back to asking before its next turn or run starts, and the window
+is told. A restriction found once holds until the session is closed
+([MODE-11](permission-modes.md#MODE-11)).
 
 Refused rather than downgraded to asking. A run told to stop asking and carried on with a notice is a
 run whose author believes it is unattended, and the notice is on a stream nobody is reading.
@@ -1554,6 +1559,12 @@ exactly the machine somebody else may have a legitimate say in.
 `verified-by: bravebot_ui_bridge::dispatch::each_way_of_opening_a_session_says_whether_bypass_is_reachable`
 `verified-by: bravebot_ui_bridge::dispatch::a_fork_has_its_parents_answer_about_bypass`
 `verified-by: bravebot_ui_bridge::locked::a_session_in_a_locked_process_says_bypass_is_out_of_reach`
+`verified-by: bravebot_ui_bridge::locked::a_session_in_a_locked_process_is_refused_bypass_and_told_why`
+`verified-by: bravebot_ui_bridge::rules::a_refusal_of_bypass_names_the_key_and_the_file_that_set_it`
+`verified-by: bravebot_ui_bridge::permission_mode::bypass_is_refused_where_a_settings_file_makes_it_unreachable`
+`verified-by: bravebot_ui_bridge::permission_mode::a_key_found_when_bypass_is_asked_for_holds_after_it_is_removed`
+`verified-by: bravebot_ui_bridge::permission_mode::a_key_written_while_in_bypass_puts_the_next_turn_back_to_asking`
+`verified-by: bravebot_ui_bridge::permission_mode::a_key_written_while_in_bypass_puts_a_manifest_run_back_to_asking`
 
 <a id="PERM-18"></a>
 ### PERM-18: every layer may write either, and the strictest value any layer named holds
