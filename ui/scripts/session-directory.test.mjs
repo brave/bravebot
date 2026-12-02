@@ -88,7 +88,7 @@ const TAKES_NO_DIRECTORY = [
   'turn.send', 'turn.cancel', 'turn.interject', 'session.enhance', 'session.enhance.cancel', 'session.compact', 'session.compact.cancel', 'session.handoff', 'session.handoff.cancel', 'session.background', 'session.btw', 'session.recap', 'session.aside.cancel', 'session.goal', 'session.goal.continue', 'mentions.offer', 'mentions.take', 'mentions.named', 'confirm.reply', 'run.reply',
   'output.reply', 'vouch.reply', 'vet.reply', 'fetch.reply', 'server.reply', 'manifest.run',
   'manifest.reply', 'exposure.reply', 'mcp-server.reply', 'mcp-tools.reply', 'mcp-call.reply',
-  'mcp-move.reply', 'host.reply', 'ask.reply', 'trust.reply', 'rules.reply',
+  'mcp-move.reply', 'host.reply', 'plugin-hook.reply', 'ask.reply', 'trust.reply', 'rules.reply',
   // Opens the folder the bridge resolved from the checkout's settings and put in its question; the
   // window names only the question it answers.
   'folder.reply',

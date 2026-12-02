@@ -673,6 +673,16 @@
 .exposure-findings { margin: var(--leo-spacing-xs) 0 0; padding-left: var(--leo-spacing-2xl); }
 .host-list { margin: var(--leo-spacing-xs) 0 0; padding-left: var(--leo-spacing-2xl); }
 .host-list code { font: var(--type-code); overflow-wrap: anywhere; }
+/* A plugin's name and the words of its hook, set apart so they never read as the app's. A word
+   that wraps stays right of its number, so the rest of it never reads as a word of its own. */
+.plugin-hook-name,
+.plugin-hook-argv {
+  margin: var(--leo-spacing-xs) 0 0;
+  padding: var(--leo-spacing-s) var(--leo-spacing-l);
+  border-left: 3px solid var(--confine);
+}
+.plugin-hook-argv { padding-left: calc(var(--leo-spacing-2xl) + var(--leo-spacing-l)); }
+.plugin-hook-argv li::marker { font-variant-numeric: tabular-nums; color: var(--ink-tertiary); }
 .exposure-findings code { font: var(--type-code); overflow-wrap: anywhere; }
 
 /* A plan to approve. The steps scroll inside the card so a long plan keeps its buttons in reach. */

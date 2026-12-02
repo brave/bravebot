@@ -3356,6 +3356,54 @@ function Card({
       )
     }
 
+    case 'plugin-hook': {
+      const { request, decision } = entry
+      return (
+        // The folded line names the moment, the app's own word, and not the plugin, whose name is
+        // drawn only inside its marked container.
+        <DecisionCard
+          className="confirm untrusted plugin-hook"
+          answerable={answerable}
+          subject={request.moment}
+          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You allowed this plugin’s hook' : 'You refused this plugin’s hook' }}
+          head={<CardHead icon="browser-extensions" intent="Run plugin hook" deciding
+            trust={<Label mode="loud" color="yellow" className="trust-label"><Icon name="warning-triangle-filled" slot="icon-before" />Untrusted source</Label>} />}
+          actions={<YesOrNo kind="plugin-hook" request={request.request} onDecide={onDecide} reject="Don’t run it" approve="Run it" />}
+        >
+          <HiddenCharacters note={request.hiddenNote} />
+
+          <div className="permission-scope" data-deciding="all">
+            <strong>Plugin:</strong>
+            <div className="plugin-hook-name"><code>{request.plugin}</code></div>
+          </div>
+
+          <p className="permission-scope" data-deciding="all">
+            <strong>Moment:</strong> <code>{request.moment}</code>
+          </p>
+
+          {/* Each word whole and on its own, never joined: a yes is for exactly these words. */}
+          <div className="permission-scope" data-deciding="all">
+            <strong>Starts, one word to a row:</strong>
+            <ol className="plugin-hook-argv">
+              {request.argv.map((word, index) => (
+                <li key={index}>
+                  <code>{word}</code>
+                </li>
+              ))}
+            </ol>
+          </div>
+
+          <p className="permission-scope" data-deciding="all">
+            This hook starts a program the plugin carries, with your own access, each time that
+            moment comes.{' '}
+            {request.records
+              ? 'A yes is saved in ~/.bravebot/hooks-approved, so this exact hook and these plugin files are not asked about again. A no is not saved, and a later conversation asks again.'
+              : 'A yes is not saved and lasts until this conversation ends.'}
+          </p>
+        </DecisionCard>
+      )
+    }
+
     case 'mcp-started': {
       const { servers, notes } = entry.started
       return (
@@ -3575,6 +3623,8 @@ function waitingOn(kind: t.Asking['kind']): string {
       return 'Answer the moved MCP server'
     case 'host':
       return 'Answer the hosts'
+    case 'plugin-hook':
+      return 'Answer the plugin’s hook'
     case 'vouch':
       return 'Answer the vouch'
     case 'ask':

@@ -1212,6 +1212,24 @@ export interface HostRequest {
   hosts: string[]
 }
 
+/**
+ * A hook a plugin carries, about to run for the first time in this session (HOOK-11). `plugin` and
+ * each word of `argv` are the plugin's text, to be drawn as text in a marked container. They are
+ * display copies with each character that draws as nothing written out; `hidden` counts those and
+ * `hiddenNote` says so. `moment` is the app's own word. `records` says whether a yes is saved or
+ * lasts until the session ends.
+ */
+export interface PluginHookRequest {
+  request: number
+  plugin: string
+  moment: string
+  /** One entry for each word, never joined. */
+  argv: string[]
+  records: boolean
+  hidden: number
+  hiddenNote: string | null
+}
+
 /** What starting a session's MCP servers came to: the ones started, and why each other was not. */
 export interface McpStarted { servers: string[]; confined: boolean; notes: string[] }
 
@@ -1517,6 +1535,7 @@ export interface EventMap {
   'mcp-call.request': McpCallRequest
   'mcp-move.request': McpMoveRequest
   'host.request': HostRequest
+  'plugin-hook.request': PluginHookRequest
   /** Sent as a session's first turn starts the MCP servers its project requests. */
   'mcp.starting': { servers: string[] }
   'mcp.started': McpStarted

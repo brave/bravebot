@@ -223,6 +223,16 @@ export const CASES = {
     tokens: ['zqh01.example.com', 'zqh60.example.com'],
     standing: [],
   },
+  'plugin-hook': {
+    kind: 'plugin-hook',
+    event: 'plugin-hook.request',
+    request: {
+      request: 117, plugin: 'zqg01-plugin', moment: 'zqg02-moment', records: true, hidden: 2, hiddenNote: `zqg03 ${TWO_HIDDEN}`,
+      argv: range(40).map((n) => (n === 0 ? 'zqg04' : n === 20 ? 'zqg05 and a second part' : n === 39 ? 'zqg06' : `--word-${n}`)),
+    },
+    tokens: ['zqg01', 'zqg02', 'zqg03', 'zqg04', 'zqg05', 'zqg06', 'Untrusted source', 'A yes is saved in'],
+    standing: [],
+  },
   ask: {
     kind: 'ask',
     event: 'ask.request',
