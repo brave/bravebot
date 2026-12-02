@@ -360,6 +360,34 @@ fn a_later_turn_in_the_conversation_is_addressed_without_naming_the_definition_a
     );
 }
 
+/// Session status names the definition a bot's conversation stands under, and no definition before
+/// a turn has said so. A turn addressed to another definition does not change the name.
+#[test]
+fn status_names_a_bots_definition_and_not_one_summoned_for_a_turn() {
+    let scratch = Scratch::new("bridge-addressing-status");
+    scratch.define("harbour");
+    scratch.define("lantern");
+    let (endpoint, _received) = stub_service();
+    let mut window = Window::open(&scratch, &endpoint);
+    let session = window.session.clone();
+    let named = |window: &mut Window| {
+        let answer = window.call("session.report.status", json!({"session": session}));
+        assert!(answer.get("ok").is_some(), "status was refused: {answer}");
+        answer["ok"]["definition"].clone()
+    };
+
+    window.turn(json!({"prompt": "PLAIN-TURN"}));
+    assert_eq!(named(&mut window), Value::Null);
+    window.turn(json!({"prompt": "PLAIN-GUEST-TURN", "address": "lantern"}));
+    assert_eq!(named(&mut window), Value::Null);
+    window.turn(json!({"prompt": "BOT-TURN", "definition": "harbour"}));
+    assert_eq!(named(&mut window), "harbour");
+    window.turn(json!({"prompt": "GUEST-TURN", "definition": "harbour", "address": "lantern"}));
+    assert_eq!(named(&mut window), "harbour");
+    window.turn(json!({"prompt": "LATER-TURN"}));
+    assert_eq!(named(&mut window), "harbour");
+}
+
 /// MEMORY-10: a definition that does not resolve runs nothing and says so, naming it. The service
 /// is never asked, so the session's own planner did not quietly take the turn.
 #[test]

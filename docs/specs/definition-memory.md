@@ -24,6 +24,7 @@ governs:
   - crates/core/src/delegate.rs
   - crates/core/src/policy.rs
   - crates/ui-bridge/src/bridge.rs
+  - crates/ui-bridge/src/standing.rs
   - ui/src/shared/bots.ts
   - ui/src/main/bots.ts
   - ui/src/main/memory.ts
@@ -616,6 +617,7 @@ this clause.
 `verified-by: bravebot_ui_bridge::addressing::a_definition_that_no_longer_resolves_runs_nothing_and_is_named`
 `verified-by: bravebot_ui_bridge::addressing::a_definition_that_is_no_slug_is_refused_before_a_turn_starts`
 `verified-by: bravebot_ui_bridge::addressing::the_turn_a_watch_fires_in_a_bots_conversation_is_addressed`
+`verified-by: bravebot_ui_bridge::addressing::status_names_a_bots_definition_and_not_one_summoned_for_a_turn`
 `verified-by: bravebot_ui_bridge::definitions::an_edit_rewrites_the_file_made_for_the_bot`
 `verified-by: bravebot_ui_bridge::definitions::an_edit_the_agent_refuses_or_cannot_find_is_a_bad_request`
 `verified-by: bravebot_agent::agents::editing_a_bot_rewrites_its_definition_file_and_keeps_a_hand_added_tools_line`

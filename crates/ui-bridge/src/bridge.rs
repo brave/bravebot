@@ -17,6 +17,7 @@ use crate::emit::{Emitter, Listener};
 use crate::project_questions::Questions;
 use crate::protocol::{ErrorCode, Event, Failure, Request};
 use crate::running::{Mcp, Running, State};
+use crate::standing::StandingDefinition;
 use crate::turn::{BridgeConfirmer, BridgeReporter, BridgeSink, Kind, Reply};
 use crate::view::Acting;
 use crate::{store, wire};
@@ -30,6 +31,7 @@ use bravebot_agent::{Confining, LiveMode, PermissionMode, Workspace};
 use bravebot_aichat::AccountFailure;
 use bravebot_config::{Config, Settings};
 use bravebot_core::cancel::Cancel;
+use bravebot_core::delegate::Definitions;
 use bravebot_core::trust::TrustStore;
 use bravebot_net::Egress;
 use bravebot_sandbox::SandboxMode;
@@ -96,13 +98,13 @@ struct Open {
     /// value the session's rules hold, kept here so a request answered while a turn holds the
     /// session's state builds its workspace under the same answer.
     reads_stay_in_workspace: bool,
-    /// The definition this session's conversation belongs to, once a turn has said so
-    /// ([MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
+    /// The definition this session's conversation belongs to, once a turn has said so, and where
+    /// its name came from ([MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
     ///
     /// Set by a `turn.send` from the desktop's main process, which takes it from the bot's row.
     /// It is read for a turn the bridge starts on its own, the fire of a watch a person armed,
     /// which has no request to carry one.
-    definition: Option<String>,
+    standing: StandingDefinition,
     /// What the next turn asks before it acts. Asking whenever a session opens, a resume or a fork
     /// included, since a mode is never read from a record (MODE-10), unless the person's own
     /// `permissions.startInAuto` opens it in auto (AUTO-1).
@@ -194,7 +196,7 @@ impl Open {
             auto_vetting,
             // Set with the rules, which are read once the session is minted.
             reads_stay_in_workspace: false,
-            definition: None,
+            standing: StandingDefinition::default(),
             permission_mode: LiveMode::default(),
             sandbox: None,
             offered_definitions: Mutex::new(Vec::new()),
@@ -1234,7 +1236,7 @@ impl Bridge {
                 .map(|folder| folder.display().to_string())
                 .collect::<Vec<_>>(),
             "model": model,
-            "definition": open.definition,
+            "definition": open.standing.name(),
             "permissionMode": wire::permission_mode_name(open.permission_mode.get()),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(&open.project, open.sandbox)),
         });
@@ -2427,12 +2429,14 @@ impl Bridge {
         let open = ready_session(&self.open, &handle)?;
         // The name the session was given, kept so a turn with no request behind it is addressed
         // too.
-        let standing = named.or_else(|| open.definition.clone());
+        let standing = named
+            .clone()
+            .or_else(|| open.standing.name().map(str::to_string));
         // Whether the definition the turn is addressed to is the one the session stands under,
         // which is recorded beside the prompt so a client can tell a bot's own turn from a turn it
         // was summoned for (ADDRESS-12).
         let addressing_standing = summoned.is_none() || summoned == standing;
-        let addressing = summoned.or_else(|| standing.clone());
+        let addressing = summoned.or(standing);
 
         // The layers the configuration below comes from, read here rather than in the worker so
         // what they say is what stood when the turn was asked for. Three answers come off them:
@@ -2591,7 +2595,9 @@ impl Bridge {
         if let Some(open) = self.open.get_mut(&handle) {
             open.running = Some(running);
             open.model = model;
-            open.definition = standing;
+            if let Some(name) = named {
+                open.standing.stand_under_bot(name);
+            }
             open.tokens_at_turn = tokens_at_turn;
         }
         self.begun.insert(handle.clone());
@@ -5527,16 +5533,9 @@ fn offered_definitions(open: &Open, settings: Option<&Path>) -> Vec<bravebot_men
             .unwrap_or_default();
     };
     let layered = crate::settings::layers(Some(&open.project), settings);
-    let Ok(workspace) = workspace_of(open, &layered, |_| None) else {
+    let Ok(resolved) = resolved_definitions(open, &layered, &state) else {
         return Vec::new();
     };
-    let resolved = bravebot_agent::agents::resolved(
-        &workspace,
-        bravebot_agent::home::directory().as_deref(),
-        state.answers.trust.clone(),
-        state.answers.rules.permissions.clone(),
-        &mut bravebot_session::audit::Trail::default(),
-    );
     drop(state);
     let rows: Vec<bravebot_mentions::Entry> = resolved
         .iter()
@@ -5549,6 +5548,24 @@ fn offered_definitions(open: &Open, settings: Option<&Path>) -> Vec<bravebot_men
         held.clone_from(&rows);
     }
     rows
+}
+
+/// The definitions a message from this session may be addressed to, resolved under the session's
+/// trust and permission rules. `state` is the session's, which the caller holds, so no lock is
+/// taken here.
+fn resolved_definitions(
+    open: &Open,
+    settings: &Settings,
+    state: &State,
+) -> Result<Definitions, Failure> {
+    let workspace = workspace_of(open, settings, |_| None)?;
+    Ok(bravebot_agent::agents::resolved(
+        &workspace,
+        bravebot_agent::home::directory().as_deref(),
+        state.answers.trust.clone(),
+        state.answers.rules.permissions.clone(),
+        &mut bravebot_session::audit::Trail::default(),
+    ))
 }
 
 /// `session_workspace` for a request answered while a turn may be running, which never waits for
