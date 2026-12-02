@@ -69,6 +69,8 @@ pub enum RememberedArg {
     Literal(String),
     /// Any decimal integer, spelled with digits only.
     Number,
+    /// The number of a workflow run or a job, spelled with digits only, as [`is_id`] admits one.
+    Id,
     /// `before`, then a decimal integer as [`Self::Number`] admits one, then `after`, as one
     /// argument, such as `repos/brave/bravebot/pulls/<number>/comments`.
     ///
@@ -89,6 +91,8 @@ impl RememberedArg {
             Self::Literal(text) => crate::compare::same_text(text, seen),
             // Digits only, so a slot cannot admit a flag or a name.
             Self::Number => crate::compare::is_number(seen),
+            // Digits only, as a number slot is, with a larger bound.
+            Self::Id => crate::compare::is_id(seen),
             Self::NumberBetween { before, after } => {
                 crate::compare::is_number_between(before, after, seen)
             }
@@ -101,6 +105,7 @@ impl RememberedArg {
             // A literal `<number>` draws quoted, because it holds a `>`, so this cannot be spelled
             // by an argument.
             Self::Number => "<number>".to_string(),
+            Self::Id => "<id>".to_string(),
             // Quoted as a whole around the marker, as a literal holding `<` and `>` would be.
             Self::NumberBetween { before, after } => quoted(&format!("{before}<number>{after}")),
         }
@@ -112,6 +117,143 @@ impl RememberedArg {
 /// `str::parse` alone would accept a leading `+`, and a leading `-` would read as a flag.
 pub fn is_number(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) && text.parse::<u32>().is_ok()
+}
+
+/// Digits only and small enough to be the number of a workflow run or a job, which pass
+/// [`is_number`]'s bound.
+pub fn is_id(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) && text.parse::<u64>().is_ok()
+}
+
+/// A list of field names `gh --json` reads: names of ASCII letters, each followed by a comma but the
+/// last. A field is a name `gh` looks up, so nothing here is read as a path, an expression or a flag.
+pub fn is_field_list(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .split(',')
+            .all(|field| !field.is_empty() && field.bytes().all(|b| b.is_ascii_alphabetic()))
+}
+
+/// What an option of a remembered step admits after its flag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    verus_keep_ghost,
+    verus_verify,
+    verifier::allow(autoderive_clone_without_spec)
+)]
+pub enum OptionValue {
+    /// Nothing: the flag is the whole option.
+    Flag,
+    /// This text and no other.
+    Literal(String),
+    /// A number as [`is_number`] admits one.
+    Number,
+    /// A number as [`is_id`] admits one.
+    Id,
+    /// A list of field names as [`is_field_list`] admits one.
+    Fields,
+    /// One of these texts and no other, such as the states `gh` lists by.
+    OneOf(Vec<String>),
+}
+
+impl OptionValue {
+    /// Whether the option takes the argument after its flag as its value.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::spec::takes_value(*self),
+    ))]
+    fn takes_value(&self) -> bool {
+        !matches!(self, Self::Flag)
+    }
+
+    /// Whether `seen`, the argument after the flag, is a value this admits.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::spec::value_admits(*self, seen@),
+    ))]
+    fn admits(&self, seen: &str) -> bool {
+        match self {
+            Self::Flag => false,
+            Self::Literal(text) => crate::compare::same_text(text, seen),
+            Self::Number => crate::compare::is_number(seen),
+            Self::Id => crate::compare::is_id(seen),
+            Self::Fields => {
+                // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+                crate::compare::is_field_list(seen)
+            }
+            Self::OneOf(texts) => one_of(texts, seen),
+        }
+    }
+
+    fn display(&self) -> Option<String> {
+        match self {
+            Self::Flag => None,
+            Self::Literal(text) => Some(quoted(text)),
+            Self::Number => Some("<number>".to_string()),
+            Self::Id => Some("<id>".to_string()),
+            Self::Fields => Some("<fields>".to_string()),
+            Self::OneOf(texts) => Some(
+                texts
+                    .iter()
+                    .map(|text| quoted(text))
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            ),
+        }
+    }
+}
+
+/// Whether `seen` is one of `texts`.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::one_of(texts@, seen@),
+))]
+fn one_of(texts: &[String], seen: &str) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= texts@.len(),
+            forall|k: int| 0 <= k < at ==> (#[trigger] texts@[k])@ != seen@,
+        decreases texts.len() - at,
+    ))]
+    while at < texts.len() {
+        if crate::compare::same_text(texts[at].as_str(), seen) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// An option a remembered step may be given after its arguments, in any order with the others.
+///
+/// Each is used at most once. A `required` one has to be there, so a line without it is another
+/// line, as `--repo` is for every scope that names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    verus_keep_ghost,
+    verus_verify,
+    verifier::allow(autoderive_clone_without_spec)
+)]
+pub struct RememberedOption {
+    /// The flag as `gh` spells it in full: `--json`, never `-q` or `--json=...`.
+    pub flag: String,
+    pub value: OptionValue,
+    pub required: bool,
+}
+
+impl RememberedOption {
+    fn display(&self) -> String {
+        let drawn = match self.value.display() {
+            Some(value) => format!("{} {value}", quoted(&self.flag)),
+            None => quoted(&self.flag),
+        };
+        if self.required {
+            drawn
+        } else {
+            format!("[{drawn}]")
+        }
+    }
 }
 
 /// One step of a remembered line, in the fields a person read at the prompt.
@@ -145,6 +287,9 @@ pub struct RememberedStep {
     pub started_as: PathBuf,
     /// The arguments, in order, each its own value or a number slot.
     pub args: Vec<RememberedArg>,
+    /// The options that may follow the arguments, in any order, each at most once. Empty for every
+    /// line `r` records, which is then exactly its arguments; only a scope's lines hold any.
+    pub options: Vec<RememberedOption>,
     /// `NAME=value` written in front of the program, each name and value its own value.
     ///
     /// Part of the key rather than left out of it: an assignment decides what a program loads
@@ -195,6 +340,7 @@ impl RememberedStep {
             resolved: resolved.clone(),
             started_as: started_as.clone(),
             args: args.iter().cloned().map(RememberedArg::Literal).collect(),
+            options: Vec::new(),
             environment: environment.clone(),
             routes: routes.clone(),
         }
@@ -202,8 +348,9 @@ impl RememberedStep {
 
     /// Whether a step about to run is the one this entry holds.
     ///
-    /// Every field [`Self::of`] carried across is part of the question, and the arguments are
-    /// compared one for one: a literal by equality, a slot by being a number.
+    /// Every field [`Self::of`] carried across is part of the question. The arguments are compared
+    /// one for one, a literal by equality and a slot by its kind, and whatever follows them is a list
+    /// of the held options, each at most once and in any order, with every required one there.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             r == crate::spec::remembered_step_matches(*self, *step),
@@ -225,6 +372,7 @@ impl RememberedStep {
             resolved: held_resolved,
             started_as: held_started_as,
             args: held_args,
+            options: held_options,
             environment: held_environment,
             routes: held_routes,
         } = self;
@@ -235,7 +383,9 @@ impl RememberedStep {
             && crate::compare::same_path_buf(held_started_as, started_as)
             && crate::compare::same_environment(held_environment, environment)
             && crate::compare::same_routes(held_routes, routes)
-            && every_arg_admits(held_args, args)
+            && held_args.len() <= args.len()
+            && every_arg_admits(held_args, &args[..held_args.len()])
+            && options_admit(held_options, &args[held_args.len()..])
     }
 
     /// The step as it was drawn at the prompt.
@@ -244,8 +394,13 @@ impl RememberedStep {
     /// spelled a line differently from the screen the person answered on would be describing
     /// something they have to translate before they can recognise it.
     pub fn display(&self) -> String {
-        self.as_step()
-            .display_args(self.args.iter().map(RememberedArg::display).collect())
+        self.as_step().display_args(
+            self.args
+                .iter()
+                .map(RememberedArg::display)
+                .chain(self.options.iter().map(RememberedOption::display))
+                .collect(),
+        )
     }
 
     fn as_step(&self) -> Step {
@@ -281,6 +436,131 @@ fn every_arg_admits(held: &[RememberedArg], seen: &[String]) -> bool {
     ))]
     while at < held.len() {
         if !held[at].admits(&seen[at]) {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Whether `seen` is a list of the held options, each at most once and in any order, with every
+/// required one among them.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::options_admit(
+            held@,
+            Seq::new(held@.len(), |_i: int| false),
+            seen@,
+            0,
+        ),
+))]
+fn options_admit(held: &[RememberedOption], seen: &[String]) -> bool {
+    let mut used: Vec<bool> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            used@.len() <= held@.len(),
+            forall|i: int| 0 <= i < used@.len() ==> !used@[i],
+        decreases held.len() - used.len(),
+    ))]
+    while used.len() < held.len() {
+        used.push(false);
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(used@ =~= Seq::new(held@.len(), |_i: int| false));
+    }
+    options_admit_from(held, &mut used, seen, 0)
+}
+
+/// Whether `seen[from..]` is a list of the held options `used` leaves free, each at most once, with
+/// every required one either among them or already `used`.
+///
+/// Tries each free option whose flag is the argument at `from`, so an order in which the options
+/// are written never decides whether a line is covered. `used` is put back as it was found.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        old(used)@.len() == held@.len(),
+        from <= seen@.len(),
+    ensures
+        final(used)@ == old(used)@,
+        r == crate::spec::options_admit(held@, old(used)@, seen@, from as int),
+    decreases seen@.len() - from,
+))]
+fn options_admit_from(
+    held: &[RememberedOption],
+    used: &mut Vec<bool>,
+    seen: &[String],
+    from: usize,
+) -> bool {
+    if from >= seen.len() {
+        return every_required_used(held, used);
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= held@.len(),
+            used@ == old(used)@,
+            used@.len() == held@.len(),
+            from < seen@.len(),
+            forall|k: int| 0 <= k < at ==> !(#[trigger] crate::spec::names_option(
+                held@, used@, seen@, from as int, k)
+                && crate::spec::options_admit(
+                    held@,
+                    used@.update(k, true),
+                    seen@,
+                    from as int + crate::spec::option_width(held@, k),
+                )),
+        decreases held.len() - at,
+    ))]
+    while at < held.len() {
+        let takes = held[at].value.takes_value();
+        let named = !used[at]
+            && crate::compare::same_text(&held[at].flag, &seen[from])
+            && (!takes || (from + 1 < seen.len() && held[at].value.admits(&seen[from + 1])));
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(named == crate::spec::names_option(held@, used@, seen@, from as int, at as int));
+        }
+        if named {
+            let next = if takes { from + 2 } else { from + 1 };
+            used[at] = true;
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(used@ =~= old(used)@.update(at as int, true));
+            }
+            let rest = options_admit_from(held, used, seen, next);
+            used[at] = false;
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(used@ =~= old(used)@);
+            }
+            if rest {
+                return true;
+            }
+        }
+        at += 1;
+    }
+    false
+}
+
+/// Whether every required option is one `used` marks.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        used@.len() == held@.len(),
+    ensures
+        r == crate::spec::every_required_used(held@, used@),
+))]
+fn every_required_used(held: &[RememberedOption], used: &[bool]) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= held@.len(),
+            used@.len() == held@.len(),
+            forall|k: int| 0 <= k < at ==> (#[trigger] held@[k]).required ==> used@[k],
+        decreases held.len() - at,
+    ))]
+    while at < held.len() {
+        if held[at].required && !used[at] {
             return false;
         }
         at += 1;
@@ -789,7 +1069,10 @@ pub mod scopes {
     #[cfg(verus_keep_ghost)]
     use vstd::prelude::*;
 
-    use super::{RememberedArg, RememberedLine, RememberedStep, Scope, Shape, is_number};
+    use super::{
+        OptionValue, RememberedArg, RememberedLine, RememberedOption, RememberedStep, Scope, Shape,
+        is_field_list, is_id, is_number,
+    };
     use crate::command::{Plan, Step, Steps};
 
     /// A group of the table.
@@ -815,75 +1098,124 @@ pub mod scopes {
         Word(&'static str),
         /// A decimal integer, as a slot admits one.
         Number,
-        /// The repository the scope is bound to, as `OWNER/REPO`.
-        Repository,
+        /// The number of a workflow run, which can be larger than a slot for a pull request admits.
+        Id,
         /// `repos/`, the repository, `/`, then `before`, a decimal integer and `after`, as one
         /// argument.
         Endpoint {
             before: &'static str,
             after: &'static str,
         },
+        /// `before`, then `https://github.com/`, the repository, `/pull/`, a decimal integer, then
+        /// nothing, as one argument: a pull request's address, as the value of a GraphQL variable.
+        PullRequestUrl { before: &'static str },
     }
 
-    /// One line of a group.
+    /// What an option of an entry admits after its flag.
+    #[derive(Clone, Copy)]
+    enum Takes {
+        /// Nothing: the flag is the whole option.
+        Flag,
+        /// The repository the scope is bound to, as `OWNER/REPO`.
+        Repository,
+        /// A number as a slot admits one.
+        Number,
+        /// The number of a workflow run or a job.
+        Id,
+        /// A list of `gh --json` field names.
+        Fields,
+        /// One of these texts.
+        OneOf(&'static [&'static str]),
+    }
+
+    /// An option of an entry: its flag as `gh` spells it in full, what follows it, and whether a line
+    /// must carry it.
+    #[derive(Clone, Copy)]
+    struct Opt {
+        flag: &'static str,
+        takes: Takes,
+        required: bool,
+    }
+
+    /// One line of a group: the arguments it starts with, in order, and the options that may follow
+    /// them in any order, each at most once.
     struct Member {
         kind: Kind,
         program: &'static str,
         parts: &'static [Part],
+        options: &'static [Opt],
     }
 
     use Kind::TriagePullRequestsAndIssues as Triage;
     use Kind::{ReadPullRequestsAndIssues as Read, ReadRunsAndReleases as Runs};
-    use Part::{Endpoint, Number, Repository, Word};
+    use Part::{Endpoint, Id, Number, PullRequestUrl, Word};
 
-    const REPO: Part = Word("--repo");
+    const fn opt(flag: &'static str, takes: Takes) -> Opt {
+        Opt {
+            flag,
+            takes,
+            required: false,
+        }
+    }
 
-    const fn gh(kind: Kind, parts: &'static [Part]) -> Member {
+    /// `--repo OWNER/REPO`, which every entry but a `gh api` one carries. `-R` and `--repo=` are
+    /// other spellings and are in no scope.
+    const REPO: Opt = Opt {
+        flag: "--repo",
+        takes: Takes::Repository,
+        required: true,
+    };
+    const JSON: Opt = opt("--json", Takes::Fields);
+    const LIMIT: Opt = opt("--limit", Takes::Number);
+    const COMMENTS: Opt = opt("--comments", Takes::Flag);
+    const PR_STATE: Opt = opt(
+        "--state",
+        Takes::OneOf(&["open", "closed", "merged", "all"]),
+    );
+    const ISSUE_STATE: Opt = opt("--state", Takes::OneOf(&["open", "closed", "all"]));
+
+    const fn gh(kind: Kind, parts: &'static [Part], options: &'static [Opt]) -> Member {
         Member {
             kind,
             program: "gh",
             parts,
+            options,
         }
     }
+
+    /// The one GraphQL query in the table: the review threads of a pull request, each with whether
+    /// it is resolved or outdated, its file and line, and its comments' ids, authors and text. It
+    /// names no mutation and no subscription, and its one variable is the pull request's address.
+    pub const REVIEW_THREADS: &str = "query=query($url:URI!){resource(url:$url){... on PullRequest{\
+        reviewThreads(first:100){nodes{id isResolved isOutdated path line comments(first:100){\
+        nodes{databaseId author{login} body}}}}}}}";
 
     const TABLE: &[Member] = &[
         // The four lines the group first held, first and in their order, so a record an earlier
         // build wrote reads back as the start of this group.
-        gh(Read, &[Word("pr"), Word("view"), Number, REPO, Repository]),
-        gh(Read, &[Word("pr"), Word("diff"), Number, REPO, Repository]),
         gh(
             Read,
-            &[Word("pr"), Word("checks"), Number, REPO, Repository],
+            &[Word("pr"), Word("view"), Number],
+            &[REPO, JSON, COMMENTS],
+        ),
+        gh(Read, &[Word("pr"), Word("diff"), Number], &[REPO]),
+        gh(Read, &[Word("pr"), Word("checks"), Number], &[REPO, JSON]),
+        gh(
+            Read,
+            &[Word("issue"), Word("view"), Number],
+            &[REPO, JSON, COMMENTS],
         ),
         gh(
             Read,
-            &[Word("issue"), Word("view"), Number, REPO, Repository],
+            &[Word("pr"), Word("list")],
+            &[REPO, JSON, LIMIT, PR_STATE],
         ),
         gh(
             Read,
-            &[
-                Word("pr"),
-                Word("view"),
-                Number,
-                Word("--comments"),
-                REPO,
-                Repository,
-            ],
+            &[Word("issue"), Word("list")],
+            &[REPO, JSON, LIMIT, ISSUE_STATE],
         ),
-        gh(
-            Read,
-            &[
-                Word("issue"),
-                Word("view"),
-                Number,
-                Word("--comments"),
-                REPO,
-                Repository,
-            ],
-        ),
-        gh(Read, &[Word("pr"), Word("list"), REPO, Repository]),
-        gh(Read, &[Word("issue"), Word("list"), REPO, Repository]),
-        gh(Read, &[Word("pr"), Word("status"), REPO, Repository]),
+        gh(Read, &[Word("pr"), Word("status")], &[REPO, JSON]),
         gh(
             Read,
             &[
@@ -893,6 +1225,7 @@ pub mod scopes {
                     after: "",
                 },
             ],
+            &[],
         ),
         gh(
             Read,
@@ -903,6 +1236,7 @@ pub mod scopes {
                     after: "/files",
                 },
             ],
+            &[],
         ),
         gh(
             Read,
@@ -913,6 +1247,7 @@ pub mod scopes {
                     after: "/comments",
                 },
             ],
+            &[],
         ),
         gh(
             Read,
@@ -923,6 +1258,7 @@ pub mod scopes {
                     after: "/reviews",
                 },
             ],
+            &[],
         ),
         gh(
             Read,
@@ -933,6 +1269,7 @@ pub mod scopes {
                     after: "",
                 },
             ],
+            &[],
         ),
         gh(
             Read,
@@ -943,38 +1280,74 @@ pub mod scopes {
                     after: "/comments",
                 },
             ],
+            &[],
         ),
-        gh(Runs, &[Word("run"), Word("list"), REPO, Repository]),
-        gh(Runs, &[Word("release"), Word("list"), REPO, Repository]),
-        gh(Runs, &[Word("label"), Word("list"), REPO, Repository]),
+        // `-f` sends each as a string, so neither is read as a file or a number, and the query names
+        // no mutation. `-f` makes the request a `POST`, which is how GitHub reads any query. The
+        // query is the first `-f` and the address the second, in that order, as the table writes
+        // them; an option list would let a second `-f` stand in for either.
         gh(
-            Triage,
-            &[Word("pr"), Word("close"), Number, REPO, Repository],
+            Read,
+            &[
+                Word("api"),
+                Word("graphql"),
+                Word("-f"),
+                Word(REVIEW_THREADS),
+                Word("-f"),
+                PullRequestUrl { before: "url=" },
+            ],
+            &[],
         ),
+        gh(Runs, &[Word("run"), Word("list")], &[REPO, JSON, LIMIT]),
+        gh(Runs, &[Word("release"), Word("list")], &[REPO, JSON, LIMIT]),
+        gh(Runs, &[Word("label"), Word("list")], &[REPO, JSON, LIMIT]),
         gh(
-            Triage,
-            &[Word("pr"), Word("reopen"), Number, REPO, Repository],
+            Runs,
+            &[Word("run"), Word("view"), Id],
+            &[
+                REPO,
+                JSON,
+                opt("--log-failed", Takes::Flag),
+                opt("--job", Takes::Id),
+            ],
         ),
-        gh(
-            Triage,
-            &[Word("issue"), Word("close"), Number, REPO, Repository],
-        ),
-        gh(
-            Triage,
-            &[Word("issue"), Word("reopen"), Number, REPO, Repository],
-        ),
+        gh(Triage, &[Word("pr"), Word("close"), Number], &[REPO]),
+        gh(Triage, &[Word("pr"), Word("reopen"), Number], &[REPO]),
+        gh(Triage, &[Word("issue"), Word("close"), Number], &[REPO]),
+        gh(Triage, &[Word("issue"), Word("reopen"), Number], &[REPO]),
     ];
-
     /// The argument `part` stands for on `repository`.
     fn arg_of(part: Part, repository: &str) -> RememberedArg {
         match part {
             Word(word) => RememberedArg::Literal(word.to_string()),
             Number => RememberedArg::Number,
-            Repository => RememberedArg::Literal(repository.to_string()),
+            Id => RememberedArg::Id,
             Endpoint { before, after } => RememberedArg::NumberBetween {
                 before: format!("repos/{repository}/{before}"),
                 after: after.to_string(),
             },
+            PullRequestUrl { before } => RememberedArg::NumberBetween {
+                before: format!("{before}https://github.com/{repository}/pull/"),
+                after: String::new(),
+            },
+        }
+    }
+
+    /// The option `opt` stands for on `repository`.
+    fn option_of(opt: Opt, repository: &str) -> RememberedOption {
+        RememberedOption {
+            flag: opt.flag.to_string(),
+            value: match opt.takes {
+                Takes::Flag => OptionValue::Flag,
+                Takes::Repository => OptionValue::Literal(repository.to_string()),
+                Takes::Number => OptionValue::Number,
+                Takes::Id => OptionValue::Id,
+                Takes::Fields => OptionValue::Fields,
+                Takes::OneOf(texts) => {
+                    OptionValue::OneOf(texts.iter().map(|text| text.to_string()).collect())
+                }
+            },
+            required: opt.required,
         }
     }
 
@@ -984,7 +1357,7 @@ pub mod scopes {
         match part {
             Word(word) => (arg == word).then_some(None),
             Number => is_number(arg).then_some(None),
-            Repository => is_repository(arg).then(|| Some(arg.to_string())),
+            Id => is_id(arg).then_some(None),
             Endpoint { before, after } => {
                 let rest = arg.strip_prefix("repos/")?;
                 let (owner, rest) = rest.split_once('/')?;
@@ -993,25 +1366,84 @@ pub mod scopes {
                 let number = rest.strip_prefix(before)?.strip_suffix(after)?;
                 (is_repository(&repository) && is_number(number)).then_some(Some(repository))
             }
+            PullRequestUrl { before } => {
+                let rest = arg
+                    .strip_prefix(before)?
+                    .strip_prefix("https://github.com/")?;
+                let (owner, rest) = rest.split_once('/')?;
+                let (name, rest) = rest.split_once('/')?;
+                let repository = format!("{owner}/{name}");
+                let number = rest.strip_prefix("pull/")?;
+                (is_repository(&repository) && is_number(number)).then_some(Some(repository))
+            }
         }
     }
 
-    /// The repository a line's arguments name where they are exactly `member`'s parts.
+    /// The repository an option names, where the arguments at `at` are `opt`'s flag and a value
+    /// it admits, with the number of arguments it takes.
+    fn option_fits(opt: Opt, args: &[String], at: usize) -> Option<(Option<String>, usize)> {
+        if args.get(at)? != opt.flag {
+            return None;
+        }
+        let value = || args.get(at + 1).map(String::as_str);
+        match opt.takes {
+            Takes::Flag => Some((None, 1)),
+            Takes::Repository => {
+                let named = value()?;
+                is_repository(named).then(|| (Some(named.to_string()), 2))
+            }
+            Takes::Number => is_number(value()?).then_some((None, 2)),
+            Takes::Id => is_id(value()?).then_some((None, 2)),
+            Takes::Fields => is_field_list(value()?).then_some((None, 2)),
+            Takes::OneOf(texts) => texts.contains(&value()?).then_some((None, 2)),
+        }
+    }
+
+    /// The repository a line's arguments name where they are `member`'s parts, in order, then its
+    /// options in any order, each at most once, with every required one among them.
     ///
-    /// Every part names the same repository where it names one, and a member names it once.
+    /// Every part and option names the same repository where it names one, and a member names it
+    /// at least once.
     fn member_fits(member: &Member, args: &[String]) -> Option<String> {
-        if member.parts.len() != args.len() {
+        if member.parts.len() > args.len() {
             return None;
         }
         let mut named: Option<String> = None;
+        let mut agree = |repository: Option<String>| match (repository, &named) {
+            (Some(repository), Some(earlier)) if *earlier != repository => false,
+            (Some(repository), _) => {
+                named = Some(repository);
+                true
+            }
+            (None, _) => true,
+        };
         for (part, arg) in member.parts.iter().zip(args) {
-            if let Some(repository) = fits(*part, arg)? {
-                match &named {
-                    Some(earlier) if *earlier != repository => return None,
-                    _ => named = Some(repository),
-                }
+            if !agree(fits(*part, arg)?) {
+                return None;
             }
         }
+        let mut used = vec![false; member.options.len()];
+        let mut at = member.parts.len();
+        while at < args.len() {
+            let (index, (repository, width)) =
+                member.options.iter().enumerate().find_map(|(index, opt)| {
+                    (!used[index])
+                        .then(|| option_fits(*opt, args, at))
+                        .flatten()
+                        .map(|fit| (index, fit))
+                })?;
+            if !agree(repository) {
+                return None;
+            }
+            used[index] = true;
+            at += width;
+        }
+        let every_required = member
+            .options
+            .iter()
+            .zip(&used)
+            .all(|(opt, used)| !opt.required || *used);
+        every_required.then_some(())?;
         named
     }
 
@@ -1061,6 +1493,11 @@ pub mod scopes {
                         .iter()
                         .map(|part| arg_of(*part, &repository))
                         .collect(),
+                    options: member
+                        .options
+                        .iter()
+                        .map(|opt| option_of(*opt, &repository))
+                        .collect(),
                     environment: Vec::new(),
                     routes: Vec::new(),
                 }]),
@@ -1096,6 +1533,7 @@ pub mod scopes {
                     resolved: _,
                     started_as: _,
                     args,
+                    options,
                     environment,
                     routes,
                 } = step;
@@ -1104,14 +1542,50 @@ pub mod scopes {
                     && TABLE.iter().any(|member| {
                         member.kind == scope.kind
                             && member.program == program
-                            && member.parts.len() == args.len()
-                            && member
-                                .parts
-                                .iter()
-                                .zip(args)
-                                .all(|(part, arg)| arg_of(*part, &scope.repository) == *arg)
+                            && (is_member_on(member, &scope.repository, args, options)
+                                || is_earlier_member_on(member, &scope.repository, args, options))
                     })
             })
+    }
+
+    /// Whether `args` and `options` are what `member` stands for on `repository`.
+    fn is_member_on(
+        member: &Member,
+        repository: &str,
+        args: &[RememberedArg],
+        options: &[RememberedOption],
+    ) -> bool {
+        member.parts.len() == args.len()
+            && member.options.len() == options.len()
+            && member
+                .parts
+                .iter()
+                .zip(args)
+                .all(|(part, arg)| arg_of(*part, repository) == *arg)
+            && member
+                .options
+                .iter()
+                .zip(options)
+                .all(|(opt, option)| option_of(*opt, repository) == *option)
+    }
+
+    /// Whether `args` and `options` are what a build that knew no options recorded for `member` on
+    /// `repository`: its parts, then `--repo` and the repository as two arguments, and no option.
+    /// Such a line covers only what it covered when it was answered for, so it is read as it was.
+    fn is_earlier_member_on(
+        member: &Member,
+        repository: &str,
+        args: &[RememberedArg],
+        options: &[RememberedOption],
+    ) -> bool {
+        let carries_repo = member.options.iter().any(|opt| opt.flag == REPO.flag);
+        let earlier = member
+            .parts
+            .iter()
+            .map(|part| arg_of(*part, repository))
+            .chain(carries_repo.then(|| RememberedArg::Literal(REPO.flag.to_string())))
+            .chain(carries_repo.then(|| RememberedArg::Literal(repository.to_string())));
+        options.is_empty() && args.iter().cloned().eq(earlier)
     }
 
     /// `OWNER/REPO` and no other spelling: no host, no leading dash or dot, nothing a shell or a flag
@@ -1562,15 +2036,16 @@ mod tests {
     #[test]
     fn the_scope_is_the_same_whichever_sub_command_was_asked_about() {
         let from_view = scopes::offered_for(&view("1081")).expect("listed");
-        assert_eq!(from_view.lines.len(), 15);
+        assert_eq!(from_view.lines.len(), 14);
         for plan in listed("1", "brave/bravebot") {
             assert_eq!(scopes::offered_for(&plan).as_ref(), Some(&from_view));
         }
     }
 
-    /// RUN-20: the number is the only thing free. Another repository, a sub-command that writes, a
-    /// sub-command that lists, another program, an extra flag and a missing repository are each a
-    /// line the person has not answered.
+    /// RUN-20: the number and the listed options are the only things free. Another repository, a
+    /// sub-command that writes, a sub-command in another group, another program, an option the entry
+    /// does not list, a second repository, a number moved past an option and a missing repository
+    /// are each a line the person has not answered.
     #[test]
     fn a_scope_frees_the_number_and_nothing_else() {
         let record = scope(&view("1081"));
@@ -1598,8 +2073,46 @@ mod tests {
             gh(&["pr", "view", "--repo", "brave/bravebot"]),
             gh(&["pr", "view", "1082", "1083", "--repo", "brave/bravebot"]),
             gh(&[
-                "issue",
+                "pr",
                 "view",
+                "1082",
+                "--repo",
+                "brave/bravebot",
+                "--json",
+                "body",
+                "--jq",
+                ".body",
+            ]),
+            gh(&[
+                "pr",
+                "view",
+                "1082",
+                "--repo",
+                "brave/bravebot",
+                "--repo",
+                "brave/bravebot",
+            ]),
+            gh(&[
+                "pr",
+                "view",
+                "1082",
+                "--repo",
+                "brave/bravebot",
+                "--comments",
+                "--comments",
+            ]),
+            gh(&[
+                "pr",
+                "view",
+                "1082",
+                "--repo",
+                "brave/bravebot",
+                "--template",
+                "{{.body}}",
+            ]),
+            gh(&[
+                "pr",
+                "diff",
                 "1082",
                 "--repo",
                 "brave/bravebot",
@@ -1710,8 +2223,6 @@ mod tests {
                 "--repo",
                 "brave/bravebot",
             ]),
-            gh(&["pr", "list", "--repo", "brave/bravebot", "--json", "number"]),
-            gh(&["run", "view", "1", "--repo", "brave/bravebot"]),
             gh(&["api", "repos/{owner}/{repo}/pulls/1/comments"]),
             gh(&["api", "repos/brave/bravebot/pulls/1/comments", "-X", "POST"]),
             gh(&["api", "repos/brave/bravebot/pulls/1/comments", "--paginate"]),
@@ -1725,6 +2236,66 @@ mod tests {
             gh(&["api", "graphql", "-f", "query=query { viewer { login } }"]),
             one("make", &["check"]),
         ] {
+            assert!(
+                scopes::offered_for(&plan).is_none(),
+                "{} is in a scope",
+                plan.line
+            );
+        }
+    }
+
+    /// RUN-20: an option the entry does not list, a short or `=` spelling, a value of another kind
+    /// and a missing value make a line one the table does not list, and so does a GraphQL call that
+    /// is not the review threads query with one address on github.com after it.
+    #[test]
+    fn an_option_or_a_query_the_table_does_not_list_is_in_no_scope() {
+        let repo = "--repo brave/bravebot";
+        for line in [
+            format!("pr list {repo} --json number --jq ."),
+            format!("pr list {repo} --json number.x"),
+            format!("pr list {repo} --json number,"),
+            format!("pr list {repo} --json -number"),
+            format!("pr list {repo} --json"),
+            format!("pr list {repo} --json=number"),
+            format!("pr list {repo} -L 5"),
+            format!("pr list {repo} --limit -5"),
+            format!("pr list {repo} --state draft"),
+            format!("issue list {repo} --state merged"),
+            format!("pr list {repo} --web"),
+            format!("run view 1 {repo} --log"),
+            format!("run view 1 {repo} --web"),
+            format!("run view x {repo}"),
+            format!("run view 1 {repo} --job x"),
+            format!("run view {repo}"),
+        ] {
+            let args: Vec<&str> = line.split(' ').collect();
+            let plan = gh(&args);
+            assert!(scopes::offered_for(&plan).is_none(), "{line} is in a scope");
+        }
+        let query = scopes::REVIEW_THREADS;
+        let url = "url=https://github.com/brave/bravebot/pull/1";
+        for args in [
+            vec!["-f", query, "-f", url, "-f", "query=mutation { x }"],
+            vec!["-f", url, "-f", query],
+            vec!["-F", query, "-f", url],
+            vec!["-f", query, "-F", url],
+            vec![
+                "-f",
+                query,
+                "-f",
+                "url=https://github.com/brave/bravebot/pull/1/files",
+            ],
+            vec![
+                "-f",
+                query,
+                "-f",
+                "url=https://example.com/brave/bravebot/pull/1",
+            ],
+            vec!["-f", query],
+        ] {
+            let mut line = vec!["api", "graphql"];
+            line.extend(&args);
+            let plan = gh(&line);
             assert!(
                 scopes::offered_for(&plan).is_none(),
                 "{} is in a scope",
@@ -1774,7 +2345,7 @@ mod tests {
         };
         assert_eq!(held.answered_in, "session-1");
         assert_eq!(held.scope.repository, "brave/bravebot");
-        assert_eq!(held.scope.lines.len(), 15);
+        assert_eq!(held.scope.lines.len(), 14);
     }
 
     /// RUN-20: the reading back draws the slot, so a line of a scope is not mistaken for the line
@@ -1786,21 +2357,26 @@ mod tests {
         assert_eq!(
             drawn,
             [
-                "/usr/bin/gh pr view <number> --repo brave/bravebot",
+                "/usr/bin/gh pr view <number> --repo brave/bravebot [--json <fields>] [--comments]",
                 "/usr/bin/gh pr diff <number> --repo brave/bravebot",
-                "/usr/bin/gh pr checks <number> --repo brave/bravebot",
-                "/usr/bin/gh issue view <number> --repo brave/bravebot",
-                "/usr/bin/gh pr view <number> --comments --repo brave/bravebot",
-                "/usr/bin/gh issue view <number> --comments --repo brave/bravebot",
-                "/usr/bin/gh pr list --repo brave/bravebot",
-                "/usr/bin/gh issue list --repo brave/bravebot",
-                "/usr/bin/gh pr status --repo brave/bravebot",
+                "/usr/bin/gh pr checks <number> --repo brave/bravebot [--json <fields>]",
+                "/usr/bin/gh issue view <number> --repo brave/bravebot [--json <fields>] \
+                 [--comments]",
+                "/usr/bin/gh pr list --repo brave/bravebot [--json <fields>] [--limit <number>] \
+                 [--state open|closed|merged|all]",
+                "/usr/bin/gh issue list --repo brave/bravebot [--json <fields>] [--limit <number>] \
+                 [--state open|closed|all]",
+                "/usr/bin/gh pr status --repo brave/bravebot [--json <fields>]",
                 "/usr/bin/gh api 'repos/brave/bravebot/pulls/<number>'",
                 "/usr/bin/gh api 'repos/brave/bravebot/pulls/<number>/files'",
                 "/usr/bin/gh api 'repos/brave/bravebot/pulls/<number>/comments'",
                 "/usr/bin/gh api 'repos/brave/bravebot/pulls/<number>/reviews'",
                 "/usr/bin/gh api 'repos/brave/bravebot/issues/<number>'",
                 "/usr/bin/gh api 'repos/brave/bravebot/issues/<number>/comments'",
+                "/usr/bin/gh api graphql -f 'query=query($url:URI!){resource(url:$url){... on \
+                 PullRequest{reviewThreads(first:100){nodes{id isResolved isOutdated path line \
+                 comments(first:100){nodes{databaseId author{login} body}}}}}}}' -f \
+                 'url=https://github.com/brave/bravebot/pull/<number>'",
             ]
         );
         assert_eq!(
@@ -1835,11 +2411,20 @@ mod tests {
             gh(&["pr", "view", "5", "--comments", "--repo", "brave/bravebot"]),
             gh(&["api", "repos/brave/bravebot/pulls/5/comments"]),
             gh(&["api", "repos/brave/bravebot/issues/5"]),
+            gh(&[
+                "api",
+                "graphql",
+                "-f",
+                scopes::REVIEW_THREADS,
+                "-f",
+                "url=https://github.com/brave/bravebot/pull/5",
+            ]),
         ];
         let runs = [
             gh(&["run", "list", "--repo", "brave/bravebot"]),
             gh(&["release", "list", "--repo", "brave/bravebot"]),
             gh(&["label", "list", "--repo", "brave/bravebot"]),
+            gh(&["run", "view", "46786469046", "--repo", "brave/bravebot"]),
         ];
         let triage = [
             gh(&["pr", "close", "5", "--repo", "brave/bravebot"]),
@@ -1848,8 +2433,8 @@ mod tests {
             gh(&["issue", "reopen", "5", "--repo", "brave/bravebot"]),
         ];
         for (kind, count, lines) in [
-            (scopes::Kind::ReadPullRequestsAndIssues, 15, &read[..]),
-            (scopes::Kind::ReadRunsAndReleases, 3, &runs[..]),
+            (scopes::Kind::ReadPullRequestsAndIssues, 14, &read[..]),
+            (scopes::Kind::ReadRunsAndReleases, 4, &runs[..]),
             (scopes::Kind::TriagePullRequestsAndIssues, 4, &triage[..]),
         ] {
             for plan in lines {
@@ -1930,6 +2515,301 @@ mod tests {
             if let Shape::Pipeline(changed_steps) = &mut changed.lines[at].steps {
                 changed_steps[0].args[1] = edited;
             }
+            assert!(!scopes::holds_only_its_group(&changed));
+        }
+    }
+
+    /// RUN-20: an option an entry lists is covered in any order with the others and with
+    /// `--repo`, each at most once, and with any value its kind admits. The faults it rejects are a
+    /// matcher that reads the options in the table's order, one that lets an option be given twice,
+    /// and one that reads a value of the wrong kind.
+    #[test]
+    fn a_listed_option_is_covered_in_any_order_and_with_any_value_of_its_kind() {
+        let record = scope(&gh(&["pr", "list", "--repo", "brave/bravebot"]));
+        for args in [
+            &["pr", "list", "--repo", "brave/bravebot"][..],
+            &["pr", "list", "--limit", "20", "--repo", "brave/bravebot"],
+            &[
+                "pr",
+                "list",
+                "--state",
+                "merged",
+                "--json",
+                "number,title,headRefName",
+                "--limit",
+                "5",
+                "--repo",
+                "brave/bravebot",
+            ],
+            &[
+                "pr",
+                "list",
+                "--repo",
+                "brave/bravebot",
+                "--json",
+                "number",
+                "--state",
+                "all",
+            ],
+            &["pr", "view", "7", "--comments", "--repo", "brave/bravebot"],
+            &[
+                "pr",
+                "view",
+                "7",
+                "--json",
+                "reviews,comments",
+                "--repo",
+                "brave/bravebot",
+                "--comments",
+            ],
+            &[
+                "issue",
+                "list",
+                "--state",
+                "closed",
+                "--repo",
+                "brave/bravebot",
+            ],
+        ] {
+            let plan = gh(args);
+            assert!(record.covers(&plan), "{} was asked about", plan.line);
+        }
+        for args in [
+            &[
+                "pr",
+                "list",
+                "--limit",
+                "5",
+                "--limit",
+                "6",
+                "--repo",
+                "brave/bravebot",
+            ][..],
+            &["pr", "list", "--limit", "five", "--repo", "brave/bravebot"],
+            &["pr", "list", "--limit", "--repo", "brave/bravebot"],
+            &["pr", "list", "--state", "open", "--repo", "other/repo"],
+            &["pr", "list", "--json", "number", "--repo"],
+            &[
+                "pr",
+                "list",
+                "--repo",
+                "brave/bravebot",
+                "--json",
+                "number title",
+            ],
+            &[
+                "issue",
+                "list",
+                "--state",
+                "merged",
+                "--repo",
+                "brave/bravebot",
+            ],
+        ] {
+            let plan = gh(args);
+            assert!(!record.covers(&plan), "{} was covered", plan.line);
+        }
+    }
+
+    /// RUN-20: the scope is offered for a listed line whatever order its options are in, so the key
+    /// does not depend on how the model happened to write the line. The fault it rejects is an
+    /// offer that reads the options in the table's order.
+    #[test]
+    fn a_listed_line_is_offered_its_scope_whatever_order_its_options_are_in() {
+        let ordered = gh(&["pr", "list", "--repo", "brave/bravebot"]);
+        let expected = scopes::offered_for(&ordered).unwrap();
+        for line in [
+            "pr list --state all --limit 5 --json number --repo brave/bravebot",
+            "pr list --repo brave/bravebot --state all --limit 5 --json number",
+            "pr view 1 --comments --json body --repo brave/bravebot",
+            "run view 46786469046 --job 143127637512 --log-failed --repo brave/bravebot",
+        ] {
+            let args: Vec<&str> = line.split(' ').collect();
+            let offered = scopes::offered_for(&gh(&args));
+            assert_eq!(
+                offered.as_ref().map(|scope| scope.repository.as_str()),
+                Some("brave/bravebot"),
+                "{line} was offered no scope"
+            );
+            if line.starts_with("pr ") {
+                assert_eq!(offered.as_ref(), Some(&expected), "{line}");
+            }
+        }
+    }
+
+    /// RUN-20: a run is named by a number larger than a pull request's, and a job by another, so
+    /// both are their own kind of slot. `gh run view` with its run's number is in the runs group,
+    /// with `--log-failed`, `--json` and `--job`, and `--log` and `--web` are not.
+    #[test]
+    fn a_run_is_viewed_by_its_number_with_the_options_its_entry_lists() {
+        let record = scope(&gh(&["run", "list", "--repo", "brave/bravebot"]));
+        for args in [
+            &["run", "view", "46786469046", "--repo", "brave/bravebot"][..],
+            &[
+                "run",
+                "view",
+                "46786469046",
+                "--log-failed",
+                "--repo",
+                "brave/bravebot",
+            ],
+            &[
+                "run",
+                "view",
+                "1",
+                "--job",
+                "143127637512",
+                "--log-failed",
+                "--repo",
+                "brave/bravebot",
+            ],
+            &[
+                "run",
+                "list",
+                "--limit",
+                "3",
+                "--json",
+                "databaseId",
+                "--repo",
+                "brave/bravebot",
+            ],
+        ] {
+            let plan = gh(args);
+            assert!(record.covers(&plan), "{} was asked about", plan.line);
+        }
+        for args in [
+            &[
+                "run",
+                "view",
+                "46786469046",
+                "--log",
+                "--repo",
+                "brave/bravebot",
+            ][..],
+            &[
+                "run",
+                "view",
+                "1",
+                "--job",
+                "-1",
+                "--repo",
+                "brave/bravebot",
+            ],
+            &[
+                "run",
+                "view",
+                "99999999999999999999999",
+                "--repo",
+                "brave/bravebot",
+            ],
+            &["run", "rerun", "1", "--repo", "brave/bravebot"],
+        ] {
+            let plan = gh(args);
+            assert!(!record.covers(&plan), "{} was covered", plan.line);
+        }
+    }
+
+    /// RUN-20: the review threads of a pull request are read by one query whose text is fixed, with
+    /// the pull request's address on the scope's repository as its one variable, in that order. The
+    /// faults it rejects are a query that can be swapped for another, a second `-f` that adds a
+    /// variable, and an address on another repository or another host.
+    #[test]
+    fn the_review_threads_query_is_its_fixed_text_with_an_address_on_the_repository() {
+        let threads = |url: &str| {
+            gh(&[
+                "api",
+                "graphql",
+                "-f",
+                scopes::REVIEW_THREADS,
+                "-f",
+                &format!("url={url}"),
+            ])
+        };
+        let record = scope(&view("1"));
+        assert!(record.covers(&threads("https://github.com/brave/bravebot/pull/4856")));
+        for url in [
+            "https://github.com/other/repo/pull/1",
+            "https://github.com/brave/bravebot/pull/x",
+            "https://github.com/brave/bravebot/pull/1/files",
+            "https://github.com/brave/bravebot/issues/1",
+            "http://github.com/brave/bravebot/pull/1",
+        ] {
+            assert!(!record.covers(&threads(url)), "{url} was covered");
+        }
+        assert!(
+            !scopes::REVIEW_THREADS.contains("mutation")
+                && !scopes::REVIEW_THREADS.contains("subscription"),
+            "the query writes"
+        );
+    }
+
+    /// RUN-20: a record written before options existed holds each line with `--repo` and the
+    /// repository as two arguments and no option. It reads back as its group, and covers what it
+    /// covered when it was answered for: the same line, and not the line with an option added.
+    #[test]
+    fn a_scope_recorded_before_options_existed_reads_back_as_it_was_answered() {
+        let offered = scopes::offered_for(&view("1")).unwrap();
+        let mut earlier = offered.clone();
+        for line in &mut earlier.lines {
+            let Shape::Pipeline(steps) = &mut line.steps else {
+                unreachable!()
+            };
+            let step = &mut steps[0];
+            if step.options.iter().any(|option| option.flag == "--repo") {
+                step.args.push(RememberedArg::Literal("--repo".to_string()));
+                step.args
+                    .push(RememberedArg::Literal("brave/bravebot".to_string()));
+            }
+            step.options.clear();
+        }
+        assert!(scopes::holds_only_its_group(&earlier));
+        let mut record = Remembered::new();
+        record.record_scope(earlier, "last-week");
+        assert!(record.covers(&view("2")));
+        assert!(!record.covers(&gh(&[
+            "pr",
+            "view",
+            "2",
+            "--repo",
+            "brave/bravebot",
+            "--json",
+            "body",
+        ])));
+        assert!(!record.covers(&gh(&[
+            "pr",
+            "view",
+            "2",
+            "--comments",
+            "--repo",
+            "brave/bravebot"
+        ])));
+    }
+
+    /// RUN-20: a record whose options are not its member's, or whose `--repo` names another
+    /// repository than the scope, is not its group. The fault it rejects is a record edited to free
+    /// an option or to add one, which would be read back as the group it names.
+    #[test]
+    fn a_read_back_option_must_be_the_tables_on_the_scopes_repository() {
+        let offered = scopes::offered_for(&view("1")).unwrap();
+        assert!(scopes::holds_only_its_group(&offered));
+        let edits: [fn(&mut RememberedStep); 4] = [
+            |step| step.options[0].value = OptionValue::Literal("other/repo".to_string()),
+            |step| step.options[0].required = false,
+            |step| {
+                step.options.push(RememberedOption {
+                    flag: "--jq".to_string(),
+                    value: OptionValue::Fields,
+                    required: false,
+                })
+            },
+            |step| step.options[1].value = OptionValue::Literal("body".to_string()),
+        ];
+        for edit in edits {
+            let mut changed = offered.clone();
+            let Shape::Pipeline(steps) = &mut changed.lines[0].steps else {
+                unreachable!()
+            };
+            edit(&mut steps[0]);
             assert!(!scopes::holds_only_its_group(&changed));
         }
     }

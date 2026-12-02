@@ -159,7 +159,7 @@ fn a_scope_remembered_in_one_session_covers_its_group_in_the_next() {
         0,
         "the scope answer recorded the exact line as well"
     );
-    assert_eq!(entry.scope.lines.len(), 15, "every line of the read group");
+    assert_eq!(entry.scope.lines.len(), 14, "every line of the read group");
     assert_eq!(entry.answered_in, "the-first-session");
 
     let covered = a_turn_asking_for(
