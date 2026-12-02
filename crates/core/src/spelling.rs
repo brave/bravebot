@@ -137,21 +137,37 @@ fn drive_rooted(path: &str) -> Option<Cow<'_, str>> {
     }
 }
 
+/// A name on this machine's own administrative share as the drive path it names, for a caller
+/// that has to reduce it as it reduces that path (`C:\work` for `\\localhost\C$\work`). `None` for
+/// every other name.
+pub fn own_share_drive_path(path: &str) -> Option<String> {
+    loopback_share(path)
+}
+
 /// The drive path a name on this machine's own administrative share names: `C:\work` for
 /// `\\localhost\C$\work`, `\\?\UNC\localhost\C$\work` and `\\127.0.0.1\C$\work`.
 ///
 /// Windows opens the same file by either spelling, and a rule is about the file (PERM-7), so a name
 /// that only differs in how the machine is reached has to be asked about as the drive path. The
 /// host is `localhost` (with or without the trailing dot of a fully qualified name) or an address
-/// in `127.0.0.0/8`, in any case, and the share is one letter and `$`. A share on
+/// in `127.0.0.0/8`, in any case, and the share is one letter and `$`. The `UNC` of the verbatim
+/// form `\\?\UNC\` and of the device form `\\.\UNC\` is read in any case, as Windows reads it. A
+/// share on
 /// another host, a share with another name and a name for this machine that this crate cannot know
 /// (its host name, its own address, an `ipv6-literal.net` name for `::1`) are left as they arrived,
 /// since none of them is known to be a drive here.
 fn loopback_share(path: &str) -> Option<String> {
     let separator = |c: char| c == '\\' || c == '/';
-    let after_the_root = path
-        .strip_prefix(r"\\?\UNC\")
-        .or_else(|| path.strip_prefix(r"\\?\UNC/"))
+    // `UNC` in any case, after `\\?\` or the device form `\\.\`, then a separator. `get` leaves a
+    // name whose eighth byte is inside a character with no prefix, where slicing would panic.
+    let after_unc = path
+        .get(..7)
+        .filter(|start| {
+            start.eq_ignore_ascii_case(r"\\?\UNC") || start.eq_ignore_ascii_case(r"\\.\UNC")
+        })
+        .and_then(|_| path.get(7..))
+        .and_then(|rest| rest.strip_prefix(separator));
+    let after_the_root = after_unc
         .or_else(|| path.strip_prefix(r"\\"))
         .or_else(|| path.strip_prefix("//"))?;
     let (host, below_the_host) = after_the_root.split_once(separator)?;
@@ -273,6 +289,9 @@ mod tests {
             r"\\localhost\$\x",
             r"\\localhost.example\C$\x",
             r"\\0-0-0-0-0-0-0-1.ipv6-literal.net\C$\x",
+            r"\\?\unc\server\C$\x",
+            r"\\.\UNC\server\C$\x",
+            "\\\\?\\UN\u{e9}\\localhost\\C$\\x",
             r"\\127.0.0.1.example\C$\x",
             r"\\127.0.0\C$\x",
             r"\\127.0.0.256\C$\x",
@@ -299,6 +318,9 @@ mod tests {
             r"\\LOCALHOST\C$\work\secret.md",
             r"\\?\UNC\localhost\C$\work\secret.md",
             r"\\?\UNC\LocalHost\C$\work\secret.md",
+            r"\\?\unc\localhost\C$\work\secret.md",
+            r"\\?\Unc/localhost/C$/work/secret.md",
+            r"\\.\UNC\localhost\C$\work\secret.md",
             r"\\127.0.0.1\C$\work\secret.md",
             r"\\127.0.0.2\C$\work\secret.md",
             r"\\localhost.\C$\work\secret.md",
