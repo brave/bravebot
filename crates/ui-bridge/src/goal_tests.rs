@@ -406,7 +406,8 @@ fn service_judging(answers: Answers, judge: Judge) -> (u16, Bodies) {
                 the_turns_answer(answers, answered)
             };
             let chunk = json!({"model": "m",
-                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]});
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11}});
             let body = format!("data: {chunk}\n\ndata: [DONE]\n\n");
             write!(
                 stream,
@@ -873,6 +874,10 @@ fn a_goal_that_is_met_ends() {
     assert_eq!(judged[0].data["verdict"], "met");
     assert_eq!(judged[0].data["next"], "ended");
     assert_eq!(judged[0].data["goal"], Value::Null);
+    // The turn and the check, at the 11 tokens the service reports for each.
+    assert_eq!(judged[0].data["spentTokens"], 22);
+    let line = judged[0].data["line"].as_str().unwrap();
+    assert!(line.contains("22 tokens"), "{line}");
     assert!(chat.slot().running.is_none());
     let changed = chat.named("goal.changed");
     assert_eq!(changed.last().unwrap().data["goal"], Value::Null);
