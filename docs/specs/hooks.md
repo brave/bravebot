@@ -751,10 +751,10 @@ session gave for the earlier files is not honoured. What happens next depends on
   (`crates/agent/src/hooks.rs`) and is never asked. A plugin updated after the session began has its
   `session-ended` hook stopped with no notice, until the next session (Known costs).
 
-In the full-screen interface a `/plugin` command that added, updated or removed a plugin still
-rebuilds the watcher at once, from the plugin's files as they are, and drops what the session
+In the full-screen interface a `/plugin` command that added, updated, removed, enabled or disabled a
+plugin rebuilds the watcher at once, from the plugin's files as they are, and drops what the session
 answered about that plugin, so the hooks are asked about as the first time. An enable or a disable
-drops nothing, since the files are the ones answered for.
+drops no recorded yes, and an update that found nothing to replace drops nothing.
 
 **Why.** A hook is a program that runs on the person's machine with their access, and a plugin is
 files somebody else wrote. The yes to the install listing was about reading a list, and running a

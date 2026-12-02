@@ -456,7 +456,8 @@ directory is replaced, as `remove` does, so a withdrawal that cannot be written 
 old plugin in place. All of them are withdrawn and not only those of changed parts, because the digest of
 each approval includes the plugin's tree ([PLUGIN-7](#PLUGIN-7)), so every hook and every server asks
 again. The answers the live session holds about the plugin's hooks, a yes and a no, are dropped too
-where the interface keeps them, after an add, an update that replaced the plugin and a remove. In the
+where the interface keeps them, after an add, an update that replaced the plugin, a remove, an
+enable and a disable. In the
 full-screen interface a `/plugin` command also rebuilds the session's watcher of `file-changed` entries
 at once. An update made by another means is found at the next change of a watched file, which reads the
 plugin's entries again and asks about them as the first time ([HOOK-11](hooks.md#HOOK-11)). The
@@ -519,8 +520,8 @@ nobody saw.
 `verified-by: bravebot_agent::plugin_hooks::an_update_that_changed_nothing_keeps_the_answers`
 `verified-by: bravebot_agent::plugin_hooks::a_remove_drops_the_plugins_answers_and_no_others`
 `verified-by: bravebot_ui_bridge::plugins::the_pages_add_and_a_replacing_update_drop_the_answers_and_an_unchanged_update_keeps_them`
-`verified-by: bravebot_ui_bridge::plugins::the_pages_remove_drops_every_open_sessions_answers_and_a_flag_change_keeps_them`
-`verified-by: bravebot_ui_bridge::plugin_answers_tests::the_plugins_page_drops_every_open_sessions_answers_on_a_remove_and_keeps_them_on_a_flag_change`
+`verified-by: bravebot_ui_bridge::plugins::the_pages_remove_enable_and_disable_drop_every_open_sessions_answers`
+`verified-by: bravebot_ui_bridge::plugin_answers_tests::the_plugins_page_drops_every_open_sessions_answers_on_a_remove_an_enable_and_a_disable`
 `verified-by: bravebot_tui::plugin_watch_tests::add_drops_the_answers_about_the_plugin`
 `verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_answers_about_the_plugin`
 `verified-by: bravebot_tui::plugin_watch_tests::remove_drops_the_answers_about_the_plugin`
@@ -559,18 +560,18 @@ would be a second way for the plugin to speak that no prompt showed.
 
 `/plugin disable <name>` sets the plugin's recorded state to disabled. A disabled plugin offers no
 skill, no definition, no hook and no server, and its directory, its record and every answer recorded
-for its hooks and servers stay as they were. `/plugin enable <name>` sets the state back and asks
-nothing new: a part whose digest equals the one answered for is as approved as before, and any other
-part asks as [PLUGIN-7](#PLUGIN-7) says. Each is a person's own action ([PLUGIN-1](#PLUGIN-1)): the
+for its hooks and servers stay as they were. `/plugin enable <name>` sets the state back. A part
+whose digest equals the one answered for and recorded is as approved as before, and any other part
+asks as [PLUGIN-7](#PLUGIN-7) says. Each is a person's own action ([PLUGIN-1](#PLUGIN-1)): the
 typed command, or the switch on the desktop Plugins page, which asks nothing either. A newly
-installed plugin is enabled. The full-screen interface keeps the answers its session gave about the
-plugin's hooks across either command, since an incognito session holds a yes nowhere else. The
-Plugins page does the same for every session open in its window. Both decide it in one place,
-`Answers::after_plugin_change` in the agent: an add, an update that replaced the plugin and a remove
-drop the answers about the plugin, and an enable, a disable and an update that found nothing to
-replace keep them. An enable and a disable also drop nothing from the watcher: the `file-changed`
-entries of a plugin that is disabled stay silent and are not read again, and a plugin enabled again
-whose files match what was read is asked nothing new.
+installed plugin is enabled. The full-screen interface drops the answers its session gave about the
+plugin's hooks after either command, and the Plugins page does the same for every session open in
+its window, so a hook whose yes was held by the session alone (an incognito session records none)
+and a hook the session answered no are asked about again once the plugin is enabled. Both decide it
+in one place, `Answers::after_plugin_change` in the agent: an add, an update that replaced the
+plugin, a remove, an enable and a disable drop the answers about the plugin, and an update that
+found nothing to replace keeps them. An enable and a disable drop nothing from the watcher: the
+`file-changed` entries of a plugin that is disabled stay silent and are not read again.
 
 **Why.** A person who wants a plugin out of the way for a while should not have to remove it and answer
 every question again.
@@ -584,8 +585,8 @@ every question again.
 `verified-by: bravebot_agent::plugins::a_disabled_plugin_is_listed_and_offers_nothing_until_enabled`
 `verified-by: bravebot_agent::plugin_sources::an_enabled_plugin_offers_its_skill_and_definition_and_a_disabled_one_offers_nothing`
 `verified-by: bravebot_tui::plugin_command::remove_enable_and_disable_act_without_a_question_and_miss_in_words`
-`verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_keep_the_answers_the_session_gave`
-`verified-by: bravebot_agent::plugin_hooks::an_enable_and_a_disable_keep_the_answers`
+`verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_drop_the_answers_the_session_gave`
+`verified-by: bravebot_agent::plugin_hooks::an_enable_and_a_disable_drop_the_plugins_answers_and_no_others`
 `verified-by: bravebot_ui_bridge::plugins::disabling_then_enabling_flips_only_enabled`
 
 <a id="PLUGIN-12"></a>
