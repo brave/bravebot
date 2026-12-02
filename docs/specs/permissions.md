@@ -1573,6 +1573,9 @@ the key walks, so the flag and the key cannot disagree about whether the mode is
 an administrator pinned is read at both points with the settings layers, and the strictest value
 holds. A session already in the mode when a layer wrote the key is put back to asking.
 
+The desktop reads the key, the managed file and locked mode when a session opens, and tells the window
+whether any of them forbids the mode. A fork has its parent's answer.
+
 Refused rather than downgraded to asking. A run told to stop asking and carried on with a notice is a
 run whose author believes it is unattended, and the notice is on a stream nobody is reading.
 
@@ -1589,6 +1592,10 @@ exactly the machine somebody else may have a legitimate say in.
 `verified-by: bravebot_tui::mode_trail_tests::bypass_made_unreachable_after_the_flag_is_an_opening_and_then_a_change`
 `verified-by: bravebot_tui::app::tests::permissions::a_session_the_startup_builds_keeps_bypass_off_the_ladder_where_the_settings_say_it_is_unreachable`
 `verified-by: bravebot_tui::app::tests::permissions::a_managed_file_that_makes_bypass_unreachable_keeps_it_off_the_ladder_of_a_new_session`
+`verified-by: bravebot_ui_bridge::rules::bypass_is_out_of_reach_where_any_layer_or_the_managed_file_says_so`
+`verified-by: bravebot_ui_bridge::dispatch::each_way_of_opening_a_session_says_whether_bypass_is_reachable`
+`verified-by: bravebot_ui_bridge::dispatch::a_fork_has_its_parents_answer_about_bypass`
+`verified-by: bravebot_ui_bridge::locked::a_session_in_a_locked_process_says_bypass_is_out_of_reach`
 
 <a id="PERM-18"></a>
 ### PERM-18: every layer may write either, and the strictest value any layer named holds

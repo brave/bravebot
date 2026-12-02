@@ -99,6 +99,10 @@ struct Open {
     /// value the session's rules hold, kept here so a request answered while a turn holds the
     /// session's state builds its workspace under the same answer.
     reads_stay_in_workspace: bool,
+    /// Whether bypass is out of reach (PERM-17). Read with the permission rules when the session
+    /// opens. A copy of the value the session's rules hold, for the reason
+    /// `reads_stay_in_workspace` is.
+    bypass_unreachable: bool,
     /// The definition this session's turns are addressed to, once a turn has settled it, and where
     /// its name came from ([ADDRESS-3](../../../docs/specs/addressing-a-definition.md#ADDRESS-3),
     /// [MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
@@ -200,6 +204,7 @@ impl Open {
             auto_vetting,
             // Set with the rules, which are read once the session is minted.
             reads_stay_in_workspace: false,
+            bypass_unreachable: false,
             permission_mode: LiveMode::default(),
             sandbox: None,
             offered_definitions: Mutex::new(Vec::new()),
@@ -1027,7 +1032,8 @@ impl Bridge {
     ///
     /// Read from the settings files once, here, and kept by the session (PERM-12). `inherited`
     /// is a parent's rules, which a fork takes in place of reading the files again. Whether the
-    /// file tools are held to the project comes with them (PERM-16).
+    /// file tools are held to the project comes with them (PERM-16), and whether bypass is out of
+    /// reach (PERM-17).
     ///
     /// The layers read are also what the questions after the trust question ask about, so they are
     /// held until those are settled.
@@ -1047,7 +1053,6 @@ impl Bridge {
             }
             rules
         });
-        open.reads_stay_in_workspace = rules.reads_stay_in_workspace;
         let reported = rules.json();
         held_to(open, rules);
         reported
@@ -1400,6 +1405,17 @@ impl Bridge {
         )
     }
 
+    /// Whether nothing puts bypass out of reach of the session opened as `handle`: no setting it
+    /// opened under (PERM-17), and no [`Bridge::opening_in_ask`]. A handle that is not open reaches
+    /// nothing.
+    fn bypass_reachable(&self, handle: &str) -> bool {
+        !self.opening_in_ask
+            && self
+                .open
+                .get(handle)
+                .is_some_and(|open| !open.bypass_unreachable)
+    }
+
     fn auto_vetting(&self, project: &std::path::Path) -> bool {
         crate::settings::auto_vetting(&crate::settings::layers(
             Some(project),
@@ -1474,6 +1490,7 @@ impl Bridge {
             ),
             "autoVetting": auto_vetting,
             "permissionMode": self.permission_mode_of(handle),
+            "bypassReachable": self.bypass_reachable(handle),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(directory, None)),
         })
     }
@@ -1572,6 +1589,7 @@ impl Bridge {
             "autoVetting": auto_vetting,
             "scratch": self.scratch_report(&handle),
             "permissionMode": self.permission_mode_of(&handle),
+            "bypassReachable": self.bypass_reachable(&handle),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(&directory, None)),
         });
         merge(&mut made, reported);
@@ -1659,6 +1677,7 @@ impl Bridge {
         let project = open.project.clone();
         let answered_trust = open.answered_trust;
         let auto_vetting = open.auto_vetting;
+        let bypass_unreachable = open.bypass_unreachable;
         // A question the parent has not answered is the child's to answer, since the child carries
         // on the same session and is refused turns until it is.
         let questions = open.questions.clone();
@@ -1820,7 +1839,15 @@ impl Bridge {
         self.ask_about_trust(&child);
         // The parent's, not read again, for the reason auto-vetting is: a fork carries on the
         // session it was cut from.
-        let settings_rules = self.open_under_rules(&child, Some(inherited));
+        let settings_rules = self.open_under_rules(
+            &child,
+            Some(crate::rules::SettingsRules {
+                // What the parent's own reply said. Its rules may have been read again since, when
+                // its questions were settled.
+                bypass_unreachable,
+                ..inherited
+            }),
+        );
         if let Some(open) = self.open.get_mut(&child) {
             open.questions = questions.renumbered(&mut self.project_questions);
             open.refused_folders = refused_folders;
@@ -1856,6 +1883,7 @@ impl Bridge {
             "trust": { "known": known, "rules": if known { Value::from(rules) } else { Value::Null } },
             "autoVetting": auto_vetting,
             "permissionMode": self.permission_mode_of(&child),
+            "bypassReachable": self.bypass_reachable(&child),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(&project, None)),
             "settingsRules": settings_rules,
             "scratch": self.scratch_report(&child),
@@ -5213,9 +5241,11 @@ impl Bridge {
     }
 }
 
-/// Hold `open` to the permission rules `rules`, and to whether they keep reads inside the workspace.
+/// Hold `open` to the permission rules `rules`, to whether they keep reads inside the workspace and
+/// to whether they put bypass out of reach.
 fn held_to(open: &mut Open, rules: crate::rules::SettingsRules) {
     open.reads_stay_in_workspace = rules.reads_stay_in_workspace;
+    open.bypass_unreachable = rules.bypass_unreachable;
     if let Ok(mut state) = open.state.lock() {
         state.answers.rules = rules;
     }
