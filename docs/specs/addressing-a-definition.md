@@ -88,8 +88,9 @@ for, in a project's chat or in another bot's conversation, addresses that bot's 
 turn alone. A definition a person picks in the desktop composer's `@` list addresses that
 definition for one turn, as a `/agent` line does ([ADDRESS-2](#ADDRESS-2),
 [ADDRESS-3](#ADDRESS-3)). A session whose record names a definition works under it on the desktop as
-it does in the terminal ([ADDRESS-3](#ADDRESS-3)). The desktop cannot start a session under one, and
-does not apply the `agent` setting.
+it does in the terminal ([ADDRESS-3](#ADDRESS-3)), and one whose record names none works under the
+`agent` setting's ([ADDRESS-13](#ADDRESS-13)). A person cannot pick a definition for a session on
+the desktop.
 
 ## The comparison, and what it is worth
 
@@ -593,6 +594,15 @@ run's stderr and `/status` say that the setting chose the definition. The result
 `agent`. A session in lines resumed from a record that names a definition does not take the
 setting's.
 
+The desktop applies the setting to a session whose record names no definition. It is matched when
+the session's first turn there is sent, as a recorded name is ([ADDRESS-3](#ADDRESS-3)), and the
+turns after it use that match, `/loop` ticks and `/goal` rounds included. The window is told once,
+in the transcript, that the setting chose the definition or that the name matches nothing. Where the
+definition's model is refused or needs a sign-in, the turn is refused, nothing is sent, and a turn
+sent after the definition is fixed is matched again. The setting is not applied in a bot's
+conversation ([MEMORY-10](definition-memory.md#MEMORY-10)). A desktop session's status names the
+definition and does not say that the setting chose it.
+
 **Why.** [ADDRESS-3](#ADDRESS-3) allows only what a person typed, and a person's own settings file
 is the person's own writing: it is read before any turn exists, from under the state directory, and
 no turn's output sets it, so it stands in for the keystroke as the flag does. A person who always
@@ -621,6 +631,12 @@ reason in [ADDRESS-11](#ADDRESS-11).
 `verified-by: bravebot_tui::app::tests::naming::an_agent_setting_naming_nothing_is_said_and_the_session_opens`
 `verified-by: bravebot_agent::standing_definition::the_agent_setting_is_survivable_where_a_typed_name_is_not`
 `verified-by: bravebot_cli::running::an_agent_setting_whose_definitions_model_is_refused_ends_the_run`
+`verified-by: bravebot_ui_bridge::addressing::a_fresh_chat_works_under_the_agent_setting`
+`verified-by: bravebot_ui_bridge::addressing::a_loops_tick_settles_a_fresh_chat_on_the_agent_setting`
+`verified-by: bravebot_ui_bridge::addressing::a_project_files_agent_does_not_address_a_chat`
+`verified-by: bravebot_ui_bridge::addressing::a_recorded_definition_outranks_the_agent_setting`
+`verified-by: bravebot_ui_bridge::addressing::an_agent_setting_naming_nothing_is_said_and_the_chat_goes_on`
+`verified-by: bravebot_ui_bridge::addressing::an_agent_setting_whose_definitions_model_cannot_be_used_refuses_the_turn`
 
 ## Open questions
 

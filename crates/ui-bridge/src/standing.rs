@@ -2,9 +2,10 @@
 //! ([ADDRESS-3](../../../docs/specs/addressing-a-definition.md#ADDRESS-3),
 //! [MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
 //!
-//! A bot's turn and the session's record settle one today. The other sources are named here so
-//! that what depends on the source, such as whether a name is recorded, has one type to read it
-//! from.
+//! A bot's turn, the session's record and the person's `agent` setting
+//! ([ADDRESS-13](../../../docs/specs/addressing-a-definition.md#ADDRESS-13)) settle one today. The
+//! other source is named here so that what depends on the source, such as whether a name is
+//! recorded, has one type to read it from.
 
 use bravebot_agent::standing_definition::{Addressed, Settled, Unusable, settle_definition};
 use bravebot_i18n::t;
@@ -75,27 +76,42 @@ impl StandingDefinition {
         }
     }
 
-    /// Settle the definition from the recorded name, and answer with the `session.agent` event's
-    /// data where there is something to tell the person.
+    /// Settle the definition from the recorded name, or from `configured`, the `agent` setting's
+    /// name, where none is recorded. Answer with the `session.agent` event's data where there is
+    /// something to tell the person.
     ///
-    /// `work` says whether a name can be worked under. `Err` is the sentence for a recorded
-    /// definition whose model cannot be used (ADDRESS-11). Nothing is settled then, so a turn sent
-    /// after the person has fixed it settles again.
+    /// `work` says whether a name can be worked under. `Err` is the sentence for a definition whose
+    /// model cannot be used (ADDRESS-11). Nothing is settled then, so a turn sent after the person
+    /// has fixed it settles again.
     pub fn settle(
         &mut self,
+        configured: Option<&str>,
         work: impl FnOnce(&str) -> Result<Addressed, Unusable>,
     ) -> Result<Option<Value>, String> {
-        let (settled, event) = match settle_definition(None, self.recorded.as_deref(), None, work)?
-        {
+        let weighed = settle_definition(None, self.recorded.as_deref(), configured, work)?;
+        let (settled, event) = match weighed {
             Settled::Nothing => (Settlement::Nothing, None),
-            Settled::Under { name, found, .. } => (
-                Settlement::Under(found, Source::Recorded),
-                Some(json!({
-                    "definition": name,
-                    "source": Source::Recorded.wire(),
-                    "notice": t!(session_working_under, definition = name.as_str()),
-                })),
-            ),
+            Settled::Under {
+                name,
+                found,
+                by_setting,
+            } => {
+                let under = t!(session_working_under, definition = name.as_str());
+                let (source, notice) = if by_setting {
+                    let why = t!(session_working_under_by_setting);
+                    (Source::Setting, format!("{under}\n{why}"))
+                } else {
+                    (Source::Recorded, under)
+                };
+                (
+                    Settlement::Under(found, source),
+                    Some(json!({
+                        "definition": name,
+                        "source": source.wire(),
+                        "notice": notice,
+                    })),
+                )
+            }
             Settled::Gone { name, why } => (
                 Settlement::Nothing,
                 Some(gone(

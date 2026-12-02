@@ -103,8 +103,9 @@ struct Open {
     /// [MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
     ///
     /// Taken from a `turn.send` the desktop's main process named a bot's definition in, or settled
-    /// from the session's record by the first turn. It is read for a turn the bridge starts on its
-    /// own, such as a loop's tick or the fire of a watch, which has no request to carry one.
+    /// from the session's record or the `agent` setting by the first turn. It is read for a turn
+    /// the bridge starts on its own, such as a loop's tick or the fire of a watch, which has no
+    /// request to carry one.
     standing: StandingDefinition,
     /// What the next turn asks before it acts. Asking whenever a session opens, a resume or a fork
     /// included, since a mode is never read from a record (MODE-10), unless the person's own
@@ -2459,8 +2460,9 @@ impl Bridge {
 
         let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
         // The definition the session stands under, kept so a turn with no request behind it is
-        // addressed too. A bot's name wins over the recorded one (MEMORY-10). Settled here and not
-        // when the chat opened, because the set depends on the trust answer (ADDRESS-5).
+        // addressed too. A bot's name wins over the recorded one and the `agent` setting's
+        // (MEMORY-10). Settled here and not when the chat opened, because the set depends on the
+        // trust answer (ADDRESS-5).
         let mut standing = open.standing.clone();
         let settled = match named {
             Some(name) => {
@@ -5587,9 +5589,13 @@ fn resolved_definitions(
     ))
 }
 
-/// Settle `standing` for `open` from the name its record carries, unless a turn has settled it
-/// already, and answer with what to tell the person. The set is resolved only where there is a name
-/// to match. A recorded definition whose model cannot be used refuses the turn (ADDRESS-11).
+/// Settle `standing` for `open` from the name its record carries, or from the person's `agent`
+/// setting where it carries none (ADDRESS-13), unless a turn has settled it already, and answer with
+/// what to tell the person. The set is resolved only where there is a name to match. A definition
+/// whose model cannot be used refuses the turn (ADDRESS-11).
+///
+/// The setting is not applied to a bot's chat. The first turn there can be a loop's tick, which
+/// names no definition, and the chat is the bot's whatever the setting says (MEMORY-10).
 fn settle_standing(
     standing: &mut StandingDefinition,
     open: &Open,
@@ -5599,18 +5605,20 @@ fn settle_standing(
     if standing.settled != Settlement::NotYet {
         return Ok(None);
     }
-    let definitions = match &standing.recorded {
-        Some(_) => {
-            let state = open
-                .state
-                .lock()
-                .map_err(|_| Failure::new(ErrorCode::Internal, "session state is poisoned"))?;
-            resolved_definitions(open, settings, &state)?
-        }
-        None => Definitions::default(),
+    let mut configured = settings.agent();
+    let definitions = if standing.recorded.is_some() || configured.is_some() {
+        let state = open
+            .state
+            .lock()
+            .map_err(|_| Failure::new(ErrorCode::Internal, "session state is poisoned"))?;
+        let id = state.handle.as_ref().map(|handle| handle.id());
+        configured = configured.filter(|_| !crate::bots::is_a_bots_chat(&open.project, id));
+        resolved_definitions(open, settings, &state)?
+    } else {
+        Definitions::default()
     };
     standing
-        .settle(|name| {
+        .settle(configured, |name| {
             bravebot_agent::standing_definition::definition_named(config, &definitions, name)
         })
         .map_err(Failure::bad_request)

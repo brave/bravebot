@@ -25,6 +25,7 @@ governs:
   - crates/core/src/policy.rs
   - crates/ui-bridge/src/bridge.rs
   - crates/ui-bridge/src/standing.rs
+  - crates/ui-bridge/src/bots.rs
   - ui/src/shared/bots.ts
   - ui/src/main/bots.ts
   - ui/src/main/memory.ts
@@ -556,6 +557,12 @@ for ([MEMORY-14](#MEMORY-14)), and a turn a person addresses to a definition pic
 `@` list ([ADDRESS-3](addressing-a-definition.md#ADDRESS-3)). A row whose definition no longer resolves, because the file was removed
 or no longer loads, runs nothing and says so, naming the definition.
 
+The bot's name wins over the `agent` setting's
+([ADDRESS-13](addressing-a-definition.md#ADDRESS-13)) and is not written into the session's record.
+The setting is not applied in a bot's conversation, which is one in a bot's home folder or one a
+bot's row lists. So a `/loop` tick that is the first turn after such a conversation is opened, which
+names no definition, does not take the setting's: it runs as the session's own.
+
 A reply is drawn in the bot's window under the name the bot is shown under, which comes from that
 row, as the definition's name does.
 
@@ -618,6 +625,8 @@ this clause.
 `verified-by: bravebot_ui_bridge::addressing::a_definition_that_is_no_slug_is_refused_before_a_turn_starts`
 `verified-by: bravebot_ui_bridge::addressing::the_turn_a_watch_fires_in_a_bots_conversation_is_addressed`
 `verified-by: bravebot_ui_bridge::addressing::status_names_a_bots_definition_and_not_one_summoned_for_a_turn`
+`verified-by: bravebot_ui_bridge::addressing::a_bots_definition_wins_over_the_agent_setting_and_is_not_recorded`
+`verified-by: bravebot_ui_bridge::addressing::a_first_tick_in_a_bots_chat_does_not_take_the_agent_setting`
 `verified-by: bravebot_ui_bridge::definitions::an_edit_rewrites_the_file_made_for_the_bot`
 `verified-by: bravebot_ui_bridge::definitions::an_edit_the_agent_refuses_or_cannot_find_is_a_bad_request`
 `verified-by: bravebot_agent::agents::editing_a_bot_rewrites_its_definition_file_and_keeps_a_hand_added_tools_line`

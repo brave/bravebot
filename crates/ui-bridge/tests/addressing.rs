@@ -1129,6 +1129,323 @@ fn a_bots_definition_wins_over_the_recorded_one_and_is_not_recorded() {
     assert_eq!(recorded_agent(&scratch, &id), Value::Null);
 }
 
+/// Make `agent` the definition the settings file in `folder` names.
+fn set_agent_in(folder: &Path, agent: &str) {
+    std::fs::create_dir_all(folder.join(".bravebot")).expect("a settings directory");
+    std::fs::write(
+        folder.join(".bravebot/settings.json"),
+        json!({"agent": agent}).to_string(),
+    )
+    .expect("a settings file");
+}
+
+/// Make one bot whose home folder is `home` and whose row lists the chats `conversations`.
+fn make_bot(scratch: &Scratch, home: &Path, conversations: &[&str]) {
+    let listed: Vec<Value> = conversations
+        .iter()
+        .map(|id| json!({"id": id, "directory": scratch.project()}))
+        .collect();
+    std::fs::write(
+        scratch.home().join(".bravebot/bots.json"),
+        json!({"bots": [{
+            "slug": "lantern",
+            "name": "Lantern",
+            "purpose": "Lights the way.",
+            "avatar": "",
+            "home": home,
+            "definition": "lantern",
+            "conversations": listed,
+            "created": 1,
+            "updated": 1,
+        }]})
+        .to_string(),
+    )
+    .expect("a bots file");
+}
+
+/// Start a `/loop` in the window's chat and wait for its first tick to end.
+fn first_tick(window: &mut Window, prompt: &str) {
+    let session = window.session.clone();
+    let looped = window.call(
+        "loop.command",
+        json!({"session": session, "argument": format!("5m {prompt}")}),
+    );
+    assert_eq!(looped["ok"]["refused"], false, "{looped}");
+    let tick = window.ended();
+    assert_eq!(tick["event"], "turn.done", "{tick}");
+}
+
+/// ADDRESS-13: every turn of a fresh chat runs under the definition the person's `agent` setting
+/// names. The person is told once that the setting chose it, and the record names it, so a resume
+/// follows the session and not a setting edited since.
+#[test]
+fn a_fresh_chat_works_under_the_agent_setting() {
+    let scratch = Scratch::new("bridge-addressing-setting");
+    scratch.define("harbour");
+    scratch.define_for("lantern", OTHER_PURPOSE);
+    set_agent_in(&scratch.home(), "harbour");
+    let (endpoint, received) = stub_service();
+    let mut window = Window::open(&scratch, &endpoint);
+
+    let done = window.turn(json!({"prompt": "FIRST-TURN"}));
+    assert_eq!(
+        done["data"]["address"],
+        json!({"definition": "harbour", "standing": true}),
+        "{done}"
+    );
+    let id = done["data"]["id"].as_str().expect("an id").to_string();
+    let told = window.told_of_agent();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["definition"], "harbour");
+    assert_eq!(told[0]["source"], "setting");
+    assert!(
+        told[0]["notice"].as_str().is_some_and(|notice| {
+            notice.contains("every turn is addressed to harbour")
+                && notice.contains("the agent setting")
+        }),
+        "{told:?}"
+    );
+    assert_eq!(recorded_agent(&scratch, &id), "harbour");
+
+    window.turn(json!({"prompt": "SECOND-TURN"}));
+    assert!(window.told_of_agent().is_empty(), "it was said twice");
+    let asked = requests(&received);
+    for prompt in ["FIRST-TURN", "SECOND-TURN"] {
+        let body = asked_with(&asked, prompt);
+        assert!(
+            body.contains("addressed this turn to harbour") && !offers(body, "write_file"),
+            "{prompt} did not run under the setting's definition: {body}"
+        );
+    }
+
+    let session = window.session.clone();
+    window.call("session.close", json!({"session": session}));
+    drop(window);
+    set_agent_in(&scratch.home(), "lantern");
+    let mut window = Window::reopen(&scratch, &endpoint, &id);
+    window.turn(json!({"prompt": "RESUMED-TURN"}));
+    let asked = requests(&received);
+    assert!(asked_with(&asked, "RESUMED-TURN").contains("addressed this turn to harbour"));
+}
+
+/// ADDRESS-13: a loop's tick runs under the setting's definition when it is the chat's first turn,
+/// though the request the bridge makes for it names none.
+#[test]
+fn a_loops_tick_settles_a_fresh_chat_on_the_agent_setting() {
+    let scratch = Scratch::new("bridge-addressing-setting-tick");
+    scratch.define("harbour");
+    set_agent_in(&scratch.home(), "harbour");
+    let (endpoint, received) = stub_service();
+    let mut window = Window::open(&scratch, &endpoint);
+
+    first_tick(&mut window, "TICKED-TURN");
+    let asked = requests(&received);
+    let body = asked_with(&asked, "TICKED-TURN");
+    assert!(
+        body.contains("addressed this turn to harbour") && !offers(body, "write_file"),
+        "the tick did not run under the setting's definition: {body}"
+    );
+    assert_eq!(window.told_of_agent().len(), 1);
+}
+
+/// ADDRESS-13: a checkout's settings file names no definition, even in a trusted project, so the
+/// chat runs as the session's own.
+#[test]
+fn a_project_files_agent_does_not_address_a_chat() {
+    let scratch = Scratch::new("bridge-addressing-setting-project");
+    scratch.define("harbour");
+    set_agent_in(&scratch.project(), "harbour");
+    let (endpoint, received) = stub_service();
+    let mut window = Window::open(&scratch, &endpoint);
+
+    let done = window.turn(json!({"prompt": "PROJECT-TURN"}));
+    assert_eq!(done["event"], "turn.done", "{done}");
+    assert_eq!(done["data"]["address"], Value::Null, "{done}");
+    assert!(window.told_of_agent().is_empty());
+    let asked = requests(&received);
+    assert!(offers(asked_with(&asked, "PROJECT-TURN"), "write_file"));
+}
+
+/// ADDRESS-13: the record's definition outranks the setting's, and a recorded name that is gone is
+/// not replaced by the setting's.
+#[test]
+fn a_recorded_definition_outranks_the_agent_setting() {
+    let scratch = Scratch::new("bridge-addressing-setting-record");
+    scratch.define("harbour");
+    scratch.define_for("lantern", OTHER_PURPOSE);
+    let (endpoint, received) = stub_service();
+    let kept = started_under(&scratch, &endpoint, "harbour");
+    let gone = started_under(&scratch, &endpoint, "deleted-since");
+    set_agent_in(&scratch.home(), "lantern");
+    requests(&received);
+
+    let mut window = Window::reopen(&scratch, &endpoint, &kept);
+    window.turn(json!({"prompt": "KEPT-TURN"}));
+    let told = window.told_of_agent();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["source"], "recorded");
+    drop(window);
+    let mut window = Window::reopen(&scratch, &endpoint, &gone);
+    let done = window.turn(json!({"prompt": "GONE-TURN"}));
+    assert_eq!(done["data"]["address"], Value::Null, "{done}");
+
+    let asked = requests(&received);
+    assert!(asked_with(&asked, "KEPT-TURN").contains("addressed this turn to harbour"));
+    assert!(offers(asked_with(&asked, "GONE-TURN"), "write_file"));
+    assert_eq!(recorded_agent(&scratch, &kept), "harbour");
+}
+
+/// ADDRESS-13: a setting that names no definition is said once, with the name. The turn runs as the
+/// session's own and nothing is recorded.
+#[test]
+fn an_agent_setting_naming_nothing_is_said_and_the_chat_goes_on() {
+    let scratch = Scratch::new("bridge-addressing-setting-gone");
+    scratch.define("harbour");
+    set_agent_in(&scratch.home(), "misspelled");
+    let (endpoint, received) = stub_service();
+    let mut window = Window::open(&scratch, &endpoint);
+
+    let done = window.turn(json!({"prompt": "FIRST-TURN"}));
+    assert_eq!(done["event"], "turn.done", "{done}");
+    assert_eq!(done["data"]["address"], Value::Null, "{done}");
+    let id = done["data"]["id"].as_str().expect("an id").to_string();
+    let told = window.told_of_agent();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["definition"], Value::Null);
+    assert!(
+        told[0]["notice"]
+            .as_str()
+            .is_some_and(|notice| notice.contains("misspelled") && notice.contains("setting")),
+        "{told:?}"
+    );
+
+    window.turn(json!({"prompt": "SECOND-TURN"}));
+    assert!(window.told_of_agent().is_empty(), "it was said twice");
+    let asked = requests(&received);
+    assert!(offers(asked_with(&asked, "FIRST-TURN"), "write_file"));
+    assert_eq!(recorded_agent(&scratch, &id), Value::Null);
+}
+
+/// ADDRESS-13: a setting whose definition's model cannot be used refuses the turn and sends
+/// nothing, since going on would substitute the session's model. The turn is taken once the
+/// definition is fixed.
+#[test]
+fn an_agent_setting_whose_definitions_model_cannot_be_used_refuses_the_turn() {
+    let scratch = Scratch::new("bridge-addressing-setting-refused");
+    std::fs::write(
+        scratch.home().join(".bravebot/agents/harbour.md"),
+        format!(
+            "---\nname: harbour\ndescription: Keeps the lights.\nkind: reader\nmodel: ollama/some-model\n---\n\n{PURPOSE}\n"
+        ),
+    )
+    .expect("a definition");
+    set_agent_in(&scratch.home(), "harbour");
+    let (endpoint, received) = stub_service();
+    let mut window = Window::open(&scratch, &endpoint);
+
+    let session = window.session.clone();
+    let refused = window.call(
+        "turn.send",
+        message_ids::with_fresh(json!({"session": session, "prompt": "REFUSED-TURN"})),
+    );
+    assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+    let said = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        said.contains("harbour") && said.contains("ollama"),
+        "{refused}"
+    );
+    assert!(
+        requests(&received).is_empty(),
+        "a refused turn asked the model"
+    );
+
+    scratch.define("harbour");
+    let done = window.turn(json!({"prompt": "FIXED-TURN"}));
+    assert_eq!(done["event"], "turn.done", "{done}");
+    let asked = requests(&received);
+    assert!(asked_with(&asked, "FIXED-TURN").contains("addressed this turn to harbour"));
+}
+
+/// MEMORY-10: a bot's turn runs under the bot's definition and not the setting's, and the record
+/// names neither. The bot's name still wins in a chat the setting has already settled.
+#[test]
+fn a_bots_definition_wins_over_the_agent_setting_and_is_not_recorded() {
+    let scratch = Scratch::new("bridge-addressing-setting-bot");
+    scratch.define("harbour");
+    scratch.define_for("lantern", OTHER_PURPOSE);
+    set_agent_in(&scratch.home(), "harbour");
+    let (endpoint, received) = stub_service();
+
+    for (first, prompt) in [
+        (None, "FRESH-BOT-TURN"),
+        (Some("OWN-TURN"), "LATER-BOT-TURN"),
+    ] {
+        let mut window = Window::open(&scratch, &endpoint);
+        if let Some(first) = first {
+            window.turn(json!({"prompt": first}));
+            assert_eq!(window.told_of_agent().len(), 1);
+        }
+        let done = window.turn(json!({"prompt": prompt, "definition": "lantern"}));
+        assert_eq!(done["event"], "turn.done", "{done}");
+        assert!(window.told_of_agent().is_empty());
+        let id = done["data"]["id"].as_str().expect("an id").to_string();
+        assert_eq!(recorded_agent(&scratch, &id), Value::Null, "{prompt}");
+        let asked = requests(&received);
+        assert!(
+            asked_with(&asked, prompt).contains("addressed this turn to lantern"),
+            "{prompt} did not run under the bot's definition"
+        );
+    }
+}
+
+/// MEMORY-10: a loop's tick that is the first turn of a bot's chat does not take the setting's
+/// definition, in the bot's home folder or in a chat its row lists elsewhere. The bot's next turn
+/// is the bot's. A chat that is no bot's takes the setting while a bot exists.
+#[test]
+fn a_first_tick_in_a_bots_chat_does_not_take_the_agent_setting() {
+    let scratch = Scratch::new("bridge-addressing-setting-bot-tick");
+    scratch.define("harbour");
+    scratch.define_for("lantern", OTHER_PURPOSE);
+    let elsewhere = scratch.path.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("a folder");
+    let (endpoint, received) = stub_service();
+    let listed = {
+        let mut window = Window::open(&scratch, &endpoint);
+        let done = window.turn(json!({"prompt": "EARLIER-TURN"}));
+        let session = window.session.clone();
+        window.call("session.close", json!({"session": session}));
+        done["data"]["id"].as_str().expect("an id").to_string()
+    };
+    set_agent_in(&scratch.home(), "harbour");
+
+    make_bot(&scratch, &scratch.project(), &[]);
+    let mut at_home = Window::open(&scratch, &endpoint);
+    first_tick(&mut at_home, "HOME-TICK");
+    assert!(at_home.told_of_agent().is_empty());
+    let done = at_home.turn(json!({"prompt": "HOME-TURN", "definition": "lantern"}));
+    assert_eq!(done["event"], "turn.done", "{done}");
+    drop(at_home);
+
+    make_bot(&scratch, &elsewhere, &[&listed]);
+    let mut reopened = Window::reopen(&scratch, &endpoint, &listed);
+    first_tick(&mut reopened, "LISTED-TICK");
+    assert!(reopened.told_of_agent().is_empty());
+    drop(reopened);
+
+    let mut own = Window::open(&scratch, &endpoint);
+    own.turn(json!({"prompt": "PROJECT-TURN"}));
+
+    let asked = requests(&received);
+    for prompt in ["HOME-TICK", "LISTED-TICK"] {
+        assert!(
+            !asked_with(&asked, prompt).contains("addressed this turn to harbour"),
+            "{prompt} ran under the setting's definition"
+        );
+    }
+    assert!(asked_with(&asked, "HOME-TURN").contains("addressed this turn to lantern"));
+    assert!(asked_with(&asked, "PROJECT-TURN").contains("addressed this turn to harbour"));
+}
+
 /// ADDRESS-5: an `address` naming a definition that does not resolve runs nothing and ends in a
 /// `turn.error` naming it. The service is never asked, so the session's own planner did not take
 /// the turn in its place.
