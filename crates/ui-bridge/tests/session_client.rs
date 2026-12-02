@@ -137,6 +137,22 @@ struct Wire {
     connection: Mutex<Connection>,
     /// Set to stop the thread reading, so a request goes out and its answer is never read.
     deaf: AtomicBool,
+    /// The thread reading, until `stop_reading` has seen it return.
+    reader: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl Wire {
+    /// Stop the thread reading and wait until it has returned, so no later line reaches the client.
+    fn stop_reading(&self) {
+        self.deaf.store(true, Ordering::SeqCst);
+        let reader = self.reader.lock().unwrap().take().unwrap();
+        let until = Instant::now() + support::PATIENCE;
+        while !reader.is_finished() {
+            assert!(Instant::now() < until, "the reading thread did not stop");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        reader.join().unwrap();
+    }
 }
 
 impl Transport for Wire {
@@ -192,6 +208,7 @@ fn client_over(
     let wire = Arc::new(Wire {
         connection: Mutex::new(connection),
         deaf: AtomicBool::new(false),
+        reader: Mutex::new(None),
     });
     let options = Options {
         workspaces: vec![Workspace {
@@ -207,7 +224,7 @@ fn client_over(
     };
     let client = Client::new(wire.clone(), options);
     let (reading, weak): (Arc<Wire>, WeakClient) = (wire.clone(), client.downgrade());
-    std::thread::spawn(move || {
+    let reader = std::thread::spawn(move || {
         loop {
             if reading.deaf.load(Ordering::SeqCst) {
                 return;
@@ -228,6 +245,7 @@ fn client_over(
             }
         }
     });
+    *wire.reader.lock().unwrap() = Some(reader);
     (client, wire)
 }
 
@@ -395,8 +413,7 @@ fn a_phone_that_connects_again_joins_from_the_snapshot_and_settles_a_send_cut_of
     block_on(session.answer_trust(false, &[])).unwrap();
     let id = session.id().to_owned();
 
-    wire.deaf.store(true, Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(100));
+    wire.stop_reading();
     let mut sending = Box::pin(session.send("are you there"));
     let mut context = Context::from_waker(Waker::noop());
     assert!(sending.as_mut().poll(&mut context).is_pending());
