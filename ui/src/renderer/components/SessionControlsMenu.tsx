@@ -82,6 +82,8 @@ export interface SessionControlsMenuProps {
   /** Absent where no session exists to hold a mode, as on a bot's first page. */
   permissionMode?: PermissionMode
   onPermissionMode?: (mode: PermissionMode) => void
+  /** Whether the session can reach bypass (MODE-11). Its row is left out where it cannot. */
+  bypassReachable?: boolean
   sandboxMode?: SandboxMode
   onSandboxMode?: (mode: SandboxMode) => void
 }
@@ -97,7 +99,7 @@ export interface SessionControlsMenuProps {
  * that turn (MODE-8) and a change of the sandbox mode from the next one.
  */
 export function SessionControlsMenu({
-  permissionMode, onPermissionMode, sandboxMode, onSandboxMode,
+  permissionMode, onPermissionMode, bypassReachable = false, sandboxMode, onSandboxMode,
 }: SessionControlsMenuProps): React.JSX.Element | null {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLElement>(null)
@@ -155,7 +157,7 @@ export function SessionControlsMenu({
   if (permissions) {
     groups.push(<div key="permission" className="controls-heading" role="presentation">Approvals</div>)
     for (const choice of PERMISSION_MODES) {
-      if (choice === 'bypass') continue
+      if (choice === 'bypass' && !bypassReachable) continue
       groups.push(row(choice, permissionMode, PERMISSIONS, `mode-option-${choice}`, onPermissionMode))
     }
   }
