@@ -3931,8 +3931,7 @@ desktop-goal-none =
 desktop-goal-active = Objectif : { $condition }
 desktop-goal-last-check = La dernière vérification a dit : { $reason }
 desktop-goal-usage =
-    Il est en cours depuis { $elapsed } et la discussion a dépensé { $tokens } depuis qu'il est
-    fixé.
+    Il a duré { $elapsed } et la discussion a dépensé { $tokens } depuis qu'il a été fixé.
 desktop-goal-never-checked = Rien n'a encore été jugé par rapport à lui.
 desktop-goal-not-met = L'objectif n'est pas encore atteint : { $reason }
 desktop-goal-not-met-unsaid =

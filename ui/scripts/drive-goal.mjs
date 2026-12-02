@@ -121,7 +121,8 @@ try {
   const ending = (await notices.last().innerText()).trim().split('\n')
   assert.equal(ending.length, 2, `the verdict, then the figures: ${ending}`)
   assert.ok(ending[0].includes('a.txt is in the project.'), ending[0])
-  assert.match(ending[1], /^It has run for (\d+m )?\d+s and the chat has spent \d[\d.]*k? tokens since it was set\.$/)
+  // Two turns and two checks, at the 11 tokens the service reports for each.
+  assert.match(ending[1], /^It ran for (?:[1-9]\d*m \d{2}|[1-9]\d*)s and the chat spent 44 tokens since it was set\.$/)
   // Set, NOT MET, MET: one row per check, and none for the checks themselves.
   assert.equal(await notices.count(), 3, 'one notice per answer and per check')
   await page.waitForTimeout(300)
