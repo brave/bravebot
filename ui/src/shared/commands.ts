@@ -208,7 +208,8 @@ export const COMMANDS: readonly Command[] = [
   },
   // `/plan [task]` from a dialog (MODE-12): plan mode is set and, with a task, a turn is sent the
   // task alone. Offered while a turn runs, when the plan waits in the queue for that turn to end.
-  // No command or item chooses bypass (MODE-5). No accelerator, because it asks for the task first.
+  // It never chooses bypass: the session menu and `mode.cycle` do (MODE-11).
+  // No accelerator, because it asks for the task first.
   { id: 'session.plan', label: 'Plan a Task…', requires: 'session' },
   // No accelerator: Cmd+Z belongs to the text being edited, and this one asks first anyway.
   { id: 'turn.rewind', label: 'Undo Last Turn…', requires: 'rewindable' },

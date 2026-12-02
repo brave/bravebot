@@ -1138,7 +1138,7 @@ export function App(): React.JSX.Element {
       document.dispatchEvent(new Event(FOCUS_COMPOSER_EVENT))
     },
     cancel: () => void cancel(),
-    cycleMode: () => { if (liveRef.current) void chooseMode(nextPermissionMode(liveRef.current.permissionMode, false)) },
+    cycleMode: () => { if (liveRef.current) void chooseMode(nextPermissionMode(liveRef.current.permissionMode, liveRef.current.bypassReachable)) },
     toggle,
     resetColumns,
     find: () => document.dispatchEvent(new Event(FIND_EVENT)),

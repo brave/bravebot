@@ -1,7 +1,8 @@
 // That the permission mode chosen in the composer governs the session's turns: accepting edits writes a
 // file with no card and still puts a command to the window, planning writes nothing and asks
-// nothing about a write, the control stays usable while a turn runs, and the Chat menu's
-// shortcut walks the modes.
+// nothing about a write, bypass writes and runs with no card and is absent where a settings file
+// makes it unreachable, the control stays usable while a turn runs, and the Chat menu's shortcut
+// walks the modes.
 //
 // The real app and the real bridge, against a model service this script serves itself, in a
 // directory the person did not trust, so every write would be asked about. Nothing is paid for.
@@ -15,14 +16,15 @@ import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
 import { COMPOSER_INPUT, ASSISTANT_BUBBLE, COMPOSER_SEND, SHOTS_DIR } from './drive-support.mjs'
 
-// A planner that makes the one call the last prompt names, and ends the turn once a tool answered.
+// A planner that makes the one call the last prompt names, and ends the turn once a tool answered. The
+// bridge adds notes of its own after the prompt, so the latest user message is not always the prompt.
 const { service, rounds } = await startModelService(({ messages }) => {
   const answered = messages.at(-1)?.role === 'tool'
-  const asked = JSON.stringify(messages.filter((message) => message.role === 'user').at(-1) ?? '')
+  const asked = JSON.stringify(messages.filter((message) => message.role === 'user' && /Write [a-z]+\.md|Run a command/.test(JSON.stringify(message.content))).at(-1) ?? '')
   const file = asked.match(/Write ([a-z]+\.md)/)?.[1]
   return answered ? { content: 'done' }
     : file ? { tool: { name: 'write_file', arguments: { path: file, contents: '# Notes\n' } } }
-      : asked.includes('Run') ? { tool: { name: 'run', arguments: { command: '/usr/bin/touch ran.txt' } } }
+      : asked.includes('Run a command') ? { tool: { name: 'run', arguments: { command: '/usr/bin/touch ran.txt' } } }
         : { content: 'done' }
 })
 
@@ -36,6 +38,10 @@ let app, page, errors
 try {
   ;({ app, page, errors } = await launchWorld({ profile, env, viewport: { width: 1400, height: 1000 } }))
   await openProject(page, app, project, { trust: false })
+
+  // The inspector opens folded where the window was narrow when the page loaded.
+  const inspector = page.locator('[aria-controls="context-column"]').first()
+  if (await inspector.getAttribute('aria-expanded') === 'false') await inspector.click()
 
   const composer = page.locator(COMPOSER_INPUT)
   const stop = page.locator('.composer .stop')
@@ -94,6 +100,7 @@ try {
     ['mode-option-acceptEdits', 'Accept edits', 'Writes without asking. Commands still ask', 'false'],
     ['mode-option-plan', 'Plan', 'Reads and plans only. Commands still ask', 'false'],
     ['mode-option-auto', 'Auto', 'Writes freely. A model checks commands', 'false'],
+    ['mode-option-bypass', 'Bypass', 'Asks for nothing. Use only in a sandbox', 'false'],
     ['sandbox-option-workspace-write', 'Workspace write', 'Can read most files, but can only make changes inside this workspace', 'true'],
     ['sandbox-option-read-only', 'Read only', 'Can read most files, but can’t change anything', 'false'],
     ['sandbox-option-strict', 'Strict', 'Can only access the files named in the command. Anything else fails', 'false'],
@@ -142,12 +149,23 @@ try {
   await page.screenshot({ path: join(output, 'mode-plan-dark.png') })
   await page.emulateMedia({ colorScheme: 'light' })
 
-  // The shortcut walks on from planning to auto, drawn with the Brave Leo icon, and then back to asking.
+  // The shortcut walks on from planning to auto, drawn with the Brave Leo icon, then to bypass, and then back to asking.
   await cycle()
   await inMode('auto')
   assert.equal(await mode.locator('leo-icon[name="product-brave-leo"]').count(), 1, 'auto is drawn with the Brave Leo icon')
   assert.equal((await mode.innerText()).trim(), 'Auto')
   await page.screenshot({ path: join(output, 'mode-auto.png') })
+  await cycle()
+  await inMode('bypass')
+  assert.equal((await mode.innerText()).trim(), 'Bypass')
+  assert.equal(await page.locator('.narration').count(), 0, 'entering bypass with auto-vetting off says nothing in the transcript')
+  const cardsBefore = await page.locator('.confirm').count()
+  await ask('Write bypassed.md')
+  assert.equal(readFileSync(join(project, 'bypassed.md'), 'utf8'), '# Notes\n', 'the write in bypass landed')
+  await ask('Run a command')
+  assert.ok(existsSync(join(project, 'ran.txt')), 'the run in bypass landed')
+  assert.equal(await page.locator('.confirm').count(), cardsBefore, 'bypass put a question to the window')
+  await page.screenshot({ path: join(output, 'mode-bypass.png') })
   await cycle()
   await inMode('ask')
   await send('Write later.md')
@@ -171,7 +189,7 @@ try {
     await page.waitForFunction(() => document.querySelector('[data-test="mode-trigger"]')?.getAttribute('aria-expanded') === 'false')
   }
   await closeMenu()
-  for (const [wanted, id, hue] of [['ask', 'mode-option-ask', 'yellow'], ['acceptEdits', 'mode-option-acceptEdits', 'green'], ['plan', 'mode-option-plan', 'blue'], ['auto', 'mode-option-auto', 'pink']]) {
+  for (const [wanted, id, hue] of [['ask', 'mode-option-ask', 'yellow'], ['acceptEdits', 'mode-option-acceptEdits', 'green'], ['plan', 'mode-option-plan', 'blue'], ['auto', 'mode-option-auto', 'pink'], ['bypass', 'mode-option-bypass', 'red']]) {
     await openMenu()
     if ((await page.locator(`[data-test="${id}"]`).getAttribute('aria-checked')) !== 'true') {
       await page.locator(`[data-test="${id}"]`).click()
@@ -213,6 +231,30 @@ try {
     assert.equal(button.background, button.wantBackground, `${wanted}: the button is on the ${hue}-10 background: ${JSON.stringify(button)}`)
   }
 
+  // Bypass in each way the window is drawn: the open menu and the button. High contrast replaces the
+  // red, so the button keeps its word and gains an outline. A strict sandbox leaves it red.
+  for (const [name, media] of [['light', { colorScheme: 'light' }], ['dark', { colorScheme: 'dark' }], ['high-contrast', { colorScheme: 'light', forcedColors: 'active' }]]) {
+    await page.emulateMedia({ forcedColors: 'none', ...media })
+    await openMenu()
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(1500)
+    await page.screenshot({ path: join(output, `mode-bypass-menu-${name}.png`) })
+    if (media.forcedColors) assert.equal(await page.locator('[data-test="mode-option-bypass"]').evaluate((node) => getComputedStyle(node).outlineStyle), 'solid', 'in high contrast the chosen row is outlined')
+    await closeMenu()
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(500)
+    await page.screenshot({ path: join(output, `mode-bypass-button-${name}.png`) })
+    assert.equal((await mode.innerText()).trim(), 'Bypass')
+    if (media.forcedColors) assert.equal(await mode.evaluate((node) => getComputedStyle(node).outlineStyle), 'solid', 'in high contrast the button in bypass is outlined')
+  }
+  await page.emulateMedia({ colorScheme: 'light', forcedColors: 'none' })
+  const bypassRed = await background('[data-test="mode-trigger"]')
+  await openMenu()
+  await page.locator('[data-test="sandbox-option-strict"]').click()
+  await page.waitForFunction(() => document.querySelector('[data-test="mode-trigger"]')?.getAttribute('data-sandbox') === 'strict')
+  await closeMenu()
+  assert.equal(await background('[data-test="mode-trigger"]'), bypassRed, 'a strict sandbox does not replace the red of bypass')
+
   // The model picker is the last control before Send, and its selected row is drawn on the selected background.
   await page.keyboard.press('Escape')
   const order = await page.locator('.composer-toolbar [data-test="mode-trigger"], .composer-toolbar [data-test="model-trigger"], .composer-toolbar [data-test="send-message"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-test')))
@@ -250,7 +292,62 @@ try {
   await page.setViewportSize({ width: 1400, height: 1000 })
 
   assert.deepEqual(errors, [])
-  console.log(`PASS: accepting edits writes with no card and still asks about a command, the control works while a turn runs, planning writes nothing and asks nothing, a refused write keeps its path in view and is listed as refused, and the menu shortcut walks from planning through auto back to asking. Screenshots in ${output}/mode-*.png`)
+  await app.close()
+
+  // Other settings, each in an app of its own: the mode control of a session opened under them.
+  const under = async (settings, check) => {
+    const world = makeWorld('bravebot-mode-', { service, settings })
+    try {
+      ;({ app, page, errors } = await launchWorld({ profile: world.profile, env: world.env, viewport: { width: 1400, height: 1000 } }))
+      await openProject(page, app, world.project, { trust: false })
+      await page.waitForFunction(() => document.querySelector('[data-test="mode-trigger"]')?.getAttribute('data-mode') === 'ask')
+      await check(page, async (wanted) => {
+        await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('mode.cycle').click())
+        await page.waitForFunction((wanted) =>
+          document.querySelector('[data-test="mode-trigger"]')?.getAttribute('data-mode') === wanted, wanted)
+      })
+      assert.deepEqual(errors, [])
+      await app.close()
+    } finally {
+      await app?.close().catch(() => undefined)
+      rmSync(world.root, { recursive: true, force: true })
+    }
+  }
+
+  // Where a settings file makes bypass unreachable, the row is absent and the shortcut goes from auto to asking.
+  await under({ permissions: { bypassUnreachable: true } }, async (page, cycleTo) => {
+    await page.locator('[data-test="mode-trigger"]').click()
+    await page.getByRole('menuitemradio', { name: /^Auto/ }).waitFor()
+    assert.deepEqual(
+      await page.locator('leo-menu-item[data-test^="mode-option-"]').evaluateAll((items) => items.map((item) => item.getAttribute('data-test'))),
+      ['mode-option-ask', 'mode-option-acceptEdits', 'mode-option-plan', 'mode-option-auto'],
+      'the row is absent where bypass cannot be reached',
+    )
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(1500)
+    await page.screenshot({ path: join(output, 'mode-bypass-unreachable.png') })
+    await page.keyboard.press('Escape')
+    for (const wanted of ['acceptEdits', 'plan', 'auto', 'ask']) await cycleTo(wanted)
+  })
+
+  // With auto-vetting on, entering bypass adds one line to the transcript, and leaving it adds none (MODE-5).
+  await under({ vetting: { auto: true } }, async (page, cycleTo) => {
+    const notices = page.locator('.entries .narration')
+    for (const wanted of ['acceptEdits', 'plan', 'auto']) await cycleTo(wanted)
+    assert.equal(await notices.count(), 0, 'no step before bypass says anything')
+    await cycleTo('bypass')
+    await notices.waitFor()
+    assert.match(await notices.innerText(), /bypass/i)
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme })
+      await page.waitForTimeout(500)
+      await page.screenshot({ path: join(output, `mode-bypass-notice-${colorScheme}.png`) })
+    }
+    await cycleTo('ask')
+    assert.equal(await notices.count(), 1, 'leaving bypass says nothing')
+  })
+
+  console.log(`PASS: accepting edits writes with no card and still asks about a command, the control works while a turn runs, planning writes nothing and asks nothing, a refused write keeps its path in view and is listed as refused, the menu shortcut walks from planning through auto and bypass back to asking, bypass writes and runs with no card, and bypass is absent where a settings file makes it unreachable. Screenshots in ${output}/mode-*.png`)
 } catch (error) {
   if (page) await page.screenshot({ path: join(output, 'mode-failure.png') }).catch(() => undefined)
   throw error

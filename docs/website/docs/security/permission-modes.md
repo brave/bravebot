@@ -151,8 +151,8 @@ they did before. The setting is described in [configuration](../customize/config
 
 Shift-Tab leaves auto. The next press goes to bypassing where it is reachable, or to accepting
 runs first where the sandbox is off, and the one after to asking. Where a settings file made
-bypassing unreachable that press goes to asking, and in the
-desktop application the shortcut goes to asking. `/bg` is refused from a session in auto, so a
+bypassing unreachable that press goes to asking. The desktop application's shortcut does the same,
+without the stop on accepting runs. `/bg` is refused from a session in auto, so a
 session that opens there needs the key pressed first. An administrator has no key yet that stops a
 person's own file from opening sessions in auto
 ([#3568](https://github.com/brave/bravebot/issues/3568)).
@@ -305,10 +305,12 @@ is no setting for the number.
 
 ## In the desktop application
 
-The session controls menu beside the model in the composer offers asking, accepting edits, plan mode
-and auto in its Approvals group, and `⇧⌘M` (`Ctrl+Shift+M` on Windows and Linux) walks them in that
-order, from auto back to asking. Bypassing is not offered: the desktop has no command line for the
-flag to be given on. The mode belongs to the open session. A session opens asking, or in auto where
+The session controls menu beside the model in the composer offers asking, accepting edits, plan mode,
+auto and bypassing in its Approvals group, and `⇧⌘M` (`Ctrl+Shift+M` on Windows and Linux) walks them
+in that order, from bypassing back to asking. Nothing is asked when you enter bypassing; the button
+shows the word Bypass in red for as long as it holds. Where a settings file sets
+`permissions.bypassUnreachable`, or locked mode is on, bypassing is not in the menu and the shortcut
+goes from auto to asking. The mode belongs to the open session. A session opens asking, or in auto where
 `permissions.startInAuto` is `true` in your own settings file, a resumed one and a fork included. A change made while a turn
 runs applies to the rest of that turn.
 

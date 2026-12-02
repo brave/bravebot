@@ -150,7 +150,12 @@
   --leo-icon-color: var(--mode-auto-ink);
   background: var(--mode-auto-bg);
 }
-.composer .controls-trigger.sandbox-strict:not(.permission-acceptEdits, .permission-plan, .permission-auto) {
+.composer .controls-trigger.permission-bypass {
+  --leo-button-color: var(--mode-bypass-ink);
+  --leo-icon-color: var(--mode-bypass-ink);
+  background: var(--mode-bypass-bg);
+}
+.composer .controls-trigger.sandbox-strict:not(.permission-acceptEdits, .permission-plan, .permission-auto, .permission-bypass) {
   --leo-button-color: var(--ink-primary);
   --leo-icon-color: var(--status-success);
   background: var(--status-success-bg);
@@ -179,6 +184,7 @@
 .controls-menu leo-menu-item[data-test='mode-option-acceptEdits'] { --mode-bg: var(--mode-accept-bg); --mode-ink: var(--mode-accept-ink); }
 .controls-menu leo-menu-item[data-test='mode-option-plan'] { --mode-bg: var(--mode-plan-bg); --mode-ink: var(--mode-plan-ink); }
 .controls-menu leo-menu-item[data-test='mode-option-auto'] { --mode-bg: var(--mode-auto-bg); --mode-ink: var(--mode-auto-ink); }
+.controls-menu leo-menu-item[data-test='mode-option-bypass'] { --mode-bg: var(--mode-bypass-bg); --mode-ink: var(--mode-bypass-ink); }
 .controls-menu leo-menu-item[data-test^='mode-option-'][aria-checked='true']:not([aria-disabled='true']) {
   background: var(--mode-bg);
   color: var(--mode-ink);
@@ -677,7 +683,9 @@ button.fresh-project:disabled { cursor: default; color: inherit; }
   .composer .controls-trigger.permission-acceptEdits,
   .composer .controls-trigger.permission-auto,
   .composer .controls-trigger.permission-plan,
+  .composer .controls-trigger.permission-bypass,
   .composer .controls-trigger.sandbox-strict { outline: 1px solid CanvasText; }
+  .controls-menu leo-menu-item[aria-checked='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
   .mention-list { border: 1px solid CanvasText; }
   .mention-option.active { outline: 2px solid Highlight; outline-offset: -2px; }
 }
