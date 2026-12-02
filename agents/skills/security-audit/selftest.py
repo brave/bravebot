@@ -6098,6 +6098,168 @@ def test_a_new_program_lookup_is_not_unlisted():
             str(kinds(found)),
         )
 
+    value = "fn a() {\n    let r = names.map(bravebot_sandbox::programs::find);\n}\n"
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": value})
+    check(
+        "a lookup passed as a function value in a file the list does not name is an error",
+        kinds(found) == ["program-lookup-unlisted"] and found[0]["severity"] == audit.ERROR,
+        str(kinds(found)),
+    )
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, listed: one + value})
+    check(
+        "a function value beside a counted lookup in a listed file is an error",
+        kinds(found) == ["program-lookup-unlisted"],
+        str(kinds(found)),
+    )
+    with_walk = "fn a() {\n    let r = bravebot_sandbox::programs::find_in_with(name, &path, &w, &u);\n}\n"
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": with_walk})
+    check(
+        "a `find_in_with` lookup in a file the list does not name is an error",
+        kinds(found) == ["program-lookup-unlisted"],
+        str(kinds(found)),
+    )
+    imported_find = "use bravebot_sandbox::programs::find;\nfn a() {\n    let r = find(name);\n}\n"
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": imported_find})
+    check(
+        "a bare `find` in a file that imports it from `programs` is an error",
+        kinds(found) == ["program-lookup-unlisted"],
+        str(kinds(found)),
+    )
+    found = audit_lookups(
+        {
+            "crates/cli/src/main.rs": recorded,
+            "crates/new/src/lib.rs": "use bravebot_sandbox::programs::{find, find_in};\nfn a() {}\n",
+        }
+    )
+    check("an import is not a lookup", found == [], str(kinds(found)))
+    found = audit_lookups(
+        {"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": "fn find(x: u8) {}\nfn a() {\n    find(1);\n}\n"}
+    )
+    check("a bare `find` with no import from `programs` is not a lookup", found == [], str(kinds(found)))
+    for name, text in {
+        "renamed": "use bravebot_sandbox::programs as p;\nfn a() {\n    p::find(x);\n}\n",
+        "glob": "use bravebot_sandbox::programs::*;\n",
+        "a name renamed in a group": "use bravebot_sandbox::programs::{find as look, start};\n",
+        "wrapped over lines": "use bravebot_sandbox::programs::{\n    find as look,\n    start,\n};\n",
+    }.items():
+        found = audit_lookups({"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": text})
+        check(
+            f"an import of `programs` {name} is an error",
+            "program-lookup-alias" in kinds(found),
+            str(kinds(found)),
+        )
+    found = audit_lookups(
+        {
+            "crates/cli/src/main.rs": recorded,
+            "crates/new/src/lib.rs": "use bravebot_sandbox::programs::{Inherits, start};\nuse std::io::*;\n",
+        }
+    )
+    check("an import of `programs` by name, and a glob of another module, is not an alias", found == [], str(kinds(found)))
+
+    def main_with(before, after=""):
+        return (
+            "fn keep_out_where_this_ran() {}\nfn main() -> ExitCode {\n"
+            f"{before}    keep_out_where_this_ran();\n{after}    match args.first() {{}}\n}}\n"
+        )
+
+    for name, before in {
+        "a lookup": "    let _ = bravebot_sandbox::programs::find(OsStr::new(\"x\"));\n",
+        "a lookup passed as a value": "    let _ = Some(x).map(bravebot_sandbox::programs::find);\n",
+        "a helper": "    settle_flags(&mut args);\n",
+        "a helper in a module": "    plain::announce();\n",
+        "a macro": "    let _ = load_things!(x);\n",
+    }.items():
+        found = audit_lookups({"crates/cli/src/main.rs": main_with(before)})
+        check(
+            f"a main that runs {name} before it records is an error",
+            "program-lookup-before-record" in kinds(found) and found[0]["severity"] == audit.ERROR,
+            str(kinds(found)),
+        )
+    found = audit_lookups(
+        {
+            "crates/cli/src/main.rs": main_with(
+                "    let _ = bravebot_sandbox::programs::find(OsStr::new(\"x\"));\n",
+            ),
+            "crates/new/src/lib.rs": one,
+            listed: one,
+            "crates/cli/src/push_identity.rs": one,
+        }
+    )
+    check(
+        "a lookup in `main` before the record is an error although the file is listed for a lookup",
+        "program-lookup-before-record" in kinds(found),
+        str(kinds(found)),
+    )
+    found = audit_lookups(
+        {
+            "crates/cli/src/main.rs": main_with(
+                "    if let Some(note) = refuse_same_user_inspection().notice() {\n"
+                '        eprintln!("bravebot: {note}");\n    }\n'
+                "    let _ = bravebot_sandbox::crash::disable_core_dumps();\n"
+                "    if let Err(error) = bravebot_sandbox::process::withhold_inherited_descriptors() {\n"
+                '        eprintln!("bravebot: {error}");\n    }\n'
+            )
+        }
+    )
+    check("the calls `main` makes before the record are clean", found == [], str(kinds(found)))
+    check(
+        "every call the main makes before the record is in `PRE_RECORD_CALLS`",
+        set(audit.PRE_RECORD_CALLS)
+        == {"refuse_same_user_inspection", "eprintln", "disable_core_dumps", "withhold_inherited_descriptors"},
+        str(sorted(audit.PRE_RECORD_CALLS)),
+    )
+    found = audit_lookups({"crates/cli/src/main.rs": main_with("", "    settle_flags(&mut args);\n")})
+    check("a helper called after the record is not an error", found == [], str(kinds(found)))
+    helper = (
+        "fn helper() {\n    keep_out_where_this_ran();\n}\nfn main() {\n    helper();\n    match args.first() {}\n}\n"
+    )
+    found = audit_lookups({"crates/cli/src/main.rs": helper})
+    check(
+        "a record made inside a helper and not in `main` is an error",
+        "program-lookup-record-missing" in kinds(found),
+        str(kinds(found)),
+    )
+    found = audit_lookups(
+        {"crates/cli/src/main.rs": recorded + "fn later() {\n    let _ = bravebot_sandbox::programs::find(x);\n}\n"}
+    )
+    check(
+        "a call in a function after `main` is not read as before the record",
+        "program-lookup-before-record" not in kinds(found),
+        str(kinds(found)),
+    )
+
+    walk = "fn a() {\n    let d = std::env::split_paths(&path);\n}\n"
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": walk})
+    check(
+        "a walk of `PATH` in a file the walk list does not name is an error",
+        kinds(found) == ["program-walk-unlisted"] and found[0]["severity"] == audit.ERROR,
+        str(kinds(found)),
+    )
+    walked = next(iter(audit.WALKS_LISTED))
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, walked: walk})
+    check("a listed file with its counted walk is clean", found == [], str(kinds(found)))
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, walked: walk + walk})
+    check("a second walk in a listed file is an error", kinds(found) == ["program-walk-unlisted"], str(kinds(found)))
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, walked: "fn a() {}\n"})
+    check(
+        "a listed file that holds no walk is an error",
+        kinds(found) == ["program-walk-allowance-unused"] and found[0]["severity"] == audit.ERROR,
+        str(kinds(found)),
+    )
+    quiet_walk = (
+        "fn a() {\n    // std::env::split_paths(&path)\n}\n"
+        "#[cfg(test)]\nmod t {\n    fn b() { std::env::split_paths(&p); }\n}\n"
+    )
+    found = audit_lookups(
+        {
+            "crates/cli/src/main.rs": recorded,
+            "crates/new/src/lib.rs": quiet_walk,
+            "crates/new/tests/walks.rs": walk,
+            str(audit.PROGRAMS_FILE): walk,
+        }
+    )
+    check("a walk in a comment, in test code, under `tests` and in `programs.rs` is not counted", found == [], str(kinds(found)))
+
 
 def test_the_inherited_environment_lane_lists_each_start_with_its_selectors():
     """The lane starts from every `programs::start` and says which selectors argument each passes."""

@@ -404,6 +404,12 @@ extension the host now serves, the one named or the one in `extension/`, and its
 an id is recorded in place of the one before, so running it again to print declarations without
 the id records the extension in `extension/`.
 
+The manifest is staged in the manifest directory as a file created exclusively under a name with 32
+random hexadecimal digits, written, and renamed over `com.brave.bravebot.json`, so a link planted
+at a name the process number would give is never written through and a reader never sees half of
+the manifest. A staged file left by a failed write or rename is removed. The relay links no
+workspace crate, so it holds its own copy of the creation ([STATE-1](state-directory.md#STATE-1)).
+
 **Why.** On macOS Brave reads Chrome's location rather than its own, so a manifest in a Brave
 directory there is never read. Chrome reads the same file, and `allowed_origins` is what keeps
 Chrome from starting the host for anything but our extension. On Linux the location is under
@@ -421,6 +427,10 @@ directory of its own finds the same manifest ([BROWSER-36](#BROWSER-36)).
 `verified-by: bravebot_browser::install::install_refuses_words_it_does_not_take`
 `verified-by: bravebot_browser::install::the_manifest_goes_where_brave_reads_it`
 `verified-by: bravebot_browser::install::an_extension_id_is_32_letters_from_a_to_p`
+`verified-by: bravebot_browser::install::a_manifest_is_not_written_through_a_link_at_a_name_from_the_process_number`
+`verified-by: bravebot_browser::install::a_failed_replacement_leaves_no_staged_file`
+`verified-by: bravebot_browser::install::a_taken_staged_name_is_replaced_by_another_up_to_a_bound`
+`verified-by: bravebot_browser::install::a_staged_name_is_not_derived_from_the_process_number`
 
 <a id="BROWSER-10"></a>
 ### BROWSER-10: the tool list is fixed, and a tool not on it is refused

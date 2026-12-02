@@ -92,11 +92,17 @@ reason, a mark that covers more than one start, and a mark in a production file,
 a file, that `START_MARKS_ALLOWED` in `agents/skills/security-audit/security-audit.py` does not
 list.
 
-`make check-security` also fails a lookup of a program by name (`find`, `find_on`, `find_in`, `resolve`) in a
-production file that `LOOKUPS_LISTED` in the same script does not count, and a `main` that does not
-call `keep_out_where_this_ran()` before it matches the command. A command that opens no
-session has read the record of earlier processes and recorded the directory it ran in, so a new
-lookup is read for what is recorded when it runs (SANDBOX-30).
+`make check-security` also fails a lookup of a program by name in a production file that
+`LOOKUPS_LISTED` in the same script does not count, and a walk of `PATH` (`split_paths`) in a file
+that `WALKS_LISTED` does not count. A lookup is `programs::find`, `find_on`, `find_in`,
+`find_in_with` or `resolve` under any prefix, a bare name imported from `programs`, written as a call
+or passed as a function value (`.map(programs::find)`). An import of `programs` that renames it or
+takes every name is an error, so a lookup cannot be written under another name. It fails a `main`
+that does not call `keep_out_where_this_ran()` before it matches the command, and a call in `main`
+before that record that `PRE_RECORD_CALLS` does not name. These checks read the merged tree, not a
+diff. A command that opens no session has read the record of earlier processes and recorded the
+directory it ran in, so a new lookup is read for what is recorded when it runs (SANDBOX-30). The
+second record, in the deep link path, is not read by order.
 
 Then run the tests the diff is under, scoped as tightly as the diff is: `cargo test -p bravebot-tui
 --lib` for the interface, `cargo test -p bravebot-agent --test workspace` for one test binary. A

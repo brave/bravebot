@@ -1207,15 +1207,14 @@ fn a_session_that_records_asks_for_a_newer_version_when_the_record_is_old() {
 /// The stamp is what holds the next launch back for the hour, so a request made without one is
 /// made again by every launch after it. A directory holds the record's name, so the rename onto it
 /// fails whoever runs the test, where a read-only directory is made writable again by its owner and
-/// stops nothing run as root. The temporary file left beside it shows the launch reached the write
-/// before the silence is measured, and the same home asks once the name is free, so the silence is
-/// the request held back and not a thread yet to run or a listener nothing reaches.
+/// stops nothing run as root. The same home asks once the name is free, so the silence while it is
+/// held is not a listener nothing reaches. The wait for the silence is fixed, since the launch
+/// reports nothing when its stamp is refused.
 #[test]
 fn a_launch_whose_stamp_cannot_be_written_does_not_ask() {
     with_temp_home("update-unstamped", || {
         let directory = store::directory().expect("a home");
         let record = directory.join("update-check");
-        let temporary = directory.join("update-check.tmp");
         std::fs::create_dir_all(&record).expect("take the record's name");
         let running = std::env::current_exe().expect("the test binary");
         std::fs::write(
@@ -1227,11 +1226,11 @@ fn a_launch_whose_stamp_cannot_be_written_does_not_ask() {
         while listener.accept().is_ok() {}
 
         bravebot_update::at_startup(None);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !temporary.is_file() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert!(temporary.is_file(), "the launch never reached the write");
+        // This waits for a request that must not come, so no event ends the wait. A launch that
+        // stops at a refused stamp sends nothing, leaves no temporary file and reports no result,
+        // and its update thread is not joined. A launch that asked without a stamp would connect
+        // well inside this time; a thread that has not run by its end passes here as a correct
+        // launch does.
         assert!(
             !connected_within(listener, std::time::Duration::from_millis(1500)),
             "the registry was asked though the stamp could not be written"

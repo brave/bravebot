@@ -156,6 +156,7 @@ fn a_stop_that_cannot_end_the_process_leaves_no_mark() {
 /// process last said, and a supervisor that saw the process end with neither would start again the
 /// session that was just stopped.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_stop_whose_entry_cannot_be_written_keeps_its_mark() {
     let dir = tempfile::tempdir().expect("temp dir");
     let roster = Roster::at(dir.path().join("jobs"));
@@ -169,13 +170,16 @@ fn a_stop_whose_entry_cannot_be_written_keeps_its_mark() {
     entry.pid = child.id();
     entry.is(State::Idle, None);
     roster.publish(&entry).expect("published");
-    // Where the entry is staged before it replaces the old one: a directory there cannot be written
-    // to, as the user's own or the root's.
-    std::fs::create_dir(dir.path().join("jobs").join(ID).join("state.json.new"))
-        .expect("in the way");
+    let entry_path = dir.path().join("jobs").join(ID).join("state.json");
     let lease = roster.claim(ID).expect("claim").expect("free");
+    let in_the_way = entry_path.clone();
     let waiting = std::thread::spawn(move || {
         let _ = child.wait();
+        // The entry was read before the process was signalled. A directory at its name once the
+        // process is gone cannot be renamed over, as the user's own or the root's, so the write of
+        // the stopped entry fails.
+        std::fs::remove_file(&in_the_way).expect("remove the entry");
+        std::fs::create_dir(&in_the_way).expect("in the way");
         drop(lease);
     });
 
@@ -187,5 +191,11 @@ fn a_stop_whose_entry_cannot_be_written_keeps_its_mark() {
         roster.is_being_stopped(ID),
         "the mark went with an entry still saying idle"
     );
-    assert_eq!(roster.get(ID).expect("entry").job.state, State::Idle);
+    assert!(entry_path.is_dir(), "the stopped entry replaced the name");
+    let left: Vec<String> = std::fs::read_dir(entry_path.parent().expect("a directory"))
+        .expect("read the directory")
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    assert!(left.is_empty(), "a temporary file was left: {left:?}");
 }
