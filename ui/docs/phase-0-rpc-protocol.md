@@ -2244,6 +2244,12 @@ Still open:
   and a fork does not take its parent's (MODE-10). The key from auto goes to `ask`, since a window has
   no bypassing. The bridge behind ACP and the one behind the local host open every session in `ask`,
   so a `session.new` reply from either says `ask` as `permissionMode` (ACP-7, HOST-2).
+- `session.new`, `session.open` and `session.fork` carry `bypassReachable`, a boolean. It is false
+  where `permissions.bypassUnreachable` is true in a settings file or the managed file, and in locked
+  mode (PERM-17). It is also false for the bridge behind ACP and the one behind the local host. It is
+  read when the session opens, and a fork takes its parent's. True says only that no setting forbids
+  bypassing: `session.mode` refuses `bypass` in every session. A client reads an absent field, as from
+  an older bridge, as false.
 - `turn.started` and `manifest.started` carry `mode`, the mode the turn or run started in. The window
   takes `turn.started`'s `mode` as the session's mode.
 - The `session.mode` event, `{ permissionMode }`, is sent whenever a running turn's mode changes, for
