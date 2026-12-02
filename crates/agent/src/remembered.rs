@@ -286,12 +286,18 @@ struct WrittenScope {
 enum WrittenScopeKind {
     #[serde(rename = "read-pull-requests-and-issues")]
     ReadPullRequestsAndIssues,
+    #[serde(rename = "read-runs-and-releases")]
+    ReadRunsAndReleases,
+    #[serde(rename = "triage-pull-requests-and-issues")]
+    TriagePullRequestsAndIssues,
 }
 
 impl From<scopes::Kind> for WrittenScopeKind {
     fn from(kind: scopes::Kind) -> Self {
         match kind {
             scopes::Kind::ReadPullRequestsAndIssues => Self::ReadPullRequestsAndIssues,
+            scopes::Kind::ReadRunsAndReleases => Self::ReadRunsAndReleases,
+            scopes::Kind::TriagePullRequestsAndIssues => Self::TriagePullRequestsAndIssues,
         }
     }
 }
@@ -300,6 +306,8 @@ impl From<WrittenScopeKind> for scopes::Kind {
     fn from(kind: WrittenScopeKind) -> Self {
         match kind {
             WrittenScopeKind::ReadPullRequestsAndIssues => Self::ReadPullRequestsAndIssues,
+            WrittenScopeKind::ReadRunsAndReleases => Self::ReadRunsAndReleases,
+            WrittenScopeKind::TriagePullRequestsAndIssues => Self::TriagePullRequestsAndIssues,
         }
     }
 }
@@ -414,16 +422,23 @@ enum WrittenArg {
     Slot(WrittenSlot),
 }
 
+/// A slot. `before` and `after` are written only for a number between two texts, and a slot of the
+/// plain kind that carries either, or one between two texts that lacks either, fails to read.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WrittenSlot {
     slot: WrittenSlotKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 enum WrittenSlotKind {
     Integer,
+    IntegerBetween,
 }
 
 impl From<&RememberedArg> for WrittenArg {
@@ -432,18 +447,34 @@ impl From<&RememberedArg> for WrittenArg {
             RememberedArg::Literal(text) => Self::Text(text.clone()),
             RememberedArg::Number => Self::Slot(WrittenSlot {
                 slot: WrittenSlotKind::Integer,
+                before: None,
+                after: None,
+            }),
+            RememberedArg::NumberBetween { before, after } => Self::Slot(WrittenSlot {
+                slot: WrittenSlotKind::IntegerBetween,
+                before: Some(before.clone()),
+                after: Some(after.clone()),
             }),
         }
     }
 }
 
-impl From<WrittenArg> for RememberedArg {
-    fn from(arg: WrittenArg) -> Self {
-        match arg {
-            WrittenArg::Text(text) => Self::Literal(text),
-            WrittenArg::Slot(WrittenSlot {
+impl WrittenArg {
+    /// The argument this holds, or nothing for a slot whose kind and texts disagree.
+    fn into_arg(self) -> Option<RememberedArg> {
+        match self {
+            Self::Text(text) => Some(RememberedArg::Literal(text)),
+            Self::Slot(WrittenSlot {
                 slot: WrittenSlotKind::Integer,
-            }) => Self::Number,
+                before: None,
+                after: None,
+            }) => Some(RememberedArg::Number),
+            Self::Slot(WrittenSlot {
+                slot: WrittenSlotKind::IntegerBetween,
+                before: Some(before),
+                after: Some(after),
+            }) => Some(RememberedArg::NumberBetween { before, after }),
+            Self::Slot(_) => None,
         }
     }
 }
@@ -629,7 +660,11 @@ impl WrittenStep {
                 None => resolved.clone(),
             },
             resolved,
-            args: self.args.into_iter().map(RememberedArg::from).collect(),
+            args: self
+                .args
+                .into_iter()
+                .map(WrittenArg::into_arg)
+                .collect::<Option<Vec<_>>>()?,
             environment: self.environment,
             routes: self
                 .routes
@@ -1271,7 +1306,7 @@ mod tests {
         assert_eq!(held.answered_in, "yesterday");
         assert_eq!(held.scope.repository, "brave/bravebot");
         assert_eq!(held.scope.kind, scopes::Kind::ReadPullRequestsAndIssues);
-        assert_eq!(held.scope.lines.len(), 4);
+        assert_eq!(held.scope.lines.len(), 15, "every line of the read group");
     }
 
     /// RUN-20: two directories whose names reduce to one key share a file, so the directory written
@@ -1379,7 +1414,7 @@ mod tests {
         let written = std::fs::read_to_string(store.path()).expect("the record");
         let untouched: serde_json::Value = serde_json::from_str(written.trim()).expect("json");
         type Edit = fn(&mut serde_json::Value);
-        let edits: [(&str, Edit); 8] = [
+        let edits: [(&str, Edit); 10] = [
             ("no lines", |v| v["lines"] = serde_json::json!([])),
             ("a sub-command that writes", |v| {
                 v["lines"][0]["steps"]["steps"][0]["args"][1] = serde_json::json!("merge")
@@ -1405,8 +1440,29 @@ mod tests {
             }),
             ("a repository that is not a name", |v| {
                 v["repository"] = serde_json::json!("-x/y");
-                for line in v["lines"].as_array_mut().expect("lines") {
-                    line["steps"]["steps"][0]["args"][4] = serde_json::json!("-x/y");
+                for line in v["lines"].as_array_mut().unwrap() {
+                    let args = &mut line["steps"]["steps"][0]["args"];
+                    for arg in args.as_array_mut().unwrap() {
+                        if *arg == serde_json::json!("brave/bravebot") {
+                            *arg = serde_json::json!("-x/y");
+                        }
+                    }
+                }
+            }),
+            ("an endpoint the table does not list", |v| {
+                for line in v["lines"].as_array_mut().unwrap() {
+                    let arg = &mut line["steps"]["steps"][0]["args"][1];
+                    if arg["slot"] == serde_json::json!("integer-between") {
+                        arg["after"] = serde_json::json!("/merge");
+                    }
+                }
+            }),
+            ("a number between two texts with no texts", |v| {
+                for line in v["lines"].as_array_mut().unwrap() {
+                    let arg = &mut line["steps"]["steps"][0]["args"][1];
+                    if arg["slot"] == serde_json::json!("integer-between") {
+                        *arg = serde_json::json!({"slot": "integer-between"});
+                    }
                 }
             }),
         ];
