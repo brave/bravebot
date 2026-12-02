@@ -495,6 +495,48 @@ several files failed, or what is wrong with it.
 `verified-by: bravebot_tui::render::transcript::a_failure_line_quoting_a_name_with_an_escape_is_drawn_with_the_escape_made_visible`
 `verified-by: bravebot_ui_bridge::failure_tests::a_failure_on_a_named_file_is_sent_as_the_workspace_kind_with_no_name`
 
+<a id="NAME-14"></a>
+### NAME-14: a reference is offered from the text before the caret
+
+The word offered for is the last word of the line up to the caret, so an `@` reference written in
+front of text already in the box, or with the caret inside it, is offered as it is at the end of a
+line (NAME-4, NAME-6, NAME-7, NAME-10), as a slash word is ([CMD-9](commands.md#CMD-9)). The text
+after the caret is neither read nor replaced. A caret after a space or after a finished word offers
+nothing, and so does a word with no `@` at its start.
+
+Taking a row replaces the word before the caret and leaves the text after it as it was. Where that
+text does not start with whitespace, a space separates the written word from it. The caret goes
+after that gap for a file and directly after the `/` for a directory, so typing goes on into the
+directory. Enter on a half-typed reference completes it the same way. Definitions (the marker of a
+picked definition replaces the word) and past sessions are offered and taken by the same rule, and a
+second pick removes the earlier pick's marker wherever it is in the line, before the word or after
+the caret.
+
+In NORMAL and VISUAL mode the character under the caret counts as before it, so a reference typed
+in full stays a finished name where Escape leaves the caret on its last character. With the caret on
+the space after it, the space is before the caret and nothing is offered.
+
+The desktop message box sends the text up to the caret to `mentions.offer` as the line, and splices
+the written name, the marker or the session in at the caret by the same rules (NAME-9).
+
+**Why.** A person who thinks of a file after writing the sentence should not have to move to the
+end of the line to name it, and a word written there should not be read as a different word because
+of what follows.
+
+`verified-by: bravebot_tui::references::a_reference_written_before_text_is_offered_and_completed`
+`verified-by: bravebot_tui::references::enter_completes_a_half_typed_reference_in_front_of_text`
+`verified-by: bravebot_tui::references::a_reference_with_the_caret_inside_it_is_offered_from_the_text_before_the_caret`
+`verified-by: bravebot_tui::references::nothing_is_offered_where_the_caret_is_not_after_a_reference`
+`verified-by: bravebot_tui::references::a_directory_taken_in_front_of_text_leaves_the_caret_after_its_slash`
+`verified-by: bravebot_tui::references::a_bare_at_sign_in_front_of_text_offers_the_workspace`
+`verified-by: bravebot_tui::references::a_past_session_is_offered_and_completed_in_front_of_text`
+`verified-by: bravebot_tui::references::the_sessions_are_let_go_when_the_caret_leaves_the_reference`
+`verified-by: bravebot_tui::app::tests::summoning::a_definition_is_offered_and_picked_in_front_of_text`
+`verified-by: bravebot_tui::app::tests::summoning::a_second_pick_removes_the_first_marker_from_the_text_before_or_after_the_caret`
+`verified-by: bravebot_tui::app::tests::input_vi::escape_leaves_what_a_reference_was_offered_at_the_end_of_the_line_or_in_front_of_text`
+`verified-by: bravebot_ui_bridge::mentions::a_head_cut_from_the_middle_of_a_line_is_offered_the_file_and_a_space_offers_nothing`
+`verified-by: by-construction (the window's half is not a crate this workspace compiles; ui/scripts/mentions.test.mjs holds the splice of a file or directory picked in front of text to keeping the text, the gap, the caret after the gap or directly after a directory's slash, the escaped space and a caret inside a word, and ui/scripts/summons.test.mjs and ui/scripts/addressing.test.mjs hold a bot or a definition picked in front of text to replacing the word before the caret, keeping the tail and removing an earlier pick wherever its marker is; make check-ui runs them)`
+
 ## Known costs
 
 - **A turn begun with no line the box held reads no name.**

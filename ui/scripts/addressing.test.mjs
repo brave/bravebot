@@ -148,54 +148,93 @@ const empty = { made: 0, staged: [] }
 const atWords = (line) => line.split(/\s+/).filter((word) => word.startsWith('@'))
 
 test('picking a definition replaces the half-typed word with a marker that is not an @ word', () => {
-  const picked = staging.stageDefinition(empty, lantern, 'ask @lan', '@lan')
+  const picked = staging.stageDefinition(empty, lantern, 'ask @lan', 8, '@lan')
   assert.equal(picked.draft, 'ask [@lantern] ')
   assert.equal(picked.caret, picked.draft.length)
   assert.deepEqual(atWords(picked.draft), [])
   assert.deepEqual(picked.staging.staged, [{ marker: '[@lantern]', via: 'address', definition: lantern }])
   assert.deepEqual(staging.addressOf(staging.named(picked.staging, picked.draft)), lantern)
   assert.equal(staging.summonOf(staging.named(picked.staging, picked.draft)), null)
-  assert.equal(staging.stageDefinition(empty, lantern, 'no name here', '@lan'), null)
-  assert.equal(staging.stageDefinition(empty, lantern, 'ask lan', 'lan'), null)
+  assert.equal(staging.stageDefinition(empty, lantern, 'no name here', 12, '@lan'), null)
+  assert.equal(staging.stageDefinition(empty, lantern, 'ask lan', 7, 'lan'), null)
 })
 
 test('a second definition pick replaces the first, marker and all', () => {
-  const first = staging.stageDefinition(empty, lantern, 'ask @lan', '@lan')
-  const second = staging.stageDefinition(first.staging, reviewerDefinition, `${first.draft}or @rev`, '@rev')
+  const first = staging.stageDefinition(empty, lantern, 'ask @lan', 8, '@lan')
+  const second = staging.stageDefinition(first.staging, reviewerDefinition, `${first.draft}or @rev`, first.draft.length + 7, '@rev')
   assert.equal(second.draft, 'ask or [@reviewer] ')
   assert.deepEqual(second.staging.staged.map((item) => item.definition.name), ['reviewer'])
   assert.deepEqual(staging.addressOf(staging.named(second.staging, second.draft)), reviewerDefinition)
 })
 
 test('a bot pick replaces a definition pick, and a definition pick replaces a bot pick', () => {
-  const addressed = staging.stageDefinition(empty, lantern, 'ask @lan', '@lan')
-  const summoned = staging.stageSummon(addressed.staging, ada, `${addressed.draft}or @ad`, '@ad')
+  const addressed = staging.stageDefinition(empty, lantern, 'ask @lan', 8, '@lan')
+  const summoned = staging.stageSummon(addressed.staging, ada, `${addressed.draft}or @ad`, addressed.draft.length + 6, '@ad')
   assert.equal(summoned.draft, 'ask or [@Ada] ')
   assert.deepEqual(summoned.staging.staged.map((item) => item.via), ['summon'])
   assert.equal(staging.addressOf(staging.named(summoned.staging, summoned.draft)), null)
   assert.deepEqual(staging.summonOf(staging.named(summoned.staging, summoned.draft)), ada)
 
-  const back = staging.stageDefinition(summoned.staging, lantern, `${summoned.draft}then @lan`, '@lan')
+  const back = staging.stageDefinition(summoned.staging, lantern, `${summoned.draft}then @lan`, summoned.draft.length + 9, '@lan')
   assert.equal(back.draft, 'ask or then [@lantern] ')
   assert.deepEqual(back.staging.staged.map((item) => item.via), ['address'])
   assert.equal(staging.summonOf(staging.named(back.staging, back.draft)), null)
 })
 
+// A pick in front of text already in the box (ADDRESS-2, NAME-9). The faults these reject are
+// replacing the end of the draft instead of the word before the caret, dropping the text after the
+// caret, a missing or doubled gap space, the caret at the end of the draft, and taking an earlier
+// pick's marker off only where it is before the word.
+test('a definition picked in front of text replaces the word before the caret, keeps the tail and puts the caret after the gap', () => {
+  // Rejects: replacing the end of the draft, and a dropped tail.
+  const spaced = staging.stageDefinition(empty, lantern, '@lan explain this', 4, '@lan')
+  assert.equal(spaced.draft, '[@lantern] explain this')
+  // Rejects: the caret at the end of the draft.
+  assert.equal(spaced.caret, '[@lantern] '.length)
+  // Rejects: no gap, and a doubled gap above.
+  const tight = staging.stageDefinition(empty, lantern, '@lanexplain this', 4, '@lan')
+  assert.equal(tight.draft, '[@lantern] explain this')
+  assert.equal(tight.caret, '[@lantern] '.length)
+  assert.deepEqual(tight.staging.staged, [{ marker: '[@lantern]', via: 'address', definition: lantern }])
+  assert.equal(staging.stageDefinition(empty, lantern, '@lan explain this', 17, '@lan'), null)
+  const inside = staging.stageDefinition(empty, lantern, 'ask @lan then more', 8, '@lan')
+  assert.equal(inside.draft, 'ask [@lantern] then more')
+  assert.equal(inside.caret, 'ask [@lantern] '.length)
+})
+
+test('a definition picked in front of text takes an earlier pick off wherever its marker is, before the word or after the caret', () => {
+  const first = staging.stageDefinition(empty, lantern, 'x @lan', 6, '@lan')
+  // Rejects: removing the marker only from the text before the word.
+  const inTail = staging.stageDefinition(first.staging, reviewerDefinition, '@rev and [@lantern] more', 4, '@rev')
+  assert.equal(inTail.draft, '[@reviewer] and more')
+  assert.equal(inTail.caret, '[@reviewer] '.length)
+  assert.deepEqual(inTail.staging.staged.map((item) => item.definition.name), ['reviewer'])
+  // Rejects: removing it only from the tail.
+  const inHead = staging.stageDefinition(first.staging, reviewerDefinition, '[@lantern] see @rev and more', 19, '@rev')
+  assert.equal(inHead.draft, 'see [@reviewer] and more')
+  assert.equal(inHead.caret, 'see [@reviewer] '.length)
+  assert.deepEqual(inHead.staging.staged.map((item) => item.definition.name), ['reviewer'])
+  // A bot pick in the tail is taken off too, as the pick of the other kind is.
+  const bot = staging.stageSummon(first.staging, ada, '@ad then [@lantern]', 3, '@ad')
+  assert.equal(bot.draft, '[@Ada] then ')
+  assert.deepEqual(bot.staging.staged.map((item) => item.via), ['summon'])
+})
+
 test('a pick leaves drops, pastes and folded text staged', () => {
   const pasted = staging.stageText(empty, 'one\ntwo\nthree\nfour', 'see ', 4)
-  const picked = staging.stageDefinition(pasted.staging, lantern, `${pasted.draft}@lan`, '@lan')
+  const picked = staging.stageDefinition(pasted.staging, lantern, `${pasted.draft}@lan`, pasted.draft.length + 4, '@lan')
   assert.deepEqual(picked.staging.staged.map((item) => item.via), ['text', 'address'])
   assert.equal(picked.staging.made, pasted.staging.made)
 })
 
 test('a line with a definition picked waits for the running turn to end', () => {
-  const picked = staging.stageDefinition(empty, lantern, 'ask @lan', '@lan')
+  const picked = staging.stageDefinition(empty, lantern, 'ask @lan', 8, '@lan')
   assert.equal(route({}, staging.named(picked.staging, picked.draft)), 'queue')
   assert.equal(route({}, []), 'interject')
 })
 
 test('addressOf is null once the marker is deleted from the draft', () => {
-  const picked = staging.stageDefinition(empty, lantern, 'ask @lan', '@lan')
+  const picked = staging.stageDefinition(empty, lantern, 'ask @lan', 8, '@lan')
   const deleted = staging.withoutMarker(picked.draft, '[@lantern]')
   assert.equal(deleted, 'ask ')
   assert.equal(staging.addressOf(staging.named(picked.staging, deleted)), null)

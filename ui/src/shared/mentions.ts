@@ -23,11 +23,11 @@ export interface MentionEntry {
   marker: string | null
 }
 
-/** The bridge's answer to `mentions.offer` for one line and one cursor row. */
+/** The bridge's answer to `mentions.offer` for the text before the caret and one cursor row. */
 export interface MentionOffer {
   /** What follows the `@` of the last word while it is being typed, else `null`. */
   typed: string | null
-  /** The last word of the line, which a completion replaces. From the bridge, as the terminal's is. */
+  /** The last word of the text the offer was asked for, which a completion replaces. From the bridge, as the terminal's is. */
   word: string | null
   entries: MentionEntry[]
   /** NAME-7: whether Enter on the cursor's row completes the name rather than sending the line. */
@@ -52,13 +52,47 @@ export function definitionOf(entry: MentionEntry): { name: string; description: 
     : null
 }
 
+/** A draft and where the caret goes in it. */
+export interface Written {
+  draft: string
+  caret: number
+}
+
 /**
- * The draft with its last word replaced by the chosen entry. The rest of the sentence is kept,
- * a file gets a trailing space so the list closes, and a directory does not, so typing continues
- * into it. The word and the way the name is written are the bridge's, so a name holding a space
- * is completed to the escaped text the terminal writes and not to a different path.
+ * The text before the caret with its last `word` replaced by `written`, and the text after the
+ * caret kept as it was. The caret is the browser's `selectionStart`, which counts UTF-16 units as
+ * the draft's own indices do.
+ *
+ * Where nothing follows, a finished word gets the space that closes it and a directory (not
+ * `finished`) gets none, so the path goes on. Where text follows, a space keeps the word from
+ * running into it, the one already there where there is one. The caret goes after that space for a
+ * finished word and directly after a directory's slash. These are the terminal's rules
+ * (`Session::write_reference_word`).
  */
-export function acceptMention(line: string, entry: MentionEntry, word: string | null): string {
-  if (word === null || !word.startsWith('@') || !line.endsWith(word)) return line
-  return `${line.slice(0, line.length - word.length)}@${entry.written}${entry.directory ? '' : ' '}`
+export function writeReferenceWord(written: string, tail: string, finished: boolean): Written {
+  if (tail.length === 0) {
+    const draft = finished ? `${written} ` : written
+    return { draft, caret: draft.length }
+  }
+  // A character that reads as whitespace is one UTF-16 unit, so the caret steps over it as one.
+  const gap = /^\s/u.test(tail) ? '' : ' '
+  const caret = !finished ? written.length : gap === '' ? written.length + 1 : written.length + gap.length
+  return { draft: `${written}${gap}${tail}`, caret }
+}
+
+/**
+ * The draft with the `word` before the caret replaced by the chosen entry. The text after the
+ * caret is kept, a file gets the space that closes it, and a directory does not, so typing
+ * continues into it. The word and the way the name is written are the bridge's, so a name
+ * holding a space is completed to the escaped text the terminal writes and not to a different
+ * path.
+ *
+ * `null` where the text before the caret does not end in `word`, as when the offer was made for
+ * another draft or another caret, so nothing is spliced at the wrong place.
+ */
+export function acceptMention(draft: string, caret: number, entry: MentionEntry, word: string | null): Written | null {
+  const at = Math.max(0, Math.min(caret, draft.length))
+  const head = draft.slice(0, at)
+  if (word === null || !word.startsWith('@') || !head.endsWith(word)) return null
+  return writeReferenceWord(`${head.slice(0, head.length - word.length)}@${entry.written}`, draft.slice(at), !entry.directory)
 }

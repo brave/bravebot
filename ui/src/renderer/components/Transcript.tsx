@@ -610,15 +610,15 @@ export function Transcript({
     return true
   })
   /** Stage a bot picked from the `@` list to answer this message (MEMORY-14). */
-  const summon = useEvent((picked: SummonedBot, word: string | null) => {
+  const summon = useEvent((picked: SummonedBot, word: string | null, at: number) => {
     if (!live) return
-    const next = stageSummon(live.staging ?? EMPTY_STAGING, picked, draft, word)
+    const next = stageSummon(live.staging ?? EMPTY_STAGING, picked, draft, at, word)
     if (next) restage(live.handle, next)
   })
   /** Stage a definition picked from the `@` list to answer this message alone (ADDRESS-2). */
-  const address = useEvent((picked: AddressedDefinition, word: string | null) => {
+  const address = useEvent((picked: AddressedDefinition, word: string | null, at: number) => {
     if (!live) return
-    const next = stageDefinition(live.staging ?? EMPTY_STAGING, picked, draft, word)
+    const next = stageDefinition(live.staging ?? EMPTY_STAGING, picked, draft, at, word)
     if (next) restage(live.handle, next)
   })
   // The bots a message here may summon: every one in use but the one whose conversation this is.

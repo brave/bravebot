@@ -40,6 +40,65 @@ fn escape_leaves_what_a_slash_word_at_the_end_of_the_line_was_offered() {
     assert!(!session.completion_would_change_the_line());
 }
 
+/// The caret in NORMAL and VISUAL mode is on a character, so the character under it is the last one
+/// of the reference typed, at the end of a line and in front of text already in the box. A
+/// reference typed in full stays a finished name, and Enter on it still sends where the character
+/// under the caret would have been left out of the word (NAME-14). Escape does not move the caret
+/// off the space after the reference where text follows, and that space counts as before the
+/// caret, so nothing is offered until `h` puts the caret on the reference's last character. Rejects:
+/// the head read without the character under the caret, which turns `@README.md` into the
+/// half-typed `@README.m`.
+#[test]
+fn escape_leaves_what_a_reference_was_offered_at_the_end_of_the_line_or_in_front_of_text() {
+    let root = crate::testutil::scratch_dir("bravebot-vi-reference");
+    assert!(std::fs::create_dir_all(&root).is_ok(), "scratch");
+    assert!(
+        std::fs::write(root.join("README.md"), "text").is_ok(),
+        "a file"
+    );
+    for tail in ["", " explain this"] {
+        let mut session = editing_vis_way().in_workspace(&root);
+        type_line(&mut session, tail);
+        handle_key(&mut session, key(KeyCode::Home));
+        type_line(&mut session, "@README.md");
+        let offered = session.offered();
+        assert!(
+            matches!(&offered, crate::state::Offered::Files(entries) if entries.len() == 1),
+            "tail {tail:?}: {offered:?}"
+        );
+        assert!(!session.completion_would_change_the_line(), "tail {tail:?}");
+
+        handle_key(&mut session, key(KeyCode::Esc));
+        assert_eq!(session.vi_mode(), Some(crate::vim::Mode::Normal));
+        if !tail.is_empty() {
+            assert_eq!(
+                session.offered(),
+                crate::state::Offered::Nothing,
+                "the caret on the space after the reference, tail {tail:?}"
+            );
+            assert!(!session.completion_would_change_the_line());
+            handle_key(&mut session, key(KeyCode::Char('h')));
+        }
+        assert_eq!(session.offered(), offered, "NORMAL, tail {tail:?}");
+        assert!(
+            !session.completion_would_change_the_line(),
+            "NORMAL, tail {tail:?}"
+        );
+
+        handle_key(&mut session, key(KeyCode::Char('v')));
+        assert_eq!(
+            session.vi_mode(),
+            Some(crate::vim::Mode::Visual { lines: false })
+        );
+        assert_eq!(session.offered(), offered, "VISUAL, tail {tail:?}");
+        assert!(
+            !session.completion_would_change_the_line(),
+            "VISUAL, tail {tail:?}"
+        );
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// The other spelling of the same request. A terminal asked to disambiguate reports this chord
 /// where another sends the byte Escape already is, and which arrives is the terminal's choice
 /// rather than the person's: a binding answering one spelling reads as broken on the other machine.

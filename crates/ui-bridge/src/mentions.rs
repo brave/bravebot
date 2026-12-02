@@ -12,6 +12,10 @@ use std::path::{Path, PathBuf};
 
 /// What the window offers for `line`, with the cursor on row `cursor`.
 ///
+/// `line` is the text the offer is made for, and the window sends the draft up to its caret, so a
+/// name written in front of text already in the box is offered as it is at the end of one. The
+/// text after the caret is not sent, so it is neither read nor replaced.
+///
 /// `typed` is what follows the `@` of the last word, or null when the line is not being typed
 /// towards a name, which is what closes the list. `completes` is whether Enter on that row
 /// completes the name rather than sending the line (NAME-7).
@@ -150,6 +154,46 @@ mod tests {
         assert_eq!(answer["word"], "@My\\ Doc");
         assert_eq!(answer["entries"][0]["path"], "My Documents/");
         assert_eq!(answer["entries"][0]["written"], "My\\ Documents/");
+    }
+
+    /// The window sends the draft up to its caret, so a name written in front of text already in
+    /// the box is a head cut out of the middle of a line. It is answered as the end of a line is,
+    /// with the word the head ends in, and a head that ends in a space is offered nothing.
+    #[test]
+    fn a_head_cut_from_the_middle_of_a_line_is_offered_the_file_and_a_space_offers_nothing()
+    -> Result<(), String> {
+        let root = tempfile::Builder::new()
+            .prefix("bravebot-offer-head-")
+            .tempdir()
+            .map_err(|error| format!("a scratch project: {error}"))?;
+        std::fs::create_dir_all(root.path().join("src"))
+            .map_err(|error| format!("directory: {error}"))?;
+        std::fs::write(root.path().join("src/main.rs"), "")
+            .map_err(|error| format!("file: {error}"))?;
+        let line = "@src/ma explain this";
+        let (head, _) = line.split_at("@src/ma".len());
+        let answer = offer(root.path(), head, 0, || Ok(Vec::new()), Vec::new)
+            .map_err(|failure| failure.message)?;
+        assert_eq!(answer["typed"], "src/ma");
+        assert_eq!(answer["word"], "@src/ma");
+        assert_eq!(answer["entries"][0]["path"], "src/main.rs");
+        assert_eq!(answer["entries"][0]["written"], "src/main.rs");
+        assert_eq!(answer["completes"], true);
+
+        // Asked about the whole line, the last word is `this`, which names nothing: the reason
+        // the window sends the head.
+        let whole = offer(root.path(), line, 0, || Ok(Vec::new()), Vec::new)
+            .map_err(|failure| failure.message)?;
+        assert_eq!(whole["typed"], Value::Null);
+
+        // The caret after a space is not after a word.
+        let (spaced, _) = line.split_at("@src/ma ".len());
+        let none = offer(root.path(), spaced, 0, || Ok(Vec::new()), Vec::new)
+            .map_err(|failure| failure.message)?;
+        assert_eq!(none["typed"], Value::Null);
+        assert_eq!(none["word"], Value::Null);
+        assert_eq!(none["entries"], json!([]));
+        Ok(())
     }
 
     /// NAME-4: the window draws `shownPath`, not `path`, so a name holding a character that
