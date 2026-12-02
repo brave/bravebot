@@ -824,7 +824,7 @@ fn custom_profiles(path: &str, text: &str) -> Vec<String> {
 /// The commands that may ask for every feature, each by the file, the text that names it, how many
 /// times that text occurs in the file, and why it ships nothing. A command added to a build or a
 /// release is not in this list and is refused, so a new use is added here by name, with the reason.
-const MAY_ASK_FOR_ALL_FEATURES: [(&str, &str, usize, &str); 13] = [
+const MAY_ASK_FOR_ALL_FEATURES: [(&str, &str, usize, &str); 14] = [
     (
         "Makefile",
         "cargo clippy --all-targets --all-features -- -D warnings",
@@ -902,6 +902,12 @@ const MAY_ASK_FOR_ALL_FEATURES: [(&str, &str, usize, &str); 13] = [
         "all-features = true",
         1,
         "cargo-deny reads the dependency graph with every feature on and compiles nothing",
+    ),
+    (
+        "contrib/check-patched-crates.py",
+        "\"cargo\", \"metadata\", \"--format-version\", \"1\", \"--locked\", \"--all-features\"",
+        1,
+        "cargo metadata reads the dependency graph with every feature on, as cargo-deny does, and compiles nothing",
     ),
 ];
 

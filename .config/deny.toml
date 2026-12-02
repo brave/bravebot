@@ -12,7 +12,10 @@
 # a tool can decide. `make check-deps` first runs contrib/check-deny-reasons.py, which fails an
 # `ignore`, `skip`, `skip-tree` or `deny` entry that has no `reason`, and a licence exception that
 # has no comment. It then runs cargo-deny over the root graph and over the fuzz package's, which
-# is a workspace of its own.
+# is a workspace of its own. Between the two it runs contrib/check-patched-crates.py, which runs
+# the advisories check over the root graph with each `[patch.crates-io]` crate read as the
+# crates.io crate it copies, with this file as the policy, and compares each such crate with the
+# published .crate recorded in third_party/README.md.
 
 [graph]
 # The feature set clippy is run under here, and the widest one anything ships with. A

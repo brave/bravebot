@@ -165,6 +165,19 @@ declined. The tree is copied from it to a `.plugin-staging-*` directory in `~/.b
 listing is built, so what is listed and installed is the copy. A local path is copied to the same
 kind of directory without a clone.
 
+The copy does not follow a link that is put in place of an entry after the entry was read. Where the
+platform has `openat`, the source directory is opened without following a link, and each entry is
+opened relative to the descriptor of the directory that holds it, again without following a link.
+The type of an entry is the type of the opened descriptor, so a regular file is copied, a directory is
+descended into, and anything else (a link, a FIFO, a device, a socket, or an entry that changed kind
+after it was listed) is not copied, is not read, and is listed in `Staged::skipped`. Each directory and
+file of the copy is created new inside a directory the copy made, so a link planted in the staging
+directory is not followed either. The manifest, the link check and the part check are made again on the
+copy, and the listing, the hooks and servers lists and the digest are built from that read. A manifest
+rewritten after the first read therefore does not make the listing name parts the copy does not hold.
+Where the platform has no `openat` the tree is copied by path, and a link swapped in after its entry
+was read is followed.
+
 The staged bytes are untrusted content. Nothing in them is read by the driver or the planner before the
 person has seen what [PLUGIN-4](#PLUGIN-4) lists, and the listing is built by a reader that parses the
 manifest and the parts as data. No part of the staged tree is executed, loaded or followed to decide what
@@ -197,6 +210,10 @@ for the person.
 `verified-by: bravebot_agent::plugin_git::safety_tests::planted_source_tests::git_is_never_run_inside_the_tree_and_the_tree_holds_no_git_directory`
 `verified-by: bravebot_agent::plugin_git::safety_tests::planted_source_tests::nothing_in_the_cloned_tree_runs_before_the_listing_and_a_link_is_not_copied`
 `verified-by: bravebot_agent::plugin_git::safety_tests::planted_source_tests::a_cloned_link_in_a_part_leaving_the_plugin_is_refused_and_leaves_nothing`
+`verified-by: bravebot_agent::plugins::a_file_swapped_for_a_link_after_it_is_read_is_not_copied_through_the_link`
+`verified-by: bravebot_agent::plugins::a_directory_swapped_for_a_link_after_it_is_read_is_not_copied_through_the_link`
+`verified-by: bravebot_agent::plugins::a_file_swapped_for_a_fifo_after_it_is_read_is_skipped_and_not_waited_on`
+`verified-by: bravebot_agent::plugins::a_manifest_rewritten_after_it_is_read_is_listed_from_the_copy`
 `verified-by: bravebot_agent::plugin_git::safety_tests::environment_tests::variables_that_select_code_set_in_the_persons_environment_do_not_reach_the_clone`
 `verified-by: bravebot_agent::plugin_git::safety_tests::environment_tests::a_template_directory_in_the_persons_environment_is_not_used_by_the_clone`
 `verified-by: bravebot_tui::plugin_command::a_git_url_is_put_in_the_fetch_prompt_with_its_host_apart_and_a_no_ends_it`
@@ -736,11 +753,24 @@ work lands, in the same commit as the code.
 - A confined stage may write the system temporary directory ([SANDBOX-30](sandboxing.md#SANDBOX-30)),
   so a stage running at the same time as a clone can write in the clone's directory. The clone's own
   settings that matter for what runs are on its command line, which a file there does not outrank, and
-  the copy that is listed and installed is made after the clone ends. Settings only a file could carry
+  the copy that is listed and installed is made after the clone ends. A writer in that directory while
+  the copy runs (or in a local source directory) cannot make the copy follow a link: each entry is
+  opened without following a link and its type is read from the opened descriptor, so a link or a
+  directory swapped in after its entry was read is skipped and its target is not copied. Where the
+  platform has no `openat` the copy is by path and a swap in that window is followed. The fetch itself
+  is not covered by this. Settings only a file could carry
   (for example `core.sshCommand` in the clone's git directory) are not protected during the fetch. A
   person who needs that closed runs the install with no other stage running. Moving the clone outside
   every directory a stage may write would need a directory under the state directory, which
   [PLUGIN-3](#PLUGIN-3) excludes.
+- Some reads of a plugin are by path. The first `plugin::read`, the link check and the part check
+  of the source run before the copy and race with it, which is why the same three run again on the copy
+  and the listing comes from that second read. The second read, the link check, the digest and the
+  hooks and servers lists read the staged tree by path. That directory is made inside the state
+  directory by this account's own staging and holds no link, so only a writer running as the same
+  account could race those reads. The copy itself is by path on a platform with no `openat`, where a
+  link swapped in after its entry was read is followed. On Windows the copy is by path and no test
+  covers it.
 - An `https` URL is a git source only when its path ends in `.git`, because deciding otherwise would
   take a request before the host question. A host that serves git at another path is reached with an
   `ssh` URL or with `.git` added.

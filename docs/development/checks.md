@@ -542,8 +542,20 @@ since `fuzz/` is a workspace of its own, and that package's lockfile does not fo
 on its own ([fuzzing.md](fuzzing.md#the-lockfile)). It also fails an exception in `.config/deny.toml` that has no
 `reason`, or a licence exception with no comment, since cargo-deny takes no `reason` on one, which
 [../../contrib/check-deny-reasons.py](../../contrib/check-deny-reasons.py) decides before
-cargo-deny is built. CI runs this same target on a pull request that touches a manifest, the
-lockfile or `.config/deny.toml`, on main, and once a day, since an advisory arrives without a commit.
+cargo-deny is built. A `[patch.crates-io]` crate under `third_party/` is a path crate to Cargo, so cargo-deny
+looks up nothing for it in that run. [../../contrib/check-patched-crates.py](../../contrib/check-patched-crates.py)
+runs the advisories check again with each such crate read as the crates.io crate it copies, so an
+advisory, an unmaintained notice or a yank against that name and version fails. It also unpacks the
+published `.crate` whose sha256 [third_party/README.md](../../third_party/README.md) records, and fails on a
+file that differs from it or is missing from the copy and that
+[third_party/published-differences.toml](../../third_party/published-differences.toml) does not list, on a
+list entry that matches nothing, and on a file the README section and the list do not both name. It reads
+the `.crate` from Cargo's registry cache and downloads it where the cache has none, as CI does, so the
+first run on a machine with no cache needs the network. Its selftest runs first. The check covers this
+repository's own CI. GitHub's dependency graph does not list these crates, and Renovate does not update
+them, so neither raises an alert for them. CI runs this same target on a pull request that touches a
+manifest, the lockfile or `.config/deny.toml`, or anything under `third_party/`, on main, and once a day,
+since an advisory arrives without a commit.
 `make check-reviewdog` is the [security scan](security-scan.md). It does not count findings in a
 file under `third_party/`, in either mode, and prints how many it left out. Those crates are
 upstream code kept close to the published release ([third_party/README.md](../../third_party/README.md)),
