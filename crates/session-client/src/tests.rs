@@ -6,6 +6,16 @@
 //! The client against bridges written as transports, including ones that answer from inside the
 //! write, and its limits and deadlines.
 
+#![expect(
+    clippy::panic,
+    clippy::expect_used,
+    reason = "a test fails by panicking"
+)]
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "the helpers take a fresh JSON value each call"
+)]
+
 use std::future::Future;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -132,7 +142,8 @@ impl Transport for Bridge {
                 ));
             }
             "session.view.resync" => {
-                let retained = self.capability["retainedRows"].as_u64().unwrap() as usize;
+                let retained =
+                    usize::try_from(self.capability["retainedRows"].as_u64().unwrap()).unwrap();
                 let rows = self.rows.lock().unwrap().clone();
                 let kept = rows[rows.len().saturating_sub(retained)..].to_vec();
                 let omitted = rows.len() - kept.len();
@@ -186,14 +197,18 @@ fn a_missed_update_is_recovered_and_the_updates_after_it_leave_what_a_later_snap
     let view = session.view().unwrap();
     assert_eq!(view.ended, None);
     let rows = bridge.rows.lock().unwrap();
-    let retained = contract_capability()["retainedRows"].as_u64().unwrap() as usize;
+    let retained =
+        usize::try_from(contract_capability()["retainedRows"].as_u64().unwrap()).unwrap();
     let held: Vec<Value> = view
         .rows
         .iter()
         .map(|row| serde_json::to_value(&**row).unwrap())
         .collect();
     assert_eq!(held, rows[rows.len() - retained..].to_vec());
-    assert_eq!(view.omitted as usize, rows.len() - retained);
+    assert_eq!(
+        usize::try_from(view.omitted).unwrap(),
+        rows.len() - retained
+    );
     assert_eq!(view.sequence, 400);
 }
 
@@ -509,6 +524,16 @@ fn a_request_whose_write_failed_leaves_no_deadline_behind_to_close_the_connectio
     assert!(!client.closed());
 }
 
+/// Unparks the thread that waits on it, and counts how often it is woken.
+struct Unpark(std::thread::Thread, AtomicUsize);
+
+impl std::task::Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.unpark();
+    }
+}
+
 /// The futures the client returns can move to another thread, which a platform's executor needs,
 /// and one settles there when the answer is read on this one.
 #[test]
@@ -529,13 +554,6 @@ fn the_operations_are_futures_another_thread_can_run() {
     sendable(&session.cancel(None));
     sendable(&session.close());
 
-    struct Unpark(std::thread::Thread, AtomicUsize);
-    impl std::task::Wake for Unpark {
-        fn wake(self: Arc<Self>) {
-            self.1.fetch_add(1, Ordering::SeqCst);
-            self.0.unpark();
-        }
-    }
     let sending = session.clone();
     let (waiting, pending) = std::sync::mpsc::channel();
     let runner = std::thread::spawn(move || {

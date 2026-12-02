@@ -10,6 +10,16 @@
 //! the steps). The server's lines reach the client in reads the scenario does not control, so each
 //! scenario is played under several splittings of its bytes and must give the same result.
 
+#![expect(
+    clippy::panic,
+    clippy::expect_used,
+    reason = "a test fails by panicking"
+)]
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "each call is started with its own arguments"
+)]
+
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
@@ -124,7 +134,7 @@ fn value<T: serde::Serialize>(result: Result<T, ClientError>) -> Result<Done, Cl
 fn resolve(value: &Value, ids: &HashMap<String, Value>) -> Value {
     match value {
         Value::String(text) if text.starts_with('$') => ids
-            .get(&text[1..])
+            .get(text.trim_start_matches('$'))
             .cloned()
             .unwrap_or_else(|| panic!("the scenario refers to unbound request {text}")),
         Value::Array(items) => Value::Array(items.iter().map(|item| resolve(item, ids)).collect()),
@@ -258,6 +268,10 @@ fn is_message_id(id: &str) -> bool {
 }
 
 /// Play one scenario under one chunking, panicking with the step that failed.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per kind of step, as the fixtures' README lists them"
+)]
 pub(crate) fn play(scenario: &Value, chunking: Chunking) {
     let name = scenario["name"].as_str().unwrap();
     let recorder = Arc::new(Recorder::default());
@@ -265,7 +279,12 @@ pub(crate) fn play(scenario: &Value, chunking: Chunking) {
         .into_iter()
         .map(|id| Workspace {
             id: id.into(),
-            name: format!("{}{}", id[..1].to_uppercase(), &id[1..]),
+            name: id
+                .chars()
+                .take(1)
+                .flat_map(char::to_uppercase)
+                .chain(id.chars().skip(1))
+                .collect(),
             directory: format!("/{id}"),
         })
         .collect();

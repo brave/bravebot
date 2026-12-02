@@ -380,9 +380,11 @@ impl State {
             return;
         }
         let id = self.next_id + 1;
-        let Ok(line) =
-            serde_json::to_string(&json!({ "id": id, "method": method, "params": params }))
-        else {
+        let mut request = Map::new();
+        request.insert("id".into(), json!(id));
+        request.insert("method".into(), json!(method));
+        request.insert("params".into(), params);
+        let Ok(line) = serde_json::to_string(&request) else {
             let error = ClientError::rejected("bad_request", "the parameters cannot be written");
             effects.refusals.push((complete, error));
             return;
@@ -913,11 +915,11 @@ impl Shared {
             waker.wake();
         }
         for write in effects.writes.drain(..) {
-            self.write(write);
+            self.write(&write);
         }
     }
 
-    fn write(self: &Arc<Self>, write: Write) {
+    fn write(self: &Arc<Self>, write: &Write) {
         // A request the connection's end has already failed is not written: its caller has been
         // told it may not have happened, and the host is not to act on it.
         if !lock(&self.state).waiting.contains_key(&write.id) {
@@ -1352,6 +1354,10 @@ impl Client {
     }
 
     /// Open a fresh session in a configured workspace. An unknown id is refused without sending.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each step runs as a completion inside the one before it, in the order the answers arrive"
+    )]
     pub async fn create_session(&self, workspace: &str) -> Result_<Session> {
         let Some(directory) = self
             .shared
@@ -1801,14 +1807,12 @@ impl Session {
     /// Close the session. The view is detached; whether the worker stopped and the record was
     /// saved stay unknown.
     pub async fn close(&self) -> Result_<CloseOutcome> {
-        let cell = self.cell.clone();
-        let id = self.id.clone();
-        let reply: Reply<Result_<CloseOutcome>> = reply_close(self, cell, id);
-        reply.await
+        reply_close(self).await
     }
 }
 
-fn reply_close(session: &Session, cell: Cell, id: String) -> Reply<Result_<CloseOutcome>> {
+fn reply_close(session: &Session) -> Reply<Result_<CloseOutcome>> {
+    let (cell, id) = (session.cell.clone(), session.id.clone());
     let (answer, reply) = reply::channel();
     session.shared.with(|state, effects| {
         let params = lock(&cell).params(json!({}));

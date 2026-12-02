@@ -413,6 +413,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn an_event_session_that_is_not_a_string_and_a_response_without_an_answer_are_faults() {
         assert!(decode_incoming(json!({"event": "x", "session": null})).is_err());
         assert!(decode_incoming(json!({"id": 1})).is_err());

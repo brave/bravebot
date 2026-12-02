@@ -199,6 +199,7 @@ mod tests {
     /// The recording, played through the real client, joins its session from the snapshot,
     /// carries the quarantined row and the question whole, and takes the answer to the question.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_recording_played_through_the_client_shows_its_session_and_takes_an_answer() {
         let player = Player::new(ONE_TURN, Options::default()).unwrap();
         let instance = now(player.client.instance()).unwrap().unwrap();

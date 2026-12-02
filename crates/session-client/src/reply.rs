@@ -76,6 +76,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_reply_waits_until_its_answer_is_set_and_hands_back_the_waiting_tasks_waker() {
         let (answer, mut reply) = channel();
         let count = Arc::new(Count(AtomicUsize::new(0)));
