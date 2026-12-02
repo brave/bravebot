@@ -1740,12 +1740,20 @@ directory the delegate was given, so a directory or a link a program put at that
 alone, and goes with the session's directory when the session ends.
 What one delegate wrote is not there for a delegate that starts after it ends.
 
-Ending the session waits a quarter of a second at most for the directory to go. The removal runs on
+Ending the session waits a quarter of a second at most for the directory to go, and for the
+directory of its temporary checkouts ([CHECKOUT-6](checkouts.md#CHECKOUT-6)), which is waited for
+once as a whole and not once per checkout. The removal runs on
 a thread of its own that keeps the directory's lock until it has finished, so a directory too large
 to go in that time is still being removed while the process runs, and a session opening beside it
 does not take it for a leftover ([TRUST-25](#TRUST-25)). If the process ends first, what remains is
 what a killed session leaves, and the next session to open takes it. On Windows, where nothing takes
 what a session leaves, ending the session waits for the whole removal.
+
+The checkouts a session with no state directory made ([CHECKOUT-6](checkouts.md#CHECKOUT-6)) are
+in a directory of their own, which goes the same way: the `worktrees/<id>/` entry of each checkout is
+removed first, and then that directory, with every checkout in it, is removed under the same bound
+and not one checkout after another. What is left when the process ends is a
+directory that no entry in the person's repository names.
 
 **Why.** A resume can come days later, and bytes surviving that gap are a cache nothing evicts.
 There is nothing to reconstruct anyway, since the name carries what tells one directory from its
@@ -1753,7 +1761,8 @@ neighbours rather than the session's identifier. What a cleared context wrote is
 session after it should find lying there either.
 
 **Why the wait is bounded.** A directory can hold a large tree, and a person leaving should not wait
-on removing one. The sweep ([TRUST-25](#TRUST-25)) already takes a directory whose session is gone,
+on removing one, or the trees of several checkouts one after another. The sweep
+([TRUST-25](#TRUST-25)) already takes a directory whose session is gone,
 so handing it the remainder adds no way for one to be left that a killed session did not already
 have.
 
@@ -1766,6 +1775,8 @@ behind, and there is no ordering to get right between removing it and still bein
 `verified-by: bravebot_agent::scratch::ending_a_session_does_not_wait_for_a_directory_that_is_slow_to_go`
 `verified-by: bravebot_agent::scratch::leaving_waits_for_a_directory_that_goes_quickly`
 `verified-by: bravebot_agent::scratch::a_directory_being_removed_stays_held_until_it_is_gone`
+`verified-by: bravebot_agent::workspace::checkouts::leaving_does_not_wait_for_a_temporary_checkout_that_is_slow_to_go`
+`verified-by: bravebot_agent::workspace::checkouts::no_entry_names_a_checkout_that_is_gone_when_the_removal_stops`
 `verified-by: bravebot_agent::scratch::no_two_sessions_are_given_the_same_directory`
 `verified-by: bravebot_agent::scratch::a_delegate_directory_is_removed_when_the_delegate_panics`
 `verified-by: bravebot_agent::scratch::a_delegate_directory_replaced_by_a_link_is_not_followed_when_the_delegate_ends`
@@ -2483,7 +2494,10 @@ On Unix, [CHECKOUT-16](checkouts.md#CHECKOUT-16) sweeps delegates' checkouts und
 the state directory with a lock of the same kind, taken as each is created, removing one that no
 session record for its workspace lists and no running session holds. It takes only a directory
 named `c` and digits, not a link, owned by the account that owns `checkouts/<key>` and at the mode
-a claimed checkout is left at, and it leaves every other name and every one it cannot lock.
+a claimed checkout is left at, and it leaves every other name and every one it cannot lock. The
+directory of the checkouts a session with no state directory made
+([CHECKOUT-6](checkouts.md#CHECKOUT-6)) is one of the directories this build names, so a killed
+session's is removed whole, with whatever of its checkouts was left.
 
 A session waits a second at most for its own directory's lock. One that cannot have it by then, or
 on a file system that refuses a lock on a directory, keeps its directory at `1700`, which is as
@@ -2527,6 +2541,7 @@ large as whatever a turn unpacked there, and nothing in the opening session need
 `verified-by: bravebot_agent::scratch::the_temporary_directory_is_swept_once_and_then_only_the_accounts_own`
 `verified-by: bravebot_agent::scratch::a_directory_nothing_holds_is_taken_for_a_leftover`
 `verified-by: bravebot_agent::scratch::a_checkouts_directory_nothing_holds_is_taken_for_a_leftover`
+`verified-by: bravebot_agent::scratch::a_half_removed_checkouts_directory_is_taken_for_a_leftover`
 `verified-by: bravebot_agent::scratch::a_live_sessions_directory_is_left_alone`
 `verified-by: bravebot_agent::scratch::a_directory_still_being_made_is_left_alone`
 `verified-by: bravebot_agent::scratch::another_accounts_directory_is_left_alone`
