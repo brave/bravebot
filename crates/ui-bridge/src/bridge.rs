@@ -17,13 +17,14 @@ use crate::emit::{Emitter, Listener};
 use crate::project_questions::Questions;
 use crate::protocol::{ErrorCode, Event, Failure, Request};
 use crate::running::{Mcp, Running, State};
-use crate::standing::{Settlement, StandingDefinition};
+use crate::standing::{Asked, Settlement, StandingDefinition};
 use crate::turn::{BridgeConfirmer, BridgeReporter, BridgeSink, Kind, Reply};
 use crate::view::Acting;
 use crate::{store, wire};
 use bravebot_agent::confirm::Decision;
 use bravebot_agent::conversation::Address;
 use bravebot_agent::report::Reporter;
+use bravebot_agent::standing_definition::Unusable;
 use bravebot_agent::trusted;
 use bravebot_agent::turn::{self as agent_turn, Task, TurnError};
 use bravebot_agent::workspace::WorkspaceError;
@@ -103,9 +104,9 @@ struct Open {
     /// [MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
     ///
     /// Taken from a `turn.send` the desktop's main process named a bot's definition in, or settled
-    /// from the session's record or the `agent` setting by the first turn. It is read for a turn
-    /// the bridge starts on its own, such as a loop's tick or the fire of a watch, which has no
-    /// request to carry one.
+    /// from a person's pick, the session's record or the `agent` setting by the first turn. It is
+    /// read for a turn the bridge starts on its own, such as a loop's tick or the fire of a watch,
+    /// which has no request to carry one.
     standing: StandingDefinition,
     /// What the next turn asks before it acts. Asking whenever a session opens, a resume or a fork
     /// included, since a mode is never read from a record (MODE-10), unless the person's own
@@ -549,6 +550,7 @@ impl Bridge {
             "session.sandbox" => self.set_sandbox_mode(request),
             "session.limit" => self.session_limit(request),
             "session.variant" => self.session_variant(request),
+            "session.agent" => self.session_agent(request),
             "session.rewind" => self.rewind_session(request),
             "session.note" => self.note_session(request),
             "session.folders.list" | "session.folders.add" | "session.folders.close" => {
@@ -2298,6 +2300,54 @@ impl Bridge {
         crate::variant::apply(choice, word, &mut open.variant, &model, &offered)
     }
 
+    /// Read, pick or clear the definition the session's turns are to stand under, as `--agent` names
+    /// one in the terminal (ADDRESS-3).
+    ///
+    /// A read is answered while a turn runs. A picked name is checked here against the set a turn
+    /// starting now would resolve. The first turn matches it again, since the file can change
+    /// between the two (ADDRESS-5).
+    fn session_agent(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        let asked = Asked::of(request)?;
+        self.reap(&handle);
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        // A running turn holds the state, so nothing here waits for it.
+        let id = open
+            .state
+            .try_lock()
+            .ok()
+            .and_then(|state| state.handle.as_ref().map(|handle| handle.id().to_string()));
+        // The setting is not applied to a bot's chat, so it is not answered for one either.
+        let bots_chat = crate::bots::is_a_bots_chat(&open.project, id.as_deref());
+        let configured = settings.agent().filter(|_| !bots_chat);
+        let mut standing = open.standing.clone();
+        if asked != Asked::Read {
+            standing.may_pick(open.running.is_some(), bots_chat)?;
+        }
+        match asked {
+            Asked::Read => {}
+            Asked::Clear => standing.picked = None,
+            Asked::Pick(name) => {
+                let (_, config) = chosen_for_session(None, open, self.settings.as_deref())?;
+                refuse_unresolved(open, &settings, &config, &name)?;
+                standing.picked = Some(name);
+            }
+        }
+        let offered: Vec<String> = offered_definitions(open, self.settings.as_deref())
+            .into_iter()
+            .map(|row| row.path)
+            .collect();
+        let answer = standing.answer(configured, &offered);
+        if let Some(open) = self.open.get_mut(&handle) {
+            open.standing = standing;
+        }
+        Ok(answer)
+    }
+
     /// Choose the sandbox mode the session's next turn runs its programs under.
     ///
     /// `strict` or `workspace-write`: a window says a program is unconfined only on the card for one
@@ -2460,9 +2510,9 @@ impl Bridge {
 
         let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
         // The definition the session stands under, kept so a turn with no request behind it is
-        // addressed too. A bot's name wins over the recorded one and the `agent` setting's
-        // (MEMORY-10). Settled here and not when the chat opened, because the set depends on the
-        // trust answer (ADDRESS-5).
+        // addressed too. A bot's name wins over a picked one, the recorded one and the `agent`
+        // setting's (MEMORY-10). Settled here and not when the chat opened, because the set depends
+        // on the trust answer (ADDRESS-5).
         let mut standing = open.standing.clone();
         let settled = match named {
             Some(name) => {
@@ -5589,10 +5639,31 @@ fn resolved_definitions(
     ))
 }
 
-/// Settle `standing` for `open` from the name its record carries, or from the person's `agent`
-/// setting where it carries none (ADDRESS-13), unless a turn has settled it already, and answer with
-/// what to tell the person. The set is resolved only where there is a name to match. A definition
-/// whose model cannot be used refuses the turn (ADDRESS-11).
+/// Refuse `name` where it is not among the definitions a turn in `open` would resolve now, in the
+/// terminal's words for an unknown `--agent`. A definition whose model cannot be used is not refused
+/// here: the turn refuses it, so the person may fix the file first (ADDRESS-11).
+fn refuse_unresolved(
+    open: &Open,
+    settings: &Settings,
+    config: &Config,
+    name: &str,
+) -> Result<(), Failure> {
+    let state = open
+        .state
+        .lock()
+        .map_err(|_| Failure::new(ErrorCode::Internal, "session state is poisoned"))?;
+    let definitions = resolved_definitions(open, settings, &state)?;
+    match bravebot_agent::standing_definition::definition_named(config, &definitions, name) {
+        Err(Unusable::Missing(why)) => Err(Failure::bad_request(why)),
+        Ok(_) | Err(Unusable::Refused(_)) => Ok(()),
+    }
+}
+
+/// Settle `standing` for `open` from the name a person picked, else the name its record carries,
+/// else the person's `agent` setting (ADDRESS-13), unless a turn has settled it already, and answer
+/// with what to tell the person. The set is resolved only where there is a name to match. A
+/// definition whose model cannot be used refuses the turn (ADDRESS-11), and so does a picked name
+/// that matches nothing.
 ///
 /// The setting is not applied to a bot's chat. The first turn there can be a loop's tick, which
 /// names no definition, and the chat is the bot's whatever the setting says (MEMORY-10).
@@ -5606,7 +5677,8 @@ fn settle_standing(
         return Ok(None);
     }
     let mut configured = settings.agent();
-    let definitions = if standing.recorded.is_some() || configured.is_some() {
+    let named = standing.picked.is_some() || standing.recorded.is_some() || configured.is_some();
+    let definitions = if named {
         let state = open
             .state
             .lock()

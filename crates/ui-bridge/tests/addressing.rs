@@ -1446,6 +1446,297 @@ fn a_first_tick_in_a_bots_chat_does_not_take_the_agent_setting() {
     assert!(asked_with(&asked, "PROJECT-TURN").contains("addressed this turn to harbour"));
 }
 
+impl Window {
+    /// Ask `session.agent`, to read where `params` is empty and to pick or clear where it has a name.
+    fn agent(&mut self, params: Value) -> Value {
+        let mut params = params;
+        params["session"] = json!(self.session);
+        self.call("session.agent", params)
+    }
+}
+
+/// ADDRESS-3, ADDRESS-10: every turn of a chat runs under the definition a person picked for it, a
+/// loop's tick included. It beats the `agent` setting, the record names it, the person is told once,
+/// and a resume keeps it.
+#[test]
+fn a_picked_definition_runs_every_turn_and_is_recorded() {
+    let scratch = Scratch::new("bridge-addressing-picked");
+    scratch.define("harbour");
+    scratch.define_for("lantern", OTHER_PURPOSE);
+    scratch.define("Lantern-Big");
+    set_agent_in(&scratch.home(), "lantern");
+    let (endpoint, received) = stub_service();
+    let mut window = Window::open(&scratch, &endpoint);
+
+    let before = window.agent(json!({}));
+    // Beside the definitions that come with the program.
+    let offered: Vec<&Value> = before["ok"]["offered"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|name| {
+            ["harbour", "lantern", "Lantern-Big"]
+                .iter()
+                .any(|n| name == n)
+        })
+        .collect();
+    assert_eq!(offered, ["harbour", "lantern"], "{before}");
+    assert_eq!(before["ok"]["definition"], "lantern", "{before}");
+    assert_eq!(before["ok"]["source"], "setting", "{before}");
+    assert_eq!(before["ok"]["fixed"], false, "{before}");
+    let picked = window.agent(json!({"name": "harbour"}));
+    assert_eq!(picked["ok"]["definition"], "harbour", "{picked}");
+    assert_eq!(picked["ok"]["source"], "chosen", "{picked}");
+    assert_eq!(picked["ok"]["fixed"], false, "{picked}");
+    assert_eq!(picked["ok"]["offered"], before["ok"]["offered"], "{picked}");
+
+    let done = window.turn(json!({"prompt": "FIRST-TURN"}));
+    assert_eq!(
+        done["data"]["address"],
+        json!({"definition": "harbour", "standing": true}),
+        "{done}"
+    );
+    let id = done["data"]["id"].as_str().expect("an id").to_string();
+    let told = window.told_of_agent();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["definition"], "harbour");
+    assert_eq!(told[0]["source"], "chosen");
+    let notice = told[0]["notice"].as_str().unwrap_or_default();
+    assert!(
+        notice.contains("every turn is addressed to harbour") && !notice.contains("setting"),
+        "{told:?}"
+    );
+    window.turn(json!({"prompt": "SECOND-TURN"}));
+    first_tick(&mut window, "TICKED-TURN");
+    assert!(window.told_of_agent().is_empty(), "it was said twice");
+    let after = window.agent(json!({}));
+    assert_eq!(after["ok"]["definition"], "harbour", "{after}");
+    assert_eq!(after["ok"]["source"], "chosen", "{after}");
+    assert_eq!(after["ok"]["fixed"], true, "{after}");
+    assert_eq!(recorded_agent(&scratch, &id), "harbour");
+
+    let session = window.session.clone();
+    window.call("session.close", json!({"session": session}));
+    drop(window);
+    let mut window = Window::reopen(&scratch, &endpoint, &id);
+    window.turn(json!({"prompt": "RESUMED-TURN"}));
+    let asked = requests(&received);
+    for prompt in ["FIRST-TURN", "SECOND-TURN", "TICKED-TURN", "RESUMED-TURN"] {
+        let body = asked_with(&asked, prompt);
+        assert!(
+            body.contains("addressed this turn to harbour") && !offers(body, "write_file"),
+            "{prompt} did not run under the picked definition: {body}"
+        );
+    }
+}
+
+/// ADDRESS-3: a loop's tick that is the chat's first turn settles it on the pick, though the request
+/// the bridge makes for the tick names no definition.
+#[test]
+fn a_loops_tick_settles_a_fresh_chat_on_the_picked_definition() {
+    let scratch = Scratch::new("bridge-addressing-picked-tick");
+    scratch.define("harbour");
+    let (endpoint, received) = stub_service();
+    let mut window = Window::open(&scratch, &endpoint);
+    let picked = window.agent(json!({"name": "harbour"}));
+    assert!(picked.get("ok").is_some(), "{picked}");
+
+    first_tick(&mut window, "TICKED-TURN");
+    let asked = requests(&received);
+    let body = asked_with(&asked, "TICKED-TURN");
+    assert!(
+        body.contains("addressed this turn to harbour") && !offers(body, "write_file"),
+        "the tick did not run under the picked definition: {body}"
+    );
+}
+
+/// ADDRESS-3: a reopened chat may pick before its next turn, and the pick replaces the recorded
+/// name, as `--agent` with a resume does. A cleared pick gives the recorded name back.
+#[test]
+fn a_pick_on_a_reopened_chat_replaces_the_recorded_definition() {
+    let scratch = Scratch::new("bridge-addressing-picked-record");
+    scratch.define("harbour");
+    scratch.define_for("lantern", OTHER_PURPOSE);
+    let (endpoint, received) = stub_service();
+    let id = started_under(&scratch, &endpoint, "harbour");
+    let mut window = Window::reopen(&scratch, &endpoint, &id);
+
+    let read = window.agent(json!({}));
+    assert_eq!(read["ok"]["definition"], "harbour", "{read}");
+    assert_eq!(read["ok"]["source"], "recorded", "{read}");
+    window.agent(json!({"name": "lantern"}));
+    let cleared = window.agent(json!({"name": null}));
+    assert_eq!(cleared["ok"]["definition"], "harbour", "{cleared}");
+    assert_eq!(cleared["ok"]["source"], "recorded", "{cleared}");
+    let picked = window.agent(json!({"name": "lantern"}));
+    assert_eq!(picked["ok"]["source"], "chosen", "{picked}");
+
+    window.turn(json!({"prompt": "PICKED-TURN"}));
+    let asked = requests(&received);
+    assert!(asked_with(&asked, "PICKED-TURN").contains("addressed this turn to lantern"));
+    assert_eq!(recorded_agent(&scratch, &id), "lantern");
+}
+
+/// ADDRESS-3: a pick is refused once the first turn has settled the chat, whether the chat stands
+/// under a definition or under none, and the turns after it are unchanged.
+#[test]
+fn a_pick_after_the_first_turn_is_refused() {
+    let scratch = Scratch::new("bridge-addressing-picked-late");
+    scratch.define("harbour");
+    scratch.define_for("lantern", OTHER_PURPOSE);
+    let (endpoint, received) = stub_service();
+
+    for (first, prompt) in [(Some("harbour"), "UNDER-ONE"), (None, "UNDER-NONE")] {
+        let mut window = Window::open(&scratch, &endpoint);
+        if let Some(first) = first {
+            window.agent(json!({"name": first}));
+        }
+        window.turn(json!({"prompt": "SETTLING-TURN"}));
+        // The worker clears the running turn just after it says it ended, so that refusal, which is
+        // another code, is waited out.
+        for name in [json!("lantern"), Value::Null] {
+            let deadline = std::time::Instant::now() + PATIENCE;
+            let refused = loop {
+                let refused = window.agent(json!({"name": name}));
+                if refused["error"]["code"] != "turn_in_flight"
+                    || std::time::Instant::now() > deadline
+                {
+                    break refused;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+        }
+        let read = window.agent(json!({}));
+        assert_eq!(read["ok"]["definition"], json!(first), "{read}");
+        assert_eq!(read["ok"]["fixed"], true, "{read}");
+        let done = window.turn(json!({"prompt": prompt}));
+        let address = first.map_or(
+            Value::Null,
+            |name| json!({"definition": name, "standing": true}),
+        );
+        assert_eq!(done["data"]["address"], address, "{done}");
+    }
+    assert!(
+        requests(&received)
+            .iter()
+            .all(|body| !body.contains("addressed this turn to lantern"))
+    );
+}
+
+/// ADDRESS-5: a name no definition has is refused with the name and the names there are, and the
+/// pick already made stands. A name that is no string is refused, and so is a session not open.
+#[test]
+fn a_pick_naming_nothing_is_refused_and_changes_nothing() {
+    let scratch = Scratch::new("bridge-addressing-picked-unknown");
+    scratch.define("harbour");
+    let (endpoint, _received) = stub_service();
+    let mut window = Window::open(&scratch, &endpoint);
+    window.agent(json!({"name": "harbour"}));
+
+    let refused = window.agent(json!({"name": "misspelled"}));
+    assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+    let said = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        said.contains("misspelled") && said.contains("harbour"),
+        "{refused}"
+    );
+    for name in [json!(""), json!(3), json!(["harbour"])] {
+        let refused = window.agent(json!({"name": name}));
+        assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+    }
+    let read = window.agent(json!({}));
+    assert_eq!(read["ok"]["definition"], "harbour", "{read}");
+    let missing = window.call("session.agent", json!({"session": "no-such-session"}));
+    assert_eq!(missing["error"]["code"], "no_such_session", "{missing}");
+}
+
+/// ADDRESS-3, ADDRESS-11: a picked definition that is gone by the first turn, or whose model cannot
+/// be used, refuses the turn and sends nothing. The chat is not settled, so another can be picked.
+#[test]
+fn a_picked_definition_that_cannot_be_used_refuses_the_turn_until_it_is_fixed() {
+    for (name, model) in [("gone", None), ("refused", Some("ollama/some-model"))] {
+        let scratch = Scratch::new(&format!("bridge-addressing-picked-{name}"));
+        scratch.define("harbour");
+        scratch.define_for("lantern", OTHER_PURPOSE);
+        let (endpoint, received) = stub_service();
+        let mut window = Window::open(&scratch, &endpoint);
+        let file = scratch.home().join(".bravebot/agents/harbour.md");
+        if let Some(model) = model {
+            std::fs::write(
+                &file,
+                format!(
+                    "---\nname: harbour\ndescription: Keeps the lights.\nkind: reader\nmodel: {model}\n---\n\n{PURPOSE}\n"
+                ),
+            )
+            .expect("a definition");
+        }
+        let picked = window.agent(json!({"name": "harbour"}));
+        assert_eq!(picked["ok"]["definition"], "harbour", "{picked}");
+        if model.is_none() {
+            std::fs::remove_file(&file).expect("the definition is removed");
+        }
+
+        let session = window.session.clone();
+        let refused = window.call(
+            "turn.send",
+            message_ids::with_fresh(json!({"session": session, "prompt": "REFUSED-TURN"})),
+        );
+        assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+        let said = refused["error"]["message"].as_str().unwrap_or_default();
+        assert!(said.contains("harbour"), "{refused}");
+        assert!(
+            requests(&received).is_empty(),
+            "a refused turn asked the model"
+        );
+
+        let again = window.agent(json!({"name": "lantern"}));
+        assert_eq!(again["ok"]["fixed"], false, "{again}");
+        window.turn(json!({"prompt": "FIXED-TURN"}));
+        let asked = requests(&received);
+        assert!(asked_with(&asked, "FIXED-TURN").contains("addressed this turn to lantern"));
+    }
+}
+
+/// MEMORY-10: no definition is picked for a bot's chat, in the bot's home folder or in a chat its
+/// row lists elsewhere, and the setting is not answered for one. A chat that is no bot's takes a
+/// pick while a bot exists.
+#[test]
+fn a_pick_in_a_bots_chat_is_refused() {
+    let scratch = Scratch::new("bridge-addressing-picked-bot");
+    scratch.define("harbour");
+    scratch.define_for("lantern", OTHER_PURPOSE);
+    let elsewhere = scratch.path.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("a folder");
+    let (endpoint, _received) = stub_service();
+    let listed = {
+        let mut window = Window::open(&scratch, &endpoint);
+        let done = window.turn(json!({"prompt": "EARLIER-TURN"}));
+        let session = window.session.clone();
+        window.call("session.close", json!({"session": session}));
+        done["data"]["id"].as_str().expect("an id").to_string()
+    };
+    set_agent_in(&scratch.home(), "harbour");
+
+    for at_home in [true, false] {
+        let mut window = if at_home {
+            make_bot(&scratch, &scratch.project(), &[]);
+            Window::open(&scratch, &endpoint)
+        } else {
+            make_bot(&scratch, &elsewhere, &[&listed]);
+            Window::reopen(&scratch, &endpoint, &listed)
+        };
+        let refused = window.agent(json!({"name": "harbour"}));
+        assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+        let read = window.agent(json!({}));
+        assert_eq!(read["ok"]["definition"], Value::Null, "{read}");
+        assert_eq!(read["ok"]["fixed"], false, "{read}");
+    }
+    let mut own = Window::open(&scratch, &endpoint);
+    let picked = own.agent(json!({"name": "lantern"}));
+    assert_eq!(picked["ok"]["definition"], "lantern", "{picked}");
+}
+
 /// ADDRESS-5: an `address` naming a definition that does not resolve runs nothing and ends in a
 /// `turn.error` naming it. The service is never asked, so the session's own planner did not take
 /// the turn in its place.

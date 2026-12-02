@@ -1413,7 +1413,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `agent.ready` | `{ build, version, home, configured, defaultModel }` | startup, no `session` |
 | `turn.started` | `{ turn, mode }` | `turn.send` accepted |
 | `session.mode` | `{ permissionMode }` | a running turn changed the session's mode, for example when a plan was approved (MODE-14) |
-| `session.agent` | `{ definition, source, notice }` | a session whose record or `agent` setting names a definition took its first turn here, and the name was found or is gone (ADDRESS-3, ADDRESS-13). `source` is `recorded` or `setting`; `definition` and `source` are `null` where it is gone. `notice` is the text to show |
+| `session.agent` | `{ definition, source, notice }` | a session that a person's pick, the record or the `agent` setting names a definition for took its first turn here, and the name was found, or the record's or setting's is gone (ADDRESS-3, ADDRESS-13). `source` is `chosen`, `recorded` or `setting`; `definition` and `source` are `null` where it is gone. `notice` is the text to show |
 | `turn.interjected` | `{ prompt }` | the planner was given the oldest line sent with `turn.interject` |
 | `enhance.done` | `{ status, text?, removed?, limit?, message? }` | what a `session.enhance` came back with: `ready` (`text`, and `removed` characters that draw as nothing taken out), `untrusted`, `unusable` (empty or past `limit` characters), `stopped`, or `failed` (`message`) |
 | `aside.done` | `{ status, question, recap, answer?, kept?, message? }` | what a `session.btw` or `session.recap` came back with: `answered` (`answer`, and `kept`, whether the record keeps it), `stopped`, or `failed` (`message`). `question` is the row's label: the person's question, or `/recap` for a recap |
@@ -2262,6 +2262,15 @@ Still open:
   under now: the settings and the pin, and `workspace-write` where neither names a mode or the
   settings say `off`. A choice is not written to the record and a resume or fork does not take it.
 - `turn.started` and `manifest.started` also carry `sandbox`, the mode the turn or run started in.
+- `session.agent` takes `session` and, to pick the definition every turn of the session is addressed
+  to, `name`; a `null` `name` drops the pick (ADDRESS-3). It answers
+  `{ definition, source, offered, fixed }`. `definition` is the name the session stands under, or
+  before its first turn the name that turn would be settled from, and `source` is `chosen`,
+  `recorded`, `setting` or `bot`; both are `null` where there is none. `offered` holds the names that
+  can be picked from the `@` list. `fixed` is true once a turn has settled the definition. A read is
+  answered while a turn runs. A pick, or a `null`, is `turn_in_flight` while a turn runs, and
+  `bad_request` once `fixed` and in a bot's chat. A name that matches no definition is `bad_request`
+  and changes nothing.
 
 ## Shared session view, version 1
 
