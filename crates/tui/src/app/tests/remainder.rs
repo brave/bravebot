@@ -209,7 +209,7 @@ fn a_worker_that_has_gone_ends_the_wait() {
 fn a_click_on_the_model_row_under_a_standing_definition_is_refused_as_the_command_is() {
     let (mut session, buffer) = panel_with_a_model();
     let (row, column) = find_on(&buffer, "claude-sonnet");
-    session.work_under(crate::state::Addressed {
+    session.work_under(bravebot_agent::standing_definition::Addressed {
         model: Some("the-definitions-model".to_string()),
         ..standing()
     });
@@ -887,7 +887,7 @@ fn a_session_under_a_definition_naming_a_model_works_on_it_and_refuses_the_picke
     let config = a_config_needing_no_sign_in();
     let mut session = Session::new("none");
     session.choose_model("the-sessions-model", &config);
-    session.work_under(crate::state::Addressed {
+    session.work_under(bravebot_agent::standing_definition::Addressed {
         model: Some("the-definitions-model".to_string()),
         ..standing()
     });

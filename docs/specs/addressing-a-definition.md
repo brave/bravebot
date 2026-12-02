@@ -18,6 +18,7 @@ governs:
   - crates/core/src/delegate.rs
   - crates/core/src/policy.rs
   - crates/agent/src/agents.rs
+  - crates/agent/src/standing_definition.rs
   - crates/agent/src/delegate.rs
   - crates/agent/src/tools.rs
   - crates/agent/src/tools/offered.rs
@@ -268,7 +269,7 @@ starts.
 `verified-by: bravebot_tui::app::tests::naming::a_recorded_definition_whose_model_needs_a_sign_in_is_refused_not_replaced`
 `verified-by: bravebot_cli::running::a_continued_run_works_under_the_definition_the_session_recorded`
 `verified-by: bravebot_tui::app::tests::naming::a_name_typed_with_a_resume_replaces_the_recorded_one`
-`verified-by: bravebot_tui::app::tests::naming::the_typed_name_outranks_the_recorded_one_and_only_a_recorded_miss_is_survivable`
+`verified-by: bravebot_agent::standing_definition::the_typed_name_outranks_the_recorded_one_and_only_a_recorded_miss_is_survivable`
 `verified-by: bravebot_tui::app::tests::naming::a_cleared_session_records_the_definition_it_still_works_under`
 `verified-by: bravebot_cli::running::a_definition_named_on_a_continued_run_replaces_the_recorded_one`
 `verified-by: bravebot_ui_bridge::interop::resuming_a_session_started_under_a_definition_stops_recording_it`
@@ -602,7 +603,7 @@ reason in [ADDRESS-11](#ADDRESS-11).
 `verified-by: bravebot_tui::app::tests::naming::a_session_with_no_other_name_works_under_the_agent_setting`
 `verified-by: bravebot_tui::app::tests::naming::the_agent_setting_does_not_replace_a_typed_or_recorded_name`
 `verified-by: bravebot_tui::app::tests::naming::an_agent_setting_naming_nothing_is_said_and_the_session_opens`
-`verified-by: bravebot_tui::app::tests::naming::the_agent_setting_is_survivable_where_a_typed_name_is_not`
+`verified-by: bravebot_agent::standing_definition::the_agent_setting_is_survivable_where_a_typed_name_is_not`
 `verified-by: bravebot_cli::running::an_agent_setting_whose_definitions_model_is_refused_ends_the_run`
 
 ## Open questions

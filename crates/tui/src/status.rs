@@ -109,7 +109,7 @@ pub struct Facts<'a> {
     pub checkouts: &'a [bravebot_agent::workspace::SessionCheckout],
     pub model: Option<&'a str>,
     /// The definition every turn is addressed to, where `--agent` named one (CLI-17).
-    pub agent: Option<&'a crate::state::Addressed>,
+    pub agent: Option<&'a bravebot_agent::standing_definition::Addressed>,
     /// Whether the `agent` setting chose it (ADDRESS-13).
     pub agent_by_setting: bool,
     /// How hard the model is asked to think, or `None` where nothing is asked and the service
@@ -2155,11 +2155,11 @@ mod tests {
 
         assert_eq!(agent_line(&report(&facts(&config, &trust))), None);
 
-        let naming_no_model = crate::state::Addressed {
+        let naming_no_model = bravebot_agent::standing_definition::Addressed {
             name: "rule-reviewer".to_string(),
             model: None,
         };
-        let naming_a_model = crate::state::Addressed {
+        let naming_a_model = bravebot_agent::standing_definition::Addressed {
             name: "rule-reviewer".to_string(),
             model: Some("the-definitions-model".to_string()),
         };

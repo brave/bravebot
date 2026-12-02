@@ -1244,7 +1244,7 @@ fn a_prompt_file_naming_a_model_opens_no_picker_under_a_definition_that_names_on
         "prompt-files-model-definition",
         &[("audit.md", "---\nmodel: some-model\n---\nAudit\n")],
     );
-    session.work_under(crate::state::Addressed {
+    session.work_under(bravebot_agent::standing_definition::Addressed {
         model: Some("the-definitions-model".to_string()),
         ..standing()
     });
@@ -1293,7 +1293,7 @@ fn a_prompt_file_naming_a_model_under_a_definition_that_names_one_is_said_while_
         "prompt-files-model-definition-working",
         &[("audit.md", "---\nmodel: some-model\n---\nAudit\n")],
     );
-    session.work_under(crate::state::Addressed {
+    session.work_under(bravebot_agent::standing_definition::Addressed {
         model: Some("the-definitions-model".to_string()),
         ..standing()
     });
@@ -1384,7 +1384,7 @@ fn model_session_under_a_definition_naming_a_model_is_refused_as_model_is() {
         let config = a_config_needing_no_sign_in();
         let mut session = Session::new("none");
         session.choose_model("the-sessions-model", &config);
-        session.work_under(crate::state::Addressed {
+        session.work_under(bravebot_agent::standing_definition::Addressed {
             model: Some("the-definitions-model".to_string()),
             ..standing()
         });
