@@ -174,7 +174,7 @@ ALWAYS = (
     "check-narration", "check-reviewdog",
 )
 HOST = {
-    "rust": ("check",),
+    "rust": ("check", "check-mobile"),
     "ui": ("check-ui", "check-agent-client"),
     "docs": ("check-docs",),
     "help": ("check-help",),

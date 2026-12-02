@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 GATES = (
     "check-scripts", "check", "check-spec", "check-security", "check-locales", "check-versions",
     "check-narration", "check-docs", "check-npm", "check-deps", "check-msrv", "check-windows",
-    "check-linux", "check-ui", "check-agent-client", "check-reviewdog",
+    "check-linux", "check-ui", "check-agent-client", "check-mobile", "check-reviewdog",
 )
 
 

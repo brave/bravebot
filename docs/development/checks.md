@@ -132,7 +132,7 @@ Choose how much to run:
 
 | Command | Coverage |
 |---|---|
-| `make check-all-local` | Script selftests, host formatting, Clippy and Rust tests, specs, security rules, locales, versions, narration, pull request body, toolchain age, docs, pnpm lockfiles, dependency policy, desktop UI, the TypeScript session client, and reviewdog. No Docker. |
+| `make check-all-local` | Script selftests, host formatting, Clippy and Rust tests, specs, security rules, locales, versions, narration, pull request body, toolchain age, docs, pnpm lockfiles, dependency policy, desktop UI, the TypeScript session client, the crates the phone links for the phone targets, and reviewdog. No Docker. |
 | `make check-all` | Everything in `check-all-local`, plus Docker checks for minimum Rust, Windows Clippy and Linux. |
 | `make check-affected` | Script selftests, specs, security rules, locales, versions, narration, pull request body and reviewdog, plus each host check this branch's changes need, chosen the way CI chooses its jobs. No Docker. |
 | `make check-affected-containers` | The Docker checks this branch's changes need: minimum Rust, Windows Clippy and Linux for a change to Rust, and none otherwise. |
@@ -253,6 +253,8 @@ Run `pnpm --dir ui run build` afterwards to restore a configured development bui
 home and a scratch project, so they need no credentials and no desktop session. The Front end CI
 job runs it, and the classifier gives it to any change under `packages/agent-client/` or to the bridge crates. Only a change to the wire contract file there also runs the Rust jobs, since a Rust test reads it.
 Run it for a change to the session view or the client.
+
+`make check-mobile` runs `cargo check` of the crates the phone apps link (today `bravebot-view-wire`) for `aarch64-linux-android`, `x86_64-linux-android`, `aarch64-apple-ios` and `aarch64-apple-ios-sim`, failing on any warning. It installs those targets' standard libraries with `rustup` and needs no Android or Apple SDK. The Mobile app CI job runs it for any change the classifier gives to the Rust jobs. Add a crate to `MOBILE_CRATES` in the Makefile when the phone first links it.
 
 `make check-scripts` checks that every required gate runs, that UI, installer and lockfile
 failures reach the caller, and that scanner failures cannot pass as empty scans. The installer

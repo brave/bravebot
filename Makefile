@@ -82,6 +82,7 @@ help:
 	@echo "  make check-ui              Build the desktop UI, run the tests pinning what it marks, drive it"
 	@echo "  make check-extension       Test the two Brave extensions against a fake browser and a fake debugger"
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
+	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets"
 	@echo "  make check-all             All local checks, including Linux, UI and the security scan"
 	@echo "  make locales               What each translation has, and what it is missing"
 	@echo "  make check-linux           The same checks on Linux, current stable toolchain"
@@ -746,7 +747,7 @@ clean-worktrees:
 # All local checks before pushing, including the UI and Linux code paths.
 # Requires Docker and the desktop runtime dependencies described in checks.md.
 .PHONY: check-all-local check-all
-check-all-local: check-scripts check check-spec check-security check-locales check-versions check-narration check-docs check-npm check-deps check-ui check-agent-client check-reviewdog
+check-all-local: check-scripts check check-spec check-security check-locales check-versions check-narration check-docs check-npm check-deps check-ui check-agent-client check-mobile check-reviewdog
 check-all: check-all-local check-msrv check-windows check-linux
 
 # The gates this branch's changes need, against its merge base with BASE, which check-reviewdog
@@ -858,7 +859,7 @@ check-extension:
 	ls extension/tests/*.test.mjs extension-trusted/tests/*.test.mjs >/dev/null && node --test --test-timeout=120000 extension/tests/*.test.mjs extension-trusted/tests/*.test.mjs
 
 # The TypeScript session client under packages/agent-client: its types, its build, and its tests,
-# which drive a real bravebot-rpc, and bravebot-host with the development relay, against a model
+# which drive a real bravebot-rpc, and bravebot-host with the host test client, against a model
 # service of their own. The binaries are built here because the tests never build them. The
 # package has its own lockfile and is not a pnpm workspace. `ls` first for the reason check-extension gives.
 .PHONY: check-agent-client
@@ -867,6 +868,19 @@ check-agent-client:
 	BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1 cargo build -p bravebot-ui-bridge --bin bravebot-rpc --bin bravebot-host
 	pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts
 	pnpm --dir packages/agent-client run check
+
+# The crates the phone apps link, checked for the phone targets: the Android device and emulator
+# ABIs and the iPhone and its simulator. `cargo check` needs each target's standard library and no
+# platform SDK, so this runs on Linux and macOS alike. It fails on a warning, so a crate the phone
+# links stays clean for those targets as well as the host's.
+MOBILE_TARGETS := aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
+MOBILE_CRATES := bravebot-view-wire
+.PHONY: check-mobile
+check-mobile:
+	rustup target add $(MOBILE_TARGETS)
+	for target in $(MOBILE_TARGETS); do \
+		RUSTFLAGS="-D warnings" cargo check --locked $(addprefix -p ,$(MOBILE_CRATES)) --target $$target || exit 1; \
+	done
 
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
 # steps below. Leo's build is cached in pnpm's store, which CI restores, so a warm install does
