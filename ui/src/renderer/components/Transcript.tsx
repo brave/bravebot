@@ -49,6 +49,7 @@ import { pointForPrompt, undoRow } from '../rewind'
 import { Answers, Approve, useNote, type NoteOptions } from './Approval'
 import { showToast } from '../toasts'
 import { EMPTY_STAGING, named, pasteText, stageDefinition, stageDrop, stagePaste, stageSummon, stageText, withoutMarker, type AddressedDefinition, type Staging, type SummonedBot } from '../staging'
+import type { Taken } from '../../shared/mentions'
 import { placeCards, summonedIn, summonMarker, type Placement, type Summon } from '../../shared/summons'
 import type { Drop } from '../../shared/drops'
 import { GOAL_COMMANDS, type GoalTone } from '../../shared/goal'
@@ -610,16 +611,14 @@ export function Transcript({
     return true
   })
   /** Stage a bot picked from the `@` list to answer this message (MEMORY-14). */
-  const summon = useEvent((picked: SummonedBot, word: string | null) => {
+  const summon = useEvent((picked: SummonedBot, taken: Taken) => {
     if (!live) return
-    const next = stageSummon(live.staging ?? EMPTY_STAGING, picked, draft, word)
-    if (next) restage(live.handle, next)
+    restage(live.handle, stageSummon(live.staging ?? EMPTY_STAGING, picked, taken))
   })
   /** Stage a definition picked from the `@` list to answer this message alone (ADDRESS-2). */
-  const address = useEvent((picked: AddressedDefinition, word: string | null) => {
+  const address = useEvent((picked: AddressedDefinition, taken: Taken) => {
     if (!live) return
-    const next = stageDefinition(live.staging ?? EMPTY_STAGING, picked, draft, word)
-    if (next) restage(live.handle, next)
+    restage(live.handle, stageDefinition(live.staging ?? EMPTY_STAGING, picked, taken))
   })
   // The bots a message here may summon: every one in use but the one whose conversation this is.
   const summonable = useMemo(() => bots

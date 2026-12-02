@@ -728,6 +728,7 @@ const ALLOWED = new Set([
   'session.goal',
   'session.goal.continue',
   'mentions.offer',
+  'mentions.take',
   'mentions.named',
   'confirm.reply',
   'run.reply',

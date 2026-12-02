@@ -175,7 +175,7 @@ matter:
   refused at send, and a bot's own conversation reading and listing the bot's home folder and
   refusing a name from the project. Disposable `HOME` and profile; screenshots of the
   list in light and dark. The rules themselves are the terminal's, pinned in `crates/mentions`, and
-  the bridge's `mentions.offer`, `mentions.named` and `turn.send` refusals in
+  the bridge's `mentions.offer`, `mentions.take`, `mentions.named` and `turn.send` refusals in
   `crates/ui-bridge/tests/mentions.rs`.
 - After building, `node scripts/drive-bot-summon.mjs` (`npm run drive:bot-summon`): a bot picked
   from the `@` list answering one message in a project's chat and one in another bot's

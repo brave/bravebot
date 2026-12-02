@@ -139,20 +139,36 @@ test('the marker for a bot is never an @ name, so the bridge does not read it as
 const ada = { slug: 'ada', name: 'Ada', avatar: 'v2:ada' }
 const reviewer = { slug: 'reviewer', name: 'Reviewer', avatar: 'v2:reviewer' }
 
-test('picking a bot writes its marker in place of the half-typed name, and a second pick replaces the first', () => {
+test('picking a bot applies the draft and caret the bridge answered, and a second pick replaces the first in the staging', () => {
   const empty = { made: 0, staged: [] }
-  const first = staging.stageSummon(empty, ada, 'look at this @ad', '@ad')
-  assert.equal(first.draft, 'look at this [@Ada] ')
-  assert.equal(first.caret, first.draft.length)
+  const answered = { draft: 'look at this [@Ada] ', caret: 20 }
+  const first = staging.stageSummon(empty, ada, answered)
+  assert.equal(first.draft, answered.draft)
+  // Rejects: a caret that is not the one the bridge gave.
+  assert.equal(first.caret, 20)
   assert.deepEqual(staging.summonOf(staging.named(first.staging, first.draft)), ada)
-  const second = staging.stageSummon(first.staging, reviewer, `${first.draft}and @rev`, '@rev')
+  const second = staging.stageSummon(first.staging, reviewer, { draft: 'look at this and [@Reviewer] ', caret: 5 })
   assert.equal(second.draft, 'look at this and [@Reviewer] ')
+  assert.equal(second.caret, 5)
   assert.deepEqual(second.staging.staged.map((item) => item.bot.slug), ['reviewer'])
-  assert.equal(staging.stageSummon(empty, ada, 'no name here', '@ad'), null)
+  assert.equal(staging.summonOf(staging.named(second.staging, second.draft)).slug, 'reviewer')
+})
+
+// What a pick tells the bridge: the earlier pick's marker, which `mentions.take` takes out of the
+// draft wherever it is, and the marker of the bot picked.
+test('the earlier pick a bot pick sends is the staged bot or definition, and the bot’s marker is its own', () => {
+  const empty = { made: 0, staged: [] }
+  assert.equal(staging.earlierMarker(empty.staged), null)
+  assert.equal(staging.summonedMarker(ada), '[@Ada]')
+  const first = staging.stageSummon(empty, ada, { draft: 'x [@Ada] ', caret: 9 })
+  // Rejects: sending no earlier marker, so the older pick stays in the draft.
+  assert.equal(staging.earlierMarker(first.staging.staged), '[@Ada]')
+  const second = staging.stageSummon(first.staging, reviewer, { draft: 'x [@Reviewer] ', caret: 14 })
+  assert.equal(staging.earlierMarker(second.staging.staged), '[@Reviewer]')
 })
 
 test('a message whose marker was deleted summons nobody, and a summoned line waits for the running turn to end', () => {
-  const staged = staging.stageSummon({ made: 0, staged: [] }, ada, '@a', '@a')
+  const staged = staging.stageSummon({ made: 0, staged: [] }, ada, { draft: '[@Ada] ', caret: 7 })
   assert.equal(staging.summonOf(staging.named(staged.staging, 'plain words')), null)
   assert.equal(staging.route({}, staging.named(staged.staging, staged.draft)), 'queue')
   assert.equal(staging.route({}, []), 'interject')

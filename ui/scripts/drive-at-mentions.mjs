@@ -126,6 +126,20 @@ try {
   await valueIs('Open @src/nested/deep.md ')
   await field.fill('')
 
+  // ---- a pick in front of text keeps the text after it, with a gap, and the caret goes after the pick ---
+  await field.fill('ask about this')
+  await field.evaluate((element) => { element.focus(); element.setSelectionRange(0, 0) })
+  await page.keyboard.type('@dee')
+  await page.waitForFunction(() => document.querySelectorAll('[data-test="mention-option"]').length === 1)
+  await page.keyboard.press('Tab')
+  await valueIs('@src/nested/deep.md ask about this')
+  const caretAt = async (want) => {
+    for (let tries = 0; tries < 100 && (await field.evaluate((element) => element.selectionStart)) !== want; tries++) await page.waitForTimeout(50)
+    assert.deepEqual(await field.evaluate((element) => [element.selectionStart, element.selectionEnd]), [want, want])
+  }
+  await caretAt('@src/nested/deep.md '.length)
+  await field.fill('')
+
   // ---- a name with a space is completed to the escaped text, and Enter completes a half of one ---
   mkdirSync(join(project, 'My Documents'))
   writeFileSync(join(project, 'My Documents/notes.md'), 'Notes.\n')
