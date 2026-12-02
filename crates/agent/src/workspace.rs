@@ -7388,7 +7388,7 @@ mod tests {
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_name_on_this_machines_own_share_is_asked_of_the_map_as_the_drive_path_it_names() {
         let root = crate::testutil::scratch_dir("bravebot-own-share-key");
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::remove_dir_all(&root).ok();
         std::fs::create_dir_all(&root).expect("create scratch");
         let mut workspace = Workspace::new(&root).expect("workspace");
         workspace.root = PathBuf::from(r"\\?\C:\work\project");
@@ -7433,7 +7433,7 @@ mod tests {
             r"\\localhost\C$\notes",
             "a file whose name holds backslashes was keyed as a share"
         );
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// What the drive-letter key is for: the project's own answer decides the project and nothing
