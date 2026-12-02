@@ -87,6 +87,8 @@ pub mod ask;
 /// rather than of nobody calling an exported function.
 #[cfg(test)]
 mod catalog;
+/// How long something took and how many tokens it spent, which the terminal and the desktop share.
+pub mod figures;
 /// Which plural category a number falls into, per language.
 pub mod plural;
 /// The notes that say a size was too large to attach, which the terminal and the desktop share.

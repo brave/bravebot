@@ -17,6 +17,7 @@
 use bravebot_agent::goal::{Asked, Running, Settled};
 use bravebot_agent::repeat::Loops;
 use bravebot_core::cancel::Cancel;
+use bravebot_i18n::figures::{format_elapsed, format_tokens};
 use bravebot_i18n::t;
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -322,29 +323,6 @@ fn said(settled: &Settled, elapsed: u64, spent: u64) -> Option<Said> {
                 .collect(),
         ),
     })
-}
-
-/// How long the goal was set, in the terminal's words: seconds alone up to a minute, then minutes
-/// and seconds.
-fn format_elapsed(seconds: u64) -> String {
-    if seconds < 60 {
-        return t!(elapsed_seconds, seconds = seconds);
-    }
-    t!(
-        elapsed_minutes,
-        minutes = seconds / 60,
-        seconds = format!("{:02}", seconds % 60)
-    )
-}
-
-/// A token count, in the terminal's words: whole up to a thousand, then thousands to one decimal.
-fn format_tokens(count: u64) -> String {
-    if count < 1_000 {
-        return t!(count_tokens, count = count);
-    }
-    let thousands =
-        format!("{:.1}", count as f64 / 1_000.0).replace('.', t!(number_decimal_separator));
-    t!(count_tokens_thousands, thousands = thousands)
 }
 
 /// What `session.goal` did: the lines the window shows, and whether the goal changed, which is
