@@ -1413,6 +1413,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `agent.ready` | `{ build, version, home, configured, defaultModel }` | startup, no `session` |
 | `turn.started` | `{ turn, mode }` | `turn.send` accepted |
 | `session.mode` | `{ permissionMode }` | a running turn changed the session's mode, for example when a plan was approved (MODE-14) |
+| `session.agent` | `{ definition, source, notice }` | a session whose record names a definition took its first turn here, and the name was found or is gone (ADDRESS-3). `source` is `recorded`; `definition` and `source` are `null` where it is gone. `notice` is the text to show |
 | `turn.interjected` | `{ prompt }` | the planner was given the oldest line sent with `turn.interject` |
 | `enhance.done` | `{ status, text?, removed?, limit?, message? }` | what a `session.enhance` came back with: `ready` (`text`, and `removed` characters that draw as nothing taken out), `untrusted`, `unusable` (empty or past `limit` characters), `stopped`, or `failed` (`message`) |
 | `aside.done` | `{ status, question, recap, answer?, kept?, message? }` | what a `session.btw` or `session.recap` came back with: `answered` (`answer`, and `kept`, whether the record keeps it), `stopped`, or `failed` (`message`). `question` is the row's label: the person's question, or `/recap` for a recap |

@@ -65,6 +65,10 @@ export function apply(
       // the mode shortcut work from this value.
       case 'session.mode':
         return { ...old, permissionMode: message.data.permissionMode ?? old.permissionMode }
+      // Which definition every turn of the session runs under, or that the one it named is gone
+      // (ADDRESS-3). For the person to read, and no part of the conversation.
+      case 'session.agent':
+        return { ...old, entries: [...old.entries, t.narrated(message.data.notice)] }
       case 'turn.interjected':
         return taken(old)
       case 'audit':

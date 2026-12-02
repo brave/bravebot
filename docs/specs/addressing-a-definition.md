@@ -39,6 +39,7 @@ governs:
   - crates/cli/src/plain.rs
   - crates/tui/src/status.rs
   - crates/tui/src/command_table.rs
+  - crates/ui-bridge/src/standing.rs
 guards:
   - symbol: Policy::address
   - symbol: Session::address
@@ -86,7 +87,9 @@ has one. [MEMORY-14](definition-memory.md#MEMORY-14) specifies that a turn a per
 for, in a project's chat or in another bot's conversation, addresses that bot's definition for that
 turn alone. A definition a person picks in the desktop composer's `@` list addresses that
 definition for one turn, as a `/agent` line does ([ADDRESS-2](#ADDRESS-2),
-[ADDRESS-3](#ADDRESS-3)).
+[ADDRESS-3](#ADDRESS-3)). A session whose record names a definition works under it on the desktop as
+it does in the terminal ([ADDRESS-3](#ADDRESS-3)). The desktop cannot start a session under one, and
+does not apply the `agent` setting.
 
 ## The comparison, and what it is worth
 
@@ -234,9 +237,16 @@ named and that the narrowing is gone, and the session opens without it and no lo
 definition whose model needs a sign-in, or is written for a service that has no `provider` block, is
 refused, as at the start ([ADDRESS-11](#ADDRESS-11)), rather than replaced by the planner. A
 `--agent` on the command line that resumes names the definition for that session in place of the
-recorded one. A `/clear` opens a new record under the definition the session still works under. The
-desktop addresses a definition only for one turn and never works a whole session under one, so a
-session resumed there stops recording the name.
+recorded one. A `/clear` opens a new record under the definition the session still works under.
+
+A session resumed or forked on the desktop follows the recorded name too. The name is matched when
+the session's first turn there is sent, after the trust question is answered, and the turns after
+it use that match. Every turn is then addressed to the definition, `/loop` ticks and `/goal` rounds
+included. The window is told once, in the transcript, that the name was found or that it is gone.
+Where the definition's model cannot be used the turn is refused, nothing is sent and the record keeps
+the name, so a turn sent after the definition is fixed is matched again. A turn in a bot's
+conversation runs under the bot's definition whatever the record names, and the record then names
+none.
 
 [MEMORY-10](definition-memory.md#MEMORY-10) adds a second source: a
 turn in a desktop bot's conversation addresses that bot's definition. The name comes from the
@@ -272,7 +282,13 @@ starts.
 `verified-by: bravebot_agent::standing_definition::the_typed_name_outranks_the_recorded_one_and_only_a_recorded_miss_is_survivable`
 `verified-by: bravebot_tui::app::tests::naming::a_cleared_session_records_the_definition_it_still_works_under`
 `verified-by: bravebot_cli::running::a_definition_named_on_a_continued_run_replaces_the_recorded_one`
-`verified-by: bravebot_ui_bridge::interop::resuming_a_session_started_under_a_definition_stops_recording_it`
+`verified-by: bravebot_ui_bridge::interop::resuming_a_session_started_under_a_definition_keeps_recording_it`
+`verified-by: bravebot_ui_bridge::addressing::a_session_started_under_a_definition_runs_its_turns_here_under_it`
+`verified-by: bravebot_ui_bridge::addressing::a_fork_of_a_session_started_under_a_definition_keeps_the_name`
+`verified-by: bravebot_ui_bridge::addressing::a_recorded_definition_that_is_gone_is_reported_and_no_longer_recorded`
+`verified-by: bravebot_ui_bridge::addressing::a_recorded_definition_whose_model_cannot_be_used_refuses_the_turn_until_it_is_fixed`
+`verified-by: bravebot_ui_bridge::addressing::a_bots_definition_wins_over_the_recorded_one_and_is_not_recorded`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds the window's reducer to adding a session.agent event's notice to the transcript as a note; make check-ui runs it)`
 `verified-by: bravebot_ui_bridge::addressing::an_address_to_a_definition_that_is_no_bot_runs_under_it_for_one_turn`
 `verified-by: bravebot_ui_bridge::addressing::an_address_naming_nothing_resolved_sends_nothing_and_names_it`
 `verified-by: by-construction (the desktop's main process is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds sendAddressedTurn, given a fake request, to sending turn.send with address only for a name among the definition rows mentions.offer returned, to keeping a host bot's definition standing beside the pick, to sending nothing and returning no_such_definition, listing the definitions a bare @ offers, for a name absent from them or present only as a file row, to returning needs_a_task for an empty prompt and bad_request for a name that is not a slug; ui/scripts/sanitise.test.mjs holds address sent by a window on turn.send to being stripped; ui/scripts/addressing.test.mjs holds route to queueing a line with a definition picked while a turn runs; make check-ui runs both)`
@@ -639,8 +655,7 @@ reason in [ADDRESS-11](#ADDRESS-11).
 - **A resumed session is under the definition as it is now, not as it was.** The record keeps the
   name and nothing else, so an edit to the definition between the two sessions applies to the turns
   already in the transcript only as far as the next turn reads it. A definition that was deleted
-  leaves a session that goes on as the planner's, with the loss said once. The desktop addresses a
-  definition only for one turn, so a session resumed there stops recording the name.
+  leaves a session that goes on as the planner's, with the loss said once.
 
 - **A self-paced `/loop` in such a session stops after one tick.** The tick is addressed, so it
   cannot schedule the next one ([ADDRESS-8](#ADDRESS-8)). A `/loop` with an interval is scheduled

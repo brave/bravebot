@@ -1423,6 +1423,8 @@ export interface EventMap {
   'turn.started': { turn: number; mode?: PermissionMode; sandbox?: SandboxMode }
   /** The session's permission mode changed while a turn ran, for example when a plan was approved (MODE-14). */
   'session.mode': { permissionMode: PermissionMode }
+  /** A turn settled the definition the session stands under (ADDRESS-3). `definition` and `source` are `null` where the one it named is gone. `notice` says which, in the bridge's words. */
+  'session.agent': { definition: string | null; source: 'bot' | 'chosen' | 'recorded' | 'setting' | null; notice: string }
   /** The planner has read the oldest line sent with `turn.interject`. `prompt` is the words it was given. */
   'turn.interjected': { prompt: string }
   /**

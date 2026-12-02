@@ -17,7 +17,7 @@ use crate::emit::{Emitter, Listener};
 use crate::project_questions::Questions;
 use crate::protocol::{ErrorCode, Event, Failure, Request};
 use crate::running::{Mcp, Running, State};
-use crate::standing::StandingDefinition;
+use crate::standing::{Settlement, StandingDefinition};
 use crate::turn::{BridgeConfirmer, BridgeReporter, BridgeSink, Kind, Reply};
 use crate::view::Acting;
 use crate::{store, wire};
@@ -98,12 +98,13 @@ struct Open {
     /// value the session's rules hold, kept here so a request answered while a turn holds the
     /// session's state builds its workspace under the same answer.
     reads_stay_in_workspace: bool,
-    /// The definition this session's conversation belongs to, once a turn has said so, and where
-    /// its name came from ([MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
+    /// The definition this session's turns are addressed to, once a turn has settled it, and where
+    /// its name came from ([ADDRESS-3](../../../docs/specs/addressing-a-definition.md#ADDRESS-3),
+    /// [MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
     ///
-    /// Set by a `turn.send` from the desktop's main process, which takes it from the bot's row.
-    /// It is read for a turn the bridge starts on its own, the fire of a watch a person armed,
-    /// which has no request to carry one.
+    /// Taken from a `turn.send` the desktop's main process named a bot's definition in, or settled
+    /// from the session's record by the first turn. It is read for a turn the bridge starts on its
+    /// own, such as a loop's tick or the fire of a watch, which has no request to carry one.
     standing: StandingDefinition,
     /// What the next turn asks before it acts. Asking whenever a session opens, a resume or a fork
     /// included, since a mode is never read from a record (MODE-10), unless the person's own
@@ -185,6 +186,7 @@ impl Open {
             spend_limit: state.spend_limit.clone(),
             tokens_at_turn: state.tokens,
             account: state.account.clone(),
+            standing: StandingDefinition::recorded(state.agent.clone()),
             state: Arc::new(Mutex::new(state)),
             answered_trust,
             keeping,
@@ -196,7 +198,6 @@ impl Open {
             auto_vetting,
             // Set with the rules, which are read once the session is minted.
             reads_stay_in_workspace: false,
-            standing: StandingDefinition::default(),
             permission_mode: LiveMode::default(),
             sandbox: None,
             offered_definitions: Mutex::new(Vec::new()),
@@ -1662,6 +1663,7 @@ impl Bridge {
             by_mode,
             work,
             written,
+            agent,
         ) = {
             let state = open
                 .state
@@ -1696,6 +1698,9 @@ impl Bridge {
                 // it as a resume does (OPEN-6).
                 state.work,
                 state.written.clone(),
+                // The name the parent's record carries, which the child settles for itself
+                // (ADDRESS-3). A bot's is not recorded, so a fork of its chat has none.
+                state.agent.clone(),
             )
         };
 
@@ -1773,6 +1778,7 @@ impl Bridge {
                     forked.answered_by_mode = by_mode;
                     forked.work = work;
                     forked.written = written;
+                    forked.agent = agent;
                     // Taken as the last turn's, as a resume takes it (OPEN-3, OPEN-6). The child
                     // keeps no checkouts.
                     if let Ok(workspace) = Workspace::new(&project) {
@@ -2427,16 +2433,6 @@ impl Bridge {
         self.reap(&handle);
 
         let open = ready_session(&self.open, &handle)?;
-        // The name the session was given, kept so a turn with no request behind it is addressed
-        // too.
-        let standing = named
-            .clone()
-            .or_else(|| open.standing.name().map(str::to_string));
-        // Whether the definition the turn is addressed to is the one the session stands under,
-        // which is recorded beside the prompt so a client can tell a bot's own turn from a turn it
-        // was summoned for (ADDRESS-12).
-        let addressing_standing = summoned.is_none() || summoned == standing;
-        let addressing = summoned.or(standing);
 
         // The layers the configuration below comes from, read here rather than in the worker so
         // what they say is what stood when the turn was asked for. Three answers come off them:
@@ -2462,6 +2458,22 @@ impl Bridge {
         }
 
         let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
+        // The definition the session stands under, kept so a turn with no request behind it is
+        // addressed too. A bot's name wins over the recorded one (MEMORY-10). Settled here and not
+        // when the chat opened, because the set depends on the trust answer (ADDRESS-5).
+        let mut standing = open.standing.clone();
+        let settled = match named {
+            Some(name) => {
+                standing.stand_under_bot(name);
+                None
+            }
+            None => settle_standing(&mut standing, open, &settings, &config)?,
+        };
+        // Whether the definition the turn is addressed to is the one the session stands under,
+        // which is recorded beside the prompt so a client can tell a bot's own turn from a turn it
+        // was summoned for (ADDRESS-12).
+        let addressing_standing = summoned.is_none() || summoned.as_deref() == standing.name();
+        let addressing = summoned.or_else(|| standing.name().map(str::to_string));
         // Read afresh for every turn, so a level or a mode picked between turns applies to the
         // next one.
         let RunSettings {
@@ -2514,7 +2526,10 @@ impl Bridge {
         );
         let (turn_number, tokens_at_turn) = state
             .lock()
-            .map(|s| (s.turns + 1, s.tokens))
+            .map(|mut s| {
+                s.agent = standing.to_record();
+                (s.turns + 1, s.tokens)
+            })
             .unwrap_or((1, open.tokens_at_turn));
         // What the last turn published is dropped before anything says this one has started, so
         // a question asked beside this turn waits for this turn's first request.
@@ -2564,6 +2579,12 @@ impl Bridge {
             slot.turn_starting();
         }
 
+        // What the session was settled to stand under, said once, before the turn it settles.
+        if let Some(settled) = settled {
+            self.emitter
+                .send(Event::new("session.agent", &handle, settled));
+        }
+
         self.emitter.view_started(
             &handle,
             turn_number as u64,
@@ -2595,9 +2616,7 @@ impl Bridge {
         if let Some(open) = self.open.get_mut(&handle) {
             open.running = Some(running);
             open.model = model;
-            if let Some(name) = named {
-                open.standing.stand_under_bot(name);
-            }
+            open.standing = standing;
             open.tokens_at_turn = tokens_at_turn;
         }
         self.begun.insert(handle.clone());
@@ -5568,6 +5587,35 @@ fn resolved_definitions(
     ))
 }
 
+/// Settle `standing` for `open` from the name its record carries, unless a turn has settled it
+/// already, and answer with what to tell the person. The set is resolved only where there is a name
+/// to match. A recorded definition whose model cannot be used refuses the turn (ADDRESS-11).
+fn settle_standing(
+    standing: &mut StandingDefinition,
+    open: &Open,
+    settings: &Settings,
+    config: &Config,
+) -> Result<Option<Value>, Failure> {
+    if standing.settled != Settlement::NotYet {
+        return Ok(None);
+    }
+    let definitions = match &standing.recorded {
+        Some(_) => {
+            let state = open
+                .state
+                .lock()
+                .map_err(|_| Failure::new(ErrorCode::Internal, "session state is poisoned"))?;
+            resolved_definitions(open, settings, &state)?
+        }
+        None => Definitions::default(),
+    };
+    standing
+        .settle(|name| {
+            bravebot_agent::standing_definition::definition_named(config, &definitions, name)
+        })
+        .map_err(Failure::bad_request)
+}
+
 /// `session_workspace` for a request answered while a turn may be running, which never waits for
 /// the session's state. The worker holds it for the length of a turn, dispatch is one thread, and
 /// a request that waited would stop the bridge reading the `confirm.reply` or `turn.cancel` the
@@ -6871,6 +6919,9 @@ pub(crate) fn save(
     if let Some(service) = state.service {
         handle.set_service(service);
     }
+    // The definition the session stands under, so a resume in either front end follows it
+    // (ADDRESS-3).
+    handle.set_agent(state.agent.clone());
     // What every turn did and the files it wrote, so a resume in either front end can say what was
     // left open (OPEN-6).
     handle.set_work(state.work);

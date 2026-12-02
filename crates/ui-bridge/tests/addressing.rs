@@ -1,4 +1,5 @@
-//! A turn in a desktop bot's conversation is addressed to the bot's definition (MEMORY-10).
+//! A turn in a desktop bot's conversation is addressed to the bot's definition (MEMORY-10), and one
+//! in a session whose record names a definition is addressed to that one (ADDRESS-3).
 //!
 //! Driven through the binary against a stub service that records what it was asked, because what
 //! addressing changes is the request a turn makes: the definition's body goes in, and the tools
@@ -864,6 +865,268 @@ fn an_address_to_a_definition_that_is_no_bot_runs_under_it_for_one_turn() {
             && offers(after, "write_file"),
         "the turn after an addressed one was still addressed: {after}"
     );
+}
+
+/// The file holding the record `id`.
+fn record_file(scratch: &Scratch, id: &str) -> PathBuf {
+    std::fs::read_dir(scratch.home().join(".bravebot/sessions"))
+        .expect("the store")
+        .flatten()
+        .map(|project| project.path().join(format!("{id}.json")))
+        .find(|file| file.is_file())
+        .expect("the record")
+}
+
+/// The definition the record `id` names.
+fn recorded_agent(scratch: &Scratch, id: &str) -> Value {
+    let text = std::fs::read_to_string(record_file(scratch, id)).expect("a record");
+    serde_json::from_str::<Value>(&text).expect("a JSON record")["agent"].clone()
+}
+
+/// The id of a session of one turn whose record names `agent`, as `--agent` in the terminal leaves
+/// one. The window that wrote it has closed.
+fn started_under(scratch: &Scratch, endpoint: &str, agent: &str) -> String {
+    let mut window = Window::open(scratch, endpoint);
+    let done = window.turn(json!({"prompt": "TERMINAL-TURN"}));
+    let id = done["data"]["id"].as_str().expect("an id").to_string();
+    let session = window.session.clone();
+    window.call("session.close", json!({"session": session}));
+    drop(window);
+    let file = record_file(scratch, &id);
+    let text = std::fs::read_to_string(&file).expect("a record");
+    let mut record: Value = serde_json::from_str(&text).expect("a JSON record");
+    record["agent"] = json!(agent);
+    std::fs::write(&file, record.to_string()).expect("the record is rewritten");
+    id
+}
+
+impl Window {
+    /// A front end with the stored session `id` open.
+    fn reopen(scratch: &Scratch, endpoint: &str, id: &str) -> Self {
+        let mut window = Window::open(scratch, endpoint);
+        let opened = window.call(
+            "session.open",
+            json!({"directory": scratch.project().display().to_string(), "id": id}),
+        );
+        window.session = opened["ok"]["session"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the session was not opened: {opened}"))
+            .to_string();
+        window
+    }
+
+    /// What the window has been told of the session's definition and has not read yet.
+    fn told_of_agent(&mut self) -> Vec<Value> {
+        let mut told = Vec::new();
+        while let Some(event) = self.wait(
+            |message| message["event"] == "session.agent",
+            Duration::from_millis(1),
+        ) {
+            told.push(event["data"].clone());
+        }
+        told
+    }
+}
+
+/// ADDRESS-3: every turn of a session whose record names a definition runs under it here, a loop's
+/// tick included, which no request names one for. The person is told once, status names it, and the
+/// record still does. A definition named for one turn does not replace it.
+#[test]
+fn a_session_started_under_a_definition_runs_its_turns_here_under_it() {
+    let scratch = Scratch::new("bridge-addressing-recorded");
+    scratch.define("harbour");
+    scratch.define_for("lantern", OTHER_PURPOSE);
+    let (endpoint, received) = stub_service();
+    let id = started_under(&scratch, &endpoint, "harbour");
+    requests(&received);
+
+    let mut window = Window::reopen(&scratch, &endpoint, &id);
+    // The guest turn is first, so the session is settled by a turn that does not run under it.
+    let guest = window.turn(json!({"prompt": "GUEST-TURN", "address": "lantern"}));
+    assert_eq!(
+        guest["data"]["address"],
+        json!({"definition": "lantern", "standing": false}),
+        "{guest}"
+    );
+    let told = window.told_of_agent();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["definition"], "harbour");
+    assert_eq!(told[0]["source"], "recorded");
+    assert!(
+        told[0]["notice"]
+            .as_str()
+            .is_some_and(|notice| notice.contains("every turn is addressed to harbour")),
+        "{told:?}"
+    );
+
+    let own = window.turn(json!({"prompt": "DESKTOP-TURN"}));
+    assert_eq!(
+        own["data"]["address"],
+        json!({"definition": "harbour", "standing": true}),
+        "{own}"
+    );
+    let session = window.session.clone();
+    let looped = window.call(
+        "loop.command",
+        json!({"session": session, "argument": "5m TICKED-TURN"}),
+    );
+    assert_eq!(looped["ok"]["refused"], false, "{looped}");
+    let tick = window.ended();
+    assert_eq!(tick["event"], "turn.done", "{tick}");
+    assert!(
+        window.told_of_agent().is_empty(),
+        "the definition was said more than once"
+    );
+
+    let asked = requests(&received);
+    for prompt in ["DESKTOP-TURN", "TICKED-TURN"] {
+        let body = asked_with(&asked, prompt);
+        assert!(
+            body.contains("addressed this turn to harbour")
+                && !offers(body, "write_file")
+                && offers(body, "read_file"),
+            "{prompt} did not run under the recorded definition: {body}"
+        );
+    }
+    assert!(asked_with(&asked, "GUEST-TURN").contains("addressed this turn to lantern"));
+    let status = window.call("session.report.status", json!({"session": session}));
+    assert_eq!(status["ok"]["definition"], "harbour", "{status}");
+    assert_eq!(recorded_agent(&scratch, &id), "harbour");
+}
+
+/// ADDRESS-3: a fork works under the name its parent's record carries and records it, whether or
+/// not the parent has taken a turn here to settle it.
+#[test]
+fn a_fork_of_a_session_started_under_a_definition_keeps_the_name() {
+    let scratch = Scratch::new("bridge-addressing-fork");
+    scratch.define("harbour");
+    let (endpoint, received) = stub_service();
+    let id = started_under(&scratch, &endpoint, "harbour");
+    let mut window = Window::reopen(&scratch, &endpoint, &id);
+    let parent = window.session.clone();
+
+    for prompt in ["UNSETTLED-FORK", "SETTLED-FORK"] {
+        window.session = parent.clone();
+        if prompt == "SETTLED-FORK" {
+            window.turn(json!({"prompt": "PARENT-TURN"}));
+        }
+        let forked = window.call(
+            "session.fork",
+            json!({"session": parent, "prompt": 0, "text": "TERMINAL-TURN"}),
+        );
+        window.session = forked["ok"]["session"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no fork: {forked}"))
+            .to_string();
+        let child = forked["ok"]["id"].as_str().expect("an id").to_string();
+        requests(&received);
+        let done = window.turn(json!({"prompt": prompt}));
+        assert_eq!(done["event"], "turn.done", "{done}");
+        let asked = requests(&received);
+        let body = asked_with(&asked, prompt);
+        assert!(
+            body.contains("addressed this turn to harbour") && !offers(body, "write_file"),
+            "the fork did not run under its parent's definition: {body}"
+        );
+        assert_ne!(child, id);
+        assert_eq!(recorded_agent(&scratch, &child), "harbour", "{prompt}");
+    }
+}
+
+/// ADDRESS-3: a recorded name that matches nothing is said once, with the definition named. The
+/// turn runs as the session's own and the record stops naming it.
+#[test]
+fn a_recorded_definition_that_is_gone_is_reported_and_no_longer_recorded() {
+    let scratch = Scratch::new("bridge-addressing-recorded-gone");
+    let (endpoint, received) = stub_service();
+    let id = started_under(&scratch, &endpoint, "deleted-since");
+    requests(&received);
+
+    let mut window = Window::reopen(&scratch, &endpoint, &id);
+    let done = window.turn(json!({"prompt": "DESKTOP-TURN"}));
+    assert_eq!(done["event"], "turn.done", "{done}");
+    assert_eq!(done["data"]["address"], Value::Null, "{done}");
+    let told = window.told_of_agent();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["definition"], Value::Null);
+    assert_eq!(told[0]["source"], Value::Null);
+    assert!(
+        told[0]["notice"]
+            .as_str()
+            .is_some_and(|notice| notice.contains("started under deleted-since")
+                && notice.contains("the narrowing is gone")),
+        "{told:?}"
+    );
+
+    window.turn(json!({"prompt": "LATER-TURN"}));
+    assert!(window.told_of_agent().is_empty(), "the loss was said twice");
+    let asked = requests(&received);
+    assert!(
+        offers(asked_with(&asked, "DESKTOP-TURN"), "write_file"),
+        "the turn did not go on as the session's own"
+    );
+    assert_eq!(recorded_agent(&scratch, &id), Value::Null);
+}
+
+/// ADDRESS-11: a recorded definition whose model cannot be used refuses the turn and sends nothing,
+/// since going on would substitute the session's model. The record keeps the name, and the next
+/// turn runs under the definition once its file is fixed.
+#[test]
+fn a_recorded_definition_whose_model_cannot_be_used_refuses_the_turn_until_it_is_fixed() {
+    let scratch = Scratch::new("bridge-addressing-recorded-refused");
+    std::fs::write(
+        scratch.home().join(".bravebot/agents/harbour.md"),
+        format!(
+            "---\nname: harbour\ndescription: Keeps the lights.\nkind: reader\nmodel: ollama/some-model\n---\n\n{PURPOSE}\n"
+        ),
+    )
+    .expect("a definition");
+    let (endpoint, received) = stub_service();
+    let id = started_under(&scratch, &endpoint, "harbour");
+    requests(&received);
+
+    let mut window = Window::reopen(&scratch, &endpoint, &id);
+    let session = window.session.clone();
+    let refused = window.call(
+        "turn.send",
+        message_ids::with_fresh(json!({"session": session, "prompt": "REFUSED-TURN"})),
+    );
+    assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+    let said = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        said.contains("harbour") && said.contains("ollama"),
+        "{refused}"
+    );
+    assert!(
+        requests(&received).is_empty(),
+        "a refused turn asked the model"
+    );
+    assert_eq!(recorded_agent(&scratch, &id), "harbour");
+
+    scratch.define("harbour");
+    let done = window.turn(json!({"prompt": "FIXED-TURN"}));
+    assert_eq!(done["event"], "turn.done", "{done}");
+    let asked = requests(&received);
+    assert!(asked_with(&asked, "FIXED-TURN").contains("addressed this turn to harbour"));
+}
+
+/// ADDRESS-3: a bot's turn runs under the bot's definition and not the one the record names, and
+/// the record then names neither, since a bot's name is its row's.
+#[test]
+fn a_bots_definition_wins_over_the_recorded_one_and_is_not_recorded() {
+    let scratch = Scratch::new("bridge-addressing-recorded-bot");
+    scratch.define("harbour");
+    scratch.define_for("lantern", OTHER_PURPOSE);
+    let (endpoint, received) = stub_service();
+    let id = started_under(&scratch, &endpoint, "harbour");
+    let mut window = Window::reopen(&scratch, &endpoint, &id);
+
+    let done = window.turn(json!({"prompt": "BOT-TURN", "definition": "lantern"}));
+    assert_eq!(done["event"], "turn.done", "{done}");
+    let asked = requests(&received);
+    assert!(asked_with(&asked, "BOT-TURN").contains("addressed this turn to lantern"));
+    assert!(window.told_of_agent().is_empty());
+    assert_eq!(recorded_agent(&scratch, &id), Value::Null);
 }
 
 /// ADDRESS-5: an `address` naming a definition that does not resolve runs nothing and ends in a

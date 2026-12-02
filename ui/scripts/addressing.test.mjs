@@ -24,10 +24,27 @@ const { sendAddressedTurn } = load(`export { sendAddressedTurn } from './src/mai
 const { Summoning } = load(`export { Summoning } from './src/main/summon-turn'`)
 const staging = load(`export * from './src/renderer/staging'`)
 const { route } = load(`export { route } from './src/renderer/interjecting'`)
+const { apply } = load(`export { apply } from './src/renderer/apply'`)
 
 const SESSION = '11111111-1111-4111-8111-111111111111'
 const definitionRow = (path, description = null) => ({ path, shownPath: path, written: path, directory: false, kind: 'definition', description, marker: `[@${path}]` })
 const fileRow = (path) => ({ path, shownPath: path, written: path, directory: false, kind: 'file', description: null, marker: null })
+
+test("a session.agent event adds the bridge's notice to the transcript as a note", () => {
+  for (const [definition, source, notice] of [
+    ['lantern', 'recorded', 'every turn is addressed to lantern'],
+    [null, null, 'started under lantern, and the narrowing is gone\nthere is no definition called lantern'],
+  ]) {
+    const earlier = { kind: 'user', id: 'u-1', text: 'look again' }
+    let live = { handle: SESSION, entries: [earlier], turns: {}, running: true }
+    apply({ event: 'session.agent', session: SESSION, data: { definition, source, notice } }, (update) => { live = update(live) }, () => {}, () => {})
+    assert.equal(live.entries.length, 2)
+    assert.equal(live.entries[0], earlier)
+    assert.equal(live.entries[1].kind, 'narration')
+    assert.equal(live.entries[1].text, notice)
+    assert.equal(live.running, true)
+  }
+})
 
 /** Services with a fake agent that offers `rows` and records every request. */
 function services({ rows = [definitionRow('lantern', 'Lights the way'), definitionRow('reviewer')], owner, hostBot } = {}) {
