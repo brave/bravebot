@@ -646,6 +646,7 @@ impl Bridge {
             "manifest.reply" => self.reply_decision(request, Reply::Manifest),
             "exposure.reply" => self.reply_decision(request, Reply::Exposure),
             "host.reply" => self.reply_decision(request, Reply::Host),
+            "plugin-hook.reply" => self.reply_decision(request, Reply::PluginHook),
             "mcp-server.reply" => self.deliver(
                 request,
                 Reply::McpServer(wire::start_answer(

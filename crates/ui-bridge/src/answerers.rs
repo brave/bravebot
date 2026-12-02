@@ -55,6 +55,13 @@ impl Answerers {
         matches!(self.0.lock().as_deref(), Ok(Who::Anyone))
     }
 
+    /// Whether the client asked can draw a plugin hook's question (HOOK-11). True only for the stdio
+    /// transports, whose one client answers everything. A host client is not asked, whatever kinds it
+    /// was named to answer. A lock another thread panicked holding answers no.
+    pub fn draws_plugin_hooks(&self) -> bool {
+        matches!(self.0.lock().as_deref(), Ok(Who::Anyone))
+    }
+
     /// From now on only these kinds can be answered. Questions already waiting are not touched.
     /// Fails where the set cannot be written, so a caller does not report a client ready to
     /// answer when it is not.
@@ -119,6 +126,18 @@ mod tests {
         answerers.only(&[Kind::Run]).unwrap();
         assert!(!answerers.draws_unconfined_runs());
         assert!(!Answerers::none().draws_unconfined_runs());
+    }
+
+    /// HOOK-11: a host client is not asked about a plugin's hook even where it is named to answer
+    /// that kind. A check that reads `can_answer` alone would ask it.
+    #[test]
+    fn only_the_default_set_draws_plugin_hooks() {
+        let answerers = Answerers::default();
+        assert!(answerers.draws_plugin_hooks());
+        answerers.only(&[Kind::PluginHook]).unwrap();
+        assert!(answerers.can_answer(Kind::PluginHook));
+        assert!(!answerers.draws_plugin_hooks());
+        assert!(!Answerers::none().draws_plugin_hooks());
     }
 
     #[test]
