@@ -56,7 +56,8 @@ use std::path::PathBuf;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-/// One argument of a remembered step: a value to be equal to, or a slot a number fills.
+/// One argument of a remembered step: a value to be equal to, a slot a number fills, or a number
+/// written between two fixed texts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
     verus_keep_ghost,
@@ -68,6 +69,13 @@ pub enum RememberedArg {
     Literal(String),
     /// Any decimal integer, spelled with digits only.
     Number,
+    /// `before`, then a decimal integer as [`Self::Number`] admits one, then `after`, as one
+    /// argument, such as `repos/brave/bravebot/pulls/<number>/comments`.
+    ///
+    /// The number is read as the text between the two, so `before` and `after` are matched where
+    /// they stand and the middle has to be digits alone: no `/`, no second number, no text of any
+    /// other kind can fill it.
+    NumberBetween { before: String, after: String },
 }
 
 impl RememberedArg {
@@ -81,6 +89,9 @@ impl RememberedArg {
             Self::Literal(text) => crate::compare::same_text(text, seen),
             // Digits only, so a slot cannot admit a flag or a name.
             Self::Number => crate::compare::is_number(seen),
+            Self::NumberBetween { before, after } => {
+                crate::compare::is_number_between(before, after, seen)
+            }
         }
     }
 
@@ -90,6 +101,8 @@ impl RememberedArg {
             // A literal `<number>` draws quoted, because it holds a `>`, so this cannot be spelled
             // by an argument.
             Self::Number => "<number>".to_string(),
+            // Quoted as a whole around the marker, as a literal holding `<` and `>` would be.
+            Self::NumberBetween { before, after } => quoted(&format!("{before}<number>{after}")),
         }
     }
 }
@@ -754,19 +767,21 @@ impl FromIterator<Entry> for Remembered {
     }
 }
 
-/// The groups of sub-commands a person may answer for with one key ([RUN-20]).
+/// The groups of lines a person may answer for with one key ([RUN-20]).
 ///
-/// Written by hand, one entry at a time, as the `git` options in [CMDLINE-8] are, and never built
-/// from anything a run printed. An entry says: this group, this program, these two words, then one
-/// decimal integer, then `--repo OWNER/REPO`, and nothing else. The number is the only thing left
-/// free, and the repository stays a literal in each line the scope expands to. Any flag the entry
-/// does not name makes the line one the table does not list, and it can only be recorded exact.
+/// Written by hand, one entry at a time, as the options in [CMDLINE-8] are, and never built from
+/// anything a run printed. An entry is a program and a list of parts: words that must be equal, a
+/// decimal integer, the repository, or a number written between two fixed texts inside one argument
+/// (an endpoint of `gh api`). The repository is the one the line on the screen named and stays a
+/// literal in each line the scope expands to. Any flag an entry does not name makes the line one the
+/// table does not list, and it can only be recorded exact.
 ///
-/// Each entry was checked against the program's own `--help` to be a read of one object that takes
-/// no path to write to and reads no file named on the line.
+/// Each entry was checked against `gh` 2.98's own option list: a read entry reads the object its
+/// parts select and writes nothing, and a triage entry closes or reopens one, writing no text of its
+/// own. No `gh api` entry names `-X`, `-f`, `-F` or `--input`, so each is a `GET`.
 ///
 /// The sentences the prompt puts to the person for a group (`run-remember-scope-*` in the message
-/// catalog) say which sub-commands it holds, so a change to a group changes them too.
+/// catalog) say what it holds, so a change to a group changes them too.
 ///
 /// [RUN-20]: ../../../docs/specs/tools/run.md
 /// [CMDLINE-8]: ../../../docs/specs/tools/command-line.md
@@ -784,49 +799,229 @@ pub mod scopes {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     pub enum Kind {
-        /// Viewing a pull request or an issue, and reading a pull request's diff and checks, on one
-        /// repository.
+        /// Viewing and listing pull requests and issues, reading a pull request's diff, checks,
+        /// files, reviews and comments, and an issue's comments, on one repository.
         ReadPullRequestsAndIssues,
+        /// Listing a repository's workflow runs, releases and labels.
+        ReadRunsAndReleases,
+        /// Closing and reopening pull requests and issues.
+        TriagePullRequestsAndIssues,
     }
 
-    /// One sub-command of a group.
+    /// One part of an entry.
+    #[derive(Clone, Copy)]
+    enum Part {
+        /// This word and no other.
+        Word(&'static str),
+        /// A decimal integer, as a slot admits one.
+        Number,
+        /// The repository the scope is bound to, as `OWNER/REPO`.
+        Repository,
+        /// `repos/`, the repository, `/`, then `before`, a decimal integer and `after`, as one
+        /// argument.
+        Endpoint {
+            before: &'static str,
+            after: &'static str,
+        },
+    }
+
+    /// One line of a group.
     struct Member {
         kind: Kind,
-        /// The program name and the two words after it.
         program: &'static str,
-        words: [&'static str; 2],
+        parts: &'static [Part],
+    }
+
+    use Kind::TriagePullRequestsAndIssues as Triage;
+    use Kind::{ReadPullRequestsAndIssues as Read, ReadRunsAndReleases as Runs};
+    use Part::{Endpoint, Number, Repository, Word};
+
+    const REPO: Part = Word("--repo");
+
+    const fn gh(kind: Kind, parts: &'static [Part]) -> Member {
+        Member {
+            kind,
+            program: "gh",
+            parts,
+        }
     }
 
     const TABLE: &[Member] = &[
-        Member {
-            kind: Kind::ReadPullRequestsAndIssues,
-            program: "gh",
-            words: ["pr", "view"],
-        },
-        Member {
-            kind: Kind::ReadPullRequestsAndIssues,
-            program: "gh",
-            words: ["pr", "diff"],
-        },
-        Member {
-            kind: Kind::ReadPullRequestsAndIssues,
-            program: "gh",
-            words: ["pr", "checks"],
-        },
-        Member {
-            kind: Kind::ReadPullRequestsAndIssues,
-            program: "gh",
-            words: ["issue", "view"],
-        },
+        // The four lines the group first held, first and in their order, so a record an earlier
+        // build wrote reads back as the start of this group.
+        gh(Read, &[Word("pr"), Word("view"), Number, REPO, Repository]),
+        gh(Read, &[Word("pr"), Word("diff"), Number, REPO, Repository]),
+        gh(
+            Read,
+            &[Word("pr"), Word("checks"), Number, REPO, Repository],
+        ),
+        gh(
+            Read,
+            &[Word("issue"), Word("view"), Number, REPO, Repository],
+        ),
+        gh(
+            Read,
+            &[
+                Word("pr"),
+                Word("view"),
+                Number,
+                Word("--comments"),
+                REPO,
+                Repository,
+            ],
+        ),
+        gh(
+            Read,
+            &[
+                Word("issue"),
+                Word("view"),
+                Number,
+                Word("--comments"),
+                REPO,
+                Repository,
+            ],
+        ),
+        gh(Read, &[Word("pr"), Word("list"), REPO, Repository]),
+        gh(Read, &[Word("issue"), Word("list"), REPO, Repository]),
+        gh(Read, &[Word("pr"), Word("status"), REPO, Repository]),
+        gh(
+            Read,
+            &[
+                Word("api"),
+                Endpoint {
+                    before: "pulls/",
+                    after: "",
+                },
+            ],
+        ),
+        gh(
+            Read,
+            &[
+                Word("api"),
+                Endpoint {
+                    before: "pulls/",
+                    after: "/files",
+                },
+            ],
+        ),
+        gh(
+            Read,
+            &[
+                Word("api"),
+                Endpoint {
+                    before: "pulls/",
+                    after: "/comments",
+                },
+            ],
+        ),
+        gh(
+            Read,
+            &[
+                Word("api"),
+                Endpoint {
+                    before: "pulls/",
+                    after: "/reviews",
+                },
+            ],
+        ),
+        gh(
+            Read,
+            &[
+                Word("api"),
+                Endpoint {
+                    before: "issues/",
+                    after: "",
+                },
+            ],
+        ),
+        gh(
+            Read,
+            &[
+                Word("api"),
+                Endpoint {
+                    before: "issues/",
+                    after: "/comments",
+                },
+            ],
+        ),
+        gh(Runs, &[Word("run"), Word("list"), REPO, Repository]),
+        gh(Runs, &[Word("release"), Word("list"), REPO, Repository]),
+        gh(Runs, &[Word("label"), Word("list"), REPO, Repository]),
+        gh(
+            Triage,
+            &[Word("pr"), Word("close"), Number, REPO, Repository],
+        ),
+        gh(
+            Triage,
+            &[Word("pr"), Word("reopen"), Number, REPO, Repository],
+        ),
+        gh(
+            Triage,
+            &[Word("issue"), Word("close"), Number, REPO, Repository],
+        ),
+        gh(
+            Triage,
+            &[Word("issue"), Word("reopen"), Number, REPO, Repository],
+        ),
     ];
+
+    /// The argument `part` stands for on `repository`.
+    fn arg_of(part: Part, repository: &str) -> RememberedArg {
+        match part {
+            Word(word) => RememberedArg::Literal(word.to_string()),
+            Number => RememberedArg::Number,
+            Repository => RememberedArg::Literal(repository.to_string()),
+            Endpoint { before, after } => RememberedArg::NumberBetween {
+                before: format!("repos/{repository}/{before}"),
+                after: after.to_string(),
+            },
+        }
+    }
+
+    /// The repository an argument names for `part`, where it fits the part, as `Some(None)` for a
+    /// part that names none, and `None` where it does not fit.
+    fn fits(part: Part, arg: &str) -> Option<Option<String>> {
+        match part {
+            Word(word) => (arg == word).then_some(None),
+            Number => is_number(arg).then_some(None),
+            Repository => is_repository(arg).then(|| Some(arg.to_string())),
+            Endpoint { before, after } => {
+                let rest = arg.strip_prefix("repos/")?;
+                let (owner, rest) = rest.split_once('/')?;
+                let (name, rest) = rest.split_once('/')?;
+                let repository = format!("{owner}/{name}");
+                let number = rest.strip_prefix(before)?.strip_suffix(after)?;
+                (is_repository(&repository) && is_number(number)).then_some(Some(repository))
+            }
+        }
+    }
+
+    /// The repository a line's arguments name where they are exactly `member`'s parts.
+    ///
+    /// Every part names the same repository where it names one, and a member names it once.
+    fn member_fits(member: &Member, args: &[String]) -> Option<String> {
+        if member.parts.len() != args.len() {
+            return None;
+        }
+        let mut named: Option<String> = None;
+        for (part, arg) in member.parts.iter().zip(args) {
+            if let Some(repository) = fits(*part, arg)? {
+                match &named {
+                    Some(earlier) if *earlier != repository => return None,
+                    _ => named = Some(repository),
+                }
+            }
+        }
+        named
+    }
 
     /// The scope a plan is in, with every line it expands to, where the plan is a line the table
     /// lists.
     ///
     /// `None` for a plan that is not one lone step, for a step that has an assignment or a route,
-    /// and for one whose arguments are not exactly the shape of a member of the table. The binary
+    /// and for one whose arguments are not exactly the parts of a member of the table. The binary
     /// every expanded line names is the one the line on the screen resolved to: the person read
-    /// `gh`, and the group is the other sub-commands of that `gh`.
+    /// `gh`, and the group is the other lines of that `gh`.
     pub fn offered_for(plan: &Plan) -> Option<Scope> {
         let Steps::Pipeline(list) = &plan.steps else {
             return None;
@@ -847,18 +1042,12 @@ pub mod scopes {
         if !environment.is_empty() || !expansions.is_empty() || !routes.is_empty() {
             return None;
         }
-        let [first, second, number, flag, repository] = args.as_slice() else {
-            return None;
-        };
-        let listed = TABLE
-            .iter()
-            .find(|member| {
-                member.program == program && member.words[0] == first && member.words[1] == second
-            })?
-            .kind;
-        if !(is_number(number) && flag == "--repo" && is_repository(repository)) {
-            return None;
-        }
+        let (listed, repository) = TABLE.iter().find_map(|member| {
+            (member.program == program)
+                .then(|| member_fits(member, args))
+                .flatten()
+                .map(|repository| (member.kind, repository))
+        })?;
         let lines = TABLE
             .iter()
             .filter(|member| member.kind == listed && member.program == program)
@@ -867,13 +1056,11 @@ pub mod scopes {
                     program: program.clone(),
                     resolved: resolved.clone(),
                     started_as: started_as.clone(),
-                    args: vec![
-                        RememberedArg::Literal(member.words[0].to_string()),
-                        RememberedArg::Literal(member.words[1].to_string()),
-                        RememberedArg::Number,
-                        RememberedArg::Literal(flag.clone()),
-                        RememberedArg::Literal(repository.clone()),
-                    ],
+                    args: member
+                        .parts
+                        .iter()
+                        .map(|part| arg_of(*part, &repository))
+                        .collect(),
                     environment: Vec::new(),
                     routes: Vec::new(),
                 }]),
@@ -881,19 +1068,19 @@ pub mod scopes {
             .collect();
         Some(Scope {
             kind: listed,
-            repository: repository.clone(),
+            repository,
             lines,
         })
     }
 
     /// Whether a scope read back from the record is what its name says: at least one line, and every
-    /// line a sub-command the table puts in its group, with its number free, on its repository and
-    /// nothing else.
+    /// line a member the table puts in its group, with its slots free, on its repository and nothing
+    /// else.
     ///
     /// The lines are what covers, and the name and the repository are what the reading back says
     /// about them, so an entry whose lines are something else is read back as a grant it is not.
-    /// It covers nothing instead. A group holding fewer sub-commands than the table lists now is
-    /// whole: it is what the person answered for when a build with the smaller table asked.
+    /// It covers nothing instead. A group holding fewer members than the table lists now is whole:
+    /// it is what the person answered for when a build with the smaller table asked.
     pub fn holds_only_its_group(scope: &Scope) -> bool {
         is_repository(&scope.repository)
             && !scope.lines.is_empty()
@@ -912,25 +1099,17 @@ pub mod scopes {
                     environment,
                     routes,
                 } = step;
-                let [
-                    RememberedArg::Literal(first),
-                    RememberedArg::Literal(second),
-                    RememberedArg::Number,
-                    RememberedArg::Literal(flag),
-                    RememberedArg::Literal(repository),
-                ] = args.as_slice()
-                else {
-                    return false;
-                };
                 environment.is_empty()
                     && routes.is_empty()
-                    && flag == "--repo"
-                    && *repository == scope.repository
                     && TABLE.iter().any(|member| {
                         member.kind == scope.kind
                             && member.program == program
-                            && member.words[0] == first
-                            && member.words[1] == second
+                            && member.parts.len() == args.len()
+                            && member
+                                .parts
+                                .iter()
+                                .zip(args)
+                                .all(|(part, arg)| arg_of(*part, &scope.repository) == *arg)
                     })
             })
     }
@@ -1383,7 +1562,7 @@ mod tests {
     #[test]
     fn the_scope_is_the_same_whichever_sub_command_was_asked_about() {
         let from_view = scopes::offered_for(&view("1081")).expect("listed");
-        assert_eq!(from_view.lines.len(), 4);
+        assert_eq!(from_view.lines.len(), 15);
         for plan in listed("1", "brave/bravebot") {
             assert_eq!(scopes::offered_for(&plan).as_ref(), Some(&from_view));
         }
@@ -1399,11 +1578,19 @@ mod tests {
             gh(&["pr", "view", "1082", "--repo", "other/repo"]),
             gh(&["issue", "view", "1082", "--repo", "other/repo"]),
             gh(&["pr", "merge", "1082", "--repo", "brave/bravebot"]),
+            // In another group, which a record of this one does not cover.
             gh(&["pr", "close", "1082", "--repo", "brave/bravebot"]),
-            gh(&["pr", "comment", "1082", "--repo", "brave/bravebot"]),
             gh(&["issue", "close", "1082", "--repo", "brave/bravebot"]),
-            gh(&["issue", "list", "--repo", "brave/bravebot"]),
-            gh(&["pr", "list", "--repo", "brave/bravebot"]),
+            gh(&["run", "list", "--repo", "brave/bravebot"]),
+            gh(&["pr", "comment", "1082", "--repo", "brave/bravebot"]),
+            gh(&["pr", "list", "--repo", "other/repo"]),
+            gh(&["api", "repos/other/repo/pulls/1082/comments"]),
+            gh(&[
+                "api",
+                "repos/brave/bravebot/pulls/1082/comments",
+                "-f",
+                "body=hi",
+            ]),
             gh(&["pr", "view", "1082", "--repo", "brave/bravebot", "--web"]),
             gh(&["pr", "view", "1082", "--web", "--repo", "brave/bravebot"]),
             gh(&["pr", "view", "--repo", "brave/bravebot", "1082"]),
@@ -1504,8 +1691,38 @@ mod tests {
             gh(&["pr", "view", "1", "--repo", "../bravebot"]),
             gh(&["pr", "view", "x", "--repo", "brave/bravebot"]),
             gh(&["pr", "merge", "1", "--repo", "brave/bravebot"]),
-            gh(&["pr", "close", "1", "--repo", "brave/bravebot"]),
-            gh(&["issue", "list", "--repo", "brave/bravebot"]),
+            gh(&["pr", "comment", "1", "--repo", "brave/bravebot"]),
+            gh(&["pr", "review", "1", "--comment", "--repo", "brave/bravebot"]),
+            gh(&[
+                "pr",
+                "edit",
+                "1",
+                "--add-label",
+                "bug",
+                "--repo",
+                "brave/bravebot",
+            ]),
+            gh(&[
+                "pr",
+                "close",
+                "1",
+                "--delete-branch",
+                "--repo",
+                "brave/bravebot",
+            ]),
+            gh(&["pr", "list", "--repo", "brave/bravebot", "--json", "number"]),
+            gh(&["run", "view", "1", "--repo", "brave/bravebot"]),
+            gh(&["api", "repos/{owner}/{repo}/pulls/1/comments"]),
+            gh(&["api", "repos/brave/bravebot/pulls/1/comments", "-X", "POST"]),
+            gh(&["api", "repos/brave/bravebot/pulls/1/comments", "--paginate"]),
+            gh(&["api", "repos/brave/bravebot/pulls/1/merge"]),
+            gh(&["api", "repos/brave/bravebot/pulls/x/comments"]),
+            gh(&["api", "repos/brave/bravebot/pulls//comments"]),
+            gh(&["api", "repos/brave/bravebot/pulls/1/2/comments"]),
+            gh(&["api", "repos/brave/bravebot/pulls/1/comments?per_page=100"]),
+            gh(&["api", "repos/-x/bravebot/pulls/1"]),
+            gh(&["api", "/repos/brave/bravebot/pulls/1"]),
+            gh(&["api", "graphql", "-f", "query=query { viewer { login } }"]),
             one("make", &["check"]),
         ] {
             assert!(
@@ -1557,7 +1774,7 @@ mod tests {
         };
         assert_eq!(held.answered_in, "session-1");
         assert_eq!(held.scope.repository, "brave/bravebot");
-        assert_eq!(held.scope.lines.len(), 4);
+        assert_eq!(held.scope.lines.len(), 15);
     }
 
     /// RUN-20: the reading back draws the slot, so a line of a scope is not mistaken for the line
@@ -1573,6 +1790,17 @@ mod tests {
                 "/usr/bin/gh pr diff <number> --repo brave/bravebot",
                 "/usr/bin/gh pr checks <number> --repo brave/bravebot",
                 "/usr/bin/gh issue view <number> --repo brave/bravebot",
+                "/usr/bin/gh pr view <number> --comments --repo brave/bravebot",
+                "/usr/bin/gh issue view <number> --comments --repo brave/bravebot",
+                "/usr/bin/gh pr list --repo brave/bravebot",
+                "/usr/bin/gh issue list --repo brave/bravebot",
+                "/usr/bin/gh pr status --repo brave/bravebot",
+                "/usr/bin/gh api 'repos/brave/bravebot/pulls/<number>'",
+                "/usr/bin/gh api 'repos/brave/bravebot/pulls/<number>/files'",
+                "/usr/bin/gh api 'repos/brave/bravebot/pulls/<number>/comments'",
+                "/usr/bin/gh api 'repos/brave/bravebot/pulls/<number>/reviews'",
+                "/usr/bin/gh api 'repos/brave/bravebot/issues/<number>'",
+                "/usr/bin/gh api 'repos/brave/bravebot/issues/<number>/comments'",
             ]
         );
         assert_eq!(
@@ -1594,5 +1822,115 @@ mod tests {
             "/home/me/.cargo/bin/cargo -> /home/me/.cargo/bin/rustup test"
         );
         assert_eq!(RememberedLine::of(&plan).display(), plan.display());
+    }
+
+    /// RUN-20: each group is offered from any of its lines, holds exactly its own lines on the
+    /// repository the line named, and a record of it covers each of them with another number and
+    /// nothing in another group. The faults it rejects are a line put in the wrong group, a group
+    /// that covers another group's lines, and a repository taken from anywhere but the line.
+    #[test]
+    fn each_group_is_offered_from_its_lines_and_covers_only_them() {
+        let read = [
+            gh(&["pr", "list", "--repo", "brave/bravebot"]),
+            gh(&["pr", "view", "5", "--comments", "--repo", "brave/bravebot"]),
+            gh(&["api", "repos/brave/bravebot/pulls/5/comments"]),
+            gh(&["api", "repos/brave/bravebot/issues/5"]),
+        ];
+        let runs = [
+            gh(&["run", "list", "--repo", "brave/bravebot"]),
+            gh(&["release", "list", "--repo", "brave/bravebot"]),
+            gh(&["label", "list", "--repo", "brave/bravebot"]),
+        ];
+        let triage = [
+            gh(&["pr", "close", "5", "--repo", "brave/bravebot"]),
+            gh(&["pr", "reopen", "5", "--repo", "brave/bravebot"]),
+            gh(&["issue", "close", "5", "--repo", "brave/bravebot"]),
+            gh(&["issue", "reopen", "5", "--repo", "brave/bravebot"]),
+        ];
+        for (kind, count, lines) in [
+            (scopes::Kind::ReadPullRequestsAndIssues, 15, &read[..]),
+            (scopes::Kind::ReadRunsAndReleases, 3, &runs[..]),
+            (scopes::Kind::TriagePullRequestsAndIssues, 4, &triage[..]),
+        ] {
+            for plan in lines {
+                let offered = scopes::offered_for(plan).unwrap();
+                assert_eq!(offered.kind, kind, "{}", plan.line);
+                assert_eq!(offered.repository, "brave/bravebot", "{}", plan.line);
+                assert_eq!(offered.lines.len(), count, "{}", plan.line);
+                assert!(scopes::holds_only_its_group(&offered), "{}", plan.line);
+                let record = scope(plan);
+                for same in lines {
+                    assert!(record.covers(same), "{} under {}", same.line, plan.line);
+                }
+                for other in read.iter().chain(&runs).chain(&triage) {
+                    if !lines.iter().any(|same| same.line == other.line) {
+                        assert!(!record.covers(other), "{} under {}", other.line, plan.line);
+                    }
+                }
+            }
+        }
+    }
+
+    /// RUN-20: the number inside an endpoint is a decimal integer and nothing else, and the texts
+    /// either side of it are the ones the line was recorded with. The faults it rejects are a slot
+    /// that admits a path, a second number, text, or the same number on another repository or
+    /// another endpoint.
+    #[test]
+    fn a_number_inside_an_endpoint_admits_digits_and_nothing_else() {
+        let record = scope(&gh(&["api", "repos/brave/bravebot/pulls/1081/comments"]));
+        for number in ["1", "1081", "99999"] {
+            let plan = gh(&[
+                "api",
+                &format!("repos/brave/bravebot/pulls/{number}/comments"),
+            ]);
+            assert!(record.covers(&plan), "{}", plan.line);
+        }
+        for endpoint in [
+            "repos/brave/bravebot/pulls//comments",
+            "repos/brave/bravebot/pulls/x/comments",
+            "repos/brave/bravebot/pulls/-1/comments",
+            "repos/brave/bravebot/pulls/+1/comments",
+            "repos/brave/bravebot/pulls/1/2/comments",
+            "repos/brave/bravebot/pulls/1/comments/2",
+            "repos/brave/bravebot/pulls/1/merge",
+            "repos/brave/bravebot/pulls/99999999999/comments",
+            "repos/other/repo/pulls/1/comments",
+            "repos/brave/bravebot/pulls/1/commentsx",
+            "xrepos/brave/bravebot/pulls/1/comments",
+        ] {
+            let plan = gh(&["api", endpoint]);
+            assert!(!record.covers(&plan), "{endpoint} was covered");
+        }
+    }
+
+    /// RUN-20: a record whose lines hold a number between two texts is what the group says only
+    /// where the texts are the table's on the scope's repository. The fault it rejects is a record
+    /// edited to hold another endpoint, which would be read back as the group it names.
+    #[test]
+    fn a_read_back_endpoint_must_be_the_tables_on_the_scopes_repository() {
+        let offered = scopes::offered_for(&gh(&["api", "repos/brave/bravebot/pulls/1"])).unwrap();
+        assert!(scopes::holds_only_its_group(&offered));
+        let at = offered
+            .lines
+            .iter()
+            .position(|line| line.display().contains("/pulls/<number>/comments"))
+            .unwrap();
+        for edited in [
+            RememberedArg::NumberBetween {
+                before: "repos/brave/bravebot/pulls/".to_string(),
+                after: "/merge".to_string(),
+            },
+            RememberedArg::NumberBetween {
+                before: "repos/other/repo/pulls/".to_string(),
+                after: "/comments".to_string(),
+            },
+            RememberedArg::Number,
+        ] {
+            let mut changed = offered.clone();
+            if let Shape::Pipeline(changed_steps) = &mut changed.lines[at].steps {
+                changed_steps[0].args[1] = edited;
+            }
+            assert!(!scopes::holds_only_its_group(&changed));
+        }
     }
 }

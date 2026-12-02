@@ -47,15 +47,14 @@ fn asked(home: &Path, bridge: &Bridge, handle: &str) -> usize {
     person.asked.len()
 }
 
-/// A remove from the Plugins page reaches the answers of each session the bridge has open, and an
-/// enable and a disable leave them.
+/// A remove, an enable and a disable from the Plugins page each reach the answers of each session
+/// the bridge has open.
 ///
 /// Rejects: a dispatch that does not pass the open sessions on, which keeps a no for a plugin that
 /// is installed again; one that passes only the newest session; and an enable or a disable that
-/// drops what was answered.
+/// keeps what was answered.
 #[test]
-fn the_plugins_page_drops_every_open_sessions_answers_on_a_remove_and_keeps_them_on_a_flag_change()
-{
+fn the_plugins_page_drops_every_open_sessions_answers_on_a_remove_an_enable_and_a_disable() {
     if !profile::in_isolated_profile() {
         return;
     }
@@ -84,7 +83,12 @@ fn the_plugins_page_drops_every_open_sessions_answers_on_a_remove_and_keeps_them
     dispatch(&mut bridge, "plugins.disable", json!({"name": "demo"}));
     dispatch(&mut bridge, "plugins.enable", json!({"name": "demo"}));
     for handle in &handles {
-        assert_eq!(asked(&home, &bridge, handle), 0, "a flag change");
+        assert_eq!(
+            asked(&home, &bridge, handle),
+            1,
+            "after a disable and an enable"
+        );
+        assert_eq!(asked(&home, &bridge, handle), 0, "the no is held");
     }
 
     dispatch(&mut bridge, "plugins.remove", json!({"name": "demo"}));

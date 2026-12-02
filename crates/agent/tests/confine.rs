@@ -63,6 +63,10 @@ mod scratch_root;
     clippy::unwrap_used,
     reason = "the fixture is shared with the unit tests, where an unwrap fails at the line that did"
 )]
+#[expect(
+    dead_code,
+    reason = "the fixture is shared with the unit tests, and this test uses only part of it"
+)]
 #[path = "../test-support/casefold_layouts.rs"]
 mod casefold_layouts;
 

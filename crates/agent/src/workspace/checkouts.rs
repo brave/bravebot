@@ -108,8 +108,10 @@ impl Made {
 /// The system temporary directory's share of a session's checkouts, for a session with no state
 /// directory to keep them in (CHECKOUT-6).
 ///
-/// Taking it takes every checkout under it with the entry each has in the repository's
-/// `worktrees/`, which taking the directory alone would leave naming a checkout that is gone.
+/// Ending the session takes the entry each checkout under it has in the repository's `worktrees/`
+/// first, and then the directory with every checkout in it, which is `directory` going out of
+/// scope. Taking the directory alone would leave an entry naming a checkout that is gone, and
+/// taking each checkout in turn would wait for every tree to go, one after another.
 #[derive(Debug)]
 pub(super) struct TemporaryCheckouts {
     pub(super) directory: crate::scratch::SessionScratch,
@@ -117,15 +119,21 @@ pub(super) struct TemporaryCheckouts {
 }
 
 impl Drop for TemporaryCheckouts {
+    /// Remove the entries, which are small and which nothing is left naming once they are gone.
+    /// The checkouts follow with `directory`, which waits for them as long as it waits for any
+    /// directory: a quarter of a second at most on unix, where what is left is taken by the next
+    /// session's sweep, and in full elsewhere (CHECKOUT-6).
+    ///
     /// A failure is not reported, as [`crate::scratch::SessionScratch`]'s is not: what is left is
-    /// what a session killed outright leaves.
+    /// what a session killed outright leaves. An interruption between the two leaves a directory
+    /// with no entry naming it, which the sweep takes.
     fn drop(&mut self) {
         let Ok(entries) = std::fs::read_dir(self.directory.path()) else {
             return;
         };
         for entry in entries.flatten() {
             if let Some(id) = entry.file_name().to_str() {
-                let _ = crate::git::checkout::remove(&self.git_dir, &entry.path(), id);
+                let _ = crate::git::checkout::remove_worktree_entry(&self.git_dir, id);
             }
         }
     }
@@ -666,5 +674,120 @@ impl Workspace {
             Some(typed) => checkout.record_typed(typed),
             None => checkout.record_through_a_reference(),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::TemporaryCheckouts;
+    use crate::scratch::SessionScratch;
+    use crate::scratch::tests::{PATIENCE, a_removal_the_test_holds_up};
+    use std::path::Path;
+
+    /// A session's temporary checkouts `c1` and `c2`, each with a file in it and the entry the
+    /// repository `git` keeps for it. `remove` is what removes their directory.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn two_checkouts(
+        git: &Path,
+        remove: impl Fn(&Path) + Send + Sync + 'static,
+    ) -> TemporaryCheckouts {
+        let directory = SessionScratch::for_checkouts()
+            .expect("a checkouts directory")
+            .removed_with(remove);
+        for id in ["c1", "c2"] {
+            std::fs::create_dir_all(directory.path().join(id).join("src")).expect("a checkout");
+            std::fs::write(
+                directory.path().join(id).join("src/lib.rs"),
+                "fn main() {}\n",
+            )
+            .expect("a file in it");
+            std::fs::create_dir_all(git.join("worktrees").join(id)).expect("its entry");
+            std::fs::write(git.join("worktrees").join(id).join("gitdir"), "elsewhere\n")
+                .expect("what the entry holds");
+        }
+        TemporaryCheckouts {
+            directory,
+            git_dir: git.to_path_buf(),
+        }
+    }
+
+    /// The entries in `git` that name a checkout `directory` does not hold.
+    fn entries_naming_a_missing_checkout(git: &Path, directory: &Path) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(git.join("worktrees")) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|id| !directory.join(id).is_dir())
+            .collect()
+    }
+
+    /// CHECKOUT-6, TRUST-15: ending a session does not wait for its temporary checkouts to be
+    /// removed. The removal here goes on only once the test lets it, after the drop has returned,
+    /// so a drop that took each checkout itself, or that waited for the removal for as long as it
+    /// takes, would return with the checkouts gone.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn leaving_does_not_wait_for_a_temporary_checkout_that_is_slow_to_go() {
+        let git = tempfile::tempdir().expect("a repository");
+        let (remove, began, release, finished) = a_removal_the_test_holds_up();
+        let checkouts = two_checkouts(git.path(), remove);
+        let directory = checkouts.directory.path().to_path_buf();
+
+        drop(checkouts);
+
+        began
+            .recv_timeout(PATIENCE)
+            .expect("the removal of the checkouts never began");
+        for id in ["c1", "c2"] {
+            assert!(
+                directory.join(id).join("src/lib.rs").exists(),
+                "leaving waited for checkout {id} to be removed"
+            );
+        }
+        release.send(()).expect("let the removal go on");
+        finished
+            .recv_timeout(PATIENCE)
+            .expect("the removal never finished once it was let go");
+        assert!(
+            !directory.exists(),
+            "{} outlived the removal",
+            directory.display()
+        );
+    }
+
+    /// CHECKOUT-6: no entry in the repository names a checkout that is gone at the point the
+    /// removal of the checkouts is held up, which is where a process ending would stop it, or once
+    /// it has finished. An entry taken after its directory, or not taken, leaves one at that point.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn no_entry_names_a_checkout_that_is_gone_when_the_removal_stops() {
+        let git = tempfile::tempdir().expect("a repository");
+        let (remove, began, release, finished) = a_removal_the_test_holds_up();
+        let checkouts = two_checkouts(git.path(), remove);
+        let directory = checkouts.directory.path().to_path_buf();
+
+        drop(checkouts);
+
+        began
+            .recv_timeout(PATIENCE)
+            .expect("the removal of the checkouts never began");
+        assert!(
+            directory.join("c1").is_dir() && directory.join("c2").is_dir(),
+            "the checkouts were removed before the removal was let go"
+        );
+        assert!(
+            !git.path().join("worktrees/c1").exists() && !git.path().join("worktrees/c2").exists(),
+            "an entry was still there when the removal of the checkouts began"
+        );
+        release.send(()).expect("let the removal go on");
+        finished
+            .recv_timeout(PATIENCE)
+            .expect("the removal never finished once it was let go");
+        assert_eq!(
+            entries_naming_a_missing_checkout(git.path(), &directory),
+            Vec::<String>::new()
+        );
     }
 }

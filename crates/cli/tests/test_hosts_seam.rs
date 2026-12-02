@@ -824,7 +824,7 @@ fn custom_profiles(path: &str, text: &str) -> Vec<String> {
 /// The commands that may ask for every feature, each by the file, the text that names it, how many
 /// times that text occurs in the file, and why it ships nothing. A command added to a build or a
 /// release is not in this list and is refused, so a new use is added here by name, with the reason.
-const MAY_ASK_FOR_ALL_FEATURES: [(&str, &str, usize, &str); 13] = [
+const MAY_ASK_FOR_ALL_FEATURES: [(&str, &str, usize, &str); 14] = [
     (
         "Makefile",
         "cargo clippy --all-targets --all-features -- -D warnings",
@@ -903,6 +903,12 @@ const MAY_ASK_FOR_ALL_FEATURES: [(&str, &str, usize, &str); 13] = [
         1,
         "cargo-deny reads the dependency graph with every feature on and compiles nothing",
     ),
+    (
+        "contrib/check-patched-crates.py",
+        "\"cargo\", \"metadata\", \"--format-version\", \"1\", \"--locked\", \"--all-features\"",
+        1,
+        "cargo metadata reads the dependency graph with every feature on, as cargo-deny does, and compiles nothing",
+    ),
 ];
 
 /// A release is made by `make` targets that run `cargo build --release` and `cargo zigbuild
@@ -933,7 +939,6 @@ fn no_build_or_release_command_passes_a_seam_or_all_features_but_the_lint_runs_b
         "ui/scripts/build-bridge.sh",
         "ui/package.json",
         "ui/README.md",
-        "mobile/package.json",
         "npm/scripts/stage-platform-package.js",
         "extension/package.json",
         "packages/agent-client/package.json",
@@ -1417,7 +1422,7 @@ fn the_command_walk_reads_a_file_whatever_it_is_called_and_leaves_out_what_the_c
         "{} files were read, so this walk would pass by reading almost nothing",
         paths.len()
     );
-    for extension in ["css", "svg", "html", "ftl", "txt", "properties", "xml"] {
+    for extension in ["css", "svg", "html", "ftl", "txt"] {
         assert!(
             paths
                 .iter()

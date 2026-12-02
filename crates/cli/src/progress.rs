@@ -234,9 +234,14 @@ impl<W: Write> Progress<W> {
 
     /// Write a usage event if the cost differs from `before`.
     fn announce(&mut self, before: Tokens) {
+        self.announce_request(before, None);
+    }
+
+    /// [`Progress::announce`], with the figures of the request that moved the cost.
+    fn announce_request(&mut self, before: Tokens, request: Option<json::RequestTokens>) {
         let counted = tokens_of(self.counted());
         if let (true, Some(stream)) = (counted != before, self.stream.as_mut()) {
-            stream.line(&json::usage_event(&counted));
+            stream.line(&json::usage_event(&counted, request.as_ref()));
         }
     }
 
@@ -288,6 +293,23 @@ impl<W: Write> Reporter for Progress<W> {
         let before = tokens_of(self.counted());
         self.spent = spent;
         self.announce(before);
+    }
+
+    fn request_spent(
+        &mut self,
+        request: bravebot_agent::report::Request,
+        spent: bravebot_agent::Spent,
+    ) {
+        let before = tokens_of(self.counted());
+        self.spent = spent;
+        let own = json::RequestTokens {
+            input: request.input(),
+            output: request.output(),
+            cache_read: request.cache_read(),
+            cache_written: request.cache_written(),
+            delegate_depth: request.delegate_depth(),
+        };
+        self.announce_request(before, Some(own));
     }
 
     /// Left to the per-call lines. A task list redrawn in place is legible; the same list
@@ -1156,6 +1178,76 @@ mod tests {
             })
             .collect();
         assert_eq!(totals, [100, 130, 170], "{text}");
+    }
+
+    /// A `usage` event for a finished request carries that request's own figures beside the
+    /// cumulative `tokens`, so two requests with different cache figures give two events whose
+    /// `request` objects each hold their own figures. A request object that repeated the
+    /// cumulative cache figures would hold 33000 and 33010 in the second event.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::string_slice, reason = "the offset is where find matched")]
+    fn each_request_usage_event_carries_that_requests_own_figures_and_not_the_cumulative_ones() {
+        use bravebot_agent::report::Request;
+        #[derive(Clone, Default)]
+        struct Shared(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Shared {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let written = Shared::default();
+        let mut progress =
+            Progress::new(std::io::sink()).streaming(Some(Stream::new(written.clone())));
+        let mut first = Request {
+            usage: Default::default(),
+            from: None,
+        };
+        first.usage.prompt_tokens = 40_000;
+        first.usage.completion_tokens = 5;
+        first.usage.cached.written_tokens = 33_000;
+        let mut second = Request {
+            usage: Default::default(),
+            from: Some(bravebot_core::delegate::DelegateId::nth(1)),
+        };
+        second.usage.prompt_tokens = 40_100;
+        second.usage.completion_tokens = 7;
+        second.usage.cached.read_tokens = 33_000;
+        second.usage.cached.written_tokens = 10;
+
+        let mut total = bravebot_agent::Spent {
+            tokens: 40_005,
+            output_tokens: 5,
+            ..Default::default()
+        };
+        total.cached.written_tokens = 33_000;
+        progress.request_spent(first, total);
+        total.tokens = 80_112;
+        total.output_tokens = 12;
+        total.cached.read_tokens = 33_000;
+        total.cached.written_tokens = 33_010;
+        progress.request_spent(second, total);
+
+        let text = String::from_utf8(written.0.lock().expect("a lock").clone()).expect("utf-8");
+        let requests: Vec<&str> = text
+            .lines()
+            .map(|line| &line[line.find(r#""request":"#).expect(line)..])
+            .collect();
+        assert_eq!(
+            requests,
+            [
+                r#""request":{"input":40000,"output":5,"cache_read":0,"cache_written":33000}}"#,
+                r#""request":{"input":40100,"output":7,"cache_read":33000,"cache_written":10,"delegate_depth":1}}"#,
+            ],
+            "{text}"
+        );
     }
 
     /// Each round of a goal run says what a turn says about itself, so what a run that fails in a

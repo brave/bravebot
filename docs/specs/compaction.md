@@ -575,6 +575,7 @@ limits, with the list of tools it cannot call ([AGENT-1](tools/spawn-agent.md#AG
 these is in its system message, which is its parent's, so the copy carries them back with the task.
 
 `verified-by: bravebot_agent::turn::a_delegates_kind_body_and_limits_come_after_the_shared_part`
+`verified-by: bravebot_agent::turn::a_delegates_requests_after_a_compaction_still_hold_its_kind_body_and_limits`
 
 The task is the text the kernel gave the delegate, so it comes back at the label of the context it
 came from, and only while the summary is adopted ([COMPACT-1](#COMPACT-1)). The driver records

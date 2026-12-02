@@ -3073,8 +3073,11 @@ run-remember-every-session = every session started in this directory reads it, n
 # Said only for a line the program's table lists, under the record's own rows. The name under the
 # first row is the scope in words, and the two rows after it say what it covers and what stays fixed.
 run-remember-scope-explained = s: stop asking about this, in this directory, from now on:
-run-remember-scope-read-covers = it covers viewing a pull request or an issue and reading a pull request's diff and checks, each with any number
+run-remember-scope-read-covers = it covers viewing and listing pull requests and issues, and reading a pull request's diff, checks, files, reviews and comments and an issue's comments, each with any number
+run-remember-scope-runs-covers = it covers listing the repository's workflow runs, releases and labels
+run-remember-scope-triage-covers = it covers closing and reopening a pull request or an issue, with any number
 run-remember-scope-read-fixed = everything else is still asked about: another repository, another flag, and anything that writes
+run-remember-scope-triage-fixed = everything else is still asked about: another repository, another flag, commenting, reviewing, editing and merging
 run-remember-scope-one-entry = it is saved as one entry in the same file, and deleting that line takes all of it back
 # Said where the person has already answered a prompt for this binary under other arguments, which
 # is the only thing a prompt can establish about a line that will be asked about however it is
@@ -3088,6 +3091,8 @@ run-yes = run it
 run-always = always this session
 run-remember = remember it
 run-remember-scope-read-pull-requests-and-issues = read pull requests and issues in { $repository }
+run-remember-scope-read-runs-and-releases = read runs and releases in { $repository }
+run-remember-scope-triage-pull-requests-and-issues = close and reopen pull requests and issues in { $repository }
 run-no = don't
 # Said above the keys while a row of the plan has not been on the screen. It counts rows, which is
 # what the arrows move by, and the count comes first so a narrow box does not cut it off.
@@ -3574,6 +3579,8 @@ status-trusted-commands = Trusted commands
 status-trusted-commands-note = run unasked, and their output is trusted
 status-command-in = in { $directory }
 scope-read-pull-requests-and-issues = Read pull requests and issues in { $repository }
+scope-read-runs-and-releases = Read runs and releases in { $repository }
+scope-triage-pull-requests-and-issues = Close and reopen pull requests and issues in { $repository }
 status-remembered = Remembered lines
 status-remembered-note = run unasked in this directory, and their output stays quarantined
 status-remembered-this-session = remembered in this session
@@ -3724,6 +3731,9 @@ turn-cancelled = turn { $turn } cancelled
 ## Picking up a session that ran somewhere, or on something, else
 
 session-reopen-failed = could not reopen { $directory }: { $problem }
+# The reason given when a name a session added now leads to a different directory than the one it
+# added, or the record holds no identity to compare. The directory is not opened and gets no row.
+session-reopen-not-the-recorded-directory = it no longer leads to the directory this session added, so it was not opened
 session-checkout-not-restored =
     { $count ->
         [one] checkout { $ids } was kept by this session but is not where it was made, so it is not listed
@@ -3984,6 +3994,7 @@ open-takes =
     opens one, and /open edit <number> or /open edit <path> opens a file in your editor
 # The info panel's section headings.
 panel-session = Session
+panel-worktree = Worktree
 panel-model = Model
 panel-sandbox = Sandbox
 panel-goal = Goal
@@ -6197,7 +6208,7 @@ skill-eval-no-score = no score
 skill-eval-with = with the skill
 skill-eval-without = without it
 skill-eval-case = { $case }: WITH { $with }, W/OUT { $without }, difference { $difference }
-skill-eval-arm-counts = { $arm }: { $runs } runs, { $searched } searched for skills, { $loaded } loaded the skill, { $capped } stopped at a limit, { $failed } failed, { $refused } refused calls, { $withheld } with a rubric verdict withheld
+skill-eval-arm-counts = { $arm }: { $runs } runs, { $searched } searched for skills, { $loaded } loaded the skill, { $capped } stopped at a limit, { $failed } failed, { $refused } refused calls, { $withheld } with a rubric verdict withheld, { $unobtained } with no rubric verdict because the judge was denied or failed
 skill-eval-overall = All cases: WITH { $with }, W/OUT { $without }, difference { $difference }
 stats-scope-everything = Every recorded session, in every project
 stats-scope-days = { $days ->
@@ -6468,7 +6479,7 @@ cli-doctor-sandbox-takes-nothing-else = doctor --sandbox-check takes no other ar
 doctor-sandbox-not-here = doctor --sandbox-check runs programs under the sandbox on Linux and macOS. This platform confines programs another way, and the workflows are not run here.
 doctor-sandbox-cannot-confine = This machine cannot confine a program, so there is nothing to check. bravebot doctor reports the confinement it can apply.
 doctor-sandbox-no-place = There is no state directory to run the workflows in. bravebot doctor says which variables name one.
-doctor-sandbox-temporary = The state directory { $path } is under the temporary directory, which the sandbox lets every program write, so a refused write could not be told from a permitted one. Move the state directory.
+doctor-sandbox-temporary = The state directory { $path } is the temporary directory, is under it, or contains it. The sandbox lets every program write the temporary directory, so a refused write there could not be told from a permitted one. Move the state directory or the temporary directory.
 doctor-sandbox-io = Could not prepare { $path }: { $detail }
 doctor-sandbox-passed = passed
 doctor-sandbox-failed = FAILED

@@ -121,7 +121,7 @@ goes to the model the planner is already running on. The questions that stay wit
 questions a mode may not answer, are put to you as in asking.
 
 Shift-Tab reaches auto after plan mode and before bypassing, and a click on the mode under the input
-box passes it by. `--auto` opens a one-shot run or a session in it, and is refused beside
+box moves to it in the same way. `--auto` opens a one-shot run or a session in it, and is refused beside
 `--dangerously-skip-permissions` or `--accept-edits`, and where the line starts neither. The
 `permissions.startInAuto` setting opens a session in it (below). No other setting selects the mode,
 `/plan` does not set it, a background session cannot be in it, and a recorded session does not
@@ -185,7 +185,7 @@ are asked only when the check objects.
 Shift-Tab reaches it after auto and before bypassing, only while the sandbox is off. It comes after
 auto because it starts commands with nobody asked, and bypassing stays the last press. Turning the
 sandbox back on with `/sandbox` takes the session back to asking and says so. A click on the mode
-under the input box passes it by, the desktop application does not offer it, no flag or setting
+under the input box reaches it as the key does, the desktop application does not offer it, no flag or setting
 opens a session in it, `/bg` is refused from it, and a resumed session opens asking. The [audit trail](audit-trail.md) credits each
 command it answered to the mode.
 

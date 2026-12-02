@@ -129,14 +129,14 @@ impl Record {
 }
 
 /// The grades of one run, or `None` where a grader has no result. `rubrics` holds, in the order
-/// the case lists its rubric graders, whether each passed on at least two of three released
-/// verdicts, or `None` where the gate released fewer (SKILLEVAL-7). A `None` leaves the run without
-/// a score and is never read as a fail or a pass.
+/// the case lists its rubric graders, what each came to: a result from at least two of three
+/// released verdicts, or no result where the gate withheld one or none could be had (SKILLEVAL-7).
+/// A rubric with no result leaves the run without a score and is never read as a fail or a pass.
 fn grades(
     case: &Case,
     record: &Record,
     skill: &str,
-    rubrics: &[Option<bool>],
+    rubrics: &[skill_eval::Rubric],
 ) -> Option<Vec<Grade>> {
     let mut rubrics = rubrics.iter();
     case.graders
@@ -147,7 +147,10 @@ fn grades(
                 Check::ToolNotCalled(tool) => !record.called(tool),
                 Check::RoundsAtMost(most) => record.rounds <= *most as usize,
                 Check::SkillLoaded(wanted) => record.loaded(skill) == *wanted,
-                Check::Rubric(_) => (*rubrics.next()?)?,
+                Check::Rubric(_) => match rubrics.next()? {
+                    skill_eval::Rubric::Result(passed) => *passed,
+                    skill_eval::Rubric::Withheld | skill_eval::Rubric::Unobtained => return None,
+                },
             };
             Some(Grade {
                 passed,
@@ -177,14 +180,27 @@ struct Arm {
     failed: usize,
     refused: usize,
     runs: usize,
-    /// Runs with a rubric whose verdicts the gate did not release, so the rubric has no result.
+    /// Runs with a rubric whose verdict the gate withheld, so the rubric has no result.
     withheld: usize,
+    /// Runs with a rubric that has no result because the judge's request was denied or failed.
+    /// A run where the gate withheld a verdict is counted in `withheld` only.
+    unobtained: usize,
 }
 
 impl Arm {
-    fn add(&mut self, how: How, record: &Record, score: Option<f64>, skill: &str, withheld: bool) {
+    fn add(
+        &mut self,
+        how: How,
+        record: &Record,
+        score: Option<f64>,
+        skill: &str,
+        rubrics: &[skill_eval::Rubric],
+    ) {
+        let withheld = rubrics.contains(&skill_eval::Rubric::Withheld);
         self.runs += 1;
         self.withheld += usize::from(withheld);
+        self.unobtained +=
+            usize::from(!withheld && rubrics.contains(&skill_eval::Rubric::Unobtained));
         self.scores.push(score);
         self.searched += usize::from(record.searched());
         self.loaded += usize::from(record.loaded(skill));
@@ -199,11 +215,11 @@ impl Arm {
 }
 
 /// What one run came to: how it ended, the driver's record of it, and for each rubric of the case
-/// whether it passed (`None` where the gate released too few verdicts).
+/// what each rubric of the case came to.
 struct Ran {
     how: How,
     record: Record,
-    rubrics: Vec<Option<bool>>,
+    rubrics: Vec<skill_eval::Rubric>,
 }
 
 /// Put each rubric to the goal judge three times over the exchange of a finished run.
@@ -219,30 +235,60 @@ fn judge_rubrics(
     completed: &turn::CompletedTurn,
     conversation: &bravebot_agent::Conversation,
     rubrics: &[&str],
-) -> Vec<Option<bool>> {
+) -> Vec<skill_eval::Rubric> {
+    let judge = Judge {
+        config: &prepared.config,
+        egress: &prepared.egress,
+        session: task.account_session(),
+        model: Some(prepared.model.as_str()),
+        trust: completed.decisions.trust.clone(),
+        work: completed.work,
+    };
+    judge_exchange(&judge, conversation, rubrics)
+}
+
+/// What the judge is given besides the exchange and the rubrics.
+struct Judge<'a> {
+    config: &'a bravebot_config::Config,
+    egress: &'a bravebot_net::Egress,
+    session: &'a bravebot_agent::chatgpt::AccountSession,
+    model: Option<&'a str>,
+    trust: bravebot_core::trust::TrustStore,
+    work: bravebot_agent::outcome::Work,
+}
+
+/// The votes of [`judge_rubrics`], over an exchange the caller holds. `run_once` passes the
+/// conversation its run made, which starts as `Conversation::default()`.
+fn judge_exchange(
+    judge: &Judge<'_>,
+    conversation: &bravebot_agent::Conversation,
+    rubrics: &[&str],
+) -> Vec<skill_eval::Rubric> {
     let mut sink = json::Streaming::new(None);
     rubrics
         .iter()
         .map(|rubric| {
-            let votes: Vec<Option<bool>> = (0..skill_eval::VOTES)
+            let votes: Vec<skill_eval::Vote> = (0..skill_eval::VOTES)
                 .map(|_| {
-                    let check =
-                        bravebot_agent::goal::Check::of(conversation, rubric, completed.work);
-                    turn::goal(
-                        &prepared.config,
-                        &prepared.egress,
-                        task.account_session(),
+                    let check = bravebot_agent::goal::Check::of(conversation, rubric, judge.work);
+                    // A refusal or a failed request is a result of its own, told apart from a
+                    // verdict the gate withheld. The error's text is never read.
+                    match turn::goal(
+                        judge.config,
+                        judge.egress,
+                        judge.session,
                         check,
-                        Some(prepared.model.as_str()),
+                        judge.model,
                         &mut sink,
-                        completed.decisions.trust.clone(),
+                        judge.trust.clone(),
                         &Cancel::new(),
-                    )
-                    .ok()
-                    .and_then(|assessed| skill_eval::vote_of(&assessed.verdict))
+                    ) {
+                        Ok(assessed) => skill_eval::Vote::of(&assessed.verdict),
+                        Err(_) => skill_eval::Vote::Unobtained,
+                    }
                 })
                 .collect();
-            skill_eval::rubric_passes(&votes)
+            skill_eval::rubric_of(&votes)
         })
         .collect()
 }
@@ -428,9 +474,8 @@ fn run_cases(
                         .and_then(|graded| skill_eval::run_score(&graded)),
                     How::Capped | How::Failed => None,
                 };
-                let withheld = ran.rubrics.iter().any(Option::is_none);
                 let arm = if baseline { &mut without } else { &mut with };
-                arm.add(ran.how, &ran.record, score, &request.name, withheld);
+                arm.add(ran.how, &ran.record, score, &request.name, &ran.rubrics);
             }
         }
         failed += with.failed + without.failed;
@@ -518,7 +563,8 @@ fn case_line(file: &str, with: &Arm, without: &Arm) -> String {
                 capped = arm.capped as i64,
                 failed = arm.failed as i64,
                 refused = arm.refused as i64,
-                withheld = arm.withheld as i64
+                withheld = arm.withheld as i64,
+                unobtained = arm.unobtained as i64
             )
         ));
     }
@@ -538,9 +584,21 @@ fn overall_line(with: Option<f64>, without: Option<f64>) -> String {
 }
 
 #[cfg(test)]
+#[path = "plain_test_endpoint.rs"]
+#[expect(
+    dead_code,
+    reason = "the stand-in is shared and these tests use one function"
+)]
+#[expect(
+    clippy::duplicate_mod,
+    reason = "plain_retention_tests.rs includes the same stand-in gateway file"
+)]
+mod endpoint;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use bravebot_agent::skill_eval::{Check, Grader};
+    use bravebot_agent::skill_eval::{Check, Grader, Rubric};
 
     fn words(typed: &[&str]) -> Vec<String> {
         typed.iter().map(|word| word.to_string()).collect()
@@ -703,13 +761,22 @@ mod tests {
     fn a_rubric_takes_its_result_from_the_released_votes_and_without_one_gives_no_grade() {
         let record = Record::default();
         let rubric = case(vec![Check::Rubric("is it good".to_string())]);
-        let graded = |votes: &[Option<bool>]| {
+        let graded = |votes: &[Rubric]| {
             grades(&rubric, &record, "demo", votes)
                 .map(|grades| grades.iter().map(|grade| grade.passed).collect::<Vec<_>>())
         };
-        assert_eq!(graded(&[Some(true)]), Some(vec![true]));
-        assert_eq!(graded(&[Some(false)]), Some(vec![false]));
-        assert_eq!(graded(&[None]), None, "a withheld rubric was graded");
+        assert_eq!(graded(&[Rubric::Result(true)]), Some(vec![true]));
+        assert_eq!(graded(&[Rubric::Result(false)]), Some(vec![false]));
+        assert_eq!(
+            graded(&[Rubric::Withheld]),
+            None,
+            "a withheld rubric was graded"
+        );
+        assert_eq!(
+            graded(&[Rubric::Unobtained]),
+            None,
+            "a rubric with no verdict was graded"
+        );
         assert_eq!(graded(&[]), None, "a rubric with no result was graded");
     }
 
@@ -755,8 +822,105 @@ mod tests {
         assert_eq!(shown(Some(0.0)), "0.00");
         assert_eq!(difference(Some(0.5), Some(1.0)), "-0.50");
         let mut arm = Arm::default();
-        arm.add(How::Capped, &Record::default(), None, "demo", false);
+        arm.add(How::Capped, &Record::default(), None, "demo", &[]);
         assert_eq!(arm.score(), None);
         assert_eq!((arm.runs, arm.capped), (1, 1));
+    }
+
+    /// SKILLEVAL-7. The report counts a run whose rubric the gate withheld apart from one whose
+    /// judge request was denied or failed. Rejects one counter for both, which would make a failed
+    /// judge look like the gate's decision, and a run that counts in neither.
+    #[test]
+    fn a_withheld_rubric_and_a_failed_judge_are_counted_apart() {
+        let mut arm = Arm::default();
+        let record = Record::default();
+        arm.add(How::Finished, &record, None, "demo", &[Rubric::Withheld]);
+        arm.add(How::Finished, &record, None, "demo", &[Rubric::Unobtained]);
+        arm.add(
+            How::Finished,
+            &record,
+            None,
+            "demo",
+            &[Rubric::Unobtained, Rubric::Withheld],
+        );
+        arm.add(
+            How::Finished,
+            &record,
+            Some(1.0),
+            "demo",
+            &[Rubric::Result(true)],
+        );
+        assert_eq!((arm.runs, arm.withheld, arm.unobtained), (4, 2, 1));
+    }
+
+    /// What a judge that says `MET` sends back, as the stream a gateway sends.
+    fn a_judge_saying_met() -> String {
+        let frame = serde_json::json!({"choices": [{
+            "delta": {"content": "MET\nbecause the record shows it"}, "finish_reason": "stop"}]});
+        format!("data: {frame}\n\ndata: [DONE]\n\n")
+    }
+
+    /// The rubric results, the score and the report text of one finished run whose rubric the
+    /// judge answered `MET` three times, over `conversation`, through the command's own judging
+    /// function and a stand-in gateway.
+    fn judged_over(conversation: &bravebot_agent::Conversation) -> (Vec<Rubric>, String) {
+        let (config, requests, server) = endpoint::endpoint(vec![a_judge_saying_met(); 3]);
+        let session = bravebot_agent::chatgpt::AccountSession::begin_with(None);
+        let egress = bravebot_net::Egress::new();
+        let judge = Judge {
+            config: &config,
+            egress: &egress,
+            session: &session,
+            model: None,
+            trust: bravebot_core::trust::TrustStore::new("."),
+            work: bravebot_agent::outcome::Work::default(),
+        };
+        let rubrics = judge_exchange(&judge, conversation, &["is it good"]);
+        server.join().unwrap();
+        assert_eq!(requests.try_iter().count(), 3, "one request for each vote");
+        let case = case(vec![Check::Rubric("is it good".to_string())]);
+        let record = Record::default();
+        let score = grades(&case, &record, "demo", &rubrics)
+            .and_then(|graded| skill_eval::run_score(&graded));
+        let mut arm = Arm::default();
+        arm.add(How::Finished, &record, score, "demo", &rubrics);
+        assert_eq!(arm.score(), score);
+        let report = case_line("case.json", &arm, &Arm::default());
+        (rubrics, report)
+    }
+
+    /// SKILLEVAL-7, at the level of the command's functions and not through the binary: the
+    /// binary cannot reach this path today. A `skill eval` run starts from
+    /// `Conversation::default()` and nothing in a one-shot run lowers its integrity (a file nobody
+    /// vouched for is a reference in the exchange and leaves it trusted), so no process the tests
+    /// can start gets a withheld verdict. This drives `judge_exchange`, the function `run_once`
+    /// calls for each finished run, with a conversation that has met something untrusted, against
+    /// a stand-in gateway whose judge says `MET` three times. The rubric has no result, so the run
+    /// has no score, and the report counts the run as withheld and not as unobtained. The same
+    /// run over the default conversation is the control: the judge's three `MET` pass the
+    /// rubric. Rejects a withheld vote counted as one that could not be had (the report would
+    /// count it in the wrong column), and one given a result or a score.
+    #[test]
+    fn a_withheld_verdict_leaves_a_run_without_a_score_and_is_counted_in_the_report() {
+        let mut untrusted = bravebot_agent::Conversation::default();
+        untrusted.observed(bravebot_core::label::Label::untrusted_public());
+        let (rubrics, report) = judged_over(&untrusted);
+        assert_eq!(rubrics, [Rubric::Withheld]);
+        assert!(
+            report.contains("WITH no score"),
+            "a withheld run was scored: {report}"
+        );
+        assert!(
+            report.contains("1 with a rubric verdict withheld, 0 with no rubric verdict"),
+            "{report}"
+        );
+
+        let (rubrics, report) = judged_over(&bravebot_agent::Conversation::default());
+        assert_eq!(rubrics, [Rubric::Result(true)]);
+        assert!(report.contains("WITH 1.00"), "{report}");
+        assert!(
+            report.contains("0 with a rubric verdict withheld, 0 with no rubric verdict"),
+            "{report}"
+        );
     }
 }

@@ -2935,7 +2935,9 @@ it on again asks nothing for a directory that still matches. The alias a plugin'
 every note and listing about it as a name a checkout wrote is, with a control character written out.
 Removing a plugin takes its `plugin` lines
 out of `mcp-approved` before the directory is deleted, and a remove that cannot rewrite the file stops
-with the plugin still installed.
+with the plugin still installed. The file is rewritten through a temporary file made exclusively
+under a name that cannot be guessed, and it keeps the permissions it had
+([STATE-1](state-directory.md#STATE-1)).
 
 **What the listing shows.** `bravebot mcp list`, `get` and `doctor` and `/mcp list` read a plugin's
 servers with the reader a session uses and take the decision a session takes about each, so a row
@@ -2972,6 +2974,7 @@ decide what runs under that name.
 `verified-by: bravebot_agent::servers::plugin_tests::a_disabled_plugin_starts_no_server_and_its_answers_stay`
 `verified-by: bravebot_agent::servers::plugin_tests::a_declaration_in_mcp_json_wins_over_a_plugins_server_of_the_same_alias`
 `verified-by: bravebot_agent::servers::plugin_tests::an_enabled_plugin_requests_each_server_it_carries_once`
+`verified-by: bravebot_config::mcp::a_plugins_withdrawal_writes_through_no_link_at_the_old_temporary_name`
 `verified-by: bravebot_agent::servers::plugin_tests::removing_a_plugin_withdraws_its_servers_answers_and_leaves_the_rest`
 `verified-by: bravebot_agent::plugin_servers::a_server_is_reached_as_its_plugin_and_its_alias_joined_by_an_underscore`
 `verified-by: bravebot_agent::plugin_servers::the_digest_is_over_the_expanded_declaration_and_follows_the_plugin_and_its_directory`

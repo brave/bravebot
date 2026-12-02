@@ -4900,7 +4900,7 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
                 crate::memory::trusted_again(
                     workspace.memories(),
                     &policy.file_authority().key(&keyed),
-                    crate::workspace::volume_case_folding(workspace.root()).restricts(),
+                    &crate::workspace::volume_case(workspace.root()),
                 );
             }
         }
@@ -13269,7 +13269,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     // and for the credential scan below: there is no later moment to ask, because afterwards
     // every answer is the line's own.
     let mut standing: Vec<Standing> = Vec::new();
-    let folds = crate::workspace::volume_case_folding(tools.workspace.root()).restricts();
+    let folds = crate::workspace::volume_case(tools.workspace.root());
     tools
         .workspace
         .mark_rewind_gap(crate::rewind::CoverageGap::Command);
@@ -13451,7 +13451,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 // Whatever the line's label: a line that stops short leaves every destination
                 // untrusted, and whether it will is not known until it has (MEMORY-5).
                 for name in std::iter::once(&key).chain(&fresh) {
-                    crate::memory::record_before_write(tools.workspace.memories(), name, folds)
+                    crate::memory::record_before_write(tools.workspace.memories(), name, &folds)
                         .map_err(|e| crate::exec::ExecError::Io(e.to_string()))?;
                 }
                 if effects.contains_key(&key) {
@@ -13644,12 +13644,12 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         }
     }
     for name in &gained_names {
-        crate::memory::after_write(policy, tools.workspace.memories(), name, folds);
+        crate::memory::after_write(policy, tools.workspace.memories(), name, &folds);
     }
     for destination in &standing {
-        crate::memory::after_write(policy, tools.workspace.memories(), &destination.key, folds);
+        crate::memory::after_write(policy, tools.workspace.memories(), &destination.key, &folds);
         for other in &destination.others {
-            crate::memory::after_write(policy, tools.workspace.memories(), other, folds);
+            crate::memory::after_write(policy, tools.workspace.memories(), other, &folds);
         }
         // The line is the planner's own words, so the name in it is one it typed. Recorded by
         // `told`, the directory spelled as typed, and not by `shown`, which holds the place a link
@@ -17043,7 +17043,8 @@ fn read_git_narrows(query: crate::git::Query, showed: Option<crate::git::Showed>
         (Query::Log, _) => "narrow it with a path, a range or a smaller count",
         (Query::Search, _) => "narrow it with a path or a smaller count",
         (Query::Diff, _) => "narrow it with a path or a range",
-        (Query::Tags, _) => "narrow it with a smaller count",
+        (Query::Tags | Query::Branches | Query::Stashes, _) => "narrow it with a smaller count",
+        (Query::Resolve, _) => "ask about one revision at a time",
     }
 }
 
@@ -17073,6 +17074,8 @@ fn read_git_stopped_note(
         let (what, more) = match query {
             crate::git::Query::Tags => ("list of tags", "tags"),
             crate::git::Query::Search => ("search", "matching lines"),
+            crate::git::Query::Branches => ("list of branches", "branches"),
+            crate::git::Query::Stashes => ("list of stashes", "stash entries"),
             _ => ("log", "commits"),
         };
         return format!(
@@ -17115,7 +17118,8 @@ fn read_git<S: Sink, C: Confirmer>(
     let running = tools.running;
     let Some(named) = argument(arguments, "query") else {
         return Produced::problem(
-            "error: 'query' is required: one of log, show, diff, status, tags or search",
+            "error: 'query' is required: one of log, show, diff, status, tags, search, branches, \
+             resolve or stashes",
         );
     };
     // The question is routing, promoted like any other proposal and then matched against the
@@ -17126,8 +17130,8 @@ fn read_git<S: Sink, C: Confirmer>(
                 Some(query) => query,
                 None => {
                     return Produced::problem(format!(
-                        "error: read_git answers log, show, diff, status, tags and search, not \
-                         {}.{}",
+                        "error: read_git answers log, show, diff, status, tags, search, branches, \
+                         resolve and stashes, not {}.{}",
                         name.trim(),
                         if running.offered() {
                             " Use run to ask git for anything else."

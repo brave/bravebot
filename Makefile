@@ -72,7 +72,7 @@ help:
 	@echo "  make check-reviewdog       The PR security scan, on this branch's changes [BASE=ref]"
 	@echo "  make check-reviewdog-full  The same scan, over the whole tree"
 	@echo "  make check-npm             The npm package tests, the pnpm lockfiles in sync with their manifests, and their lint"
-	@echo "  make check-deps            Advisories, licences, duplicate versions, and sources"
+	@echo "  make check-deps            Advisories (patched crates too), licences, duplicate versions, and sources"
 	@echo "  make check-fuzz            Lint, build, replay and briefly run every fuzz target [FUZZ_SECONDS=$(FUZZ_SECONDS)]; needs the nightly toolchain and cargo-fuzz"
 	@echo "  make fuzz TARGET=<name>    Run one fuzz target [FUZZ_SECONDS=$(FUZZ_SECONDS)]; the targets are $(FUZZ_TARGETS)"
 	@echo "  make fuzz-cmin TARGET=<name>  Reduce fuzz/corpus/<name> to the inputs that each reach something new"
@@ -82,7 +82,7 @@ help:
 	@echo "  make check-ui              Build the desktop UI, run the tests pinning what it marks, drive it"
 	@echo "  make check-extension       Test the two Brave extensions against a fake browser and a fake debugger"
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
-	@echo "  make check-mobile          Type-check and test the React Native app (no device or simulator)"
+	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets"
 	@echo "  make check-all             All local checks, including Linux, UI and the security scan"
 	@echo "  make locales               What each translation has, and what it is missing"
 	@echo "  make check-linux           The same checks on Linux, current stable toolchain"
@@ -363,8 +363,8 @@ check-reviewdog-full: check-reviewdog-selftest
 
 # The npm-lockfile job. The published package is a thin wrapper that downloads the
 # release binary, and it has no dependencies, so that download is the whole supply chain surface
-# it has. The four projects with dependencies are ui/ (Electron's tree), docs/website,
-# packages/agent-client and mobile/. Each has a pnpm lockfile of its own and none is a workspace
+# it has. The three projects with dependencies are ui/ (Electron's tree), docs/website and
+# packages/agent-client. Each has a pnpm lockfile of its own and none is a workspace
 # of another deliberately, so nothing else reaches them.
 #
 # `install --frozen-lockfile --lockfile-only` fails when a lockfile does not satisfy its
@@ -385,7 +385,6 @@ check-npm:
 	pnpm --dir ui install --frozen-lockfile --lockfile-only
 	pnpm --dir docs/website install --frozen-lockfile --lockfile-only
 	pnpm --dir packages/agent-client install --frozen-lockfile --lockfile-only
-	pnpm --dir mobile install --frozen-lockfile --lockfile-only
 	python3 contrib/check-pnpm-lockfiles.py
 
 # The dependency policy in .config/deny.toml. CI runs this target rather than cargo-deny's action,
@@ -395,6 +394,13 @@ check-npm:
 # `cargo deny` means anywhere else.
 #
 # contrib/check-deny-reasons.py runs first, since it answers at once and the install below does not.
+#
+# A `[patch.crates-io]` crate is a path crate to Cargo, so the first cargo-deny run looks up no
+# advisory, unmaintained notice or yank for it. contrib/check-patched-crates.py runs the
+# advisories check again with each such crate given the crates.io source it copies, under this
+# policy, and compares it with the published .crate that third_party/README.md records. It reads
+# the .crate from Cargo's registry cache and downloads it from static.crates.io where it is not
+# there, and checks the sha256 either way. Its selftest runs first.
 #
 # unmatched-skip is a warning by default: raised here because a skip entry that no longer
 # matches is a recorded reason for a duplicate that is no longer there. --locked for the same
@@ -418,6 +424,8 @@ check-deps:
 		cargo install --quiet --locked cargo-deny@$(CARGO_DENY_VERSION) --root "$(CARGO_DENY_ROOT)"; \
 	}
 	"$(CARGO_DENY_ROOT)/bin/cargo-deny" --config .config/deny.toml --locked check --deny unmatched-skip --allow license-exception-not-encountered
+	python3 contrib/check-patched-crates.py --selftest --deny "$(CARGO_DENY_ROOT)/bin/cargo-deny"
+	python3 contrib/check-patched-crates.py --deny "$(CARGO_DENY_ROOT)/bin/cargo-deny"
 	"$(CARGO_DENY_ROOT)/bin/cargo-deny" --manifest-path fuzz/Cargo.toml --config .config/deny.toml --locked check \
 		--allow unmatched-skip --allow unnecessary-skip --deny license-exception-not-encountered
 
@@ -771,12 +779,12 @@ check-affected-containers:
 	check-peer-advisories-selftest check-peer-features-selftest check-pr-fix-selftest check-pr-worktree-selftest check-release-preflight-selftest check-package-manifests-selftest \
 	check-maintenance-selftest check-profile-selftest check-session-review-selftest check-log-review-selftest check-lint-increase-selftest check-implement-issues-selftest \
 	check-review-ready-selftest check-clean-branches-selftest check-verus-contracts-selftest \
-	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest
+	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest
 check-scripts: check-all-selftest check-reviewdog-selftest check-rebase-selftest check-affected-selftest \
 	check-peer-advisories-selftest check-peer-features-selftest check-pr-fix-selftest check-pr-worktree-selftest check-release-preflight-selftest check-package-manifests-selftest \
 	check-maintenance-selftest check-profile-selftest check-session-review-selftest check-log-review-selftest check-lint-increase-selftest check-implement-issues-selftest \
 	check-review-ready-selftest check-clean-branches-selftest check-verus-contracts-selftest \
-	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest
+	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest
 
 check-all-selftest:
 	python3 contrib/check-all-selftest.py
@@ -829,6 +837,9 @@ check-review-ready-selftest:
 check-drive-tui-selftest:
 	python3 contrib/drive-tui-selftest.py
 
+check-sign-mac-app-selftest:
+	python3 contrib/sign-mac-app-selftest.py
+
 check-release-preflight-selftest:
 	python3 contrib/release-preflight.py --selftest
 
@@ -860,7 +871,7 @@ check-extension:
 	ls extension/tests/*.test.mjs extension-trusted/tests/*.test.mjs >/dev/null && node --test --test-timeout=120000 extension/tests/*.test.mjs extension-trusted/tests/*.test.mjs
 
 # The TypeScript session client under packages/agent-client: its types, its build, and its tests,
-# which drive a real bravebot-rpc, and bravebot-host with the development relay, against a model
+# which drive a real bravebot-rpc, and bravebot-host with the host test client, against a model
 # service of their own. The binaries are built here because the tests never build them. The
 # package has its own lockfile and is not a pnpm workspace. `ls` first for the reason check-extension gives.
 .PHONY: check-agent-client
@@ -870,16 +881,18 @@ check-agent-client:
 	pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts
 	pnpm --dir packages/agent-client run check
 
-# The React Native app under mobile/: its types and its tests, against the session client it links.
-# The client is built first because the app resolves it through its dist. Neither a device nor a
-# simulator is involved, so this is a check of the TypeScript only. The app has its own lockfile and
-# is not a pnpm workspace.
+# The crates the phone apps link, checked for the phone targets: the Android device and emulator
+# ABIs and the iPhone and its simulator. `cargo check` needs each target's standard library and no
+# platform SDK, so this runs on Linux and macOS alike. It fails on a warning, so a crate the phone
+# links stays clean for those targets as well as the host's.
+MOBILE_TARGETS := aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
+MOBILE_CRATES := bravebot-view-wire bravebot-session-client
 .PHONY: check-mobile
 check-mobile:
-	pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts
-	pnpm --dir packages/agent-client run build
-	pnpm --dir mobile install --frozen-lockfile --ignore-scripts
-	pnpm --dir mobile run check
+	rustup target add $(MOBILE_TARGETS)
+	for target in $(MOBILE_TARGETS); do \
+		RUSTFLAGS="-D warnings" cargo check --locked $(addprefix -p ,$(MOBILE_CRATES)) --target $$target || exit 1; \
+	done
 
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
 # steps below. Leo's build is cached in pnpm's store, which CI restores, so a warm install does
@@ -1071,7 +1084,7 @@ app-bundles:
 		mkdir "$$stage/$$arch"; \
 		install -m 0755 dist/bravebot-rpc-darwin-$$arch "$$stage/$$arch/bravebot-rpc"; \
 		install -m 0755 dist/bravebot-ui-files-darwin-$$arch "$$stage/$$arch/bravebot-ui-files"; \
-		(cd ui && node scripts/package.mjs --executables="$$stage/$$arch" --arch=$$electron); \
+		(cd ui && node scripts/package.mjs --executables="$$stage/$$arch" --platform=darwin --arch=$$electron); \
 	done
 
 .PHONY: app-dmg
@@ -1087,6 +1100,25 @@ app-dmg:
 		hdiutil create -quiet -volname "Brave Bot" -srcfolder "$$stage/$$arch" -ov -format UDZO \
 			dist/bravebot-app-darwin-$$arch.dmg; \
 		echo "wrote dist/bravebot-app-darwin-$$arch.dmg"; \
+	done
+
+# What contrib/sign-mac-app.py takes in place of a bundle: a tar of each one, which this builds
+# first, since nothing has to happen between the two.
+#
+#   reads   what `app-bundles` reads
+#   writes  ui/dist/bravebot-app-darwin-<arch>.tar, beside what `app-bundles` writes
+#
+# The tars are named as the disk images are, so a signing job needs only the asset's name for an
+# architecture. They stay out of dist/, where `strip` and `checksums` would take them for assets.
+# COPYFILE_DISABLE keeps the tar of macOS from adding a `._` member for each file that has extended
+# attributes, which the script refuses. On any other host it does nothing.
+.PHONY: app-tars
+app-tars: app-bundles
+	@set -e; for pair in $(APP_ARCHES); do \
+		arch=$${pair%%:*}; electron=$${pair#*:}; \
+		COPYFILE_DISABLE=1 tar -C ui/dist -cf ui/dist/bravebot-app-darwin-$$arch.tar \
+			"Brave Bot-darwin-$$electron"; \
+		echo "wrote ui/dist/bravebot-app-darwin-$$arch.tar"; \
 	done
 
 # The desktop application's Linux release assets, built on a Linux host from what the cross-build

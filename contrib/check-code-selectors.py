@@ -48,8 +48,14 @@ every checked start removes is in crates/sandbox/src/programs.rs. This script fa
    the reasons). Electron reaches the session bus through the other two and the agent puts its
    proxy socket under `XDG_RUNTIME_DIR`, so the application does not delete them whatever they
    hold. It asks the agent which of them lead to a socket a stage may write (`opener.judge`) and
-   deletes those. The eleven Windows names of the rundll32 start are written down the same
-   way. `APPLICATION_EXCEPTIONS` holds them.
+   deletes those. The eleven Windows names of the rundll32 start are in the application's own
+   list `WINDOWS_SELECTORS`, which the agent also judges and the application removes from its own
+   environment for the length of a call to Electron's opening functions, since Electron's own start
+   expands them in a handler's command. `OPENER_SELECTORS` and `NAMES` do not hold them: a name
+   deleted here is deleted before every call and kept off for good, which `SystemRoot` and
+   `USERPROFILE` do not allow. `WINDOWS_SELECTORS` in the application and `WINDOWS_NAMES` in
+   crates/ui-bridge/src/opener_names.rs must be the Windows names of the opener's list, with the
+   same kind each.
    `FILE_NAME_PREFIXES` in the same two files (the names removed only when their value holds a
    `/`) must be the same list in both.
 11. A difference between `NAMES` in crates/ui-bridge/src/opener_names.rs, the two names the agent
@@ -76,22 +82,32 @@ APPLICATION_TEST = "ui/scripts/external-open-electron.test.mjs"
 # The names the agent judges for the application, and the application's copy of them.
 OPENER_NAMES = "crates/ui-bridge/src/opener_names.rs"
 
-# Names in the opener's list that the desktop application's lists leave out, and why. The
-# application and the agent it starts read `HOME`, so deleting it from the application's
+# Names in the opener's list that `OPENER_SELECTORS` and `NAMES` in the application leave out, and why.
+# The application and the agent it starts read `HOME`, so deleting it from the application's
 # environment would change both, and without `HOME` `gio` reads the account's passwd home, so
 # deleting it protects nothing when the real home is the place a stage may write (SANDBOX-30).
 # The opener removes it from its own start instead. Electron finds the session bus from
 # `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` for its own file manager, portal and
 # notification calls, and the agent puts its proxy socket under `XDG_RUNTIME_DIR`, so deleting
 # them whatever they hold would break those. The application asks the agent which of the two lead
-# to a socket a stage may write and deletes those (`opener.judge`). The eleven Windows
-# names (brave/bravebot#3860) are also left out of the application's list and removed by the
-# opener from its own start. Electron's own Windows start is not covered by that removal: it is
-# given those names as the application's process holds them.
-WINDOWS_REASON = (
-    "the opener removes this Windows variable from its own start; the desktop application's list "
-    "does not hold it"
-)
+# to a socket a stage may write and deletes those (`opener.judge`). The eleven Windows names
+# (brave/bravebot#3860, #3944) are kept in `WINDOWS_SELECTORS`, a list of their own: the application
+# removes them from its own environment for the length of one call to Electron's opening
+# functions (`openExternal`, `openPath`) and puts them back, since the application and the agent
+# it starts need `SystemRoot` and `USERPROFILE`. They are compared with the opener's list below.
+WINDOWS_NAMES = [
+    "PATHEXT",
+    "COMSPEC",
+    "SystemRoot",
+    "windir",
+    "ProgramFiles",
+    "ProgramW6432",
+    "ProgramFiles(x86)",
+    "LOCALAPPDATA",
+    "APPDATA",
+    "USERPROFILE",
+    "PSModulePath",
+]
 APPLICATION_EXCEPTIONS = {
     "HOME": (
         "without HOME, gio reads the account's passwd home, and the desktop application and the "
@@ -105,17 +121,6 @@ APPLICATION_EXCEPTIONS = {
         "Electron connects to the session bus it names, so it is deleted only where the agent "
         "judges it leads to a socket a stage may write"
     ),
-    "PATHEXT": WINDOWS_REASON,
-    "COMSPEC": WINDOWS_REASON,
-    "SystemRoot": WINDOWS_REASON,
-    "windir": WINDOWS_REASON,
-    "ProgramFiles": WINDOWS_REASON,
-    "ProgramW6432": WINDOWS_REASON,
-    "ProgramFiles(x86)": WINDOWS_REASON,
-    "LOCALAPPDATA": WINDOWS_REASON,
-    "APPDATA": WINDOWS_REASON,
-    "USERPROFILE": WINDOWS_REASON,
-    "PSModulePath": WINDOWS_REASON,
 }
 
 # The file that holds the generic list and the shared names.
@@ -251,6 +256,68 @@ def quoted_names(pattern, text):
     return QUOTED.findall(found.group(1)) if found else None
 
 
+APPLICATION_WINDOWS = re.compile(
+    r"export\s+const\s+WINDOWS_SELECTORS\b[^=]*=\s*\[(.*?)\]", re.DOTALL
+)
+JUDGED_WINDOWS = re.compile(r"\bpub\s+const\s+WINDOWS_NAMES\b[^=]*=\s*\[(.*?)\]\s*;", re.DOTALL)
+KINDED = re.compile(r'\(\s*"(' + NAME + r')"\s*,\s*Names::(\w+)\s*,?\s*\)')
+
+
+def windows_complaints(opener_text, application_text, names_text):
+    """Every way the Windows names differ between the opener, the application and the agent's judge.
+
+    The opener removes the names in WINDOWS_NAMES from its `rundll32` start. The application holds
+    them off from `process.env` for the length of a call to Electron's opening functions
+    (`WINDOWS_SELECTORS`), and asks the agent about them (`WINDOWS_NAMES` in opener_names.rs, with
+    the kind the opener gives each), so the three must be the same names, with the same kind. A list
+    this script cannot find or reads as empty is reported.
+    """
+    complaints = []
+    rust = selectors(opener_text) or []
+    for name in WINDOWS_NAMES:
+        if name not in rust:
+            complaints.append(
+                f"{name} is a Windows name in check-code-selectors.py and is not in CODE_SELECTORS "
+                f"in {OPENER}. Remove it from WINDOWS_NAMES here, or add it there."
+            )
+    application = quoted_names(APPLICATION_WINDOWS, application_text)
+    if not application:
+        complaints.append(
+            f"WINDOWS_SELECTORS is not readable in {APPLICATION}. If its shape changed, teach "
+            "check-code-selectors.py."
+        )
+    elif sorted(application) != sorted(WINDOWS_NAMES):
+        complaints.append(
+            f"WINDOWS_SELECTORS in {APPLICATION} is {application} and the Windows names of "
+            f"CODE_SELECTORS in {OPENER} are {WINDOWS_NAMES}. Electron's own start expands a name "
+            "the application does not hold off."
+        )
+    found = JUDGED_WINDOWS.search(names_text)
+    judged = dict(KINDED.findall(found.group(1))) if found else None
+    if not judged:
+        complaints.append(
+            f"WINDOWS_NAMES is not readable in {OPENER_NAMES}. If its shape changed, teach "
+            "check-code-selectors.py."
+        )
+        return complaints
+    kinds = {}
+    for match in LIST.finditer(opener_text):
+        kinds.update(dict(KINDED.findall(match.group(1))))
+    if sorted(judged) != sorted(WINDOWS_NAMES):
+        complaints.append(
+            f"WINDOWS_NAMES in {OPENER_NAMES} is {sorted(judged)} and the Windows names of "
+            f"CODE_SELECTORS in {OPENER} are {sorted(WINDOWS_NAMES)}. The agent judges one list "
+            "and the application asks about the other."
+        )
+    for name, kind in judged.items():
+        if name in kinds and kinds[name] != kind:
+            complaints.append(
+                f"{name} is Names::{kind} in {OPENER_NAMES} and Names::{kinds[name]} in {OPENER}, "
+                "so the agent judges it differently from the opener."
+            )
+    return complaints
+
+
 def application_complaints(opener_text, application_text, application_test_text):
     """Every way the application's lists of opener names and the opener's own list differ.
 
@@ -261,7 +328,7 @@ def application_complaints(opener_text, application_text, application_test_text)
     rust = selectors(opener_text)
     if not rust:
         return [f"CODE_SELECTORS is not readable in {OPENER}, so it cannot be compared with {APPLICATION}."]
-    expected = set(rust) - set(APPLICATION_EXCEPTIONS)
+    expected = set(rust) - set(APPLICATION_EXCEPTIONS) - set(WINDOWS_NAMES)
     complaints = []
     for name in APPLICATION_EXCEPTIONS:
         if name not in rust:
@@ -891,6 +958,19 @@ JUDGED_TS = (
 JUDGED_TS_REVERSED = (
     "export const SESSION_BUS_NAMES = ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'] as const\n"
 )
+WINDOWS_TS = (
+    "export const WINDOWS_SELECTORS = [\n"
+    + "".join(f"  '{name}',\n" for name in WINDOWS_NAMES)
+    + "] as const\n"
+)
+WINDOWS_RUST = (
+    "pub const WINDOWS_NAMES: [(&str, Names); 11] = [\n"
+    + "".join(
+        f'    ("{name}", Names::{"Options" if name == "PATHEXT" else "File" if name == "COMSPEC" else "Directories" if name == "PSModulePath" else "Directory"}),\n'
+        for name in WINDOWS_NAMES
+    )
+    + "];\n"
+)
 OPENER_PREFIX_LIST = (
     'const FILE_NAME_PREFIXES: [&str; 2] = ["XDG_CURRENT_DESKTOP", "XDG_MENU_PREFIX"];\n'
 )
@@ -1364,6 +1444,13 @@ def selftest():
             1,
         ),
         (
+            "a Windows name in the application's list of deleted names fails",
+            OPENER_LIST,
+            TS_LIST.replace("  'BROWSER',\n", "  'BROWSER',\n  'USERPROFILE',\n"),
+            MJS_LIST,
+            1,
+        ),
+        (
             "XDG_RUNTIME_DIR in the application's list fails",
             OPENER_LIST,
             TS_LIST.replace("  'BROWSER',\n", "  'BROWSER',\n  'XDG_RUNTIME_DIR',\n"),
@@ -1435,6 +1522,62 @@ def selftest():
     got = prefix_complaints(OPENER_LIST, TS_LIST)
     case("prefixes: lists of selectors are not read as prefixes", len(got) == 2, got)
 
+    windows_cases = [
+        ("the Windows lists agree", OPENER_LIST, WINDOWS_TS, WINDOWS_RUST, 0),
+        (
+            "a Windows name missing from the application's list fails",
+            OPENER_LIST,
+            WINDOWS_TS.replace("  'PSModulePath',\n", ""),
+            WINDOWS_RUST,
+            1,
+        ),
+        (
+            "a Windows name the application holds and the opener lacks fails",
+            OPENER_LIST,
+            WINDOWS_TS.replace("  'PSModulePath',\n", "  'PSModulePath',\n  'EXTRA',\n"),
+            WINDOWS_RUST,
+            1,
+        ),
+        (
+            "a Windows name missing from the agent's list fails",
+            OPENER_LIST,
+            WINDOWS_TS,
+            WINDOWS_RUST.replace('    ("APPDATA", Names::Directory),\n', ""),
+            1,
+        ),
+        (
+            "a Windows name of another kind in the agent's list fails",
+            OPENER_LIST,
+            WINDOWS_TS,
+            WINDOWS_RUST.replace('("windir", Names::Directory)', '("windir", Names::Options)'),
+            1,
+        ),
+        (
+            "a Windows name dropped from the opener's list fails once, so the script's list is stale",
+            OPENER_LIST.replace('    ("USERPROFILE", Names::Directory),\n', ""),
+            WINDOWS_TS,
+            WINDOWS_RUST,
+            1,
+        ),
+        ("an application list that is not found fails", OPENER_LIST, "", WINDOWS_RUST, 1),
+        ("an agent list that is not found fails", OPENER_LIST, WINDOWS_TS, "fn main() {}\n", 1),
+        (
+            "an empty application list fails",
+            OPENER_LIST,
+            "export const WINDOWS_SELECTORS = [] as const\n",
+            WINDOWS_RUST,
+            1,
+        ),
+    ]
+    for claim, opener_text, ts_text, rust_text, expected in windows_cases:
+        got = windows_complaints(opener_text, ts_text, rust_text)
+        case(f"windows: {claim}", len(got) == expected, got)
+    case(
+        "windows: none of the names is among the ones the application's lists leave out",
+        not set(WINDOWS_NAMES) & set(APPLICATION_EXCEPTIONS),
+        None,
+    )
+
     judged_cases = [
         ("the judged lists agree", JUDGED_RUST, JUDGED_TS, 0),
         ("the order does not matter", JUDGED_RUST, JUDGED_TS_REVERSED, 0),
@@ -1497,6 +1640,9 @@ def main():
     complaints += application_complaints(files.get(OPENER, ""), *application_texts)
     complaints += prefix_complaints(files.get(OPENER, ""), application_texts[0])
     complaints += judged_complaints(files.get(OPENER_NAMES, ""), application_texts[0])
+    complaints += windows_complaints(
+        files.get(OPENER, ""), application_texts[0], files.get(OPENER_NAMES, "")
+    )
     for complaint in complaints:
         print(complaint, file=sys.stderr)
     if complaints:

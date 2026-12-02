@@ -332,6 +332,16 @@ mod tests {
         let state = State::new("retention-orphans");
         let old_trail = state.put("sessions/one/lost.audit.jsonl", "words", 40 * DAY);
         let old_temporary = state.put("sessions/one/lost.tmp", "words", 40 * DAY);
+        let old_random_temporary = state.put(
+            "sessions/one/lost.0123456789abcdef0123456789abcdef.tmp",
+            "words",
+            40 * DAY,
+        );
+        let new_random_temporary = state.put(
+            "sessions/one/begun.0123456789abcdef0123456789abcdef.tmp",
+            "words",
+            60,
+        );
         let old_vectors = state.put("sessions/one/lost.vectors", "numbers", 40 * DAY);
         let new_trail = state.put("sessions/one/begun.audit.jsonl", "words", 60);
         let paired = state.put("sessions/one/paired.audit.jsonl", "words", 40 * DAY);
@@ -342,6 +352,14 @@ mod tests {
         assert_eq!(removed.sessions, 0, "an orphan is not a record");
         assert!(!old_trail.exists());
         assert!(!old_temporary.exists());
+        assert!(
+            !old_random_temporary.exists(),
+            "an old temporary file under its random name stayed"
+        );
+        assert!(
+            new_random_temporary.exists(),
+            "a temporary file written a minute ago was removed"
+        );
         assert!(!old_vectors.exists());
         assert!(
             new_trail.exists(),

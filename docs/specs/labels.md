@@ -98,6 +98,7 @@ guards:
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/turn.rs: 2
+      - crates/agent/tests/trust_fold_volume.rs: 1
       - crates/agent/tests/workspace.rs: 330
       - crates/core/src/policy.rs: 32
       - crates/core/src/value.rs: 3
@@ -1465,8 +1466,8 @@ arrives at all.
 
   Nothing a device sends reaches a turn, a prompt or a tool, and no byte of it reaches the planner.
   A branch in the listener on any other byte of a connection, or a service that gives a device a way
-  to a session before the scope check and the destination policy of stage 6 exist, is a violation
-  and not one of these four.
+  to a session without the host's scope check and its policy of what a device is sent
+  ([local-host.md](local-host.md)), is a violation and not one of these four.
 
 - **A bounded listing's counts of the files and the subdirectories left out of each directory it
   cut are not one of the eleven.** A listing with a depth takes at most 200 files and at most 200
@@ -1637,3 +1638,15 @@ arrives at all.
   names match a pattern it chose. The count is a number and the bound is fixed, so the comparison
   with 100 is the only decision the driver takes from it. Quoting the pattern passes it to the
   program unmatched and is not refused.
+
+- **The goal gate has a second consumer, the rubric judge of `skill eval`.** `turn::goal` is
+  called by the goal judge of a session and by `judge_rubrics` in `crates/cli/src/skill_eval.rs`
+  ([SKILLEVAL-7](skill-evals.md#SKILLEVAL-7)). Both read the judge's reply only as a `Verdict`
+  the gate released ([GOAL-5](goal.md#GOAL-5)). A run that read a file nobody vouched for gives
+  the judge a reference to it and not its bytes, the request has no tools, and where the exchange
+  had met untrusted content the verdict comes back quarantined and the rubric has no result. The
+  case file's rubric is read through its skill's trust. The driver branches on the `Verdict`
+  variants the gate released and on the `Rubric` enum built from them: it passes a rubric where at
+  least two of the three released verdicts are a pass, and it counts a rubric with a withheld
+  verdict apart from one with no verdict because the request was denied or failed. It reads the
+  text of neither.

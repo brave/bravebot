@@ -1940,25 +1940,45 @@ about a program, and nothing here can make it. Where the line repeats, nothing i
 and [RUN-19](#RUN-19)'s key is the whole of the answer. The lines that vary are the only ones left,
 and they are the person's because only the person can decide them.
 
-**The one exception: a table of scopes, each a group of sub-commands with a typed slot.** The reason
-above is that nothing at a prompt can tell a value from a program, and it stops holding for a program
-whose argument positions somebody has audited ahead of time. The table is written by hand, one entry
-at a time, never built from the lines a person answered or from anything a program printed, and it is
-a proof in the sense of [command-line.md](command-line.md) rather than something a keypress mints. An
-entry names a program, two words after it, and the position of one slot. The first slot type is a
-decimal integer. A scope is a named group of entries, and the sentences the prompt puts to the person
-for it are written with it. The first scope reads pull requests and issues, and its entries are `gh pr view`, `gh pr diff`, `gh pr checks` and `gh issue view`, each as
-`gh <word> <word> <number> --repo OWNER/REPO`, with the repository the one the line on the screen named.
+**The one exception: a table of scopes, each a group of lines of one shape.** The reason above is
+that nothing at a prompt can tell a value from a program, and it stops holding for a program whose
+argument positions somebody has audited ahead of time. The table is written by hand, one entry at a
+time, never built from the lines a person answered or from anything a program printed, and it is a
+proof in the sense of [command-line.md](command-line.md) rather than something a keypress mints. An
+entry is a program and a fixed list of arguments, each a word that must be equal, a decimal integer,
+the repository, or a decimal integer written between two fixed texts inside one argument. A scope is
+a named group of entries bound to one repository, and the sentences the prompt puts to the person for
+it are written with it. There are three, all for `gh`, and the repository is the one the line on the
+screen named:
 
-A line is in a scope only when its arguments are exactly that shape for one of the scope's entries:
-the two words, an argument made of decimal digits alone, `--repo`, and an `OWNER/REPO` made of
-letters, digits, `-`, `_` and `.`, neither part empty or starting with `-` or `.`. Nothing else is
-listed. A flag the entry does not name (`--web`, `--json`, `--watch`), the short or `=` spelling of
-`--repo`, a host in the repository, a missing `--repo`, a second number, an environment assignment, a
-redirection, and any pipeline, join or group make the line one the table does not list, and it is
-asked about and recorded exactly as RUN-19 says. Each of the four sub-commands was checked against
-`gh`'s own option list: with the repository fixed and no other flag present, the number selects which
-object is read, and the command reads it. A line gets the same scope whichever entry it matched.
+| Scope | Entries |
+|---|---|
+| read pull requests and issues | `gh pr view`, `gh pr diff`, `gh pr checks` and `gh issue view`, each with a number; `gh pr view` and `gh issue view` with a number and `--comments`; `gh pr list`, `gh issue list` and `gh pr status`; `gh api` with one of `repos/OWNER/REPO/pulls/<n>`, `.../pulls/<n>/files`, `.../pulls/<n>/comments`, `.../pulls/<n>/reviews`, `.../issues/<n>` and `.../issues/<n>/comments` |
+| read runs and releases | `gh run list`, `gh release list` and `gh label list` |
+| close and reopen pull requests and issues | `gh pr close`, `gh pr reopen`, `gh issue close` and `gh issue reopen`, each with a number |
+
+Every entry but a `gh api` one ends `--repo OWNER/REPO`, and a `gh api` entry names its repository as
+the literal `repos/OWNER/REPO/` its endpoint begins with. `{owner}`, `{repo}` and `{branch}` are not a
+repository: `gh` fills them by reading the checkout's git configuration, which is content nobody
+vouched for, so a line holding one is in no scope. A `gh api` entry names no other argument, so a line
+with `-X`, `-f`, `-F`, `--input` or any other option is in no scope, and every `gh api` entry is a
+`GET`.
+
+A line is in a scope only when its arguments are exactly one entry's, in the entry's order: each word
+equal, each number decimal digits alone and small enough to be the number of a pull request or an
+issue, the repository spelled as above, and nothing else. An `OWNER/REPO` is made of letters, digits,
+`-`, `_` and `.`, neither part empty or starting with `-` or `.`. A number inside an endpoint is the
+text between the entry's two fixed texts, so `pulls/1/2/comments`, `pulls/x/comments`,
+`pulls/1/comments?per_page=100` and a leading `/` are in no scope. Any option an entry does not
+name (`--web`, `--json`, `--jq`, `--watch`, `--paginate`, `--delete-branch`, `--comment`, `--reason`),
+the short or `=` spelling of `--repo`, a host in the repository, a missing repository, a second
+number, an environment assignment, a redirection, and any pipeline, join or group make the line one
+the table does not list, and it is asked about and recorded exactly as RUN-19 says. Each entry was
+checked against the option list of `gh` 2.98: a read entry reads the object its number selects, or
+lists the objects of its kind, and writes nothing; a close or reopen entry changes that one object's
+state and writes no text. Commenting, reviewing, editing, creating, merging, deleting and approving
+are in no scope, so each is asked about every time. A line gets the same scope whichever entry of it
+the line matched.
 
 `s` is offered next to `r` only for such a line. It is labelled and described in words, with no
 argument list, no slot and no rule syntax on the screen:
@@ -1967,22 +1987,24 @@ argument list, no slot and no rule syntax on the screen:
   y run it    a always this session    r remember it    s read pull requests and issues in brave/bravebot    n don't    ctrl-c stop the turn
 ```
 
-Under the keys' explanations the prompt names the scope, `Read pull requests and issues in
-brave/bravebot`, and says what it covers (viewing a pull request or an issue and reading a pull
-request's diff and checks, each with any number) and what stays fixed (another repository, another
-flag, and anything that writes are still asked about). It says the answer is saved as one entry in
+Under the keys' explanations the prompt names the scope, such as `Read pull requests and issues in
+brave/bravebot`, and says in words what it covers and what stays fixed. For the read scopes: viewing
+and listing what the table names, with any number; and another repository, another flag and
+anything that writes are still asked about. For the close and reopen scope: closing and reopening a
+pull request or an issue, with any number; and commenting, reviewing, editing, merging, another
+repository and another flag are still asked about. It says the answer is saved as one entry in
 the same file as `r`'s, and that deleting that line takes all of it back.
 
 Answering `s` approves this run and saves the scope as one entry in the record RUN-19 describes. The
 entry holds the scope's name, the repository, and the ordinary lines the scope expands to: one for each
-entry of the group, with the number free, the repository literal and the binary the line on the screen
+entry of the group, with its slots free, the repository literal and the binary the line on the screen
 resolved to. What covers a later line is those lines and not the name, so a table that gains an entry
 in a later build widens no answer already given, and a person who wants to read or edit the lines can.
-A later line is covered when it is one of them: every field but the number is equal, including the
-binary and the path that started it, and that argument is nothing but decimal digits.
-`gh pr view 1082 --repo other/repo` is asked about after a record made for `brave/bravebot`, and so are
-`gh pr view abc`, `gh pr view 1082 --web`, `gh pr merge 1082 --repo brave/bravebot` and `gh issue list
---repo brave/bravebot`. A prompt for a program the table does not list is unchanged: no key, no row, no
+A later line is covered when it is one of them: every field but a slot is equal, including the binary
+and the path that started it, each slot holds what its type admits, and its options are ones the entry
+lists. `gh pr view 1082 --repo other/repo` is asked about after a record made for `brave/bravebot`, and
+so are `gh pr view abc`, `gh pr view 1082 --web`, `gh pr merge 1082 --repo brave/bravebot` and
+`gh api repos/{owner}/{repo}/pulls/1082`. A prompt for a program the table does not list is unchanged: no key, no row, no
 sentence. `/status` lists the entry as one item, named in the same words, and not as its lines.
 
 An entry is held as a list of arguments, each a literal or a slot, and is written with a slot as an
@@ -1993,7 +2015,7 @@ written as one entry of its own, with its lines inside it. A build that does not
 that finds a group name it does not know, skips it, and so does a build that cannot read one of its
 lines: the other lines of that scope cover nothing either, since a scope covering some of what the
 person answered for would be read back as the whole of it. The same holds for an entry with no lines
-and for one holding a line that is not a sub-command of its group, with the number free, on its
+and for one holding a line that is not an entry of its group, with its slots free, on its
 repository: the name the report gives is always what the lines cover. A group saved when the table
 held fewer sub-commands is read as it was saved. A line an earlier build recorded with a
 slot is still read, and is listed as the line it is. The refusals RUN-19 makes are made again for `s`,
@@ -2003,12 +2025,12 @@ table is consulted again at that second place, so a front end that sends `s` for
 not list records nothing, and one that sends both keys records the exact line.
 
 What `s` grants is the asking only, as `r` does. A covered line's output keeps the label RUN-4 gives
-it. What it adds to `r` is lines nobody read: other numbers of the same sub-command and the other
-sub-commands of the scope, on the same repository. The repository is read from the argument list the
-planner wrote, which is the planner's own and public, so nothing a program printed decides what is
-covered. Slots other than a decimal integer, a sub-command that writes, a second repository for the
-same entry, another scope, and an entry for a program the table does not list are each a change to the
-table and to this clause, and a scope for any repository is not offered.
+it. What it adds to `r` is lines nobody read: other values of the same slots, the other entries of the
+scope, on the same repository. The repository is read from the argument list the planner wrote, which is the planner's
+own and public, so nothing a program printed decides what is covered. A slot type, an entry or an
+option the table does not list, a second repository for the same entry, another scope, and an entry
+for a program the table does not list are each a change to the table and to this clause, and a scope
+for any repository is not offered.
 
 **What the prompt says instead.** Where the line being asked about is one whose arguments will differ
 next time, the prompt says that a pattern is written in a settings file rather than answered at a
@@ -2091,6 +2113,9 @@ the alternative of withholding it from the case it exists for.
 `verified-by: bravebot_core::remembered::a_scope_is_bound_to_the_binary_it_was_recorded_for`
 `verified-by: bravebot_core::remembered::a_scope_is_one_answer_however_many_lines_it_holds`
 `verified-by: bravebot_core::remembered::a_scope_draws_each_line_with_its_number_free`
+`verified-by: bravebot_core::remembered::each_group_is_offered_from_its_lines_and_covers_only_them`
+`verified-by: bravebot_core::remembered::a_number_inside_an_endpoint_admits_digits_and_nothing_else`
+`verified-by: bravebot_core::remembered::a_read_back_endpoint_must_be_the_tables_on_the_scopes_repository`
 `verified-by: bravebot_core::policy::a_scope_remembered_past_the_session_is_not_asked_about_for_another_number`
 `verified-by: bravebot_agent::remembered::a_scope_is_read_back_covering_the_group_with_any_number`
 `verified-by: bravebot_agent::remembered::deleting_the_one_line_of_a_scope_takes_the_whole_group_back`

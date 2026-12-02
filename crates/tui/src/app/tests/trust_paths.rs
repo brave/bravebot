@@ -1688,6 +1688,51 @@ fn changing_directory_moves_the_workspace_and_vouches_for_where_it_moved() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// TRUST-2: `/cd` hands the map the per-directory source for the root moved to, so a directory
+/// below it that folds case under a root that keeps it (or the reverse) takes its own answer. A
+/// single answer for the new root (`volume_case_folding`) is a `Fixed` source and reads every
+/// directory as the root.
+#[test]
+fn changing_directory_gives_the_map_a_per_directory_case_source() {
+    use bravebot_core::trust::CaseSource;
+    let root = crate::testutil::scratch_dir("bravebot-cd-case-source-test");
+    let project = root.join("project");
+    let other = root.join("other");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(other.join("D")).unwrap();
+
+    let mut workspace = Workspace::new(&project).unwrap();
+    let mut session = Session::new("none");
+    let trust = TrustStore::new("/work");
+    let rules = starting_rules(&mut session, &root.join("state"), workspace.root());
+    let mut answers = Answers::opening(trust, TrustedPrograms::new(), rules);
+    assert!(matches!(answers.trust.case_source(), CaseSource::Fixed(_)));
+
+    assert_eq!(
+        change_directory(
+            &mut session,
+            &mut workspace,
+            &mut answers,
+            "a-session",
+            other.to_str().unwrap(),
+            never_asked,
+        ),
+        Changed::Moved
+    );
+    assert!(
+        matches!(answers.trust.case_source(), CaseSource::Asked(_)),
+        "the map moved to was given one answer for every directory"
+    );
+    // The directory below the new root is asked for itself, whatever the host answers for it.
+    let below = bravebot_agent::workspace::key_of(&other.join("D"));
+    assert_eq!(
+        answers.trust.case_source().folding_in(&below),
+        bravebot_agent::workspace::volume_case(&other).folding_in(&below)
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// The map goes with the session, so it has to keep saying what it said about the same files
 /// once the working directory has moved. A yes given for the directory left behind must not
 /// become a yes for the one arrived at, which is what carrying it across unchanged would do.

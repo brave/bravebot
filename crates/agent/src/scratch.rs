@@ -29,6 +29,20 @@ pub struct SessionScratch {
     /// process ends however it ends, which is the one moment nothing here gets to run.
     #[cfg(unix)]
     claim: std::fs::File,
+    /// What removes the directory when this is dropped, where a test holds the removal up.
+    #[cfg(all(test, unix))]
+    removal: Option<HeldUpRemoval>,
+}
+
+/// A removal a test gives a [`SessionScratch`] to run in place of `remove_dir_all`.
+#[cfg(all(test, unix))]
+struct HeldUpRemoval(std::sync::Arc<dyn Fn(&Path) + Send + Sync>);
+
+#[cfg(all(test, unix))]
+impl std::fmt::Debug for HeldUpRemoval {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("HeldUpRemoval")
+    }
 }
 
 impl SessionScratch {
@@ -57,6 +71,14 @@ impl SessionScratch {
     /// Where it is.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// This, removing its directory with `remove` when it is dropped, so a test can hold the
+    /// removal up and see whether the drop waits for it.
+    #[cfg(all(test, unix))]
+    pub(crate) fn removed_with(mut self, remove: impl Fn(&Path) + Send + Sync + 'static) -> Self {
+        self.removal = Some(HeldUpRemoval(std::sync::Arc::new(remove)));
+        self
     }
 
     /// The directory as this session made it, for whatever has to ask later whether the name still
@@ -166,6 +188,8 @@ impl SessionScratch {
             path,
             #[cfg(unix)]
             claim,
+            #[cfg(all(test, unix))]
+            removal: None,
         };
         scratch.path = scratch.path.canonicalize()?;
         Ok(scratch)
@@ -180,14 +204,23 @@ impl Drop for SessionScratch {
     /// leaves behind too, and the next session to open takes it.
     fn drop(&mut self) {
         #[cfg(unix)]
-        removed_within(
-            REMOVAL_WAIT,
-            &self.path,
-            self.claim.try_clone().ok(),
-            |path| {
-                let _ = std::fs::remove_dir_all(path);
-            },
-        );
+        {
+            #[cfg(test)]
+            let held_up = self.removal.take();
+            removed_within(
+                REMOVAL_WAIT,
+                &self.path,
+                self.claim.try_clone().ok(),
+                move |path| {
+                    #[cfg(test)]
+                    if let Some(HeldUpRemoval(remove)) = &held_up {
+                        remove(path);
+                        return;
+                    }
+                    let _ = std::fs::remove_dir_all(path);
+                },
+            );
+        }
         // Nothing takes what a session leaves here, so it waits for the whole removal.
         #[cfg(not(unix))]
         let _ = std::fs::remove_dir_all(&self.path);
@@ -291,6 +324,30 @@ impl ScratchDirectory {
             }
         }
         found.is_dir()
+    }
+
+    /// The device and inode this directory had when it was recorded, for a session record to keep
+    /// (SANDBOX-18). None where the standard library reports none, as on Windows.
+    pub fn identity(&self) -> Option<(u64, u64)> {
+        #[cfg(unix)]
+        {
+            Some(self.identity)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    /// Whether this directory, as [`ScratchDirectory::observed`] read it at its resolved path, is
+    /// the one a session record holds `recorded` for. Where the platform reads no identity both
+    /// are None, and the directory is held to being a directory and not a link, which
+    /// [`ScratchDirectory::observed`] already required.
+    ///
+    /// A record that holds none where this platform reads one does not match, so a record written
+    /// before identities were kept reopens nothing.
+    pub fn stands_as_recorded(&self, recorded: Option<(u64, u64)>) -> bool {
+        self.identity() == recorded
     }
 
     /// Whether the name now leads to a link or to a file, which is something no stage has a reason
@@ -675,7 +732,7 @@ fn is_reserved(name: &std::ffi::OsStr) -> bool {
 static SCRATCH_NAMES: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The whole of what a session is given: a directory that is there, holds nothing, and is
@@ -750,7 +807,7 @@ mod tests {
     }
 
     /// How long a test gives a removal that has started to finish.
-    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+    pub(crate) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
 
     /// Whether `path` is gone within [`PATIENCE`]. Ending a session waits for its directory for a
     /// moment and leaves the rest of the removal to a thread, so a directory can still be going
@@ -770,7 +827,7 @@ mod tests {
     /// The wait for the release is bounded, so an implementation that waits for the removal runs
     /// out the bound and fails the assertion after it rather than hanging the run.
     #[cfg(unix)]
-    fn a_removal_the_test_holds_up() -> (
+    pub(crate) fn a_removal_the_test_holds_up() -> (
         impl Fn(&Path) + Send + Sync + 'static,
         std::sync::mpsc::Receiver<()>,
         std::sync::mpsc::Sender<()>,
@@ -1516,6 +1573,28 @@ mod tests {
         let root = SessionScratch::create().expect("a directory to sweep");
         let checkouts = reserved_name(root.path(), CHECKOUTS);
         left_by_a_killed_session(&checkouts);
+
+        assert!(
+            swept_away(root.path(), owner_of(root.path()), &checkouts),
+            "{} was left",
+            checkouts.display()
+        );
+    }
+
+    /// A checkouts directory a killed session left half removed, a checkout in it with part of its
+    /// tree gone and no `worktrees` entry naming it, is taken whole by the sweep (CHECKOUT-6,
+    /// TRUST-25). Rejects a sweep that takes only a directory it finds empty, or one that stops at
+    /// a checkout whose tree is not complete.
+    #[test]
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_half_removed_checkouts_directory_is_taken_for_a_leftover() {
+        let root = SessionScratch::create().expect("a directory to sweep");
+        let checkouts = reserved_name(root.path(), CHECKOUTS);
+        left_by_a_killed_session(&checkouts);
+        std::fs::create_dir_all(checkouts.join("c1/src/deeper")).expect("what was not yet removed");
+        std::fs::write(checkouts.join("c1/src/deeper/mod.rs"), "left").expect("a file");
+        std::fs::create_dir_all(checkouts.join("c2")).expect("a checkout whose files are gone");
 
         assert!(
             swept_away(root.path(), owner_of(root.path()), &checkouts),

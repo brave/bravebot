@@ -1410,7 +1410,8 @@ fn table(
             "read_git",
             format!(
                 "Read git history from .git without starting git: log, show (a commit, or \
-             <rev>:<path>), diff, status (--short), tags, or search (git grep -n). Only where all \
+             <rev>:<path>), diff, status (--short), tags, search (git grep -n), branches (git \
+             branch -a -v), resolve (git rev-parse) or stashes (git stash list). Only where all \
              of .git is trusted (and the working tree, for status) and .git is a directory: the \
              .git file of a linked worktree or a submodule is declined except at the root of \
              your checkout; {git_elsewhere}. git configuration is not \
@@ -1421,7 +1422,10 @@ fn table(
                 "properties": {
                     "query": {
                         "type": "string",
-                        "enum": ["log", "show", "diff", "status", "tags", "search"]
+                        "enum": [
+                            "log", "show", "diff", "status", "tags", "search", "branches",
+                            "resolve", "stashes"
+                        ]
                     },
                     "repository": {
                         "type": "string",
@@ -1430,8 +1434,8 @@ fn table(
                     "revision": {
                         "type": "string",
                         "description": "log: one, A..B or A...B. diff: A..B, \
-                                        \"A B\" or A...B. tags: those it reaches. Default \
-                                        HEAD."
+                                        \"A B\" or A...B. tags: those it reaches. resolve: \
+                                        the one to name. Default HEAD."
                     },
                     "path": {
                         "type": "string",

@@ -139,12 +139,12 @@ impl Answers {
     }
 
     /// What a front end does with this session's answers after `change` was made to `plugin`: drops
-    /// the answers about it where its files were written or removed, since each of its hooks is
-    /// then for a tree that may no longer be there, and keeps them otherwise (PLUGIN-9,
-    /// PLUGIN-11). The one place that maps a change to what is dropped, so the terminal and the
-    /// desktop Plugins page treat a change alike.
+    /// the answers about it where the change did anything, so each of its hooks is asked about
+    /// again, and keeps them where an update found nothing to replace (PLUGIN-9, PLUGIN-11). The
+    /// one place that maps a change to what is dropped, so the terminal and the desktop Plugins
+    /// page treat a change alike.
     pub fn after_plugin_change(&self, plugin: &str, change: PluginChange) {
-        if change.writes_the_files() {
+        if change.changed_something() {
             self.forget_plugin(plugin);
         }
     }
@@ -159,9 +159,9 @@ pub enum PluginChange {
     Updated(plugins::Updated),
     /// The plugin's directory and record were deleted.
     Removed,
-    /// The enabled flag was set. The files are as they were.
+    /// The enabled flag was set.
     Enabled,
-    /// The enabled flag was cleared. The files are as they were.
+    /// The enabled flag was cleared.
     Disabled,
 }
 
@@ -170,16 +170,6 @@ impl PluginChange {
     /// tree already current.
     pub fn changed_something(self) -> bool {
         !matches!(self, Self::Updated(plugins::Updated::Unchanged { .. }))
-    }
-
-    /// Whether the plugin's directory and record were written or removed, so an answer given for
-    /// its earlier files no longer stands. An enable or a disable writes only the flag, and the
-    /// files are the ones answered for (PLUGIN-11).
-    fn writes_the_files(self) -> bool {
-        matches!(
-            self,
-            Self::Added | Self::Removed | Self::Updated(plugins::Updated::Replaced)
-        )
     }
 }
 
@@ -209,6 +199,11 @@ impl Carried {
     /// The hook as the reader returns it.
     pub(crate) fn hook(&self) -> &Hook {
         &self.hook
+    }
+
+    /// The name of the plugin the hook came from, as the install recorded it.
+    pub(crate) fn plugin(&self) -> &str {
+        &self.plugin
     }
 
     fn digest(&self) -> Digest {
@@ -254,6 +249,26 @@ impl PluginHooks {
             home: Some(home.to_path_buf()),
             hooks,
         }
+    }
+
+    /// The state directory the hooks were read from, `None` where none was named or the session is
+    /// safe.
+    pub(crate) fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
+    /// Whether the plugin is enabled and its record holds another tree digest than the one this
+    /// hook was read at, which is so for a plugin updated, or removed and added again, since.
+    ///
+    /// Compares two digests the driver computed and reads nothing out of the plugin. A plugin that
+    /// is disabled, has no record or has a record that cannot be read is not stale: it keeps the
+    /// verdict [`Verdict::Silent`] with no refresh (PLUGIN-11).
+    pub(crate) fn is_stale(&self, carried: &Carried) -> bool {
+        let Some(home) = self.home.as_deref() else {
+            return false;
+        };
+        plugins::read_record(home, &carried.plugin)
+            .is_some_and(|record| record.enabled && record.digest != carried.tree)
     }
 
     /// Whether any enabled plugin carries a hook, so a turn with none does no more work.
@@ -668,15 +683,15 @@ mod tests {
         assert_eq!(held_after(PluginChange::Removed), (false, false, true));
     }
 
-    /// PLUGIN-11: an enable and a disable write only the flag, so the answers given for the files
-    /// stand.
+    /// PLUGIN-11: an enable and a disable drop what the session answered about the plugin, a yes
+    /// and a no, and nothing about another plugin, so each hook is asked about again.
     ///
-    /// Rejects: a mapping that drops on any change, which asks again after a disable and an
-    /// enable.
+    /// Rejects: a mapping that treats a change of the flag as no change and keeps the answers, and
+    /// one that drops every plugin's.
     #[test]
-    fn an_enable_and_a_disable_keep_the_answers() {
-        assert_eq!(held_after(PluginChange::Enabled), (true, true, true));
-        assert_eq!(held_after(PluginChange::Disabled), (true, true, true));
+    fn an_enable_and_a_disable_drop_the_plugins_answers_and_no_others() {
+        assert_eq!(held_after(PluginChange::Enabled), (false, false, true));
+        assert_eq!(held_after(PluginChange::Disabled), (false, false, true));
     }
 
     /// PLUGIN-7, PLUGIN-9: a hook read before the plugin was updated is stopped with no question and

@@ -176,12 +176,7 @@ pub fn withdraw(home: &Path, plugin: &str) -> std::io::Result<()> {
     if kept == text {
         return Ok(());
     }
-    let temporary = home.join(format!(".{APPROVALS_FILE}.tmp"));
-    std::fs::write(&temporary, kept)
-        .and_then(|()| std::fs::rename(&temporary, &path))
-        .inspect_err(|_| {
-            std::fs::remove_file(&temporary).ok();
-        })
+    crate::replace::replace(&path, &kept, None)
 }
 
 /// Whether `line` is one [`Approvals::parse`] reads, for the plugin called `plugin`.
@@ -398,12 +393,77 @@ mod tests {
         let read = Approvals::read(&home);
         assert!(!read.approves(&mine) && !read.approves(&mine_too));
         assert!(read.approves(&longer) && read.approves(&other));
-        assert!(!home.join(format!(".{APPROVALS_FILE}.tmp")).exists());
 
         withdraw(&home, "demo").expect("again");
         assert_eq!(
             std::fs::read_to_string(approvals_file(&home)).expect("file"),
             after
+        );
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// STATE-1: a link planted at the fixed name the withdrawal's temporary used to have is not
+    /// written through, whether it leads to a file or to nothing, and the withdrawal still succeeds.
+    ///
+    /// Rejects: a temporary opened with create and truncate, and `create_new` under the old fixed
+    /// name, which would fail every withdrawal while the link stands.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_withdrawal_writes_through_no_link_planted_at_the_old_temporary_name() {
+        let home = scratch("withdraw-planted");
+        std::fs::create_dir_all(&home).expect("home");
+        let digest = Digest::of("demo", "turn-started", &argv(&["/p/a"]), "aa");
+        let victim = home.join("victim");
+        let absent = home.join("absent");
+        let old_name = home.join(format!(".{APPROVALS_FILE}.tmp"));
+
+        for target in [&victim, &absent] {
+            std::fs::write(&victim, "keep").expect("victim");
+            std::fs::write(approvals_file(&home), format!("{digest} demo\n")).expect("file");
+            std::os::unix::fs::symlink(target, &old_name).expect("plant");
+
+            withdraw(&home, "demo").expect("withdraw");
+
+            assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+            assert!(!absent.exists(), "a link to nothing was followed");
+            assert_eq!(
+                std::fs::read_to_string(approvals_file(&home)).expect("file"),
+                ""
+            );
+            std::fs::remove_file(&old_name).expect("unplant");
+        }
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// STATE-1: the withdrawal's temporary is not at a name that is the same on every run, and none
+    /// is left beside the file.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_withdrawal_leaves_no_temporary_and_uses_no_fixed_name() {
+        let home = scratch("withdraw-names");
+        std::fs::create_dir_all(&home).expect("home");
+        let digest = Digest::of("demo", "turn-started", &argv(&["/p/a"]), "aa");
+        std::fs::write(approvals_file(&home), format!("{digest} demo\n")).expect("file");
+        // A directory at the old name would stop a writer that still used it.
+        std::fs::create_dir(home.join(format!(".{APPROVALS_FILE}.tmp"))).expect("blocker");
+
+        withdraw(&home, "demo").expect("a fixed name was used");
+
+        let mut left: Vec<_> = std::fs::read_dir(&home)
+            .expect("listing")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [format!(".{APPROVALS_FILE}.tmp"), APPROVALS_FILE.to_string()]
         );
         std::fs::remove_dir_all(&home).ok();
     }

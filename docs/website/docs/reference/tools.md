@@ -425,13 +425,13 @@ working tree, **without starting git**.
 
 | Parameter | |
 |---|---|
-| `query` | `log`, `show`, `diff`, `status`, `tags` or `search` |
+| `query` | `log`, `show`, `diff`, `status`, `tags`, `search`, `branches`, `resolve` or `stashes` |
 | `repository` | workspace-relative directory holding `.git`, defaults to `.` |
-| `revision` | in git's syntax: a branch, a tag, `HEAD`, an id or its prefix, then `~N`, `^N` or `^{commit}`. `log` takes one or a range `A..B`, or `A...B` for what either side has that the other lacks; `show` takes one, or `<revision>:<path>` for a file or directory as it was; `diff` takes two, as `A..B` or `A B`, or `A...B` to compare the merge base with B; `tags` takes none, or one to list only the tags it reaches; `search` takes one and defaults to `HEAD` |
+| `revision` | in git's syntax: a branch, a tag, `HEAD`, an id or its prefix, then `~N`, `^N` or `^{commit}`. `log` takes one or a range `A..B`, or `A...B` for what either side has that the other lacks; `show` takes one, or `<revision>:<path>` for a file or directory as it was; `diff` takes two, as `A..B` or `A B`, or `A...B` to compare the merge base with B; `tags` takes none, or one to list only the tags it reaches; `search` takes one and defaults to `HEAD`; `resolve` takes exactly one and no path; `branches` and `stashes` take none |
 | `path` | relative to the repository's root. Limits `log` to commits that changed it, `show`, `diff` and `status` to changes under it, and `search` to files under it |
 | `pattern` | `search` only, and required there: the regular expression to look for, matched against each line |
-| `count` | commits a `log` lists, tags a `tags` lists or lines a `search` prints: 20 unless given, at most 200 |
-| `skip` | `log`, `tags` and `search`: how many to pass over before listing, as `git log --skip` does |
+| `count` | commits a `log` lists, tags a `tags` lists, lines a `search` prints, or branches or stash entries listed: 20 unless given, at most 200 |
+| `skip` | `log`, `tags`, `search`, `branches` and `stashes`: how many to pass over before listing, as `git log --skip` does |
 | `offset` | `show` of `<revision>:<path>` naming a file only: the line to start at, counting from 1 |
 | `limit` | `show` of `<revision>:<path>` naming a file only: the most lines to print, 2000 unless given, at most 2000 |
 | `messages` | `log` only: print each commit's whole message beneath its line |
@@ -450,6 +450,13 @@ question are refused. `diff` compares two commits. Two edits far apart in a file
 `tags` lists tags newest version first, as `git tag --sort=-v:refname` does, and given a revision
 only those it reaches, as `--merged` does. `search` prints the lines `pattern` matches in the files
 at a revision, as `git grep -n` does. Both page with `skip` as a log does.
+`branches` lists local branches and then remote-tracking ones, as `git branch -a -v` does, each with
+its commit, the current one marked `*`, a detached `HEAD` shown first, and a symbolic remote ref such
+as `origin/HEAD` shown as the branch it stands for. `resolve` prints the full id one revision names,
+its kind and, for a commit, its log line, as `git rev-parse` does; for `HEAD` it first says which
+branch `HEAD` is on or that it is detached. `stashes` lists the stash newest first, as
+`git stash list` does, and is the one query that opens a file under `.git/logs`: the stash's reflog,
+`logs/refs/stash`, which a deny rule covers as it covers any other file there.
 `status` lists staged, unstaged and untracked paths as `git status --short --no-renames` does. It
 detects no renames, and lists a file an attribute or `core.autocrlf` would convert, or a
 submodule, as not compared. A `status` that runs out of time says it can be narrowed with a `path`

@@ -138,10 +138,17 @@ impl Session {
     /// finds out otherwise only from a refusal written for the planner. Said on the step that
     /// enters it, not on the others and not on leaving.
     pub fn cycle_permission_mode(&mut self) {
+        self.step_permission_mode(bravebot_agent::ModeCause::Key);
+    }
+
+    /// Move to the next mode round the ladder, naming what asked for the move.
+    ///
+    /// The key and a click on the mode under the box both come here, so the two cannot walk
+    /// different ladders (MODE-8, MOUSE-14).
+    fn step_permission_mode(&mut self, cause: bravebot_agent::ModeCause) {
         let was = self.permission_mode.get();
         let next = was.cycle(self.bypass_reachable, self.sandbox_off());
-        self.permission_mode
-            .set_by(next, bravebot_agent::ModeCause::Key);
+        self.permission_mode.set_by(next, cause);
         self.say_bypass_screens(was, next);
     }
 
@@ -170,23 +177,14 @@ impl Session {
         }
     }
 
-    /// Move to the next mode the ladder has short of the two that stop asking a person, which is
-    /// what a click on the mode under the box does (MOUSE-14).
+    /// Move to the next mode round the ladder the key walks, which is what a click on the mode
+    /// under the box does (MOUSE-14).
     ///
-    /// Bypassing answers every later question without asking and auto hands the run and fetch
-    /// questions to a model. A click is the one input a stray press or a terminal that reports a
-    /// position wrongly can make, so a click grants neither. The key does, from the line that names
-    /// the mode, and from either of them both come back to the first mode.
+    /// The ladder includes auto, accepting runs where the sandbox is off, and bypass where it is
+    /// reachable, so a click reaches each of them as the key does, with the same note on entering
+    /// bypass. Only the cause written to the trail differs.
     pub fn cycle_permission_mode_by_click(&mut self) {
-        use bravebot_agent::PermissionMode;
-        // Neither bypass nor accepting runs is on the ladder a click walks, and auto is passed by.
-        let next = self.permission_mode.get().cycle(false, false);
-        let next = match next {
-            PermissionMode::Auto => next.cycle(false, false),
-            _ => next,
-        };
-        self.permission_mode
-            .set_by(next, bravebot_agent::ModeCause::Click);
+        self.step_permission_mode(bravebot_agent::ModeCause::Click);
     }
 
     /// Set plan mode, from whichever mode the session is in, and say nothing for the reason

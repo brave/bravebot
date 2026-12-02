@@ -737,14 +737,14 @@ mod tests {
         person.asked.len()
     }
 
-    /// PLUGIN-9, PLUGIN-11: the Plugins page's remove drops what every open session answered about
-    /// the plugin, and its enable and disable leave the answers.
+    /// PLUGIN-9, PLUGIN-11: the Plugins page's remove, enable and disable each drop what every open
+    /// session answered about the plugin.
     ///
     /// Rejects: a remove that does not tell the sessions, which keeps a no for a plugin installed
     /// again with the same files; one that tells only the first session; and an enable or a
-    /// disable that tells them to drop.
+    /// disable that does not tell them to drop.
     #[test]
-    fn the_pages_remove_drops_every_open_sessions_answers_and_a_flag_change_keeps_them() {
+    fn the_pages_remove_enable_and_disable_drop_every_open_sessions_answers() {
         let scratch = scratch();
         let home = scratch.path().join("home");
         let source = hooked_source(scratch.path(), "one");
@@ -756,9 +756,17 @@ mod tests {
         }
 
         enabled_in(&home, "demo", false, &sessions).expect("disabled");
+        for session in &sessions {
+            assert_eq!(
+                asked_about_the_hook(&home, session),
+                0,
+                "disabled offers no hook"
+            );
+        }
         enabled_in(&home, "demo", true, &sessions).expect("enabled");
         for session in &sessions {
-            assert_eq!(asked_about_the_hook(&home, session), 0, "a flag change");
+            assert_eq!(asked_about_the_hook(&home, session), 1, "after an enable");
+            assert_eq!(asked_about_the_hook(&home, session), 0, "the no is held");
         }
 
         removed_in(&home, "demo", &sessions).expect("removed");

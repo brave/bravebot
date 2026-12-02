@@ -18,6 +18,8 @@ governs:
   - crates/agent/src/git/status.rs
   - crates/agent/src/git/survey.rs
   - crates/agent/src/git/tags.rs
+  - crates/agent/src/git/branches.rs
+  - crates/agent/src/git/stashes.rs
   - crates/agent/src/workspace.rs
   - crates/agent/src/workspace/other_names.rs
   - crates/agent/src/tools.rs
@@ -140,7 +142,8 @@ The files a read opens are listed before any of them is decoded, and that list i
 are held against. A file a read opens is on it; a file no read opens is not. That is the
 configuration, whatever case its name is written in, the refs a name can reach, which leaves out a
 `.lock` and any name with a part starting `.`, the loose objects, and each pack index with the pack
-beside it. A status adds the index, `info/exclude` and `info/attributes`. A listing that runs past the search deadline is declined as a read out of time is.
+beside it. A status adds the index, `info/exclude` and `info/attributes`, and a list of stashes adds
+`logs/refs/stash` ([GIT-18](#GIT-18)). A listing that runs past the search deadline is declined as a read out of time is.
 
 **Why.** Reading history means following ids the files hold: a ref naming a commit, a commit its
 parent and its tree, a tree its entries. Following them over bytes nobody vouched for is the driver
@@ -243,7 +246,7 @@ which object a file holds is not known until it is read.
 `verified-by: bravebot_agent::turn::a_named_file_a_deny_rule_covers_is_refused_before_the_repository_is_opened`
 
 <a id="GIT-5"></a>
-### GIT-5: the question is log, show, diff, status, tags or search, and anything else is refused by name
+### GIT-5: the question is log, show, diff, status, tags, search, branches, resolve or stashes, and anything else is refused by name
 
 A word off the list is refused and the planner is told to use `run`, where the turn is offered one. A revision form this reader does not implement,
 `HEAD^@` or `@{upstream}` among them, is refused by name, and a query given the other shape of revision, one where it takes
@@ -252,8 +255,9 @@ use diff. A pattern given to anything but search, a search given none, an empty 
 not a regular expression, and a list of tags given a path are each refused by name. `offset` or
 `limit` given to anything but a show of a file at a revision is refused by name, and so is either
 one given to a show of a commit, a tag, a directory or a submodule. So is `count` or `skip` given to
-a query other than log, tags and search, and `messages`, `since` or `until` given to a query other
-than log. A `skip` of 0 and a `messages` of false are what leaving them out means, so they are not
+a query other than log, tags, search, branches and stashes, and `messages`, `since` or `until` given to a query other
+than log. A revision given to branches or stashes, a path given to branches, resolve or stashes, and
+resolve given no revision are each refused by name. A `skip` of 0 and a `messages` of false are what leaving them out means, so they are not
 refused.
 
 **Why.** A guess answers a question the planner did not ask as though it had. `HEAD^@` read as the
@@ -623,3 +627,70 @@ in anything other than the lines it printed would repeat or skip one on the next
 `verified-by: bravebot_agent::git::a_search_pages_by_the_lines_it_prints`
 `verified-by: bravebot_agent::git::a_file_past_the_size_cap_is_shown_whether_or_not_the_pattern_would_match_it`
 `verified-by: bravebot_agent::turn::a_search_that_met_a_distrusted_file_past_the_size_cap_is_quarantined`
+
+<a id="GIT-16"></a>
+### GIT-16: branches lists the local and remote-tracking branches, the one HEAD names marked
+
+`branches` lists the names under `refs/heads` and then those under `refs/remotes`, loose and packed
+alike and a loose one over a packed one of the same name, each group in the order git sorts ref names.
+Each line is the branch's name as `git branch -a` writes it, `remotes/<remote>/<branch>` for a
+remote-tracking one, then the commit it names as a log prints it. The branch `HEAD` names is marked
+with `* ` in front, as `git branch` marks it, and every other line with two spaces. A detached `HEAD`
+is shown first as `* (HEAD detached at <id>)` with its commit, and a branch with no commits yet is
+listed under the name `HEAD` names with nothing after it. A ref under `refs/remotes` that is itself
+symbolic, such as `origin/HEAD`, is shown as `remotes/<remote>/HEAD -> <remote>/<branch>` and its
+commit is not repeated. A ref whose name is not one a branch may have is left out. A list of branches
+shows no path and is labelled by `.git` alone. It pages by `count` and `skip` as a log does
+([GIT-12](#GIT-12)), naming the skip that lists the next of them.
+
+**Why.** Which branch a session is on, and which branches a remote has, decide where a commit goes
+and what a pull request compares against. Asked through `run`, every such question is put to the
+person, and the answer needs a second question before the planner can read it.
+
+`verified-by: bravebot_agent::git::branches_lists_local_then_remote_branches_with_the_current_one_marked`
+`verified-by: bravebot_agent::git::branches_marks_a_detached_head_and_an_unborn_branch`
+`verified-by: bravebot_agent::git::branches_pages_by_count_and_skip`
+`verified-by: bravebot_agent::turn::read_git_lists_the_branches_of_a_trusted_repository`
+
+<a id="GIT-17"></a>
+### GIT-17: resolve names the commit a revision is, and what HEAD is on
+
+`resolve` takes one revision and answers with the full id of the object it resolves to, then its
+kind, and for a commit the commit as a log prints it, as `git rev-parse` and `git log -1` print them.
+A revision is read as GIT-1 reads one, so anything a show would refuse is refused here in the same
+words. Given `HEAD` it says first which branch `HEAD` names, or that it is detached. A range, a pair
+and a path are refused by name. An answer shows no path and is labelled by `.git` alone.
+
+**Why.** A planner checking that a branch exists, or that two names are the same commit, asks for
+one id. A log or a show answers that too, and spends the rest of the answer on what was not asked.
+
+`verified-by: bravebot_agent::git::resolve_names_the_id_kind_and_commit_a_revision_is`
+`verified-by: bravebot_agent::git::resolve_of_head_names_the_branch_or_says_it_is_detached`
+`verified-by: bravebot_agent::git::resolve_refuses_a_range_a_pair_and_a_path`
+
+<a id="GIT-18"></a>
+### GIT-18: stashes lists the entries of the stash, newest first
+
+`stashes` lists the entries of the repository's stash newest first, as `git stash list` does: each
+line is `stash@{<n>}`, then the commit the entry records as a log prints it, then the message the
+entry was saved with. The entries are the lines of `logs/refs/stash`, one per entry, oldest first,
+each holding the ids before and after it, who saved it and when, and after a tab the message. A line
+that is not that shape is not listed, and the answer says how many were not. A repository with no
+stash says so. A list of stashes shows no path and is labelled by `.git` alone, and it pages by
+`count` and `skip` as a log does ([GIT-12](#GIT-12)).
+
+`logs/refs/stash` is the one file under `logs` a read opens, and it is opened only for this query.
+It is on the list the trust map is held against before anything is decoded ([GIT-2](#GIT-2)), under
+the name the reader spells, and a rule that withholds it keeps the repository closed for this query as
+for any other. A message is text the person or a program wrote when the entry was saved, so it is
+labelled as the rest of `.git` is, and nothing is decided from it: it is printed and not read.
+
+**Why.** Whether work was set aside, and what it was called, is a question asked before a
+checkout or a rebase, and through `run` it is one more line put to the person. The reflog is where
+git keeps the stash, and a reader that did not open it would have no way to answer.
+
+`verified-by: bravebot_agent::git::stashes_lists_the_entries_newest_first_as_git_stash_list_does`
+`verified-by: bravebot_agent::git::a_repository_with_no_stash_says_so`
+`verified-by: bravebot_agent::git::a_stash_line_of_another_shape_is_counted_and_not_listed`
+`verified-by: bravebot_agent::git::survey_lists_the_stash_reflog_for_stashes_and_for_no_other_query`
+`verified-by: bravebot_agent::turn::a_withheld_stash_reflog_keeps_the_repository_closed_for_stashes`

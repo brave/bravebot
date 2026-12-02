@@ -61,13 +61,37 @@ pub(super) fn landed_path(path: &Path) -> PathBuf {
     }
 }
 
-/// Whether `spelled` and `named` are one path: equal, or equal once case is ignored where the volume
-/// holds names differing only in case as one file. Only the text is read, so a file that is not
-/// there yet is answered as one that is.
-pub(super) fn names_one_path(spelled: &Path, named: &Path, folds_case: bool) -> bool {
-    spelled == named
-        || (folds_case
-            && spelled.to_string_lossy().to_lowercase() == named.to_string_lossy().to_lowercase())
+/// Whether `spelled` and `named` are one path: equal, or equal once case is ignored in each segment
+/// that differs by case alone where the directory that segment is looked up in holds names
+/// differing only in case as one file. `case` answers for a directory, as `spelled` spells it. Only
+/// the text is read, so a file that is not there yet is answered as one that is.
+pub(super) fn names_one_path(
+    spelled: &Path,
+    named: &Path,
+    case: &dyn Fn(&Path) -> bravebot_core::CaseFolding,
+) -> bool {
+    if spelled == named {
+        return true;
+    }
+    let (mut ours, mut theirs) = (spelled.components(), named.components());
+    let mut directory = PathBuf::new();
+    loop {
+        match (ours.next(), theirs.next()) {
+            (None, None) => return true,
+            (Some(one), Some(other)) => {
+                if one != other {
+                    let (one, other) = (one.as_os_str(), other.as_os_str());
+                    let same_but_case = one.to_string_lossy().to_lowercase()
+                        == other.to_string_lossy().to_lowercase();
+                    if !same_but_case || !case(&directory).restricts() {
+                        return false;
+                    }
+                }
+                directory.push(one.as_os_str());
+            }
+            _ => return false,
+        }
+    }
 }
 
 /// Whether `first` and `second` are one file on disk, which is what a hard link is. False where
@@ -120,6 +144,39 @@ mod tests {
             !workspace.reaches_the_named_settings_file_where(&root.join("Other.json"), &unasked)
         );
         assert!(!workspace.reaches_the_named_settings_file_where(&root.join("Other.json"), &folds));
-        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A directory below the workspace can fold where its parent keeps case, and the reverse, so
+    /// each segment that differs by case alone is compared under the answer for the directory it is
+    /// looked up in. Rejects the answer for the first directory (`/w`) used for every segment, which
+    /// reads the first two layouts as the last two and the reverse.
+    #[test]
+    fn a_named_settings_file_is_matched_by_the_answer_for_each_directory() {
+        use super::names_one_path;
+        let named = Path::new("/w/Sub/grant.json");
+        let file_in_other_case = Path::new("/w/Sub/GRANT.json");
+        let directory_in_other_case = Path::new("/w/SUB/grant.json");
+        let folding = |folding: &'static [&'static str]| {
+            move |directory: &Path| match folding.contains(&directory.to_str().unwrap_or("")) {
+                true => CaseFolding::Folds,
+                false => CaseFolding::Keeps,
+            }
+        };
+        // `/w` keeps and `/w/Sub` folds: the file name folds, the directory name does not.
+        let child = folding(&["/w/Sub"]);
+        assert!(names_one_path(file_in_other_case, named, &child));
+        assert!(!names_one_path(directory_in_other_case, named, &child));
+        // `/w` folds and `/w/Sub` keeps: the directory name folds, the file name does not.
+        let root = folding(&["/w"]);
+        assert!(!names_one_path(file_in_other_case, named, &root));
+        assert!(names_one_path(directory_in_other_case, named, &root));
+        // Neither folds, or a name differs by more than case.
+        let neither = folding(&[]);
+        assert!(!names_one_path(file_in_other_case, named, &neither));
+        assert!(!names_one_path(
+            Path::new("/w/Sub/other.json"),
+            named,
+            &folding(&["/w", "/w/Sub"])
+        ));
     }
 }

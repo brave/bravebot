@@ -338,7 +338,10 @@ Several BraveBot sessions may be connected to one native host at once. The host 
 an id unique across its connections before sending it to the extension, and hands each reply back
 only on the connection the request came in on, with the id that connection used. A connection that
 does not take a line the host writes it within 5 seconds, a reply or an error, is closed, and the
-replies after it go on to theirs.
+replies after it go on to theirs. The host's thread reading a connection waits at most a quarter of
+a second at a time and looks, each time, at whether the connection is still one the host serves, so
+a closed connection's thread ends though nothing wakes its read. A line partly read when a wait
+passes is kept and completed by the next read.
 
 **Why.** There is one extension and one native messaging port. Two sessions each numbering requests
 from 1 would otherwise receive each other's replies. The host hands replies over on one thread in
@@ -349,6 +352,8 @@ later reply to every other session.
 `verified-by: bravebot_browser::relay::a_peer_that_stops_reading_holds_up_no_other_session`
 `verified-by: bravebot_browser::relay::a_peer_that_sends_lines_and_does_not_read_is_closed`
 `verified-by: bravebot_browser::host::a_peer_has_five_seconds_to_take_a_line`
+`verified-by: bravebot_browser::host::a_peer_the_host_stopped_serving_ends_though_nothing_wakes_its_read`
+`verified-by: bravebot_browser::lines::a_line_cut_by_a_wait_is_completed_by_the_next_read`
 
 <a id="BROWSER-8"></a>
 ### BROWSER-8: no message to the extension exceeds the platform limit

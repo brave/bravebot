@@ -132,7 +132,7 @@ Choose how much to run:
 
 | Command | Coverage |
 |---|---|
-| `make check-all-local` | Script selftests, host formatting, Clippy and Rust tests, specs, security rules, locales, versions, narration, pull request body, toolchain age, docs, pnpm lockfiles, dependency policy, desktop UI, the TypeScript session client, the mobile app's types and tests, and reviewdog. No Docker. |
+| `make check-all-local` | Script selftests, host formatting, Clippy and Rust tests, specs, security rules, locales, versions, narration, pull request body, toolchain age, docs, pnpm lockfiles, dependency policy, desktop UI, the TypeScript session client, the crates the phone links for the phone targets, and reviewdog. No Docker. |
 | `make check-all` | Everything in `check-all-local`, plus Docker checks for minimum Rust, Windows Clippy and Linux. |
 | `make check-affected` | Script selftests, specs, security rules, locales, versions, narration, pull request body and reviewdog, plus each host check this branch's changes need, chosen the way CI chooses its jobs. No Docker. |
 | `make check-affected-containers` | The Docker checks this branch's changes need: minimum Rust, Windows Clippy and Linux for a change to Rust, and none otherwise. |
@@ -254,11 +254,7 @@ home and a scratch project, so they need no credentials and no desktop session. 
 job runs it, and the classifier gives it to any change under `packages/agent-client/` or to the bridge crates. Only a change to the wire contract file there also runs the Rust jobs, since a Rust test reads it.
 Run it for a change to the session view or the client.
 
-`make check-mobile` builds `packages/agent-client`, then installs, type-checks and tests the React
-Native app in `mobile/` against it. It needs no device, simulator or desktop session, and it does
-not build the Android or iOS projects. The Mobile app CI job runs it. The classifier gives it to any
-change under `mobile/` or `packages/agent-client/`, and a change under `mobile/` alone does not run
-the Front end job.
+`make check-mobile` runs `cargo check` of the crates the phone apps link (today `bravebot-view-wire` and `bravebot-session-client`) for `aarch64-linux-android`, `x86_64-linux-android`, `aarch64-apple-ios` and `aarch64-apple-ios-sim`, failing on any warning. It installs those targets' standard libraries with `rustup` and needs no Android or Apple SDK. The Mobile app CI job runs it for any change the classifier gives to the Rust jobs. Add a crate to `MOBILE_CRATES` in the Makefile when the phone first links it. The iOS targets check on Linux only while those crates are pure Rust: a crate whose build script needs Apple's SDK, for example through `cc` or bindgen, moves the Mobile app job to a macOS runner.
 
 `make check-scripts` checks that every required gate runs, that UI, installer and lockfile
 failures reach the caller, and that scanner failures cannot pass as empty scans. The installer
@@ -497,7 +493,7 @@ as an empty one. It also fails when `OPENER_SELECTORS` in `ui/src/main/external-
 does, except `HOME`, which the desktop application leaves set because it and the agent it starts
 read it, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, which the desktop application asks the agent to judge (`opener.judge`) and deletes only where they lead to a socket a stage may write, and the eleven Windows names of the `rundll32` start (`PATHEXT`, `COMSPEC`,
 `SystemRoot`, `windir`, `ProgramFiles`, `ProgramW6432`, `ProgramFiles(x86)`, `LOCALAPPDATA`, `APPDATA`, `USERPROFILE`, `PSModulePath`),
-which the desktop application leaves set (`APPLICATION_EXCEPTIONS` in the script). Without `HOME`, `gio` reads the account's
+which the desktop application holds in `WINDOWS_SELECTORS` and not in `OPENER_SELECTORS`, since it removes them from its environment for the length of one call to Electron and sets them again (`windows_complaints` in the script compares that list, and `WINDOWS_NAMES` in `crates/ui-bridge/src/opener_names.rs`, with the opener's, by name and by kind). Without `HOME`, `gio` reads the account's
 passwd home, which is a further reason for `HOME`
 ([SANDBOX-30](../specs/sandboxing.md#SANDBOX-30)). An options variable needs only the second. `make check` runs it and so does CI. It
 cannot tell that a list is complete, which
@@ -546,8 +542,20 @@ since `fuzz/` is a workspace of its own, and that package's lockfile does not fo
 on its own ([fuzzing.md](fuzzing.md#the-lockfile)). It also fails an exception in `.config/deny.toml` that has no
 `reason`, or a licence exception with no comment, since cargo-deny takes no `reason` on one, which
 [../../contrib/check-deny-reasons.py](../../contrib/check-deny-reasons.py) decides before
-cargo-deny is built. CI runs this same target on a pull request that touches a manifest, the
-lockfile or `.config/deny.toml`, on main, and once a day, since an advisory arrives without a commit.
+cargo-deny is built. A `[patch.crates-io]` crate under `third_party/` is a path crate to Cargo, so cargo-deny
+looks up nothing for it in that run. [../../contrib/check-patched-crates.py](../../contrib/check-patched-crates.py)
+runs the advisories check again with each such crate read as the crates.io crate it copies, so an
+advisory, an unmaintained notice or a yank against that name and version fails. It also unpacks the
+published `.crate` whose sha256 [third_party/README.md](../../third_party/README.md) records, and fails on a
+file that differs from it or is missing from the copy and that
+[third_party/published-differences.toml](../../third_party/published-differences.toml) does not list, on a
+list entry that matches nothing, and on a file the README section and the list do not both name. It reads
+the `.crate` from Cargo's registry cache and downloads it where the cache has none, as CI does, so the
+first run on a machine with no cache needs the network. Its selftest runs first. The check covers this
+repository's own CI. GitHub's dependency graph does not list these crates, and Renovate does not update
+them, so neither raises an alert for them. CI runs this same target on a pull request that touches a
+manifest, the lockfile or `.config/deny.toml`, or anything under `third_party/`, on main, and once a day,
+since an advisory arrives without a commit.
 `make check-reviewdog` is the [security scan](security-scan.md). It does not count findings in a
 file under `third_party/`, in either mode, and prints how many it left out. Those crates are
 upstream code kept close to the published release ([third_party/README.md](../../third_party/README.md)),
@@ -575,7 +583,8 @@ check: the cross-build produces the shipped binary and lints nothing, and compil
 at all, so a Windows arm that does not build or that trips a lint reaches main with CI green. It
 cross-compiles, which clippy allows because it stops before linking, so no Windows host is
 involved and the suite is not run on one. CI's `Desktop on Windows` job runs the file helper's
-suite and the walkthrough on a Windows runner, and CI's `Awkward names on Windows` job runs the
+suite, Electron's own start of a registered handler (`ui/scripts/external-open-electron-windows.test.mjs`,
+[SANDBOX-30](../specs/sandboxing.md#SANDBOX-30)) and the walkthrough on a Windows runner, and CI's `Awkward names on Windows` job runs the
 pair tests over file names there and asks the volume which characters it opens as an ASCII letter
 (`program_word_fold`), which no local target does. CI's `Sandbox on Windows` job runs the search
 for programs ([SANDBOX-30](../specs/sandboxing.md#SANDBOX-30)): `checkout_in_search` and the named
