@@ -1081,7 +1081,7 @@ app-bundles:
 		mkdir "$$stage/$$arch"; \
 		install -m 0755 dist/bravebot-rpc-darwin-$$arch "$$stage/$$arch/bravebot-rpc"; \
 		install -m 0755 dist/bravebot-ui-files-darwin-$$arch "$$stage/$$arch/bravebot-ui-files"; \
-		(cd ui && node scripts/package.mjs --executables="$$stage/$$arch" --arch=$$electron); \
+		(cd ui && node scripts/package.mjs --executables="$$stage/$$arch" --platform=darwin --arch=$$electron); \
 	done
 
 .PHONY: app-dmg
