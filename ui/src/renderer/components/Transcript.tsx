@@ -3368,7 +3368,7 @@ function Card({
           decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You allowed this plugin’s hook' : 'You refused this plugin’s hook' }}
           head={<CardHead icon="browser-extensions" intent="Run plugin hook" deciding
             trust={<Label mode="loud" color="yellow" className="trust-label"><Icon name="warning-triangle-filled" slot="icon-before" />Untrusted source</Label>} />}
-          actions={<YesOrNo kind="plugin-hook" request={request.request} onDecide={onDecide} reject="Don’t run it" approve="Run it" />}
+          actions={<YesOrNo kind="plugin-hook" request={request.request} onDecide={onDecide} reject="Don’t run it" approve={request.records ? 'Allow and save' : 'Allow for this conversation'} />}
         >
           <HiddenCharacters note={request.hiddenNote} />
 
@@ -3377,13 +3377,14 @@ function Card({
             <div className="plugin-hook-name"><code>{request.plugin}</code></div>
           </div>
 
-          <p className="permission-scope" data-deciding="all">
-            <strong>Moment:</strong> <code>{request.moment}</code>
-          </p>
+          <div className="permission-scope" data-deciding="all">
+            <strong>Moment:</strong>
+            <div className="plugin-hook-moment"><code>{request.moment}</code></div>
+          </div>
 
           {/* Each word whole and on its own, never joined: a yes is for exactly these words. */}
           <div className="permission-scope" data-deciding="all">
-            <strong>Starts, one word to a row:</strong>
+            <strong>Runs, one word to a row:</strong>
             <ol className="plugin-hook-argv">
               {request.argv.map((word, index) => (
                 <li key={index}>
@@ -3394,11 +3395,14 @@ function Card({
           </div>
 
           <p className="permission-scope" data-deciding="all">
-            This hook starts a program the plugin carries, with your own access, each time that
-            moment comes.{' '}
+            This hook starts a program the plugin carries, with your own access, at
+            every <code>{request.moment}</code>.
+          </p>
+
+          <p className="permission-scope" data-deciding="all">
             {request.records
               ? 'A yes is saved in ~/.bravebot/hooks-approved, so this exact hook and these plugin files are not asked about again. A no is not saved, and a later conversation asks again.'
-              : 'A yes is not saved and lasts until this conversation ends.'}
+              : 'A yes lasts until this conversation ends and is not saved. A no is not asked again in this conversation.'}
           </p>
         </DecisionCard>
       )

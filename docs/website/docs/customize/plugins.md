@@ -63,7 +63,8 @@ Install and Update put the same questions as the commands, in the window:
 - The app has no open session for the page, so a skill or definition is marked as shadowed only by
   one in your home directory, and the sheet says so.
 - The app asks before a plugin's hook first runs in a conversation
-  (see [A plugin's hooks](#a-plugins-hooks)). The sheet says so for a plugin that carries hooks.
+  (see [A plugin's hooks](#a-plugins-hooks)). For a plugin that carries hooks, the sheet says that a
+  `file-changed` hook does not run in the app.
 
 Only the app's own window can do any of this. A client of the local host cannot install, update,
 remove, enable or disable a plugin, and nothing in a conversation or a link can start an install.
@@ -214,8 +215,9 @@ word that draws as nothing, such as a right-to-left override or a zero-width spa
 as `‹U+XXXX›`, and a sentence above the words says how many were written out. The hook starts with
 the words as they are.
 
-In the desktop app the question is a card in the conversation, with **Run it** for yes. The app and
-the terminal share the saved answers, so a yes in one is not asked again in the other.
+In the desktop app the question is a card in the conversation, with **Allow and save** for yes, or
+**Allow for this conversation** in an incognito session. The app and the terminal share the saved
+answers, so a saved yes in one is not asked again in the other.
 
 - `y` runs the hook and writes one line to `~/.bravebot/hooks-approved`: a digest of the plugin
   name, the moment, the program and arguments (with `${PLUGIN_ROOT}` already replaced) and the

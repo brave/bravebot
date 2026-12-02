@@ -154,7 +154,7 @@ hooks are shown in full when you install the plugin, and none runs until you ans
   session. A character in the plugin's name or in a word that draws as nothing, such as a
   right-to-left override or a zero-width space, is written out as `‹U+XXXX›`, and a sentence above
   the words says how many were written out. The hook starts with the words as they are.
-- `y`, or **Run it** on the desktop app's card, runs the hook and writes one line to
+- `y`, or **Allow and save** on the desktop app's card, runs the hook and writes one line to
   `~/.bravebot/hooks-approved`, which the terminal and the app both read. A no records nothing, and
   the question comes again in a later session.
 - No permission mode answers it, `--dangerously-skip-permissions` included.

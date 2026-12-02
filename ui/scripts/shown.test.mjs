@@ -88,10 +88,13 @@ test('the rows an approval rests on are the rows each card marks as deciding', (
     for (const token of [...found.tokens, ...found.standing]) {
       const holding = runs.filter((run) => run.text.includes(token))
       // Once: an approval waits on a row, and a word drawn twice would let the copy stand in for it.
-      assert.equal(holding.reduce((sum, run) => sum + run.text.split(token).length - 1, 0), 1, `${name}: ${token} is drawn once\n${markup}`)
-      const [run] = holding
-      assert.ok(run.deciding, `${name}: ${token} is drawn outside every row the card marks as deciding\n${markup}`)
-      assert.equal(run.deciding === 'standing', found.standing.includes(token), `${name}: ${token} is marked ${run.deciding}`)
+      // A token the case names in `twice` is drawn in two rows, and each is held to the same marks.
+      const twice = (found.twice ?? []).includes(token)
+      assert.equal(holding.reduce((sum, run) => sum + run.text.split(token).length - 1, 0), twice ? 2 : 1, `${name}: ${token} is drawn ${twice ? 'twice' : 'once'}\n${markup}`)
+      for (const run of holding) {
+        assert.ok(run.deciding, `${name}: ${token} is drawn outside every row the card marks as deciding\n${markup}`)
+        assert.equal(run.deciding === 'standing', found.standing.includes(token), `${name}: ${token} is marked ${run.deciding}`)
+      }
     }
     if (found.none) assert.ok(!markup.includes('data-deciding'), `${name} marks a row it says nothing waits on`)
   }

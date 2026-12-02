@@ -47,8 +47,9 @@ Three columns, each side one resizable and foldable:
   of the command are the plugin's own text, so each sits in a marked container as plain text, one
   word to a row, with characters that draw as nothing written out and a sentence counting them. The
   moment is the app's own word. The card says whether a yes is saved in
-  `~/.bravebot/hooks-approved` or lasts until the conversation ends, and **Run it** waits until
-  every row has been on screen. Once answered, the folded line names the moment and not the plugin.- **Context**: an inspector with **Overview** and **Files** tabs, folded from the header's toggle.
+  `~/.bravebot/hooks-approved` or lasts until the conversation ends, and the yes is named for it:
+  **Allow and save** or **Allow for this conversation**. The yes waits until every row has been on
+  screen. Once answered, the folded line names the moment and not the plugin.- **Context**: an inspector with **Overview** and **Files** tabs, folded from the header's toggle.
   Overview summarises the plan, reads and confined material; Changes distinguishes
   pending decisions, approved writes and their actual execution outcomes. While a `/goal` is set,
   a **Goal** section heads Overview with the condition, whether it is working, paused or stopped

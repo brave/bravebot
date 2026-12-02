@@ -231,6 +231,8 @@ export const CASES = {
       argv: range(40).map((n) => (n === 0 ? 'zqg04' : n === 20 ? 'zqg05 and a second part' : n === 39 ? 'zqg06' : `--word-${n}`)),
     },
     tokens: ['zqg01', 'zqg02', 'zqg03', 'zqg04', 'zqg05', 'zqg06', 'Untrusted source', 'A yes is saved in'],
+    // The moment has a row of its own, and the row that says when the program starts names it too.
+    twice: ['zqg02'],
     standing: [],
   },
   ask: {

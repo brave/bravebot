@@ -690,8 +690,8 @@ many were written out and that the hook starts with them as they are
 ([PROMPT-13](prompting.md#PROMPT-13)). An argv with none has no such sentence. The digest and the
 program that runs are over the words as the plugin wrote them. It is asked at the first moment the
 hook would fire, in a session a person is watching, and at most once in a session. A `y` in the
-terminal or in lines, and **Run it** on the desktop window's card, is the only yes. It fires the hook
-and is recorded as one line in `~/.bravebot/hooks-approved`: a digest of the plugin's name, the moment, the
+terminal or in lines, and on the desktop window's card **Allow and save**, or **Allow for this
+conversation** where a yes is not written down, is the only yes. It fires the hook and is recorded as one line in `~/.bravebot/hooks-approved`: a digest of the plugin's name, the moment, the
 expanded argv and the digest of the plugin's directory recorded at install, followed by the plugin's
 name. A later session that finds the line, in the terminal or on the desktop, asks nothing. A no,
 any other key, and a question ended by stopping the turn or closing the session record nothing,

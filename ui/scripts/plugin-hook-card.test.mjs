@@ -51,7 +51,8 @@ test('the card names the plugin and the moment, and lists every word on a row of
   const markup = draw(asked())
 
   assert.match(markup, /<div class="plugin-hook-name"><code>demo-plugin<\/code><\/div>/, markup)
-  assert.match(markup, /Moment:<\/strong> <code>turn-started<\/code>/, markup)
+  assert.match(markup, /Moment:<\/strong><div class="plugin-hook-moment"><code>turn-started<\/code><\/div>/, markup)
+  assert.match(markup, /Runs, one word to a row:<\/strong><ol class="plugin-hook-argv">/, markup)
   const list = markup.match(/<ol class="plugin-hook-argv">(.*?)<\/ol>/)?.[1]
   assert.deepEqual([...list.matchAll(/<li><code>(.*?)<\/code><\/li>/g)].map((found) => found[1]), ARGV)
 })
@@ -60,14 +61,18 @@ test('two words that join to the same line are drawn apart from one', () => {
   assert.notEqual(draw(asked({ argv: ['sh', 'a b'] })), draw(asked({ argv: ['sh', 'a', 'b'] })))
 })
 
-test('the card says a yes is saved only where it is', () => {
-  const saved = draw(asked())
-  assert.ok(saved.includes('A yes is saved in ~/.bravebot/hooks-approved'), saved)
-  assert.ok(!saved.includes('until this conversation ends'), saved)
+const paragraphs = (markup) => [...markup.matchAll(/<p class="permission-scope" data-deciding="all">(.*?)<\/p>/g)].map((found) => found[1])
 
-  const kept = draw(asked({ records: false }))
-  assert.ok(kept.includes('A yes is not saved and lasts until this conversation ends'), kept)
-  assert.ok(!kept.includes('hooks-approved'), kept)
+test('the card says when the program starts, and in a paragraph of its own what a yes and a no do', () => {
+  const starts = 'This hook starts a program the plugin carries, with your own access, at every <code>turn-started</code>.'
+  assert.deepEqual(paragraphs(draw(asked())), [
+    starts,
+    'A yes is saved in ~/.bravebot/hooks-approved, so this exact hook and these plugin files are not asked about again. A no is not saved, and a later conversation asks again.',
+  ])
+  assert.deepEqual(paragraphs(draw(asked({ records: false }))), [
+    starts,
+    'A yes lasts until this conversation ends and is not saved. A no is not asked again in this conversation.',
+  ])
 })
 
 test('the card draws the agent’s sentence about characters that draw as nothing, and none without it', () => {
@@ -78,8 +83,9 @@ test('the card draws the agent’s sentence about characters that draw as nothin
   assert.ok(!draw(asked()).includes('hidden-characters'))
 })
 
-test('a waiting question offers one yes and one no, and nothing standing', () => {
-  assert.deepEqual(buttons(draw(asked())), ['Don’t run it', 'Run it'])
+test('a waiting question offers one no and one yes, and the yes says whether it is saved', () => {
+  assert.deepEqual(buttons(draw(asked())), ['Don’t run it', 'Allow and save'])
+  assert.deepEqual(buttons(draw(asked({ records: false }))), ['Don’t run it', 'Allow for this conversation'])
 })
 
 test('a question that was answered says which way, and folds without the plugin’s text', () => {
