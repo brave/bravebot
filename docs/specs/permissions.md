@@ -265,9 +265,9 @@ The drive letter is read in upper case on both sides, since that host never tell
 A name on this machine's own administrative share opens the file the drive path names, so it is
 spelled as that drive path too: `\\localhost\D$\added\secret`, `\\?\UNC\localhost\D$\added\secret`
 and `\\127.0.0.1\D$\added\secret` are `/D:/added/secret`, and `Read(//D:/added/**)` covers them. The
-host is `localhost` in any case or `127.0.0.1`, and the share is a drive letter and `$`. A share on
+host is `localhost` in any case, with or without a trailing dot, or an address in `127.0.0.0/8`, and the share is a drive letter and `$`. A share on
 any other host, another share of this one, and a name for this machine that the rules cannot know,
-such as its host name, are not respelled (see the Known costs of [trust-map.md](trust-map.md)).
+such as its host name, its own address on a network interface or an `ipv6-literal.net` name for `::1`, are not respelled (see the Known costs of [trust-map.md](trust-map.md)).
 
 Two things are left as they arrive. A command specifier is matched against argv, where a backslash
 is an argument's own byte because there is no shell (PERM-1). And a name carrying a root there is no

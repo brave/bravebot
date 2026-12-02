@@ -2753,9 +2753,11 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   written about.
 - **A share has no key, so a directory on one cannot be opened by name.** Every rule is keyed
   under a `/`-spelled name (TRUST-18). A drive letter has one, and so does this machine's own share
-  of one (`\\localhost\C$\x`, `\\127.0.0.1\C$\x`). A share on any other host and a device path
-  do not, and the machine's own host name (`\\MYPC\C$\x`) is not known to the crate that spells
-  a name, so a name through it is a share on another host here and a deny rule about the file does
+  of one (`\\localhost\C$\x`, `localhost.`, and any address in `127.0.0.0/8` such as
+  `\\127.0.0.1\C$\x`). A share on any other host and a device path
+  do not. The machine's own host name (`\\MYPC\C$\x`), its own address on a network interface
+  and an `ipv6-literal.net` name for `::1` are not known to the crate that spells
+  a name, so a name through any of them is a share on another host here and a deny rule about the file does
   not reach it. `/add-dir` and `/cd` refuse a resolved path on either: admitting one would key its rule under a
   name read as a path inside the project, where the answer given about the project at startup
   covers every file in it. Two names that refusal does not reach are read that way anyway. A

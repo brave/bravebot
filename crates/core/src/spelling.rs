@@ -142,9 +142,11 @@ fn drive_rooted(path: &str) -> Option<Cow<'_, str>> {
 ///
 /// Windows opens the same file by either spelling, and a rule is about the file (PERM-7), so a name
 /// that only differs in how the machine is reached has to be asked about as the drive path. The
-/// host is `localhost` or `127.0.0.1`, in any case, and the share is one letter and `$`. A share on
+/// host is `localhost` (with or without the trailing dot of a fully qualified name) or an address
+/// in `127.0.0.0/8`, in any case, and the share is one letter and `$`. A share on
 /// another host, a share with another name and a name for this machine that this crate cannot know
-/// (its host name) are left as they arrived, since none of them is known to be a drive here.
+/// (its host name, its own address, an `ipv6-literal.net` name for `::1`) are left as they arrived,
+/// since none of them is known to be a drive here.
 fn loopback_share(path: &str) -> Option<String> {
     let separator = |c: char| c == '\\' || c == '/';
     let after_the_root = path
@@ -153,7 +155,7 @@ fn loopback_share(path: &str) -> Option<String> {
         .or_else(|| path.strip_prefix(r"\\"))
         .or_else(|| path.strip_prefix("//"))?;
     let (host, below_the_host) = after_the_root.split_once(separator)?;
-    if !(host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1") {
+    if !is_loopback_host(host) {
         return None;
     }
     let (share, below_the_share) = match below_the_host.split_once(separator) {
@@ -166,6 +168,24 @@ fn loopback_share(path: &str) -> Option<String> {
         return None;
     }
     Some(format!("{letter}:\\{}", below_the_share.unwrap_or("")))
+}
+
+/// Whether `host` reaches this machine over the loopback interface: `localhost`, with or without
+/// a trailing dot, or a dotted address whose first octet is 127.
+fn is_loopback_host(host: &str) -> bool {
+    let name = host.strip_suffix('.').unwrap_or(host);
+    if name.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let octets: Vec<&str> = host.split('.').collect();
+    octets.len() == 4
+        && octets.iter().all(|octet| {
+            !octet.is_empty()
+                && octet.len() <= 3
+                && octet.bytes().all(|b| b.is_ascii_digit())
+                && octet.parse::<u8>().is_ok()
+        })
+        && octets.first() == Some(&"127")
 }
 
 /// Whether `path` begins with a root this does not respell: a drive letter, a share, or the
@@ -252,6 +272,11 @@ mod tests {
             r"\\localhost\CC$\x",
             r"\\localhost\$\x",
             r"\\localhost.example\C$\x",
+            r"\\0-0-0-0-0-0-0-1.ipv6-literal.net\C$\x",
+            r"\\127.0.0.1.example\C$\x",
+            r"\\127.0.0\C$\x",
+            r"\\127.0.0.256\C$\x",
+            r"\\128.0.0.1\C$\x",
             r"\\.\C:\other",
             r"\other",
             r"C:other",
@@ -275,6 +300,9 @@ mod tests {
             r"\\?\UNC\localhost\C$\work\secret.md",
             r"\\?\UNC\LocalHost\C$\work\secret.md",
             r"\\127.0.0.1\C$\work\secret.md",
+            r"\\127.0.0.2\C$\work\secret.md",
+            r"\\localhost.\C$\work\secret.md",
+            r"\\?\UNC\127.255.255.254\C$\work\secret.md",
             r"\\?\UNC\127.0.0.1\C$\work\secret.md",
             "//localhost/C$/work/secret.md",
             r"\\localhost\C$/work\secret.md",
