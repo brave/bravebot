@@ -55,11 +55,34 @@ impl ErrorCode {
     }
 }
 
+/// Why a connection held to a ceiling was refused a session, for a client to read rather than the
+/// message, which is for a person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The session reaches past what the connection was approved for, until the person approves
+    /// it on the host.
+    PastCeiling,
+    /// A grant for one turn was approved in the session, which no ceiling covers and no approval
+    /// lets a connection join while it holds.
+    OneTurnGrant,
+}
+
+impl Refusal {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Refusal::PastCeiling => "past_ceiling",
+            Refusal::OneTurnGrant => "one_turn_grant",
+        }
+    }
+}
+
 /// A request that could not be served, with something to say about it.
 #[derive(Debug, Clone)]
 pub struct Failure {
     pub code: ErrorCode,
     pub message: String,
+    /// Why, for a client to read, where the refusal has a reason a client acts on.
+    pub reason: Option<Refusal>,
 }
 
 impl Failure {
@@ -67,6 +90,15 @@ impl Failure {
         Self {
             code,
             message: message.into(),
+            reason: None,
+        }
+    }
+
+    /// This failure, saying why for a client to read.
+    pub fn because(self, reason: Refusal) -> Self {
+        Self {
+            reason: Some(reason),
+            ..self
         }
     }
 
@@ -186,10 +218,13 @@ impl Request {
 pub fn response(id: u64, outcome: Result<Value, Failure>) -> Value {
     match outcome {
         Ok(ok) => json!({ "id": id, "ok": ok }),
-        Err(failure) => json!({
-            "id": id,
-            "error": { "code": failure.code.as_str(), "message": failure.message },
-        }),
+        Err(failure) => {
+            let mut error = json!({ "code": failure.code.as_str(), "message": failure.message });
+            if let Some(reason) = failure.reason {
+                error["reason"] = json!(reason.as_str());
+            }
+            json!({ "id": id, "error": error })
+        }
     }
 }
 
@@ -226,5 +261,25 @@ impl Event {
             Some(session) => json!({ "event": self.name, "session": session, "data": self.data }),
             None => json!({ "event": self.name, "data": self.data }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A refusal that says why carries the reason a client reads, and one that does not carries no
+    /// `reason` field, so an answer from before the field reads as it did.
+    #[test]
+    fn a_refusal_with_a_reason_carries_it_and_one_without_carries_none() {
+        let with = Failure::new(ErrorCode::NotAllowed, "no").because(Refusal::OneTurnGrant);
+        assert_eq!(
+            response(4, Err(with)),
+            json!({"id": 4, "error": {"code": "not_allowed", "message": "no", "reason": "one_turn_grant"}})
+        );
+        let past = Failure::new(ErrorCode::NotAllowed, "no").because(Refusal::PastCeiling);
+        assert_eq!(response(4, Err(past))["error"]["reason"], "past_ceiling");
+        let without = response(4, Err(Failure::bad_request("no")));
+        assert!(without["error"].get("reason").is_none(), "{without}");
     }
 }

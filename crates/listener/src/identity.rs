@@ -18,7 +18,10 @@
 use crate::der::{self, SEQUENCE};
 use ring::digest;
 use ring::rand::{SecureRandom, SystemRandom};
-use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
+use ring::signature::{
+    ECDSA_P256_SHA256_ASN1, ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair,
+    UnparsedPublicKey,
+};
 
 /// The SHA-256 hash of a public key as TLS carries it, which is how a key is named.
 pub type KeyHash = [u8; 32];
@@ -70,18 +73,34 @@ pub struct Identity {
 impl Identity {
     /// A new key and a certificate that names it `common_name`.
     pub fn generate(common_name: &str) -> Result<Self, IdentityError> {
+        Self::generate_with(|point, sign| certificate_for(point, common_name, sign))
+    }
+
+    /// A new key and the certificate `build` makes for it from the key's public point and a
+    /// function that signs with the key. The certificate must name this key.
+    pub fn generate_with(
+        build: impl FnOnce(&[u8], &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Result<Vec<u8>, IdentityError>,
+    ) -> Result<Self, IdentityError> {
         let random = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random)
             .map_err(|_| IdentityError::Key)?;
         let pair =
             EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &random)
                 .map_err(|_| IdentityError::Key)?;
-        let mut serial = [0u8; 16];
-        random.fill(&mut serial).map_err(|_| IdentityError::Key)?;
-        // A positive INTEGER: the top bit clear, and never a leading zero byte that would shorten it.
-        serial[0] = (serial[0] & 0x7F) | 0x01;
-        let certificate = self_signed(&pair, &random, common_name, &serial)?;
+        let sign = |message: &[u8]| {
+            pair.sign(&random, message)
+                .ok()
+                .map(|signature| signature.as_ref().to_vec())
+        };
+        let certificate = build(pair.public_key().as_ref(), &sign)?;
         let hash = public_key_hash(&certificate).ok_or(IdentityError::Key)?;
+        let mut spki_hash = [0u8; 32];
+        spki_hash.copy_from_slice(
+            digest::digest(&digest::SHA256, &spki(pair.public_key().as_ref())).as_ref(),
+        );
+        if hash != spki_hash {
+            return Err(IdentityError::Key);
+        }
         Ok(Self {
             pair,
             pkcs8: pkcs8.as_ref().to_vec(),
@@ -98,6 +117,11 @@ impl Identity {
     /// The private key, as PKCS #8 DER, for the TLS library that signs with it.
     pub fn private_key(&self) -> &[u8] {
         &self.pkcs8
+    }
+
+    /// The key's public point, uncompressed, as a certificate holds it.
+    pub fn public_point(&self) -> &[u8] {
+        self.pair.public_key().as_ref()
     }
 
     /// The hash a person's invitation names this key by.
@@ -132,13 +156,27 @@ fn spki(point: &[u8]) -> Vec<u8> {
     ])
 }
 
-/// A self-signed X.509 version 3 certificate for `pair`, with no extensions.
-fn self_signed(
-    pair: &EcdsaKeyPair,
-    random: &SystemRandom,
+/// A self-signed X.509 version 3 certificate, with no extensions and a random serial number, for
+/// the P-256 key whose uncompressed public point is `point`, named `common_name`.
+///
+/// `sign` signs with that key and returns the ECDSA signature in DER, or `None` where it cannot, so
+/// the key can be held where the caller cannot read it, as a phone's platform holds its key. The
+/// signature is checked against `point` before the certificate is returned, so one the TLS library
+/// would turn down is never made.
+pub fn certificate_for(
+    point: &[u8],
     common_name: &str,
-    serial: &[u8],
+    sign: &dyn Fn(&[u8]) -> Option<Vec<u8>>,
 ) -> Result<Vec<u8>, IdentityError> {
+    if point.len() != 65 || point[0] != 0x04 {
+        return Err(IdentityError::Key);
+    }
+    let mut serial = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut serial)
+        .map_err(|_| IdentityError::Key)?;
+    // A positive INTEGER: the top bit clear, and never a leading zero byte that would shorten it.
+    serial[0] = (serial[0] & 0x7F) | 0x01;
     let name = der::sequence(&[der::tlv(
         0x31,
         &der::sequence(&[
@@ -155,18 +193,19 @@ fn self_signed(
     let algorithm = der::sequence(&[der::tlv(0x06, &ECDSA_SHA256)]);
     let to_be_signed = der::sequence(&[
         der::tlv(0xA0, &der::tlv(0x02, &[2])),
-        der::tlv(0x02, serial),
+        der::tlv(0x02, &serial),
         algorithm.clone(),
         name.clone(),
         validity,
         name,
-        spki(pair.public_key().as_ref()),
+        spki(point),
     ]);
-    let signature = pair
-        .sign(random, &to_be_signed)
+    let signature = sign(&to_be_signed).ok_or(IdentityError::Key)?;
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
+        .verify(&to_be_signed, &signature)
         .map_err(|_| IdentityError::Key)?;
     let mut bits = vec![0u8];
-    bits.extend(signature.as_ref());
+    bits.extend(signature);
     let certificate = der::sequence(&[to_be_signed, algorithm, der::tlv(0x03, &bits)]);
     if certificate.is_empty() {
         return Err(IdentityError::Key);
@@ -293,7 +332,14 @@ mod tests {
             &SystemRandom::new(),
         )
         .unwrap();
-        let renamed = self_signed(&again, &SystemRandom::new(), "someone-else", &[1]).unwrap();
+        let random = SystemRandom::new();
+        let sign = |message: &[u8]| {
+            again
+                .sign(&random, message)
+                .ok()
+                .map(|signature| signature.as_ref().to_vec())
+        };
+        let renamed = certificate_for(again.public_key().as_ref(), "someone-else", &sign).unwrap();
         assert_eq!(public_key_hash(&renamed), Some(identity.key_hash()));
     }
 
@@ -422,5 +468,90 @@ mod tests {
         let shown = format!("{identity:?}");
         assert!(shown.contains(&hex(&identity.key_hash())));
         assert!(!shown.contains(&hex(identity.private_key())));
+    }
+
+    /// A certificate built around a key the caller holds, and signed by a function the caller
+    /// gives, is one the TLS library reads, and names that key, so a phone whose key a platform
+    /// holds is named by the same encoding as the host's.
+    #[test]
+    fn a_certificate_built_around_a_key_held_elsewhere_names_that_key() {
+        let random = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random).unwrap();
+        let held =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &random)
+                .unwrap();
+        let sign = |message: &[u8]| {
+            held.sign(&random, message)
+                .ok()
+                .map(|signature| signature.as_ref().to_vec())
+        };
+        let certificate = certificate_for(held.public_key().as_ref(), "a-phone", &sign).unwrap();
+        let der = CertificateDer::from(certificate.as_slice());
+        let read = EndEntityCert::try_from(&der).unwrap();
+        let signature = sign(b"checked").unwrap();
+        read.verify_signature(webpki::ring::ECDSA_P256_SHA256, b"checked", &signature)
+            .unwrap();
+        let mut spki = SPKI_START[..SPKI_START.len() - 1].to_vec();
+        spki.extend(held.public_key().as_ref());
+        let mut hash = [0u8; 32];
+        hash.copy_from_slice(digest::digest(&digest::SHA256, &spki).as_ref());
+        assert_eq!(public_key_hash(&certificate), Some(hash));
+    }
+
+    /// A signature made by another key, a signer that fails, and a point that is not a P-256 key
+    /// are each refused, so a certificate the TLS library would turn down is never made.
+    #[test]
+    fn a_certificate_is_not_made_with_a_wrong_signature_a_failed_signer_or_a_wrong_key() {
+        let random = SystemRandom::new();
+        let make = || {
+            let pkcs8 =
+                EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random).unwrap();
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &random)
+                .unwrap()
+        };
+        let (held, other) = (make(), make());
+        let by_other = |message: &[u8]| {
+            other
+                .sign(&random, message)
+                .ok()
+                .map(|signature| signature.as_ref().to_vec())
+        };
+        assert_eq!(
+            certificate_for(held.public_key().as_ref(), "a-phone", &by_other),
+            Err(IdentityError::Key)
+        );
+        assert_eq!(
+            certificate_for(held.public_key().as_ref(), "a-phone", &|_: &[u8]| None),
+            Err(IdentityError::Key)
+        );
+        let by_held = |message: &[u8]| {
+            held.sign(&random, message)
+                .ok()
+                .map(|signature| signature.as_ref().to_vec())
+        };
+        assert_eq!(
+            certificate_for(&held.public_key().as_ref()[1..], "a-phone", &by_held),
+            Err(IdentityError::Key)
+        );
+    }
+
+    /// An identity whose certificate a caller builds holds the key it built it around, and the
+    /// certificate it was given.
+    #[test]
+    fn an_identity_holds_the_certificate_a_caller_built_for_its_key() {
+        let identity =
+            Identity::generate_with(|point, sign| certificate_for(point, "built", sign)).unwrap();
+        assert_eq!(
+            public_key_hash(identity.certificate()),
+            Some(identity.key_hash())
+        );
+        assert_eq!(identity.key_hash(), independent_spki_hash(&identity));
+        assert!(
+            Identity::generate_with(|_, _| Ok(Identity::generate("other")
+                .unwrap()
+                .certificate()
+                .to_vec()))
+            .is_err()
+        );
     }
 }

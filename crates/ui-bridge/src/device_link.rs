@@ -127,7 +127,7 @@ impl Link {
             Arc::clone(&registry),
             Arc::clone(&invitations),
             Arc::clone(&devices) as Arc<dyn Service>,
-            Limits::default(),
+            Limits::for_this_build(),
         )
         .map_err(StartError::Bind)?;
         Ok(Self {

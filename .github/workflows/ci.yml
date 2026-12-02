@@ -951,11 +951,14 @@ jobs:
       - name: Build and test the session client
         run: make check-agent-client
 
-  # The crates the phone apps link, checked for the Android and iOS targets. `cargo check` needs
-  # each target's standard library and no platform SDK, so the iOS targets check on Linux too.
+  # The crates the phone apps link, checked for the Android and iOS targets. `ring`, which the
+  # session client links through bravebot-listener, compiles C for each target, so the job runs
+  # where both C compilers are: macOS has Apple's SDK, and GitHub's macOS image has an Android NDK
+  # in ANDROID_NDK_LATEST_HOME. MOBILE_REQUIRED makes the job fail if either is missing rather
+  # than pass on the targets it skipped.
   mobile:
     name: Mobile app
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
@@ -976,6 +979,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check the crates the phone links for the phone targets
+        env:
+          MOBILE_REQUIRED: aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
         run: make check-mobile
 
   # The desktop app where it runs rather than cross-compiled for it. The helper's walk refuses

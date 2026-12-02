@@ -33,9 +33,11 @@ fn production_code(source: &str) -> String {
 }
 
 /// The features that exist so a test can point a flow at a server of its own
-/// ([CHATGPT-2](../../../docs/specs/chatgpt-sign-in.md#CHATGPT-2)). A build with one reads a variable
-/// that names where a token goes, so no build that ships may have it.
-const TEST_SEAMS: [&str; 1] = ["test-hosts"];
+/// ([CHATGPT-2](../../../docs/specs/chatgpt-sign-in.md#CHATGPT-2)), or shorten how long the host keeps
+/// a quiet device ([LISTEN-9](../../../docs/specs/device-listener.md#LISTEN-9)). A build with one reads a
+/// variable that changes where a token goes or when a device is ended, so no build that ships may
+/// have it.
+const TEST_SEAMS: [&str; 2] = ["test-hosts", "test-limits"];
 
 /// What a Cargo file says about the test seams: the lines that name one anywhere but in a table of
 /// dev-dependencies or the seam's own declaration, `<seam> = []` under `[features]`, and the lines
@@ -243,11 +245,11 @@ fn a_test_seam_is_enabled_by_dev_dependencies_alone() {
             .map(|(path, _)| path.as_str())
             .collect();
         declaring.sort_unstable();
-        assert_eq!(
-            declaring,
-            ["crates/config/Cargo.toml", "crates/skus/Cargo.toml"],
-            "{seam}"
-        );
+        let expected: &[&str] = match seam {
+            "test-limits" => &["crates/listener/Cargo.toml"],
+            _ => &["crates/config/Cargo.toml", "crates/skus/Cargo.toml"],
+        };
+        assert_eq!(declaring, expected, "{seam}");
     }
 }
 
@@ -399,6 +401,11 @@ fn a_build_that_aborts_on_a_panic_or_asserts_nothing_refuses_the_seam() {
         refusal,
         seam_refusal(&read("crates/config/src/lib.rs")),
         "the two crates that hold the seam refuse it under different conditions"
+    );
+    assert_eq!(
+        refusal.replace("test-hosts", "test-limits"),
+        seam_refusal(&read("crates/listener/src/lib.rs")),
+        "the listener refuses its seam under other conditions than the test-hosts seam"
     );
 
     let cases: [(&str, &[&str], bool, bool); 7] = [

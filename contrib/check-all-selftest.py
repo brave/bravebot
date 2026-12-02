@@ -204,13 +204,15 @@ class CheckTargets(unittest.TestCase):
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
 
-    def test_the_mobile_gate_checks_every_phone_target_and_stops_at_the_first_that_fails(self):
-        """Each phone target is checked in turn, so a target that fails must fail the gate and stop
-        the targets after it, rather than leave the last target's result as the gate's."""
+    def test_the_mobile_gate_tests_its_script_then_checks_every_phone_target_and_stops_at_a_failure(self):
+        """The script that decides which targets this machine can check is tested before it runs,
+        and a step that fails must fail the gate and stop the steps after it."""
         targets = ["aarch64-linux-android", "x86_64-linux-android", "aarch64-apple-ios",
                    "aarch64-apple-ios-sim"]
-        commands = ["rustup target add " + " ".join(targets)] + [
-            f"cargo check --locked -p bravebot-view-wire -p bravebot-session-client --target {target}" for target in targets]
+        commands = ["python3 contrib/check-mobile.py --selftest",
+                    "rustup target add " + " ".join(targets),
+                    "python3 contrib/check-mobile.py " + " ".join(targets)
+                    + " --pure bravebot-view-wire --native bravebot-session-client"]
         for failing in ("", *commands):
             with self.subTest(failing=failing):
                 result = self.run_make("check-mobile", FAIL_COMMAND=failing)

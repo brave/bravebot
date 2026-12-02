@@ -458,6 +458,7 @@ dependencies = [
 name = "bravebot-session-client"
 version = "0.24.0"
 dependencies = [
+ "bravebot-listener",
  "bravebot-view-wire",
  "serde",
  "serde_json",
@@ -545,6 +546,7 @@ dependencies = [
  "bravebot-sandbox",
  "bravebot-schedule",
  "bravebot-session",
+ "bravebot-session-client",
  "bravebot-skus",
  "bravebot-stamp",
  "bravebot-update",
