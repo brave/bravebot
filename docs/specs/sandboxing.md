@@ -6345,8 +6345,8 @@ shown by running the program, or not entirely:
 
   Per name, for the two stand-in tests (`gio` and `kde-open`), on macOS with the stub `PATH` above.
   The run covered 19 names that are not Windows names and 13 that are not options. It did not cover
-  `GVFS_MOUNTABLE_DIR` or `DBUS_SYSTEM_BUS_ADDRESS`, which the table now holds besides, so the table
-  has 21 names that are not Windows names and 15 that are not options. With a name put back into the
+  `GVFS_MOUNTABLE_DIR` or `DBUS_SYSTEM_BUS_ADDRESS`. The table has 21 names that are not Windows
+  names and 15 that are not options. With a name put back into the
   opener's environment after its judging, each of the 19 names it covered (`HOME`, `XDG_RUNTIME_DIR`,
   `DBUS_SESSION_BUS_ADDRESS` and 16 of `OPENER_SELECTORS`) reaches `gio` and `kde-open`, and both
   tests fail with `<NAME> reached gio: ARGS https://example.invalid/` and `<NAME> reached kde-open:
