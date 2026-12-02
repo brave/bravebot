@@ -1622,42 +1622,42 @@ mod tests {
         }
     }
 
-    /// STATE-1. A link planted at the fixed name `update-check.tmp` is not followed, the record
-    /// still lands as a file with mode 0600, and no temporary file is left.
+    /// STATE-1. A link planted at the name `update-check.tmp` is not followed, the record still
+    /// lands as a file with mode 0600, and no temporary file is left.
     ///
-    /// Rejects: a write that opens the old fixed name with create and truncate, which empties the
-    /// file a live link leads to and creates the target of a dangling one, and a write that
-    /// creates that name exclusively, which fails every launch while the link stands.
+    /// Rejects: a write that opens a fixed name like that one with create and truncate, which
+    /// empties the file a live link leads to and creates the target of a dangling one, and a write
+    /// that creates that name exclusively, which fails every launch while the link stands.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn a_record_is_not_written_through_a_link_at_the_old_temporary_name() {
+    fn a_record_is_not_written_through_a_link_at_a_temporary_name() {
         use std::os::unix::fs::PermissionsExt;
         let state = tempfile::tempdir().expect("a state directory");
         let outside = tempfile::tempdir().expect("a scratch directory");
         let victim = outside.path().join("victim");
         std::fs::write(&victim, "keep").expect("write");
         let absent = outside.path().join("absent");
-        let old_name = state.path().join("update-check.tmp");
+        let planted = state.path().join("update-check.tmp");
         let record = Record {
             at: 1_000_000,
             latest: Some(version(9, 0, 0)),
             learned: Some(1_000_000),
         };
 
-        std::os::unix::fs::symlink(&victim, &old_name).expect("a link");
+        std::os::unix::fs::symlink(&victim, &planted).expect("a link");
         assert!(store_in(state.path(), Registry::Releases, record));
         assert_eq!(
             std::fs::read_to_string(&victim).expect("read"),
             "keep",
-            "a link at the old temporary name was written through"
+            "a link at the planted name was written through"
         );
-        std::fs::remove_file(&old_name).expect("remove the link");
+        std::fs::remove_file(&planted).expect("remove the link");
 
-        std::os::unix::fs::symlink(&absent, &old_name).expect("a link");
+        std::os::unix::fs::symlink(&absent, &planted).expect("a link");
         assert!(store_in(state.path(), Registry::Releases, record));
         assert!(!absent.exists(), "a dangling link was followed");
-        std::fs::remove_file(&old_name).expect("remove the link");
+        std::fs::remove_file(&planted).expect("remove the link");
 
         assert_eq!(
             record_in(state.path(), Registry::Releases),

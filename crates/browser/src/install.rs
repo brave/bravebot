@@ -958,33 +958,32 @@ mod tests {
         names
     }
 
-    /// A program that can write the manifests directory can plant a link at the name the installer
-    /// once staged its manifest under, which the process number made known. The write goes to a
-    /// name made exclusively and is renamed over the manifest, so the file the link leads to keeps
-    /// what it held, a link that leads to nothing leads to nothing afterwards, and nothing is left
-    /// beside the manifest. The regressions it rejects are a staged file opened with truncation at
-    /// that name, which writes the manifest into the victim, and one opened exclusively at that name,
-    /// which fails the install.
+    /// A program that can write the manifests directory can plant a link at a staged name computed
+    /// from the process number. The write goes to a name made exclusively and is renamed over the
+    /// manifest, so the file the link leads to keeps what it held, a link that leads to nothing leads
+    /// to nothing afterwards, and nothing is left beside the manifest. The regressions it rejects are
+    /// a staged file opened with truncation at that name, which writes the manifest into the victim,
+    /// and one opened exclusively at that name, which fails the install.
     #[test]
-    fn a_manifest_is_not_written_through_a_link_at_the_old_temporary_name() {
+    fn a_manifest_is_not_written_through_a_link_at_a_name_from_the_process_number() {
         let scratch = tempfile::tempdir().unwrap();
         let manifests = scratch.path().join("manifests");
         std::fs::create_dir(&manifests).unwrap();
         let victim = scratch.path().join("victim");
         std::fs::write(&victim, "keep").unwrap();
         let dangling = scratch.path().join("not-there");
-        let old = manifests.join(format!(".{HOST_NAME}.json.{}", std::process::id()));
+        let planted = manifests.join(format!(".{HOST_NAME}.json.{}", std::process::id()));
         let program = scratch.path().join("bravebot-browser");
         std::fs::write(&program, "").unwrap();
         let directory = scratch.path().join("relay");
 
         for target in [&victim, &dangling] {
-            std::os::unix::fs::symlink(target, &old).unwrap();
+            std::os::unix::fs::symlink(target, &planted).unwrap();
             let installed = install(ID, &program, &manifests, &directory).unwrap();
             assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
             assert!(
                 !dangling.exists(),
-                "a link at the old name was written through"
+                "a link at the staged name was written through"
             );
             let text = std::fs::read_to_string(&installed.manifest).unwrap();
             let read: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -993,7 +992,7 @@ mod tests {
                 read["allowed_origins"],
                 serde_json::json!([format!("chrome-extension://{ID}/")])
             );
-            std::fs::remove_file(&old).unwrap();
+            std::fs::remove_file(&planted).unwrap();
             assert_eq!(names(&manifests), [format!("{HOST_NAME}.json")]);
         }
     }

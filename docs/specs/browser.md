@@ -427,7 +427,7 @@ directory of its own finds the same manifest ([BROWSER-36](#BROWSER-36)).
 `verified-by: bravebot_browser::install::install_refuses_words_it_does_not_take`
 `verified-by: bravebot_browser::install::the_manifest_goes_where_brave_reads_it`
 `verified-by: bravebot_browser::install::an_extension_id_is_32_letters_from_a_to_p`
-`verified-by: bravebot_browser::install::a_manifest_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_browser::install::a_manifest_is_not_written_through_a_link_at_a_name_from_the_process_number`
 `verified-by: bravebot_browser::install::a_failed_replacement_leaves_no_staged_file`
 `verified-by: bravebot_browser::install::a_taken_staged_name_is_replaced_by_another_up_to_a_bound`
 `verified-by: bravebot_browser::install::a_staged_name_is_not_derived_from_the_process_number`

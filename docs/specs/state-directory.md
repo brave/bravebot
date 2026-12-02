@@ -193,9 +193,9 @@ one of the form `<id>.tmp` that an older build left, by reading the name alone.
 `verified-by: bravebot_session::sessions::a_save_is_not_written_through_a_link_at_the_old_temporary_name`
 `verified-by: bravebot_session::sessions::an_amendment_is_not_written_through_a_link_at_the_old_temporary_name`
 `verified-by: bravebot_session::sessions::a_stored_rename_is_not_written_through_a_link_at_the_old_temporary_name`
-`verified-by: bravebot_session::jobs::an_entry_is_not_written_through_a_link_at_the_old_temporary_name`
-`verified-by: bravebot_update::lib::a_record_is_not_written_through_a_link_at_the_old_temporary_name`
-`verified-by: bravebot_browser::install::a_manifest_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_session::jobs::an_entry_is_not_written_through_a_link_at_a_temporary_name`
+`verified-by: bravebot_update::lib::a_record_is_not_written_through_a_link_at_a_temporary_name`
+`verified-by: bravebot_browser::install::a_manifest_is_not_written_through_a_link_at_a_name_from_the_process_number`
 `verified-by: bravebot_browser::install::a_failed_replacement_leaves_no_staged_file`
 `verified-by: bravebot_browser::install::a_taken_staged_name_is_replaced_by_another_up_to_a_bound`
 `verified-by: bravebot_browser::install::a_staged_name_is_not_derived_from_the_process_number`

@@ -1302,16 +1302,16 @@ mod tests {
         assert_eq!(mode(&directory.join(LIVE_FILE)), 0o600);
     }
 
-    /// STATE-1. A link planted at the fixed name `state.json.new` is not followed, each publish
-    /// lands as a file with mode 0600, and no temporary file is left.
+    /// STATE-1. A link planted at the name `state.json.new` is not followed, each publish lands as
+    /// a file with mode 0600, and no temporary file is left.
     ///
-    /// Rejects: a write that opens the old fixed name with create and truncate, which empties the
-    /// file a live link leads to and creates the target of a dangling one, and a write that
-    /// creates that name exclusively, which fails every publish while the link stands.
+    /// Rejects: a write that opens a fixed name like that one with create and truncate, which
+    /// empties the file a live link leads to and creates the target of a dangling one, and a write
+    /// that creates that name exclusively, which fails every publish while the link stands.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn an_entry_is_not_written_through_a_link_at_the_old_temporary_name() {
+    fn an_entry_is_not_written_through_a_link_at_a_temporary_name() {
         use std::os::unix::fs::PermissionsExt;
         let (_dir, roster) = roster();
         roster.publish(&job(A)).expect("published");
@@ -1320,24 +1320,24 @@ mod tests {
         let victim = outside.path().join("victim");
         std::fs::write(&victim, "keep").expect("write");
         let absent = outside.path().join("absent");
-        let old_name = directory.join("state.json.new");
+        let planted = directory.join("state.json.new");
 
-        std::os::unix::fs::symlink(&victim, &old_name).expect("a link");
+        std::os::unix::fs::symlink(&victim, &planted).expect("a link");
         let mut named = job(A);
         named.name = "first".to_string();
         roster.publish(&named).expect("published");
         assert_eq!(
             std::fs::read_to_string(&victim).expect("read"),
             "keep",
-            "a link at the old temporary name was written through"
+            "a link at the planted name was written through"
         );
-        std::fs::remove_file(&old_name).expect("remove the link");
+        std::fs::remove_file(&planted).expect("remove the link");
 
-        std::os::unix::fs::symlink(&absent, &old_name).expect("a link");
+        std::os::unix::fs::symlink(&absent, &planted).expect("a link");
         named.name = "second".to_string();
         roster.publish(&named).expect("published");
         assert!(!absent.exists(), "a dangling link was followed");
-        std::fs::remove_file(&old_name).expect("remove the link");
+        std::fs::remove_file(&planted).expect("remove the link");
 
         assert_eq!(roster.get(A).expect("entry").job.name, "second");
         let entry = directory.join(STATE_FILE);
