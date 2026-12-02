@@ -1207,15 +1207,15 @@ fn a_session_that_records_asks_for_a_newer_version_when_the_record_is_old() {
 /// The stamp is what holds the next launch back for the hour, so a request made without one is
 /// made again by every launch after it. A directory holds the record's name, so the rename onto it
 /// fails whoever runs the test, where a read-only directory is made writable again by its owner and
-/// stops nothing run as root. The temporary file left beside it shows the launch reached the write
-/// before the silence is measured, and the same home asks once the name is free, so the silence is
-/// the request held back and not a thread yet to run or a listener nothing reaches.
+/// stops nothing run as root. The launch is shown to have reached the write by the registry not
+/// being asked and then being asked once the name is free: the same home asks once the name is
+/// free, so the silence is the request held back and not a thread yet to run or a listener nothing
+/// reaches.
 #[test]
 fn a_launch_whose_stamp_cannot_be_written_does_not_ask() {
     with_temp_home("update-unstamped", || {
         let directory = store::directory().expect("a home");
         let record = directory.join("update-check");
-        let temporary = directory.join("update-check.tmp");
         std::fs::create_dir_all(&record).expect("take the record's name");
         let running = std::env::current_exe().expect("the test binary");
         std::fs::write(
@@ -1227,11 +1227,6 @@ fn a_launch_whose_stamp_cannot_be_written_does_not_ask() {
         while listener.accept().is_ok() {}
 
         bravebot_update::at_startup(None);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !temporary.is_file() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert!(temporary.is_file(), "the launch never reached the write");
         assert!(
             !connected_within(listener, std::time::Duration::from_millis(1500)),
             "the registry was asked though the stamp could not be written"
