@@ -22,4 +22,4 @@ runner plays the `steps` in order:
 Server lines are delivered in chunks the scenario does not control; a runner plays each scenario
 under several chunkings and expects the same result.
 
-The scenarios whose names start with `host-` are a client of the local host: joining a session another client left, recovering a missed update from a snapshot, and looking a send up and resending it. The TypeScript client plays every scenario in `tests/scenarios.test.ts`.
+The scenarios whose names start with `host-` are a client of the local host: joining a session another client left, recovering a missed update from a snapshot, and looking a send up and resending it. The TypeScript client plays every scenario in `tests/scenarios.test.ts`, and the Rust client in `crates/session-client` plays them in its `scenarios` tests.
