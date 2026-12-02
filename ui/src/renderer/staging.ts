@@ -18,7 +18,7 @@ import { summonMarker } from '../shared/summons'
 import { btwQuestion, isRecap } from '../shared/aside'
 import { goalArgument } from '../shared/goal'
 import { scheduleArgument } from '../shared/schedule'
-import { writeReferenceWord } from '../shared/mentions'
+import type { Taken } from '../shared/mentions'
 import { afterArgument, loopArgument, type LoopKind } from '../shared/loop'
 
 /** A bot picked from the `@` list for one message (MEMORY-14). */
@@ -238,43 +238,35 @@ function writtenAt(draft: string, caret: number, written: string[]): { draft: st
 }
 
 /**
- * The half-typed `word` before `caret` replaced by `item`'s marker, with the text after the caret
- * kept and a space between the marker and it (`writeReferenceWord`, the terminal's rule). A message
- * summons one bot or is addressed to one definition, so a bot or definition picked before is taken
- * off, marker and all, wherever its marker is in the draft: before the word or after the caret.
- * `null` where the text before the caret does not end in `word`, as `acceptMention` leaves such a
- * draft alone.
+ * `item` staged in place of any bot or definition picked before: a message summons one bot or is
+ * addressed to one definition, so the older item is taken off. `taken` is the draft and caret the
+ * bridge's `mentions.take` answered for the pick, which also removed the earlier marker from the
+ * draft. Nothing is spliced here.
  */
-function picked(staging: Staging, item: Extract<Staged, { via: 'summon' | 'address' }>, draft: string, caret: number, word: string | null): StagedPaste | null {
-  const at = Math.max(0, Math.min(caret, draft.length))
-  const head = draft.slice(0, at)
-  if (word === null || !word.startsWith('@') || !head.endsWith(word)) return null
-  let kept = head.slice(0, head.length - word.length)
-  let tail = draft.slice(at)
-  const staged = staging.staged.filter((old) => {
-    if (old.via !== 'summon' && old.via !== 'address') return true
-    kept = withoutMarker(kept, old.marker)
-    tail = withoutMarker(tail, old.marker)
-    return false
-  })
-  return { staging: { made: staging.made, staged: [...staged, item] }, ...writeReferenceWord(`${kept}${item.marker}`, tail, true) }
+function picked(staging: Staging, item: Extract<Staged, { via: 'summon' | 'address' }>, taken: Taken): StagedPaste {
+  const staged = staging.staged.filter((old) => old.via !== 'summon' && old.via !== 'address')
+  return { staging: { made: staging.made, staged: [...staged, item] }, draft: taken.draft, caret: taken.caret }
 }
 
-/**
- * Summon `bot` for the message: the half-typed `word` before `caret` becomes the bot's marker, and
- * any bot or definition picked before is taken off.
- */
-export function stageSummon(staging: Staging, bot: SummonedBot, draft: string, caret: number, word: string | null): StagedPaste | null {
-  return picked(staging, { marker: summonMarker(bot.name, bot.slug), via: 'summon', bot }, draft, caret, word)
+/** The marker of the bot or definition picked before, which a new pick sends to `mentions.take` to be taken out of the draft. */
+export function earlierMarker(items: Staged[]): string | null {
+  for (const item of items) if (item.via === 'summon' || item.via === 'address') return item.marker
+  return null
 }
 
-/**
- * Address the message to `definition` (ADDRESS-2): the half-typed `word` before `caret` becomes the
- * definition's marker, which is never an `@` name, and any bot or definition picked before is taken
- * off.
- */
-export function stageDefinition(staging: Staging, definition: AddressedDefinition, draft: string, caret: number, word: string | null): StagedPaste | null {
-  return picked(staging, { marker: definition.marker, via: 'address', definition }, draft, caret, word)
+/** The marker a pick of `bot` writes. */
+export function summonedMarker(bot: SummonedBot): string {
+  return summonMarker(bot.name, bot.slug)
+}
+
+/** Summon `bot` for the message, with the draft and caret `mentions.take` answered for its marker. */
+export function stageSummon(staging: Staging, bot: SummonedBot, taken: Taken): StagedPaste {
+  return picked(staging, { marker: summonedMarker(bot), via: 'summon', bot }, taken)
+}
+
+/** Address the message to `definition` (ADDRESS-2), with the draft and caret `mentions.take` answered for its marker. */
+export function stageDefinition(staging: Staging, definition: AddressedDefinition, taken: Taken): StagedPaste {
+  return picked(staging, { marker: definition.marker, via: 'address', definition }, taken)
 }
 
 /** The bot a send summons, if its draft still names one. */

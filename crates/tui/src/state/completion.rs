@@ -463,20 +463,19 @@ impl Session {
                 // before the caret, not the last `@` in the line. A file may have one in its
                 // name, and cutting there rebuilds the line around a path nobody chose:
                 // `@logo@2` plus the offered `logo@2x.png` becomes `@logo@logo@2x.png`.
-                let head = self.slash_head();
-                let start = bravebot_mentions::last_word_starts_at(head);
-                let Some((kept, word)) = head.split_at_checked(start) else {
-                    return;
-                };
-                if !word.starts_with('@') {
-                    return;
-                }
+                //
                 // Escaped, so a name holding whitespace or a backslash is still one word, and the
                 // same name, when the line is read back.
                 let path = bravebot_mentions::escape(&entry.path);
-                let written = format!("{kept}@{path}");
-                let tail = self.text_after_the_slash_head();
-                self.write_reference_word(&written, &tail, !entry.is_directory);
+                let Some(spliced) = bravebot_mentions::take_reference(
+                    &self.input,
+                    self.slash_head().len(),
+                    &path,
+                    !entry.is_directory,
+                ) else {
+                    return;
+                };
+                self.put_spliced_in_the_box(spliced);
             }
             Offered::Nothing | Offered::Shortcuts => return,
         }
@@ -496,35 +495,18 @@ impl Session {
     /// taken out. The name is one the list offered, taken from the set the session resolved, and is
     /// checked against that set again when the line is sent.
     fn pick_definition(&mut self, name: &str) {
-        let head = self.slash_head();
-        let start = bravebot_mentions::last_word_starts_at(head);
-        let Some((kept, word)) = head.split_at_checked(start) else {
-            return;
-        };
-        if !word.starts_with('@') {
-            return;
-        }
         let marker = bravebot_mentions::marker(name, name);
-        let mut kept = kept.to_string();
-        let mut tail = self.text_after_the_slash_head();
         // A line holds one pick, so a second takes the first one's marker out of the line, from
         // the text before the word or from the text after the caret.
-        if let Some(earlier) = self.pick.take() {
-            if bravebot_mentions::marker_in(&kept, &earlier.marker) {
-                let without = bravebot_mentions::without_marker(&kept, &earlier.marker);
-                kept = if without.is_empty() {
-                    without
-                } else {
-                    format!("{without} ")
-                };
-            }
-            if bravebot_mentions::marker_in(&tail, &earlier.marker) {
-                tail = tail
-                    .replace(&format!("{} ", earlier.marker), "")
-                    .replace(&earlier.marker, "");
-            }
-        }
-        self.write_reference_word(&format!("{kept}{marker}"), &tail, true);
+        let Some(spliced) = bravebot_mentions::take_definition(
+            &self.input,
+            self.slash_head().len(),
+            &marker,
+            self.pick.as_ref().map(|earlier| earlier.marker.as_str()),
+        ) else {
+            return;
+        };
+        self.put_spliced_in_the_box(spliced);
         self.pick = Some(Pick {
             name: name.to_string(),
             marker,
@@ -620,14 +602,6 @@ impl Session {
         self.input.get(..end).unwrap_or(&self.input)
     }
 
-    /// What follows [`Session::slash_head`], which a completion leaves as it was.
-    fn text_after_the_slash_head(&self) -> String {
-        self.input
-            .get(self.slash_head().len()..)
-            .unwrap_or_default()
-            .to_string()
-    }
-
     /// Whether the line goes on after [`Session::slash_head`].
     fn text_follows_the_slash_head(&self) -> bool {
         self.slash_head().len() < self.input.len()
@@ -677,33 +651,11 @@ impl Session {
         self.caret = caret;
     }
 
-    /// Write `written`, which ends with the reference or marker taken, and leave the text after the
-    /// caret as it was.
-    ///
-    /// Where nothing follows, a finished word gets the space that closes it and a directory gets
-    /// none, so the path goes on. Where text follows, a space keeps the word from running into it,
-    /// the one already there where there is one. The caret goes after that space for a finished
-    /// word and directly after a directory's slash.
-    fn write_reference_word(&mut self, written: &str, tail: &str, finished: bool) {
-        if tail.is_empty() {
-            let closing = if finished { " " } else { "" };
-            self.put_in_the_box(format!("{written}{closing}"));
-            return;
-        }
-        let gap = if tail.starts_with(char::is_whitespace) {
-            ""
-        } else {
-            " "
-        };
-        let caret = if !finished {
-            written.len()
-        } else if gap.is_empty() {
-            written.len() + tail.chars().next().map_or(0, char::len_utf8)
-        } else {
-            written.len() + gap.len()
-        };
-        self.put_in_the_box(format!("{written}{gap}{tail}"));
-        self.caret = caret;
+    /// Put a line a reference or marker was spliced into in the box, with the caret where the
+    /// splice put it (NAME-14).
+    fn put_spliced_in_the_box(&mut self, spliced: bravebot_mentions::Spliced) {
+        self.put_in_the_box(spliced.text);
+        self.caret = spliced.caret;
     }
 
     /// Where the last word before the caret begins, which is where a completion of it is written.

@@ -139,58 +139,36 @@ test('the marker for a bot is never an @ name, so the bridge does not read it as
 const ada = { slug: 'ada', name: 'Ada', avatar: 'v2:ada' }
 const reviewer = { slug: 'reviewer', name: 'Reviewer', avatar: 'v2:reviewer' }
 
-test('picking a bot writes its marker in place of the half-typed name, and a second pick replaces the first', () => {
+test('picking a bot applies the draft and caret the bridge answered, and a second pick replaces the first in the staging', () => {
   const empty = { made: 0, staged: [] }
-  const first = staging.stageSummon(empty, ada, 'look at this @ad', 16, '@ad')
-  assert.equal(first.draft, 'look at this [@Ada] ')
-  assert.equal(first.caret, first.draft.length)
+  const answered = { draft: 'look at this [@Ada] ', caret: 20 }
+  const first = staging.stageSummon(empty, ada, answered)
+  assert.equal(first.draft, answered.draft)
+  // Rejects: a caret that is not the one the bridge gave.
+  assert.equal(first.caret, 20)
   assert.deepEqual(staging.summonOf(staging.named(first.staging, first.draft)), ada)
-  const second = staging.stageSummon(first.staging, reviewer, `${first.draft}and @rev`, first.draft.length + 8, '@rev')
+  const second = staging.stageSummon(first.staging, reviewer, { draft: 'look at this and [@Reviewer] ', caret: 5 })
   assert.equal(second.draft, 'look at this and [@Reviewer] ')
+  assert.equal(second.caret, 5)
   assert.deepEqual(second.staging.staged.map((item) => item.bot.slug), ['reviewer'])
-  assert.equal(staging.stageSummon(empty, ada, 'no name here', 12, '@ad'), null)
+  assert.equal(staging.summonOf(staging.named(second.staging, second.draft)).slug, 'reviewer')
 })
 
-// A pick in front of text already in the box (NAME-9, MEMORY-14). The faults these reject are
-// replacing the end of the draft instead of the word before the caret, dropping the text after the
-// caret, leaving no space before a tail that starts with a letter, putting the caret at the end of
-// the draft, and taking an earlier pick's marker off only where it is before the word.
-test('a bot picked in front of text replaces the word before the caret, keeps the tail and puts the caret after the gap', () => {
+// What a pick tells the bridge: the earlier pick's marker, which `mentions.take` takes out of the
+// draft wherever it is, and the marker of the bot picked.
+test('the earlier pick a bot pick sends is the staged bot or definition, and the bot’s marker is its own', () => {
   const empty = { made: 0, staged: [] }
-  // Rejects: replacing the end of the draft (`@ad` stays and `[@Ada]` lands after `explain this`), and a dropped tail.
-  const spaced = staging.stageSummon(empty, ada, '@ad explain this', 3, '@ad')
-  assert.equal(spaced.draft, '[@Ada] explain this')
-  // Rejects: the caret at the end of the draft.
-  assert.equal(spaced.caret, '[@Ada] '.length)
-  // Rejects: no gap (`[@Ada]explain`) and a second space where the tail starts with one (above).
-  const tight = staging.stageSummon(empty, ada, '@adexplain this', 3, '@ad')
-  assert.equal(tight.draft, '[@Ada] explain this')
-  assert.equal(tight.caret, '[@Ada] '.length)
-  // Rejects: the word being read to the end of the line, and a pick for a caret the offer was not made for.
-  assert.equal(staging.stageSummon(empty, ada, '@ad explain this', 16, '@ad'), null)
-  const inside = staging.stageSummon(empty, ada, 'look @ad then more', 8, '@ad')
-  assert.equal(inside.draft, 'look [@Ada] then more')
-  assert.equal(inside.caret, 'look [@Ada] '.length)
-})
-
-test('a bot picked in front of text takes an earlier pick off wherever its marker is, before the word or after the caret', () => {
-  const empty = { made: 0, staged: [] }
-  const first = staging.stageSummon(empty, ada, 'x @ad', 5, '@ad')
-  // Rejects: removing the marker only from the text before the word (the one after the caret stays, with its bot staged).
-  const inTail = staging.stageSummon(first.staging, reviewer, '@rev and [@Ada] more', 4, '@rev')
-  assert.equal(inTail.draft, '[@Reviewer] and more')
-  assert.equal(inTail.caret, '[@Reviewer] '.length)
-  assert.deepEqual(inTail.staging.staged.map((item) => item.bot.slug), ['reviewer'])
-  // Rejects: removing it only from the tail.
-  const inHead = staging.stageSummon(first.staging, reviewer, '[@Ada] see @rev and more', 15, '@rev')
-  assert.equal(inHead.draft, 'see [@Reviewer] and more')
-  assert.equal(inHead.caret, 'see [@Reviewer] '.length)
-  assert.deepEqual(inHead.staging.staged.map((item) => item.bot.slug), ['reviewer'])
-  assert.equal(staging.summonOf(staging.named(inTail.staging, inTail.draft)).slug, 'reviewer')
+  assert.equal(staging.earlierMarker(empty.staged), null)
+  assert.equal(staging.summonedMarker(ada), '[@Ada]')
+  const first = staging.stageSummon(empty, ada, { draft: 'x [@Ada] ', caret: 9 })
+  // Rejects: sending no earlier marker, so the older pick stays in the draft.
+  assert.equal(staging.earlierMarker(first.staging.staged), '[@Ada]')
+  const second = staging.stageSummon(first.staging, reviewer, { draft: 'x [@Reviewer] ', caret: 14 })
+  assert.equal(staging.earlierMarker(second.staging.staged), '[@Reviewer]')
 })
 
 test('a message whose marker was deleted summons nobody, and a summoned line waits for the running turn to end', () => {
-  const staged = staging.stageSummon({ made: 0, staged: [] }, ada, '@a', 2, '@a')
+  const staged = staging.stageSummon({ made: 0, staged: [] }, ada, { draft: '[@Ada] ', caret: 7 })
   assert.equal(staging.summonOf(staging.named(staged.staging, 'plain words')), null)
   assert.equal(staging.route({}, staging.named(staged.staging, staged.draft)), 'queue')
   assert.equal(staging.route({}, []), 'interject')

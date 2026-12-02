@@ -2,8 +2,9 @@
  * Naming a project file with `@` in the composer (NAME-9).
  *
  * The rules live in the `bravebot-mentions` crate, which the terminal calls directly and the
- * window reaches through the bridge's `mentions.offer` and `mentions.named`. What is left here is
- * the shape of the answer and the one edit the composer makes to its own draft.
+ * window reaches through the bridge's `mentions.offer`, `mentions.take` and `mentions.named`. What
+ * is left here is the shape of each request and answer. The window writes nothing into a draft
+ * itself: it sends the draft, the caret and the pick, and applies the draft and caret that come back.
  */
 
 /** One thing in the project a mention could name. */
@@ -52,47 +53,36 @@ export function definitionOf(entry: MentionEntry): { name: string; description: 
     : null
 }
 
-/** A draft and where the caret goes in it. */
-export interface Written {
+/** The bridge's answer to `mentions.take`: the whole new draft and where the caret goes in it, in UTF-16 units. */
+export interface Taken {
   draft: string
   caret: number
 }
 
-/**
- * The text before the caret with its last `word` replaced by `written`, and the text after the
- * caret kept as it was. The caret is the browser's `selectionStart`, which counts UTF-16 units as
- * the draft's own indices do.
- *
- * Where nothing follows, a finished word gets the space that closes it and a directory (not
- * `finished`) gets none, so the path goes on. Where text follows, a space keeps the word from
- * running into it, the one already there where there is one. The caret goes after that space for a
- * finished word and directly after a directory's slash. These are the terminal's rules
- * (`Session::write_reference_word`).
- */
-export function writeReferenceWord(written: string, tail: string, finished: boolean): Written {
-  if (tail.length === 0) {
-    const draft = finished ? `${written} ` : written
-    return { draft, caret: draft.length }
-  }
-  // A character that reads as whitespace is one UTF-16 unit, so the caret steps over it as one.
-  const gap = /^\s/u.test(tail) ? '' : ' '
-  const caret = !finished ? written.length : gap === '' ? written.length + 1 : written.length + gap.length
-  return { draft: `${written}${gap}${tail}`, caret }
+/** What a person picked, as `mentions.take` is told it. The bridge writes it into the draft. */
+export type MentionPick =
+  | { kind: 'reference'; path: string; directory: boolean }
+  | { kind: 'definition'; marker: string; earlier: string | null }
+
+/** The pick of a file, directory or session row: its path as the offer listed it, not as it is written. */
+export function referencePick(entry: MentionEntry): MentionPick {
+  return { kind: 'reference', path: entry.path, directory: entry.directory }
 }
 
-/**
- * The draft with the `word` before the caret replaced by the chosen entry. The text after the
- * caret is kept, a file gets the space that closes it, and a directory does not, so typing
- * continues into it. The word and the way the name is written are the bridge's, so a name
- * holding a space is completed to the escaped text the terminal writes and not to a different
- * path.
- *
- * `null` where the text before the caret does not end in `word`, as when the offer was made for
- * another draft or another caret, so nothing is spliced at the wrong place.
- */
-export function acceptMention(draft: string, caret: number, entry: MentionEntry, word: string | null): Written | null {
-  const at = Math.max(0, Math.min(caret, draft.length))
-  const head = draft.slice(0, at)
-  if (word === null || !word.startsWith('@') || !head.endsWith(word)) return null
-  return writeReferenceWord(`${head.slice(0, head.length - word.length)}@${entry.written}`, draft.slice(at), !entry.directory)
+/** The pick of a definition or a bot, by the `marker` written for it, and the `earlier` pick's marker to take out of the draft. */
+export function markerPick(marker: string, earlier: string | null): MentionPick {
+  return { kind: 'definition', marker, earlier }
+}
+
+/** The bridge's answer to `mentions.take`, or `null` where it took nothing or answered out of shape. */
+export function takenOf(answer: unknown): Taken | null {
+  if (typeof answer !== 'object' || answer === null) return null
+  const { draft, caret } = answer as Partial<Taken>
+  if (typeof draft !== 'string' || typeof caret !== 'number' || !Number.isInteger(caret) || caret < 0 || caret > draft.length) return null
+  return { draft, caret }
+}
+
+/** The answer to a take asked for the draft `sent`, kept only while the draft is still `now`. */
+export function takenIfCurrent(sent: string, now: string, answer: unknown): Taken | null {
+  return sent === now ? takenOf(answer) : null
 }

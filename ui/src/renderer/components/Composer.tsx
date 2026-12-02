@@ -1,9 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { FileAttachment } from '../../shared/files'
 import { projectLabel } from '../../shared/recents'
-import { acceptMention, definitionOf, offerOf, type MentionEntry, type MentionOffer } from '../../shared/mentions'
+import { definitionOf, markerPick, offerOf, referencePick, takenIfCurrent, type MentionEntry, type MentionOffer, type MentionPick, type Taken } from '../../shared/mentions'
 import { useContextWindow } from '../context-window'
-import { markerAt, type AddressedDefinition, type Staged, type SummonedBot } from '../staging'
+import { earlierMarker, markerAt, summonedMarker, type AddressedDefinition, type Staged, type SummonedBot } from '../staging'
 import type { Enhancement } from '../enhancing'
 import type { Handoff } from '../handoff'
 import type { Queued } from '../live'
@@ -121,10 +121,10 @@ export interface ComposerProps {
   onPasteText?: (text: string) => boolean
   /** The bots the `@` list offers to answer a message, which never includes this chat's own (MEMORY-14). */
   summonable?: SummonedBot[]
-  /** Stage a bot picked from the list, replacing the half-typed `word` that ends at `caret`. */
-  onSummon?: (bot: SummonedBot, word: string | null, caret: number) => void
-  /** Stage a definition picked from the list to answer this message, replacing the half-typed `word` that ends at `caret` (ADDRESS-2). */
-  onAddress?: (definition: AddressedDefinition, word: string | null, caret: number) => void
+  /** Stage a bot picked from the list, which `mentions.take` has written into the draft as `taken`. */
+  onSummon?: (bot: SummonedBot, taken: Taken) => void
+  /** Stage a definition picked from the list, which `mentions.take` has written into the draft as `taken` (ADDRESS-2). */
+  onAddress?: (definition: AddressedDefinition, taken: Taken) => void
   onPreview: (path: string) => void
   /** Open a folded paste whole, read-only, by its marker. Changes nothing in the draft (PASTE-13). */
   onPeek: (marker: string) => void
@@ -323,33 +323,47 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
     })
   }
   /**
+   * Asks the bridge to write `pick` into the draft in place of the word before the caret, and gives
+   * what it answered, or `null` where it took nothing. The splice is the bridge's; the draft goes
+   * back as it answered and nothing here edits it.
+   */
+  const take = async (pick: MentionPick): Promise<Taken | null> => {
+    const sent = latest.current.draft
+    const { ok } = await window.bravebot.request<Taken | null>('mentions.take', { session, draft: sent, caret: caretNow(), pick })
+    // The draft changed while the bridge answered, so an answer for the old text is dropped.
+    return takenIfCurrent(sent, latest.current.draft, ok)
+  }
+  /** Whether the text before the caret still ends in the `word` the offer was made for. */
+  const endsInWord = (word: string | null): word is string => word !== null && headNow().endsWith(word)
+  /**
    * Writes the entry into the draft in place of the word before the caret, and says whether the
    * draft changed. A definition is staged to answer the message instead, and never written as an
    * `@` name (ADDRESS-2).
    */
-  const choose = (entry: MentionEntry, word: string | null): boolean => {
+  const choose = async (entry: MentionEntry, word: string | null): Promise<boolean> => {
     setCursor(0)
-    const text = latest.current.draft
-    const to = caretNow()
+    if (!endsInWord(word)) return false
     const definition = definitionOf(entry)
     if (definition) {
-      if (word === null || !text.slice(0, to).endsWith(word) || !latest.current.onAddress) return false
-      latest.current.onAddress(definition, word, to)
+      if (!latest.current.onAddress) return false
+      const taken = await take(markerPick(definition.marker, earlierMarker(latest.current.staged)))
+      if (taken === null) return false
+      latest.current.onAddress?.(definition, taken)
       return true
     }
-    const completed = acceptMention(text, to, entry, word)
-    if (completed === null) return false
-    latest.current.onDraft(completed.draft)
-    placeCaret(completed.draft, completed.caret)
+    const taken = await take(referencePick(entry))
+    if (taken === null) return false
+    latest.current.onDraft(taken.draft)
+    placeCaret(taken.draft, taken.caret)
     return true
   }
   /** Stages the bot to answer this message, in place of the half-typed name before the caret. */
-  const summon = (bot: SummonedBot, word: string | null): boolean => {
+  const summon = async (bot: SummonedBot, word: string | null): Promise<boolean> => {
     setCursor(0)
-    const text = latest.current.draft
-    const to = caretNow()
-    if (word === null || !text.slice(0, to).endsWith(word) || !latest.current.onSummon) return false
-    latest.current.onSummon(bot, word, to)
+    if (!endsInWord(word) || !latest.current.onSummon) return false
+    const taken = await take(markerPick(summonedMarker(bot), earlierMarker(latest.current.staged)))
+    if (taken === null) return false
+    latest.current.onSummon?.(bot, taken)
     return true
   }
   /**
@@ -369,8 +383,8 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
     if (session) {
       const { value, bot, entry } = await rowAt(line, at)
       const open = value.typed !== null && dismissed !== value.typed
-      if (open && bot && summon(bot, value.word)) return
-      if (open && value.completes && entry && choose(entry, value.word)) return
+      if (open && bot && await summon(bot, value.word)) return
+      if (open && value.completes && entry && await choose(entry, value.word)) return
     }
     const props = latest.current
     if (props.askingTrust || props.starting || props.backendReady === false || !props.draft.trim()) return
@@ -569,8 +583,8 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
                 event.preventDefault()
                 void list.rowAt(list.headNow(), list.active).then(({ value, bot, entry }) => {
                   if (value.typed === null) return
-                  if (bot) mention.current.summon(bot, value.word)
-                  else if (entry) mention.current.choose(entry, value.word)
+                  if (bot) void mention.current.summon(bot, value.word)
+                  else if (entry) void mention.current.choose(entry, value.word)
                 })
                 return
               }
@@ -667,8 +681,8 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
         {footer && <ComposerFooter {...footer} disabled={running} />}
         </div>
         {rows > 0 && <MentionList bots={offeredBots} entries={offered} active={active} onActive={setCursor}
-          onChoose={(entry) => { choose(entry, offer?.value.word ?? null) }}
-          onSummon={(bot) => { summon(bot, offer?.value.word ?? null) }} />}
+          onChoose={(entry) => { void choose(entry, offer?.value.word ?? null) }}
+          onSummon={(bot) => { void summon(bot, offer?.value.word ?? null) }} />}
       </div>
     </footer>
   )
