@@ -1466,8 +1466,8 @@ arrives at all.
 
   Nothing a device sends reaches a turn, a prompt or a tool, and no byte of it reaches the planner.
   A branch in the listener on any other byte of a connection, or a service that gives a device a way
-  to a session before the scope check and the destination policy of stage 6 exist, is a violation
-  and not one of these four.
+  to a session without the host's scope check and its policy of what a device is sent
+  ([local-host.md](local-host.md)), is a violation and not one of these four.
 
 - **A bounded listing's counts of the files and the subdirectories left out of each directory it
   cut are not one of the eleven.** A listing with a depth takes at most 200 files and at most 200
