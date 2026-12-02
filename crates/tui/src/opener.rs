@@ -2114,7 +2114,10 @@ mod tests {
     /// built there), `XDG_DATA_HOME` and `XDG_CONFIG_HOME` are empty directories, `XDG_DATA_DIRS`
     /// is a directory holding both handlers' entries and an `applications/mimeapps.list` that makes
     /// `genuine` the default for the address, and `XDG_CONFIG_DIRS` is the same directory as
-    /// `XDG_CONFIG_HOME`, which holds only a minimal `menus/applications.menu` (see below). The
+    /// `XDG_CONFIG_HOME`, which holds only a minimal `menus/applications.menu` and the same file as
+    /// `menus/kf5-applications.menu`, which `kde-open5` reads (see below). `KDE_SESSION_VERSION` is `5`
+    /// when the program's file name is `kde-open5`, which is the name the caller searched for
+    /// (`programs::find` returns the search entry joined with that name), and `6` otherwise. The
     /// session bus and runtime directory are passed on, in case `kde-open` needs a bus (not
     /// established), and
     /// `QT_QPA_PLATFORM=offscreen` lets it start without a display. A name that replaces one of
@@ -2153,17 +2156,28 @@ mod tests {
         // the two where one of them is the variable under test, and the other still names it, so
         // every run reads the same menu.
         std::fs::create_dir_all(empty_config.join("menus")).unwrap();
-        std::fs::write(
-            empty_config.join("menus/applications.menu"),
-            concat!(
-                "<!DOCTYPE Menu PUBLIC \"-//freedesktop//DTD Menu 1.0//EN\"\n",
-                " \"http://www.freedesktop.org/standards/menu-spec/menu-1.0.dtd\">\n",
-                "<Menu>\n<Name>Applications</Name>\n<DefaultAppDirs/>\n",
-                "<DefaultDirectoryDirs/>\n<DefaultMergeDirs/>\n",
-                "<Include><All/></Include>\n</Menu>\n"
-            ),
-        )
-        .unwrap();
+        // Plasma 5's `kde-open5` reads `menus/kf5-applications.menu` and not `applications.menu`,
+        // so the same menu is written under both names.
+        for menu in ["applications.menu", "kf5-applications.menu"] {
+            std::fs::write(
+                empty_config.join("menus").join(menu),
+                concat!(
+                    "<!DOCTYPE Menu PUBLIC \"-//freedesktop//DTD Menu 1.0//EN\"\n",
+                    " \"http://www.freedesktop.org/standards/menu-spec/menu-1.0.dtd\">\n",
+                    "<Menu>\n<Name>Applications</Name>\n<DefaultAppDirs/>\n",
+                    "<DefaultDirectoryDirs/>\n<DefaultMergeDirs/>\n",
+                    "<Include><All/></Include>\n</Menu>\n"
+                ),
+            )
+            .unwrap();
+        }
+        // The Plasma release is chosen by the program's file name, which `programs::find`
+        // returned, so `kde-open5` is run as Plasma 5 and any other `kde-open` as Plasma 6.
+        let session_version = if kde_open.file_name() == Some(OsStr::new("kde-open5")) {
+            "5"
+        } else {
+            "6"
+        };
         let scheme = "bravebot-test";
         let script = |marker: &str| {
             let path = root.join(format!("{marker}.sh"));
@@ -2229,7 +2243,7 @@ mod tests {
             .env("QT_QPA_PLATFORM", "offscreen")
             .env("XDG_CURRENT_DESKTOP", "KDE")
             .env("KDE_FULL_SESSION", "true")
-            .env("KDE_SESSION_VERSION", "6")
+            .env("KDE_SESSION_VERSION", session_version)
             .env("LANG", "C.UTF-8");
         for name in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
             if let Some(value) = std::env::var_os(name) {
@@ -2289,6 +2303,14 @@ mod tests {
     /// observed: <name> <outcome>` for each. A baseline run with no name set must run the `genuine`
     /// handler first, so a `planted` marker that did not run is not a run that could not start.
     ///
+    /// `BRAVEBOT_KDE_OPEN_PROGRAM` holds a bare program file name, `kde-open` or `kde-open5`, and
+    /// the test then searches for exactly that name. Unset, it searches for `kde-open` and then
+    /// `kde-open5`. The Plasma release follows the name searched for (`KDE_SESSION_VERSION=5` and
+    /// the `kf5-applications.menu` file for `kde-open5`), so a Plasma 5 package whose `kde-open`
+    /// and `kde-open5` are one program is run as Plasma 5 by naming `kde-open5`. The value is the
+    /// person's or the CI job's own setting for this test, and a name no search finds skips the
+    /// test, or fails it when `BRAVEBOT_OBSERVE_KDE_OPEN` is set.
+    ///
     /// Without `BRAVEBOT_OBSERVE_KDE_OPEN` the test prints `skipped` and passes where `kde-open`
     /// is absent or the baseline runs no handler, as can happen on a host without a session
     /// bus (whether `kde-open` needs one is not established). With it set, which the CI step that
@@ -2305,7 +2327,10 @@ mod tests {
     /// neither handler, `(false, false)`, and ended with `/usr/bin/kde-open ended with exit status:
     /// 1`, stdout empty and stderr `"applications.menu"  not found in  QList()` followed by `Could
     /// not read file bravebot-test://example.invalid/.`. The harness writes `menus/applications.menu`
-    /// into the empty configuration directory so that the baseline runs the genuine handler.
+    /// into the empty configuration directory so that the baseline runs the genuine handler. The
+    /// `kde-open5` of Plasma 5 (kde-cli-tools 5.27.12) ended with status 1 and
+    /// `"kf5-applications.menu"  not found in` while only `applications.menu` existed, so the harness
+    /// also writes `menus/kf5-applications.menu`, and it sets `KDE_SESSION_VERSION=5` for that program.
     #[cfg(unix)]
     #[test]
     fn kde_open_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_opener_removes()
@@ -2314,7 +2339,12 @@ mod tests {
             return;
         }
         let observing = std::env::var_os("BRAVEBOT_OBSERVE_KDE_OPEN").is_some();
-        let Some(kde_open) = ["kde-open", "kde-open5"]
+        let chosen = std::env::var("BRAVEBOT_KDE_OPEN_PROGRAM").ok();
+        let names: Vec<&str> = match chosen.as_deref() {
+            Some(name) => vec![name],
+            None => vec!["kde-open", "kde-open5"],
+        };
+        let Some(kde_open) = names
             .into_iter()
             .find_map(|name| bravebot_sandbox::programs::find(OsStr::new(name)))
         else {
