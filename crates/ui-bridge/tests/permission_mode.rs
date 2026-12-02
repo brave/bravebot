@@ -1,6 +1,6 @@
 //! Permission modes in the desktop front end, as docs/specs/permission-modes.md has them. A window
-//! chooses asking, accepting edits, planning or auto for a session with `session.mode` (MODE-11), every
-//! session opens asking (MODE-10), and a running turn follows the mode chosen last (MODE-8).
+//! chooses asking, accepting edits, planning, auto or bypassing for a session with `session.mode`
+//! (MODE-11), every session opens asking (MODE-10), and a running turn follows the mode chosen last (MODE-8).
 //!
 //! Driven through the binary against a model service of the test's own. Whether a write landed is
 //! read off the disk, and whether anything was asked is read off what the bridge said.
@@ -396,10 +396,7 @@ fn every_way_of_opening_a_session_opens_asking() {
 
     let (session, made) = front.session(&scratch, true);
     assert_eq!(made["permissionMode"], "ask", "{made}");
-    assert_eq!(
-        front.mode(&session, "plan")["ok"],
-        json!({"permissionMode": "plan"})
-    );
+    assert_eq!(front.mode(&session, "plan")["ok"], chosen("plan"));
     front.ask(&session);
     let ended = front.question_or_the_end();
     assert_eq!(ended["event"], "turn.done", "{ended}");
@@ -623,11 +620,7 @@ fn the_trail_of_a_window_session_names_what_opened_it_in_its_mode_and_each_reque
 
         front.ask(&session);
         assert_eq!(front.question_or_the_end()["event"], "turn.done", "{name}");
-        assert_eq!(
-            front.mode(&session, "plan")["ok"],
-            json!({"permissionMode": "plan"}),
-            "{name}"
-        );
+        assert_eq!(front.mode(&session, "plan")["ok"], chosen("plan"), "{name}");
         front.ask(&session);
         assert_eq!(front.question_or_the_end()["event"], "turn.done", "{name}");
 
@@ -635,17 +628,17 @@ fn the_trail_of_a_window_session_names_what_opened_it_in_its_mode_and_each_reque
     }
 }
 
-/// MODE-5: a window has no command line, so bypassing is refused, as is any word that names no
-/// mode. The session is left in the mode it was in.
+/// MODE-11, MODE-15: accepting runs is refused, as is any word that names no mode. The session is
+/// left in the mode it was in.
 #[test]
-fn a_window_cannot_choose_to_bypass_every_check() {
-    let scratch = Scratch::new("bridge-mode-no-bypass");
+fn a_window_cannot_choose_accepting_runs_or_a_word_that_names_no_mode() {
+    let scratch = Scratch::new("bridge-mode-refused-words");
     let (endpoint, _rounds) = a_planner(|_, _| None);
     let mut front = FrontEnd::start(&scratch, &endpoint);
     let (session, _) = front.session(&scratch, true);
     front.mode(&session, "acceptEdits");
 
-    for word in [json!("bypass"), json!("Ask"), json!(null), json!(1)] {
+    for word in [json!("acceptRuns"), json!("Ask"), json!(null), json!(1)] {
         let refused = front.answered("session.mode", json!({"session": session, "mode": word}));
         assert_eq!(
             refused["error"]["code"], "bad_request",
@@ -653,6 +646,339 @@ fn a_window_cannot_choose_to_bypass_every_check() {
         );
     }
     assert_eq!(front.ask(&session), "acceptEdits");
+}
+
+/// The text of a settings file that puts bypass out of reach.
+const BYPASS_UNREACHABLE: &str = r#"{"permissions": {"bypassUnreachable": true}}"#;
+
+/// What `session.mode` answers a session that can reach bypass, where it has no notice.
+fn chosen(mode: &str) -> Value {
+    json!({"permissionMode": mode, "bypassReachable": true})
+}
+
+/// MODE-4, MODE-11: a window can choose bypass, and a turn in it writes and runs with no question,
+/// in a session whose directory nobody trusted. The fault it rejects is the choice being read as
+/// another mode, each of which asks about the run.
+#[test]
+fn a_turn_in_bypass_writes_and_runs_with_no_question() {
+    if bravebot_sandbox::base::Prelude::current().is_none()
+        || !bravebot_sandbox::confinement_works_here()
+    {
+        return;
+    }
+    let scratch = Scratch::new("bridge-mode-bypass");
+    let (endpoint, _rounds) = a_planner_writing_then_running();
+    let mut front = FrontEnd::start(&scratch, &endpoint);
+    let (session, made) = front.session(&scratch, false);
+    assert_eq!(made["bypassReachable"], true, "{made}");
+    assert_eq!(front.mode(&session, "bypass")["ok"], chosen("bypass"));
+    assert_eq!(front.ask(&session), "bypass");
+
+    let end = front.question_or_the_end();
+    assert_eq!(end["event"], "turn.done", "a question was put: {end}");
+    assert_eq!(scratch.written("notes.md").as_deref(), Some("# Notes\n"));
+    assert!(
+        scratch.written("ran.txt").is_some(),
+        "the command did not run"
+    );
+}
+
+/// SANDBOX-29: bypass does not answer a line that asks to run with no sandbox. The window is asked,
+/// and its no holds. The first line fails in the sandbox, which the request needs, and is not asked
+/// about.
+#[test]
+fn a_run_that_asks_to_be_unconfined_is_put_to_the_window_in_bypass() {
+    if bravebot_sandbox::base::Prelude::current().is_none()
+        || !bravebot_sandbox::confinement_works_here()
+    {
+        return;
+    }
+    let scratch = Scratch::new("bridge-mode-bypass-unconfined");
+    let (endpoint, _rounds) = a_planner(|_, this_turn| match this_turn {
+        0 => Some((
+            "run",
+            json!({"command": "/usr/bin/touch no-such-directory/ran.txt"}),
+        )),
+        1 => Some((
+            "run",
+            json!({"command": "/usr/bin/touch ran.txt", "unconfined": true,
+                "why": "the sandbox refuses it"}),
+        )),
+        _ => None,
+    });
+    let mut front = FrontEnd::start(&scratch, &endpoint);
+    let (session, _) = front.session(&scratch, true);
+    front.mode(&session, "bypass");
+    assert_eq!(front.ask(&session), "bypass");
+
+    let question = front.question_or_the_end();
+    assert_eq!(question["event"], "run.request", "{question}");
+    assert_eq!(question["data"]["unconfined"], true, "{question}");
+    front.reply("run.reply", &session, &question, "reject");
+    assert_eq!(front.question_or_the_end()["event"], "turn.done");
+    assert_eq!(scratch.written("ran.txt"), None, "a refused command ran");
+}
+
+/// MODE-10, MODE-11: a new session, a fork and a resume of a session in bypass all open asking.
+#[test]
+fn no_way_of_opening_a_session_opens_it_in_bypass() {
+    let scratch = Scratch::new("bridge-mode-bypass-opens");
+    let (endpoint, _rounds) = a_planner(|_, _| None);
+    let mut front = FrontEnd::start(&scratch, &endpoint);
+    let (session, made) = front.session(&scratch, true);
+    assert_eq!(made["permissionMode"], "ask", "{made}");
+    front.mode(&session, "bypass");
+    assert_eq!(front.ask(&session), "bypass");
+    let ended = front.question_or_the_end();
+    assert_eq!(ended["event"], "turn.done", "{ended}");
+
+    let forked = front.call(
+        "session.fork",
+        json!({"session": session, "prompt": ended["data"]["prompt"], "text": "do the work"}),
+    );
+    assert_eq!(forked["permissionMode"], "ask", "{forked}");
+    front.call("session.close", json!({"session": forked["session"]}));
+    front.call("session.close", json!({"session": session}));
+
+    let directory = scratch.project().display().to_string();
+    let listed = front.call("session.list", json!({"directory": directory}));
+    let id = listed["sessions"][0]["id"].as_str().expect("the record");
+    let opened = front.call("session.open", json!({"directory": directory, "id": id}));
+    assert_eq!(opened["permissionMode"], "ask", "{opened}");
+}
+
+/// PERM-17, MODE-11: where the home file or the project file says bypass is unreachable, the
+/// session says so as it opens, and a request for the mode is refused with the key and the file
+/// named. The session keeps its mode.
+#[test]
+fn bypass_is_refused_where_a_settings_file_makes_it_unreachable() {
+    for (name, file) in [
+        ("bridge-mode-bypass-home", "home/.bravebot/settings.json"),
+        (
+            "bridge-mode-bypass-project",
+            "project/.bravebot/settings.json",
+        ),
+    ] {
+        let scratch = Scratch::new(name);
+        let file = scratch.path.join(file);
+        std::fs::create_dir_all(file.parent().expect("a parent")).expect("a directory");
+        std::fs::write(&file, BYPASS_UNREACHABLE).expect("a layer");
+        let (endpoint, _rounds) = a_planner(|_, _| None);
+        let mut front = FrontEnd::start(&scratch, &endpoint);
+        let (session, made) = front.session(&scratch, true);
+        assert_eq!(made["bypassReachable"], false, "{made}");
+
+        let refused = front.mode(&session, "bypass");
+        assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+        let said = refused["error"]["message"].as_str().expect("a sentence");
+        assert!(said.contains("permissions.bypassUnreachable"), "{said}");
+        assert!(said.contains(&file.display().to_string()), "{said}");
+        assert_eq!(
+            front.mode(&session, "plan")["ok"],
+            json!({"permissionMode": "plan", "bypassReachable": false})
+        );
+        assert_eq!(
+            front.mode(&session, "bypass")["error"]["code"],
+            "bad_request"
+        );
+        assert_eq!(front.ask(&session), "plan", "{name}");
+    }
+}
+
+/// PERM-17: the files are read again when a window asks for bypass, and what is found is kept. The
+/// faults it rejects are a session that goes by what it read when it opened, and one that lets the
+/// mode back in when the key is removed.
+#[test]
+fn a_key_found_when_bypass_is_asked_for_holds_after_it_is_removed() {
+    let scratch = Scratch::new("bridge-mode-bypass-kept");
+    let file = scratch.home().join(".bravebot/settings.json");
+    let (endpoint, _rounds) = a_planner(|_, _| None);
+    let mut front = FrontEnd::start(&scratch, &endpoint);
+    let (session, made) = front.session(&scratch, true);
+    assert_eq!(made["bypassReachable"], true, "{made}");
+
+    std::fs::write(&file, BYPASS_UNREACHABLE).expect("a home layer");
+    assert_eq!(
+        front.mode(&session, "bypass")["error"]["code"],
+        "bad_request"
+    );
+    std::fs::remove_file(&file).expect("the layer is removed");
+
+    let refused = front.mode(&session, "bypass");
+    assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|said| said.contains("permissions.bypassUnreachable")),
+        "{refused}"
+    );
+    assert_eq!(front.ask(&session), "ask");
+}
+
+/// Every event the bridge sends from here on, up to the first one named `last`.
+fn events_up_to(front: &FrontEnd, last: &str) -> Vec<Value> {
+    let mut events = Vec::new();
+    loop {
+        let message = front.until(|message| message.get("event").is_some());
+        let ended = message["event"] == last;
+        events.push(message);
+        if ended {
+            return events;
+        }
+    }
+}
+
+/// PERM-17, MODE-11, TRACE-12: a key written while a session is in bypass puts it back to asking at
+/// its next turn. The window is told before `turn.started`, the turn asks about its write, the trail
+/// gives the cause, and removing the key does not bring the mode back. The faults it rejects are the
+/// files read after the turn's mode, a drop the window is not told of, and a restriction that lifts.
+#[test]
+fn a_key_written_while_in_bypass_puts_the_next_turn_back_to_asking() {
+    let scratch = Scratch::new("bridge-mode-bypass-dropped");
+    let file = scratch.home().join(".bravebot/settings.json");
+    let (endpoint, _rounds) = a_planner_writing_twice_a_turn();
+    let mut front = FrontEnd::start(&scratch, &endpoint);
+    let (session, _) = front.session(&scratch, false);
+    front.mode(&session, "bypass");
+    assert_eq!(front.ask(&session), "bypass");
+    let end = front.question_or_the_end();
+    assert_eq!(end["event"], "turn.done", "{end}");
+
+    std::fs::write(&file, BYPASS_UNREACHABLE).expect("a home layer");
+    front.held.borrow_mut().clear();
+    front.send(
+        "turn.send",
+        message_ids::with_fresh(json!({"session": session, "prompt": "do the work"})),
+    );
+    let events = events_up_to(&front, "turn.started");
+    let dropped: Vec<&Value> = events
+        .iter()
+        .filter(|event| event["event"] == "session.mode")
+        .collect();
+    assert_eq!(dropped.len(), 1, "before turn.started: {events:?}");
+    assert_eq!(dropped[0]["session"], json!(session));
+    assert_eq!(
+        dropped[0]["data"],
+        json!({"permissionMode": "ask", "bypassReachable": false})
+    );
+    assert_eq!(events.last().expect("an event")["data"]["mode"], "ask");
+    for _ in 0..2 {
+        let question = front.question_or_the_end();
+        assert_eq!(question["event"], "confirm.request", "{question}");
+        front.reply("confirm.reply", &session, &question, "reject");
+    }
+    assert_eq!(front.question_or_the_end()["event"], "turn.done");
+
+    std::fs::remove_file(&file).expect("the layer is removed");
+    assert_eq!(
+        front.mode(&session, "bypass")["error"]["code"],
+        "bad_request"
+    );
+    assert_eq!(front.ask(&session), "ask");
+    let question = front.question_or_the_end();
+    assert_eq!(question["event"], "confirm.request", "{question}");
+    front.reply("confirm.reply", &session, &question, "reject");
+    let question = front.question_or_the_end();
+    front.reply("confirm.reply", &session, &question, "reject");
+    assert_eq!(front.question_or_the_end()["event"], "turn.done");
+    assert!(
+        mode_entries(&scratch).contains(
+            &"the permission mode changed from bypass to ask because settings made bypass \
+              unreachable"
+                .to_string()
+        ),
+        "the trail does not give the cause: {:?}",
+        mode_entries(&scratch)
+    );
+}
+
+/// PERM-17, MODE-11: a manifest run reads the key again as a turn does. A key written while the
+/// session is in bypass starts the run asking, and the window is told before `manifest.started`.
+#[test]
+fn a_key_written_while_in_bypass_puts_a_manifest_run_back_to_asking() {
+    let scratch = Scratch::new("bridge-mode-bypass-manifest");
+    let (endpoint, _rounds) = a_planner(|_, _| None);
+    let mut front = FrontEnd::start(&scratch, &endpoint);
+    let (session, _) = front.session(&scratch, true);
+    front.mode(&session, "bypass");
+    std::fs::write(
+        scratch.home().join(".bravebot/settings.json"),
+        BYPASS_UNREACHABLE,
+    )
+    .expect("a home layer");
+
+    front.held.borrow_mut().clear();
+    front.send(
+        "manifest.run",
+        json!({"session": session, "task": "do the work"}),
+    );
+    let events = events_up_to(&front, "manifest.started");
+    let dropped: Vec<&Value> = events
+        .iter()
+        .filter(|event| event["event"] == "session.mode")
+        .collect();
+    assert_eq!(dropped.len(), 1, "before manifest.started: {events:?}");
+    assert_eq!(
+        dropped[0]["data"],
+        json!({"permissionMode": "ask", "bypassReachable": false})
+    );
+    assert_eq!(events.last().expect("an event")["data"]["mode"], "ask");
+}
+
+/// MODE-5, MODE-11: with auto-vetting on, the reply that enters bypass carries the terminal's line
+/// about what bypass refuses. No other reply does: a request for the mode the session is in, a move
+/// to another mode, or the move into bypass with auto-vetting off.
+#[test]
+fn entering_bypass_with_auto_vetting_on_carries_a_notice() {
+    for (name, vetting) in [
+        ("bridge-mode-bypass-notice", true),
+        ("bridge-mode-bypass-no-notice", false),
+    ] {
+        let scratch = Scratch::new(name);
+        std::fs::write(
+            scratch.home().join(".bravebot/settings.json"),
+            json!({"vetting": {"auto": vetting}}).to_string(),
+        )
+        .expect("a home layer");
+        let (endpoint, _rounds) = a_planner(|_, _| None);
+        let mut front = FrontEnd::start(&scratch, &endpoint);
+        let (session, made) = front.session(&scratch, true);
+        assert_eq!(made["autoVetting"], vetting, "{made}");
+
+        assert_eq!(front.mode(&session, "auto")["ok"], chosen("auto"));
+        let mut entered = chosen("bypass");
+        if vetting {
+            entered["notice"] = json!(bravebot_agent::report::vetting_in_bypass());
+        }
+        assert_eq!(front.mode(&session, "bypass")["ok"], entered, "{name}");
+        assert_eq!(front.mode(&session, "bypass")["ok"], chosen("bypass"));
+        assert_eq!(front.mode(&session, "ask")["ok"], chosen("ask"));
+        assert_eq!(front.mode(&session, "bypass")["ok"], entered, "{name}");
+    }
+}
+
+/// MODE-8, MODE-11: bypass chosen over a turn's first question leaves that question to the person,
+/// and the rest of the turn asks nothing.
+#[test]
+fn bypass_chosen_while_a_turn_runs_applies_to_the_rest_of_it() {
+    let scratch = Scratch::new("bridge-mode-bypass-mid-turn");
+    let (endpoint, _rounds) = a_planner_writing_twice_a_turn();
+    let mut front = FrontEnd::start(&scratch, &endpoint);
+    let (session, _) = front.session(&scratch, false);
+    assert_eq!(front.ask(&session), "ask");
+
+    let first = front.question_or_the_end();
+    assert_eq!(first["event"], "confirm.request", "{first}");
+    assert_eq!(front.mode(&session, "bypass")["ok"], chosen("bypass"));
+    front.reply("confirm.reply", &session, &first, "reject");
+    let ended = front.question_or_the_end();
+    assert_eq!(ended["event"], "turn.done", "bypass asked: {ended}");
+    assert_eq!(
+        scratch.written("notes-0.md"),
+        None,
+        "the mode answered a question already on screen"
+    );
+    assert!(scratch.written("notes-1.md").is_some());
 }
 
 /// SANDBOX-22: a window has no way to show that a program is unconfined, so a settings file naming
@@ -838,10 +1164,7 @@ fn a_window_plan_line_sets_plan_mode_and_its_turn_is_sent_only_the_task() {
     let mut front = FrontEnd::start(&scratch, &endpoint);
     let (session, _) = front.session(&scratch, true);
 
-    assert_eq!(
-        front.mode(&session, "plan")["ok"],
-        json!({"permissionMode": "plan"})
-    );
+    assert_eq!(front.mode(&session, "plan")["ok"], chosen("plan"));
     front.send(
         "turn.send",
         message_ids::with_fresh(json!({"session": session, "prompt": task})),
@@ -903,7 +1226,7 @@ fn a_mode_chosen_while_a_turn_runs_applies_to_that_turn() {
     assert_eq!(first["event"], "confirm.request", "{first}");
     assert_eq!(
         front.mode(&session, "acceptEdits")["ok"],
-        json!({"permissionMode": "acceptEdits"}),
+        chosen("acceptEdits"),
         "the mode could not be chosen while a turn ran"
     );
     front.reply("confirm.reply", &session, &first, "approve");

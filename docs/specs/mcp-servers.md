@@ -1694,8 +1694,8 @@ It says what the mode does **not** reach, which is everything else in this spec,
 permission, and most of what protects a person from a server is not a question at all.
 
 Nothing in a declaration, a request key or a settings layer turns the mode on: it is chosen with the
-command line or the mode key ([MODE-5](permission-modes.md#MODE-5)), and a settings layer can only
-make it unreachable.
+command line or the mode key ([MODE-5](permission-modes.md#MODE-5)), or with the desktop window's mode
+control ([MODE-11](permission-modes.md#MODE-11)), and a settings layer can only make it unreachable.
 
 Each of the following holds in that mode exactly as it holds outside it:
 

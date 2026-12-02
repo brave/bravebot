@@ -453,14 +453,16 @@ fn the_end_of_the_input_refuses_a_question_still_waiting() {
 }
 
 /// An editor selects among the three modes the session offers. Bypassing is not one of them and a
-/// request naming it is an error rather than another mode.
+/// request naming it is an error rather than another mode, after which the session still asks about
+/// a write. The fault it rejects is the request refused after the mode was set.
 #[test]
 fn an_editor_selects_three_modes_and_bypass_is_refused() {
     if !test_profile::in_isolated_profile() {
         return;
     }
     let project = project("modes");
-    let mut editor = Editor::on("http://127.0.0.1:9", &project);
+    let (config, _requests, _server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
     let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
     let made = editor.response(id)["result"].clone();
     let offered: Vec<&str> = made["modes"]["availableModes"]
@@ -490,6 +492,16 @@ fn an_editor_selects_three_modes_and_bypass_is_refused() {
         let answer = editor.response(id);
         assert_eq!(answer["error"]["code"], -32602, "{mode:?}: {answer}");
     }
+    let prompt = editor.prompt(&session, text("write it"));
+    // Untrusted, so that a write in asking is a question: see `run_write`.
+    editor.answer_next(selected("reject-once"));
+    let asked = editor.answer_next(selected("reject-once"));
+    assert_eq!(asked["params"]["toolCall"]["kind"], "edit", "{asked}");
+    editor.response(prompt);
+    assert!(
+        !project.join("output.txt").exists(),
+        "a refused request changed the session's mode"
+    );
 }
 
 /// AUTO-1, MODE-1: a session an editor opens asks where the person's settings open a window's in

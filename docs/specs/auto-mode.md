@@ -62,8 +62,8 @@ a one-shot run under the setting. For the others, a test checks by source which 
 getter and fails when another appears.
 
 The desktop window offers the mode as an item of the Approvals group of the session controls menu,
-named and described there, and its shortcut stops on it after planning and walks on to asking, since
-the window has no bypassing ([MODE-11](permission-modes.md#MODE-11)). `/plan` does not set it, a
+named and described there. Its shortcut stops on it after planning, and goes from it to bypassing where
+that is reachable and to asking where it is not ([MODE-11](permission-modes.md#MODE-11)). `/plan` does not set it, a
 background session cannot be in it ([BG-7](background-sessions.md#BG-7)), and no recorded session
 restores it ([MODE-10](permission-modes.md#MODE-10)). No other settings key, `permissions.defaultMode`
 included, selects it.
@@ -87,12 +87,13 @@ meets the refusal of `/bg` in every new session until the mode key leaves auto
 **The way back.** From auto the mode key goes to bypassing where it is reachable and to asking after
 that, and goes straight to asking where a layer wrote `permissions.bypassUnreachable`
 ([MODE-5](permission-modes.md#MODE-5)). Where the sandbox mode is `off` it goes to accepting runs
-before either ([MODE-15](permission-modes.md#MODE-15)). In the desktop window it goes to asking. Setting the key to
+before either ([MODE-15](permission-modes.md#MODE-15)). In the desktop window the shortcut goes to
+bypassing where it is reachable and to asking where it is not ([MODE-11](permission-modes.md#MODE-11)). Setting the key to
 `false`, or removing it, opens sessions asking again.
 
 `verified-by: bravebot_agent::permission_mode::the_key_reaches_auto_after_planning_and_before_bypass`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_permission_mode_moves_as_the_key_does_into_auto_and_bypass`
-`verified-by: bravebot_ui_bridge::wire::a_window_chooses_auto_and_never_bypass`
+`verified-by: bravebot_ui_bridge::wire::a_window_chooses_auto_and_bypass_and_never_accepting_runs`
 `verified-by: bravebot_ui_bridge::permission_mode::auto_writes_unasked_and_lets_the_classifier_answer_a_command`
 `verified-by: bravebot_session::jobs::a_background_session_cannot_be_in_auto`
 `verified-by: bravebot_cli::running::auto_is_refused_with_the_other_mode_flags_and_where_nothing_opens_in_it`
