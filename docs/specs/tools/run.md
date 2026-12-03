@@ -290,7 +290,11 @@ settings and the person's answer and never from what a stage wrote or printed:
   `sh -c "'run script.sh'"` and `node --require=./hook.js` name the file they run. A stage could have
   written it, and under this answer the line that runs it would not ask;
 - no word of any stage's argument list, nor the part after the first `=` of a word (the value of
-  `--reference=file`, and the path of `if=file` or `of=file` in `dd if=fetched.md of=AGENTS.md`), names a
+  `--reference=file`, and the path of `if=file` or `of=file` in `dd if=fetched.md of=AGENTS.md`), nor,
+  for a word that starts with a single `-` and is longer than two characters, any suffix of it from the
+  third character on (`fetched.diff` in `patch -ifetched.diff AGENTS.md`; `ffetched.tar` and
+  `fetched.tar` in `tar -xffetched.tar`, the text a program reads as the value of the option whose
+  letters come before it), names a
   path the trust map holds untrusted ([TRUST-4](../trust-map.md#TRUST-4)), unless the audited table proves the whole line
   read-only ([RUN-4](#RUN-4)): a line that copies nothing is not asked about the paths it reads, and what it prints
   keeps the label of those paths. Every other line is asked, including one with a redirection, an environment
@@ -348,6 +352,24 @@ quoting and not expanded, so a name written with `$'...'`, a variable, a glob or
 or an option's value that holds an `=` and is followed by another `=`, is not found, and the file runs
 unasked under the same sandbox.
 
+A word that starts with a single `-` is asked about under every suffix from its third character on,
+whether or not the program reads that text as an option's value, so the line fails closed on a suffix
+that happens to name a distrusted path: `tar -xvf` asks when a file named `f` is distrusted, and `head
+-n5` asks when a file named `5` is. A word of two characters (`-i`) has no suffix, and a word that starts
+with `--` has none either, since the text after a long option's name is not an option's value; its part
+after `=` is asked about as before. The suffixes are cut at character boundaries of the word the line
+spelled, and the lookup of each one's other names ([TRUST-2](../trust-map.md#TRUST-2)) is a file-system
+lookup, so a word of `n` characters costs `n` lookups. A line is at most 8,192 bytes, and one word of
+8,000 characters, `-xxxx...`, took about 3.8 seconds to judge in a debug build on the development
+machine, against about 0.1 second for a short word and 0.16 second for one of 1,000 characters; the
+cost grows faster than the word's length, since each suffix is a string of its own. No suffix is
+skipped to bound it, since a skipped suffix is a path the line names and is not asked about.
+
+A suffix that names a path outside the root with no rule counts as untrusted like any other word
+([TRUST-4](../trust-map.md#TRUST-4)). A line the audited table does not prove read-only therefore asks
+when an option carries such a path, for example `gcc -I/usr/include` or `gcc -o/dev/null`, as it
+already did when the value was a separate word (`gcc -I /usr/include`).
+
 A program that names no path in its argument list does not meet the condition on untrusted paths: `sh -c`
 and `python3 -c` take a string they read as a line, and `make` reads a file of its own. A path inside such a
 string, or a file such a program opens by itself, is not looked up. An untrusted file copied by one of them
@@ -403,6 +425,10 @@ for the same reason: anything it does not fully recognise asks.
 `verified-by: bravebot_core::policy::a_held_line_the_table_proves_read_only_is_not_asked_about_the_paths_it_reads`
 `verified-by: bravebot_agent::confined_lines::a_held_audited_read_of_an_unruled_outside_path_runs_unasked_and_a_line_that_writes_asks`
 `verified-by: bravebot_core::policy::a_held_key_equals_path_operand_is_asked_about_as_the_path_it_names`
+`verified-by: bravebot_core::policy::a_held_line_with_a_path_attached_to_a_short_option_is_asked_about_as_the_path_it_names`
+`verified-by: bravebot_core::policy::the_words_a_line_names_include_each_suffix_of_a_short_option_word`
+`verified-by: bravebot_agent::confined_lines::a_held_patch_of_an_untrusted_file_attached_to_a_short_option_is_asked_about`
+`verified-by: bravebot_agent::confined_lines::a_held_tar_of_an_untrusted_archive_attached_to_short_options_is_asked_about`
 `verified-by: bravebot_core::policy::a_held_line_is_asked_about_the_names_a_pattern_expanded_to`
 `verified-by: bravebot_core::policy::the_answer_does_not_follow_a_move_and_does_not_outlive_the_trust`
 `verified-by: bravebot_core::policy::a_held_line_asks_when_no_root_is_known`

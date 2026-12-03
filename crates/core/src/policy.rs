@@ -9574,13 +9574,17 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.read_proven(plan)
     }
 
-    /// Every word of the plan's argv that could name a path, as the line spelled it, and for a
-    /// word written `key=value` (`--name=value`, `if=file`) the part after the first `=` as well.
-    /// What a caller with a file system looks up the other names of for a held line
-    /// ([`Policy::learn_operand_names`], RUN-5).
+    /// Every word of the plan's argv that could name a path, as the line spelled it, for a word
+    /// written `key=value` (`--name=value`, `if=file`) the part after the first `=` as well, and
+    /// for a word that starts with a single `-` and is longer than two characters each suffix from
+    /// its third character on (`fetched.diff` in `-ifetched.diff`; `ffetched.tar`, `fetched.tar`
+    /// and the shorter ones in `-xffetched.tar`), since a program reads the text after an option's
+    /// letters as that option's value. What a caller with a file system looks up the other names
+    /// of for a held line ([`Policy::learn_operand_names`], RUN-5).
     ///
     /// The words are the planner's own, after the compiler expanded a pattern, so this is a list
-    /// of spellings and reads no file.
+    /// of spellings and reads no file. A suffix begins at a character boundary of the word, so the
+    /// split cannot fail on a word that is not ASCII.
     pub fn words_named_by(&self, plan: &crate::command::Plan) -> Vec<String> {
         let mut words = Vec::new();
         for step in plan.steps() {
@@ -9588,6 +9592,14 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 words.push(word.clone());
                 if let Some((_, value)) = word.split_once('=') {
                     words.push(value.to_string());
+                }
+                if word.starts_with('-') && !word.starts_with("--") {
+                    words.extend(
+                        word.char_indices()
+                            .skip(2)
+                            .filter_map(|(at, _)| word.get(at..))
+                            .map(str::to_string),
+                    );
                 }
             }
         }
@@ -9606,6 +9618,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// [`Policy::read_proven_label`] and for the first write to a path nobody mentioned (TRUST-4):
     /// the map holds no decision that makes it the person's own. A word that is not a path at all
     /// (`test` in `make test`, `-r`) is a relative name under the root, which the root's rule covers.
+    /// A word that starts with a single `-` is also asked under each suffix from its third
+    /// character on ([`Policy::words_named_by`]), so `-ifetched.diff` asks about `fetched.diff`.
     ///
     /// The subtree is asked about, not only the path: a directory word is untrusted where a rule
     /// beneath it is ([`Policy::integrity_beneath_in_force`]), so `cp -r sub dest` asks when
@@ -17815,6 +17829,101 @@ five
             (false, true),
             "the control: a key whose value names no distrusted path asked"
         );
+    }
+
+    /// RUN-5, TRUST-4: the value attached to a short option is a spelling of a path.
+    /// `patch -ifetched-agents.md AGENTS.md` reads the hunks out of the file named after `-i`, and
+    /// `tar -xffetched-agents.md` reads the archive named after the letters `xf`, so each suffix
+    /// from the third character on is asked about as the path it may name. The controls differ in
+    /// one respect: a trusted file attached to the same option, a long option, whose attached text
+    /// is not a short option's value, and a word of two characters, which has no value to attach.
+    #[test]
+    fn a_held_line_with_a_path_attached_to_a_short_option_is_asked_about_as_the_path_it_names() {
+        let held = |distrusting: &[&str], program: &str, words: &[&str]| {
+            let mut sink = RecordingSink::new();
+            let mut policy =
+                held_line_policy(&mut sink, trusting_and_allowing_confined_lines(distrusting));
+            let line = plan_of(vec![step_named(program, words)]);
+            let asked = policy.plan_needs_approval_held(&line, &[], Containment::Held);
+            (asked, policy.answered_by_directory_trust())
+        };
+        let distrusting = ["fetched-agents.md"];
+        assert_eq!(
+            held(&distrusting, "patch", &["-ifetched-agents.md", "AGENTS.md"]),
+            (true, false),
+            "a path attached to a short option ran unasked"
+        );
+        assert_eq!(
+            held(&distrusting, "patch", &["-inotes.md", "AGENTS.md"]),
+            (false, true),
+            "the control: a trusted file attached to the same option asked"
+        );
+        assert_eq!(
+            held(&distrusting, "tar", &["-xffetched-agents.md"]),
+            (true, false),
+            "a path attached after two option letters ran unasked"
+        );
+        assert_eq!(
+            held(&distrusting, "tar", &["-xfnotes.md"]),
+            (false, true),
+            "the control: a trusted archive attached after two option letters asked"
+        );
+        assert_eq!(
+            held(
+                &distrusting,
+                "patch",
+                &["--ifetched-agents.md", "AGENTS.md"]
+            ),
+            (false, true),
+            "the control: the text after a long option's name is not a short option's value"
+        );
+        assert_eq!(
+            held(&["i"], "patch", &["-i", "AGENTS.md"]),
+            (false, true),
+            "the control: a word of two characters has no attached value, so `i` is not read"
+        );
+        assert_eq!(
+            held(
+                &distrusting,
+                "patch",
+                &["-i\u{e9}\u{65e5}\u{672c}.md", "AGENTS.md"]
+            ),
+            (false, true),
+            "the control: suffixes of a word that is not ASCII are cut at character boundaries"
+        );
+    }
+
+    /// RUN-5, TRUST-4: the list the caller looks the other names up for is the list the policy asks
+    /// about, so the suffixes of a short option's attached value are in it (CMDLINE-8). A long
+    /// option and a word of two characters add nothing of their own.
+    #[test]
+    fn the_words_a_line_names_include_each_suffix_of_a_short_option_word() {
+        let mut sink = RecordingSink::new();
+        let policy = held_line_policy(&mut sink, trusting_and_allowing_confined_lines(&[]));
+        let words =
+            |words: &[&str]| policy.words_named_by(&plan_of(vec![step_named("tar", words)]));
+        assert_eq!(
+            words(&["-xffetched.tar"]),
+            [
+                "-xffetched.tar",
+                "ffetched.tar",
+                "fetched.tar",
+                "etched.tar",
+                "tched.tar",
+                "ched.tar",
+                "hed.tar",
+                "ed.tar",
+                "d.tar",
+                ".tar",
+                "tar",
+                "ar",
+                "r"
+            ]
+        );
+        assert_eq!(words(&["-ia"]), ["-ia", "a"]);
+        assert_eq!(words(&["-i"]), ["-i"]);
+        assert_eq!(words(&["--ifetched.tar"]), ["--ifetched.tar"]);
+        assert_eq!(words(&["fetched.tar"]), ["fetched.tar"]);
     }
 
     /// RUN-5, TRUST-4: a directory word is asked about as a subtree, so a rule beneath it counts.
