@@ -400,7 +400,8 @@ removes it and the file its confined program tries to plant there when it ends. 
 never opens a window: it spawns the bridge on its own with a temporary `HOME`. When you write a new driver, build
 its temporary root with `makeWorld`, start its model service with `startModelService`, launch with
 `launchWorld` and open its project with `openProject`, all from `scripts/drive-world.mjs`, and mock or
-isolate whatever else the bridge would reach.
+isolate whatever else the bridge would reach. A driver that has to seed the store through the real
+bridge before the app starts takes `bridge(world.env)` from the same file.
 
 `drive-agents`, `drive-answer-note`, `drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
 `drive-session-list`, `drive-shown`, `drive-turn-details`, `drive-unconfined-run`,

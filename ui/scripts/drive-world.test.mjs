@@ -4,14 +4,15 @@
 // The drivers themselves need a display and the built app. These run the helpers against a real
 // local server where the helper is one, and against recording doubles for the page and the app
 // where it drives them, so what each driver relied on is pinned without launching Electron.
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { inheritedEnv, launchArgs, launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
+import { bridge, inheritedEnv, launchArgs, launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
 
 const post = (service, body) =>
   fetch(`http://127.0.0.1:${service.address().port}/v1/chat/completions`, { method: 'POST', body: JSON.stringify(body) })
@@ -405,4 +406,103 @@ test('openProject declines the trust question when told not to trust, and approv
     ['click', question, ['role', 'button', { name: "Don't trust", exact: true }]],
     ['waitFor', question, { state: 'hidden' }],
   ])
+})
+
+// A stand-in for `bravebot-rpc` that answers one JSON line per request: `echo` returns its params,
+// `env` returns MARKER from its environment, `fail` answers with an error, `emit` writes its
+// params as events and then answers, and `hold` is answered after the next request has been. It
+// writes `exited` to the file named by WHERE when it leaves. By default it leaves 200 ms after
+// SIGTERM and ignores the end of its input; with MODE=ignore-term it ignores SIGTERM and leaves
+// 200 ms after its input ends, and writes `stuck` and leaves after 8 s if its input never ends.
+const STAND_IN = [
+  "const { createInterface } = require('node:readline')",
+  "const { writeFileSync } = require('node:fs')",
+  "const reply = (message) => process.stdout.write(JSON.stringify(message) + '\\n')",
+  'let held = null',
+  "const leave = () => setTimeout(() => { writeFileSync(process.env.WHERE, 'exited'); process.exit(0) }, 200)",
+  "if (process.env.MODE === 'ignore-term') { process.on('SIGTERM', () => {}); process.stdin.on('end', leave); setTimeout(() => { writeFileSync(process.env.WHERE, 'stuck'); process.exit(1) }, 8000) }",
+  "else { process.on('SIGTERM', leave); setInterval(() => {}, 1000) }",
+  "createInterface({ input: process.stdin }).on('line', (line) => {",
+  '  const { id, method, params } = JSON.parse(line)',
+  "  if (method === 'hold') { held = id; return }",
+  "  if (method === 'emit') for (const event of params) reply(event)",
+  "  if (method === 'fail') reply({ id, error: { code: 'bad', message: 'nope' } })",
+  "  else reply({ id, ok: method === 'env' ? process.env.MARKER : params })",
+  "  if (held !== null) { reply({ id: held, ok: 'held' }); held = null }",
+  '})',
+].join('\n')
+
+// One stand-in file for every test, in a directory removed when the tests end.
+const standInDirectory = mkdtempSync(join(tmpdir(), 'drive-world-bridge-'))
+const standInCommand = join(standInDirectory, 'bravebot-rpc')
+writeFileSync(standInCommand, `#!${process.execPath}\n${STAND_IN}\n`)
+chmodSync(standInCommand, 0o755)
+after(() => rmSync(standInDirectory, { recursive: true, force: true }))
+
+/** Runs `run` with a bridge on the stand-in, and closes the bridge again. */
+async function withBridge(extraEnv, run) {
+  const where = join(standInDirectory, `where-${randomUUID()}`)
+  const rpc = bridge({ MARKER: 'the-given-env', WHERE: where, ...extraEnv }, standInCommand)
+  try {
+    return await run(rpc, where)
+  } finally {
+    await rpc.close()
+  }
+}
+
+const standInOptions = { skip: process.platform === 'win32', timeout: 60000 }
+
+test('bridge starts the command with exactly the env it is given', standInOptions, async () => {
+  await withBridge({}, async (rpc) => {
+    assert.equal(await rpc.call('env', {}), 'the-given-env')
+  })
+})
+
+test('bridge hands each reply to the call with its id when the replies arrive out of order', standInOptions, async () => {
+  await withBridge({}, async (rpc) => {
+    const first = rpc.call('hold', {})
+    const second = rpc.call('echo', { which: 'second' })
+    assert.deepEqual(await second, { which: 'second' })
+    assert.equal(await first, 'held')
+  })
+})
+
+test('bridge rejects a call whose reply is an error with the method, the code and the message', standInOptions, async () => {
+  await withBridge({}, async (rpc) => {
+    await assert.rejects(rpc.call('fail', {}), { message: 'fail: bad nope' })
+    assert.deepEqual(await rpc.call('echo', { after: 'the error' }), { after: 'the error' }, 'a later call still resolves')
+  })
+})
+
+test('bridge gives an event waiter the first queued event it accepts and leaves the others for later waiters', standInOptions, async () => {
+  await withBridge({}, async (rpc) => {
+    await rpc.call('emit', [{ event: 'a', n: 1 }, { event: 'b', n: 2 }, { event: 'b', n: 3 }])
+    assert.deepEqual(await rpc.event((message) => message.event === 'b'), { event: 'b', n: 2 })
+    assert.deepEqual(await rpc.event((message) => message.event === 'b'), { event: 'b', n: 3 })
+    assert.deepEqual(await rpc.event((message) => message.event === 'a'), { event: 'a', n: 1 })
+  })
+})
+
+test('bridge answers an event waiter that was waiting before its event arrived', standInOptions, async () => {
+  await withBridge({}, async (rpc) => {
+    const waiting = rpc.event((message) => message.event === 'late')
+    await rpc.call('emit', [{ event: 'early' }, { event: 'late' }])
+    assert.deepEqual(await waiting, { event: 'late' })
+  })
+})
+
+test('bridge closes only after the command has exited', standInOptions, async () => {
+  await withBridge({}, async (rpc, where) => {
+    await rpc.call('echo', {})
+    await rpc.close()
+    assert.equal(readFileSync(where, 'utf8'), 'exited', 'the command had not exited when close resolved')
+  })
+})
+
+test('bridge close ends the command input, which stops a command that ignores the kill', standInOptions, async () => {
+  await withBridge({ MODE: 'ignore-term' }, async (rpc, where) => {
+    await rpc.call('echo', {})
+    await rpc.close()
+    assert.equal(readFileSync(where, 'utf8'), 'exited')
+  })
 })
