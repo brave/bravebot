@@ -63,7 +63,7 @@ pub struct StandingDefinition {
 }
 
 /// The event's data for a name that matched nothing.
-fn gone(notice: String) -> Value {
+fn gone(notice: &str) -> Value {
     json!({
         "definition": null,
         "source": null,
@@ -186,11 +186,11 @@ impl StandingDefinition {
             }
             Settled::Gone { name, .. } => (
                 Settlement::Nothing,
-                Some(gone(t!(desktop_agent_gone, agent = name.as_str()))),
+                Some(gone(&t!(desktop_agent_gone, agent = name.as_str()))),
             ),
             Settled::SettingGone { name, .. } => (
                 Settlement::Nothing,
-                Some(gone(t!(desktop_agent_setting_gone, agent = name.as_str()))),
+                Some(gone(&t!(desktop_agent_setting_gone, agent = name.as_str()))),
             ),
         };
         self.settled = settled;
