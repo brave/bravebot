@@ -1,8 +1,8 @@
 //! Which Bedrock models refused the ask to show thinking, kept for the sessions after the one that
 //! found out.
 //!
-//! A model that wants to be told whether to think refuses a request whose `thinking` field says
-//! only how thinking is shown (BACKEND-46). The client learns that from one refused request and
+//! A model that does not take adaptive thinking refuses a request whose `thinking` field asks for
+//! it (BACKEND-46). The client learns that from one refused request and
 //! stops asking in the process, and every later process would spend a refused request learning it
 //! again. This keeps the finding in `bedrock-refusals.json` in the state directory, so the first
 //! streamed request of a later session leaves the ask out.
@@ -55,8 +55,13 @@ const LARGEST_FILE: u64 = 64 * 1024;
 struct Record {
     /// The models that refused the ask to show thinking, each with the seconds since the epoch at
     /// which the refusal was found.
+    ///
+    /// Named for the adaptive ask. The key `thinking_shown`, which a file may also hold, is read as
+    /// unknown and ignored, so an entry under it keeps no model off the adaptive ask, and the next
+    /// write drops it. Claude Sonnet 5.5 refuses a `thinking` field with only a display and takes
+    /// the adaptive one, so a refusal of the first is not a refusal of this ask.
     #[serde(default)]
-    thinking_shown: BTreeMap<String, u64>,
+    adaptive_thinking_shown: BTreeMap<String, u64>,
 }
 
 /// The record in one state directory.
@@ -74,7 +79,7 @@ impl Store {
     /// Whether `model` was found to refuse the ask to show thinking within [`KEPT_FOR`] of `now`.
     pub fn refuses_showing_thinking(&self, model: &str, now: SystemTime) -> bool {
         self.read()
-            .thinking_shown
+            .adaptive_thinking_shown
             .get(model)
             .is_some_and(|found| believed(*found, now))
     }
@@ -94,21 +99,21 @@ impl Store {
         }
         let mut record = self.read();
         record
-            .thinking_shown
+            .adaptive_thinking_shown
             .retain(|_, found| believed(*found, now));
         record
-            .thinking_shown
+            .adaptive_thinking_shown
             .insert(model.to_string(), seconds_since_the_epoch(now));
-        while record.thinking_shown.len() > MOST_MODELS {
+        while record.adaptive_thinking_shown.len() > MOST_MODELS {
             let Some(oldest) = record
-                .thinking_shown
+                .adaptive_thinking_shown
                 .iter()
                 .min_by_key(|(name, found)| (**found, (*name).clone()))
                 .map(|(name, _)| name.clone())
             else {
                 break;
             };
-            record.thinking_shown.remove(&oldest);
+            record.adaptive_thinking_shown.remove(&oldest);
         }
         if let Some(directory) = self.file.parent() {
             crate::home::create_directory(directory)?;
@@ -324,7 +329,7 @@ mod tests {
         ] {
             std::fs::write(
                 &file,
-                format!(r#"{{"thinking_shown":{{"{MODEL}":{stamp}}}}}"#),
+                format!(r#"{{"adaptive_thinking_shown":{{"{MODEL}":{stamp}}}}}"#),
             )
             .expect("written");
             assert_eq!(
@@ -333,6 +338,58 @@ mod tests {
                 "stamp {stamp}"
             );
         }
+    }
+
+    /// BACKEND-63: an entry under the key `thinking_shown` keeps no model off the adaptive ask, and
+    /// the file is still read: a refusal of the adaptive ask beside it is believed, and the next
+    /// write keeps only that.
+    ///
+    /// The faults this rejects: the record read under `thinking_shown` as well, which keeps Claude
+    /// Sonnet 5.5, found refusing a field with only a display, off the adaptive ask it takes for up
+    /// to thirty days, and a record that refuses the whole file for the key it does not know, which
+    /// loses the refusals of the adaptive ask kept beside it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_entry_under_thinking_shown_keeps_no_model_off_the_adaptive_ask() {
+        let home = scratch("old-ask");
+        std::fs::create_dir_all(&home).expect("directory");
+        let file = home.join(FILE);
+        let (old, new) = (
+            "a-model-that-refused-the-old-ask",
+            "a-model-that-refused-adaptive",
+        );
+
+        std::fs::write(&file, format!(r#"{{"thinking_shown":{{"{old}":1000}}}}"#))
+            .expect("written");
+        assert!(
+            !Store::new(&home).refuses_showing_thinking(old, at(2_000)),
+            "an entry under thinking_shown was believed"
+        );
+
+        std::fs::write(
+            &file,
+            format!(
+                r#"{{"thinking_shown":{{"{old}":1000}},"adaptive_thinking_shown":{{"{new}":1000}}}}"#
+            ),
+        )
+        .expect("written");
+        let store = Store::new(&home);
+        assert!(!store.refuses_showing_thinking(old, at(2_000)));
+        assert!(
+            store.refuses_showing_thinking(new, at(2_000)),
+            "the old key cost the file its other entries"
+        );
+
+        store
+            .keep_refusing_showing_thinking("a-third-model", at(2_000))
+            .expect("kept");
+        let written = std::fs::read_to_string(&file).expect("the file");
+        assert!(
+            !written.contains("\"thinking_shown\""),
+            "the old key was written back: {written}"
+        );
+        assert!(Store::new(&home).refuses_showing_thinking(new, at(2_000)));
+        assert!(!Store::new(&home).refuses_showing_thinking(old, at(2_000)));
     }
 
     /// BACKEND-63: a file that cannot be read as this record holds nothing, and the next finding
@@ -346,7 +403,7 @@ mod tests {
         std::fs::create_dir_all(&home).expect("directory");
         let file = home.join(FILE);
         let too_large = format!(
-            r#"{{"thinking_shown":{{"{MODEL}":1000}},"padding":"{}"}}"#,
+            r#"{{"adaptive_thinking_shown":{{"{MODEL}":1000}},"padding":"{}"}}"#,
             "x".repeat(LARGEST_FILE as usize)
         );
 
@@ -355,11 +412,11 @@ mod tests {
             ("a list", "[]".to_string()),
             (
                 "the stamp as text",
-                format!(r#"{{"thinking_shown":{{"{MODEL}":"yesterday"}}}}"#),
+                format!(r#"{{"adaptive_thinking_shown":{{"{MODEL}":"yesterday"}}}}"#),
             ),
             (
                 "a negative stamp",
-                format!(r#"{{"thinking_shown":{{"{MODEL}":-1}}}}"#),
+                format!(r#"{{"adaptive_thinking_shown":{{"{MODEL}":-1}}}}"#),
             ),
             ("past the largest file read", too_large),
             ("empty", String::new()),
