@@ -9542,8 +9542,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             {
                 return None;
             }
-            let positions =
-                crate::pure::read_set_positions(&step.resolved.to_string_lossy(), &step.args)?;
+            let reads = crate::pure::reads(&step.resolved.to_string_lossy(), &step.args)?;
+            let positions = reads.positions;
             // A name a filename pattern matched is text out of a directory listing, which the
             // person reads and the planner does not ([CMDLINE-4]). Where the program reads it as a
             // path, the trust map's answer for that path is the label, as for any other operand.
@@ -9561,6 +9561,11 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 return None;
             }
             paths.extend(positions.into_iter().map(|at| step.args[at].clone()));
+            // The line runs at the root, which was established above, so the directory a call
+            // reads without naming it is the root, and `.` is how the map is asked about it.
+            if reads.working_directory {
+                paths.push(crate::pure::WORKING_DIRECTORY.to_string());
+            }
         }
         Some(paths)
     }
@@ -14625,6 +14630,47 @@ five
             !policy.plan_needs_approval(&beside_it),
             "a walk that never enters the untrusted directory asked anyway"
         );
+    }
+
+    /// CMDLINE-8: a call naming no path where its program reads the working directory, `ls -la`,
+    /// `du -sh` and `grep -r TODO`, reads the root the line runs in, and the root's whole subtree
+    /// decides. Rejects an answer that took such a call as reading nothing, which would run a walk
+    /// through a distrusted directory unasked and hand back what it printed as trusted.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_call_naming_no_path_reads_the_whole_root() {
+        let calls: &[(&str, &[&str])] = &[
+            ("ls", &["-la"]),
+            ("du", &["-sh"]),
+            ("grep", &["-rn", "TODO"]),
+        ];
+        for (program, call) in calls {
+            let line = plan_of(vec![step_named(program, call)]);
+
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &[]);
+            assert!(
+                !policy.plan_needs_approval(&line),
+                "{program} {call:?} over a root vouched for whole asked"
+            );
+            policy.endorse_plan(&line);
+            assert!(
+                policy.before_plan(&line).expect("runs").is_trusted(),
+                "{program} {call:?} over a root vouched for whole came back untrusted"
+            );
+
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &["src/vendor"]);
+            assert!(
+                policy.plan_needs_approval(&line),
+                "{program} {call:?} ran unasked over a root holding a distrusted directory"
+            );
+            policy.endorse_plan(&line);
+            assert!(
+                !policy.before_plan(&line).expect("runs").is_trusted(),
+                "{program} {call:?} over a distrusted directory came back trusted"
+            );
+        }
     }
 
     /// A reading pipeline built from the programs the audit added runs unasked over a vouched
@@ -23787,14 +23833,24 @@ five
             }
         }
 
-        /// An argument that makes an eligible program read a file disqualifies the call, because the
-        /// label would then describe stdin while the data came from disk.
+        /// An argument that makes an eligible program read a file decides the label from that file
+        /// and not from stdin alone, because the data came from disk. A recursive search naming no
+        /// path reads the root, so a distrusted directory beneath it decides the label.
         #[test]
         fn an_eligible_program_reading_a_file_gets_no_pass_through() {
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &["vendor"]);
+            let mut plan = plan_of(vec![step_named("grep", &["-r", "secret"])]);
+            plan.stdin = Some(Label::trusted_public());
+            assert_eq!(
+                label_of(&mut policy, &plan),
+                Label::untrusted_private(),
+                "grep recursing a tree holding a distrusted directory was labelled from stdin"
+            );
             assert_eq!(
                 printed_by("grep", &["-r", "secret"], Some(Label::trusted_public())),
-                Label::untrusted_private(),
-                "grep recursing the filesystem was granted pass-through"
+                Label::trusted_private(),
+                "the control: grep recursing a tree vouched for whole was not labelled from it"
             );
             assert_eq!(
                 printed_by("head", &["-1", "/etc/hosts"], Some(Label::trusted_public())),

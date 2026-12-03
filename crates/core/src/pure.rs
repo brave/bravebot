@@ -134,18 +134,30 @@ pub struct Filter {
     /// False for a program that reads no file, where a `-` past its instruction is an operand it
     /// has no reading for.
     pub dash_is_stdin: bool,
-    /// Whether a call must name at least one path operand.
+    /// What a call naming no path operand reads.
     ///
-    /// True where the program given no path reads something the answer cannot name: `ls` and `du`
-    /// report on the working directory, and BSD `stat` on its standard input, so a call without a
-    /// path proves nothing.
-    pub needs_path: bool,
+    /// Standard input for a filter such as `wc`. The working directory for `ls` and `du`, which
+    /// both implementations report on when given no path, so `ls -la` reads what `ls -la .` reads.
+    /// Nothing the answer can name for `stat`, which BSD points at its standard input's metadata
+    /// and GNU refuses, so a call without a path proves nothing.
+    pub with_no_path: WithNoPath,
     /// The most operands past [`Filter::operands`] a call may carry, counting a `-`.
     ///
     /// `uniq INPUT OUTPUT` writes its second operand, so the entry admits one. `diff` compares two.
     /// A `-` counts here although [`Filter::dash_is_stdin`] keeps it out of the answer, because
     /// `uniq - out` has an output operand in the position a path would have been left out of.
     pub most_paths: Option<usize>,
+}
+
+/// What a call that names no path operand reads, as both implementations behind a name read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WithNoPath {
+    /// Standard input, which the caller's meet already covers.
+    Stdin,
+    /// The working directory, so the answer is the directory the line runs in, spelled `.`.
+    WorkingDirectory,
+    /// Nothing the answer can name, so such a call proves nothing.
+    Refused,
 }
 
 /// One option a program in the table may be called with.
@@ -226,7 +238,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     Filter {
@@ -247,7 +259,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     Filter {
@@ -270,7 +282,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     Filter {
@@ -295,7 +307,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // SET1 and SET2 are character sets, not files. tr reads only stdin.
@@ -318,7 +330,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 2,
         reads_files: false,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // The first operand is the pattern; anything after it is a path.
@@ -418,7 +430,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 1,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // Operates on the string it is given rather than on a file of that name.
@@ -430,7 +442,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 2,
         reads_files: false,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     Filter {
@@ -441,7 +453,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 1,
         reads_files: false,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // Takes no input at all: it reports the working directory, which the user established, so it
@@ -454,7 +466,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: false,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // Reads each named path's directory entries and metadata, never a file's contents. With no path
@@ -501,7 +513,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: true,
+        with_no_path: WithNoPath::WorkingDirectory,
         most_paths: None,
     },
     Filter {
@@ -523,7 +535,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // Without -o, --output, --compress-program, -T, --temporary-directory, --files0-from or
@@ -575,7 +587,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // The second operand of `uniq INPUT OUTPUT` is a file it writes, so at most one operand is
@@ -595,7 +607,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: Some(1),
     },
     // Two paths compared, never a tree: GNU `-r` follows a link to a directory, -l pipes through
@@ -639,7 +651,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: Some(2),
     },
     // Reports a path's metadata. GNU -c names a format and BSD has no -c, which then reads nothing.
@@ -653,7 +665,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: true,
+        with_no_path: WithNoPath::Refused,
         most_paths: None,
     },
     // Walks each named path and reports sizes from metadata. With no path it walks the working
@@ -687,7 +699,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: true,
+        with_no_path: WithNoPath::WorkingDirectory,
         most_paths: None,
     },
 ];
@@ -711,22 +723,39 @@ pub const NEVER: &[&str] = &[
 /// than the entry admits, a call without the path the entry needs, and a recursive call naming no
 /// path all answer `None`, and `None` means the caller keeps the opaque default.
 pub fn read_set(program: &str, args: &[String]) -> Option<Vec<String>> {
-    Some(
-        read_set_positions(program, args)?
-            .into_iter()
-            .map(|at| args[at].clone())
-            .collect(),
-    )
+    let reads = reads(program, args)?;
+    let mut paths: Vec<String> = reads
+        .positions
+        .into_iter()
+        .map(|at| args[at].clone())
+        .collect();
+    if reads.working_directory {
+        paths.push(WORKING_DIRECTORY.to_string());
+    }
+    Some(paths)
 }
 
-/// Where in `args` the paths of [`read_set`] are: the index of each argument it counts as a path
-/// read, in order, or `None` where [`read_set`] answers `None`.
+/// How [`read_set`] spells the working directory where a call reads it without naming it.
+pub const WORKING_DIRECTORY: &str = ".";
+
+/// What a call reads besides standard input, as [`reads`] answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reads {
+    /// The index in `args` of each argument read as a path, in order.
+    pub positions: Vec<usize>,
+    /// Whether the call reads the working directory without naming it, as `ls -la` and
+    /// `grep -r TODO` do.
+    pub working_directory: bool,
+}
+
+/// Where in `args` the paths of [`read_set`] are, and whether it also reads the working directory
+/// it names nowhere, or `None` where [`read_set`] answers `None`.
 ///
 /// Every other argument is part of the instruction or names standard input: an option, an option's
 /// value, an operand the entry reads as an instruction such as grep's pattern, and a `-` the entry
 /// reads as standard input. A caller that has to know which words are read as files, and which are
 /// handed to the program as text it may print, asks this.
-pub fn read_set_positions(program: &str, args: &[String]) -> Option<Vec<usize>> {
+pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
     // A path resolves to a file name; the table names programs.
     let name = program_name(program);
 
@@ -781,10 +810,21 @@ pub fn read_set_positions(program: &str, args: &[String]) -> Option<Vec<usize>> 
     if !paths.is_empty() && !filter.reads_files {
         return None;
     }
-    if recursing && paths.is_empty() {
-        return None;
-    }
-    if filter.needs_path && paths.is_empty() {
+    // A call naming no operand past its instruction reads what its entry says such a call reads.
+    // A recursive one walks the working directory: BSD grep and GNU grep from 2.11 do, and an older
+    // GNU grep reads standard input instead, which the caller's meet covers already, so answering
+    // with the directory covers what either reads. A `-` is an operand here although it is left out
+    // of the paths, so `grep -r TODO -` takes the branch below and proves nothing.
+    let mut working_directory = false;
+    if operands.len() <= filter.operands {
+        match (filter.with_no_path, recursing) {
+            (WithNoPath::Refused, _) => return None,
+            (WithNoPath::WorkingDirectory, _) | (WithNoPath::Stdin, true) => {
+                working_directory = true;
+            }
+            (WithNoPath::Stdin, false) => {}
+        }
+    } else if recursing && paths.is_empty() {
         return None;
     }
     // Counted before a `-` is dropped: `uniq - out` names its output where an input would be.
@@ -795,7 +835,10 @@ pub fn read_set_positions(program: &str, args: &[String]) -> Option<Vec<usize>> 
         return None;
     }
 
-    Some(paths)
+    Some(Reads {
+        positions: paths,
+        working_directory,
+    })
 }
 
 /// The file name part of a program path, so `/usr/bin/wc` matches `wc`.
@@ -1076,15 +1119,20 @@ mod tests {
         }
     }
 
-    /// `ls`, `stat` and `du` report on what they are pointed at. Called with no path they report on
-    /// the working directory, or under BSD `stat` on standard input, which the answer cannot name.
+    /// `ls` and `du` report on what they are pointed at, and called with no path both
+    /// implementations report on the working directory, so the answer names it. BSD `stat` with no
+    /// path reports on standard input's metadata and GNU `stat` refuses, so that call proves
+    /// nothing.
     #[test]
-    fn a_reporting_program_with_no_path_proves_nothing() {
-        for program in ["ls", "stat", "du"] {
-            assert_eq!(read_set(program, &args(&[])), None, "{program} was proven");
+    fn a_reporting_program_with_no_path_reads_the_working_directory() {
+        let here = Some(vec![WORKING_DIRECTORY.to_string()]);
+        for program in ["ls", "du"] {
+            assert_eq!(read_set(program, &args(&[])), here, "{program}");
         }
-        assert_eq!(read_set("ls", &args(&["-la"])), None);
-        assert_eq!(read_set("du", &args(&["-sh"])), None);
+        assert_eq!(read_set("ls", &args(&["-la"])), here);
+        assert_eq!(read_set("du", &args(&["-sh"])), here);
+        assert_eq!(read_set("ls", &args(&["-la", "--"])), here);
+        assert_eq!(read_set("stat", &args(&[])), None);
         assert_eq!(read_set("stat", &args(&["-c", "%s"])), None);
         assert_eq!(
             read_set("ls", &args(&["-la", "src"])),
@@ -1098,8 +1146,8 @@ mod tests {
             read_set("stat", &args(&["-c", "%s", "Cargo.toml"])),
             Some(vec!["Cargo.toml".to_string()])
         );
-        // A recursive listing still has to name the tree it lists.
-        assert_eq!(read_set("ls", &args(&["-R"])), None);
+        // A recursive listing with no path lists the working directory as a tree.
+        assert_eq!(read_set("ls", &args(&["-R"])), here);
         assert_eq!(
             read_set("ls", &args(&["-R", "src"])),
             Some(vec!["src".to_string()])
@@ -1330,12 +1378,20 @@ mod tests {
         );
     }
 
-    /// A recursive call naming no path walks the working directory under one implementation and
-    /// reads stdin under another, so what the label would come from is not established.
+    /// A recursive call naming no path walks the working directory under BSD grep and GNU grep
+    /// from 2.11, and reads standard input under an older GNU grep, which the caller's meet over
+    /// standard input covers. So the answer names the working directory, and the label is taken
+    /// from the whole tree. A `-` as the only operand reads standard input and walks nothing, and
+    /// recursion over standard input is no reading this entry has, so that call proves nothing.
     #[test]
-    fn recursion_naming_no_path_proves_nothing() {
-        assert_eq!(read_set("grep", &args(&["-r", "secret"])), None);
-        assert_eq!(read_set("grep", &args(&["-ir", "secret"])), None);
+    fn recursion_naming_no_path_reads_the_working_directory() {
+        let here = Some(vec![WORKING_DIRECTORY.to_string()]);
+        assert_eq!(read_set("grep", &args(&["-r", "secret"])), here);
+        assert_eq!(read_set("grep", &args(&["-ir", "secret"])), here);
+        assert_eq!(read_set("grep", &args(&["-rn", "--", "-x"])), here);
+        assert_eq!(read_set("grep", &args(&["-r", "secret", "-"])), None);
+        // Without recursion a call naming no path reads standard input alone.
+        assert_eq!(read_set("grep", &args(&["secret"])), Some(vec![]));
     }
 
     /// `-R` follows every symlink it meets, so the tree it reads is not the tree the answer names
@@ -1397,9 +1453,10 @@ mod tests {
     #[test]
     fn an_option_value_is_never_counted_as_a_path() {
         // `grep -A 1 -r x` walks the working directory and names nothing. Counting the 1 as the
-        // pattern would leave x as the answer and the walk unaccounted for.
-        assert_eq!(read_set("grep", &args(&["-A", "1", "-r", "TODO"])), None);
-        assert_eq!(read_set("grep", &args(&["-m", "5", "-r", "TODO"])), None);
+        // pattern would leave x as the answer and the working directory unaccounted for.
+        let here = Some(vec![WORKING_DIRECTORY.to_string()]);
+        assert_eq!(read_set("grep", &args(&["-A", "1", "-r", "TODO"])), here);
+        assert_eq!(read_set("grep", &args(&["-m", "5", "-r", "TODO"])), here);
         // The same value, where a path is named, must not appear in the answer.
         assert_eq!(
             read_set("head", &args(&["-n", "20", "notes.txt"])),
