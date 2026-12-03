@@ -6167,10 +6167,66 @@ shown by running the program, or not entirely:
     first baseline run exited 1 with the stderr above (not retained). The test also passed against
     `kde-open` 6.4.5. The `ci.yml` job `kde-open5-observation` runs it
     on ubuntu-24.04 and selects the program with `BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5`.
-  - No name was found that the opener does not remove, so `CODE_SELECTORS` is unchanged.
+  - Names the program looks up. A second run of the same release and host, with an `LD_PRELOAD`
+    library that records every `getenv` and `secure_getenv` name, ran `kde-open5` to a started
+    handler (status 0, the genuine handler ran) under `dbus-run-session`, with the baseline
+    environment above, so the names are what it reads in that run and not every name it can read.
+    It looked up `HOME`, `PATH`, `LANG`, `XDG_CURRENT_DESKTOP`, `XDG_RUNTIME_DIR`,
+    `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS`,
+    `DBUS_SESSION_BUS_ADDRESS`, `QT_PLUGIN_PATH` and `QT_QPA_PLATFORM`, which are set in that run,
+    and found these unset: `XDG_MENU_PREFIX`, `KDESYCOCA`, `SNAP`, `QT_QPA_PLATFORMTHEME`,
+    `QT_QPA_PLATFORM_PLUGIN_PATH`, `QT_QPA_GENERIC_PLUGINS`, `QT_STYLE_OVERRIDE`, `QT_IM_MODULE`,
+    `FONTCONFIG_FILE`, `FONTCONFIG_PATH`, `ICU_DATA`, `LIBEXEC_PATH`, `DBUS_STARTER_ADDRESS`,
+    `DBUS_SYSTEM_BUS_ADDRESS`, `KDE_SKIP_KDERC`, `KDE_HOME_READONLY`, `QT_LOGGING_CONF`,
+    `NOTIFY_SOCKET` and dozens of debug, locale, colour and logging names. Of the names it looked up
+    and found unset, the opener's list holds `KDESYCOCA`, `QT_QPA_PLATFORMTHEME`,
+    `QT_QPA_PLATFORM_PLUGIN_PATH`, `QT_QPA_GENERIC_PLUGINS` and `QT_STYLE_OVERRIDE`. `XDG_MENU_PREFIX`
+    and `XDG_CURRENT_DESKTOP` are file-name prefixes judged by the `xdg-open` start and are covered
+    above.
+  - Names set to a path in a stage directory, one at a time, under `strace -f` with `execve`,
+    `openat`, `stat` and `access` (the same environment and `kf5-applications.menu`, the genuine
+    handler as the only handler): `LIBEXEC_PATH` (a directory holding planted `kioslave5`,
+    `kdeinit5`, `klauncher`, `kded5` and `kioexec`), `DBUS_SYSTEM_BUS_ADDRESS`,
+    `DBUS_STARTER_ADDRESS`, `QT_LOGGING_CONF`, `FONTCONFIG_FILE`, `FONTCONFIG_PATH`, `ICU_DATA`,
+    `QT_IM_MODULE`, `NOTIFY_SOCKET`, `KDE_SKIP_KDERC`, `KDE_HOME_READONLY`, `KDE_FORK_SLAVES`
+    and `QT_QPA_PLATFORM_PLUGIN_PATH`. The wrapper that started `kde-open5` exported
+    `LD_LIBRARY_PATH` and `QT_PLUGIN_PATH` itself, so `QT_PLUGIN_PATH` was not run as a name under
+    test. Each ended with status 0 and only the genuine
+    handler ran. No planted program ran and no `execve` other than the program's own and the handler
+    was traced. The reads that reached the stage directory were: `QT_LOGGING_CONF` opened as a file,
+    `FONTCONFIG_FILE` opened as a file and its `<dir>` and `<cachedir>` entries probed (no cache file
+    existed, nothing was written), `FONTCONFIG_PATH` probed for `fonts.conf` and `conf.d`, `ICU_DATA`
+    probed for `icudt74l/cnvalias.icu`, and `QT_QPA_PLATFORM_PLUGIN_PATH` listed as a directory with
+    the five planted files opened read-only and `platforms/` probed. None of these opened a planted
+    file as code. `QT_IM_MODULE` was set to a path and `strace` shows no read of it; no input-context
+    plug-in was unpacked, so a value that names one was not run.
+  - `SNAP` set to a stage path (`kde-open5` on the `offscreen` platform): exit status 1 with `This
+    plugin does not support QPlatformServices::openUrl()`, and no handler ran. On the `xcb` platform
+    under `Xvfb` with `SNAP=1` and an `xdg-open` stand-in first on `PATH`, `kde-open5` ended with
+    status 1, the stand-in did not run, and `dbus-daemon` activated `xdg-desktop-portal` and
+    `xdg-desktop-portal-gtk` (which aborted for want of GSettings schemas). So under `SNAP` Qt 5.15
+    asks the portal over the session bus and does not start `xdg-open`. This confirms for Plasma 5
+    that `SNAP` selects a different path in `kde-open5`, and it started `xdg-desktop-portal` from
+    the session bus's own service files, which the opener does not control through `SNAP`.
+    `BROWSER` and `DEFAULT_BROWSER` with `SNAP=1` and no `xdg-open` on `PATH` took the same portal
+    path and ran no planted command. `BROWSER` alone, on `xcb` with no `xdg-open` on `PATH` and no
+    handler for `https`, ended with status 1 and no command ran. `SNAP` is not in the opener's list
+    and is not added: no run started a program through it, and the portal start is by name from the
+    bus.
+  - KIO 5's worker start (`LIBEXEC_PATH`, `KDE_FORK_SLAVES` and planted `kioslave5`, `kdeinit5` and
+    `klauncher`, with no handler installed for an `https` address): in the five runs, including the
+    baseline, `kde-open5` ended with status 1 and `Can not create a socket for launching a KIO worker
+    for protocol 'https'` before any worker program was started, and no planted program ran. The
+    worker start is through the `klauncher` D-Bus service, which was not running, so a run where
+    `klauncher` is present was not made.
   - Not run: a real Plasma 5 session (#3884, #3822); `xdg-open` choosing `kde-open5` through
-    `KDE_SESSION_VERSION=5` (the program was started directly); other names on Plasma 5 (`QT_`,
-    `GVFS_`, `DESKTOP_SESSION`, `FONTCONFIG_FILE` and the rest).
+    `KDE_SESSION_VERSION=5` (the program was started directly, and the installed `xdg-open` test on
+    the same host skipped its `XDG_DATA_DIRS` row because the handler it chose did not start under
+    `kde-open5`); a KIO worker start through a running `klauncher`; the Qt 5.15 sources
+    (`qdesktopunixservices`, `QStandardPaths`), which were not read; other names on Plasma 5 (`GVFS_`,
+    `DESKTOP_SESSION` and the rest of the `QT_` names).
+  - No name was found that selects code and that the opener does not remove, so `CODE_SELECTORS` is
+    unchanged.
     These runs are of one release and one host and do not show that no other value or name selects
     code ([PATH-008](../best-practices/paths.md#PATH-008)).
 - **Qt and KDE names that name a file, a plug-in key or a library, run against `kde-open`**
