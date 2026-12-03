@@ -28,7 +28,7 @@ import {
   URL_LIMIT,
 } from "../words.js";
 import { ADDRESS, EXTENSION, flush, world } from "./fake-window.mjs";
-import { occurrences, scripts } from "./scripts.mjs";
+import { importersOf, occurrences, scripts } from "./scripts.mjs";
 
 beforeEach(() => mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] }));
 afterEach(() => mock.timers.reset());
@@ -1137,14 +1137,10 @@ test("approve is called only by the window's own code, and spent only by the too
     "tools.js": 2,
   });
   // The regex count above matches a call `approve(`, so it would miss a second
-  // caller that imported the function under another name, for example
-  // `import { approve as allow } from "./approval.js"`. Every import of
-  // `approve`'s own name, aliased or not, is pinned to confirmation.js alone.
-  const importers = CODE.filter(({ code }) =>
-    code
-      .join("\n")
-      .match(/import\s*\{[^}]*\}\s*from\s*"\.\/approval\.js"/g)
-      ?.some((block) => /\bapprove\b/.test(block)),
-  ).map(({ name }) => name);
-  assert.deepEqual(importers, ["confirmation.js"]);
+  // caller that reached the function under another name: an aliased import
+  // (`import { approve as allow }`), a namespace import (`import * as A`, then
+  // `const ok = A.approve; ok(r)`), a re-export or a dynamic import(). Every
+  // script that can reach `approve` by any of these is pinned to
+  // confirmation.js alone.
+  assert.deepEqual(importersOf(CODE, "approve", "./approval.js"), ["confirmation.js"]);
 });
