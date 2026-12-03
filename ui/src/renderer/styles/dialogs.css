@@ -186,7 +186,7 @@
 .notice-grid {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  column-gap: var(--leo-spacing-xl);
+  gap: var(--leo-spacing-xs) var(--leo-spacing-xl);
   white-space: normal;
   font-variant-numeric: tabular-nums;
 }

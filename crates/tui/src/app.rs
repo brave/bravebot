@@ -21,6 +21,7 @@
 
 use bravebot_agent::conversation::Conversation;
 use bravebot_agent::lsp::LanguageServers;
+use bravebot_agent::standing_definition::{Settled, Unusable, definition_named, settle_definition};
 use bravebot_agent::turn::{self, PastedImage, Task};
 use bravebot_agent::{SessionScratch, Workspace};
 use bravebot_config::Attribution;
@@ -1050,102 +1051,6 @@ fn address(
     Action::Submit(session.address(addressed, task, pasted, attached, names_of_the_line))
 }
 
-/// Why a definition a name selects cannot be worked under.
-///
-/// Kept apart because a session resumed under a name its record carries goes on without a
-/// definition that no longer exists and refuses one it cannot reach: continuing without a model
-/// that needs a sign-in would substitute the planner's (ADDRESS-11, CLI-9).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Unusable {
-    /// Nothing in the set a turn starting now would resolve has the name.
-    Missing(String),
-    /// The definition exists, and the model it asks for is refused or needs a sign-in.
-    Refused(String),
-}
-
-impl Unusable {
-    /// The sentence saying why, for whoever is to read it.
-    pub fn into_message(self) -> String {
-        match self {
-            Unusable::Missing(message) | Unusable::Refused(message) => message,
-        }
-    }
-}
-
-/// What a session or a run is to work under, once the name typed on the command line, the name
-/// its record carries and the name the person's settings carry have been weighed.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Settled<T> {
-    /// No source named a definition.
-    Nothing,
-    /// The session works under `name`, which `work` accepted as `found`, and its record says so.
-    /// `by_setting` is true where the `agent` setting is what named it.
-    Under {
-        name: String,
-        found: T,
-        by_setting: bool,
-    },
-    /// The record's definition no longer exists. The session goes on without it, says so, and
-    /// stops recording the name.
-    Gone { name: String, why: String },
-    /// The `agent` setting names a definition that does not exist. The session goes on without
-    /// one, says so, and records nothing.
-    SettingGone { name: String, why: String },
-}
-
-/// Decide which definition a session or run works under, the one policy every front end shares
-/// (ADDRESS-3, ADDRESS-13).
-///
-/// A name typed on this command line wins and ends the session when `work` finds nothing for it.
-/// A recorded name is next. It is the person's own earlier `--agent`, so one that matches nothing
-/// now is reported as [`Settled::Gone`] for the caller to say in its own way, and one whose model
-/// is refused or needs a sign-in ends the session too, because going on would substitute the
-/// planner's model for the one the definition asked for (ADDRESS-11, CLI-9). The `agent` setting
-/// is last and is a default, so one that matches nothing is [`Settled::SettingGone`] and does not
-/// end a session that never asked for it, while one whose model is refused ends it for the reason
-/// a recorded name does. `work` is given the name to try and is called at most once.
-pub fn settle_definition<T>(
-    typed: Option<&str>,
-    recorded: Option<&str>,
-    configured: Option<&str>,
-    work: impl FnOnce(&str) -> Result<T, Unusable>,
-) -> Result<Settled<T>, String> {
-    match (typed, recorded, configured) {
-        (Some(name), _, _) => work(name)
-            .map(|found| Settled::Under {
-                name: name.to_string(),
-                found,
-                by_setting: false,
-            })
-            .map_err(Unusable::into_message),
-        (None, Some(name), _) => match work(name) {
-            Ok(found) => Ok(Settled::Under {
-                name: name.to_string(),
-                found,
-                by_setting: false,
-            }),
-            Err(Unusable::Missing(why)) => Ok(Settled::Gone {
-                name: name.to_string(),
-                why,
-            }),
-            Err(refused) => Err(refused.into_message()),
-        },
-        (None, None, Some(name)) => match work(name) {
-            Ok(found) => Ok(Settled::Under {
-                name: name.to_string(),
-                found,
-                by_setting: true,
-            }),
-            Err(Unusable::Missing(why)) => Ok(Settled::SettingGone {
-                name: name.to_string(),
-                why,
-            }),
-            Err(refused) => Err(refused.into_message()),
-        },
-        (None, None, None) => Ok(Settled::Nothing),
-    }
-}
-
 /// Work every turn of `session` under the definition `name` selects, or say why it selects none.
 ///
 /// Matched against the set a turn starting now would resolve under `trust`, as a `/agent` line is
@@ -1178,63 +1083,6 @@ fn work_under(
         ask_for_the_budget_of_the_model_in_force(session, config);
     }
     Ok(())
-}
-
-/// The definition `name` selects from `definitions`, or the sentence saying why it selects none.
-///
-/// Applies the two refusals a `/agent` line with a task can meet, in the same words, so a name
-/// given on the command line is refused as the same name typed into the box would be (ADDRESS-5,
-/// ADDRESS-11).
-pub fn definition_named(
-    config: &Config,
-    definitions: &bravebot_core::delegate::Definitions,
-    name: &str,
-) -> Result<crate::state::Addressed, Unusable> {
-    let Some(definition) = definitions.get(name) else {
-        return Err(Unusable::Missing(t!(
-            agent_no_such_definition,
-            name = name,
-            names = definitions.names().join(", ")
-        )));
-    };
-    // The machine-level layer first: a model this machine does not request is refused whatever the
-    // credentials for it are, and asking about a sign-in would send somebody to fix the wrong thing
-    // (BACKEND-48).
-    if let Some(written) = definition.model()
-        && let Some((file, why)) = config.model_refused(written)
-    {
-        return Err(Unusable::Refused(t!(
-            delegate_model_refused,
-            definition = name,
-            model = written,
-            reason = bravebot_agent::backend::refusal_reason(file, why)
-        )));
-    }
-    if let Some(written) = definition.model()
-        && let Some(id) = config.unconfigured_service(&config.model_named(written))
-    {
-        return Err(Unusable::Refused(t!(
-            delegate_model_unconfigured,
-            definition = name,
-            model = written,
-            id = id
-        )));
-    }
-    if let Some(written) = definition.model()
-        && bravebot_agent::backend::Backend::needs_sign_in(config, &config.model_named(written))
-    {
-        return Err(Unusable::Refused(t!(
-            delegate_model_needs_sign_in,
-            definition = name,
-            model = written
-        )));
-    }
-    Ok(crate::state::Addressed {
-        name: name.to_string(),
-        model: definition
-            .model()
-            .map(|written| config.model_named(written)),
-    })
 }
 
 /// Carry out what a key or a paste answered with while a turn is running.

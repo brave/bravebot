@@ -275,6 +275,7 @@ pub const DENIED: &[&str] = &[
     "session.sandbox",
     "session.limit",
     "session.variant",
+    "session.agent",
     "settings.inspect",
     "settings.select",
     "permissions.list",
@@ -506,6 +507,7 @@ mod tests {
         for method in [
             "session.list",
             "background.list",
+            "session.agent",
             "settings.select",
             "crash_reports.notice_due",
             "crash_reports.mark_notice_shown",

@@ -3955,6 +3955,26 @@ desktop-goal-failed = L'objectif n'a pas pu être vérifié ({ $problem }), il e
 desktop-goal-ended-unexpectedly = La vérification de l'objectif s'est terminée de façon inattendue.
 
 
+## Ce que la fenêtre dit de l'agent d'une conversation (ADDRESS-3, ADDRESS-13)
+
+desktop-agent-standing =
+    Chaque tour utilise { $agent }. Tapez @ et un nom pour utiliser un autre agent pendant un tour.
+desktop-agent-by-setting =
+    Chaque tour utilise { $agent }, choisi par le réglage agent. Tapez @ et un nom pour utiliser un autre agent pendant un tour, ou choisissez-en un dans la zone de message avant le premier tour d'une nouvelle conversation.
+desktop-agent-gone = L'agent { $agent } n'existe plus, donc cette conversation se poursuit sans agent.
+desktop-agent-setting-gone =
+    L'agent { $agent }, désigné par le réglage agent, n'existe pas, donc cette conversation se poursuit sans agent.
+desktop-agent-missing = L'agent { $agent } n'existe plus. Choisissez un autre agent.
+desktop-agent-model-not-allowed =
+    { $agent } utilise { $model }, que les réglages gérés de cet ordinateur n'autorisent pas. Choisissez un autre agent.
+desktop-agent-model-retrieves =
+    { $agent } utilise { $model }, qui cherche sur le web avant de répondre et n'est donc pas demandé. Choisissez un autre agent.
+desktop-agent-model-unconfigured =
+    { $agent } utilise { $model }, et aucun fournisseur nommé { $id } n'est configuré. Choisissez un autre agent ou ajoutez le fournisseur dans les réglages.
+desktop-agent-model-needs-sign-in =
+    { $agent } utilise { $model }, qui exige une connexion. Choisissez un autre agent ou connectez-vous depuis les réglages.
+
+
 ## Être averti quand un fichier change
 
 watch-armed =

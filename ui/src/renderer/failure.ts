@@ -36,6 +36,9 @@ export function failureSummary(category: string, cutOff?: CutOff | null, account
     blocked: ['A policy blocked this request', 'Review the conversation permissions and managed settings.'],
     workspace: ['The project could not be accessed', 'Check that the project still exists and that the required files are accessible.'],
     internal: ['The turn could not finish', 'Your conversation is preserved. Review diagnostics before continuing.'],
+    // The code the bridge refused a turn with, over its own sentence (ADDRESS-3, ADDRESS-11).
+    agent_missing: ['The agent no longer exists', 'Pick another agent.'],
+    agent_model_unusable: ['The agent’s model cannot be used', 'Pick another agent or check its model in Settings.'],
     // Set by this window, not the bridge: a `/plan` line whose `session.mode` request failed (MODE-12).
     'plan-mode': ['Could not switch to Plan mode', 'Nothing was sent, so try again or choose Plan from the mode menu.'],
   }

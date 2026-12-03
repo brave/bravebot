@@ -641,11 +641,11 @@ fn an_addressed_turn_is_held_against_the_model_its_definition_named() {
     let config = a_config_needing_no_sign_in();
     let mut session = Session::new("none");
     session.choose_model("the-sessions-model", &config);
-    let named = crate::state::Addressed {
+    let named = bravebot_agent::standing_definition::Addressed {
         name: "rule-reviewer".to_string(),
         model: Some("the-definitions-model".to_string()),
     };
-    let unnamed = crate::state::Addressed {
+    let unnamed = bravebot_agent::standing_definition::Addressed {
         name: "plain-reader".to_string(),
         model: None,
     };
@@ -678,7 +678,7 @@ fn addressing_a_definition_that_names_a_model_carries_that_model() {
 
     assert_eq!(
         session.take_addressing(),
-        Some(crate::state::Addressed {
+        Some(bravebot_agent::standing_definition::Addressed {
             name: "rule-reviewer".to_string(),
             model: Some(config.model_named("haiku")),
         })
@@ -861,7 +861,7 @@ fn a_definition_whose_model_names_a_service_with_no_block_runs_nothing_and_says_
 #[test]
 fn a_stopped_turn_comes_back_naming_a_definition_only_where_the_session_would_not() {
     let standing = standing();
-    let other = crate::state::Addressed {
+    let other = bravebot_agent::standing_definition::Addressed {
         name: "diff-checker".to_string(),
         model: None,
     };
@@ -1175,105 +1175,6 @@ fn an_agent_setting_naming_nothing_is_said_and_the_session_opens() {
         "the loss was not said: {said}"
     );
     let _ = std::fs::remove_dir_all(&home);
-}
-
-/// ADDRESS-13. Only a setting naming something unusable by its model ends a session, and a
-/// setting that names nothing never does.
-#[test]
-fn the_agent_setting_is_survivable_where_a_typed_name_is_not() {
-    let missing =
-        |name: &str| -> Result<(), Unusable> { Err(Unusable::Missing(format!("no {name}"))) };
-    let refused = |name: &str| -> Result<(), Unusable> {
-        Err(Unusable::Refused(format!("{name} needs a sign-in")))
-    };
-    assert_eq!(
-        settle_definition(None, None, Some("set"), |_| Ok(())),
-        Ok(Settled::Under {
-            name: "set".to_string(),
-            found: (),
-            by_setting: true
-        })
-    );
-    assert_eq!(
-        settle_definition(None, None, Some("set"), missing),
-        Ok(Settled::SettingGone {
-            name: "set".to_string(),
-            why: "no set".to_string()
-        })
-    );
-    assert_eq!(
-        settle_definition(None, None, Some("set"), refused),
-        Err("set needs a sign-in".to_string())
-    );
-    assert_eq!(
-        settle_definition(Some("typed"), None, Some("set"), missing),
-        Err("no typed".to_string()),
-        "the setting's name was tried in place of a typed one"
-    );
-}
-
-/// ADDRESS-3, ADDRESS-11. The policy both front ends share: the typed name wins and a typed
-/// miss ends the run, a recorded miss is reported and dropped, a recorded definition that
-/// exists but cannot be used ends the run, and no name tries nothing.
-#[test]
-fn the_typed_name_outranks_the_recorded_one_and_only_a_recorded_miss_is_survivable() {
-    let tried = std::cell::RefCell::new(Vec::new());
-    let missing = |name: &str| -> Result<(), Unusable> {
-        tried.borrow_mut().push(name.to_string());
-        Err(Unusable::Missing(format!("no {name}")))
-    };
-    let refused = |name: &str| -> Result<(), Unusable> {
-        tried.borrow_mut().push(name.to_string());
-        Err(Unusable::Refused(format!("{name} needs a sign-in")))
-    };
-    let found = |name: &str| -> Result<(), Unusable> {
-        tried.borrow_mut().push(name.to_string());
-        Ok(())
-    };
-
-    assert_eq!(
-        settle_definition(Some("typed"), Some("recorded"), None, found),
-        Ok(Settled::Under {
-            name: "typed".to_string(),
-            found: (),
-            by_setting: false
-        })
-    );
-    assert_eq!(tried.take(), ["typed"], "the recorded name was tried too");
-
-    assert_eq!(
-        settle_definition(Some("typed"), Some("recorded"), None, missing),
-        Err("no typed".to_string()),
-        "a typed name that matches nothing did not end the run"
-    );
-    assert_eq!(tried.take(), ["typed"]);
-
-    assert_eq!(
-        settle_definition(None, Some("recorded"), None, missing),
-        Ok(Settled::Gone {
-            name: "recorded".to_string(),
-            why: "no recorded".to_string()
-        })
-    );
-    assert_eq!(
-        settle_definition(None, Some("recorded"), None, refused),
-        Err("recorded needs a sign-in".to_string()),
-        "a recorded definition that cannot be used was dropped"
-    );
-    assert_eq!(
-        settle_definition(Some("typed"), None, None, refused),
-        Err("typed needs a sign-in".to_string())
-    );
-    tried.take();
-
-    assert_eq!(
-        settle_definition(None, None, None, found),
-        Ok(Settled::Nothing)
-    );
-    assert!(
-        tried.take().is_empty(),
-        "a name was tried where none was given"
-    );
 }
 
 /// ADDRESS-3. `/clear` begins a new record, and a session working under a definition goes on

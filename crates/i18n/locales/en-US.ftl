@@ -5274,6 +5274,28 @@ desktop-goal-failed = The goal could not be checked ({ $problem }), so it is cle
 desktop-goal-ended-unexpectedly = The goal check ended unexpectedly.
 
 
+## What the desktop window says of the agent a chat runs under (ADDRESS-3, ADDRESS-13)
+
+# The notes shown once, when a chat's first turn settles its agent. $agent is a definition's name.
+desktop-agent-standing =
+    Every turn runs under { $agent }. Type @ and a name to use another agent for one turn.
+desktop-agent-by-setting =
+    Every turn runs under { $agent }, chosen by the agent setting. Type @ and a name to use another agent for one turn, or pick one in the message box before a new chat's first turn.
+desktop-agent-gone = The agent { $agent } no longer exists, so this chat runs without an agent.
+desktop-agent-setting-gone =
+    The agent { $agent }, named by the agent setting, does not exist, so this chat runs without an agent.
+# Why a pick or a turn was refused. Nothing was sent.
+desktop-agent-missing = The agent { $agent } no longer exists. Pick another agent.
+desktop-agent-model-not-allowed =
+    { $agent } uses { $model }, which this computer's managed settings do not allow. Pick another agent.
+desktop-agent-model-retrieves =
+    { $agent } uses { $model }, which searches the web before it replies, so it is not requested. Pick another agent.
+desktop-agent-model-unconfigured =
+    { $agent } uses { $model }, and no provider named { $id } is set up. Pick another agent or add the provider in Settings.
+desktop-agent-model-needs-sign-in =
+    { $agent } uses { $model }, which needs a sign-in. Pick another agent or sign in from Settings.
+
+
 ## Being told when a file changes
 
 watch-armed =

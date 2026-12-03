@@ -636,9 +636,10 @@ fn chosen(message: &Value) -> Option<&'static str> {
 
 fn failed(failure: crate::protocol::Failure) -> (i64, String) {
     let code = match failure.code {
-        crate::protocol::ErrorCode::BadRequest | crate::protocol::ErrorCode::NotADirectory => {
-            INVALID_PARAMS
-        }
+        crate::protocol::ErrorCode::BadRequest
+        | crate::protocol::ErrorCode::NotADirectory
+        | crate::protocol::ErrorCode::AgentMissing
+        | crate::protocol::ErrorCode::AgentModelUnusable => INVALID_PARAMS,
         _ => INTERNAL,
     };
     (code, failure.message)
