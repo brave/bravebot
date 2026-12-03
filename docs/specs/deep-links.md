@@ -123,7 +123,7 @@ is where a request hides: the box shows the first rows and the person presses En
 `verified-by: bravebot_tui::app::tests::remainder::the_banner_goes_when_the_words_are_sent_or_cleared_and_stays_gone`
 `verified-by: bravebot_tui::app::tests::remainder::a_link_with_no_words_leaves_the_box_empty`
 `verified-by: bravebot_tui::app::tests::remainder::a_long_link_prompt_is_written_whole_and_not_folded`
-`verified-by: bravebot_tui::render::the_hint_line_names_the_link_and_gives_the_length_of_a_long_prompt`
+`verified-by: bravebot_tui::render::tests::the_hint_line_names_the_link_and_gives_the_length_of_a_long_prompt`
 
 <a id="LINK-5"></a>
 ### LINK-5: sent, the words are the person's, on the footing of a paste

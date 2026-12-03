@@ -426,8 +426,8 @@ says the work is finished reads as work still going.
 
 `verified-by: bravebot_tui::panel::the_plan_stays_after_the_turn_and_clear_empties_it`
 `verified-by: bravebot_tui::panel::an_empty_report_after_one_with_rows_keeps_that_plan`
-`verified-by: bravebot_tui::state::a_failed_or_stopped_turn_after_an_empty_report_keeps_its_plan`
-`verified-by: bravebot_tui::state::a_rewind_or_an_unsent_prompt_leaves_no_plan_after_an_empty_report`
+`verified-by: bravebot_tui::state::tests::a_failed_or_stopped_turn_after_an_empty_report_keeps_its_plan`
+`verified-by: bravebot_tui::state::tests::a_rewind_or_an_unsent_prompt_leaves_no_plan_after_an_empty_report`
 `verified-by: bravebot_tui::panel::a_long_plan_shows_the_rows_still_to_do_before_the_finished_ones`
 `verified-by: bravebot_tui::panel::the_rows_shown_keep_the_order_of_the_plan`
 `verified-by: bravebot_tui::panel::the_task_in_progress_is_kept_when_there_are_more_rows_still_to_do_than_room`
@@ -592,7 +592,7 @@ was declined, with how its tools stand ([SERVERS-14](mcp-servers.md#SERVERS-14),
 
 `verified-by: bravebot_tui::panel::an_mcp_alias_is_drawn_pictured_and_cut_from_the_left`
 `verified-by: bravebot_tui::panel::a_server_whose_tools_were_declined_is_not_listed_and_the_section_goes_with_the_last`
-`verified-by: bravebot_tui::state::only_the_servers_whose_tools_were_declined_are_left_out_of_the_offered_ones`
+`verified-by: bravebot_tui::state::tests::only_the_servers_whose_tools_were_declined_are_left_out_of_the_offered_ones`
 `verified-by: bravebot_tui::panel::the_sections_come_in_order_and_an_empty_one_leaves_no_heading`
 
 <a id="PANEL-15"></a>

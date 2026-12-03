@@ -331,7 +331,7 @@ the summariser does not. Without the argument they find out what was dropped on 
 `verified-by: bravebot_agent::turn::the_trail_records_that_a_focus_was_given_and_never_its_words`
 `verified-by: bravebot_tui::app::tests::commands_words::the_compact_command_carries_its_focus_verbatim`
 `verified-by: bravebot_tui::app::tests::commands_words::a_word_longer_than_compact_is_still_a_prompt`
-`verified-by: bravebot_tui::render::the_compact_command_offers_a_focus_after_its_word`
+`verified-by: bravebot_tui::render::tests::the_compact_command_offers_a_focus_after_its_word`
 
 <a id="COMPACT-14"></a>
 ### COMPACT-14: a request refused as written is answered with one compaction and sent again

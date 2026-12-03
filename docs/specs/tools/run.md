@@ -1286,9 +1286,9 @@ the job names the driver minted.
 `verified-by: bravebot_agent::exec::a_background_pipeline_with_missing_resolutions_does_not_start`
 `verified-by: bravebot_agent::turn::a_job_a_session_keeps_is_running_in_the_next_turn_and_ends_with_the_session`
 `verified-by: bravebot_agent::turn::a_delegate_handed_the_sessions_jobs_ends_what_it_starts_with_its_own_turn`
-`verified-by: bravebot_tui::state::a_kept_job_is_still_running_and_listed_in_the_next_turn`
-`verified-by: bravebot_tui::state::a_kept_jobs_session_lists_only_what_is_still_running_in_the_next_turn`
-`verified-by: bravebot_tui::state::clearing_the_session_empties_the_job_list_and_goes_on_keeping_jobs`
+`verified-by: bravebot_tui::state::tests::a_kept_job_is_still_running_and_listed_in_the_next_turn`
+`verified-by: bravebot_tui::state::tests::a_kept_jobs_session_lists_only_what_is_still_running_in_the_next_turn`
+`verified-by: bravebot_tui::state::tests::clearing_the_session_empties_the_job_list_and_goes_on_keeping_jobs`
 `verified-by: bravebot_tui::kept_jobs_tests::clearing_the_session_ends_the_program_a_kept_job_was_running`
 `verified-by: bravebot_tui::kept_jobs_tests::the_clear_command_ends_the_program_a_kept_job_was_running`
 `verified-by: bravebot_agent::turn::a_job_whose_finish_is_told_is_not_named_as_running_in_the_open_loops`
@@ -2612,11 +2612,11 @@ whenever it guessed wrong.
 `verified-by: bravebot_agent::tools::tests::arguments::a_foreground_line_with_a_redirection_in_a_substitution_is_not_offered_to_be_moved`
 `verified-by: bravebot_core::cancel::a_handoff_requested_on_one_thread_is_seen_on_another`
 `verified-by: bravebot_core::policy::moving_a_command_to_the_background_is_recorded_in_the_audit_trail`
-`verified-by: bravebot_tui::state::a_press_moves_the_turns_command_once`
-`verified-by: bravebot_tui::state::a_press_after_a_command_ends_does_not_reach_the_next_one`
-`verified-by: bravebot_tui::state::a_turn_ending_takes_the_offer_with_it`
-`verified-by: bravebot_tui::state::a_delegate_offers_nothing_to_move`
-`verified-by: bravebot_tui::state::a_delegates_call_ending_leaves_the_turns_command_movable`
+`verified-by: bravebot_tui::state::tests::a_press_moves_the_turns_command_once`
+`verified-by: bravebot_tui::state::tests::a_press_after_a_command_ends_does_not_reach_the_next_one`
+`verified-by: bravebot_tui::state::tests::a_turn_ending_takes_the_offer_with_it`
+`verified-by: bravebot_tui::state::tests::a_delegate_offers_nothing_to_move`
+`verified-by: bravebot_tui::state::tests::a_delegates_call_ending_leaves_the_turns_command_movable`
 
 <a id="RUN-26"></a>
 ### RUN-26: the person is told when a job starts, how it ended, and when the turn stops it
@@ -2666,7 +2666,7 @@ with nothing going.
 `verified-by: bravebot_tui::status::the_report_says_which_delegate_a_job_belongs_to`
 `verified-by: bravebot_tui::status::a_session_with_no_job_says_nothing_about_jobs`
 `verified-by: bravebot_tui::status::a_job_line_keeps_its_spacing_and_is_cut_by_the_columns_it_takes`
-`verified-by: bravebot_tui::state::a_job_printing_status_shaped_lines_changes_no_row_mark_or_count`
+`verified-by: bravebot_tui::state::tests::a_job_printing_status_shaped_lines_changes_no_row_mark_or_count`
 
 <a id="RUN-27"></a>
 ### RUN-27: a person may stop one job, and the planner is told it was the person
@@ -2741,16 +2741,16 @@ the wrong target, could only stop the whole turn and lose the rest of its work.
 `verified-by: bravebot_tui::jobs_command::stop_and_a_name_stops_the_turns_own_job`
 `verified-by: bravebot_tui::jobs_command::a_delegates_number_after_the_name_stops_that_delegates_job`
 `verified-by: bravebot_tui::jobs_command::anything_else_is_answered_by_saying_what_the_command_takes`
-`verified-by: bravebot_tui::state::jobs_lists_each_job_by_the_name_a_stop_takes_and_where_it_is`
-`verified-by: bravebot_tui::state::a_stop_sets_the_jobs_token_and_the_row_waits_for_the_driver`
-`verified-by: bravebot_tui::state::a_stop_reaches_the_job_of_the_delegate_it_names_and_no_other`
-`verified-by: bravebot_tui::state::a_stop_of_a_job_that_is_not_running_says_so_and_sets_nothing`
+`verified-by: bravebot_tui::state::tests::jobs_lists_each_job_by_the_name_a_stop_takes_and_where_it_is`
+`verified-by: bravebot_tui::state::tests::a_stop_sets_the_jobs_token_and_the_row_waits_for_the_driver`
+`verified-by: bravebot_tui::state::tests::a_stop_reaches_the_job_of_the_delegate_it_names_and_no_other`
+`verified-by: bravebot_tui::state::tests::a_stop_of_a_job_that_is_not_running_says_so_and_sets_nothing`
 `verified-by: bravebot_tui::app::tests::remainder::jobs_stop_typed_mid_turn_sets_the_token_of_the_job_it_names`
 `verified-by: bravebot_agent::turn::a_stop_asked_for_between_turns_ends_the_job_and_the_next_turn_says_who_stopped_it`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_between_turns_ends_the_program_and_the_row`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_during_a_turn_leaves_the_stop_to_the_turn`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_pending_when_the_turn_ends_is_carried_out_then`
-`verified-by: bravebot_tui::state::a_second_stop_with_no_turn_in_flight_is_not_refused`
+`verified-by: bravebot_tui::state::tests::a_second_stop_with_no_turn_in_flight_is_not_refused`
 
 <a id="RUN-28"></a>
 ### RUN-28: an entry in a person's list may be a pattern over variable names

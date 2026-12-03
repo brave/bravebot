@@ -542,11 +542,11 @@ the one that matched the name.
 to keep that beside the record and keep the two in step through a reopen, a fork and a rewind. The
 record is where the prompt is, and it already travels with them.
 
-`verified-by: bravebot_tui::render::a_reply_from_an_addressed_turn_is_drawn_under_the_name_the_driver_matched`
+`verified-by: bravebot_tui::render::tests::a_reply_from_an_addressed_turn_is_drawn_under_the_name_the_driver_matched`
 `verified-by: bravebot_agent::turn::the_record_keeps_which_definition_each_prompt_was_addressed_to`
 `verified-by: bravebot_agent::turn::a_record_without_an_address_still_loads_and_one_with_it_round_trips`
 `verified-by: bravebot_ui_bridge::addressing::a_turn_and_a_reopened_session_say_which_definition_was_addressed_and_whether_it_stands`
-`verified-by: bravebot_tui::state::a_resumed_reply_is_drawn_under_the_definition_its_prompt_was_addressed_to`
+`verified-by: bravebot_tui::state::tests::a_resumed_reply_is_drawn_under_the_definition_its_prompt_was_addressed_to`
 
 <a id="ADDRESS-13"></a>
 ### ADDRESS-13: the `agent` setting names the definition a session starts under, from the person's own file only

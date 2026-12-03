@@ -123,7 +123,7 @@ still records.
 `verified-by: bravebot_tui::app::tests::shell_mode::a_pasted_bang_does_not_make_the_command_private`
 `verified-by: bravebot_tui::app::tests::shell_mode::backspace_leaves_the_private_form_before_shell_mode`
 `verified-by: bravebot_tui::app::tests::shell_mode::a_private_command_leaves_the_conversation_unchanged`
-`verified-by: bravebot_tui::state::a_queued_private_line_is_taken_as_private_only`
+`verified-by: bravebot_tui::state::tests::a_queued_private_line_is_taken_as_private_only`
 `verified-by: bravebot_tui::shell_mode::the_private_form_is_drawn_with_a_doubled_marker_and_says_where_the_output_goes`
 `verified-by: bravebot_tui::shell_mode::private_output_is_drawn_and_says_it_went_no_further`
 `verified-by: bravebot_agent::shell::a_private_command_is_released_for_the_screen_and_the_trail`
@@ -202,7 +202,7 @@ never a line reconstructed from a transcript.
 that is the TUI's shell mode and nothing else.
 
 `verified-by: bravebot_tui::app::tests::shell_mode::a_pasted_line_does_not_arm_shell_mode`
-`verified-by: bravebot_tui::state::a_command_comes_back_as_words_and_not_as_a_command`
+`verified-by: bravebot_tui::state::tests::a_command_comes_back_as_words_and_not_as_a_command`
 
 <a id="SHELL-5"></a>
 ### SHELL-5: the planner gets no shell tool, ever

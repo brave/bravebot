@@ -35,7 +35,7 @@ happened.
 
 `verified-by: bravebot_core::todo::an_unknown_status_is_outstanding_work`
 `verified-by: bravebot_core::todo::outstanding_tasks_are_not_struck_whether_started_or_not`
-`verified-by: bravebot_tui::render::outstanding_tasks_are_not_struck_through`
+`verified-by: bravebot_tui::render::tests::outstanding_tasks_are_not_struck_through`
 `verified-by: bravebot_agent::tools::tests::todos::an_unrecognised_status_shows_as_outstanding`
 `verified-by: bravebot_agent::tools::tests::todos::a_task_with_no_status_or_one_that_is_not_a_string_shows_as_outstanding`
 
@@ -52,7 +52,7 @@ achieved, and leaving it unstruck would leave it reading as work still to come.
 `verified-by: bravebot_core::todo::a_cancelled_task_is_struck_through_with_its_own_marker`
 `verified-by: bravebot_core::todo::a_cancelled_task_is_not_counted_as_done`
 `verified-by: bravebot_agent::tools::tests::todos::a_cancelled_task_is_counted_apart_from_the_finished_ones`
-`verified-by: bravebot_tui::render::a_cancelled_task_is_struck_without_the_finished_colour`
+`verified-by: bravebot_tui::render::tests::a_cancelled_task_is_struck_without_the_finished_colour`
 `verified-by: bravebot_tui::panel::a_cancelled_task_in_the_panel_is_struck_and_marked_apart_from_a_done_one`
 `verified-by: bravebot_ui_bridge::wire::a_cancelled_task_crosses_as_cancelled`
 
