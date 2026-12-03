@@ -341,14 +341,17 @@ pub(super) fn for_a_person(beside: crate::tools::Beside) -> String {
     }
 
     let mut deciding = "Decide what you can decide: a choice with a conventional answer is yours, \
-         so take it and say in a line what you took."
+         so take it and say in a line what you took. Whether to do what you were asked is not a \
+         choice either: the request already settled that, so start the work instead of asking \
+         for the go-ahead it already gave you."
         .to_string();
     if beside.holds(Named::AskUser) {
         deciding.push_str(
-            " Do not ask the user anything you could find out by looking. Ask only where the \
-             readings lead to materially different work or a step is expensive to undo, and do \
-             the work the answer cannot change first. To ask, use ask_user, once, with up to \
-             four questions.",
+            " Do not ask the user anything you could find out by looking, and the same goes for \
+             anything the request already told you: asking it back wastes a round and reads as \
+             though you had not read the request. Ask only where the readings lead to \
+             materially different work or a step is expensive to undo, and do the work the \
+             answer cannot change first. To ask, use ask_user, once, with up to four questions.",
         );
     }
     paragraphs.push(deciding);
