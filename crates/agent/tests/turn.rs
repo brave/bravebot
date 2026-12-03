@@ -61227,8 +61227,8 @@ fn a_delegate_asks_for_the_effort_its_definition_named() {
 }
 
 /// The endpoint substitutes a model it will not serve rather than refusing, so a definition naming
-/// one is told so. Compared as a session's own model is: against the name that was sent, and not
-/// for the automatic name, which is answered by whichever model it routed to.
+/// one is told so. Compared as a session's own model is: against the name that was sent, and the
+/// default is compared like any other.
 #[test]
 fn a_delegate_answered_by_a_model_other_than_its_definitions_says_so() {
     let scratch = Scratch::new("delegate-model-substituted");
@@ -61311,6 +61311,7 @@ fn a_delegate_answered_by_a_model_other_than_its_definitions_says_so() {
         "typo-reader asked for a-model-the-service-does-not-hold and was answered by a different \
          model"
             .to_string(),
+        "auto-reader asked for automatic and was answered by a different model".to_string(),
     ];
     let about_models = |said: &[String]| -> Vec<String> {
         said.iter()

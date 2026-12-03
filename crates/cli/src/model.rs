@@ -493,12 +493,10 @@ pub(crate) fn model_for_this_run(named: Option<&str>, config: &Config) -> String
 /// About the model in force whatever named it: the flag, a remembered choice and the settings key
 /// all pin a model somebody expects to be answered by.
 ///
-/// Nothing where the name asks for whichever model the server picks rather than for a particular
-/// one, because resolving to a model is what that name is for. Nothing where the backend does not
-/// report the name it was asked for either, where a reply that says something else is the
-/// indirection working rather than a different model answering.
+/// Nothing where the backend does not report the name it was asked for, where a reply that says
+/// something else is the indirection working rather than a different model answering.
 pub(crate) fn model_not_served(asked: &str, comparable: bool, served: &str) -> Option<String> {
-    if !comparable || asked == bravebot_config::DEFAULT_MODEL || asked == served {
+    if !comparable || asked == served {
         return None;
     }
     Some(t!(
@@ -545,11 +543,15 @@ mod tests {
 
     /// A row of the account as the picker shows it, with the fields the question reads.
     fn an_account_row(key: &str, name: &str) -> Model {
-        let mut row = Model::automatic();
-        row.key = key.to_string();
-        row.display_name = name.to_string();
-        row.provider = Some("ChatGPT".to_string());
-        row
+        Model {
+            key: key.to_string(),
+            display_name: name.to_string(),
+            premium: false,
+            provider: Some("ChatGPT".to_string()),
+            conversation_tokens: None,
+            reads_effort: true,
+            advertised: Default::default(),
+        }
     }
 
     /// What the question put and which row an answer typed picked.
@@ -560,6 +562,20 @@ mod tests {
             which_of(&mut asking, rows, t!(chatgpt_start_heading)).map(|row| row.key.clone())
         };
         (picked, String::from_utf8(shown).expect("text"))
+    }
+
+    /// The default is a model like any other: answered by a different one, it is reported.
+    #[test]
+    fn the_default_answered_by_a_different_model_is_reported() {
+        assert!(model_not_served(bravebot_config::DEFAULT_MODEL, true, "other").is_some());
+        assert_eq!(
+            model_not_served(
+                bravebot_config::DEFAULT_MODEL,
+                true,
+                bravebot_config::DEFAULT_MODEL
+            ),
+            None
+        );
     }
 
     /// BACKEND-39: the rows are numbered from one in the order they are given, each with the name a

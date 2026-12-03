@@ -20,8 +20,7 @@ fn a_refusal_a_later_call_got_past_is_not_drawn_and_one_left_standing_is_counted
     assert!(unknown.contains("refused something"), "{unknown}");
 }
 
-/// Nothing chosen is `automatic`, whose model is resolved per request, so no entry's window is
-/// the one in force.
+/// Nothing chosen names no entry, so no entry's window is the one in force.
 #[test]
 fn nothing_chosen_has_no_advertised_window() {
     let models = [listed("claude-opus", Some(102_400))];
@@ -44,8 +43,8 @@ fn a_model_that_advertises_nothing_has_no_window() {
 }
 
 /// VET-4: what the roster lists the model in force as taking is what a picture is refused
-/// against, so it has to be that model's list. `automatic` and a model the listing leaves out
-/// claim nothing, and a claim of nothing is what lets the picture go ahead.
+/// against, so it has to be that model's list. A model the listing leaves out
+/// claims nothing, and a claim of nothing is what lets the picture go ahead.
 #[test]
 fn the_inputs_adopted_are_the_chosen_models_own() {
     let mut texts = listed("text-only", None);
@@ -133,12 +132,11 @@ fn a_run_whose_model_no_roster_describes_keeps_the_default() {
 #[test]
 fn a_schema_is_refused_only_where_the_roster_states_parameters_without_it() {
     let row = |key: &str, parameters: Option<&[&str]>| bravebot_aichat::models::Model {
-        key: key.to_string(),
         advertised: bravebot_aichat::models::Advertised {
             parameters: parameters.map(|them| them.iter().map(|it| it.to_string()).collect()),
             ..Default::default()
         },
-        ..bravebot_aichat::models::Model::automatic()
+        ..listed(key, None)
     };
     let models = [
         row("silent", None),
