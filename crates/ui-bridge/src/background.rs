@@ -46,6 +46,10 @@ fn said(refusal: Refusal) -> String {
         Refusal::Bypass => "A chat that bypasses permissions cannot continue in the background. \
                             Choose another mode first."
             .to_string(),
+        Refusal::AcceptRuns => "A chat that accepts runs cannot continue in the background, \
+                                because nobody would see the commands it ran without asking. \
+                                Choose another mode first."
+            .to_string(),
         Refusal::SandboxMoved { mode, settled } => format!(
             "This chat's sandbox mode is {}, and the background session would run in {}, which the \
              settings choose. Set the sandbox mode back to {} first.",
@@ -179,6 +183,7 @@ mod tests {
             Refusal::Unsupported,
             Refusal::Auto,
             Refusal::Bypass,
+            Refusal::AcceptRuns,
             Refusal::SandboxMoved {
                 mode: SandboxMode::Strict,
                 settled: SandboxMode::WorkspaceWrite,
@@ -196,7 +201,7 @@ mod tests {
                 "two refusals share a sentence: {sentence}"
             );
         }
-        assert!(sentences[3].contains("strict") && sentences[3].contains("workspace-write"));
+        assert!(sentences[4].contains("strict") && sentences[4].contains("workspace-write"));
     }
 
     /// BG-2, CMD-34: the bridge starts only the `bravebot` that ships beside it, which is the same

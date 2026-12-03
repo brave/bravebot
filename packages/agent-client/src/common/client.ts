@@ -164,8 +164,8 @@ class Session implements AgentSession {
   private set(next: ViewState): void {
     if (next === this.current) return
     // A view that arrives detached means the session closed, whichever attached client closed it,
-    // so it is no longer held and nothing more is routed to it.
-    if (next.ended?.reason === 'detached' && this.current?.ended === null) this.forget(this.id)
+    // so it is no longer held and nothing more is routed to it. So does a view that starts detached.
+    if (next.ended?.reason === 'detached' && (this.current === null || this.current.ended === null)) this.forget(this.id)
     this.current = next
     for (const listener of [...this.listeners]) {
       // A listener's failure is the listener's own; it must not stop other listeners or shutdown.
@@ -305,8 +305,8 @@ class Session implements AgentSession {
 /**
  * A new id for one send. The bridge refuses a send without one, and a later step reads a repeated
  * id as the same send again. It needs only to differ from the session's other sends, so the time
- * and 64 random bits are enough, and neither React Native nor this package's common code has
- * `crypto.randomUUID` to rely on.
+ * and 64 random bits are enough, and this package's common code, which runs with no Node or DOM
+ * globals, has no `crypto.randomUUID` to rely on.
  */
 function newMessageId(): string {
   const random = (): string => Math.floor(Math.random() * 2 ** 32).toString(36)
@@ -436,6 +436,11 @@ export class RpcAgentClient implements AgentClient {
     }
   }
 
+  /** Stop routing to `session`, unless the id now names a newer session of the same handle. */
+  private release(id: string, session: Session): void {
+    if (this.sessions.get(id) === session) this.sessions.delete(id)
+  }
+
   private report(message: string): void {
     isolate(() => this.onDiagnostic?.(message), () => undefined)
   }
@@ -503,7 +508,7 @@ export class RpcAgentClient implements AgentClient {
     held()
     const described = await this.describe()
     held()
-    const session = new Session(id, this.#connection, (gone) => this.sessions.delete(gone), (message) => this.report(message), described.actionTargets, described.sessionView.retainedRows ?? null)
+    const session: Session = new Session(id, this.#connection, (gone) => this.release(gone, session), (message) => this.report(message), described.actionTargets, described.sessionView.retainedRows ?? null)
     // Registered before the request, because the host sends the snapshot before its answer.
     session.attaching = true
     this.sessions.set(id, session)
@@ -527,7 +532,7 @@ export class RpcAgentClient implements AgentClient {
     let created: Session | null = null
     const opened = (outcome: Outcome): void => {
       if (!('ok' in outcome) || !isRecord(outcome.ok) || typeof outcome.ok.session !== 'string') return
-      const session = new Session(outcome.ok.session, this.#connection, (id) => this.sessions.delete(id), (message) => this.report(message), described.actionTargets, described.sessionView.retainedRows ?? null)
+      const session: Session = new Session(outcome.ok.session, this.#connection, (id) => this.release(id, session), (message) => this.report(message), described.actionTargets, described.sessionView.retainedRows ?? null)
       created = session
       this.sessions.set(session.id, session)
       const held = this.early.get(session.id) ?? []

@@ -13,7 +13,8 @@
 //!
 //! The planner selects a page from a fixed table by an exact match of its name. The name is never a
 //! path and nothing here reads a file at run time (SKILL-8). A long page is loaded one `##` section
-//! at a time, the section named the same way after a `#` (SKILL-17).
+//! at a time, the section named the same way after a `#`, and no section is longer than a page that
+//! loads whole (SKILL-17).
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -121,7 +122,9 @@ fn name_of(id: &str) -> String {
 }
 
 /// A page of at most this many characters loads whole. A longer one loads as its opening text and
-/// the list of its sections, so a question costs the section that answers it and not the page.
+/// the list of its sections, so a question costs the section that answers it and not the page. A
+/// section is held to the same size by a test, since one over it would load whole and cost as much
+/// as the page it was split from.
 const WHOLE_PAGE_LIMIT: usize = 12_000;
 
 /// One section of a page: its heading, the name it loads by, and its text from the heading to the
@@ -286,7 +289,8 @@ fn size_note(text: &str) -> String {
 /// The text of the page of this name, without its frontmatter, or `None` for any other name.
 ///
 /// A page of more than `WHOLE_PAGE_LIMIT` characters is answered with its opening text and the
-/// names of its sections. `<page name>#<section>` is the text of one section.
+/// names of its sections. `<page name>#<section>` is the text of one section, which is never
+/// more than `WHOLE_PAGE_LIMIT` characters for a published page.
 ///
 /// An exact match against the table. A name that is a traversal, a path, or one character out
 /// matches nothing, and neither does a section the page does not have.
@@ -647,17 +651,6 @@ mod tests {
     /// this is the cost of choosing a section.
     const OUTLINE_LIMIT: usize = 14_000;
 
-    /// The `##` sections of published pages that are over `WHOLE_PAGE_LIMIT` characters and so load
-    /// whole by their `#<section>` name. A section is not split further, so these are a limit of the
-    /// design. The test below fails when a page gains another or one is split, so the list is
-    /// changed on purpose.
-    const LONG_SECTIONS: [&str; 4] = [
-        "bravebot-help/customize/agents#the-keys",
-        "bravebot-help/customize/configuration#settings-json",
-        "bravebot-help/security/security#confinement",
-        "bravebot-help/using/transcript#the-mouse",
-    ];
-
     /// The text of the published page of this id, as the planner is given it.
     fn page_text(id: &str) -> &'static str {
         let page = PAGES
@@ -846,10 +839,12 @@ intro
     }
 
     /// The outline of a long page is a menu, so it has to stay small however long the page is, and
-    /// every name on it has to load the section it is on the line of and no neighbour. A section over
-    /// the whole-page limit would load whole and defeat the split; none is published.
+    /// every name on it has to load the section it is on the line of and no neighbour. A section is
+    /// not split further, so one over the whole-page limit would load whole and defeat the split. A
+    /// page that needs more is divided with another `##` heading.
     /// The regression it rejects: an outline that grows with the page, a name that loads the next
-    /// section, a section that runs on into the next one, and a `##` section too long to load whole.
+    /// section, a section that runs on into the next one, and a section too long to load whole,
+    /// which a page gains by a section growing past the limit.
     #[test]
     fn every_long_pages_outline_is_small_and_each_name_loads_exactly_its_section() {
         let mut long_pages = 0;
@@ -891,7 +886,10 @@ intro
             }
         }
         assert!(long_pages > 10, "{long_pages} long pages");
-        assert_eq!(too_long, LONG_SECTIONS);
+        assert!(
+            too_long.is_empty(),
+            "sections over {WHOLE_PAGE_LIMIT} characters: {too_long:?}"
+        );
     }
 
     /// The regression it rejects: an index that gives no size, so the planner picks a page
@@ -1290,6 +1288,36 @@ intro
         ] {
             assert!(load(wrong).is_none(), "{wrong}");
         }
+    }
+
+    /// The `::section:` route returns a heading with everything nested under it, so a section the
+    /// outline keeps small could still be loaded large through a heading above it. Every heading
+    /// below the page's title has to load within the whole-page limit, which holds when no `##`
+    /// section is over it. The title heading is the page, and a long page's whole text is what its
+    /// name does not load, so it is left out.
+    /// The regression it rejects: a `##` section over the limit, or a heading nested in one,
+    /// loading whole through its selector.
+    #[test]
+    fn no_heading_below_a_pages_title_loads_more_than_the_page_limit() {
+        let mut too_long: Vec<String> = Vec::new();
+        for page in &PAGES {
+            let base = name_of(page.id);
+            let list = load(&format!("{base}::headings")).unwrap();
+            let text = crate::skills::body_after_frontmatter(page.text);
+            for (name, heading) in list
+                .lines()
+                .filter_map(|line| line.strip_prefix("- "))
+                .zip(headings_in(text))
+            {
+                if heading.level > 1 && load(name).unwrap().chars().count() > WHOLE_PAGE_LIMIT {
+                    too_long.push(name.to_string());
+                }
+            }
+        }
+        assert!(
+            too_long.is_empty(),
+            "headings over {WHOLE_PAGE_LIMIT} characters: {too_long:?}"
+        );
     }
 
     /// The regression it rejects: the `/mcp` section of the commands page the model reads leaving

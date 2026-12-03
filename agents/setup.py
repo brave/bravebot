@@ -47,6 +47,11 @@ Usage:
     python3 agents/setup.py link    # create the links (default)
     python3 agents/setup.py list    # show source vs. linked state
     python3 agents/setup.py unlink  # remove only the links we own
+
+`--root <checkout>` makes the links in another checkout, from that checkout's `agents/`, so the
+copy of this script `make hooks` keeps in the git directory can link a worktree whose branch
+it does not run. The `post-checkout` hook does that each time a worktree is made or a branch is
+checked out, so every worktree has its links without `make init`.
 """
 
 import argparse
@@ -307,11 +312,35 @@ def _is_generated(path: Path) -> bool:
         return False
 
 
+def _inside_root(dest: Path) -> bool:
+    """Whether every directory above `dest`, with its links followed, is inside the checkout.
+
+    A branch can track a discovery directory as a symlink, `.gitignore` notwithstanding, and git
+    makes the link as it checks the branch out. A write, a link or a removal through it would land
+    wherever it points: a directory of the person's own, such as `~/.claude` or `~/.codex/agents`.
+    So nothing is written, linked or removed at a destination outside the checkout, and the
+    destination is reported.
+    """
+    try:
+        return dest.parent.resolve().is_relative_to(_ROOT.resolve())
+    except OSError:
+        return False
+
+
+def _refused(dest: Path) -> bool:
+    """Report and refuse a destination [`_inside_root`] puts outside the checkout."""
+    if _inside_root(dest):
+        return False
+    logging.error('  REFUSED %s: it leads out of %s through a link (left as-is)',
+                  dest.relative_to(_ROOT), _ROOT)
+    return True
+
+
 def _orphans() -> list[Path]:
     """Generated Codex files whose definition no longer exists, which Codex would still offer."""
     wanted = {dest for _, dest in planned_codex_agents()}
     found = _ROOT / _CODEX_AGENTS
-    if not found.is_dir():
+    if not found.is_dir() or not _inside_root(found / 'x'):
         return []
     return [path for path in sorted(found.glob('*.toml')) if path not in wanted and _is_generated(path)]
 
@@ -319,6 +348,8 @@ def _orphans() -> list[Path]:
 def _generate_one(src: Path, dest: Path) -> tuple[bool, bool]:
     """Write or refresh one Codex agent file. Returns (ok, changed) as `_link_one` does."""
     rel = dest.relative_to(_ROOT)
+    if _refused(dest):
+        return False, False
     try:
         content = render_codex_agent(src).encode('utf-8')
     except ValueError as e:
@@ -346,6 +377,8 @@ def _link_one(src: Path, dest: Path) -> tuple[bool, bool]:
     path was left alone, so a re-run with nothing to do stays silent.
     """
     rel = dest.relative_to(_ROOT)
+    if _refused(dest):
+        return False, False
 
     if dest.is_symlink():
         try:
@@ -420,10 +453,12 @@ def link(_args) -> bool:
 def unlink(_args) -> bool:
     """Remove only links pointing into agents/ and files this script wrote, never a real path."""
     for path in [dest for _, dest in planned_codex_agents()] + _orphans():
-        if _is_generated(path):
+        if _inside_root(path) and _is_generated(path):
             path.unlink()
             _log('  removed %s', path.relative_to(_ROOT))
     for src, dest in planned_links():
+        if not _inside_root(dest):
+            continue
         if dest.is_symlink():
             try:
                 if dest.resolve() != src.resolve():
@@ -489,7 +524,15 @@ def main() -> int:
                         '--quiet',
                         action='store_true',
                         help='Only log warnings and errors.')
+    parser.add_argument('--root',
+                        type=Path,
+                        help='The checkout to link, where it is not the one holding this script.')
     args = parser.parse_args()
+
+    global _ROOT, _SRC
+    if args.root is not None:
+        _ROOT = args.root.resolve()
+        _SRC = _ROOT / 'agents'
 
     logging.basicConfig(level=logging.WARNING if args.quiet else logging.INFO,
                         format='%(message)s')

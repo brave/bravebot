@@ -1398,9 +1398,9 @@ the level, the assumed ceiling of [BACKEND-41](#BACKEND-41) and the ask for argu
 status, so they are given up in that order, each only where the request is refused again without the
 one before. Each is given up only by a request that carried it, so a request that carried no level
 never records the model as refusing one, and a stated ceiling is never given up. The order keeps
-what a model does read, measured: Claude Sonnet 5 refuses the ask to show thinking and reads the
-level, so the ask goes first, where the other order would cost Sonnet its level and still be
-refused; Claude Haiku 4.5 refuses both and takes the ask for arguments, and giving that up first
+what a model does read, measured: Claude Sonnet 5 refuses a `thinking` field that carries only a
+display, 400 `thinking.type: Field required`, and reads the level, so the ask goes first, where the
+other order would cost a model like it its level and still be refused; Claude Haiku 4.5 refuses both and takes the ask for arguments, and giving that up first
 would cost it the field that keeps a long argument from being cut off and still be refused. The
 ceiling goes before the ask for arguments because, given up wrongly, it costs a model its replies
 longer than the fallback, where the ask costs it every long argument, written into a silence the
@@ -1537,7 +1537,7 @@ read as the table says.
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
 | `language`, `retentionDays` | home layer alone; any other layer naming one is ignored and reported the same way |
-| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto`, and `doctor` says so where it names it ([AUTO-1](auto-mode.md#AUTO-1)) |
+| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)) or for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)), and `doctor` says so where it names either |
 | `webSearch.keyFile`, `webSearch.env` | home layer, and the file `--settings` names; a project or local layer naming either is ignored and reported, and the rest of that layer's `webSearch` block is read as before ([WEBSEARCH-6](tools/web-search.md#WEBSEARCH-6)) |
 | `limit` | home layer, and the file `--settings` names, decide it as they would any key; a project or local layer may only narrow what they settled on (below) |
 | `updateCheck` | the same as `limit`: a project or local layer may turn it off and may not turn it on over the person's `false` |
@@ -2203,8 +2203,11 @@ is never replaced, whatever it holds.
   does not fit) records no usage for the call, and the reply is still returned.
 
 A turn sums them over its rounds, as it sums the total, and a delegate's are added to the turn that
-spawned it, and the sum is stated where any of them was. A sum of the two figures stops at the largest number a count holds, since a gateway states them and
-one may state that number.
+spawned it, and the sum is stated where any of them was. A sum of the two figures stops at the largest
+number a count holds, since a gateway states them and one may state that number. The same holds for the prompt and completion counts of a usage when two
+are added, for the total of those two, and in the Bedrock reader for the prompt, which is the sum of
+the input, cache read and cache written figures, and for the output figure shown while a reply is
+still streaming. A sum that passes the largest number neither wraps nor stops the program.
 
 **What OpenAI's own API reports.**
 
@@ -2282,9 +2285,12 @@ prompt and differ about tenfold in money and in latency. Without the split, BACK
 requirement whose effect nothing can observe, and a regression in it costs an order of magnitude
 while every figure reported stays where it was.
 
-**Summed rather than kept per round.** A turn's first round writes the prefix that its later rounds
-read back, so the round that pays and the rounds that profit are different rounds. One round's
-figure reports one or the other.
+**Summed in the totals, and stated per request in the stream.** A turn's first round writes the
+prefix that its later rounds read back, so the round that pays and the rounds that profit are
+different rounds, and one round's figure reports one or the other. The session record and the
+status panel hold the totals. The `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)) also
+holds each finished request's own input, output, cache read and cache written figures, which a
+caller reads to tell the request that wrote a prefix from the requests that read it back.
 
 **Zero is silence, not a miss.** Both figures at zero says a service that reports nothing about a
 cache exactly as much as it says a round whose cache missed, and nothing here distinguishes them.
@@ -2337,6 +2343,12 @@ says which turn it speaks for, the counts beside it being the session's.
 `verified-by: bravebot_aichat::protocol::a_cache_write_is_read_with_no_cached_figure_beside_it`
 `verified-by: bravebot_aichat::protocol::a_cache_write_not_written_as_an_unsigned_integer_reads_as_silence_and_does_not_fail_the_reply`
 `verified-by: bravebot_aichat::protocol::cache_figures_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_aichat::protocol::prompt_counts_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_aichat::protocol::completion_counts_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_aichat::protocol::a_total_of_counts_stated_at_the_largest_number_saturates`
+`verified-by: bravebot_core::spec::a_held_sum_is_never_below_a_count`
+`verified-by: bravebot_bedrock::protocol::prompt_figures_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_bedrock::lib::live_output_figure_at_the_largest_number_saturates`
 `verified-by: bravebot_aichat::protocol::a_cache_write_in_the_usage_chunk_is_what_the_stream_reports`
 `verified-by: bravebot_aichat::protocol::a_whole_reply_as_openai_sends_it_reports_the_cache_figures_it_states`
 `verified-by: bravebot_aichat::protocol::the_usage_chunk_with_no_choices_after_the_finish_reason_is_the_usage_the_stream_reports`
@@ -2366,14 +2378,14 @@ says which turn it speaks for, the counts beside it being the session's.
 `verified-by: bravebot_tui::status::a_turn_that_only_wrote_to_the_cache_does_not_report_a_read_of_zero`
 `verified-by: bravebot_tui::panel::a_zero_cache_figure_is_not_drawn`
 `verified-by: bravebot_tui::panel::a_turn_ended_before_any_request_reports_no_cache_figures`
-`verified-by: bravebot_tui::render::the_hint_line_shows_the_last_turns_cache_hit_rate`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_for_a_write_only_cache_turn`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_where_the_backend_reported_nothing`
-`verified-by: bravebot_tui::state::clearing_forgets_what_the_last_turn_read_out_of_the_cache`
-`verified-by: bravebot_tui::state::the_cache_figure_follows_which_turn_is_the_last_one`
+`verified-by: bravebot_tui::render::tests::the_hint_line_shows_the_last_turns_cache_hit_rate`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_for_a_write_only_cache_turn`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_where_the_backend_reported_nothing`
+`verified-by: bravebot_tui::state::tests::clearing_forgets_what_the_last_turn_read_out_of_the_cache`
+`verified-by: bravebot_tui::state::tests::the_cache_figure_follows_which_turn_is_the_last_one`
 `verified-by: bravebot_tui::sessions::a_rewind_point_keeps_no_cache_figure_in_the_record`
 `verified-by: bravebot_aichat::client::an_account_reply_is_read_from_its_events_and_its_cost_from_the_final_one`
-`verified-by: bravebot_tui::state::a_resumed_session_counts_the_cache_totals_of_its_record_and_leaves_the_panel_empty`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_counts_the_cache_totals_of_its_record_and_leaves_the_panel_empty`
 `verified-by: bravebot_tui::status::the_panel_says_when_the_breakpoints_were_given_up`
 `verified-by: bravebot_tui::panel::the_panel_says_when_the_breakpoints_were_given_up`
 
@@ -3884,8 +3896,9 @@ figure costs a person, which is a question about the estimate and not about the 
 ### BACKEND-46: a streamed Bedrock request asks for the model's thinking as it happens
 
 A streamed Bedrock request asks for the model's thinking to be sent as it thinks, in the field that
-service hands to the model without reading, saying how thinking is shown and never whether the model
-thinks, which stays the model's own default. A whole-reply request does not ask. The thinking that
+service hands to the model without reading, as `thinking: {"type": "adaptive", "display":
+"summarized"}`: adaptive thinking, where the model decides how much to think, shown as it goes. A
+whole-reply request does not ask. The thinking that
 arrives is handed to the caller as it arrives, for a screen to draw on request
 ([VIEW-33](terminal-transcript.md#VIEW-33)) and for nothing else: none of it becomes the reply's
 words or its record in the conversation, and a reply that carried it is as readable as one that did
@@ -3904,6 +3917,17 @@ reply only after 11.5 seconds of silence, with an empty block where the thinking
 round that sends back a tool call without the thinking before it is answered, so the thinking read
 past costs the next round nothing. Streamed only, because a whole reply arrives at once however it
 was thought.
+
+The ask names the type because a field naming only the display is refused by Claude Sonnet 5.5.
+Measured on Bedrock on 2026-12-02, one streamed request each at the level `high`: Sonnet 5.5 answered
+`thinking: {"display": "summarized"}` with 400 `thinking.type: Field required`; asked for adaptive
+thinking it sent its thinking, the first byte after 2.8 seconds and the longest gap 4.7 seconds; asked
+nothing it sent its first byte after 88.1 seconds, with a gap of 87.4 seconds. Claude Opus 5.5 took
+both forms, the longest gap 3.5 seconds without the type and 4.5 seconds with it. Claude Haiku 4.5
+refused both, the adaptive one with 400 `adaptive thinking is not supported on this model`, and is
+sent its requests without the field once it has refused. Asking every model for adaptive thinking
+makes one ask and one fallback cover all three. Asking first without the type would cost each
+Sonnet 5.5 session a refused request.
 
 `verified-by: bravebot_bedrock::protocol::the_level_and_the_ask_for_arguments_as_written_travel_together`
 `verified-by: bravebot_bedrock::lib::only_a_streamed_request_asks_to_show_thinking`
@@ -5147,9 +5171,11 @@ says nothing about the port. Refusing where the url is read puts the fault on th
 
 Where a streamed request to a Bedrock model was refused for carrying the ask to show thinking
 ([BACKEND-46](#BACKEND-46)) and the same request without it was answered, the model's name is kept
-with the time of the finding in `bedrock-refusals.json` in the state directory. The first streamed
-request to that model in a later session leaves the ask out, as a request after the finding in the
-same session does.
+with the time of the finding in `bedrock-refusals.json` in the state directory, under the key
+`adaptive_thinking_shown`. The first streamed request to that model in a later session leaves the
+ask out, as a request after the finding in the same session does. The file may also hold the key
+`thinking_shown`, which is not read, so an entry under it keeps no model off the ask, and the rest of
+the file is read as usual. The next write drops it.
 
 An entry is believed while it is less than thirty days from now, in either direction. After that the
 model is asked again, and a model that refuses again is kept again from that time. A stamp far in the
@@ -5176,10 +5202,13 @@ written readable by its user only, like the rest of the directory ([STATE-1](sta
 or waiting out the period.
 
 **Why.** An inference-profile ARN does not name the model behind it, so a model is told from another
-only by asking. Measured on Bedrock on 2026-10-28 with the field alone: Claude Opus 5.5 takes
-`thinking: {"display": "summarized"}`, and Claude Sonnet 5.5 and Claude Haiku 4.5 answer 400
-`thinking.type: Field required`. No `type` suits all three: `adaptive` turns thinking on for Sonnet,
-which BACKEND-46 never does, and Haiku refuses it. A refusal kept only for the process is paid for
+only by asking. Measured on Bedrock on 2026-12-02: Claude Opus 5.5 and Claude Sonnet 5.5 take
+`thinking: {"type": "adaptive", "display": "summarized"}`, and Claude Haiku 4.5 answers 400
+`adaptive thinking is not supported on this model`. Sonnet 5.5 refuses a `thinking` field that
+carries only a display, 400 `thinking.type: Field required`, and takes the adaptive one, so a
+refusal of a display-only field is not a reason to withhold this ask: believed, it would keep Sonnet
+off the ask for up to thirty days, and Sonnet then sends nothing while it thinks, 88 seconds in one
+measured request. That is why the key is `adaptive_thinking_shown` and `thinking_shown` is not read. A refusal kept only for the process is paid for
 again in every new process, as a refused request at the start of the session and a diagnostic log for a
 one-shot run that otherwise worked. Thirty days bounds how long a model that starts reading the ask
 goes without it, which costs the silence BACKEND-46 describes only for a model that thinks before it
@@ -5189,6 +5218,7 @@ writes.
 `verified-by: bravebot_agent::bedrock_refusals::a_refusal_is_believed_for_thirty_days_and_not_after`
 `verified-by: bravebot_agent::bedrock_refusals::a_stamp_in_the_future_is_believed_for_the_period_and_no_longer`
 `verified-by: bravebot_agent::bedrock_refusals::a_file_that_is_not_this_record_holds_nothing_and_is_replaced_by_the_next_finding`
+`verified-by: bravebot_agent::bedrock_refusals::an_entry_under_thinking_shown_keeps_no_model_off_the_adaptive_ask`
 `verified-by: bravebot_agent::bedrock_refusals::the_file_keeps_the_newest_sixty_four_models_and_none_that_expired`
 `verified-by: bravebot_bedrock::lib::a_model_an_earlier_session_found_refusing_the_ask_is_not_sent_it`
 `verified-by: bravebot_agent::bedrock_refusals::what_an_earlier_session_kept_is_put_back_before_the_request_and_not_written_again`
@@ -5281,12 +5311,21 @@ others.
 `verified-by: bravebot_tui::app::tests::backends_models::a_turn_waits_for_the_window_it_is_sized_against_for_a_bounded_time`
 
 <a id="BACKEND-65"></a>
-### BACKEND-65: a Vertex AI project with no key is signed in by the Google Cloud CLI
+### BACKEND-65: a Vertex AI project with no key is signed in by a Google sign-in held by bravebot, or by the Google Cloud CLI
 
 Where a request goes to a `google-vertex` service that a project builds ([BACKEND-49](#BACKEND-49)), at
 a Google Vertex host over `https`, and no key resolves ([BACKEND-50](#BACKEND-50)) and the block states no
-`authorization` header, bravebot asks the Google Cloud CLI for an access token with
-`gcloud auth application-default print-access-token` and sends it as `authorization: Bearer <token>`.
+`authorization` header, bravebot sends an access token as `authorization: Bearer <token>`. Where a
+Google sign-in of bravebot's own is held, which `bravebot auth login google` stores with an OAuth
+client the person gave (the Google sign-in spec, [google-sign-in.md](google-sign-in.md)), the token is
+that sign-in's access token, renewed with its refresh token before it expires, and the CLI is not
+asked. Where none is held, bravebot asks the Google Cloud CLI for a token with
+`gcloud auth application-default print-access-token`. The file decides which: a sign-in file that is
+there and cannot be read ends the request naming the sign-in and does not fall back to the CLI, since
+that would hide a damaged file behind another account. No byte of a token takes part in the choice.
+The held sign-in's token goes only where the CLI's would: the host test above is the same, so an entry
+whose `baseURL` is not a Google Vertex host, or that carries its own `authorization` header, is never
+sent it.
 A key resolves from a variable the block's `env` names, from a key stored for the block's id, from the
 file `options.keyFile` names, or from `options.apiKey`, in that order ([BACKEND-16](#BACKEND-16)). A
 key file that gives no key is no key resolving here, as an unset variable is, so the CLI token is used
@@ -5325,11 +5364,14 @@ environment is left as it is. A person whose credential file or interpreter live
 stage may write has it taken off, and `gcloud` then signs in as it would with none set.
 
 The sign-in is asked for before work starts, and only for a model this service answers
-([BACKEND-9](#BACKEND-9)): where the CLI gives no token, `gcloud auth application-default login` is run and
-each line it writes is shown as it arrives. A person can run the same sign-in by typing
-`bravebot auth login google` ([BACKEND-74](#BACKEND-74)). A CLI that is missing, or that gives no token, ends the request before
-anything is sent, naming `gcloud auth application-default login`, and the output it printed is not quoted.
-The token is in no trace, no error and no session record.
+([BACKEND-9](#BACKEND-9)): where no sign-in of bravebot's own is held and the CLI gives no token,
+`gcloud auth application-default login` is run and each line it writes is shown as it arrives. A person can run
+a sign-in by typing `bravebot auth login google` ([BACKEND-74](#BACKEND-74)). Where none is held, a CLI that is
+missing, or that gives no token, ends the request before anything is sent, naming
+`gcloud auth application-default login`, and the output it printed is not quoted. Where one is held, a renewal
+that fails ends the request with a fixed sentence chosen from the step and the class of the status, which names
+`bravebot auth login google` where signing in again is the remedy, and quotes nothing Google wrote. The token is
+in no trace, no error and no session record.
 
 **Why.** An organisation can disallow API keys for a project, and a person who is signed in with `gcloud`
 has no key to give. The CLI resolves the credential file, impersonation and refresh, which are Google's to
@@ -5376,35 +5418,66 @@ check before a turn is one more run of the program.
 `verified-by: bravebot_agent::gcloud::python_options_are_not_passed_to_gcloud_whatever_they_hold`
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_has_the_generic_code_selectors_removed_as_well`
 `verified-by: bravebot_agent::gcloud::the_sign_in_reports_each_line_the_cli_writes_and_its_failure`
+`verified-by: bravebot_agent::google::a_stored_sign_in_is_used_and_the_cli_is_not_asked`
+`verified-by: bravebot_agent::google::with_no_stored_sign_in_the_cli_is_asked_as_before`
+`verified-by: bravebot_agent::google::an_unreadable_file_is_the_sign_ins_failure_and_no_source_is_asked`
+`verified-by: bravebot_agent::google::the_file_decides_the_route_and_not_the_token`
+`verified-by: bravebot_agent::google::each_failure_is_one_closed_value_and_the_remedy_names_the_command`
+`verified-by: bravebot_agent::backend::the_held_google_token_goes_to_the_vertex_host_the_project_and_location_build`
+`verified-by: bravebot_agent::backend::the_held_google_token_never_goes_to_another_host_or_past_a_header_of_the_entrys_own`
+`verified-by: bravebot_cli::google_bearer::a_turn_takes_its_google_token_from_the_stored_sign_in_and_otherwise_from_the_cli`
 
 <a id="BACKEND-74"></a>
-### BACKEND-74: `auth login google` signs in with the Google Cloud CLI and records the project, and no key
+### BACKEND-74: `auth login google` signs in with an OAuth client the person gives, or with the Google Cloud CLI, and records the project, and no key
 
 `bravebot auth login google`, or the way picked by its number from `bravebot auth login`, signs a
-person in to Gemini on Vertex AI with the Google Cloud CLI and records the project a session then
-reaches. It is a way of its own, separate from the key typed for `google-vertex`
+person in to Gemini on Vertex AI and records the project a session then reaches. It signs in with an
+OAuth client the person gives at the prompt (the Google sign-in spec,
+[google-sign-in.md](google-sign-in.md)), or with the Google Cloud CLI where the person gives none and
+the CLI is installed. It is a way of its own, separate from the key typed for `google-vertex`
 ([CLI-18](cli.md#CLI-18)), and it stores no key.
 
-Every check that needs no answer is made before the project is asked for, and each refusal starts no
+Every check that needs no answer is made before anything is asked, in this order, and each refusal starts no
 program and writes nothing: an incognito session is refused with the failure status, because the
 project is recorded in the person's settings ([INCOG-7](incognito.md#INCOG-7)); a machine-level layer that
 names the gateways and does not name `google-vertex` is refused with the configuration status, because a
 block recorded in the person's file would not be read; no terminal on standard input and standard error
-is refused with the argument status, as is a word after the way; no state directory to write is refused
-with the failure status; and no `gcloud` on the usable part of `PATH` is refused with the failure status,
-saying where to get the Google Cloud CLI and that a key is the other route.
+is refused with the argument status, as is a word after the way; and no state directory to write is refused
+with the failure status. A missing `gcloud` is not among them, since the CLI is only one of the two ways.
 
-The project is asked for at the terminal where no block or variable configures `google-vertex`. Nothing
-typed, or the end of the input, ends the command successfully having run nothing. The project is held to
-the rule [BACKEND-49](#BACKEND-49) states, and one
-that configures no service ends the command with the argument status before the program starts. The
+The OAuth client id is then asked for, at the terminal and nowhere else: no setting, environment variable,
+model or workspace names a client, and the program ships none. The person creates a Desktop-type OAuth client
+in their own Google Cloud project and types its id. Whether it is asked for depends on two facts about the
+machine, and on nothing a reply, a page or a model said: whether `gcloud` is on the usable part of `PATH`, and
+whether `google-account.json` is held. Where `gcloud` is on `PATH` and no file is held, no client is asked for
+and the Google Cloud CLI sign-in below runs. Where `gcloud` is not on `PATH` and no file is held, the id is asked
+first, and an empty id is refused with the failure status, saying that a client of the person's own or the CLI is
+needed and that a key is the other route. Where a file is held, the client it was made under is said (its id, and
+that the secret kept with it stays) and offered: an empty answer signs in again under it with no secret asked for,
+and another id replaces it. A file that cannot be read has no client to offer, so the id is asked for and an empty
+answer is refused. A person with `gcloud` on `PATH` and no file held therefore cannot reach the own-client sign-in
+through this command. A client secret is asked for next, where an id was typed, with nothing drawn as
+it is typed, and nothing typed means none. The end of the input at the id question ends the command successfully
+having run nothing. An id or secret that is not one printable word of bounded length is refused with the
+argument status before anything is started or recorded.
+
+The project is asked for at the terminal where no block or variable configures `google-vertex`, whichever way
+signs in. Nothing typed, or the end of the input, ends the command successfully having run nothing. The project
+is held to the rule [BACKEND-49](#BACKEND-49) states, and one
+that configures no service ends the command with the argument status before the sign-in starts. The
 refusal does not repeat it. No location is asked for, and the block states `global`, which is where a
-block with none is reached. The settings file is checked to be able to take the block before the program
+block with none is reached. The settings file is checked to be able to take the block before the sign-in
 starts, so a person does not finish a browser sign-in to learn that it cannot. Where a block or
 `GOOGLE_CLOUD_PROJECT` already configures the service no project is asked for, since that configuration
 names its own and nothing would write or use the one typed, and the command goes to the sign-in.
 
-The sign-in is the one of [BACKEND-65](#BACKEND-65), started by the same function with the same fixed
+The sign-in with the person's client is OAuth with a PKCE challenge on a loopback redirect, and stores the
+access token, the refresh token and the client in `google-account.json` in the state directory, as the Google
+sign-in spec says. It prints the authorization address and the port it waits on, asks the browser opener to
+open the address, and ends at the failure status with a fixed sentence where the callback does not arrive,
+the exchange is refused, the grant lacks the scope or no refresh token comes with it.
+
+The sign-in with the CLI is the one of [BACKEND-65](#BACKEND-65), started by the same function with the same fixed
 arguments and environment. Where the CLI already gives a token no login is run and no browser opens, and
 the command says so. Otherwise `gcloud auth application-default login` runs, each line it writes is shown as
 it arrives with control characters drawn ([BACKEND-9](#BACKEND-9)), and a token is asked for again when it
@@ -5418,21 +5491,22 @@ and `options.location` and no `env`, `apiKey`, `keyFile` or `baseURL`, kept as t
 when any other entry is recorded: what the file says stays, it is flushed, and it is refused where it changed
 while the command ran. Where a block or `GOOGLE_CLOUD_PROJECT` already configures the service, the file is
 not written and the project is not asked for: a configuration where nothing resolves a key and the block
-states no `authorization` or `x-goog-api-key` header, so that a session sends the CLI's token, is said to
-name its own project and to be recorded already, and any other configuration, such as one that names a key, is
-left as it is and said to be. The next session answers a `google-vertex/google/...` model with
-the CLI's token as a bearer, as [BACKEND-65](#BACKEND-65) says, and no key is stored.
+states no `authorization` or `x-goog-api-key` header, so that a session sends the held sign-in's token or the
+CLI's, is said to name its own project and to be recorded already, and any other configuration, such as one that
+names a key, is left as it is and said to be. The next session answers a `google-vertex/google/...` model with
+the token of the sign-in as a bearer, as [BACKEND-65](#BACKEND-65) says, and no key is stored.
 
 **Why.** A person whose organisation disallows API keys, or who has `gcloud` and no key, would otherwise
 install the CLI, sign in, find the settings and write the block by hand. Sign-in and the record are one
 command so the person does not stop between them. The checks and the project come first because the
 sign-in opens a browser and waits, and a sign-in that cannot be recorded is the work a person has to repeat.
-The project is the one value a request needs that the CLI does not know, and a location is left at
+The client is the person's because the program ships no OAuth client of Google's or of Brave's. The project
+is the one value a request needs that the sign-in does not know, and a location is left at
 `global` because a block with no location is already reached there, so asking for one would add a
 question and change nothing about where requests go. A block already there is the person's own, so this
 command reads it as configuration and does not rewrite it, and does not ask for a project it would not
 use, as the gateway way asks no question where a block configures the service ([CLI-18](cli.md#CLI-18)).
-The decision whether a login is needed is the one place the output of the CLI is looked at: the
+The decision whether a CLI login is needed is the one place the output of the CLI is looked at: the
 standard output of `print-access-token` is read for whether it is one line holding no whitespace, which is
 what `decode` in `crates/agent/src/gcloud.rs` checks, and that one bit chooses between "already signed in", a
 login, and a fixed failure sentence. The bytes are cleared, never shown, never sent to a model and never
@@ -5453,23 +5527,29 @@ makes on the same output before a request.
 `verified-by: bravebot_cli::auth::a_settings_file_that_cannot_take_the_block_is_found_before_the_cli_starts`
 `verified-by: bravebot_cli::running::auth_login_google_signs_in_with_the_cli_and_records_the_project_and_no_key`
 `verified-by: bravebot_cli::running::auth_login_google_records_nothing_when_the_login_fails_or_the_project_is_refused`
-`verified-by: bravebot_cli::running::auth_login_google_says_where_to_get_the_cli_when_it_is_missing`
 `verified-by: bravebot_cli::running::auth_login_google_is_refused_without_a_terminal_and_while_incognito_before_the_cli_starts`
+`verified-by: bravebot_cli::google_sign_in::a_sign_in_with_a_client_of_the_persons_own_is_stored_with_the_client`
+`verified-by: bravebot_cli::google_sign_in::no_client_and_no_cli_is_refused_with_nothing_started`
 `verified-by: bravebot_ui_bridge::accounts_tests::the_window_draws_no_row_for_the_google_cloud_cli_sign_in_whatever_its_standing`
 `verified-by: bravebot_agent::gcloud::a_sign_in_asked_for_opens_no_browser_for_a_token_already_given_and_checks_one_after_the_login`
 `verified-by: bravebot_agent::key_entry::a_google_cloud_offer_needs_a_project_the_endpoint_can_be_built_from`
 `verified-by: bravebot_agent::backend::the_block_a_google_sign_in_records_is_answered_with_the_cli_token_and_no_key`
 
 <a id="BACKEND-75"></a>
-### BACKEND-75: `auth logout google` removes the block the sign-in recorded and ends the Google Cloud CLI's sign-in only on a typed yes
+### BACKEND-75: `auth logout google` removes the stored Google sign-in and the block the sign-in recorded, and ends the Google Cloud CLI's sign-in only on a typed yes
 
-`bravebot auth logout google` takes `provider.google-vertex` out of the person's own settings where it is
+`bravebot auth logout google` first removes the Google sign-in file `google-account.json` where one is held,
+with the OAuth client and the client secret kept in it, and says it did. This removes the copy kept here and
+ends nothing at Google: the refresh token stays valid there until the person revokes it in their Google
+account. A file that cannot be read or removed is reported in a fixed sentence and left as it is. Where no
+file is held the command says nothing was there. It then takes `provider.google-vertex` out of the person's own settings where it is
 exactly what [BACKEND-74](#BACKEND-74) writes: a project that is a valid id, `global`, and nothing else.
 Any other block is left byte for byte and the command says so. A key stored for `google-vertex` also leaves
 the block, since a session sends that key to it, and the command names `auth logout gateway google-vertex`.
 Where no such block is there the command says nothing was removed and exits successfully. A word after the
 way is refused with the argument status. It is allowed in an incognito session, since it removes what an
-earlier sign-in recorded and adds nothing.
+earlier sign-in recorded and adds nothing. The block is removed whichever way the sign-in was made, since
+the block is the same.
 
 The Google Cloud CLI's credentials are the Application Default Credentials every program on the machine
 that uses them reads, so they are not ended by default and every sentence this command says about the
@@ -5481,7 +5561,10 @@ start is the checked start of [BACKEND-65](#BACKEND-65) and [SANDBOX-30](sandbox
 nothing it writes is shown. A revoke that fails exits with the failure status in a fixed sentence and says
 the credentials may still be in place, since a non-zero exit can follow a partial revoke.
 
-**Why.** Signing out of bravebot is bravebot's own record. A person who signed in to Google once for the
+**Why.** Signing out of bravebot is bravebot's own record. The file is bravebot's to remove, and a person
+who signs out expects the refresh token and the client secret to leave the machine, so they are removed first
+and before anything that can fail. Google's record of the grant is not bravebot's to end, so the sentence says
+so. A person who signed in to Google once for the
 CLI's other uses would lose them to a logout that revoked by default, and the credentials are not
 bravebot's to end without being told to. A typed answer is the choice because the person is at the
 terminal that asked, and a word that revoked on a script's say would end credentials no turn wrote.
@@ -5494,6 +5577,8 @@ the id is sent to it, so removing it would break a sign-in this command did not 
 `verified-by: bravebot_agent::gcloud::the_revoke_is_the_application_default_credentials_command_and_reports_only_its_exit_status`
 `verified-by: bravebot_cli::running::auth_logout_google_removes_the_recorded_block_and_leaves_the_cli_sign_in`
 `verified-by: bravebot_cli::running::auth_logout_google_ends_the_cli_sign_in_only_on_a_yes`
+`verified-by: bravebot_cli::google_sign_in::status_reports_the_held_sign_in_and_logout_removes_it`
+`verified-by: bravebot_cli::running::a_sign_in_that_cannot_be_forgotten_draws_its_path_as_pictures`
 
 <a id="BACKEND-68"></a>
 ### BACKEND-68: a provider entry may narrow a fetched roster with a whitelist and a blacklist
@@ -5804,7 +5889,7 @@ cancel kills it rather than asking it to stop.
   inference-profile ARN, which includes the AWS account number, in a file only its user can read.
 
 - **Every other concession is learned again by each process.** BACKEND-63 keeps the ask to show
-  thinking, the one refusal a request to a Sonnet or Haiku model meets without anyone having chosen
+  thinking, the one refusal a request to Claude Haiku 4.5 meets without anyone having chosen
   anything. A Bedrock model that refuses the effort level, the caching or the assumed ceiling costs a
   refused request in each process, as does a refusal learned by any other client, all of which are
   kept for the process only (BACKEND-22). The level is a choice a person made and is reported as not
@@ -5838,12 +5923,14 @@ cancel kills it rather than asking it to stop.
   typed yes ([BACKEND-75](#BACKEND-75)) and names what stops working. A script has no way to ask for the
   revoke, which is `gcloud auth application-default revoke`.
 
-- **A Google sign-in that needs no Google Cloud CLI is not built.** `auth login google` needs `gcloud`
-  installed. A sign-in of the program's own, with OAuth and PKCE on a loopback redirect and a refresh
-  token kept in a file of the state directory, waits on two decisions that belong to a person: which
-  OAuth client it uses, and whether Google's terms allow a third-party program to use that client for
-  Gemini or Vertex AI requests. Nothing here settles either. What the route needs is in
-  [google-sign-in.md](../design/google-sign-in.md), and the work is tracked by
+- **The Google sign-in of bravebot's own has three open costs.** It needs no Google Cloud CLI, and its
+  behaviour is in the Google sign-in spec, [google-sign-in.md](google-sign-in.md); the reasoning is in
+  [google-sign-in.md](../design/google-sign-in.md). (1) Whether Google's terms allow a program to use an OAuth
+  client that a person created in their own Google Cloud project is unconfirmed, and nobody has read them for
+  this. (2) The desktop window draws no Google row, so a person signs in, checks and signs out of this way
+  with the command line only. (3) The client secret, where the client has one, is kept in
+  `google-account.json` beside the tokens, since the renewal presents it again. The file is private to the
+  account as the other sign-in files are, and `auth logout google` removes it. The work is tracked by
   [#4706](https://github.com/brave/bravebot/issues/4706).
 
 - **A pick that is set aside is named at every start.** The record is kept (BACKEND-47), so each
@@ -5918,15 +6005,14 @@ cancel kills it rather than asking it to stop.
   including the ones that read them.
 
 - **A model that refuses the ask to show thinking and thinks for more than two minutes before it
-  writes is cut off as a request that did not get through.** Claude Sonnet 5 and Claude Haiku 4.5
-  refuse the ask (BACKEND-46), measured on Bedrock, wanting to be told whether to think as well as
-  how, and asked nothing Sonnet at the level `high` sent nothing for 22 seconds before the start of
-  its message. The egress layer's gap bound ([NET-5](network-egress.md#NET-5)) ends such a silence
-  at two minutes, or at the gap the account's block states ([BACKEND-55](#BACKEND-55)), and a
-  reply ended before any of its body arrived is not sent again
-  ([BACKEND-37](#BACKEND-37)). Telling those models whether to think would close it, and would
-  decide for them something that is now their own default; Haiku refuses being told to decide for
-  itself. A model that refuses only a later concession, the level, the ceiling or the ask for
+  writes is cut off as a request that did not get through.** Claude Haiku 4.5 refuses the adaptive
+  ask (BACKEND-46), measured on Bedrock, and is sent no thinking field. A model asked nothing sends
+  nothing while it thinks: Claude Sonnet 5.5 at the level `high`, asked nothing, sent its first byte
+  after 88.1 seconds. The egress layer's gap bound ([NET-5](network-egress.md#NET-5)) ends such a
+  silence at two minutes, or at the gap the account's block states ([BACKEND-55](#BACKEND-55)), and
+  a reply ended before any of its body arrived is not sent again ([BACKEND-37](#BACKEND-37)). Haiku
+  refuses both forms of the ask measured, with and without the type, so no field that shows its
+  thinking is known. A model that refuses only a later concession, the level, the ceiling or the ask for
   arguments, gives up the ask to show thinking with it, since it goes first; none measured does.
   And a model that does show its thinking holds its output count still while it thinks, the
   thinking being read past rather than tallied, so the count BACKEND-45 moves stands still for as
@@ -6047,12 +6133,13 @@ cancel kills it rather than asking it to stop.
   suggests, and a miss looks identical to a service that reports nothing: the reply carries a zero
   read either way.
   Neither figure says when the last request was, so nothing can distinguish a prefix that expired
-  from one that was never established. A request does not record the time since the previous one
-  or its own read and write figures, and this is left unbuilt: a measurement run can capture them
-  outside the code, and nothing a request does depends on them.
+  from one that was never established. A request does not record the time since the previous one,
+  and nothing a request does depends on it. A request's own cache read and write figures are in the
+  `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)).
 
-  The tools entry can miss inside its lifetime for a reason that is not found, and no request
-  records its own cache read and write, so such a miss cannot be told from an entry that expired.
+  The tools entry can miss inside its lifetime for a reason that is not found. The usage event
+  holds each request's own read and write, so the request that missed is found, and no field
+  records the time since the previous request.
 
 - **The aichat endpoint Brave runs reports nothing about a cache, so BACKEND-31 measures nothing
   there.** That server does not answer `include_usage` with an OpenAI `usage` block at all: it sends

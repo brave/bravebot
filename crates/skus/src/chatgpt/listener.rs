@@ -65,15 +65,15 @@ struct Rendered {
 ///
 /// The three values the listener reads and nothing else. The code is a bearer value for the few
 /// seconds before the exchange, so it is held as a [`Secret`].
-pub(super) struct Callback {
-    pub(super) code: Option<Secret>,
+pub(crate) struct Callback {
+    pub(crate) code: Option<Secret>,
     /// The client OpenAI issued, where it is a string of the shape a client identifier has.
-    pub(super) client_id: Option<String>,
+    pub(crate) client_id: Option<String>,
 }
 
 /// Why no callback came.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Waited {
+pub(crate) enum Waited {
     /// The time bound passed.
     TimedOut,
     /// The caller's stop was set.
@@ -81,7 +81,7 @@ pub(super) enum Waited {
 }
 
 /// The listener, bound to `127.0.0.1` and nothing else.
-pub(super) struct Listener {
+pub(crate) struct Listener {
     inner: TcpListener,
     /// How long a connection has to send a complete request line.
     line_time: Duration,
@@ -89,7 +89,7 @@ pub(super) struct Listener {
 
 impl Listener {
     /// Bind `127.0.0.1` at a port the operating system chooses.
-    pub(super) fn bind() -> std::io::Result<Self> {
+    pub(crate) fn bind() -> std::io::Result<Self> {
         let inner = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
         inner.set_nonblocking(true)?;
         Ok(Self {
@@ -108,7 +108,7 @@ impl Listener {
         })
     }
 
-    pub(super) fn port(&self) -> std::io::Result<u16> {
+    pub(crate) fn port(&self) -> std::io::Result<u16> {
         Ok(self.inner.local_addr()?.port())
     }
 
@@ -116,7 +116,7 @@ impl Listener {
     ///
     /// The first callback is the only one served, and the listener closes after it. Connections are
     /// served at the same time, so one that sends nothing delays no other.
-    pub(super) fn wait(
+    pub(crate) fn wait(
         self,
         state: &Secret,
         within: Duration,

@@ -10,13 +10,12 @@
 //
 //   pnpm run build && xvfb-run -a node scripts/drive-open-loops.mjs
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { createInterface } from 'node:readline'
-import { launchWorld, makeWorld, startModelService } from './drive-world.mjs'
+import { join } from 'node:path'
+import { bridge, launchWorld, makeWorld, startModelService } from './drive-world.mjs'
 
 const shots = process.env.OPEN_LOOPS_SHOTS ?? join(tmpdir(), 'bravebot-open-loops')
 mkdirSync(shots, { recursive: true })
@@ -70,47 +69,6 @@ git('init', '--quiet')
 git('add', 'README')
 git('commit', '--quiet', '-m', 'first')
 
-/** The bridge on the world's HOME, for seeding the store before the app starts. */
-function bridge() {
-  const child = spawn(resolve('../target/debug/bravebot-rpc'), [], { env: world.env, stdio: ['pipe', 'pipe', 'ignore'] })
-  const pending = new Map()
-  const events = []
-  const waiters = []
-  let asked = 0
-  createInterface({ input: child.stdout }).on('line', (line) => {
-    const message = JSON.parse(line)
-    if (message.id !== undefined) pending.get(message.id)?.(message)
-    else {
-      events.push(message)
-      for (const waiter of [...waiters]) waiter()
-    }
-  })
-  const call = (method, params) => new Promise((done, failed) => {
-    const id = ++asked
-    const timer = setTimeout(() => failed(new Error(`${method} was never answered`)), 30000)
-    pending.set(id, (message) => {
-      clearTimeout(timer)
-      if (message.error) failed(new Error(`${method}: ${message.error.code} ${message.error.message}`))
-      else done(message.ok)
-    })
-    child.stdin.write(`${JSON.stringify({ id, method, params })}\n`)
-  })
-  const event = (wanted) => new Promise((done, failed) => {
-    const timer = setTimeout(() => failed(new Error('the turn never ended')), 30000)
-    const look = () => {
-      const at = events.findIndex(wanted)
-      if (at < 0) return
-      waiters.splice(waiters.indexOf(look), 1)
-      clearTimeout(timer)
-      done(events.splice(at, 1)[0])
-    }
-    waiters.push(look)
-    look()
-  })
-  const ended = new Promise((done) => child.once('exit', done))
-  return { call, event, close: async () => { child.stdin.end(); child.kill(); await ended } }
-}
-
 /** One turn in a new session of `directory`, approving every question; the session's record id. */
 async function takeTurn(rpc, directory, prompt) {
   const { session } = await rpc.call('session.new', { directory })
@@ -131,7 +89,7 @@ async function takeTurn(rpc, directory, prompt) {
   }
 }
 
-const rpc = bridge()
+const rpc = bridge(world.env)
 await takeTurn(rpc, world.project, LEFT_OPEN)
 await takeTurn(rpc, world.project, NOTHING_OPEN)
 await takeTurn(rpc, repository, EVERY)

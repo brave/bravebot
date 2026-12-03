@@ -929,7 +929,7 @@ fn a_bedrock_refusal_an_earlier_session_kept_is_still_honoured() {
     // Seeded as an ordinary session would have left it, past the write this mode declines.
     std::fs::write(
         scratch.home.join("bedrock-refusals.json"),
-        format!(r#"{{"thinking_shown":{{"{A_BEDROCK_MODEL}":{seconds}}}}}"#),
+        format!(r#"{{"adaptive_thinking_shown":{{"{A_BEDROCK_MODEL}":{seconds}}}}}"#),
     )
     .expect("seed a record");
 

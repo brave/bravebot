@@ -26,7 +26,7 @@ use posix as sys;
 #[cfg(windows)]
 use windows as sys;
 
-use bravebot_filetype::{SNIFF_BYTES, looks_binary};
+use bravebot_filetype::{SNIFF_BYTES, decode_text};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs::File;
@@ -116,7 +116,7 @@ fn attachable_at(parent: &File, leaf: &str) -> io::Result<()> {
     }
     let mut head = Vec::with_capacity(SNIFF_BYTES);
     file.take(SNIFF_BYTES as u64).read_to_end(&mut head)?;
-    if looks_binary(&head) {
+    if decode_text(head).is_none() {
         return Err(invalid("Not a text file"));
     }
     Ok(())
@@ -876,7 +876,9 @@ mod tests {
 
     /// An attachment is judged by the agent's binary test on its first 8 KiB and by nothing else,
     /// so a large text file goes and a file with a NUL or mostly control bytes near the top does
-    /// not.
+    /// not. The same test is `decode_text`'s (READ-3): a file under a UTF-16 byte order mark, or
+    /// one in Latin-1 with no mark at all, is attachable, and a mark followed by bytes that
+    /// decode to control characters rather than text is not.
     #[test]
     fn an_attachment_is_judged_by_its_first_bytes_and_not_its_size() {
         let f = Fixture::new();
@@ -910,6 +912,26 @@ mod tests {
         // Tabs, newlines, form feeds and carriage returns are text.
         fs::write(f.path.join("whitespace"), b"\t\n\x0c\r".repeat(50)).unwrap();
         assert!(attachment("whitespace").is_ok());
+
+        // A UTF-16 byte order mark, and no mark at all over Latin-1 bytes, are both text.
+        let mut utf16 = vec![0xFFu8, 0xFE];
+        utf16.extend(
+            "a dropped UTF-16 note"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        );
+        fs::write(f.path.join("utf16.txt"), &utf16).unwrap();
+        assert!(attachment("utf16.txt").is_ok());
+
+        fs::write(f.path.join("latin1.txt"), b"caf\xe9 au lait").unwrap();
+        assert!(attachment("latin1.txt").is_ok());
+
+        // A mark followed by bytes that decode to mostly control characters is binary under the
+        // mark the same way it would be without one.
+        let mut mark_then_binary = vec![0xFFu8, 0xFE, 1, 0];
+        mark_then_binary.extend(vec![0u8; 200]);
+        fs::write(f.path.join("utf16-then-binary"), &mark_then_binary).unwrap();
+        assert!(attachment("utf16-then-binary").is_err());
 
         fs::create_dir(f.path.join("directory")).unwrap();
         assert!(attachment("directory").is_err());

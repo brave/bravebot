@@ -70,6 +70,25 @@ socket path that an unconfined helper connects to by name on every connection, i
 how the session's other directories are held, since a check that covers every row but one names the
 row to read.
 
+**A name stored to be judged again.** A grant, a remembered answer, a session record or a setting
+that holds a name and is read back later: `Grant::directory` in `crates/agent/src/reach.rs`,
+`reopen_added_directories` in `crates/session/src/sessions.rs`, the `PathReach` rows in
+`crates/agent/src/workspace/reach.rs`, a server's declared directory in
+`crates/agent/src/servers.rs`. For each, write down three things. What the person was shown and
+agreed to. What the code judges at use, and with which refused locations. And whether the device
+and inode the name had at acceptance are compared at use. A name judged at use with fewer refused
+locations than at acceptance, with no identity compared, is a finding when something the stage
+can write sits on the path to the name. A site with the same shape as #4821 is a candidate of its
+own, one per site.
+
+**Judges that refuse different sets.** `judged_request` and `clear_of_every_refused_location` in
+`crates/sandbox/src/rules.rs` and `judged_directory` and `judged_socket` in
+`crates/sandbox/src/scope.rs` each decide which locations a grant may not reach. List every other
+function that tests a path against the credential locations, and for each say whether it also
+tests the persistence locations and, if not, whether it decides a write. `make check-refused-locations`
+lists the ones it can find and the reason each is accepted; read its exception table, and look for
+a judge that calls neither family of predicates, which the check does not see.
+
 ### What is not this lane
 
 A path comparison on text that is never opened afterwards. A name held only for display. A spelling

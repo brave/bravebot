@@ -1685,3 +1685,79 @@ fn no_thread_looks_where_no_entry_is_kept() {
 
     assert!(hooks::Watching::begin(watched).is_none());
 }
+
+/// A state directory declaring one `file-changed` entry for `moved`, whose program cannot start,
+/// and the entries read from it looking every 20 milliseconds.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_failing_entry_looked_at_quickly(scratch: &Scratch) -> hooks::FileChanged {
+    std::fs::write(scratch.path.join("moved"), "a").expect("a watched file");
+    let home = a_home_declaring(
+        &scratch.path,
+        r#"{"on": "file-changed", "path": "moved", "run": ["/nonexistent/notify"]}"#,
+    );
+    hooks::FileChanged::read(Some(&home), &scratch.path, std::time::Instant::now())
+        .looking_every(Duration::from_millis(20))
+}
+
+/// HOOK-2: no entry kept is no thread, and no sink to call.
+#[test]
+fn no_collector_begins_where_no_entry_is_kept() {
+    let scratch = Scratch::new("looking-none");
+    let watched = hooks::FileChanged::read(None, &scratch.path, std::time::Instant::now());
+
+    assert!(hooks::Looking::begin(watched, |_| {}).is_none());
+}
+
+/// HOOK-7: what a hook said reaches the sink while the looks go on, and the sink is never called
+/// with nothing. The regressions it rejects are a collector that drops what the hooks said, one
+/// that holds it until the looks stop, and one that calls the sink at every pass.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_collector_hands_what_a_hook_said_to_the_sink_and_never_an_empty_list() {
+    let scratch = Scratch::new("looking-hands");
+    let watched = a_failing_entry_looked_at_quickly(&scratch);
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let kept = std::sync::Arc::clone(&heard);
+    let looking = hooks::Looking::begin(watched, move |said| kept.lock().unwrap().push(said))
+        .expect("one entry is kept");
+
+    std::fs::write(scratch.path.join("moved"), "changed").expect("change it");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while heard.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(looking);
+
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].len(), 1, "{heard:?}");
+    assert!(heard[0][0].contains("/nonexistent/notify"), "{heard:?}");
+}
+
+/// HOOK-7: dropping it waits for the collecting thread, so the sink is not called once the drop has
+/// returned. The regression it rejects is a drop that sets the stop and leaves the thread running.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_collector_has_ended_when_it_is_dropped() {
+    let scratch = Scratch::new("looking-ends");
+    let watched = a_failing_entry_looked_at_quickly(&scratch);
+    let sink_lives = std::sync::Arc::new(());
+    let held = std::sync::Arc::clone(&sink_lives);
+    let looking = hooks::Looking::begin(watched, move |_| {
+        let _ = &held;
+    })
+    .expect("one entry is kept");
+    assert_eq!(
+        std::sync::Arc::strong_count(&sink_lives),
+        2,
+        "the thread holds the sink while it looks"
+    );
+
+    drop(looking);
+
+    assert_eq!(
+        std::sync::Arc::strong_count(&sink_lives),
+        1,
+        "the thread was still running when the drop returned"
+    );
+}

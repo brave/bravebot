@@ -34,7 +34,7 @@
 //! rather than opening it.
 
 use crate::ambient::{CanonicalHost, canonical_host};
-use crate::trust::is_absolute_key;
+use crate::trust::{CaseSource, is_absolute_key};
 use std::fmt;
 
 #[cfg(verus_keep_ghost)]
@@ -174,6 +174,13 @@ pub struct Anchors {
     /// byte, since folding it would grant a file nobody named (PERM-3). Not read where
     /// [`Anchors::folds_case`] is true.
     pub case_unknown: bool,
+    /// Where the answer to whether a directory folds case comes from, one answer for every
+    /// directory or one asked per directory. Defaults to a fixed answer that the volume keeps case.
+    /// Where it is asked, patterns are stored as written and compared one segment at a time under
+    /// the answer for the segment's directory, and [`Anchors::folds_case`] and
+    /// [`Anchors::case_unknown`] are not read for matching a path. Where it is fixed, the two
+    /// bools decide as before, and the fixed answer is not kept consistent with them.
+    pub case: CaseSource,
 }
 
 impl Anchors {
@@ -182,9 +189,22 @@ impl Anchors {
         Self::default()
     }
 
+    /// These anchors with `case` as the source of the per-directory case answer.
+    #[must_use]
+    pub fn with_case_source(mut self, case: impl Into<CaseSource>) -> Self {
+        self.case = case.into();
+        self
+    }
+
     /// Whether a rule in the list `ruling` names is read as on a volume that folds case: where the
     /// volume does, and for a rule that restricts where the caller could not tell.
+    ///
+    /// Never where the case source is asked per directory: the pattern is then kept as written and
+    /// folded one segment at a time when it is matched ([`SegmentCase`]).
     fn folds_for(&self, ruling: Ruling) -> bool {
+        if let CaseSource::Asked(_) = self.case {
+            return false;
+        }
         self.folds_case || (self.case_unknown && ruling != Ruling::Allow)
     }
 }
@@ -493,6 +513,7 @@ impl Rule {
         land: &impl Fn(&str) -> Option<String>,
         backslash_separates: bool,
         folds_case: bool,
+        asked: Option<&CaseSource>,
     ) {
         let (pattern, absolute) = match &self.pattern {
             Pattern::Relative(pattern) => (pattern, false),
@@ -526,7 +547,21 @@ impl Rule {
         let landing = key_of(&landing, backslash_separates, folds_case);
         let lands_absolute = is_absolute_key(&landing);
         let mut segments = split(&landing);
-        if lands_absolute == absolute && segments == prefix {
+        // Asked, the prefix is as written and the landing unfolded: they are the same place where
+        // each segment is the same under the answer for its directory (a rule restricts).
+        let same = match asked {
+            None => segments == prefix,
+            Some(source) => {
+                let names: Vec<&str> = segments.iter().map(String::as_str).collect();
+                let case = SegmentCase::asked(source, lands_absolute, true);
+                names.len() == prefix.len()
+                    && prefix
+                        .iter()
+                        .enumerate()
+                        .all(|(at, segment)| case.covers(segment, &names, at, false))
+            }
+        };
+        if lands_absolute == absolute && same {
             return;
         }
         segments.extend_from_slice(&pattern.segments[literal..]);
@@ -566,12 +601,13 @@ impl Rule {
         to: &[String],
         restricting: bool,
         folds_case: bool,
+        asked: Option<&CaseSource>,
     ) {
         let copies: Vec<Pattern> = std::iter::once(&self.pattern)
             .chain(&self.landed)
             .filter_map(|pattern| match pattern {
                 Pattern::Absolute(pattern)
-                    if is_under(&pattern.segments, from, restricting, folds_case) =>
+                    if is_under(&pattern.segments, from, restricting, folds_case, asked) =>
                 {
                     let mut segments = to.to_vec();
                     segments.extend_from_slice(&pattern.segments[from.len()..]);
@@ -599,14 +635,19 @@ impl Rule {
     /// tools ask about a project file by its workspace-relative name, so a rule on an ancestor of
     /// the workspace refuses nothing there unless it also holds the name the tools ask by. The
     /// copy is part of this rule and never floats.
-    fn cover_workspace(&mut self, workspace: &[String], folds_case: bool) {
+    fn cover_workspace(
+        &mut self,
+        workspace: &[String],
+        folds_case: bool,
+        asked: Option<&CaseSource>,
+    ) {
         let copies: Vec<Pattern> = std::iter::once(&self.pattern)
             .chain(&self.landed)
             .filter_map(|pattern| match pattern {
                 Pattern::Absolute(pattern) => Some(pattern),
                 _ => None,
             })
-            .flat_map(|pattern| pattern.within_workspace(workspace, folds_case))
+            .flat_map(|pattern| pattern.within_workspace(workspace, folds_case, asked))
             .map(Pattern::Relative)
             .collect();
         for copy in copies {
@@ -635,22 +676,29 @@ impl Rule {
         canonical: &str,
         folds_case: bool,
         restricting: bool,
+        asked: Option<&CaseSource>,
     ) -> bool {
         let absolute = is_absolute_key(path);
         let segments = segments_of(path);
         let canonical_segments = segments_of(canonical);
+        let case = match asked {
+            Some(source) => SegmentCase::asked(source, absolute, restricting),
+            None => SegmentCase::exact(),
+        };
         let covers = |pattern: &PathPattern, anchored: bool| {
             if anchored != absolute {
                 return false;
             }
-            if pattern.matches(&segments, restricting) {
+            if pattern.matches(&segments, restricting, &case) {
                 return true;
             }
-            restricting
+            // Asked, the comparator already reads canonical equivalence segment by segment.
+            asked.is_none()
+                && restricting
                 && (!path.is_ascii() || !pattern.is_ascii())
                 && pattern
                     .canonical(folds_case)
-                    .matches(&canonical_segments, restricting)
+                    .matches(&canonical_segments, restricting, &case)
         };
         std::iter::once(&self.pattern)
             .chain(&self.landed)
@@ -860,6 +908,8 @@ pub struct Permissions {
     /// Whether the answer could not be had, kept from the anchors. The rules that restrict were
     /// stored folded and a path is folded for them, and the rules that grant were not.
     case_unknown: bool,
+    /// The source of the per-directory case answer, kept from the anchors. Not read yet.
+    case: CaseSource,
 }
 
 impl Permissions {
@@ -905,6 +955,7 @@ impl Permissions {
             backslash_separates: anchors.backslash_separates,
             folds_case: anchors.folds_case,
             case_unknown: anchors.case_unknown,
+            case: anchors.case.clone(),
         };
         (permissions, rejected)
     }
@@ -913,6 +964,15 @@ impl Permissions {
     /// does, and where the answer could not be had. The rules in `allow` follow `folds_case` alone.
     fn restrictions_fold(&self) -> bool {
         self.folds_case || self.case_unknown
+    }
+
+    /// The case source where it is asked per directory, which patterns are then compared under one
+    /// segment at a time, and `None` where it is fixed and the two bools decide.
+    fn asked(&self) -> Option<CaseSource> {
+        match self.case {
+            CaseSource::Asked(_) => Some(self.case.clone()),
+            CaseSource::Fixed(_) => None,
+        }
     }
 
     /// Attach to each rule the reason the person gave for writing it (PERM-1).
@@ -949,6 +1009,7 @@ impl Permissions {
         let anchors = Anchors {
             backslash_separates: self.backslash_separates,
             folds_case: self.folds_case,
+            case: self.case.clone(),
             ..Anchors::none()
         };
         let mut rejected = Vec::new();
@@ -971,6 +1032,7 @@ impl Permissions {
             allow,
             backslash_separates: anchors.backslash_separates,
             folds_case: anchors.folds_case,
+            case: anchors.case.clone(),
             ..Self::default()
         };
         (limit, rejected)
@@ -1044,10 +1106,15 @@ impl Permissions {
     ///
     /// `allow` rules are left as written, since a grant covers only the spelling approved (PERM-7).
     pub fn follow_links(&mut self, land: impl Fn(&str) -> Option<String>) {
-        let (backslash_separates, folds_case) =
-            (self.backslash_separates, self.restrictions_fold());
+        let asked = self.asked();
+        // Asked, nothing is stored or keyed folded: the comparator folds a segment where its
+        // directory does.
+        let (backslash_separates, folds_case) = (
+            self.backslash_separates,
+            asked.is_none() && self.restrictions_fold(),
+        );
         for rule in self.deny.iter_mut().chain(self.ask.iter_mut()) {
-            rule.follow_links(&land, backslash_separates, folds_case);
+            rule.follow_links(&land, backslash_separates, folds_case, asked.as_ref());
         }
     }
 
@@ -1065,11 +1132,14 @@ impl Permissions {
     pub fn cover_workspace(&mut self, workspace: &str) {
         // The rules that restrict are stored folded wherever the volume could not be asked, so the
         // workspace is keyed and compared the same way, as `follow_links` and `copy_beneath` do.
-        let (backslash_separates, folds_case) =
-            (self.backslash_separates, self.restrictions_fold());
+        let asked = self.asked();
+        let (backslash_separates, folds_case) = (
+            self.backslash_separates,
+            asked.is_none() && self.restrictions_fold(),
+        );
         let segments = split(&key_of(workspace, backslash_separates, folds_case));
         for rule in self.deny.iter_mut().chain(self.ask.iter_mut()) {
-            rule.cover_workspace(&segments, folds_case);
+            rule.cover_workspace(&segments, folds_case, asked.as_ref());
         }
     }
 
@@ -1090,17 +1160,32 @@ impl Permissions {
                 split(&key_of(to, self.backslash_separates, folds_case)),
             )
         };
-        let (restricting_from, restricting_to) = keyed(self.restrictions_fold());
-        let (granting_from, granting_to) = keyed(self.folds_case);
+        let asked = self.asked();
+        let unfolded = asked.is_some();
+        let (restricting_from, restricting_to) = keyed(!unfolded && self.restrictions_fold());
+        let (granting_from, granting_to) = keyed(!unfolded && self.folds_case);
         // A rule that restricts is matched in the full fold where the volume folds case, as
         // `TrustStore::copy_beneath` copies a refusal, and a grant in the fold it is stored in.
-        let restricting_folds = self.restrictions_fold();
+        let restricting_folds = !unfolded && self.restrictions_fold();
+        let granting_folds = !unfolded && self.folds_case;
         let restricting = self.deny.iter_mut().chain(self.ask.iter_mut());
         for rule in restricting {
-            rule.copy_beneath(&restricting_from, &restricting_to, true, restricting_folds);
+            rule.copy_beneath(
+                &restricting_from,
+                &restricting_to,
+                true,
+                restricting_folds,
+                asked.as_ref(),
+            );
         }
         for rule in &mut self.allow {
-            rule.copy_beneath(&granting_from, &granting_to, false, self.folds_case);
+            rule.copy_beneath(
+                &granting_from,
+                &granting_to,
+                false,
+                granting_folds,
+                asked.as_ref(),
+            );
         }
     }
 
@@ -1117,6 +1202,15 @@ impl Permissions {
 
     /// The rule that decides [`Permissions::for_path`], and which list it is in.
     pub fn rule_for_path(&self, subject: Subject, path: &str) -> Option<(Ruling, &Rule)> {
+        // Asked per directory, the path is keyed but not folded and each segment is compared with
+        // the pattern's under the answer for its own directory.
+        if let CaseSource::Asked(_) = self.case {
+            let path = key_of(path, self.backslash_separates, false);
+            return self.deciding(|rule, restricts| {
+                rule.subject == subject
+                    && rule.covers_path(&path, "", false, restricts, Some(&self.case))
+            });
+        }
         // The path is spelled for each list as that list's rules are stored: folded for the rules
         // that restrict wherever the answer could not be had, and as the volume's answer gives for
         // the rules that grant.
@@ -1135,7 +1229,8 @@ impl Permissions {
                 true => (&restricting, self.restrictions_fold()),
                 false => (&granting, self.folds_case),
             };
-            rule.subject == subject && rule.covers_path(path, canonical, folds_case, restricts)
+            rule.subject == subject
+                && rule.covers_path(path, canonical, folds_case, restricts, None)
         })
     }
 
@@ -1636,9 +1731,10 @@ impl PathPattern {
     /// The search for a covered ancestor starts at the empty prefix, which is the root the path is
     /// held under. A pattern with no segments names that root, so `Read(./)` and `Read(//)` cover
     /// every path under it and not the root alone.
-    fn matches(&self, path: &[&str], restricting: bool) -> bool {
-        self.names(path, restricting)
-            || (restricting && (0..path.len()).any(|end| self.names(&path[..end], restricting)))
+    fn matches(&self, path: &[&str], restricting: bool, case: &SegmentCase) -> bool {
+        self.names(path, restricting, case)
+            || (restricting
+                && (0..path.len()).any(|end| self.names(&path[..end], restricting, case)))
     }
 
     /// The patterns, spelled relative to the workspace, that cover the part of the workspace this
@@ -1653,7 +1749,12 @@ impl PathPattern {
     /// pattern the workspace's segments do not fit gives nothing. A pattern whose literal prefix
     /// reaches the workspace or goes below it gives nothing here: that is the place
     /// [`Rule::follow_links`] already spells relative to the workspace.
-    fn within_workspace(&self, workspace: &[String], folds_case: bool) -> Vec<PathPattern> {
+    fn within_workspace(
+        &self,
+        workspace: &[String],
+        folds_case: bool,
+        asked: Option<&CaseSource>,
+    ) -> Vec<PathPattern> {
         let wild = |segment: &str| !self.literal && segment == "**";
         let literal_prefix = self
             .segments
@@ -1665,7 +1766,18 @@ impl PathPattern {
         }
         // Names are compared as written and in the one form every canonically equivalent
         // spelling shares, since a rule that restricts is matched both ways.
-        let fits = |segment: &str, name: &str| {
+        let names: Vec<&str> = workspace.iter().map(String::as_str).collect();
+        let fits = |segment: &str, name: &str, at: usize| {
+            if let Some(source) = asked {
+                // The pattern is as written and the workspace unfolded: a segment fits where it
+                // does under the answer for the directory the workspace's segment is in.
+                return SegmentCase::asked(source, true, true).covers(
+                    segment,
+                    &names,
+                    at,
+                    !self.literal,
+                );
+            }
             let equal = |segment: &str, name: &str| match self.literal {
                 true => segment == name,
                 false => wildcard_matches(segment, name),
@@ -1699,7 +1811,7 @@ impl PathPattern {
             }]
         };
         let mut states = vec![0];
-        for name in workspace {
+        for (at, name) in workspace.iter().enumerate() {
             if covers_everything(&states) {
                 return everything();
             }
@@ -1710,7 +1822,7 @@ impl PathPattern {
                 };
                 let after = match wild(segment) {
                     true => position,
-                    false if fits(segment, name) => position + 1,
+                    false if fits(segment, name, at) => position + 1,
                     false => continue,
                 };
                 if !next.contains(&after) {
@@ -1737,24 +1849,26 @@ impl PathPattern {
     }
 
     /// Whether this pattern names `path` itself.
-    fn names(&self, path: &[&str], restricting: bool) -> bool {
+    fn names(&self, path: &[&str], restricting: bool, case: &SegmentCase) -> bool {
         if self.literal {
+            let from = path.len().saturating_sub(self.segments.len());
             let ends_with = path.len() >= self.segments.len()
-                && path[path.len() - self.segments.len()..]
+                && self
+                    .segments
                     .iter()
-                    .zip(&self.segments)
-                    .all(|(path, name)| path == name);
+                    .enumerate()
+                    .all(|(at, name)| case.covers(name, path, from + at, false));
             let at_any_depth = self.anywhere || (restricting && self.floats_when_restricting);
             return ends_with && (at_any_depth || path.len() == self.segments.len());
         }
-        if segments_match(&self.segments, path) {
+        if segments_match(&self.segments, path, case) {
             return true;
         }
         // A restricting rule also catches the nested copy of a directory it named.
         if restricting && self.floats_when_restricting {
             let mut floated = vec!["**".to_string()];
             floated.extend(self.segments.iter().cloned());
-            return segments_match(&floated, path);
+            return segments_match(&floated, path, case);
         }
         false
     }
@@ -1788,7 +1902,8 @@ fn segments_of(path: &str) -> Vec<&str> {
 /// A letter whose upper or lower case is more than one character, such as `ß`, is left as it is:
 /// NTFS holds `claß.md` and `class.md` apart and APFS opens one as the other, and the rules are not
 /// told which. The key is the one a grant is matched in, so a grant reaches only the spellings
-/// every volume that folds case joins. A rule that restricts is also matched in the full fold
+/// [`fold_simple`](crate::trust::fold_simple) joins, which includes pairs NTFS holds apart
+/// (TRUST-2, Known costs). A rule that restricts is also matched in the full fold
 /// ([`Pattern::canonical`]), so it covers both spellings.
 fn fold(path: &str, folds: bool) -> String {
     if !folds {
@@ -1808,7 +1923,25 @@ fn fold(path: &str, folds: bool) -> String {
 ///
 /// Both are keyed, so each segment is already in the fold a grant is matched in, and the form is
 /// taken from there as [`PathPattern::canonical`] takes it for a path.
-fn is_under(segments: &[String], from: &[String], restricting: bool, folds_case: bool) -> bool {
+fn is_under(
+    segments: &[String],
+    from: &[String],
+    restricting: bool,
+    folds_case: bool,
+    asked: Option<&CaseSource>,
+) -> bool {
+    // Asked, both are as written and each segment of `from` is compared with the pattern's under
+    // the answer for the directory above it (`from` is a full path).
+    if let Some(source) = asked {
+        let names: Vec<&str> = from.iter().map(String::as_str).collect();
+        let case = SegmentCase::asked(source, true, restricting);
+        return segments.len() >= from.len()
+            && segments
+                .iter()
+                .enumerate()
+                .take(from.len())
+                .all(|(at, segment)| case.covers(segment, &names, at, false));
+    }
     if !restricting {
         return segments.starts_with(from);
     }
@@ -1820,6 +1953,91 @@ fn is_under(segments: &[String], from: &[String], restricting: bool, folds_case:
         })
 }
 
+/// How one segment of a pattern is compared with one segment of a path.
+///
+/// Without a source the segments are compared byte for byte, which is what a path folded to match
+/// a pattern stored folded needs (a fixed answer). With one, the pattern is as written and the
+/// answer for the directory the path segment is looked up in decides whether a difference of case
+/// alone is a difference.
+#[derive(Clone, Copy)]
+struct SegmentCase<'a> {
+    source: Option<&'a CaseSource>,
+    /// Whether the path is absolute, which is how the directory is spelled to the source.
+    absolute: bool,
+    /// Whether the rule is in `deny` or `ask`, which fold where the answer may fold, rather than
+    /// in `allow`, which folds only where the answer is known to.
+    restricting: bool,
+}
+
+impl<'a> SegmentCase<'a> {
+    /// Segments compared byte for byte.
+    fn exact() -> Self {
+        Self {
+            source: None,
+            absolute: false,
+            restricting: false,
+        }
+    }
+
+    /// Segments compared under the answer `source` gives for each directory.
+    fn asked(source: &'a CaseSource, absolute: bool, restricting: bool) -> Self {
+        Self {
+            source: Some(source),
+            absolute,
+            restricting,
+        }
+    }
+
+    /// The directory `path[at]` is looked up in, as a path spells it to the source.
+    fn directory(&self, path: &[&str], at: usize) -> String {
+        let joined = path[..at].join("/");
+        match self.absolute {
+            true => format!("/{joined}"),
+            false => joined,
+        }
+    }
+
+    /// Whether the pattern segment `pattern` covers `path[at]`, where `wild` says a `*` in it
+    /// stands for any text.
+    ///
+    /// Equal bytes match and nothing is asked. Otherwise the segments are compared folded, and
+    /// only where that makes them equal is the source asked, once, about the directory of
+    /// `path[at]`. A restricting rule also matches a canonically equivalent spelling without
+    /// asking (PERM-7), and matches a case fold of it where the answer restricts. A rule that
+    /// grants matches a fold of the one letter to one letter kind where the answer folds.
+    fn covers(&self, pattern: &str, path: &[&str], at: usize, wild: bool) -> bool {
+        let equal = |pattern: &str, text: &str| match wild {
+            true => wildcard_matches(pattern, text),
+            false => pattern == text,
+        };
+        let text = path[at];
+        if equal(pattern, text) {
+            return true;
+        }
+        let Some(source) = self.source else {
+            return false;
+        };
+        if self.restricting {
+            if !(pattern.is_ascii() && text.is_ascii())
+                && equal(
+                    &crate::trust::canonical_form(pattern, false),
+                    &crate::trust::canonical_form(text, false),
+                )
+            {
+                return true;
+            }
+            return equal(
+                &crate::trust::canonical_form(pattern, true),
+                &crate::trust::canonical_form(text, true),
+            ) && source.folding_in(&self.directory(path, at)).restricts();
+        }
+        equal(
+            &crate::trust::fold_simple(pattern),
+            &crate::trust::fold_simple(text),
+        ) && source.folding_in(&self.directory(path, at)).folds()
+    }
+}
+
 /// Whether a pattern's segments cover a path's, with `**` crossing directories and `*` not.
 ///
 /// Iterative, with one remembered `**` to fall back to, so a pattern full of stars costs time in
@@ -1829,7 +2047,7 @@ fn is_under(segments: &[String], from: &[String], restricting: bool, folds_case:
 ///
 /// A trailing `**` matches the directory it hangs off as well as everything under it, which is
 /// what makes `Edit(src/**)` cover `src` itself.
-fn segments_match(pattern: &[String], path: &[&str]) -> bool {
+fn segments_match(pattern: &[String], path: &[&str], case: &SegmentCase) -> bool {
     let mut p = 0;
     let mut s = 0;
     // Where to resume from if a `**` turns out to have swallowed too little.
@@ -1841,7 +2059,7 @@ fn segments_match(pattern: &[String], path: &[&str]) -> bool {
                 star = Some((p, s));
                 p += 1;
             }
-            Some(segment) if wildcard_matches(segment, path[s]) => {
+            Some(segment) if case.covers(segment, path, s, true) => {
                 p += 1;
                 s += 1;
             }
@@ -2459,6 +2677,7 @@ fn command_matches(pattern: &str, argv: &[Place], restricting: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::trust::CaseFolding;
 
     fn anchors() -> Anchors {
         Anchors {
@@ -2468,6 +2687,7 @@ mod tests {
             backslash_separates: false,
             folds_case: false,
             case_unknown: false,
+            case: CaseSource::default(),
         }
     }
 
@@ -2540,6 +2760,232 @@ mod tests {
             Permissions::parse(&owned(deny), &owned(ask), &owned(allow), anchors);
         assert_eq!(rejected, Vec::new(), "a rule in this test did not parse");
         permissions
+    }
+
+    /// Answers by exact directory key (`""` is the root); a directory not listed keeps case.
+    struct Dirs(Vec<(&'static str, CaseFolding)>);
+
+    impl crate::trust::DirectoryCase for Dirs {
+        fn folding_in(&self, directory: &str) -> CaseFolding {
+            self.0
+                .iter()
+                .find(|(key, _)| *key == directory)
+                .map_or(CaseFolding::Keeps, |(_, case)| *case)
+        }
+    }
+
+    fn asked(root: CaseFolding, child: CaseFolding) -> CaseSource {
+        CaseSource::asked(Dirs(vec![("", root), ("D", child)]))
+    }
+
+    fn segment_covers(
+        source: &CaseSource,
+        restricting: bool,
+        pattern: &str,
+        path: &[&str],
+        at: usize,
+    ) -> bool {
+        SegmentCase::asked(source, false, restricting).covers(pattern, path, at, false)
+    }
+
+    /// Rejects: the root's answer applied to the segment of a child directory.
+    #[test]
+    fn a_segment_in_a_child_that_folds_matches_under_a_root_that_keeps() {
+        let source = asked(CaseFolding::Keeps, CaseFolding::Folds);
+        for restricting in [true, false] {
+            assert!(segment_covers(
+                &source,
+                restricting,
+                "name",
+                &["D", "NAME"],
+                1
+            ));
+            assert!(!segment_covers(
+                &source,
+                restricting,
+                "d",
+                &["D", "NAME"],
+                0
+            ));
+        }
+    }
+
+    /// Rejects: the root's answer applied to the segment of a child directory.
+    #[test]
+    fn a_segment_in_a_child_that_keeps_does_not_match_under_a_root_that_folds() {
+        let source = asked(CaseFolding::Folds, CaseFolding::Keeps);
+        for restricting in [true, false] {
+            assert!(!segment_covers(
+                &source,
+                restricting,
+                "name",
+                &["D", "NAME"],
+                1
+            ));
+            assert!(segment_covers(&source, restricting, "D", &["d", "NAME"], 0));
+        }
+    }
+
+    /// An answer that could not be had folds for a rule that restricts and not for one that grants.
+    #[test]
+    fn an_unknown_answer_matches_a_segment_for_deny_and_ask_and_not_for_allow() {
+        let source = asked(CaseFolding::Keeps, CaseFolding::Unknown);
+        assert!(segment_covers(&source, true, "name", &["D", "NAME"], 1));
+        assert!(!segment_covers(&source, false, "name", &["D", "NAME"], 1));
+    }
+
+    /// Equal bytes match, and segments that differ by more than case do not, without a question.
+    #[test]
+    fn equal_bytes_match_and_other_differences_do_not_ask() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct Never(Arc<AtomicBool>);
+        impl crate::trust::DirectoryCase for Never {
+            fn folding_in(&self, _: &str) -> CaseFolding {
+                self.0.store(true, Ordering::SeqCst);
+                CaseFolding::Keeps
+            }
+        }
+        let asked = Arc::new(AtomicBool::new(false));
+        let source = CaseSource::asked(Never(Arc::clone(&asked)));
+        for restricting in [true, false] {
+            assert!(segment_covers(
+                &source,
+                restricting,
+                "name",
+                &["D", "name"],
+                1
+            ));
+            assert!(!segment_covers(
+                &source,
+                restricting,
+                "name",
+                &["D", "other"],
+                1
+            ));
+        }
+        assert!(
+            !asked.load(Ordering::SeqCst),
+            "a pair that case alone does not join was asked about"
+        );
+    }
+
+    /// Wildcard segments fold both sides under the answer for their directory.
+    #[test]
+    fn a_wildcard_segment_folds_under_the_answer_for_its_directory() {
+        let folds = asked(CaseFolding::Keeps, CaseFolding::Folds);
+        let keeps = asked(CaseFolding::Folds, CaseFolding::Keeps);
+        for restricting in [true, false] {
+            let case = |source| SegmentCase::asked(source, false, restricting);
+            assert!(case(&folds).covers("N*E", &["D", "name"], 1, true));
+            assert!(!case(&keeps).covers("N*E", &["D", "name"], 1, true));
+        }
+    }
+
+    fn read_asked(source: CaseSource, deny: &[&str], ask: &[&str], allow: &[&str]) -> Permissions {
+        read_with(&anchors().with_case_source(source), deny, ask, allow)
+    }
+
+    /// Rejects: the root's answer applied to every segment. The root keeps case and `D` folds, so
+    /// a deny or ask rule must cover `D/.ENV`; a root-only answer lets it through.
+    #[test]
+    fn a_deny_or_ask_rule_covers_another_case_in_a_directory_that_folds_under_a_root_that_keeps() {
+        let source = asked(CaseFolding::Keeps, CaseFolding::Folds);
+        for (ruling, deny, ask) in [
+            (Ruling::Deny, &["Read(D/.env)"][..], &[][..]),
+            (Ruling::Ask, &[][..], &["Read(D/.env)"][..]),
+        ] {
+            let permissions = read_asked(source.clone(), deny, ask, &[]);
+            assert_eq!(
+                permissions.for_path(Subject::Read, "D/.ENV"),
+                Decision::Ruled(ruling)
+            );
+        }
+    }
+
+    /// Rejects: the root's answer applied to every segment. The root folds and `D` keeps case, so
+    /// `D/.ENV` is another file than `D/.env` and no rule covers it; a root-only answer denies it.
+    #[test]
+    fn a_deny_rule_does_not_cover_another_case_in_a_directory_that_keeps_under_a_root_that_folds() {
+        let source = asked(CaseFolding::Folds, CaseFolding::Keeps);
+        let permissions = read_asked(source, &["Read(D/.env)"], &[], &[]);
+        assert_eq!(
+            permissions.for_path(Subject::Read, "D/.ENV"),
+            Decision::Unmatched
+        );
+        assert_eq!(
+            permissions.for_path(Subject::Read, "D/.env"),
+            Decision::Ruled(Ruling::Deny)
+        );
+    }
+
+    /// Rejects: the root's answer applied to every segment, in both directions for a grant.
+    #[test]
+    fn an_allow_rule_grants_another_case_only_in_a_directory_that_folds() {
+        let granted = |source| {
+            read_asked(source, &[], &[], &["Edit(D/Docs/**)"])
+                .for_path(Subject::Edit, "D/docs/a.md")
+        };
+        assert_eq!(
+            granted(asked(CaseFolding::Folds, CaseFolding::Keeps)),
+            Decision::Unmatched
+        );
+        assert_eq!(
+            granted(asked(CaseFolding::Keeps, CaseFolding::Folds)),
+            Decision::Ruled(Ruling::Allow)
+        );
+    }
+
+    /// Rejects: reading an answer that could not be had as folding for a grant, or as keeping for
+    /// a refusal.
+    #[test]
+    fn an_unknown_answer_for_a_directory_folds_a_deny_rule_and_not_an_allow_rule() {
+        let source = asked(CaseFolding::Keeps, CaseFolding::Unknown);
+        let denied = read_asked(source.clone(), &["Read(D/.env)"], &[], &[]);
+        assert_eq!(
+            denied.for_path(Subject::Read, "D/.ENV"),
+            Decision::Ruled(Ruling::Deny)
+        );
+        let granted = read_asked(source, &[], &[], &["Edit(D/Docs/**)"]);
+        assert_eq!(
+            granted.for_path(Subject::Edit, "D/docs/a.md"),
+            Decision::Unmatched
+        );
+    }
+
+    /// A fixed source keeps the stored-folded behaviour: the bools decide, the source is not read.
+    #[test]
+    fn a_fixed_source_matches_as_the_bools_say() {
+        let permissions = rules_on_a_volume_that_folds_case(true, &["Read(D/.env)"], &[], &[]);
+        assert_eq!(
+            permissions.for_path(Subject::Read, "d/.ENV"),
+            Decision::Ruled(Ruling::Deny)
+        );
+    }
+    /// Rejects: comparing the landing with the prefix by bytes alone, and by the root's answer
+    /// for every segment. A landing that differs from the prefix by case alone is the same place
+    /// where its directory folds (nothing is added) and another place where it keeps (a spelling
+    /// is added, and covers the landing).
+    #[test]
+    fn a_landing_in_another_case_is_followed_only_where_its_directory_keeps_case() {
+        let landed = |source: CaseSource| {
+            let mut permissions = read_asked(source, &["Read(D/.env)"], &[], &[]);
+            permissions.follow_links(|_| Some("D/.ENV".to_string()));
+            permissions.deny[0].landed.len()
+        };
+        assert_eq!(landed(asked(CaseFolding::Keeps, CaseFolding::Folds)), 0);
+        assert_eq!(landed(asked(CaseFolding::Folds, CaseFolding::Keeps)), 1);
+        let mut kept = read_asked(
+            asked(CaseFolding::Folds, CaseFolding::Keeps),
+            &["Read(D/.env)"],
+            &[],
+            &[],
+        );
+        kept.follow_links(|_| Some("D/.ENV".to_string()));
+        assert_eq!(
+            kept.for_path(Subject::Read, "D/.ENV"),
+            Decision::Ruled(Ruling::Deny)
+        );
     }
 
     /// The point of the whole module: the block in Claude Code's own documentation governs this
@@ -3808,9 +4254,35 @@ mod tests {
         }
     }
 
+    /// The one-letter fold a grant is matched in joins `\u{17f}` with `s`, `\u{131}` with `i` and the
+    /// Kelvin sign with `k`, which NTFS holds apart, so an allow rule for one name covers the other on
+    /// a volume that folds case. A volume that does not fold case keeps them apart. This is the cost
+    /// TRUST-2 records for a trust, read through the rules.
+    #[test]
+    fn an_allow_rule_covers_the_names_the_simple_fold_joins_where_the_volume_folds_case() {
+        for (written, other) in [
+            ("Edit(src/a.md)", "\u{17f}rc/a.md"),
+            ("Edit(inc/a.md)", "\u{131}nc/a.md"),
+            ("Edit(kit/a.md)", "\u{212a}it/a.md"),
+        ] {
+            let folding = rules_on_a_volume_that_folds_case(true, &[], &[], &[written]);
+            assert_eq!(
+                folding.for_path(Subject::Edit, other),
+                Decision::Ruled(Ruling::Allow),
+                "{written} no longer grants {other:?} on a volume that folds case"
+            );
+            let keeping = rules_on_a_volume_that_folds_case(false, &[], &[], &[written]);
+            assert_eq!(
+                keeping.for_path(Subject::Edit, other),
+                Decision::Unmatched,
+                "{written} grants {other:?} on a volume that keeps case"
+            );
+        }
+    }
+
     /// NTFS holds `claß.md` and `class.md` apart and APFS opens one as the other, and the rules are
-    /// not told which. A grant covers the spellings every volume that folds case joins and not the
-    /// one only full case folding joins, so `Edit(claß.md)` never reaches a `class.md` that may be
+    /// not told which. A grant covers the spellings the one-letter fold joins and not the one only
+    /// full case folding joins, so `Edit(claß.md)` never reaches a `class.md` that may be
     /// another file.
     #[test]
     fn an_allow_rule_does_not_reach_a_spelling_only_full_case_folding_joins() {
@@ -4418,6 +4890,27 @@ mod tests {
         );
     }
 
+    /// Rejects: bytes only, and the root's answer for every segment. The workspace is
+    /// `/home/Proj/x` and the rule names `/home/proj`, which differ by case alone in `/home`: the
+    /// rule covers the workspace where `/home` folds, whatever the root says, and not where it keeps.
+    #[test]
+    fn a_rule_on_an_ancestor_in_another_case_covers_the_workspace_where_its_directory_folds() {
+        let covered = |root, home| {
+            let source = CaseSource::asked(Dirs(vec![("/", root), ("/home", home)]));
+            let mut permissions = read_asked(source, &["Read(//home/proj/**)"], &[], &[]);
+            permissions.cover_workspace("/home/Proj/x");
+            permissions.for_path(Subject::Read, "src/a.rs")
+        };
+        assert_eq!(
+            covered(CaseFolding::Keeps, CaseFolding::Folds),
+            Decision::Ruled(Ruling::Deny)
+        );
+        assert_eq!(
+            covered(CaseFolding::Folds, CaseFolding::Keeps),
+            Decision::Unmatched
+        );
+    }
+
     /// PERM-7. A `deny` or `ask` rule about a place above the workspace covers the workspace under
     /// the relative name the file tools ask by, in the shapes that name an ancestor: `~/**`, `~/`,
     /// `~/*/` and `//` with the workspace at `/home/someone/proj`. A rule about the workspace's
@@ -4683,6 +5176,35 @@ mod tests {
         );
     }
 
+    /// Rejects: bytes only, and the root's answer for every segment. A rule on `/work/Repo` is
+    /// copied for the checkout of `/work/repo` where `/work` folds, root answer aside, and not where
+    /// it keeps. A grant is copied only where the directory folds (not for an unknown answer).
+    #[test]
+    fn a_rule_is_copied_for_a_checkout_in_another_case_where_its_directory_folds() {
+        let copied = |root, work, deny: &[&str], allow: &[&str]| {
+            let source = CaseSource::asked(Dirs(vec![("/", root), ("/work", work)]));
+            let mut permissions = read_asked(source, deny, &[], allow);
+            permissions.copy_beneath("/work/repo", "/state/c1");
+            (
+                permissions.for_path(Subject::Read, "/state/c1/key.pem"),
+                permissions.for_path(Subject::Edit, "/state/c1/key.pem"),
+            )
+        };
+        let deny = &["Read(//work/Repo/key.pem)"];
+        let allow = &["Edit(//work/Repo/key.pem)"];
+        let denied = Decision::Ruled(Ruling::Deny);
+        let granted = Decision::Ruled(Ruling::Allow);
+        let (keeps, folds) = (CaseFolding::Keeps, CaseFolding::Folds);
+        assert_eq!(copied(keeps, folds, deny, &[]).0, denied);
+        assert_eq!(copied(folds, keeps, deny, &[]).0, Decision::Unmatched);
+        assert_eq!(copied(keeps, folds, &[], allow).1, granted);
+        assert_eq!(copied(folds, keeps, &[], allow).1, Decision::Unmatched);
+        assert_eq!(
+            copied(keeps, CaseFolding::Unknown, deny, allow),
+            (denied, Decision::Unmatched)
+        );
+    }
+
     /// CHECKOUT-9. Only a rule written under the working directory is copied, and only to the
     /// checkout it was asked for.
     #[test]
@@ -4717,7 +5239,7 @@ mod tests {
 
     /// CHECKOUT-9, PERM-3. A rule that restricts is copied from every name the full case fold
     /// joins with the working directory, as a refusal is read, and a rule that grants only from a
-    /// name every volume that folds case joins with it, as a grant is read. A deny or ask rule
+    /// name the one-letter fold joins with it, as a grant is read. A deny or ask rule
     /// written with `class` therefore reaches a checkout of `cla\u{df}`, which APFS opens as the same
     /// directory, and an allow rule for `class` does not, which NTFS holds apart.
     #[test]
@@ -6446,6 +6968,40 @@ mod tests {
         );
     }
 
+    /// A `deny` about a file has to refuse it under every name Windows opens it by (PERM-7). This
+    /// machine's own administrative share is one: `\\localhost\C$\added\secret` and the verbatim
+    /// `\\?\UNC\localhost\C$\added\secret` open the file `C:\added\secret` names. A share on
+    /// another host, or another share of this one, is not that file and stays unmatched.
+    #[test]
+    fn a_rule_about_a_file_on_a_drive_covers_it_through_this_machines_own_share() {
+        let permissions = rules_where_a_backslash_separates(&["Read(//C:/added/**)"], &[], &[]);
+
+        for named in [
+            "\\\\localhost\\C$\\added\\secret",
+            "\\\\LOCALHOST\\c$\\added\\secret",
+            "\\\\?\\UNC\\localhost\\C$\\added\\secret",
+            "\\\\127.0.0.1\\C$\\added\\secret",
+            "//localhost/C$/added/secret",
+        ] {
+            assert_eq!(
+                permissions.for_path(Subject::Read, named),
+                Decision::Ruled(Ruling::Deny),
+                "a deny rule about C:/added did not reach '{named}'"
+            );
+        }
+        for named in [
+            "\\\\localhost\\D$\\added\\secret",
+            "\\\\otherhost\\C$\\added\\secret",
+            "\\\\localhost\\C$\\other\\secret",
+        ] {
+            assert_eq!(
+                permissions.for_path(Subject::Read, named),
+                Decision::Unmatched,
+                "a deny rule about C:/added reached '{named}', which is not that file"
+            );
+        }
+    }
+
     /// Where there are drive letters the home directory is on one, so a `~/` rule is about a full
     /// path on that drive, and so is a `/` rule about the settings directory below it. Anchored at
     /// a directory spelled any other way, the rule most people write first, the one fencing their
@@ -6459,6 +7015,7 @@ mod tests {
             backslash_separates: true,
             folds_case: false,
             case_unknown: false,
+            case: CaseSource::default(),
         };
         let permissions = read_with(
             &anchors,

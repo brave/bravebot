@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inheritedEnv, launchWorld, listening } from './drive-world.mjs'
-import { COMPOSER_NAME, approveTrust } from './drive-support.mjs'
+import { COMPOSER_NAME, approveTrust, trustQuestion } from './drive-support.mjs'
 
 const shots = process.env.PLAN_SHOTS ?? join(tmpdir(), 'bravebot-plan-task')
 mkdirSync(shots, { recursive: true })
@@ -81,7 +81,7 @@ try {
   }
 
   await page.getByRole('button', { name: 'Open project', exact: true }).click()
-  const trust = page.getByRole('dialog', { name: 'Project trust', exact: true })
+  const trust = trustQuestion(page)
   await trust.waitFor()
   await approveTrust(trust)
   await trust.waitFor({ state: 'hidden' })

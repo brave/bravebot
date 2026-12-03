@@ -805,7 +805,7 @@ fn a_resumed_session_can_still_open_the_directory_it_added() {
             asides: &[],
             trust: &trust,
             programs: &TrustedPrograms::new(),
-            directories: &workspace.added_directories(),
+            directories: &workspace.added_session_directories(),
             manifest: None,
             rewind: &[],
             checkouts: &[],
@@ -884,7 +884,7 @@ fn a_resumed_session_holds_the_directory_it_reopened_to_the_directory_it_reopene
             asides: &[],
             trust: &TrustStore::new("/work"),
             programs: &TrustedPrograms::new(),
-            directories: &workspace.added_directories(),
+            directories: &workspace.added_session_directories(),
             manifest: None,
             rewind: &[],
             checkouts: &[],
@@ -949,6 +949,244 @@ fn a_resumed_session_holds_the_directory_it_reopened_to_the_directory_it_reopene
     );
 }
 
+/// SANDBOX-18. A record holds the device and inode of each added directory, and a resume reopens
+/// the directory only where its name still leads there. The name was moved aside and a link to
+/// another directory put in its place between the sessions, so the resume is told so, opens
+/// nothing, and gives no stage a row for where the link leads. The fault it rejects: a resume that
+/// opens whatever the recorded name resolves to now and records that as the directory.
+#[cfg(unix)]
+#[test]
+fn a_directory_relinked_since_is_reported_on_resume_and_not_reopened() {
+    let scratch = Scratch::new("added-directory-relinked");
+    let notes = scratch.project.parent().unwrap().join("relinked-notes");
+    let elsewhere = scratch.project.parent().unwrap().join("relinked-elsewhere");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("secret.md"), "not yours").unwrap();
+
+    let mut workspace = Workspace::new(&scratch.project).unwrap();
+    let added = workspace.add_directory(notes.to_str().unwrap()).unwrap();
+
+    let mut handle = Handle::begin(&scratch.project, Front::Terminal, bravebot_stamp::BUILD);
+    handle.save(
+        "hold my notes",
+        Standing {
+            history: None,
+            conversation: &a_conversation().snapshot(),
+            turns: 1,
+            tokens: 10,
+            split: Default::default(),
+            spend: &BTreeMap::new(),
+            timing: &BTreeMap::new(),
+            model: None,
+            todos: &BTreeMap::new(),
+            asides: &[],
+            trust: &TrustStore::new("/work"),
+            programs: &TrustedPrograms::new(),
+            directories: &workspace.added_session_directories(),
+            manifest: None,
+            rewind: &[],
+            checkouts: &[],
+            touched: None,
+            answered_by_mode: false,
+        },
+    );
+    let record = sessions::load(&scratch.project, handle.id()).unwrap();
+
+    // Between the sessions, as a stage or another process of the account could.
+    std::fs::rename(&added, notes.with_extension("aside")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &added).unwrap();
+
+    let mut resumed = Workspace::new(&scratch.project).unwrap();
+    let said = record.reopen_added_directories(&mut resumed);
+
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains(&added.display().to_string()),
+        "the line does not say which directory: {said:?}"
+    );
+    assert!(
+        resumed.added_directories().is_empty(),
+        "a name that leads elsewhere now was reopened"
+    );
+    assert_eq!(
+        resumed.session_directories().len(),
+        1,
+        "a name that leads elsewhere now is a session directory (only the working directory is one)"
+    );
+
+    let step = bravebot_core::command::Step {
+        program: "cat".to_string(),
+        resolved: "/bin/cat".into(),
+        started_as: "/bin/cat".into(),
+        args: Vec::new(),
+        matched: Vec::new(),
+        environment: Vec::new(),
+        expansions: Vec::new(),
+        routes: Vec::new(),
+    };
+    let policy = bravebot_agent::confine::Confinement::here(
+        std::iter::once(resumed.root().to_path_buf())
+            .chain(resumed.added_directories())
+            .collect(),
+        None,
+        None,
+    )
+    .unwrap()
+    .with_session_directories(&resumed.session_directories())
+    .policy(&step, resumed.root(), &[]);
+    let led_to = elsewhere.canonicalize().unwrap();
+    let writes = |path: &Path| policy.writable.iter().any(|row| row.path == path);
+    assert!(writes(resumed.root()), "no row for the working directory");
+    assert!(!writes(&added), "a row for the relinked name");
+    assert!(!writes(&led_to), "a row for where the link led");
+    assert!(!policy.readable.contains(&added), "a read row for the name");
+    assert!(
+        !policy.readable.contains(&led_to),
+        "a read row for where the link led"
+    );
+}
+
+/// TRUST-9, SANDBOX-18. A rule the session recorded for an added directory is restored only with
+/// the directory. The name was moved aside and a link to another directory put in its place, so
+/// the resume does not reopen it, and the rule recorded under that name must not come back: it
+/// would vouch for files nothing can open, and for the link target if it were added later. The rule
+/// for a directory that is reopened, and the one for the project itself, are restored as before.
+/// The fault it rejects: a trust map that restores every recorded rule whether or not the
+/// directory it was about reopened.
+#[cfg(unix)]
+#[test]
+fn a_rule_for_a_directory_that_was_not_reopened_is_not_restored() {
+    let scratch = Scratch::new("added-directory-rule-withdrawn");
+    let beside = scratch.project.parent().unwrap();
+    let kept = beside.join("rule-kept-notes");
+    let relinked = beside.join("rule-relinked-notes");
+    let elsewhere = beside.join("rule-relinked-elsewhere");
+    for directory in [&kept, &relinked, &elsewhere] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+
+    let mut workspace = Workspace::new(&scratch.project).unwrap();
+    let kept_at = workspace.add_directory(kept.to_str().unwrap()).unwrap();
+    let relinked_at = workspace.add_directory(relinked.to_str().unwrap()).unwrap();
+    let in_kept = kept_at.join("todo.md").display().to_string();
+    let in_relinked = relinked_at.join("todo.md").display().to_string();
+
+    let mut trust = TrustStore::new("/work");
+    trust.trust(".");
+    trust.trust(&kept_at.display().to_string());
+    trust.trust(&relinked_at.display().to_string());
+
+    let mut handle = Handle::begin(&scratch.project, Front::Terminal, bravebot_stamp::BUILD);
+    handle.save(
+        "read my notes",
+        Standing {
+            history: None,
+            conversation: &a_conversation().snapshot(),
+            turns: 1,
+            tokens: 10,
+            split: Default::default(),
+            spend: &BTreeMap::new(),
+            timing: &BTreeMap::new(),
+            model: None,
+            todos: &BTreeMap::new(),
+            asides: &[],
+            trust: &trust,
+            programs: &TrustedPrograms::new(),
+            directories: &workspace.added_session_directories(),
+            manifest: None,
+            rewind: &[],
+            checkouts: &[],
+            touched: None,
+            answered_by_mode: false,
+        },
+    );
+    let record = sessions::load(&scratch.project, handle.id()).unwrap();
+    let before = record.trust_map(&record.directory).unwrap();
+    assert!(before.is_trusted(&in_kept), "the control: recorded");
+    assert!(before.is_trusted(&in_relinked), "the control: recorded");
+
+    std::fs::rename(&relinked_at, relinked.with_extension("aside")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &relinked_at).unwrap();
+
+    let mut resumed = Workspace::new(&scratch.project).unwrap();
+    let said = record.reopen_added_directories(&mut resumed);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains(&relinked_at.display().to_string()));
+
+    let map = record.trust_map(&record.directory).unwrap();
+    assert!(
+        !map.is_trusted(&in_relinked),
+        "a rule for a directory that was not reopened came back"
+    );
+    assert!(
+        !map.is_trusted(&elsewhere.join("todo.md").display().to_string()),
+        "the link target is vouched for"
+    );
+    assert!(
+        map.is_trusted(&in_kept),
+        "the rule for the directory that was reopened is gone"
+    );
+    assert!(map.is_trusted("."), "the project's own rule is gone");
+}
+
+/// SANDBOX-18. A record written before identities were kept names the directory and nothing to
+/// compare it with, so a resume does not reopen it and says so, as it does for any directory it
+/// cannot open. A resume asks nothing, so it cannot ask again.
+#[cfg(unix)]
+#[test]
+fn a_record_with_no_identity_for_a_directory_does_not_reopen_it() {
+    let scratch = Scratch::new("added-directory-no-identity");
+    let notes = scratch.project.parent().unwrap().join("older-notes");
+    std::fs::create_dir_all(&notes).unwrap();
+
+    let mut workspace = Workspace::new(&scratch.project).unwrap();
+    let added = workspace.add_directory(notes.to_str().unwrap()).unwrap();
+
+    let mut handle = Handle::begin(&scratch.project, Front::Terminal, bravebot_stamp::BUILD);
+    handle.save(
+        "hold my notes",
+        Standing {
+            history: None,
+            conversation: &a_conversation().snapshot(),
+            turns: 1,
+            tokens: 10,
+            split: Default::default(),
+            spend: &BTreeMap::new(),
+            timing: &BTreeMap::new(),
+            model: None,
+            todos: &BTreeMap::new(),
+            asides: &[],
+            trust: &TrustStore::new("/work"),
+            programs: &TrustedPrograms::new(),
+            directories: &workspace.added_session_directories(),
+            manifest: None,
+            rewind: &[],
+            checkouts: &[],
+            touched: None,
+            answered_by_mode: false,
+        },
+    );
+    let mut record = sessions::load(&scratch.project, handle.id()).unwrap();
+    assert_eq!(record.directories, vec![added.display().to_string()]);
+    record.directory_identities.clear();
+
+    let mut resumed = Workspace::new(&scratch.project).unwrap();
+    let said = record.reopen_added_directories(&mut resumed);
+
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains(&added.display().to_string()),
+        "the line does not say which directory: {said:?}"
+    );
+    assert!(resumed.added_directories().is_empty());
+    assert_eq!(
+        resumed.session_directories().len(),
+        1,
+        "only the working directory is a session directory"
+    );
+}
+
 /// MODE-4, TRUST-6. A record written by a sitting that had bypass on gives back neither the map
 /// nor the directories it opened, and says so on the record; the same save without bypass gives
 /// both back. The fault it rejects: `save` writing the live map and directories as a person's
@@ -984,7 +1222,7 @@ fn a_record_written_under_bypass_restores_no_trust_and_no_directory() {
                 asides: &[],
                 trust: &trust,
                 programs: &TrustedPrograms::new(),
-                directories: &workspace.added_directories(),
+                directories: &workspace.added_session_directories(),
                 manifest: None,
                 rewind: &[],
                 checkouts: &[],
@@ -1061,7 +1299,7 @@ fn a_directory_that_has_gone_since_is_reported_on_resume() {
             asides: &[],
             trust: &TrustStore::new("/work"),
             programs: &TrustedPrograms::new(),
-            directories: &workspace.added_directories(),
+            directories: &workspace.added_session_directories(),
             manifest: None,
             rewind: &[],
             checkouts: &[],
@@ -1126,7 +1364,10 @@ fn a_second_path_to_a_tree_is_reported_on_resume_and_not_reopened() {
             asides: &[],
             trust: &TrustStore::new("/work"),
             programs: &TrustedPrograms::new(),
-            directories: &[a.clone(), b.clone()],
+            directories: &[
+                bravebot_agent::ScratchDirectory::observed(a.clone()).unwrap(),
+                bravebot_agent::ScratchDirectory::observed(b.clone()).unwrap(),
+            ],
             manifest: None,
             rewind: &[],
             checkouts: &[],
@@ -5106,7 +5347,11 @@ mod preserved_history {
     #[test]
     fn a_named_file_that_cannot_be_read_is_named_with_its_reason_in_the_failure_line() {
         // (what the person typed, the file to make for it, its bytes, the reason said)
-        let cases: [(&str, Option<&str>, &[u8], &str); 5] = [
+        //
+        // A named file decodes the way `read_file` shows a page (READ-3): Latin-1, like UTF-16
+        // and UTF-32, becomes context rather than a refusal, so no case here is bytes that decode
+        // as one of those. Only bytes `decode_text` itself refuses still fail this read.
+        let cases: [(&str, Option<&str>, &[u8], &str); 4] = [
             (
                 "nothing-here.txt",
                 None,
@@ -5124,12 +5369,6 @@ mod preserved_history {
                 Some("picture.bin"),
                 &[0, 159, 146, 150, 0, 1, 2],
                 "is not a text file",
-            ),
-            (
-                "latin.txt",
-                Some("latin.txt"),
-                b"caf\xe9 au lait, caf\xe9 noir",
-                "other than UTF-8",
             ),
             ("../outside.txt", None, b"", "is not a file in this project"),
         ];

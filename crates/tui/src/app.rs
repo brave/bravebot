@@ -1762,6 +1762,7 @@ pub fn run(
     crate::theme::sense_no_color();
     crate::indicator::sense_no_motion();
     crate::blocks::sense();
+    crate::depth::sense();
 
     // Read before the takeover, which is where capture is asked for, and again with the rest of the
     // settings once the session exists: the file is small and the session is built after the
@@ -2010,6 +2011,7 @@ fn handed_to_the_background(
         Refusal::Unsupported => t!(bg_unsupported).to_string(),
         Refusal::Auto => t!(session_bg_auto).to_string(),
         Refusal::Bypass => t!(session_bg_bypass).to_string(),
+        Refusal::AcceptRuns => t!(session_bg_accept_runs).to_string(),
         Refusal::SandboxMoved { mode, settled } => t!(
             session_bg_sandbox_moved,
             mode = mode.name(),
@@ -2914,6 +2916,82 @@ fn start_the_session<T>(
     Ok(())
 }
 
+/// The files a person asked to have a command run for, and the files a plugin's `file-changed` hook
+/// names, looked at on a thread of their own until the returned [`Watching`] is dropped (HOOK-2).
+///
+/// Read from `directory`, the one the session opened in, as the session moments are. The one
+/// construction, used where the interface begins and again after a `/plugin` command changed what
+/// the plugins carry ([`after_a_plugin_command`]). Each build takes the first look at every file, so
+/// a file that changed between two builds is not reported as a change.
+fn watch_files(
+    home: Option<&Path>,
+    directory: &Path,
+    account: &bravebot_agent::chatgpt::AccountSession,
+) -> Option<bravebot_agent::hooks::Watching> {
+    bravebot_agent::hooks::Watching::begin(
+        bravebot_agent::hooks::FileChanged::read(home, directory, Instant::now()).with_plugins(
+            home,
+            account.clone(),
+            Instant::now(),
+        ),
+    )
+}
+
+/// What the interface holds that was read from the plugins, brought up to date after a `/plugin`
+/// command that changed something (PLUGIN-7, PLUGIN-9, PLUGIN-11).
+///
+/// The watcher reads each plugin's `file-changed` hooks once, with the tree digest the record held
+/// then. It is built again, and the old one is dropped, which stops its thread (HOOK-2). Where a
+/// plugin's files changed, what the session answered about its hooks is dropped first, so each hook
+/// is asked about again. Which changes drop them is decided in the agent, where the desktop Plugins
+/// page asks the same question ([`bravebot_agent::plugin_hooks::Answers::after_plugin_change`]); the
+/// commands that only flip the enabled flag leave the answers (PLUGIN-11).
+///
+/// What is compared is the command's own result, and the name it carries is one the plugin
+/// commands accepted as a plugin's name. A name that matched nothing drops nothing.
+fn after_a_plugin_command(
+    changed: Option<&crate::plugin_command::Changed>,
+    home: Option<&Path>,
+    directory: &Path,
+    account: &bravebot_agent::chatgpt::AccountSession,
+    watching: &mut Option<bravebot_agent::hooks::Watching>,
+) {
+    let Some(changed) = changed else {
+        return;
+    };
+    account
+        .plugin_hook_answers()
+        .after_plugin_change(&changed.plugin, changed.change);
+    // The old watcher is dropped when it is replaced, which tells its thread to stop.
+    *watching = watch_files(home, directory, account);
+}
+
+/// `/plugin <argument>`: carry out the command, then bring up to date what the interface read from
+/// the plugins before it ran ([`after_a_plugin_command`]). The one place the five commands that
+/// change a plugin pass through, so each of them does both.
+///
+/// `directory` is the workspace root now, which a relative path typed after `/plugin add` is read
+/// from. `opened_in` is the directory the session opened in, which the watcher is built for again,
+/// so a `/cd` does not move where a plugin's relative `file-changed` path is read (HOOK-2).
+fn plugin_command<A: bravebot_agent::plugins::Asker + ?Sized>(
+    session: &mut Session,
+    home: Option<&Path>,
+    directory: &Path,
+    opened_in: &Path,
+    argument: &str,
+    asker: &mut A,
+    watching: &mut Option<bravebot_agent::hooks::Watching>,
+) {
+    let changed = crate::plugin_command::run(session, home, directory, argument, asker);
+    after_a_plugin_command(
+        changed.as_ref(),
+        home,
+        opened_in,
+        session.account_session(),
+        watching,
+    );
+}
+
 /// Whether a question about a plugin's `file-changed` entry may be put now: the box holds no draft,
 /// so a key typed into it is never taken as the answer, and the Sessions screen is not what is on
 /// the screen. The event loop needs a real terminal, so this is the condition it tests, named so a
@@ -2967,18 +3045,13 @@ fn event_loop(
     // The files a person asked to have a command run for, looked at from here until the interface is
     // left (HOOK-2). Read from the directory the session opened in, as the session moments are. A
     // plugin's entries are watched too, and each is asked about at the first change that would run
-    // it.
-    let watching = bravebot_agent::hooks::Watching::begin(
-        bravebot_agent::hooks::FileChanged::read(
-            bravebot_agent::home::directory().as_deref(),
-            workspace.root(),
-            Instant::now(),
-        )
-        .with_plugins(
-            bravebot_agent::home::directory().as_deref(),
-            session.account_session().clone(),
-            Instant::now(),
-        ),
+    // it. The directory is kept, since a `/plugin` command builds the watcher again for it after a
+    // `/cd` has moved the root.
+    let opened_in = workspace.root().to_path_buf();
+    let mut watching = watch_files(
+        bravebot_agent::home::directory().as_deref(),
+        &opened_in,
+        session.account_session(),
     );
 
     // Drawn when something has changed rather than on every pass. A drag arrives as a stream of
@@ -3185,7 +3258,7 @@ fn event_loop(
             }
             Action::Reach(argument) => held.reach(&argument),
             Action::Mcp(argument) => held.mcp(terminal, &argument, skip_permissions),
-            Action::Plugin(argument) => held.plugin(terminal, &argument),
+            Action::Plugin(argument) => held.plugin(terminal, &opened_in, &argument, &mut watching),
             Action::ListCheckouts => held.list_checkouts(),
             Action::Unfinished => held.session.report_unfinished(held.workspace),
             Action::ListMemories => held.list_memories(),
@@ -4028,3 +4101,7 @@ mod suspend_tests;
 #[cfg(all(test, unix))]
 #[path = "session_moments_tests.rs"]
 mod session_moments_tests;
+
+#[cfg(all(test, unix))]
+#[path = "plugin_watch_tests.rs"]
+mod plugin_watch_tests;

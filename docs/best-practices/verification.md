@@ -37,10 +37,14 @@ A function marked `external_body` is assumed rather than proved. A new one is na
 request, with the reason Verus cannot read it, and is small enough to check by eye.
 
 A pull request labelled `proof-weakened` has its job summary list every contract removed or
-changed, assumption added, mutation removed and survivor added, and every edit to `spec.rs` or the
-checks. Read each against the description, which says why it is right: a contract changed to say
-more, or an assumption that is the `format!` or `clone` a proof could not read, is fine, and one the
-description does not account for is a weakening to send back.
+changed, mutation removed, and assumption or survivor added where the base had a proof. Read each
+against the description, which says why it is right: a contract changed to say more is fine, and one
+the description does not account for is a weakening to send back.
+
+A pull request labelled `proof-assumes` adds an assumption or a survivor on code the base had no
+contract for. Check each assumed `ensures` against the body it stands for: an `external_body`
+wrapper for the `format!`, `chars` or `clone` a proof could not read is fine where its `ensures`
+says exactly what the call returns, and one that says more is a proof of nothing to send back.
 
 A new entry in `verify/survivors.txt` is a change to a contracted function that Verus still
 verifies. Read its reason against the change: one that makes a gate stricter, or that changes

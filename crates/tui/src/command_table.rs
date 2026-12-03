@@ -1079,18 +1079,11 @@ fn complete(
     (shared != typed).then(|| format!("{command} {shared}"))
 }
 
-/// The argument given to `command`, if that is what the line is.
+/// The argument given to `command`, if that is what the line is (CMD-2).
 ///
-/// `None` for anything else, so a prompt that merely mentions the word is still a prompt, and so is
-/// a longer word that happens to start with it. The bare command with no argument is `Some("")`,
-/// which the caller answers by saying what it needs rather than silently doing nothing.
+/// The grammar is [`bravebot_core::slash_word::argument_to`], which the editor dispatch reads too.
 pub(crate) fn argument_to<'a>(line: &'a str, command: &str) -> Option<&'a str> {
-    let rest = line.trim().strip_prefix(command)?;
-    if rest.is_empty() {
-        return Some("");
-    }
-    // A following character that is not a space means a longer word, not this command.
-    rest.strip_prefix(' ').map(str::trim)
+    bravebot_core::slash_word::argument_to(line, command)
 }
 
 /// What the words typed after `/effort` ask for (CMD-35).
@@ -1151,8 +1144,7 @@ fn row_typed(line: &str) -> Option<Command> {
         .into_iter()
         .find(|command| match argument_to(line, command.name) {
             Some(argument) => {
-                !command.argument.is_empty()
-                    || argument.is_empty()
+                bravebot_core::slash_word::is_the_command(argument, !command.argument.is_empty())
                     || is_the_word_a_command_takes(command.name, argument)
             }
             None => false,

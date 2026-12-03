@@ -1,6 +1,6 @@
 /**
  * A client program for `bravebot-host` that a person or a test types commands into: the host test
- * client of stage 5a. Its standard input and output are the channel the host made for it, so it
+ * client. Its standard input and output are the channel the host made for it, so it
  * takes its commands from `--input` (the terminal by default) and writes what it sees to standard
  * error, each line starting with `host-client NAME:`.
  *

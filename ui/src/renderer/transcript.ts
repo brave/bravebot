@@ -30,6 +30,7 @@ import type {
   ManifestError,
   ManifestRequest,
   OutputRequest,
+  PluginHookRequest,
   RunRequest,
   Said,
   ServerRequest,
@@ -110,6 +111,8 @@ export type Entry = (
       id: string
       request: ConfirmRequest
       decision: 'approve' | 'reject' | null
+      /** The words the person sent with a plain yes or no (PROMPT-12), if they wrote any. */
+      note?: string
     }
   /**
    * A pipeline awaiting a decision, or the record of one already made.
@@ -124,6 +127,8 @@ export type Entry = (
       request: RunRequest
       decision: 'approve' | 'reject' | null
       remember: boolean
+      /** The words the person sent with a plain yes or no (PROMPT-12), if they wrote any. */
+      note?: string
     }
   /** A command's output awaiting a decision about whether the planner may read it. */
   | {
@@ -201,11 +206,13 @@ export type Entry = (
    * A call to an MCP server's tool, awaiting a decision. `remember` is the third answer: yes,
    * and stop asking about this tool in this project.
    */
-  | { kind: 'mcp-call'; id: string; request: McpCallRequest; decision: 'approve' | 'reject' | null; remember: boolean }
+  | { kind: 'mcp-call'; id: string; request: McpCallRequest; decision: 'approve' | 'reject' | null; remember: boolean; note?: string }
   /** A remote MCP server whose reply pointed somewhere else, awaiting a decision about moving it. */
   | { kind: 'mcp-move'; id: string; request: McpMoveRequest; decision: 'approve' | 'reject' | null }
   /** Hosts a confined program asked for that the allowed-hosts list does not cover, awaiting a decision. */
   | { kind: 'host'; id: string; request: HostRequest; decision: 'approve' | 'reject' | null }
+  /** A hook a plugin carries, awaiting a decision about running it. */
+  | { kind: 'plugin-hook'; id: string; request: PluginHookRequest; decision: 'approve' | 'reject' | null }
   /** What starting the session's MCP servers came to. */
   | { kind: 'mcp-started'; id: string; started: McpStarted }
   /**
@@ -590,6 +597,7 @@ export const askedMcpTools = (request: McpToolsRequest): Entry => ({ kind: 'mcp-
 export const askedMcpCall = (request: McpCallRequest): Entry => ({ kind: 'mcp-call', id: nextId(), request, decision: null, remember: false })
 export const askedMcpMove = (request: McpMoveRequest): Entry => ({ kind: 'mcp-move', id: nextId(), request, decision: null })
 export const askedHost = (request: HostRequest): Entry => ({ kind: 'host', id: nextId(), request, decision: null })
+export const askedPluginHook = (request: PluginHookRequest): Entry => ({ kind: 'plugin-hook', id: nextId(), request, decision: null })
 export const mcpStarted = (started: McpStarted): Entry => ({ kind: 'mcp-started', id: nextId(), started })
 export const planAsked = (text: string): Entry => ({ kind: 'plan-task', id: nextId(), text })
 export const planReplied = (text: string, record: string | null): Entry => ({ kind: 'plan-reply', id: nextId(), text, record })
@@ -712,6 +720,7 @@ export const REPLY = {
   'mcp-call': 'mcp-call.reply',
   'mcp-move': 'mcp-move.reply',
   host: 'host.reply',
+  'plugin-hook': 'plugin-hook.reply',
 } as const
 
 /** Which kinds of question a person can answer with a yes or a no. */
@@ -751,14 +760,44 @@ export function decide(
   request: number,
   decision: 'approve' | 'reject',
   remember = false,
+  note?: string,
 ): Entry[] {
+  const standing = decision === 'approve' && remember
+  // A note goes only with a plain yes or no (PROMPT-6, PROMPT-12), and only a write, a run and
+  // a call take one, so it is kept on nothing else.
+  const sent = standing ? undefined : sentNote(note)
+  const noted = sent === undefined ? {} : { note: sent }
   return entries.map((entry) =>
     isAsking(entry) && unanswered(entry) && entry.kind === kind && entry.request.request === request
-      ? entry.kind === 'run' || entry.kind === 'mcp-server' || entry.kind === 'mcp-call'
-        ? { ...entry, decision, remember: decision === 'approve' && remember }
-        : { ...entry, decision }
+      ? entry.kind === 'run' || entry.kind === 'mcp-call'
+        ? { ...entry, decision, remember: standing, ...noted }
+        : entry.kind === 'mcp-server'
+          ? { ...entry, decision, remember: standing }
+          : entry.kind === 'confirm'
+            ? { ...entry, decision, ...noted }
+            : { ...entry, decision }
       : entry,
   )
+}
+
+/**
+ * The note to send with an answer, or `undefined` when there is none.
+ *
+ * A blank note is no note. The words go as typed; the bridge tidies them (PROMPT-12).
+ */
+export const sentNote = (note: string | undefined): string | undefined =>
+  note !== undefined && note.trim() !== '' ? note : undefined
+
+/** The params of a yes-or-no reply. `note` is in them only when there is one to send. */
+export const replyParams = (
+  session: string,
+  request: number,
+  decision: 'approve' | 'reject',
+  remember: boolean,
+  note?: string,
+): { session: string; request: number; decision: 'approve' | 'reject'; remember: boolean; note?: string } => {
+  const sent = sentNote(note)
+  return { session, request, decision, remember, ...(sent === undefined ? {} : { note: sent }) }
 }
 
 /**
@@ -906,6 +945,7 @@ export function searchableText(entry: Entry): string {
     case 'mcp-call': return [entry.request.name, ...entry.request.arguments.map((argument) => `${argument.name} ${argument.value}`)].join(' ')
     case 'mcp-move': return [entry.request.alias, entry.request.declared, entry.request.destination].join(' ')
     case 'host': return entry.request.hosts.join(' ')
+    case 'plugin-hook': return [entry.request.plugin, entry.request.moment, ...entry.request.argv].join(' ')
     case 'mcp-started': return [...entry.started.servers, ...entry.started.notes].join(' ')
     case 'plan-ended': return [entry.ended.problem ?? '', entry.ended.attempt?.plan ?? '', ...(entry.ended.attempt?.steps ?? [])].join(' ')
     case 'vouch': return [entry.request.path, entry.request.preview].join(' ')

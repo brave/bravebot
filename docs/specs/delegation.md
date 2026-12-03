@@ -45,7 +45,7 @@ lands.
 
 | | |
 |---|---|
-| Tools | its kind's, which are what its capabilities reach, and a way to delegate only above the bottom of the tree |
+| Tools | its parent's list, as built when the delegate was spawned ([DELEGATE-35](#DELEGATE-35)); what it may call is what its capabilities reach, and a way to delegate only above the bottom of the tree. A call outside that is refused at dispatch |
 | Memory | none of its parent's exchange: it begins with the task it was given, and, where its definition keeps a memory, with where that memory is, which it reads itself ([MEMORY-4](definition-memory.md#MEMORY-4)) |
 | Conversation | a loop of its own, bounded |
 | Reads | whatever its capabilities and the paths a person vouched for allow |
@@ -144,18 +144,23 @@ does. Its definition ([DELEGATE-24](#DELEGATE-24)) and the call that starts it
 ([AGENT-6](tools/spawn-agent.md#AGENT-6)) may narrow which of those it keeps.
 
 Every kind additionally reaches the network, because a planner is a model call and the request out
-is egress like any other. No tool of this program's that a delegate is offered reaches it, so what
+is egress like any other. No tool of this program's that a delegate may call reaches it, so what
 it buys is the ability to ask the endpoint on that delegate's behalf. A kind without it is a kind
 that cannot think.
 
-A delegate naming a tool that reaches the network anyway is answered the way any other unknown
-name is. The capability is held, so no gate refuses that call, which is why the absence from the
-tool list is written out a second time as a refusal. The planner is told in the `spawn_agent`
+A delegate's tool list is its parent's ([DELEGATE-35](#DELEGATE-35)), so a tool a kind may not call
+is listed. What a kind may call is decided at dispatch from the capabilities the delegate holds,
+not from the list: a call to a tool the kind does not hold, or one that is never delegated, is
+refused before any tool arm runs and before anyone is asked ([DELEGATE-35](#DELEGATE-35)).
+
+A delegate naming a tool that reaches the network anyway is refused the same way. The network
+capability is held, so no capability gate refuses that call, which is why the names a delegate may
+not call are written out as a refusal at dispatch. The planner is told in the `spawn_agent`
 description that a delegate cannot call `fetch_url` or `download_url`
 ([AGENT-1](tools/spawn-agent.md#AGENT-1)). The description does not name `web_search`, which a
 planner is offered only where a key source is configured, a variable `webSearch.env` names that holds
 text or a key file ([WEBSEARCH-4](tools/web-search.md#WEBSEARCH-4)); a delegate that is told to call
-it is answered as for any unknown name ([WEBSEARCH-8](tools/web-search.md#WEBSEARCH-8)).
+it is refused at dispatch ([WEBSEARCH-8](tools/web-search.md#WEBSEARCH-8)).
 
 `verified-by: bravebot_core::policy::a_delegate_holds_no_more_than_the_run_that_spawned_it`
 `verified-by: bravebot_core::delegate::the_kinds_are_ordered_by_what_they_hold`
@@ -165,9 +170,9 @@ it is answered as for any unknown name ([WEBSEARCH-8](tools/web-search.md#WEBSEA
 `verified-by: bravebot_core::delegate::every_kind_can_reach_the_endpoint_and_nothing_else_remote`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::no_kind_is_offered_a_tool_that_reaches_the_network`
 `verified-by: bravebot_agent::turn::a_delegate_naming_fetch_url_reaches_no_host`
-`verified-by: bravebot_agent::web_search::a_delegate_naming_web_search_is_answered_as_an_unknown_name_and_sends_nothing`
+`verified-by: bravebot_agent::web_search::a_delegate_naming_web_search_is_refused_at_dispatch_and_sends_nothing`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_planner_is_told_a_delegate_cannot_call_vet_content_ask_the_user_or_fetch`
-`verified-by: bravebot_agent::turn::a_delegate_naming_download_url_is_answered_as_an_unknown_name_and_writes_nothing`
+`verified-by: bravebot_agent::turn::a_delegate_naming_download_url_is_refused_at_dispatch_and_writes_nothing`
 `verified-by: bravebot_agent::delegate::no_kind_is_told_it_may_reach_the_network`
 `verified-by: bravebot_core::delegate::only_a_worker_holds_the_servers_of_the_run_it_is_carved_from`
 `verified-by: bravebot_core::delegate::a_worker_holds_no_server_its_parent_does_not`
@@ -178,8 +183,9 @@ it is answered as for any unknown name ([WEBSEARCH-8](tools/web-search.md#WEBSEA
 <a id="DELEGATE-31"></a>
 ### DELEGATE-31: a run that holds no writing is refused a write at once, and told where its content goes
 
-A reader and a checker are not offered a way to write a file, and a call that names `write_file` or
-`edit_file` anyway is refused before anything else is done with it: the path is not read, the body
+A reader and a checker may not call a tool that writes a file, although the tool is listed
+([DELEGATE-35](#DELEGATE-35)), and a call that names `write_file` or
+`edit_file` is refused before anything else is done with it: the path is not read, the body
 is not scanned for credentials, no change is displayed, nobody is asked and no grant is issued. The
 same holds for a worker or a definition whose held set leaves writing out
 ([DELEGATE-5](#DELEGATE-5)). The refusal says that this kind of delegate writes nothing and that
@@ -226,6 +232,14 @@ planner here gets comes before it, and what the delegate cannot do comes after. 
 displace the second would be a checked-in file telling a delegate it may do what its kind cannot,
 which is [DELEGATE-4](#DELEGATE-4)'s sentence read backwards.
 
+The words are in the delegate's first user message, not in its system message, whose bytes are its
+parent's ([DELEGATE-35](#DELEGATE-35)). The order in that message is the kind sentence, the
+may-delegate sentence, the budget sentence, the sentence that a delegate cannot fetch a URL, the
+sentence that the delegate is not the agent of any definition, skill or role the parent's system
+text describes, the definition body, the memory sentence, the limits of the kind, and the list of
+the tools the delegate cannot call last, then the task, the entry and the checkout notice. The
+limits and the list come after the body so that a body cannot displace them.
+
 [MEMORY-4](definition-memory.md#MEMORY-4) adds a sentence of the driver's after the body: where the
 definition's memory is and what the trust map says of it. No word of the memory itself goes in,
 since a planner can write one.
@@ -233,7 +247,7 @@ since a planner can write one.
 **What it cannot do is chosen from what it holds, not from its kind.** The two stopped agreeing
 the moment either could be narrowed: a `worker` spawned by a run that cannot write, or one whose
 definition named only read tools, holds no write. Told its kind's paragraph it would plan around
-a write it is not offered and could not make, which is the opposite of what saying this is for.
+a write it may not call and could not make, which is the opposite of what saying this is for.
 
 **And composed from that set rather than picked from the kind nearest to it.** A held set is not a
 point on the ladder of kinds: writing without running is a set a definition naming one write tool
@@ -250,6 +264,7 @@ are asked about separately, and what a delegate is told it can do is what it is 
 `verified-by: bravebot_agent::delegate::a_delegate_holding_writing_and_not_running_is_told_it_cannot_run_a_program`
 `verified-by: bravebot_agent::delegate::what_a_delegate_is_told_it_can_do_is_what_it_is_offered`
 `verified-by: bravebot_agent::delegate::a_delegate_holding_no_reading_is_not_told_it_may_read`
+`verified-by: bravebot_agent::turn::a_delegates_kind_body_and_limits_come_after_the_shared_part`
 
 <a id="DELEGATE-6"></a>
 ### DELEGATE-6: a delegate is bounded, by its definition beneath its kind's ceiling
@@ -532,12 +547,15 @@ call field. It reads no reply or tool result, so no decision is taken from untru
 <a id="DELEGATE-7"></a>
 ### DELEGATE-7: a delegate may delegate, to a fixed depth and under one ceiling on the delegates running at once
 
-A delegate is offered `spawn_agent` and may start delegates of its own, and those theirs, down to
+A delegate is told it may delegate when it sits above the bottom of the tree, and `spawn_agent` is listed to it
+as to its parent ([DELEGATE-35](#DELEGATE-35)). It may start delegates of its own, and those theirs, down to
 three levels below the turn. Two bounds hold the tree, and both are the kernel's:
 
-- **Depth.** A delegate three levels below the turn is not offered the tool and is told it cannot
-  delegate. A call to it there anyway is refused by the kernel. Two refusals rather than one,
-  because a bound resting on the tool list alone rests on the model reading it.
+- **Depth.** A delegate three levels below the turn has `spawn_agent` in its list, as its parent's list
+  holds it, and is told it cannot delegate. A call to it there is refused at dispatch, before any tool
+  arm and before anyone is asked, reading only the depth limit and the tool name
+  ([DELEGATE-35](#DELEGATE-35)). Two refusals rather than one, because a bound resting on the tool
+  list alone rests on the model reading it.
 - **One ceiling for the whole tree.** At most 64 delegates run at once in one turn, counted across
   every level and every branch, not per node. A delegate holds a place from the moment it is
   approved until it ends, and a place that comes back is the next delegate's, so a turn may start
@@ -558,8 +576,9 @@ cannot start another with a bound of its own. Nothing a delegate or the planner 
 the figure.
 
 A definition can take the tool away as well. One that names its `tools:`
-([DELEGATE-19](#DELEGATE-19)) and leaves `spawn_agent` out is not offered it, is told it cannot
-delegate, and is refused by the kernel if it calls it anyway, at whatever depth it sits. One that
+([DELEGATE-19](#DELEGATE-19)) and leaves `spawn_agent` out is told it cannot
+delegate, and is refused by the kernel if it calls it, at whatever depth it sits; the tool stays in
+its list, which is its parent's. One that
 names no tools keeps it, as it keeps the rest of its kind's set.
 
 The tool's description names neither bound. Delegates read it too, and a model told how many it
@@ -804,13 +823,14 @@ Nothing else about a delegate's policy survives it.
 <a id="DELEGATE-12"></a>
 ### DELEGATE-12: a delegate puts no question of its own to a person
 
-It is offered no way to ask one, no way to ask for reach to a path
-([SANDBOX-28](sandboxing.md#SANDBOX-28)) and no task list to write to, and a call to any of them
-anyway is answered the way any other unknown name is. Its task came from a planner rather than from the
+It may not call a tool that asks one, a tool that asks for reach to a path
+([SANDBOX-28](sandboxing.md#SANDBOX-28)) or the task list, although they are in its list, which is its
+parent's ([DELEGATE-35](#DELEGATE-35)). A call to any of them is refused at dispatch, before any tool arm
+and before anyone is asked. Its task came from a planner rather than from the
 person, so a question about it asks somebody to arbitrate something they never set up, and the
 list on the screen belongs to the turn they are actually watching.
 
-Two refusals rather than one, because a model naming a tool it was never offered is ordinary, and
+Two refusals rather than one, because a model naming a tool it may not call is ordinary, and
 a rule resting on the tool list alone rests on the model reading it.
 
 What it could not settle goes in the report, and the parent asks.
@@ -819,7 +839,7 @@ The planner is told this when it writes the task: the `spawn_agent` description 
 cannot call `ask_user`, `vet_content`, `fetch_url` or `download_url`, and that work needing one is
 done by the planner before it delegates or instead of delegating
 ([AGENT-1](tools/spawn-agent.md#AGENT-1)). Without it, a task that says to call one of them sends
-the delegate to a name it is never offered.
+the delegate to a name it may not call.
 
 It needs no way to ask for reach to a path where its parent's turn is in bypass: the mode it is
 lent reaches a path outside the workspace for its file tools, its redirections and its `run`
@@ -828,8 +848,8 @@ request would be granted ([SANDBOX-28](sandboxing.md#SANDBOX-28)), within the re
 started with ([MODE-9](permission-modes.md#MODE-9)). Under `strict` and on Windows, where programs
 ask for each path, a delegate's program that writes outside the session's directories still fails.
 
-A delegate is offered no `read` on `search` or `list_files`. That argument releases a result through
-`vet_content`'s path, and a delegate is not offered `vet_content` because a release would put bytes
+A delegate may use no `read` on `search` or `list_files`. That argument releases a result through
+`vet_content`'s path, and a delegate may not call `vet_content` because a release would put bytes
 into a context nobody at the keyboard is watching ([VET-2](tools/vet-content.md#VET-2),
 [VET-6](tools/vet-content.md#VET-6)). It reads a file a quarantined walk found through `read_file`
 instead, naming a listing entry's reference as `path_ref` or a path it types. That read offers to
@@ -1050,9 +1070,9 @@ front of them for a turn they were told had finished.
 `verified-by: bravebot_agent::turn::each_waiting_answer_stays_in_the_transcript_even_when_it_repeats`
 `verified-by: bravebot_agent::turn::a_stop_during_the_wait_ends_the_turn_after_its_delegates_and_leaves_a_later_line`
 `verified-by: bravebot_agent::turn::a_stop_ends_a_wait_for_all_of_a_calls_delegates`
-`verified-by: bravebot_tui::state::a_turn_waiting_on_several_delegates_names_each_until_it_reports`
-`verified-by: bravebot_tui::state::a_turn_waiting_on_a_delegate_names_it_until_its_report_is_in`
-`verified-by: bravebot_tui::state::a_new_round_ends_the_wait_the_indicator_names`
+`verified-by: bravebot_tui::state::tests::a_turn_waiting_on_several_delegates_names_each_until_it_reports`
+`verified-by: bravebot_tui::state::tests::a_turn_waiting_on_a_delegate_names_it_until_its_report_is_in`
+`verified-by: bravebot_tui::state::tests::a_new_round_ends_the_wait_the_indicator_names`
 `verified-by: bravebot_agent::turn::a_request_no_marker_rule_can_answer_is_told_so_and_not_hung_up_on`
 
 <a id="DELEGATE-18"></a>
@@ -1113,78 +1133,151 @@ again.
 `verified-by: bravebot_agent::turn::delegate_processor_compaction_and_vetting_requests_cover_parent_waits`
 
 <a id="DELEGATE-35"></a>
-### DELEGATE-35: delegates of one kind share a request prefix, and the first of a call sends first
+### DELEGATE-35: a delegate's request starts with its parent's bytes, and the first of a call sends first
 
 A service's prompt cache matches a request from its first byte, in the order tools, system prompt,
-messages, and the first byte that differs ends the match. So the tools and the system prompt a
-delegate is sent hold nothing that differs between two delegates of the same kind started by one
-call. Its task, the entry `each` gave it, and a checkout's commit and path go in its first user
-message. The checkout's sentence is in the same message as the task, so a compaction
-that sends the task again sends it too ([COMPACT-19](compaction.md#COMPACT-19)). The working
-directory line of the system prompt says that the first message names the checkout, and does not
-give the path.
+messages, and the first byte that differs ends the match. So a delegate's request starts with the
+same bytes as its parent's: the parent's exact built tool list as at spawn time, and the parent's
+exact system message as at spawn time, minus the kept-facts block. A delegate never gets that
+block ([RECALL-9](recall.md#RECALL-9)), and where no fact was injected the bytes are identical.
+Two delegates of one call therefore share that prefix with each other and with the parent.
 
-The tools a delegate is offered are still the ones its capabilities and its definition reach
-([DELEGATE-4](#DELEGATE-4), [DELEGATE-19](#DELEGATE-19)). Nothing is added to the list to make two
-lists alike.
+What differs between a delegate and its parent goes in the delegate's first user message, in this
+order: the kind sentence, the may-delegate sentence, the budget sentence (where the delegate has a
+token budget), the sentence that the delegate cannot fetch a URL, the sentence that it is not the
+agent of any definition, skill or role that the parent's system text describes, the definition body
+(with its trusted-file provenance), the memory sentence, the driver limits of its kind, and last
+the plain list of the tools the delegate cannot call. The limits and the list come after the body so
+that a body cannot displace them ([DELEGATE-5](#DELEGATE-5)). The task, the entry `each` gave
+it and a checkout's commit and path follow. The checkout's sentence is in the same message as the
+task, so a compaction that sends the task again sends the kind, the body, the limits and the
+checkout sentence too ([COMPACT-19](compaction.md#COMPACT-19)). The working directory line of the
+system prompt says that the first message names the checkout, and does not give the path.
+
+The tool list is the parent's, so it holds tools the delegate's kind may not call. What a delegate
+may call is decided at dispatch, not by the list, as the next paragraphs say. Nothing is added to
+or removed from a list to make two lists alike, and a nested delegate or a delegate of another
+definition gets its parent's list as built when it was spawned. The definition's `tools:` line
+([DELEGATE-19](#DELEGATE-19)) is enforced by refusal and does not narrow the list.
+
+**The refusal.** The driver refuses a call to a tool the kind does not allow at dispatch, before
+any tool arm, before the write-mode and approval steps and before anyone is asked. The names
+refused are: a tool the delegate's held capability set does not reach; a name in `NEVER_DELEGATED`
+(13 names); `advisor`, `message_session` and `propose_plan`; `spawn_agent` where the delegate may
+not delegate ([DELEGATE-7](#DELEGATE-7)); `lsp` in a checkout; and a name outside the definition's
+`tools:` line. The refusal text names the tool, says the kind may not call it, and says it can
+call the other tools it was given. The trail records one denial. A refused call asks nobody and
+reaches no arm, so no effect is reached ([ROUTE-5](routing.md#ROUTE-5)).
+
+`load_tool` is in the parent's list, and whether a delegate may call it depends on what the
+delegate holds: it may where its own tool offer has deferred tools to load, and not otherwise. The
+driver decides this once, from the delegate's own offer, and uses the answer both to leave
+`load_tool` out of the list of tools the delegate cannot call and to let the call through at
+dispatch. A delegate with nothing deferred is told it cannot call `load_tool` and is refused if it
+does.
+
+**What the refusal reads.** The delegate's held capability set, the `NEVER_DELEGATED` constant,
+`gating_capability(name)`, whether the delegate may delegate (the depth limit), whether the
+workspace is a checkout, the definition's `tools:` line, the command line's tool limit
+(`bravebot_core::tool_set::allows(name)`) and the tool name. All but the name are
+fixed by the driver before the run, and the name selects a row and is compared with constants
+only. It reads no path, no argument and no result.
+
+**Review against the rule.** Under the four shapes of
+`docs/development/reviewing-for-the-rule.md`:
+
+1. No branch on untrusted bytes. No `if` or `match` condition in the check derives from a byte a
+   file, a page or a model wrote. The inputs are the ones listed above.
+2. The same branch is not moved into the kernel. The check sits beside the existing unknown-name
+   and [DELEGATE-31](#DELEGATE-31) arms and takes the same driver inputs, so it relocates no
+   decision.
+3. No `declassify`. The refusal text names the tool and the kind, which are driver values.
+4. No hand-built `Labelled`. The first message is driver text. The definition body keeps the
+   trusted-file provenance it has today, and the model-written task keeps its own.
+
+Inherited system text is not a grant. A grant is the delegate's held capability set, fixed at
+approval ([DELEGATE-4](#DELEGATE-4)). The addressed definition, the skill mode, the front-end
+sentence and the instruction rules in the parent's system text are text. Text can make a model
+attempt a call, and the check decides every call from the held set and ignores what the system text
+says. A tool the kind may not use is visible in the list and never callable.
+[ROUTE-7](routing.md#ROUTE-7) is unaffected: no tool is added and no routing field changes.
 
 Where one call starts more than one delegate, the first of them sends its first request at once and
 each of the others waits, before its first request, until that request has returned, the first
 delegate has ended, the turn or a person has stopped it ([DELEGATE-25](#DELEGATE-25)), or 60 seconds
 have passed. Each then sends its own, which reads the prefix the first request wrote instead of
 writing it again. Only the first request waits. The wait adds the time of one request to each
-delegate's run after the first.
+delegate's run after the first. The prefix is the parent's, so the parent's own earlier
+requests may already have written it and the wait may be unneeded. It stays until a bench
+measurement shows whether it is.
 
 **What the wait reads.** A flag the driver sets when the first delegate's request returns or its
 run ends, the two stops and a clock. Nothing a delegate read and nothing a model wrote decides it
 ([LABEL-5](labels.md#LABEL-5)).
 
-**Known limits.** A delegate whose system prompt differs for another reason still writes its own
-prefix: one of another kind, one of another definition, and a checkout's delegate beside one in the
-working directory. Delegates started by separate calls do not wait for each other.
+**Known limits.** A checkout's delegate and one in the working directory differ in their first
+user message and not in the shared prefix, so the shared prefix does not differ for them.
+Delegates started by separate calls do not wait for each other. A delegate spawned after the
+parent's tool list or system message changed (for example a server that connected or a fact
+injected) is sent the parent's bytes as at its own spawn time, which may differ from an earlier
+delegate's. Each delegate takes its own copy when it is spawned and nothing sends an earlier
+copy again or brings it up to date. `a_delegate_spawned_in_a_later_round_is_sent_the_parents_system_message_as_it_then_stands`
+pins this.
 
-**Not shared with the parent.** A delegate's tools and system prompt are not the parent's. The
-parent's list holds tools a delegate is not offered ([DELEGATE-4](#DELEGATE-4) fixes a delegate's
-tools by its kind's capabilities), among them the write tools that [DELEGATE-31](#DELEGATE-31) keeps
-from a reader and a checker. [DELEGATE-35](#DELEGATE-35) adds nothing to a delegate's list to make
-it like another list. The parent's system prompt is written for a person
-(`Preamble::for_a_person`), and a delegate's says it has nobody to ask.
+A turn that spawned a delegate and read its result leaves the parent's conversation as the next turn
+of the session sends it: the next turn's first request holds the messages of the earlier turn's last
+request unchanged and adds to them, so the cache entry the earlier turn wrote is read.
+`a_second_turns_first_request_extends_the_first_turns_last_request_after_a_delegate_round_trip`
+pins this on the gateway stand-in. It does not measure the tokens an Anthropic or Bedrock cache writes
+in a bench scenario.
 
-Offering a delegate the parent's whole list and refusing the calls its kind lacks would make the
-leading bytes alike, and would offer a reader a write it is then refused. The reviewing rules and
-the routing rule do not forbid that design. Under the four shapes of
-`docs/development/reviewing-for-the-rule.md` it adds no branch on untrusted bytes (shape 1) and no
-`declassify` or `Labelled` (shapes 3 and 4), because the list and the refusal read the capabilities
-the driver fixed before the run, which is what [DELEGATE-31](#DELEGATE-31) says its check reads.
-The kinds are not among the eleven places that document lists as branching on untrusted bytes.
-[ROUTE-5](routing.md#ROUTE-5) refuses an action whose capability was not granted. The design is not
-built because [DELEGATE-4](#DELEGATE-4), [DELEGATE-31](#DELEGATE-31) and
-[DELEGATE-35](#DELEGATE-35) say otherwise. Widening a delegate's list changes
-[DELEGATE-35](#DELEGATE-35) first, and then the other two clauses.
+A goal run's planner requests keep the same property across the rounds the judge sends back: each
+planner request holds the messages of the one before it unchanged and adds to them.
+`each_planner_request_of_a_goal_run_extends_the_one_before_it` pins this on the gateway stand-in, and
+it does not measure the tokens a bench scenario writes.
 
-**What is not measured.** No request records its own cache read and write, and the token-bench
-rows hold only per-turn sums, so the cache write of a delegate's first request cannot be told from
-the parent's. The test
+**Known cost.** The dispatch refusal skips `write_file` and `edit_file`, which keep the
+[DELEGATE-31](#DELEGATE-31) refusal. Where a definition's `tools:` line leaves one of them out and
+the delegate holds file-write, the call is refused by the arm that answers a name outside the
+line, with `error: no such tool '<name>'` and not the text above, and nothing is written. That arm
+calls no policy method, so it records no `delegate_tools` denial.
+
+**What is not measured.** The `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)) holds each
+request's own cache read and write, and `contrib/token-bench/bench.py` keeps them in a row's
+`requests_detail` where its stdout holds the events. A
+delegate's first request starts with the parent's bytes, and its cache write is told from the
+parent's by the byte-count test
+`a_delegates_first_request_starts_with_its_parents_tools_and_system_message` and by the `request`
+object whose `delegate_depth` is set. The test
 `the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_parents` measures one
 thing: on the gateway stand-in, the delegates of one call write one prefix between them, and that
-prefix is no larger than the parent's. It does not show what a delegate's own prefix costs against
-the parent's in tokens on Anthropic or Bedrock.
+prefix is no larger than the parent's. It does not show what the shared prefix saves in tokens on
+Anthropic or Bedrock, which needs a bench run with a credential for each.
 
-**The known limits stay.** A delegate of another kind holds other capabilities
-([DELEGATE-4](#DELEGATE-4)), so its list differs by design. One of another definition has a
-different prompt body ([DELEGATE-5](#DELEGATE-5)), which only that file may supply. A checkout's
-delegate differs from one in the working directory because it works somewhere else. Making any pair
-alike would drop information a delegate needs or add a tool its kind does not hold. Delegates of
-separate calls that run one after the other need no wait: the earlier call's first request has
-returned, so a later delegate of the same kind reads the prefix it wrote for as long as the entry
-lives. No test pins this. Separate calls whose delegates start together each write,
-since the wait covers one call's delegates only. That case stays a limit until a measurement shows
-it is common.
+**The known limits stay.** Delegates of separate calls that run one after the other need no wait:
+the earlier call's first request has returned, so a later delegate reads the prefix it wrote for as
+long as the entry lives. A delegate of a later call does not wait for an earlier call's delegates,
+even while the first request of one of them is out. Separate calls whose delegates start together
+each write, since the wait covers one call's delegates only. That case stays a limit until a
+measurement shows it is common.
 
+`verified-by: bravebot_agent::turn::a_delegates_first_request_starts_with_its_parents_tools_and_system_message`
+`verified-by: bravebot_agent::turn::a_delegates_model_request_is_reported_with_the_delegate_that_made_it`
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_denial`
+`verified-by: bravebot_agent::delegate_tool_limit::a_delegate_may_not_call_a_tool_the_command_line_took_away`
+`verified-by: bravebot_agent::turn::a_delegates_inherited_system_message_is_its_parents_without_the_kept_facts_block`
+`verified-by: bravebot_agent::turn::a_delegates_kind_body_and_limits_come_after_the_shared_part`
+`verified-by: bravebot_agent::turn::a_delegates_requests_after_a_compaction_still_hold_its_kind_body_and_limits`
 `verified-by: bravebot_agent::turn::delegates_of_one_call_send_the_same_tools_and_system_prompt`
 `verified-by: bravebot_agent::turn::delegates_in_checkouts_of_one_call_are_told_their_checkout_in_the_first_message`
 `verified-by: bravebot_agent::delegate::the_others_of_a_call_wait_for_the_first_request_and_no_longer`
 `verified-by: bravebot_agent::turn::the_others_of_a_call_ask_nothing_while_the_first_delegates_first_request_is_out`
+`verified-by: bravebot_agent::turn::delegates_of_separate_calls_send_their_first_requests_without_waiting_on_each_other`
+`verified-by: bravebot_agent::turn::a_nested_delegates_first_request_starts_with_its_own_parents_bytes_and_a_tools_line_only_refuses`
+`verified-by: bravebot_agent::turn::a_delegate_spawned_in_a_later_round_is_sent_the_parents_system_message_as_it_then_stands`
+`verified-by: bravebot_agent::turn::a_second_turns_first_request_extends_the_first_turns_last_request_after_a_delegate_round_trip`
+`verified-by: bravebot_cli::running::each_planner_request_of_a_goal_run_extends_the_one_before_it`
 `verified-by: bravebot_agent::turn::the_delegates_of_one_call_write_one_prefix_between_them_and_less_than_the_parents`
 
 ## Definitions
@@ -1208,8 +1301,9 @@ tool its kind does not reach is a definition loaded without it, and the trail sa
 dropped. `spawn_agent` is one of the tools a list may leave out, and a delegate whose list leaves it
 out cannot delegate ([DELEGATE-7](#DELEGATE-7)).
 
-The line holds at dispatch as well as in the list the delegate is offered. A call to a tool the line
-leaves out is answered `error: no such tool '<name>'` and runs nothing, including a tool that shares
+The line holds at dispatch as well as in the list the delegate is given. A call to a tool the line
+leaves out is refused as [DELEGATE-35](#DELEGATE-35) says, naming the tool and saying the kind may
+not call it, and runs nothing, including a tool that shares
 a capability with one the line names (`list_files` beside `read_file`). A tool a server provides and
 `load_tool` are not names a line can hold, so the line does not refuse them.
 
@@ -1543,7 +1637,7 @@ repeats nothing of the line, since the entry may hold an argv and a variable's v
 `verified-by: bravebot_core::policy::a_definition_naming_servers_is_delegated_with_only_those_its_parent_holds`
 `verified-by: bravebot_core::policy::an_addressed_worker_naming_its_servers_keeps_only_those`
 `verified-by: bravebot_core::policy::an_addressed_reader_naming_servers_holds_none_and_the_trail_says_why`
-`verified-by: bravebot_agent::mcp::a_worker_whose_definition_names_one_server_is_offered_only_its_tool`
+`verified-by: bravebot_agent::mcp::a_worker_whose_definition_names_one_server_is_sent_its_parents_list`
 `verified-by: bravebot_agent::mcp::an_addressed_worker_naming_one_server_is_put_its_list_alone`
 
 <a id="DELEGATE-25"></a>
@@ -1695,9 +1789,10 @@ or one of the three kinds. A delegate under a definition naming some selects, wh
 list leaves out. The kinds `spawn_agent` offers and the kinds its refusal lists are that smaller
 set, so a model is not told of a delegate it cannot pick, and a name the list left out is refused
 before a place in the tree is taken ([DELEGATE-7](#DELEGATE-7)). A definition naming none keeps
-the whole set. An empty line names none: its delegate is not offered the tool, is told it cannot
-delegate, and is refused by the kernel if it calls it anyway. A line whose every name selects
-nothing leaves the delegate in the same state, so the tool is never offered with an empty set of
+the whole set. An empty line names none: its delegate is told it cannot
+delegate, and a call to `spawn_agent` is refused at dispatch ([DELEGATE-35](#DELEGATE-35)); the
+tool stays in its list, which is its parent's. A line whose every name selects
+nothing leaves the delegate in the same state, so the tool is never usable with an empty set of
 kinds.
 
 A name selects out of the set and adds nothing to it, and a name nothing in the set goes by
@@ -1714,7 +1809,7 @@ the list a person wrote and cannot lengthen it, and one writing no `spawns:` lin
 ([ADDRESS-1](addressing-a-definition.md#ADDRESS-1)) is held to its list as a delegate is, since it
 runs the definition as a turn of the person's own and `spawn_agent` is among what it holds. Where
 the list leaves no delegate to start, the turn is offered no `spawn_agent`, as a delegate in that
-state is, so the tool is never offered with an empty set of kinds.
+state is refused a call to it, so the tool is never offered with an empty set of kinds.
 
 **Why the comparison is sound.** The names are compared against a set the driver fixed before the
 turn, from files a person vouched for ([DELEGATE-20](#DELEGATE-20)), exactly as the planner's name
@@ -1784,8 +1879,9 @@ person ([TRACE-1](trace.md#TRACE-1)). No word of the sentence comes from a deleg
 file or the planner.
 
 The refusal of a call that needs a capability the delegate was started without carries the same
-fact: it says the capability was not granted, that the delegate was started without it, and that
-the run that started it does not hold it. It is chosen by comparing the refused capability with
+fact where the capability gate refuses it: it says the capability was not granted, that the delegate was started without it, and that
+the run that started it does not hold it. A call to a tool the kind does not hold is refused first at dispatch
+([DELEGATE-35](#DELEGATE-35)), before the capability gate is reached, so it names the tool and says the kind may not call it. It is chosen by comparing the refused capability with
 the list on the delegate's spec, which is driver state, so no byte a delegate or a file wrote
 decides it. A capability the delegate was never asked to hold, and a run that is not a delegate,
 are refused in the plain words.

@@ -9,7 +9,7 @@
 // a forked session in the store — it writes no record until it has something to say, but it
 // is there in the window. The scene says which one, so it can be cleaned up after the shoot.
 import { findSession, openSession } from '../pick.mjs'
-import { COMPOSER_INPUT } from '../../drive-support.mjs'
+import { COMPOSER_INPUT, USER_BUBBLE } from '../../drive-support.mjs'
 
 export default {
   id: '08-fork',
@@ -28,7 +28,7 @@ export default {
     await s.say('Forking', 'A conversation that went somewhere unhelpful, and a wish to go back.', 2.2)
     await openSession(s, parent)
 
-    const prompt = page.locator('.bubble.user').nth(1)
+    const prompt = page.locator(USER_BUBBLE).nth(1)
     await s.glideTo(prompt)
     await s.say('Hover a prompt', 'A fork appears beside it. Right-clicking offers the same thing.')
     await s.hover(prompt)

@@ -1,5 +1,6 @@
 use super::statements::*;
 use super::*;
+use crate::confirm::LoopbackAdds;
 use bravebot_sandbox::policy::PathKind;
 
 // Not under /home: macOS mounts autofs there, so each lookup beneath it asks the automounter.
@@ -467,6 +468,18 @@ fn reading_confinement(prelude: Prelude, roots: &[&str]) -> Confinement {
         Some(Path::new("/var/scratch")),
     )
     .with_requests_offered(true)
+}
+
+/// The policy `confined.policy` returns, without recording its writable rows for the program
+/// search. A row of `/` recorded by `policy` hides every program from `find_on` for the rest of
+/// the test process, so a test that grants the whole machine reads the policy through this
+/// (SANDBOX-30).
+fn policy_without_recording(
+    confined: &Confinement,
+    step: &Step,
+    directory: &Path,
+) -> SandboxPolicy {
+    confined.composed(step, &[]).0.starting_in(directory)
 }
 
 fn held(confined: &Confinement, steps: &[&Step]) -> Containment {
@@ -2319,7 +2332,8 @@ fn the_scratch_directory_the_session_made_is_a_row_and_starts_a_stage() {
 fn a_macos_session_at_or_above_home_cannot_write_where_it_cannot_read() {
     for root in [HOME, "/"] {
         let confined = reading_confinement(Prelude::MacOs, &[root]);
-        let policy = confined.policy(&step("/bin/cat", &["f"]), Path::new(root), &[]);
+        let policy =
+            policy_without_recording(&confined, &step("/bin/cat", &["f"]), Path::new(root));
         for name in [".ssh", ".aws", ".bravebot"]
             .into_iter()
             .chain(PERSISTENCE_NAMES.iter().copied())
@@ -2355,7 +2369,8 @@ fn a_macos_session_at_or_above_home_cannot_write_where_it_cannot_read() {
 fn a_linux_session_at_or_above_home_cannot_write_where_a_write_runs_later() {
     for root in [HOME, "/"] {
         let confined = reading_confinement(Prelude::Linux, &[root]);
-        let policy = confined.policy(&step("/bin/cat", &["f"]), Path::new(root), &[]);
+        let policy =
+            policy_without_recording(&confined, &step("/bin/cat", &["f"]), Path::new(root));
         for name in PERSISTENCE_NAMES {
             let path = Path::new(HOME).join(name);
             assert!(
@@ -2386,6 +2401,33 @@ fn a_linux_session_at_or_above_home_cannot_write_where_a_write_runs_later() {
         &[],
     );
     assert!(policy.unwritable.is_empty(), "{:?}", policy.unwritable);
+}
+
+/// SANDBOX-30: a test that grants the whole machine does not record the row `/` for the program
+/// search. The regression it rejects: a test that records `/` with `policy`, which hides the
+/// installed `git` from `plugin_git::locate()` in every later test of the same process, so the
+/// library tests fail under `cargo test` and pass under one process per test.
+///
+/// Two limits. It fails when `policy_without_recording` starts calling `policy`, which is what it
+/// guards. It also fails when any other test in the same process records `/`, since the registry
+/// is shared by the whole process, so a failure here can come from a test elsewhere.
+#[test]
+fn no_session_root_of_the_whole_machine_is_recorded_as_a_row_that_hides_programs() {
+    let confined = reading_confinement(Prelude::Linux, &["/"]);
+    let _ = policy_without_recording(&confined, &step("/bin/cat", &["f"]), Path::new("/"));
+    assert!(
+        !bravebot_sandbox::programs::registered().contains(&PathBuf::from("/")),
+        "the row / is recorded: {:?}",
+        bravebot_sandbox::programs::registered()
+    );
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if std::env::split_paths(&path).any(|entry| entry.join("git").is_file()) {
+        assert!(
+            bravebot_sandbox::programs::find_on(OsStr::new("git"), &path).is_some(),
+            "an installed git is hidden from the program search by a recorded row: {:?}",
+            bravebot_sandbox::programs::registered()
+        );
+    }
 }
 
 #[test]
@@ -2716,6 +2758,7 @@ fn a_stage_reads_the_machine_and_is_refused_the_credential_locations() {
             format!("{HOME}/.bravebot/leo-premium.json"),
             format!("{HOME}/.bravebot/chatgpt-account.json"),
             format!("{HOME}/.bravebot/xai-account.json"),
+            format!("{HOME}/.bravebot/google-account.json"),
             format!("{HOME}/.bravebot/mcp.json"),
             format!("{HOME}/.bravebot-browser/secret"),
             format!("{HOME}/.ssh/id_ed25519"),
@@ -3780,22 +3823,196 @@ fn a_requested_loopback_sorts_last_and_the_prompt_names_its_stage() {
     assert_eq!(names, ["aws", "gradle", "loopback"]);
 
     let script = step("/bin/sh", &["-c", "cargo test"]);
-    let described = confinement(&["/work/project"])
+    let described = reading_confinement(Prelude::MacOs, &["/work/project"])
         .with_mode(SandboxMode::Strict)
+        .with_network(Network::Closed)
         .with_requested(&[Requested::Loopback])
         .describe(&[&script]);
     assert_eq!(
         described.requested,
-        [("sh".to_string(), Requested::Loopback)]
+        [(
+            "sh".to_string(),
+            Asked::Loopback(LoopbackAdds::ListenAndConnect)
+        )]
     );
     assert!(
-        described
-            .sentences()
-            .iter()
-            .any(|sentence| sentence.contains("sh") && sentence.contains("ports of this machine")),
+        described.sentences().iter().any(|sentence| sentence
+            .contains("sh can also listen on, and connect to, ports of this machine")),
         "{:?}",
         described.sentences()
     );
+}
+
+/// What the prompt says a `loopback` request adds to `program`, for a confinement on `prelude`
+/// under `network`, with a host list set or not, or `None` where it says nothing of the request.
+fn loopback_prompt(
+    prelude: Prelude,
+    network: Network,
+    listed: bool,
+    program: &Step,
+) -> Option<String> {
+    let confined = reading_confinement(prelude, &["/work/project"])
+        .with_mode(SandboxMode::Strict)
+        .with_network(network)
+        .with_requested(&[Requested::Loopback]);
+    let confined = match listed {
+        true => confined.with_hosts(Some(&hosts_listing(Some(&["a.example"])))),
+        false => confined,
+    };
+    confined
+        .describe(&[program])
+        .sentences()
+        .into_iter()
+        .find(|sentence| sentence.contains("(asked for by the planner"))
+}
+
+/// SANDBOX-3, SANDBOX-26: the prompt says of a requested `loopback` what it adds to that stage on
+/// that machine. A stage with no egress under a closed network, with or without a host list,
+/// listens and connects on macOS. The faults it rejects are the one sentence said everywhere
+/// ("listen on, and connect to"), which claims a connect beside a host list or for a stage with
+/// egress, and choosing from the network alone.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_prompt_says_a_requested_loopback_adds_listening_and_connecting_on_macos_with_no_egress() {
+    let script = step("/bin/sh", &["-c", "cargo test"]);
+    for listed in [false, true] {
+        let said = loopback_prompt(Prelude::MacOs, Network::Closed, listed, &script)
+            .expect("the request is named");
+        assert!(
+            said.contains("sh can also listen on, and connect to, ports of this machine"),
+            "listed={listed}: {said}"
+        );
+    }
+}
+
+/// SANDBOX-3: an open network gives every stage egress, so the request adds listening alone,
+/// with or without a host list (a listed stage connects to the proxy's port and no other).
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_prompt_says_a_requested_loopback_adds_listening_only_on_macos_with_an_open_network() {
+    let script = step("/bin/sh", &["-c", "cargo test"]);
+    for listed in [false, true] {
+        let said = loopback_prompt(Prelude::MacOs, Network::Open, listed, &script)
+            .expect("the request is named");
+        assert!(
+            said.contains("sh can also listen on ports of this machine"),
+            "listed={listed}: {said}"
+        );
+        assert!(!said.contains("connect"), "listed={listed}: {said}");
+    }
+}
+
+/// SANDBOX-3: a stage that keeps egress under a closed network already connects, so the request
+/// adds listening alone to it, though the network is closed. The fault it rejects is choosing
+/// from the network alone, which tells a person a connect is added to `curl`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_prompt_says_a_requested_loopback_adds_listening_only_to_a_stage_with_egress() {
+    let fetch = step("/usr/bin/curl", &["https://a.example"]);
+    let said = loopback_prompt(Prelude::MacOs, Network::Closed, false, &fetch)
+        .expect("the request is named");
+    assert!(
+        said.contains("curl can also listen on ports of this machine") && !said.contains("connect"),
+        "{said}"
+    );
+}
+
+/// SANDBOX-3: Linux and Windows read no request for `loopback`, so the prompt says the request
+/// changes nothing there, whatever the network and host list. The fault it rejects is the sentence
+/// that says the program can listen and connect.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_prompt_says_a_requested_loopback_adds_nothing_on_linux_and_windows() {
+    let script = step("/bin/sh", &["-c", "cargo test"]);
+    for prelude in [Prelude::Linux, Prelude::Windows] {
+        for network in [Network::Open, Network::Closed] {
+            for listed in [false, true] {
+                let said = loopback_prompt(prelude, network, listed, &script)
+                    .expect("the request is named");
+                assert!(
+                    said.contains("sh gains nothing from this request on this platform"),
+                    "{prelude:?} {network:?} listed={listed}: {said}"
+                );
+                assert!(
+                    !said.contains("listen") && !said.contains("connect"),
+                    "{prelude:?} {network:?} listed={listed}: {said}"
+                );
+            }
+        }
+    }
+}
+
+/// SANDBOX-3: each stage of a pipeline is told what the request adds to it. `curl | sh` under a
+/// closed network on macOS: `curl` keeps its network access and gains listening, and `sh` has none
+/// and gains listening and connecting. The regression it rejects is one wording for the whole line,
+/// whether chosen from the network or from the first stage.
+#[test]
+fn the_prompt_says_each_stage_of_a_pipeline_what_a_requested_loopback_adds_to_it() {
+    let fetch = step("/usr/bin/curl", &["https://a.example"]);
+    let script = step("/bin/sh", &["-c", "cargo test"]);
+    let said: Vec<String> = reading_confinement(Prelude::MacOs, &["/work/project"])
+        .with_mode(SandboxMode::Strict)
+        .with_network(Network::Closed)
+        .with_requested(&[Requested::Loopback])
+        .describe(&[&fetch, &script])
+        .sentences()
+        .into_iter()
+        .filter(|sentence| sentence.contains("(asked for by the planner"))
+        .collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said[0].contains("curl can also listen on ports of this machine")
+            && !said[0].contains("connect"),
+        "{said:?}"
+    );
+    assert!(
+        said[1].contains("sh can also listen on, and connect to, ports of this machine"),
+        "{said:?}"
+    );
+}
+
+/// SANDBOX-3: what the prompt says a request adds to a stage and what the failure paragraph says
+/// it could add to a step are decided apart, and must agree. For every platform, network and host
+/// list, the paragraph names nothing where no stage gains anything, names connecting where some
+/// stage gains it, and names listening alone otherwise. The stages are one that keeps network
+/// access under a closed network and one that does not. The regression it rejects is a change to
+/// one of the two rules that leaves the other saying a different thing to the person and to the
+/// planner.
+#[test]
+fn the_prompt_and_the_failure_paragraph_agree_on_what_a_requested_loopback_adds() {
+    use crate::confirm::LoopbackAdds::{Listen, ListenAndConnect, Nothing};
+    let fetch = step("/usr/bin/curl", &["https://a.example"]);
+    let script = step("/bin/sh", &["-c", "cargo test"]);
+    for prelude in [Prelude::MacOs, Prelude::Linux, Prelude::Windows] {
+        for network in [Network::Open, Network::Closed] {
+            for listed in [false, true] {
+                let confined = reading_confinement(prelude, &["/work/project"])
+                    .with_mode(SandboxMode::Strict)
+                    .with_network(network);
+                let adds: Vec<_> = [&fetch, &script]
+                    .into_iter()
+                    .map(|stage| loopback_adds(prelude, confined.egress(stage)))
+                    .collect();
+                let reach = loopback_reach(prelude, network, listed);
+                let at = format!("{prelude:?} {network:?} listed={listed}: {adds:?} {reach:?}");
+                match (adds.contains(&ListenAndConnect), adds.contains(&Listen)) {
+                    (true, _) => {
+                        assert!(reach.is_some_and(|said| said.contains("connect")), "{at}")
+                    }
+                    (false, true) => assert!(
+                        reach.is_some_and(
+                            |said| said.contains("listen") && !said.contains("connect")
+                        ),
+                        "{at}"
+                    ),
+                    (false, false) => {
+                        assert!(adds.iter().all(|add| *add == Nothing), "{at}");
+                        assert_eq!(reach, None, "{at}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// SANDBOX-3: the planner is told on macOS, where the profile refuses a listening socket, that
@@ -4798,7 +5015,7 @@ fn the_description_names_each_requested_scope_and_the_stage_it_is_for() {
         .describe(&[&script]);
     assert_eq!(
         described.requested,
-        [("sh".to_string(), Requested::Scope(Scope::Aws))]
+        [("sh".to_string(), Asked::Scope(Scope::Aws))]
     );
     assert!(
         described

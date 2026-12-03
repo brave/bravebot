@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { COMPOSER_INPUT, COMPOSER_SEND, CONFIRM_BUTTON, approveTrust, SHOTS_DIR } from './drive-support.mjs'
+import { COMPOSER_INPUT, COMPOSER_SEND, CONFIRM_BUTTON, approveTrust, SHOTS_DIR, trustQuestion } from './drive-support.mjs'
 
 const KEY = 'AKIAIOSFODNN7EXAMPLE'
 
@@ -30,7 +30,7 @@ mkdirSync(output, { recursive: true })
 let app, page, errors
 try {
   ;({ app, page, errors } = await launchWorld({ profile, env, viewport: { width: 1400, height: 1000 } }))
-  const trust = page.getByRole('dialog', { name: 'Project trust', exact: true })
+  const trust = trustQuestion(page)
   const trustIt = async () => {
     await approveTrust(trust)
     await trust.waitFor({ state: 'hidden' })

@@ -147,7 +147,9 @@ Stated plainly, because an unlisted exception is indistinguishable from a violat
   the line has network access. A line with an open network and no host list connects to a port of
   the machine without it. A line held to a host list connects to the list's proxy port alone, with
   or without it. A line with no network access connects to a port of the machine only with it, and
-  then to no other address. On Linux and Windows nothing reads that request. Also on macOS, only `git`
+  then to no other address. On Linux and Windows nothing reads that request, and the approval
+  prompt says so. On macOS the prompt says listening and connecting for a stage with no network
+  access and listening alone for a stage with it. Also on macOS, only `git`
   itself writes a `.git`, so a script, `make`, `npm` or `gh` that runs git to commit, check out or
   clone is refused. In a linked worktree or a submodule, whose `.git` is a file naming a git directory
   outside the session directory, even `git commit` is refused unless a write grant covers that
@@ -472,6 +474,8 @@ services are in the list only for a stage allowed to reach the network. A stage 
 has them, and macOS fetches a certificate's issuer from its own process, so the host list does not
 bound that one request.
 
+## Processes and environment under confinement
+
 **On macOS a stage cannot list processes.** `pgrep`, `pkill`, `killall`, `lsof` and `ps` fail under
 the sandbox whether or not the program they look for is running, so their failure says nothing
 about that program. They fail for different reasons, and the refusal stays: the sandbox keeps other
@@ -554,6 +558,8 @@ a bare program name). `gcloud` is held to the same rule for its own list, which 
 [Google Vertex page](../customize/providers/google-vertex.md). `bravebot doctor --push-identity` starts
 `ssh-keygen`, `ssh` and `git` without `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `SSH_SK_PROVIDER` and
 `SSH_SK_HELPER`, with `SHELL` set to `/bin/sh`, and with `DEVELOPER_DIR` kept only if it passes that rule.
+
+## Signing, write grants and Windows
 
 **The remote scope can write `~/.ssh/known_hosts`.** A stage that carries it can add a host key or a
 `@cert-authority` line to that file, and your own ssh trusts the line afterwards. Read the

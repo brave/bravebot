@@ -359,7 +359,7 @@ since the 7-Zip electron-builder fetches for Windows cannot open an installer to
 `scripts/check-windows-install.mjs` installs, starts, upgrades and uninstalls the real one, in the
 account running it, so it is CI's on a runner of each architecture rather than a local check.
 
-Every macOS bundle carries the bundle id `com.brave.bravebot` and the icons `build/icon.icon` and
+Every macOS bundle carries the bundle id `com.brave.bravebot` and the icons `build/Assets.car` and
 `build/icon.icns`. macOS keys privacy grants and keychain items on the bundle id, so it does not
 change between releases. A Windows bundle carries `build/icon.ico` and a version resource naming
 Brave as the company and "Brave Bot" as the product, which is what its properties dialog and Task
@@ -369,9 +369,12 @@ own build left behind.
 The icon is an orange pixel mascot with two eyes. There are two sources for it, and each is edited
 in its own tool:
 
-- `build/icon.icon` is an Icon Composer document: the mascot's body and eyes as two layers, with
-  the glass, shadow and tile macOS 26 draws around them. The packager compiles it into the bundle's
-  `Assets.car`, which needs macOS 26 and Xcode 26 or later. `build/icon.icns` is Apple's flattened
+- `build/icon-composer/icon.icon` is an Icon Composer document: the mascot's body and eyes as two
+  layers, with the glass, shadow and tile macOS 26 draws around them. Its compiled form is
+  `build/Assets.car`, which macOS 26 and later show. That is checked in rather than compiled while
+  packaging, because compiling needs `actool` from Xcode 26 on macOS 26 and the Mac bundles are
+  also built on Linux. The document has a folder of its own because the packager compiles one it
+  finds beside the `.icns` it is given. `build/icon.icns` is Apple's flattened
   rendering of the same document, which macOS before 26 shows. `build/icon.png` is its 1024 pixel
   size, which `pnpm run dev` sets as the dock icon, because Electron cannot load an `.icns` there.
 - `build/icon.svg` is the flat mascot on a transparent square, 8 by 9 cells of 64 units. The
@@ -380,12 +383,13 @@ in its own tool:
 After changing either source, remake what is made from it:
 
 ```bash
-# macOS, from build/icon.icon
-w=$(mktemp -d) && cp -R build/icon.icon "$w/Icon.icon"
+# macOS, from build/icon-composer/icon.icon
+w=$(mktemp -d) && cp -R build/icon-composer/icon.icon "$w/Icon.icon"
 xcrun actool "$w/Icon.icon" --compile "$w" --output-partial-info-plist "$w/info.plist" \
   --app-icon Icon --include-all-app-icons --standalone-icon-behavior all \
   --target-device mac --minimum-deployment-target 12.0 --platform macosx
 cp "$w/Icon.icns" build/icon.icns
+cp "$w/Assets.car" build/Assets.car
 iconutil -c iconset build/icon.icns -o "$w/i.iconset"
 cp "$w/i.iconset/icon_512x512@2x.png" build/icon.png
 

@@ -443,7 +443,7 @@ fn reject_asking<S: Sink>(
         return Err(Refused::Changed);
     }
 
-    let folds = trust.case_folding().restricts();
+    let folds = trust.case_source().clone();
     let previous = trust.clone();
     // Every name the file has, so a write that does not return leaves each of them distrusted.
     for name in &names.every {
@@ -452,7 +452,7 @@ fn reject_asking<S: Sink>(
     match write(&backup.path, text.into_bytes()) {
         Ok(()) => {
             *trust = previous;
-            crate::memory::after_rewind(home, trust, &names.every, folds);
+            crate::memory::after_rewind(home, trust, &names.every, &folds);
             Ok(())
         }
         // Nothing was written, so the map is as it was.
@@ -468,7 +468,7 @@ fn reject_asking<S: Sink>(
         // memory it holds is recorded as one the next session must not trust, as a rewind that
         // failed on it records it.
         Err(failed) => {
-            crate::memory::after_rewind(home, trust, &names.every, folds);
+            crate::memory::after_rewind(home, trust, &names.every, &folds);
             Err(Refused::Io(match failed {
                 WorkspaceError::Io { detail, .. } => detail,
                 other => other.to_string(),
@@ -1199,7 +1199,8 @@ mod tests {
                 let record = crate::memory::Record::new(&home, &workspace.root().to_string_lossy());
                 if !fails {
                     // Put back whole, the write takes the memory out of a record it was in.
-                    crate::memory::record_before_write(Some(&home), &memory, false).unwrap();
+                    crate::memory::record_before_write(Some(&home), &memory, &Default::default())
+                        .unwrap();
                 }
                 let before = project.trust.clone();
 

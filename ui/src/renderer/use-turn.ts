@@ -443,24 +443,26 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
    *
    * One callback for every kind in [`t.REPLY`], because the shape of the exchange is identical
    * and the differences are entirely in which method carries it. `remember` is only ever true
-   * for a run: it is the second answer that question has and the others do not.
+   * for a run: it is the second answer that question has and the others do not. `note` is the
+   * person's words sent with a plain yes or no to a write, a run or a call (PROMPT-12).
    *
    * The card is only marked once the agent has accepted the answer. Marking it first would
    * draw an approval the turn never received if the call failed, which is the one direction
    * this must not be wrong in.
    */
   const answer = useCallback(
-    async (kind: t.Asked, request: number, approve: boolean, remember = false) => {
+    async (kind: t.Asked, request: number, approve: boolean, remember = false, note?: string) => {
       const handle = handleRef.current
       if (!handle) return
       const decision = approve ? 'approve' : 'reject'
       try {
-        await call(METHOD[kind], { session: handle, request, decision, remember })
+        // A blank note is left out of the params, so the reply reads as one with nothing typed.
+        await call(METHOD[kind], t.replyParams(handle, request, decision, remember, note))
         updateSession(handle, (old) =>
           old
             ? {
                 ...old,
-                entries: t.decide(old.entries, kind, request, decision, remember),
+                entries: t.decide(old.entries, kind, request, decision, remember, note),
                 // An approved plan is fixed, so the run is past planning: its working row says
                 // it is working until a later phase says what on.
                 ...(kind === 'manifest' && approve && old.phase === 'planning' ? { phase: null } : {}),

@@ -163,7 +163,11 @@ delegating saves the agent context, never an approval.
 tool the kind does not reach is one the delegate is started without. There is no spelling of it
 that adds a capability, including `*`, which is read as a tool name matching nothing rather than as
 "all of them". That is the deliberate difference from tools where the same key *is* the permission
-list: a file in a repository you cloned cannot hand an agent a shell it was never granted.
+list: a file in a repository you cloned cannot hand an agent a shell it was never granted. A call the
+delegate makes to a tool the line leaves out is refused with
+`error: the <kind> delegate may not call <name>; it can call the other tools it was given.` and runs
+nothing, including a tool that shares what it reaches with one the line names, such as `list_files`
+beside `read_file`. A server's tools are not held to the line.
 
 **`spawns` chooses which delegates this one may start.** Name definitions or kinds on one line or
 as a list: a coordinator written `spawns: reader, checker` is offered those two by `spawn_agent`, is
@@ -211,6 +215,8 @@ for. A name no skill goes by picks nothing, and the turn says so:
 ```
 ~/.bravebot/agents/rule-reviewer.md names a skill this session did not find, so its delegate is offered without it: rule-reveiw
 ```
+
+## Reports, rounds and budget
 
 **A report comes with what the delegate actually did.** When a delegate finishes, stops or fails, the planner and you are told how many commands it ran and how many writes it made in the project, and how many it made in the session directory where it made any, counted by this program and not taken from the report. So a report that says the tests pass, from a delegate that ran nothing, reads as "it ran 0 commands". The count names no file, and says "in its own checkout" in place of "in the project" where the delegate worked in one. The session directory figure counts the delegate's file, download and picture writes there and not what a program it ran wrote there.
 

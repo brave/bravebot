@@ -286,7 +286,7 @@ moving the highlight, which no key does ([MOUSE-19](mouse.md#MOUSE-19)).
 `verified-by: bravebot_tui::app::tests::view::a_key_the_state_does_not_name_does_nothing`
 `verified-by: bravebot_tui::app::tests::view::the_line_comes_back_untouched_when_the_state_ends`
 `verified-by: bravebot_tui::app::tests::view::ctrl_c_ends_the_state_and_leaves_the_turn_running`
-`verified-by: bravebot_tui::render::the_box_is_drawn_without_its_caret_while_the_state_is_open`
+`verified-by: bravebot_tui::render::tests::the_box_is_drawn_without_its_caret_while_the_state_is_open`
 `verified-by: bravebot_tui::files_mode::the_last_row_of_the_panel_names_the_keys_of_the_state`
 `verified-by: bravebot_tui::files_mode::the_hint_line_keeps_the_reading_and_the_cache_rate_and_no_key_while_the_panel_is_drawn`
 `verified-by: bravebot_tui::files_mode::the_hint_line_names_the_keys_where_the_panel_is_not_drawn`

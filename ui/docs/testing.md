@@ -151,6 +151,9 @@ matter:
 - After building, `node scripts/drive-turn-details.mjs`: notices, completed-turn usage,
   live and unavailable audits, background delivery, disclosure persistence, cancellation,
   focus restoration and the narrow context drawer, using an isolated profile and synthetic events.
+- After building, `node scripts/drive-agents.mjs`: the Agents list with a finished agent's note
+  under its task and none under a working one's (VIEW-36, GROUND-3), saved in light and dark to
+  `/tmp/bravebot-ui`, using an isolated profile and synthetic events.
 - `cargo test --all` and `cargo clippy --all-targets --all-features -- -D warnings`: bridge
   and secure-file helper gates, including deterministic parent-directory replacement attacks.
 - After building, `node scripts/drive-ux-acceptance.mjs`, `node scripts/drive-bot-history.mjs`,
@@ -172,7 +175,7 @@ matter:
   refused at send, and a bot's own conversation reading and listing the bot's home folder and
   refusing a name from the project. Disposable `HOME` and profile; screenshots of the
   list in light and dark. The rules themselves are the terminal's, pinned in `crates/mentions`, and
-  the bridge's `mentions.offer`, `mentions.named` and `turn.send` refusals in
+  the bridge's `mentions.offer`, `mentions.take`, `mentions.named` and `turn.send` refusals in
   `crates/ui-bridge/tests/mentions.rs`.
 - After building, `node scripts/drive-bot-summon.mjs` (`npm run drive:bot-summon`): a bot picked
   from the `@` list answering one message in a project's chat and one in another bot's
@@ -305,7 +308,8 @@ launch through `scripts/drive-support.mjs`, whose `launch` and `launchLive` use 
 `drive-support.mjs` also exports the selectors the drivers share: the composer's text box
 (`COMPOSER_INPUT`, `COMPOSER_IDLE`, and its accessible name `COMPOSER_NAME`), its send button
 (`COMPOSER_SEND`), the left column's tabs (`SIDEBAR_TAB`), an agent reply in the transcript
-(`ASSISTANT_BUBBLE`), a bot row's open button (`BOT_OPEN_BUTTON`), the greeting on a bot's page
+(`ASSISTANT_BUBBLE`), a prompt from the person (`USER_BUBBLE`), a bot row's open button
+(`BOT_OPEN_BUTTON`), the greeting on a bot's page
 (`BOT_GREETING`), the yes on a trust question (`TRUST_APPROVE`), and the answering buttons of a
 question in a `.confirm-actions` row (`CONFIRM_BUTTON`, `APPROVE_BUTTON` and `REJECT_BUTTON`). A markup change to any of them
 is made there and in the test that pins them to the renderer.
@@ -326,6 +330,10 @@ left open that way; `picture(app, size, colour, noise)` draws a PNG in the main 
 `copyImage(app, png, text)` puts it on the clipboard; and `menuPaste(app)` runs the Edit menu's Paste.
 `drive-drop`, `drive-manifest-drop`, `drive-aside-staged`, `drive-paste` and `drive-shown` take the drag
 from it, and all of them but `drive-shown` also take their pictures.
+
+`settleAnimations(page)` waits two animation frames and then every finite animation of the document and of each
+shadow root, so a screenshot taken after it does not catch a control mid-fade; the `drive-crash-reports` and
+`drive-language` drivers call it before each capture.
 
 Of those, **`drive-run`, `drive-ask` and `drive-markdown` send live model turns** against the
 real profile (and so does `drive-turn`), which spends credits from whatever backend is configured.
@@ -368,7 +376,7 @@ profile, it prints the failed check, closes the app and exits non-zero before it
 
 These pass `--user-data-dir` with a temporary profile, so the app's own state is isolated:
 
-`drive-about`, `drive-agent-settings`, `drive-at-mentions`, `drive-background-sessions`, `drive-bot-history`, `drive-bot-memory`,
+`drive-about`, `drive-agent-settings`, `drive-agents`, `drive-at-mentions`, `drive-background-sessions`, `drive-bot-history`, `drive-bot-memory`,
 `drive-bot-summon`, `drive-bot-turn`, `drive-bots`, `drive-close-chat`, `drive-connectors`,
 `drive-conversation-workflow`, `drive-exposure`, `drive-fetch`, `drive-language`, `drive-language-server`,
 `drive-manual-walkthrough`, `drive-mcp`, `drive-menu`, `drive-models`, `drive-models-live`, `drive-note-changelog-awake`,
@@ -397,9 +405,10 @@ removes it and the file its confined program tries to plant there when it ends. 
 never opens a window: it spawns the bridge on its own with a temporary `HOME`. When you write a new driver, build
 its temporary root with `makeWorld`, start its model service with `startModelService`, launch with
 `launchWorld` and open its project with `openProject`, all from `scripts/drive-world.mjs`, and mock or
-isolate whatever else the bridge would reach.
+isolate whatever else the bridge would reach. A driver that has to seed the store through the real
+bridge before the app starts takes `bridge(world.env)` from the same file.
 
-`drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
+`drive-agents`, `drive-answer-note`, `drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
 `drive-session-list`, `drive-shown`, `drive-turn-details`, `drive-unconfined-run`,
 `drive-ux-acceptance`, `drive-visual` and `drive-window-lifecycle` replace the bridge and launch
 through `scripts/drive-mock.mjs`. `launchMocked({ profile, env, args, x11, timeout, viewport })` always

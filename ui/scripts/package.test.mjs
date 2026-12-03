@@ -142,6 +142,14 @@ test('a missing executable is reported with the command that builds that profile
   assert.equal(buildProfile(['--platform=win32', '--executables=/stage/amd64']).build, 'make app-bundles-windows')
 })
 
+// `make app-bundles` hands the packager the Mac pair on whatever host it runs on, and the packager
+// builds for the host's platform unless it is told another.
+test('the Makefile asks for the Mac bundles by platform, so that any host builds them', () => {
+  const makefile = readFileSync(fileURLToPath(new URL('../../Makefile', import.meta.url)), 'utf8')
+  const recipe = makefile.slice(makefile.indexOf('\napp-bundles:\n'), makefile.indexOf('\n.PHONY: app-dmg\n'))
+  assert.match(recipe, /node scripts\/package\.mjs .*--platform=darwin /)
+})
+
 // The cross-build writes the Windows pair with the suffix Windows gives an executable, and the
 // bundle carries them under the name they are copied in under, so packaging looking for the
 // unsuffixed names would refuse a pair that is sitting right there.
@@ -275,10 +283,9 @@ test('packaging refuses executables for another architecture, and an architectur
   }
 })
 
-// Only Windows is packaged anywhere but on itself, because everything platform-specific about that
-// bundle is written by JavaScript. Letting any platform through would produce a macOS bundle whose
-// signature was never restored, and letting a Windows one through without prebuilt executables
-// would send whoever asked for one to `pnpm run bridge`, which cannot build for Windows.
+// Only Linux has to be packaged on itself. A Mac or Windows bundle is packaged anywhere, but only
+// from prebuilt executables, because a checkout's own build is this host's and `pnpm run bridge`
+// cannot build for another platform.
 test('packaging refuses a platform it does not build, and one this host cannot build', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'package-platform-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -288,12 +295,11 @@ test('packaging refuses a platform it does not build, and one this host cannot b
   const script = fileURLToPath(new URL('package.mjs', import.meta.url))
 
   const here = process.platform
-  const elsewhere = here === 'darwin' ? 'linux' : 'darwin'
-  const refusals = [
-    [['--platform=windows'], "--platform is darwin, linux or win32, Electron's names for them, not windows"],
-    [[`--platform=${elsewhere}`], `a ${elsewhere} bundle is built on ${elsewhere}, and this is ${here}`],
-    [['--platform=win32'], `a win32 bundle built on ${here} takes --executables=<dir>: this checkout builds for ${here}`],
-  ]
+  const refusals = [[['--platform=windows'], "--platform is darwin, linux or win32, Electron's names for them, not windows"]]
+  if (here !== 'linux') refusals.push([['--platform=linux'], `a linux bundle is built on linux, and this is ${here}`])
+  for (const platform of ['darwin', 'win32'].filter((p) => p !== here)) {
+    refusals.push([[`--platform=${platform}`], `a ${platform} bundle built on ${here} takes --executables=<dir>: this checkout builds for ${here}`])
+  }
   for (const [argv, expected] of refusals) {
     const run = spawnSync(process.execPath, [script, ...argv], { cwd: front, encoding: 'utf8' })
     assert.equal(run.status, 1)

@@ -1557,6 +1557,61 @@ fn the_scan_for_the_xai_sign_in_finds_each_way_to_name_it_and_not_a_read_of_the_
     }
 }
 
+/// Whether `text` names the Google flow's `sign_in`, read as text as [`names_the_xai_sign_in`] is. The
+/// command file renames the module (`bravebot_skus::google as google_own`), which the alias form finds.
+fn names_the_google_sign_in(text: &str) -> bool {
+    (text.contains("bravebot_skus::google") && text.contains("sign_in"))
+        || text.contains("google::sign_in")
+        || (text.contains("google::*") && text.contains("sign_in("))
+        || (text.contains("google::{") && text.contains("sign_in"))
+        || (text.contains("google as ") && text.contains("sign_in("))
+}
+
+/// Like XAI-7, only a command a person types starts the Google sign-in, which opens a listener,
+/// waits for a browser and ends with a credential on disk. The one caller is the command's own file.
+/// The desktop window has no Google row, so the bridge is not a caller. A file that only reads the
+/// sign-in file or words its failures names the module and not `sign_in`. A file a test module
+/// declares is a test, and is not read.
+#[test]
+fn the_google_sign_in_is_started_by_the_command_and_nothing_else() {
+    let callers: BTreeSet<String> = shipped::sources()
+        .iter()
+        .filter(|source| names_the_google_sign_in(&source.without_test_modules))
+        .map(|source| source.name.clone())
+        .collect();
+    assert_eq!(callers, ["crates/cli/src/auth.rs"].map(String::from).into());
+}
+
+/// The scan above reads the way a file names the flow, so the ways it can be named are held here:
+/// each form that starts the sign-in is found, and the read of the sign-in file is not.
+#[test]
+fn the_scan_for_the_google_sign_in_finds_each_way_to_name_it_and_not_a_read_of_the_file() {
+    for starts in [
+        "bravebot_skus::google::sign_in(&hosts)",
+        "use bravebot_skus::google;\ngoogle::sign_in(&hosts)",
+        "use bravebot_skus as skus;\nskus::google::sign_in(&hosts)",
+        "use bravebot_skus::google::sign_in as start;\nstart(&hosts)",
+        "use bravebot_skus::google::*;\nsign_in(&hosts)",
+        "use bravebot_skus as skus;\nuse skus::google::*;\nsign_in(&hosts)",
+        "use bravebot_skus as skus;\nuse skus::google::{Hosts, sign_in};\nsign_in(&hosts)",
+        "use bravebot_skus as skus;\nuse skus::google as flow;\nflow::sign_in(&hosts)",
+        "use bravebot_skus as skus;\nuse skus::google::sign_in as start;\nstart(&hosts)",
+    ] {
+        assert!(names_the_google_sign_in(starts), "{starts}");
+    }
+    for reads in [
+        "use bravebot_skus::google::Account;\nAccount::load()",
+        "use bravebot_skus as skus;\nskus::google::Account::load()",
+        "fn needs_sign_in(model: &str) -> bool { false }",
+        "use bravebot_skus as skus;\nuse skus::google::{Account, Hosts};\nAccount::load()",
+        "use bravebot_skus as skus;\nuse skus::google::*;\nlet _ = Account::load();",
+        "use bravebot_skus::google::{Class, TokenError};\nsaid_of_renewal(&failure)",
+        "use bravebot_skus::chatgpt::sign_in;\nsign_in(&hosts)",
+    ] {
+        assert!(!names_the_google_sign_in(reads), "{reads}");
+    }
+}
+
 /// The forms a shipped file writes to put a path on a turn's `dropped_text` or `attachments` list,
 /// which is what the turn reads unconfined and records a trust rule for. Read as text, so a file
 /// that builds the call from a name it computes is not seen. The leading dot keeps out a local

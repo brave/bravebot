@@ -273,8 +273,10 @@
 
 /* What /goal answered and what each check came to: a caption notice whose icon says which, on
    the first line of a sentence that can wrap. One line is as tall as the working row it replaces.
-   A MET verdict takes the success ink on its mark and secondary ink on its words; a goal that
-   ended unmet, stalled or paused takes the warning ink on its mark; a failed check is refused. */
+   A MET verdict takes the success ink on its mark; a goal that ended unmet, stalled or paused
+   takes the warning ink on its mark; a failed check is refused. Each line is a block of its own.
+   Where the goal was met, ended unmet or stalled, the verdict is in secondary ink and the lines
+   under it stay tertiary. */
 .goal-notice {
   display: flex;
   align-items: flex-start;
@@ -289,7 +291,10 @@
   --leo-icon-color: var(--ink-tertiary);
 }
 .goal-notice leo-icon { flex: none; }
-.goal-notice.met { color: var(--ink-secondary); --leo-icon-color: var(--status-success); }
+.goal-notice-lines { display: flex; flex-direction: column; gap: var(--leo-spacing-s); min-width: 0; }
+.goal-notice.met .goal-notice-lines > :first-child,
+.goal-notice.warning .goal-notice-lines > :first-child { color: var(--ink-secondary); }
+.goal-notice.met { --leo-icon-color: var(--status-success); }
 .goal-notice.warning,
 .goal-notice.paused { --leo-icon-color: var(--status-warning); }
 .goal-notice.refused { color: var(--status-error); --leo-icon-color: var(--status-error); }

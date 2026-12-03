@@ -181,7 +181,7 @@ mod tests {
         ] {
             assert_eq!(press(&mut picker, code, modifiers), Outcome::Continue);
             assert_eq!(picker.scope(), None, "{code:?}");
-            assert_eq!(at_row(&picker), Some(Section::Model), "{code:?}");
+            assert_eq!(at_row(&picker), Some(Section::Worktree), "{code:?}");
             assert_eq!(picker.sections(), Sections::default(), "{code:?}");
         }
         let mut terminal = ratatui::Terminal::new(TestBackend::new(80, 24)).expect("terminal");
@@ -215,6 +215,7 @@ mod tests {
             expected,
             [
                 "[x] Session",
+                "[x] Worktree",
                 "[x] Model",
                 "[x] Sandbox",
                 "[x] Goal",
@@ -257,6 +258,7 @@ mod tests {
             pressed(&mut picker, KeyCode::Down);
             pressed(&mut picker, KeyCode::Down);
             pressed(&mut picker, KeyCode::Down);
+            pressed(&mut picker, KeyCode::Down);
             assert_eq!(at_row(&picker), Some(Section::Goal));
 
             assert_eq!(
@@ -265,16 +267,16 @@ mod tests {
                 "{toggle:?}"
             );
             assert_eq!(at_row(&picker), Some(Section::Goal));
-            assert_eq!(names(&picker)[3], "[ ] Goal");
-            assert_eq!(names(&picker)[2], "[x] Sandbox");
-            assert_eq!(names(&picker)[4], "[x] Pull requests");
+            assert_eq!(names(&picker)[4], "[ ] Goal");
+            assert_eq!(names(&picker)[3], "[x] Sandbox");
+            assert_eq!(names(&picker)[5], "[x] Pull requests");
 
             assert_eq!(
                 pressed(&mut picker, toggle),
                 Outcome::Changed(Sections::default()),
                 "{toggle:?} again"
             );
-            assert_eq!(names(&picker)[3], "[x] Goal");
+            assert_eq!(names(&picker)[4], "[x] Goal");
         }
     }
 
@@ -390,7 +392,7 @@ mod tests {
     fn one_press_on_a_row_turns_it_off_and_the_next_turns_it_on_again() {
         let mut picker = Picker::new(Sections::default());
         let shown = placed_in_140_by_40(&picker);
-        let event = left(shown.list.y + 4, shown.list.x + 4);
+        let event = left(shown.list.y + 5, shown.list.x + 4);
         let mut last = None;
         let now = std::time::Instant::now();
 
@@ -434,7 +436,7 @@ mod tests {
         assert_eq!(clicked(&mut picker, wheel), Outcome::Continue);
         assert_eq!(
             at_row(&picker),
-            Some(Section::Goal),
+            Some(Section::Sandbox),
             "three rows of the wheel"
         );
         assert_eq!(picker.sections(), Sections::default());
@@ -453,7 +455,7 @@ mod tests {
             );
         }
         assert_eq!(picker.sections(), Sections::default());
-        assert_eq!(at_row(&picker), Some(Section::Goal));
+        assert_eq!(at_row(&picker), Some(Section::Sandbox));
 
         assert_eq!(clicked(&mut picker, left(0, 0)), Outcome::Close);
         assert_eq!(picker.sections(), Sections::default());
@@ -482,8 +484,9 @@ mod tests {
             })
             .collect();
         assert_eq!(rows[0], "❯ [x] Session");
-        assert_eq!(rows[9], "  [ ] Files");
-        assert_eq!(rows[10], "  [x] Plan");
+        assert_eq!(rows[1], "  [x] Worktree");
+        assert_eq!(rows[10], "  [ ] Files");
+        assert_eq!(rows[11], "  [x] Plan");
         let all: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
         assert!(all.contains(t!(sidebar_picker_title)), "{all}");
         assert!(all.contains(t!(sidebar_picker_keys)), "{all}");

@@ -57,11 +57,11 @@ use offered::checkouts_share_refs;
 #[cfg(test)]
 use offered::state_withheld;
 pub use offered::{
-    Beside, CORE, Deferred, Named, Running, Scheduling, available, for_delegate, for_planner,
-    offer_advisor, offer_message_session, offer_propose_plan, offer_propose_rule, offer_recall,
-    offer_remember, offer_set_link, offer_tool_loader, offer_web_search, state_confinement,
-    state_read_output_answer, state_vet_content_answer, state_watching_route, state_what_is_beside,
-    state_what_is_held, state_withheld_variables,
+    Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
+    for_planner, offer_advisor, offer_message_session, offer_propose_plan, offer_propose_rule,
+    offer_recall, offer_remember, offer_set_link, offer_tool_loader, offer_web_search,
+    state_confinement, state_read_output_answer, state_vet_content_answer, state_watching_route,
+    state_what_is_beside, state_what_is_held, state_withheld_variables,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -303,6 +303,10 @@ pub struct Output {
     /// Recorded on the slot by the turn loop, since only a slot minted from a command may be
     /// offered to the user for reading.
     pub printed_by: Option<crate::report::Command>,
+    /// The lines that command printed, released once for a screen by dispatch, so the turn loop's
+    /// report of the output and the finished call carry the same lines without a second release.
+    /// `Some` exactly where `printed_by` is.
+    pub printed: Option<crate::report::CommandOutput>,
     /// Which lines of a job's whole output this result holds and which references earlier looks at
     /// it became, where it is a look at a background job. Counts and driver-minted names only.
     pub look: Option<Look>,
@@ -422,6 +426,21 @@ impl RunDirectory {
     }
 }
 
+/// What a delegate's turn was started with: the fixed driver inputs [`delegate_may_call`] decides
+/// from, and the kind's name for the refusal text. None of it comes from a path, an argument or a
+/// result.
+#[derive(Clone, Copy)]
+pub struct DelegateCall<'a> {
+    /// The capabilities the delegate holds.
+    pub capabilities: &'a bravebot_core::capability::CapabilitySet,
+    /// Whether the delegate sits where it may start another.
+    pub may_delegate: bool,
+    /// Whether the delegate works in a checkout.
+    pub in_checkout: bool,
+    /// The delegate's kind, as named in the refusal.
+    pub kind: &'a str,
+}
+
 /// Everything a tool works with that is not the policy.
 ///
 /// Three things, and the second two are new because of the processor: the quarantine, so a
@@ -535,6 +554,12 @@ pub struct Tools<'a> {
     /// [`Tools::delegated`] gives: a narrowing that rested on the offer alone would rest on the
     /// model reading it.
     pub confined_to: Option<&'a [String]>,
+    /// What a delegate's turn was started with, or `None` for a turn that is not a delegate's.
+    ///
+    /// Read by dispatch to refuse a tool the delegate's kind may not call before anything runs
+    /// and before anyone is asked, because a delegate is offered the parent's whole tool list and
+    /// a rule resting on that list alone rests on the model reading it.
+    pub delegate: Option<DelegateCall<'a>>,
     /// The schemas this turn's request offered, which a built-in call's argument names are checked
     /// against before it runs (TOOL-3), or `None` where no request offered a list.
     pub offered: Option<&'a [Tool]>,
@@ -1790,7 +1815,7 @@ fn write_it_yourself(beside: Beside) -> &'static str {
 }
 
 /// What the notice of a checkout a `spawn_agent` call made says about `lsp`, naming it only where
-/// the collecting turn's own list holds it (TOOL-6): a checkout's delegate is never offered `lsp`
+/// the collecting turn's own list holds it (TOOL-6): a checkout's delegate cannot call `lsp`
 /// (CHECKOUT-setup strips it unconditionally), but that is a fact about the delegate, and naming
 /// the tool here is a fact read off the collecting turn's own list instead.
 ///
@@ -1932,6 +1957,8 @@ struct Produced {
     changes: Vec<crate::diff::Change>,
     /// What the kernel counted for the diff behind `changes`, set where a write changed a file.
     written: Option<crate::report::Written>,
+    /// The whole old and new text of the file a write landed on, set with `written`.
+    texts: Option<crate::report::WrittenText>,
     /// Whether those lines are content nobody vouched for.
     untrusted: bool,
     /// Whether this call left a file on disk different from how it found it.
@@ -2004,6 +2031,8 @@ struct Produced {
     /// Recorded on the slot by the turn loop, because only a slot minted from a command may be
     /// offered to the user for reading.
     printed_by: Option<crate::report::Command>,
+    /// As [`Output::printed`], set once dispatch has released the lines.
+    printed: Option<crate::report::CommandOutput>,
     /// As [`Output::look`].
     look: Option<Look>,
     /// Whether the line ran unasked because a record already covers it.
@@ -2088,6 +2117,7 @@ impl Produced {
             told: None,
             changes: Vec::new(),
             written: None,
+            texts: None,
             untrusted: false,
             changed_a_file: false,
             wrote_in_the_session_directory: false,
@@ -2110,6 +2140,7 @@ impl Produced {
             inference_interval: None,
             unanswered: false,
             printed_by: None,
+            printed: None,
             look: None,
             covered_by_record: false,
             read_asked: false,
@@ -2358,6 +2389,11 @@ impl Produced {
         self
     }
 
+    fn with_texts(mut self, texts: Option<crate::report::WrittenText>) -> Self {
+        self.texts = texts;
+        self
+    }
+
     /// Say that the change came from content nobody vouched for.
     fn marked_untrusted(mut self, untrusted: bool) -> Self {
         self.untrusted = untrusted;
@@ -2490,6 +2526,19 @@ pub(crate) fn offer_writes(offered: &[Tool]) -> bool {
     offered
         .iter()
         .any(|tool| writes_a_file(&tool.function.name))
+}
+
+/// Whether a call to `name` loads a tool this turn holds back: the name is `load_tool` and the
+/// turn holds a built-in back or its server offer is deferred. Dispatch and the brief a delegate is
+/// sent read it, so the brief names `load_tool` as refused only where dispatch refuses it.
+pub(crate) fn loads_a_tool(
+    name: &str,
+    deferred: Option<&Deferred>,
+    mcp: Option<&crate::mcp::Offer>,
+) -> bool {
+    name == "load_tool"
+        && (deferred.is_some_and(Deferred::holds_any)
+            || mcp.is_some_and(|offer| offer.is_deferred()))
 }
 
 /// A tool name without the group some models put in front of it.
@@ -2882,6 +2931,11 @@ pub(crate) struct Reviewed {
     /// What the diff counted and where its rows stand, made with it. `None` for a write of a file
     /// that already existed and that left every line as it was.
     pub written: Option<crate::report::Written>,
+    /// The whole old and new text, released with the hunks, for a client that draws a diff of the
+    /// file. `Some` where `written` is, since both come from the one comparison, except for an
+    /// overwrite of a file whose bytes were not valid UTF-8: the old text is then unknown, and
+    /// sending the new text against an empty one would draw the whole file as added.
+    pub texts: Option<crate::report::WrittenText>,
     /// The whole comparison, for the prompt a person approves from.
     pub diff: Diff,
 }
@@ -2895,11 +2949,21 @@ pub(crate) struct Reviewed {
 /// afterwards would be counting and searching bytes under a witness minted to put them on a
 /// screen, which is the read `docs/specs/labels.md` LABEL-6 refuses: reshaping content for
 /// display is not a fourth destination, and it is not a read a driver may do for itself.
+///
+/// `old_was_text` is whether `existing` holds the file as it is, from the peek of the file
+/// ([`Workspace::peek_labelled_for_write`]). It is a bool inside the labelled value and is read only
+/// by a second reshape in the kernel, which drops `texts` where the file was overwritten and its
+/// bytes were not text. No driver code branches on it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the policy is an exclusive borrow and the rest is one write's labelled inputs and its landing, which no caller holds as one value"
+)]
 pub(crate) fn review_a_write<S: Sink>(
     policy: &mut Policy<'_, S>,
     tool: &str,
     intent: Intent,
     existing: &Labelled<String>,
+    old_was_text: &Labelled<bool>,
     body: &Labelled<String>,
     replaced_age: Option<std::time::Duration>,
     landed: &std::path::Path,
@@ -2913,20 +2977,45 @@ pub(crate) fn review_a_write<S: Sink>(
         let (note, changes) = change_report(intent, &diff, replaced_age);
         // A new file is a change whatever it holds. A file that was there and has every line it
         // had is not, so its call carries no counts and nothing lists it (FILES-1).
-        let written =
-            (intent == Intent::Create || !diff.is_empty()).then(|| crate::report::Written {
-                landed: landed.to_path_buf(),
-                added: diff.added(),
-                removed: diff.removed(),
-                numbers: diff.condensed_numbers(DIFF_CONTEXT),
-            });
+        let landing = (intent == Intent::Create || !diff.is_empty()).then(|| {
+            (
+                crate::report::Written {
+                    landed: landed.to_path_buf(),
+                    added: diff.added(),
+                    removed: diff.removed(),
+                    numbers: diff.condensed_numbers(DIFF_CONTEXT),
+                },
+                // Released with the rest and carried, never read: the two sides are moved into
+                // the value the same way the hunks are.
+                crate::report::WrittenText {
+                    old: (intent != Intent::Create).then_some(existing),
+                    new: written,
+                },
+            )
+        });
+        let (written, texts) = match landing {
+            Some((written, texts)) => (Some(written), Some(texts)),
+            None => (None, None),
+        };
         Reviewed {
             note,
             changes,
             written,
+            texts,
             diff,
         }
     });
+    let reviewed = policy.render_pair_in_place(
+        tool,
+        &reviewed,
+        old_was_text,
+        |mut reviewed, old_was_text| {
+            if intent != Intent::Create && !old_was_text {
+                reviewed.texts = None;
+            }
+            reviewed
+        },
+    );
     let proof = policy.authorise_display_release("what a write would change");
     reviewed.declassify(&proof)
 }
@@ -3066,15 +3155,27 @@ impl Reading {
 
 /// Whether `call` is one [`read_ahead`] can run for this run: a read of the kind above, which this
 /// run offers and the command line has not taken away, with arguments that are JSON and that the
-/// schema in `offered` declares, so a call [`dispatch_with`] refuses is not read (TOOL-3).
+/// schema in `offered` declares, so a call [`dispatch_with`] refuses is not read (TOOL-3). A
+/// delegate's call must also be one its kind may call ([`delegate_may_call`]), which dispatch
+/// refuses before anything runs.
 pub(crate) fn can_read_ahead(
     call: &ToolCall,
     confined_to: Option<&[String]>,
     offered: Option<&[Tool]>,
+    delegate: Option<DelegateCall<'_>>,
 ) -> bool {
     Reading::named(&call.function.name).is_some_and(|reading| {
         bravebot_core::tool_set::allows(reading.name())
             && confined_to.is_none_or(|offered| offered.iter().any(|tool| tool == reading.name()))
+            && delegate.is_none_or(|delegate| {
+                delegate_may_call(
+                    reading.name(),
+                    delegate.capabilities,
+                    confined_to,
+                    delegate.may_delegate,
+                    delegate.in_checkout,
+                )
+            })
             && call.arguments().is_ok_and(|arguments| {
                 // The mode words the refusal and does not decide whether there is one.
                 undeclared_argument(
@@ -3423,9 +3524,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     // cannot name it and `--tools` cannot take it away. Every name a `tools:` line or `--tools`
     // names is offered in full, and a `tools:` line without `mcpServers:` selects no server, so
     // where either is all the list holds nothing is held back.
-    let loads_a_tool = name == "load_tool"
-        && (tools.deferred.is_some_and(Deferred::holds_any)
-            || tools.mcp.is_some_and(|offer| offer.is_deferred()));
+    let loads_a_tool = loads_a_tool(&name, tools.deferred, tools.mcp);
     let why = why_of(policy, &name, &arguments);
     let call_id = CallId::next();
     reporter.tool_started(
@@ -3448,7 +3547,39 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     tools
         .workspace
         .hold_bypass_reach(tools.reach_facts().for_call(policy, tools.workspace, &name));
+    // The kind of the delegate whose turn this is, where its kind may not call the tool named.
+    // Computed before the match so the arm below holds a plain boolean guard.
+    let refused_to_delegate = match tools.delegate {
+        Some(delegate)
+            if server_tool.is_none()
+                && !loads_a_tool
+                && !matches!(strip_namespace(&name), "write_file" | "edit_file")
+                && !delegate_may_call(
+                    &name,
+                    delegate.capabilities,
+                    tools.confined_to,
+                    delegate.may_delegate,
+                    delegate.in_checkout,
+                ) =>
+        {
+            Some(delegate.kind)
+        }
+        _ => None,
+    };
     let mut produced = match name.as_str() {
+        // A delegate is offered the parent's whole list, so a name its kind may not call is
+        // refused here, before anything runs and before anyone is asked. Decided from the held
+        // capabilities, the tools line, the delegate's place and the tool's name alone.
+        // The write tools keep their own refusal below (DELEGATE-31), which tells the delegate to
+        // put the content in its report.
+        refused if refused_to_delegate.is_some() => {
+            let kind = refused_to_delegate.unwrap_or_default();
+            policy.refuse_tool_outside_a_delegate(kind);
+            Produced::problem(format!(
+                "error: the {kind} delegate may not call {refused}; it can call the other tools it \
+                 was given."
+            ))
+        }
         // A server's tool is not one of this program's, so no definition's `tools:` line names
         // it, and it was offered only where the run holds its server.
         unoffered
@@ -3745,6 +3876,24 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     // its arguments were read.
     produced.references = std::mem::take(&mut tools.found);
 
+    // What a command printed, for a client that draws it under the call (issue 3477). Released
+    // for a screen by the function that releases `Printed`'s lines, with the same bounds, so the
+    // terminal's view and an editor's call hold the same lines. Where a command produced the
+    // result is the driver's own record (`printed_by`), and the text is carried and never read.
+    // Nothing of it reaches the planner: that stays what the turn presents.
+    let printed = produced.printed_by.is_some().then(|| {
+        let (lines, total) = crate::turn::released_lines(
+            policy,
+            &name,
+            &produced.text,
+            crate::turn::KEPT_LINES,
+            crate::turn::KEPT_WIDTH,
+            false,
+        );
+        crate::report::CommandOutput { lines, total }
+    });
+    // Kept for the turn loop, which reports the same lines and so releases nothing a second time.
+    produced.printed = printed.clone();
     // The wait the call already measured, on the line the call already draws. The turn's totals
     // have it too, as part of what the turn spent at the model, but a total cannot answer which
     // call was the slow one or whether a model or this machine was what took the time.
@@ -3757,6 +3906,8 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         .loading_skill(produced.skill.clone())
         .with_changes(std::mem::take(&mut produced.changes))
         .with_written(produced.written.take())
+        .with_texts(produced.texts.take())
+        .with_output(printed)
         .marked_untrusted(produced.untrusted)
         .after_waiting(
             produced
@@ -3818,6 +3969,7 @@ fn output_of(
         inference_interval: produced.inference_interval,
         unanswered: produced.unanswered,
         printed_by: produced.printed_by,
+        printed: produced.printed,
         look: produced.look,
         covered_by_record: produced.covered_by_record,
         read_asked: produced.read_asked,
@@ -4748,7 +4900,7 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
                 crate::memory::trusted_again(
                     workspace.memories(),
                     &policy.file_authority().key(&keyed),
-                    crate::workspace::volume_case_folding(workspace.root()).restricts(),
+                    &crate::workspace::volume_case(workspace.root()),
                 );
             }
         }
@@ -5001,8 +5153,10 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
     let note = note_for(policy, "read_file", &page, |p| {
         tally(p.lines.len(), "line", "lines")
     });
-    let rendered =
-        policy.render_in_place("read_file", &page, |p| render_page(&p, ChangeToken::Shown));
+    let edit_offered = tools.beside.holds(Named::EditFile);
+    let rendered = policy.render_in_place("read_file", &page, |p| {
+        render_page(&p, ChangeToken::Shown, edit_offered)
+    });
     // Without the paging and change token after it, which are the driver's words: a glimpse that
     // counted them would say a file had two more lines than it has, and draw them for a short one.
     let glimpsed = policy.render_in_place("read_file", &page, |p| p.lines.join("\n"));
@@ -5101,7 +5255,7 @@ pub(crate) fn read_into_slot(
         // The note about a decoding is for the planner reading a page. It is not part of the file.
         let decoded = std::mem::replace(&mut page.decoding, bravebot_filetype::Decoding::Utf8)
             != bravebot_filetype::Decoding::Utf8;
-        let mut text = render_page(&page, ChangeToken::Withheld);
+        let mut text = render_page(&page, ChangeToken::Withheld, false);
         // A file that went through a slot used to come back a byte shorter than it went in,
         // because the lines are joined with newlines between them and none after. Every
         // processed file lost its last newline, which the next diff anybody reads calls
@@ -5196,7 +5350,8 @@ fn materialise_held<S: Sink>(
                         None => read_into_slot(workspace, path),
                     }
                     .map_err(|e| {
-                        let (said, remedy) = describe_for(&e, &slot.to_string(), nobody_to_ask);
+                        let (said, remedy) =
+                            describe_for(&e, &slot.to_string(), nobody_to_ask, Beside::every());
                         escaped = remedy;
                         said
                     })
@@ -5496,7 +5651,18 @@ fn workspace_failure<S: Sink>(
     e: &crate::workspace::WorkspaceError,
     named: &str,
 ) -> String {
-    let (said, remedy) = describe_for(e, named, policy.nobody_to_ask());
+    workspace_failure_beside(policy, tool, field, e, named, Beside::every())
+}
+
+fn workspace_failure_beside<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    tool: &str,
+    field: &str,
+    e: &crate::workspace::WorkspaceError,
+    named: &str,
+    beside: Beside,
+) -> String {
+    let (said, remedy) = describe_for(e, named, policy.nobody_to_ask(), beside);
     if let Some(remedy) = remedy {
         record_confinement_refusal(policy, &format!("{tool}.{field}"), named, remedy);
     }
@@ -5526,10 +5692,11 @@ fn describe_for(
     e: &crate::workspace::WorkspaceError,
     named: &str,
     nobody_to_ask: bool,
+    beside: Beside,
 ) -> (String, Option<crate::workspace::Remedy>) {
     use crate::workspace::WorkspaceError;
     let WorkspaceError::Escapes { path, remedy } = e else {
-        return (e.describe(named), None);
+        return (e.describe_beside(named, beside), None);
     };
     match nobody_to_ask
         .then(|| remedy.when_nobody_can_be_asked())
@@ -5540,10 +5707,10 @@ fn describe_for(
                 path: path.clone(),
                 remedy: instead,
             }
-            .describe(named);
+            .describe_beside(named, beside);
             (format!("{said}{NOBODY_TO_ASK}"), Some(instead))
         }
-        None => (e.describe(named), Some(*remedy)),
+        None => (e.describe_beside(named, beside), Some(*remedy)),
     }
 }
 
@@ -5759,7 +5926,14 @@ fn write_refused<S: Sink>(
     };
     Produced::problem(format!(
         "error: {}{way_out}",
-        workspace_failure(policy, tool, path_field(destination), e, shown_path)
+        workspace_failure_beside(
+            policy,
+            tool,
+            path_field(destination),
+            e,
+            shown_path,
+            tools.beside
+        )
     ))
 }
 
@@ -6028,7 +6202,7 @@ fn put_references_through(
 ///
 /// The counts matter more than they look: a model handed a silent window of a large file
 /// will answer as though it read the whole thing.
-fn render_page(page: &Page, token: ChangeToken) -> String {
+fn render_page(page: &Page, token: ChangeToken, edit_offered: bool) -> String {
     let mut notes = Vec::new();
 
     if !page.lines.is_empty() && (page.first_line > 1 || page.next_line().is_some()) {
@@ -6047,8 +6221,13 @@ fn render_page(page: &Page, token: ChangeToken) -> String {
     }
     // A reading of the file and not its bytes, said so the planner does not take an edit of it to
     // be possible: a read that is written back is of the file's own text only (READ-3).
+    // `edit_file` is named only where the turn's list holds it (TOOL-6).
     if let Some(how) = decoding_note(page.decoding) {
-        notes.push(format!("{how}, so edit_file cannot change this file"));
+        if edit_offered {
+            notes.push(format!("{how}, so edit_file cannot change this file"));
+        } else {
+            notes.push(how.to_string());
+        }
     }
     if token == ChangeToken::Shown {
         notes.push(format!("change token {}", page.change_token));
@@ -6977,14 +7156,15 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
     // inside the same boundary, so it and the bytes are of one state of the map. The stamp is the
     // revision and the count of `run` lines started, so a program that started while the question
     // was open voids the yes even if it touched no path the authority was told of (TRUST-4).
-    let (existing, pre_image, other_encoding, replaces, approved_at) =
-        policy.capture_files_shared(|policy| {
+    let (existing, pre_image, other_encoding, old_was_text, replaces, approved_at) = policy
+        .capture_files_shared(|policy| {
             let key = workspace.trust_key(&proposed_path);
             let peeks = workspace.peek_labelled_for_write(policy, &proposed_path);
             (
                 peeks.0,
                 peeks.1,
                 peeks.2,
+                peeks.3,
                 workspace.names_a_file(&proposed_path),
                 policy.file_authority().stamp_of(&key),
             )
@@ -7116,6 +7296,7 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
             "write_file",
             intent,
             &replaced,
+            &old_was_text,
             &body,
             replaced_age,
             &landed,
@@ -7230,6 +7411,7 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
                 note,
                 changes,
                 written,
+                texts,
                 ..
             } = reviewed;
             let checked = if check_with_server {
@@ -7280,6 +7462,7 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
             confirmed(done, carried_note(note, &scanned))
                 .with_changes(changes)
                 .with_written(written)
+                .with_texts(texts)
                 .marked_untrusted(!body_label.is_trusted())
                 .having_changed_a_file_at(workspace, &landed)
         }
@@ -8296,6 +8479,7 @@ fn edit_file<S: Sink, C: Confirmer>(
         "edit_file",
         Intent::Edit,
         &source,
+        &Labelled::trusted(true),
         &body,
         None,
         &landed,
@@ -8373,6 +8557,7 @@ fn edit_file<S: Sink, C: Confirmer>(
                 note,
                 changes,
                 written,
+                texts,
                 ..
             } = reviewed;
             let note = carried_note(note, &scanned);
@@ -8464,6 +8649,7 @@ fn edit_file<S: Sink, C: Confirmer>(
                         )
                         .with_changes(changes)
                         .with_written(written)
+                        .with_texts(texts)
                         .marked_untrusted(false)
                         .having_changed_a_file_at(workspace, &landed);
                     }
@@ -8482,6 +8668,7 @@ fn edit_file<S: Sink, C: Confirmer>(
             edit_result(shows, headline, note, lines)
                 .with_changes(changes)
                 .with_written(written)
+                .with_texts(texts)
                 .having_changed_a_file_at(workspace, &landed)
         }
         // As the read above: the name the planner is told is the one it asked with. `Stale` is the
@@ -11057,14 +11244,9 @@ fn request_path<S: Sink, C: Confirmer>(
             let access = if write { "read and write" } else { "read" };
             let file_tools = match opened {
                 None => String::new(),
-                Some((_, Ok(true))) => " The file tools (read_file, write_file, edit_file, \
-                     list_files, search) reach it too, and no delegate is given a checkout while \
-                     it is open, so do not ask the person to run /add-dir for it."
-                    .to_string(),
-                Some((_, Ok(false))) => " The file tools (read_file, write_file, edit_file, \
-                     list_files, search) reach it too, so do not ask the person to run /add-dir \
-                     for it."
-                    .to_string(),
+                Some((_, Ok(checkout_blocked))) => {
+                    request_path_file_tools_note(tools.beside, checkout_blocked)
+                }
                 Some((_, Err(reason))) => format!(
                     " The file tools do not reach it: /add-dir would refuse it, because it {reason}."
                 ),
@@ -11083,6 +11265,45 @@ fn request_path<S: Sink, C: Confirmer>(
         crate::confirm::Decision::Reject => Produced::problem(
             "refused: the person declined, or nobody was there to ask. Nothing was granted.",
         ),
+    }
+}
+
+/// What `request_path` says about the offered file tools after a grant opens the directory for them
+/// (TOOL-6). Names only the file tools on `beside`, so a turn without some or all of them is not
+/// pointed at tools it cannot call.
+fn request_path_file_tools_note(beside: Beside, checkout_blocked: bool) -> String {
+    let held: Vec<&str> = [
+        (Named::ReadFile, "read_file"),
+        (Named::WriteFile, "write_file"),
+        (Named::EditFile, "edit_file"),
+        (Named::ListFiles, "list_files"),
+        (Named::Search, "search"),
+    ]
+    .into_iter()
+    .filter_map(|(named, label)| beside.holds(named).then_some(label))
+    .collect();
+
+    if held.is_empty() {
+        return if checkout_blocked {
+            " No delegate is given a checkout while it is open, so do not ask the person to run \
+             /add-dir for it."
+                .to_string()
+        } else {
+            " Do not ask the person to run /add-dir for it.".to_string()
+        };
+    }
+
+    let names = held.join(", ");
+    if checkout_blocked {
+        format!(
+            " The file tools ({names}) reach it too, and no delegate is given a checkout while it \
+             is open, so do not ask the person to run /add-dir for it."
+        )
+    } else {
+        format!(
+            " The file tools ({names}) reach it too, so do not ask the person to run /add-dir for \
+             it."
+        )
     }
 }
 
@@ -11175,10 +11396,12 @@ fn unconfined_accepted<S: Sink>(
     }
 }
 
-/// Whether the planner may be pointed at `'unconfined': true`: where [`unconfined_accepted`] holds
-/// and the front end can ask about the line.
+/// Whether the planner may be pointed at `'unconfined': true`: where `run` is offered,
+/// [`unconfined_accepted`] holds, and the front end can ask about the line.
 fn unconfined_is_offered<S: Sink>(policy: &Policy<'_, S>, tools: &Tools<'_>) -> bool {
-    tools.asks_about_unconfined && unconfined_accepted(policy, tools).is_ok()
+    tools.beside.holds(Named::Run)
+        && tools.asks_about_unconfined
+        && unconfined_accepted(policy, tools).is_ok()
 }
 
 /// What a planner whose write was refused for leaving the workspace is told it can do instead, or
@@ -12217,7 +12440,10 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     // Read before the question is put, for the reason a write's is.
     let mode = tools.permission_mode.get();
     let answer = confirmer.confirm_run(&request);
-    policy.record_answer(mode.answers_this_run_unasked(&request).then(|| mode.name()));
+    policy.record_answer(
+        mode.answers_this_run_unasked(&request, tools.sandbox)
+            .then(|| mode.name()),
+    );
     keep_the_note(policy, "run", answer.approved(), answer.note());
     if !answer.approved() {
         policy.refuse_unapproved_run();
@@ -13043,7 +13269,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     // and for the credential scan below: there is no later moment to ask, because afterwards
     // every answer is the line's own.
     let mut standing: Vec<Standing> = Vec::new();
-    let folds = crate::workspace::volume_case_folding(tools.workspace.root()).restricts();
+    let folds = crate::workspace::volume_case(tools.workspace.root());
     tools
         .workspace
         .mark_rewind_gap(crate::rewind::CoverageGap::Command);
@@ -13225,7 +13451,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 // Whatever the line's label: a line that stops short leaves every destination
                 // untrusted, and whether it will is not known until it has (MEMORY-5).
                 for name in std::iter::once(&key).chain(&fresh) {
-                    crate::memory::record_before_write(tools.workspace.memories(), name, folds)
+                    crate::memory::record_before_write(tools.workspace.memories(), name, &folds)
                         .map_err(|e| crate::exec::ExecError::Io(e.to_string()))?;
                 }
                 if effects.contains_key(&key) {
@@ -13418,12 +13644,12 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         }
     }
     for name in &gained_names {
-        crate::memory::after_write(policy, tools.workspace.memories(), name, folds);
+        crate::memory::after_write(policy, tools.workspace.memories(), name, &folds);
     }
     for destination in &standing {
-        crate::memory::after_write(policy, tools.workspace.memories(), &destination.key, folds);
+        crate::memory::after_write(policy, tools.workspace.memories(), &destination.key, &folds);
         for other in &destination.others {
-            crate::memory::after_write(policy, tools.workspace.memories(), other, folds);
+            crate::memory::after_write(policy, tools.workspace.memories(), other, &folds);
         }
         // The line is the planner's own words, so the name in it is one it typed. Recorded by
         // `told`, the directory spelled as typed, and not by `shown`, which holds the place a link
@@ -16222,7 +16448,7 @@ fn lsp<S: Sink, C: Confirmer + ?Sized>(
     };
 
     let answer = crate::lsp::without_denied(answer, &root, tools.workspace, policy);
-    let described = crate::lsp::describe(operation, &answer, &root);
+    let described = crate::lsp::describe_beside(operation, &answer, &root, tools.beside);
     let found = answer.locations.len();
 
     // The text is the half that is content, and nothing here labels it by the path this call
@@ -16817,7 +17043,8 @@ fn read_git_narrows(query: crate::git::Query, showed: Option<crate::git::Showed>
         (Query::Log, _) => "narrow it with a path, a range or a smaller count",
         (Query::Search, _) => "narrow it with a path or a smaller count",
         (Query::Diff, _) => "narrow it with a path or a range",
-        (Query::Tags, _) => "narrow it with a smaller count",
+        (Query::Tags | Query::Branches | Query::Stashes, _) => "narrow it with a smaller count",
+        (Query::Resolve, _) => "ask about one revision at a time",
     }
 }
 
@@ -16847,6 +17074,8 @@ fn read_git_stopped_note(
         let (what, more) = match query {
             crate::git::Query::Tags => ("list of tags", "tags"),
             crate::git::Query::Search => ("search", "matching lines"),
+            crate::git::Query::Branches => ("list of branches", "branches"),
+            crate::git::Query::Stashes => ("list of stashes", "stash entries"),
             _ => ("log", "commits"),
         };
         return format!(
@@ -16889,7 +17118,8 @@ fn read_git<S: Sink, C: Confirmer>(
     let running = tools.running;
     let Some(named) = argument(arguments, "query") else {
         return Produced::problem(
-            "error: 'query' is required: one of log, show, diff, status, tags or search",
+            "error: 'query' is required: one of log, show, diff, status, tags, search, branches, \
+             resolve or stashes",
         );
     };
     // The question is routing, promoted like any other proposal and then matched against the
@@ -16900,8 +17130,8 @@ fn read_git<S: Sink, C: Confirmer>(
                 Some(query) => query,
                 None => {
                     return Produced::problem(format!(
-                        "error: read_git answers log, show, diff, status, tags and search, not \
-                         {}.{}",
+                        "error: read_git answers log, show, diff, status, tags, search, branches, \
+                         resolve and stashes, not {}.{}",
                         name.trim(),
                         if running.offered() {
                             " Use run to ask git for anything else."
@@ -17276,6 +17506,9 @@ mod tests {
 
     /// What a delegate is offered and what `spawn_agent` accepts.
     mod delegate_offers;
+
+    /// A delegate naming a tool its kind lacks is refused at dispatch.
+    mod delegate_refusal;
 
     /// The descriptions of the tools, which name only the tools the list holds.
     mod tool_descriptions;

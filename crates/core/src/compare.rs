@@ -66,6 +66,51 @@ pub(crate) fn is_number(text: &str) -> bool {
     crate::remembered::is_number(text)
 }
 
+/// Whether a text is a number an id slot admits, as `remembered::is_id` says.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_id(text@),
+))]
+pub(crate) fn is_id(text: &str) -> bool {
+    crate::remembered::is_id(text)
+}
+
+/// Whether a text is a name an option admits, as `remembered::is_name` says.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_name(text@),
+))]
+pub(crate) fn is_name(text: &str) -> bool {
+    crate::remembered::is_name(text)
+}
+
+/// Whether a text is a list of field names, as `remembered::is_field_list` says.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_field_list(text@),
+))]
+pub(crate) fn is_field_list(text: &str) -> bool {
+    crate::remembered::is_field_list(text)
+}
+
+/// Whether `seen` is `before`, then a number a slot admits, then `after`.
+///
+/// The prefix and suffix are compared as bytes and the middle is handed to [`is_number`], so the
+/// middle is a number exactly where `remembered::is_number` says it is.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_number_between(before@, after@, seen@),
+))]
+pub(crate) fn is_number_between(before: &str, after: &str, seen: &str) -> bool {
+    seen.strip_prefix(before)
+        .and_then(|rest| rest.strip_suffix(after))
+        .is_some_and(crate::remembered::is_number)
+}
+
 /// Whether two lists of assignments are the same length and equal one for one, name and value.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures

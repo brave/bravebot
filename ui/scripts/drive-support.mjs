@@ -22,6 +22,8 @@ export const COMPOSER_SEND = '.composer .send'
 export const COMPOSER_NAME = 'Message the agent'
 /** A reply from the agent in the transcript. */
 export const ASSISTANT_BUBBLE = '.bubble.assistant'
+/** A prompt from the person in the transcript. */
+export const USER_BUBBLE = '.bubble.user'
 /** The button on a bot's row that opens its page. */
 export const BOT_OPEN_BUTTON = '.bot-open-button'
 /** The greeting a bot's page shows before its first turn. */
@@ -168,6 +170,23 @@ export function checker() {
     if (!ok) problems.push(what)
   }
   return { check, problems }
+}
+
+/**
+ * Wait for the page to stop animating before a screenshot. A control that has just been enabled
+ * fades into its colours, and a capture taken mid-fade shows it looking disabled, so this waits
+ * two animation frames and then every finite animation of the document and of each shadow root.
+ * An animation that is cancelled while waited for is ignored, and one that never ends is not
+ * waited for.
+ */
+export async function settleAnimations(page) {
+  await page.evaluate(async () => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const roots = [document, ...[...document.querySelectorAll('*')].flatMap((element) => element.shadowRoot ? [element.shadowRoot] : [])]
+    await Promise.all(roots.flatMap((root) => root.getAnimations())
+      .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+      .map((animation) => animation.finished.catch(() => {})))
+  })
 }
 
 export const launchArguments = (userData) => ['.', ...(userData ? [`--user-data-dir=${userData}`] : [])]

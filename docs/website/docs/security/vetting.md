@@ -158,7 +158,7 @@ A yes about a picture is weaker than a yes about text. A file can hold bytes no 
 metadata, or a PDF's text layer, and a model may be handed them. Opening it also hands attacker-owned bytes
 to your viewer, outside every confinement Brave Bot has.
 
-A delegate is not offered it because the prompt would belong to you, about content you never asked to
+A delegate cannot call it because the prompt would belong to you, about content you never asked to
 see, in the middle of work you are not reading. The rows you are shown for a picture a delegate holds
 do not suggest it either. The second row says instead that the delegate cannot ask you to look at the
 picture, and whether it can write it to a file for you to open, which it can where it has the

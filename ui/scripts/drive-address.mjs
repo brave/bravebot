@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { ASSISTANT_BUBBLE, COMPOSER_NAME, SHOTS_DIR } from './drive-support.mjs'
+import { ASSISTANT_BUBBLE, COMPOSER_NAME, SHOTS_DIR, USER_BUBBLE } from './drive-support.mjs'
 
 const PURPOSE = 'You are lantern, and you keep the lights on in this project.'
 
@@ -135,7 +135,7 @@ try {
   assert.ok(Math.abs(icon.x - replyText) <= 1.5, `the label's icon at ${icon.x} lines up with the reply text at ${replyText}`)
   assert.equal(Math.round(icon.width), 16, 'the agent icon is 16px')
   // The sent message is the task, with the agent it was addressed to drawn as a label at its start.
-  const bubble = page.locator('.bubble.user').first()
+  const bubble = page.locator(USER_BUBBLE).first()
   assert.equal(await bubble.locator('[data-test="address-mention"]').count(), 1)
   assert.equal((await bubble.locator('.bubble-text').innerText()).replace(/\s+/g, ' ').trim(), 'lantern say hello')
   // The conversation is titled from the task, without the marker.

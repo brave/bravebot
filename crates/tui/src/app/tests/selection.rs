@@ -413,15 +413,15 @@ fn a_press_straight_after_a_wheel_turn_begins_on_the_text_under_the_pointer_now(
 
 /// MOUSE-1. Rejects: the last character of a row of the info panel being left out of a drag that
 /// ends at the last column of the screen, which is where the panel ends, so that the pointer can go
-/// no further. A directory too long for the panel is cut with an ellipsis at the left, and the copy of
+/// no further. A branch too long for the panel is cut with an ellipsis at the left, and the copy of
 /// the row is the row as it is drawn, to its last character.
 #[test]
 fn a_drag_to_the_last_column_of_the_screen_copies_the_last_character_of_a_panel_row() {
     let (mut session, _) = two_panes();
     session.identify(
         "PANELMARK",
-        "/work/dir/with/a/path/far/too/long/for/the/panel/to/hold/all/of/it/END".to_string(),
-        None,
+        "/work/dir".to_string(),
+        Some("feature/with/a/path/far/too/long/for/the/panel/to/hold/all/of/it/END"),
     );
     let buffer = drawn_at(&mut session, 120, 24);
     let (row, column) = find_cell(&buffer, "\u{2026}");
@@ -628,7 +628,7 @@ fn a_shift_click_on_the_indent_of_a_panel_row_extends_the_selection_held() {
 
     swept(&mut session, (row, column), (row, column + 4));
     let held = session.selection.expect("a selection");
-    // The blank after the border, on the row of the directory two below, which is another row of text.
+    // The blank after the border, on the row of the directory below, which is another row of text.
     let (below, _) = find_cell(&buffer, "/work/dir");
     let indent = (below, panel.x + 1);
     assert!(panel.contains((indent.1, indent.0).into()));

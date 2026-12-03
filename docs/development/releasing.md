@@ -143,11 +143,8 @@ architecture, Linux a `.deb` and an `.rpm` per architecture from
 [the Linux packages](#the-linux-packages) below, and Windows an installer per architecture from
 [the Windows installers](#the-windows-installers).
 
-`app-release` runs on a Mac of either architecture and needs no Rust toolchain. It does need
-macOS 26 and Xcode 26 or later, whose `actool` compiles the Icon Composer icon `ui/build/icon.icon`
-into each bundle; packaging fails without them. It packages the
-app once per architecture from what the cross-build left in `dist/`, and writes a disk image for
-each:
+`app-release` runs on a Mac of either architecture and needs no Rust toolchain. It packages the app
+once per architecture from what the cross-build left in `dist/`, and writes a disk image for each:
 
 | Reads | Writes |
 | --- | --- |
@@ -171,12 +168,71 @@ between them:
 
 ```sh
 make app-bundles   # ui/dist/Brave Bot-darwin-arm64/ and ui/dist/Brave Bot-darwin-x64/
-# sign and notarise each Brave Bot.app where it lies
+# sign and notarise each Brave Bot.app
 make app-dmg       # dist/bravebot-app-darwin-<arch>.dmg, then sign and notarise those
 ```
 
+`app-bundles` runs on any host, Linux included, so the bundles can be built away from the machine
+that signs them. A bundle built off a Mac differs in two ways. Its Electron framework has no valid
+signature, because setting the fuses breaks the one Electron ships it with and only `codesign`
+restores it, so an arm64 bundle does not start until it is signed. And it has no asar integrity
+digest, which the packager writes only on a Mac. `app-dmg` needs a Mac for `hdiutil`.
+
 The two executables in `Contents/Resources/` have to be signed on their own before the app is:
 `codesign --deep` does not look there, and notarisation rejects an unsigned one.
+
+`contrib/sign-mac-app.py` does that signing and makes the disk image, for one bundle at a time:
+
+```sh
+make app-tars      # app-bundles, then ui/dist/bravebot-app-darwin-<arch>.tar
+SIGN_IDENTITY=... APPLE_ID=... APPLE_ID_PASSWORD=... APPLE_TEAM_ID=... \
+  python3 -I contrib/sign-mac-app.py ui/dist/bravebot-app-darwin-arm64.tar \
+  dist/bravebot-app-darwin-arm64.dmg
+```
+
+It signs every executable and bundle in the app from the inside out, with the hardened runtime and
+a secure timestamp, and gives only the app and its helper apps the JIT entitlement Electron needs.
+It then notarises, staples and assesses the app, puts it in a disk image laid out as `app-dmg` lays
+one out, and signs, notarises, staples and assesses the image. It fails unless the notary service
+answers `Accepted` for each submission and `spctl` reports the source `Notarized Developer ID`.
+
+`SIGN_IDENTITY` names a Developer ID Application identity in the keychain search list. `APPLE_ID`,
+`APPLE_TEAM_ID` and `APPLE_ID_PASSWORD` are the Apple ID, the team and the app-specific password of
+the account that submits to Apple's notary service. The script passes each value only to the tool
+that needs it, as an argument: the identity to `codesign` and the account to `notarytool`. It
+removes all four variables from the environment of every tool it starts. While `notarytool` runs,
+any process on the machine can read its arguments, the password among them. Without a terminal to
+ask on, `notarytool` takes the password of an Apple ID only as an argument or from a profile stored
+in the keychain beforehand, and the script does not use such a profile.
+
+The script is self-contained, so that it can run without the rest of this repository: one file
+that imports only the standard library of the Python macOS ships, embeds its entitlements and calls
+Apple's tools by their absolute paths.
+
+The script treats the tar as untrusted. The code that builds the bundle decides what is in the tar,
+and that code should not get access to the signing identity, which the script has. The script reads
+the tar with its own code rather than with `tar`, which also takes other archive formats and starts
+a decompressor it finds on `PATH`. The script's own code does not decompress, so the tar must not
+be compressed. It also must not hold the `._<name>` files that the `tar` of macOS adds for files
+with extended attributes: the script cannot tell them from any other file that does not belong in
+the bundle, and refuses the tar. `make app-tars` builds the bundles as `make app-bundles` does and
+then writes a tar of each bundle. Each tar meets both conditions, on a Mac as on Linux. The tars
+are written beside the bundles in `ui/dist/` and not in `dist/`, which holds the release assets.
+The target needs no credential, so it can run before the signing identity is made available.
+
+The script refuses a tar that holds anything but regular files, directories and symbolic links. It
+refuses a tar whose top level is not the one directory that `make app-bundles` writes for an
+architecture, with the app and the licence files in it. And it refuses a tar with a link that leads
+out of that directory.
+
+`codesign` signs whatever file the `Info.plist` of an app or framework names as its executable,
+wherever on the machine that file is. The script therefore runs `codesign` under `sandbox-exec`,
+which lets `codesign` write only to a temporary directory that the script makes. It also stops if
+`codesign` then reports an executable that is outside what it was given to sign.
+
+`contrib/sign-mac-app-selftest.py` runs the script against stand-ins for Apple's tools. On a Mac,
+it also gives the real `codesign` an app or framework whose `Info.plist` names a file outside it,
+and checks that the file is not signed.
 
 Nothing in this repository runs any of it: no CI job packages the app and the tag does not
 either. Like `make strip` and `make checksums`, the targets state the format and the release job

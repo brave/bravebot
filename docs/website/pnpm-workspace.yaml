@@ -13,6 +13,20 @@ overrides:
   gray-matter: "npm:@11ty/gray-matter@^3.0.0"
   image-size: "npm:image-size-next@2.1.1"
   tinypool: "^2.1.2"
+  # execa reaches cross-spawn 7.0.6, which carries GHSA-ghv9-86vm-4v8m (command injection on
+  # Windows when spawning batch files). 7.1.0 fixes it. Remove this once execa depends on 7.1.0
+  # or later.
+  "cross-spawn@>=7.0.0 <7.1.0": "^7.1.0"
+  "webpack-dev-middleware@<7.4.6": "^7.4.6"
+  # Docusaurus's dev server and bundle analyzer reach ws, websocket-driver and http-proxy-middleware
+  # versions with advisories: ws GHSA-37g9-w4hg-h9qr (unbounded memory use for automatic pong
+  # responses), websocket-driver GHSA-c4gv-fww2-jp3r, GHSA-v36f-rjg3-3v46, GHSA-9g4r-f5gq-qjrr,
+  # GHSA-7487-9gcw-9w8w and GHSA-v674-7268-hvqh, and http-proxy-middleware GHSA-hvp5-3mrg-q5hg.
+  # Remove each once Docusaurus depends on the fixed release or later.
+  "ws@>=8.0.0 <8.23.0": "^8.23.0"
+  "ws@>=7.0.0 <7.5.14": "^7.5.14"
+  "websocket-driver@<0.8.1": "^0.8.1"
+  "http-proxy-middleware@<2.0.12": "^2.0.12"
 
 # Known high and critical advisories in build-time tooling that is not shipped; braces has no
 # patched release, and neither has picomatch (GHSA-fc5q-39xc-vjpf, a ReDoS in extglob matching).

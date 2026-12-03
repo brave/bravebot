@@ -70,6 +70,14 @@ one window run it once, and it does not run again until 5 seconds after the last
 starts and the model is told nothing. The command is told the moment and not the path, so one
 command for two files is two entries. Up to 8 entries are kept, and the looks end when you leave.
 
+A session in lines looks too, from the end of its startup questions until its input ends, while it
+waits for input and during turns. The desktop app, an editor over ACP and the local host look from
+a session's first turn until you close it. A relative `path` there is read against the directory that
+session opened in. Each session looks for itself, so two sessions that watch the same file run the
+hook twice for one change. A one-shot run and a session in the background look at no file. Only
+your own entries are watched outside the full-screen interface, so a plugin's `file-changed` entry
+fires in the full-screen interface alone.
+
 Two entries on one moment are two commands, run one after the other in the order the file lists them.
 A word this build does not fire declares no hook and leaves the rest of the file in force.
 
@@ -131,6 +139,11 @@ when you closed the session has ended. If a `session-started` hook cannot be sta
 says so. A `session-ended` hook that cannot be started has nowhere to say so, because the session is
 already closed.
 
+If a `file-changed` hook cannot be started or goes wrong, a session in lines writes it to standard
+error within a moment, and what is left when the input ends is written then. In the desktop app, an
+editor or the local host it is said with the end of the next turn. Anything still unsaid when you
+close the session is not said.
+
 ## Hooks from a plugin
 
 A [plugin](plugins.md) you installed may carry a hooks file, in the same format as `hooks.json`. Its
@@ -141,15 +154,17 @@ hooks are shown in full when you install the plugin, and none runs until you ans
   session. A character in the plugin's name or in a word that draws as nothing, such as a
   right-to-left override or a zero-width space, is written out as `‹U+XXXX›`, and a sentence above
   the words says how many were written out. The hook starts with the words as they are.
-- `y` runs the hook and writes one line to `~/.bravebot/hooks-approved`. `n` records nothing, and the
-  question comes again in a later session.
+- `y`, or **Allow and save** on the desktop app's card, runs the hook and writes one line to
+  `~/.bravebot/hooks-approved`, which the terminal and the app both read. A no records nothing, and
+  the question comes again in a later session.
 - No permission mode answers it, `--dangerously-skip-permissions` included.
-- Where nobody can be asked, no plugin hook fires: a one-shot run, the desktop app, an editor over
-  ACP and the local host. `--safe` reads none.
-- `turn-started`, `turn-finished`, `checkout-made`, `tool-finished` and `compacted` ask and fire.
-  `session-started` does in the full-screen interface and in lines, and `file-changed` in the
-  full-screen interface only. `prompt-shown` and `session-ended` fire only a hook you already
-  answered yes to, and neither asks.
+- Where nobody can be asked, no plugin hook fires: a one-shot run, an editor over ACP and the local
+  host. `--safe` reads none.
+- `session-started`, `turn-started`, `turn-finished`, `checkout-made`, `tool-finished` and
+  `compacted` ask and fire in the full-screen interface, in lines and in the desktop app. The desktop
+  app asks about a `session-started` hook when you send the first message, and the turn waits for
+  your answer. `file-changed` asks and fires in the full-screen interface only. `prompt-shown` and
+  `session-ended` fire only a hook you already answered yes to, and neither asks.
 - Before a plugin hook fires, the plugin's folder is hashed again. If it no longer matches what was
   installed, the hook is stopped, no question is put, and a notice names the plugin once per session.
 
@@ -288,11 +303,16 @@ since you mistyped its path.
 
 - **A plugin hook only on `session-ended` fires only after an earlier yes.** That moment never asks.
 - **A plugin's `file-changed` question waits while you have a draft in the input box.**
-- **The desktop app and ACP cannot approve a plugin hook,** so none runs there.
+- **An editor over ACP and the local host cannot approve a plugin hook,** so none runs there.
+- **The desktop app runs no plugin hook on `file-changed`.**
 
-- **`file-changed` fires in the full-screen interface alone.** A session in lines, a one-shot run, the
-  desktop app, an editor over ACP and the local host look at no file, so an entry for it fires nowhere
-  else.
+- **A one-shot run looks at no file.** A session in the background looks at none either, and a
+  plugin's `file-changed` entry fires in the full-screen interface alone.
+- **One change runs a hook once for each open session.** Each session looks for itself, so two
+  sessions in one app window, or in one directory, run the same hook twice for one change.
+- **A `file-changed` hook's trouble in the desktop app, an editor or the local host is said at the end
+  of the next turn or not at all.** At most 64 sentences are held, and later ones are dropped. What
+  is unsaid when you close the session, or after its last turn, is lost. A hook that must be known to have run writes a file.
 - **A command that writes the file it watches runs about every 5 seconds.** Only the gap between runs
   and your own command stop it.
 - **A change is noticed by looking.** A file written and put back to the same size and modification

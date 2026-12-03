@@ -26,6 +26,7 @@ use bravebot_config::keys::{self, Keys};
 use bravebot_config::provider::{GOOGLE_VERTEX_ID, Provider, known_ids};
 use bravebot_config::{Config, ConfigError, Managed, Secret, Settings, env_var};
 use bravebot_i18n::t;
+use bravebot_skus::google as google_own;
 use std::fmt::Display;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
@@ -252,11 +253,27 @@ fn held(way: Way, directory: Option<&Path>) -> Option<String> {
             Standing::Unusable(_) => Some(t!(xai_held_unusable).to_string()),
             _ => None,
         },
-        // Asked only where a project is configured that the CLI signs in, with a time limit and
-        // no browser, so a list drawn on a machine that never used Google starts nothing.
-        Way::Google => google_held(accounts::google_cloud_now(GOOGLE_LIST_WAIT)),
+        // The sign-in file of bravebot's own decides first, as it does for a turn (GOOGLE-10), and the
+        // CLI is asked only where none is held: where a project is configured that the CLI signs in,
+        // with a time limit and no browser, so a list drawn on a machine that never used Google
+        // starts nothing.
+        Way::Google => google_listed(accounts::google_account_loaded(), || {
+            google_held(accounts::google_cloud_now(GOOGLE_LIST_WAIT))
+        }),
         // The ids alone. Which host each key goes to is the provider block's to say.
         Way::Gateway => gateways_held(Keys::read(directory?)),
+    }
+}
+
+/// What the Google line of the list says where the sign-in file of bravebot's own is `own`: that a
+/// sign-in is held, without asking the Google Cloud CLI, or that the file cannot be read, which a
+/// turn also does not fall back from (GOOGLE-10). `cli` is called only where no file is held. The
+/// file is classified by [`accounts::account`], as `auth status` and a turn do.
+fn google_listed(own: accounts::Loaded, cli: impl FnOnce() -> Option<String>) -> Option<String> {
+    match accounts::account(accounts::Way::Google, own).standing {
+        accounts::Standing::SignedIn(_) => Some(t!(auth_signed_in).to_string()),
+        accounts::Standing::Unusable(_) => Some(t!(google_held_unusable).to_string()),
+        _ => cli(),
     }
 }
 
@@ -1021,10 +1038,34 @@ struct GoogleTask<'a> {
     terminal: bool,
     /// Whether the Google Cloud CLI is on the usable part of `PATH`.
     installed: bool,
+    /// What the sign-in file of bravebot's own holds, which decides whether the client is asked for.
+    own: OwnFile,
     /// The state directory, `None` where nothing may be written.
     directory: Option<&'a Path>,
     /// Where a variable the configuration reads is looked up.
     lookup: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// What `google-account.json` is on this machine, a fact about the file and not a branch on what a
+/// reply or a page said: the client in it is the person's own, written by a sign-in they made.
+enum OwnFile {
+    /// No sign-in is held.
+    Nothing,
+    /// A sign-in is held, made under this client.
+    Client(google_own::Client),
+    /// A file is held that cannot be read or holds a client this version does not take.
+    Unusable,
+}
+
+impl OwnFile {
+    /// The file as a turn would find it now.
+    fn read() -> Self {
+        match google_own::Account::load() {
+            Ok(Some(account)) => account.client().map_or(OwnFile::Unusable, OwnFile::Client),
+            Ok(None) | Err(google_own::AccountError::Nowhere { .. }) => OwnFile::Nothing,
+            Err(_) => OwnFile::Unusable,
+        }
+    }
 }
 
 /// The block a Google sign-in adds, with the project typed for it.
@@ -1064,17 +1105,206 @@ fn google() -> ExitCode {
         // Both ends, as `import-providers` asks for them.
         terminal: at_a_terminal(),
         installed: gcloud::is_installed(),
+        own: OwnFile::read(),
         directory: directory.as_deref(),
         lookup: &|name| std::env::var(name).ok(),
     };
-    sign_in_google(
+    choose_google_sign_in(
         &task,
         || Prompting::new(std::io::stdin().lock(), std::io::stderr()),
+        bravebot_tui::hidden::read,
+        own_google_sign_in,
         |say| gcloud::sign_in_checked(say),
         &mut std::io::stdout(),
         &mut std::io::stderr(),
     )
     .code()
+}
+
+/// The sign-in of bravebot's own, in a browser, under `client`.
+fn own_google_sign_in(
+    client: &google_own::Client,
+) -> Result<google_own::SignedIn, google_own::SignInError> {
+    google_own::sign_in(
+        &google_own::Hosts::compiled_in(),
+        client,
+        bravebot_net::Transport::shared().agent_config_builder(),
+        &google_own::Limits::default(),
+        &google_own::Pages {
+            done: t!(chatgpt_page_done),
+            not_found: t!(chatgpt_page_not_found),
+        },
+        &std::sync::atomic::AtomicBool::new(false),
+        announce_google,
+    )
+}
+
+/// Show the address and the port, then ask for the browser. The address is written first, whether
+/// or not a browser can be opened, and the sign-in waits for the browser either way.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a terminal that cannot be flushed has nobody to tell, and the browser is asked either way"
+)]
+fn announce_google(announcement: &google_own::Announcement<'_>) {
+    let mut shown = std::io::stderr();
+    tell(&mut shown, t!(auth_google_open_this));
+    tell(&mut shown, announcement.url);
+    tell(&mut shown, t!(chatgpt_waiting, port = announcement.port));
+    let _ = shown.flush();
+    bravebot_tui::opener::open_address(announcement.url);
+}
+
+/// `bravebot auth login google`: the person's own OAuth client, or the Google Cloud CLI where none
+/// is given.
+///
+/// The refusals that need no answer come first, in the order of [`refusals_before_asking`]. The
+/// client is asked for only where it applies, from facts about this machine and never from
+/// untrusted bytes:
+///
+/// - Where a usable Google Cloud CLI is installed and no sign-in file is held, the client is not
+///   asked for and the Google Cloud CLI route runs with its own steps.
+/// - Where no usable CLI is installed, the client id is asked for first with a plain question, and
+///   an empty answer is refused, since nothing else is left to sign in with.
+/// - Where a sign-in file is held, its client is offered: nothing typed signs in again under it, and
+///   another id replaces it. A file that cannot be read has no client to offer, so the id is asked
+///   for as where no CLI is installed.
+///
+/// The client secret, where an id is typed, is read with nothing drawn as it is typed. Both are only
+/// ever typed: no setting, variable, model or workspace names a client. Where the id is refused,
+/// nothing is started and nothing is recorded.
+fn choose_google_sign_in<R: BufRead, W: Write>(
+    task: &GoogleTask<'_>,
+    mut open_questions: impl FnMut() -> Prompting<R, W>,
+    read_secret: impl FnOnce(&str) -> std::io::Result<Option<Secret>>,
+    own_login: impl FnOnce(&google_own::Client) -> Result<google_own::SignedIn, google_own::SignInError>,
+    cli_login: impl FnOnce(&mut dyn FnMut(String)) -> Result<Signed, GcloudError>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Ending {
+    let (existing, directory) = match refusals_before_asking(task, err) {
+        Ok(found) => found,
+        Err(ending) => return ending,
+    };
+    if matches!(task.own, OwnFile::Nothing) && task.installed {
+        return sign_in_google(task, open_questions, cli_login, out, err);
+    }
+    // The lock on stdin is let go before the secret is read, as the gateway key's is.
+    let answered = {
+        let mut asking = open_questions();
+        match &task.own {
+            OwnFile::Client(stored) => {
+                let id = printable(stored.id());
+                asking.say(&match stored.secret() {
+                    Some(_) => t!(auth_google_client_held, id = id),
+                    None => t!(auth_google_client_held_no_secret, id = id),
+                });
+                asking.answer(t!(auth_google_client_keep_question))
+            }
+            OwnFile::Nothing | OwnFile::Unusable => asking.answer(t!(auth_google_client_question)),
+        }
+    };
+    let Some(id) = answered else {
+        return Ending::Done;
+    };
+    let client = match (id.is_empty(), &task.own) {
+        (true, OwnFile::Client(stored)) => stored.clone(),
+        (true, OwnFile::Unusable) => {
+            return refused(err, Ending::Failed, t!(auth_google_file_needs_client));
+        }
+        (true, OwnFile::Nothing) => {
+            return refused(err, Ending::Failed, t!(auth_google_no_client_no_cli));
+        }
+        (false, _) => {
+            let secret = match read_secret(t!(auth_google_secret_question)) {
+                Ok(secret) => secret,
+                Err(error) => {
+                    return refused(
+                        err,
+                        Ending::Failed,
+                        t!(auth_google_secret_not_read, error = error.to_string()),
+                    );
+                }
+            };
+            match google_own::Client::new(&id, secret.as_ref().map(Secret::expose)) {
+                Ok(client) => client,
+                Err(google_own::NotAClient::Id) => {
+                    return refused(err, Ending::Argument, t!(auth_google_client_id_refused));
+                }
+                Err(google_own::NotAClient::Secret) => {
+                    return refused(err, Ending::Argument, t!(auth_google_client_secret_refused));
+                }
+            }
+        }
+    };
+    let settings = bravebot_config::user_settings_file(directory);
+    let recording = match recording_for(task, existing, &settings, open_questions, err) {
+        Ok(recording) => recording,
+        Err(ending) => return ending,
+    };
+    match own_login(&client) {
+        Ok(signed) => tell(
+            out,
+            t!(
+                auth_google_own_signed_in,
+                expires = signed.expires,
+                path = crate::progress::printable_path(&signed.stored_in)
+            ),
+        ),
+        Err(stopped) => return refused(err, Ending::Failed, said_of_google_sign_in(&stopped)),
+    }
+    record_google(recording, &settings, true, out, err)
+}
+
+/// The sentence for why the sign-in stopped, chosen from the step and the class of a status. None
+/// quotes a reply, a request or a callback.
+fn said_of_google_sign_in(stopped: &google_own::SignInError) -> String {
+    use google_own::SignInError;
+    let class = |class: &google_own::Class| match class {
+        google_own::Class::Refused => t!(chatgpt_class_refused),
+        google_own::Class::RateLimited => t!(chatgpt_class_rate_limited),
+        google_own::Class::Unavailable => t!(chatgpt_class_unavailable),
+        google_own::Class::Incomplete => t!(chatgpt_class_incomplete),
+        google_own::Class::Transport => t!(chatgpt_class_transport),
+    };
+    match stopped {
+        SignInError::Listener => t!(chatgpt_failed_listener).into(),
+        SignInError::TimedOut => t!(chatgpt_failed_timed_out).into(),
+        SignInError::NoCode => t!(auth_google_own_failed_no_code).into(),
+        SignInError::Exchange(failed) => {
+            t!(auth_google_own_failed_exchange, reason = class(failed))
+        }
+        SignInError::NoScope => t!(auth_google_own_failed_no_scope).into(),
+        SignInError::NoRefreshToken => t!(auth_google_own_failed_no_refresh_token).into(),
+        SignInError::Clock => t!(auth_google_own_failed_clock).into(),
+        SignInError::Store(failure) => said_of_google_account(failure),
+        SignInError::Cancelled => t!(chatgpt_failed_cancelled).into(),
+    }
+}
+
+/// The sentence for why the stored Google sign-in could not be read, written or removed.
+fn said_of_google_account(failure: &google_own::AccountError) -> String {
+    use google_own::{AccountError, Defect};
+    match failure {
+        AccountError::Nowhere { detail } => {
+            t!(google_account_nowhere, detail = printable(detail))
+        }
+        AccountError::Unusable { detail } => {
+            t!(google_account_unusable, detail = printable(detail))
+        }
+        AccountError::Malformed(defect) => t!(
+            google_account_malformed,
+            defect = match defect {
+                Defect::Empty => t!(chatgpt_defect_empty),
+                Defect::NotJson => t!(chatgpt_defect_not_json),
+                Defect::OtherVersion => t!(chatgpt_defect_other_version),
+                Defect::MissingField => t!(chatgpt_defect_missing_field),
+                Defect::NoExpiry => t!(chatgpt_defect_no_expiry),
+            }
+        ),
+        AccountError::Unwritable { detail } => {
+            t!(google_account_unwritable, detail = printable(detail))
+        }
+    }
 }
 
 /// The block a Google sign-in adds where no block or variable configures the service, or the
@@ -1130,41 +1360,18 @@ fn sign_in_google<R: BufRead, W: Write>(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Ending {
-    if task.incognito {
-        return refused(err, Ending::Failed, t!(auth_google_not_while_incognito));
-    }
-    let existing = task
-        .providers
-        .iter()
-        .find(|provider| provider.is_google_vertex());
-    // The layer replaces the blocks a person wrote, so one recorded in the person's file is not read.
-    if existing.is_none() && task.managed.gateways().is_some() {
-        return refused(
-            err,
-            Ending::Configuration,
-            t!(auth_google_managed, path = managed_path()),
-        );
-    }
-    if !task.terminal {
-        return refused(err, Ending::Argument, t!(auth_google_needs_a_terminal));
-    }
-    let Some(directory) = task.directory else {
-        return refused(err, Ending::Failed, t!(import_no_home));
+    let (existing, directory) = match refusals_before_asking(task, err) {
+        Ok(found) => found,
+        Err(ending) => return ending,
     };
     if !task.installed {
         return refused(err, Ending::Failed, t!(auth_google_not_installed));
     }
 
     let settings = bravebot_config::user_settings_file(directory);
-    let recording = match existing {
-        // The block or the variable is the person's and names its own project, so a project typed
-        // here would be written nowhere and passed to nothing.
-        Some(block) if block.needs_google_cloud_token(task.lookup) => Recording::Already,
-        Some(_) => Recording::Left,
-        None => match block_to_add(open_questions, &settings, err) {
-            Ok(recording) => recording,
-            Err(ending) => return ending,
-        },
+    let recording = match recording_for(task, existing, &settings, open_questions, err) {
+        Ok(recording) => recording,
+        Err(ending) => return ending,
     };
 
     let signed = {
@@ -1183,7 +1390,81 @@ fn sign_in_google<R: BufRead, W: Write>(
         }
     }
 
+    record_google(recording, &settings, false, out, err)
+}
+
+/// The refusals every Google sign-in makes before anything is asked, in this order: an incognito
+/// session, a machine-level layer that names other gateways, no terminal, and no state directory.
+/// Whether the Google Cloud CLI is installed is not one of them, since a sign-in with a client of
+/// the person's own needs no CLI.
+///
+/// The block that already names `google-vertex` and the state directory are what it returns.
+fn refusals_before_asking<'a>(
+    task: &GoogleTask<'a>,
+    err: &mut impl Write,
+) -> Result<(Option<&'a Provider>, &'a Path), Ending> {
+    if task.incognito {
+        return Err(refused(
+            err,
+            Ending::Failed,
+            t!(auth_google_not_while_incognito),
+        ));
+    }
+    let existing = task
+        .providers
+        .iter()
+        .find(|provider| provider.is_google_vertex());
+    // The layer replaces the blocks a person wrote, so one recorded in the person's file is not read.
+    if existing.is_none() && task.managed.gateways().is_some() {
+        return Err(refused(
+            err,
+            Ending::Configuration,
+            t!(auth_google_managed, path = managed_path()),
+        ));
+    }
+    if !task.terminal {
+        return Err(refused(
+            err,
+            Ending::Argument,
+            t!(auth_google_needs_a_terminal),
+        ));
+    }
+    let Some(directory) = task.directory else {
+        return Err(refused(err, Ending::Failed, t!(import_no_home)));
+    };
+    Ok((existing, directory))
+}
+
+/// What recording the sign-in does, asking for the project only where no block or variable names
+/// one.
+fn recording_for<R: BufRead, W: Write>(
+    task: &GoogleTask<'_>,
+    existing: Option<&Provider>,
+    settings: &Path,
+    open_questions: impl FnOnce() -> Prompting<R, W>,
+    err: &mut impl Write,
+) -> Result<Recording, Ending> {
+    match existing {
+        // The block or the variable is the person's and names its own project, so a project typed
+        // here would be written nowhere and passed to nothing.
+        Some(block) if block.needs_google_cloud_token(task.lookup) => Ok(Recording::Already),
+        Some(_) => Ok(Recording::Left),
+        None => block_to_add(open_questions, settings, err),
+    }
+}
+
+/// Write the block of `recording` and say so, once the sign-in has worked. `own` is whether the
+/// sign-in was the program's own, which the sentences say, since they otherwise name the Google
+/// Cloud CLI.
+fn record_google(
+    recording: Recording,
+    settings: &Path,
+    own: bool,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Ending {
     match recording {
+        Recording::Already if own => tell(out, t!(auth_google_own_already_recorded)),
         Recording::Already => tell(out, t!(auth_google_already_recorded)),
         Recording::Left => tell(out, t!(auth_google_left)),
         Recording::Add(added) => {
@@ -1197,7 +1478,7 @@ fn sign_in_google<R: BufRead, W: Write>(
                     out,
                     t!(
                         auth_google_recorded,
-                        file = shown(&settings),
+                        file = shown(settings),
                         project = printable(&project),
                         host = printable(offer.provider.host())
                     ),
@@ -1213,7 +1494,7 @@ fn sign_in_google<R: BufRead, W: Write>(
                                 printable(offer.id()),
                                 offer.entry_text()
                             ),
-                            file = shown(&settings),
+                            file = shown(settings),
                             problem = problem
                         ),
                     );
@@ -1392,7 +1673,7 @@ fn report(ways: &[Way], gateway_id: Option<&str>, named: bool) -> ExitCode {
         [Way::Gateway] => accounts::Which::Gateways(gateway_id.map(str::to_string)),
         [Way::ChatGpt] => accounts::Which::ChatGpt,
         [Way::Xai] => accounts::Which::Xai,
-        [Way::Google] => accounts::Which::GoogleCloud,
+        [Way::Google] => accounts::Which::EveryGoogle,
         _ => accounts::Which::All,
     };
     // No time limit for AWS, so a slow AWS CLI is waited for as a turn would wait for it. The Google
@@ -1475,7 +1756,7 @@ fn worded(row: accounts::Row) -> Line {
         Of::Gateways => "gateway".to_string(),
         Of::ChatGpt => "chatgpt".to_string(),
         Of::Xai => "xai".to_string(),
-        Of::GoogleCloud => "google".to_string(),
+        Of::Google | Of::GoogleCloud => "google".to_string(),
     };
     let id = match &row.way {
         Of::Gateway { id } => printable(id),
@@ -1489,6 +1770,9 @@ fn worded(row: accounts::Row) -> Line {
             (Held::KeyFromFile, _) => t!(doctor_gateway_token_key_file).into(),
             (Held::KeyNotNeeded, _) => t!(doctor_gateway_token_not_needed).into(),
             (Held::Account { expires }, Of::Xai) => t!(auth_status_xai_expires, expires = expires),
+            (Held::Account { expires }, Of::Google) => {
+                t!(auth_status_google_account_expires, expires = expires)
+            }
             (Held::Account { expires }, _) => t!(auth_status_chatgpt_expires, expires = expires),
             (Held::AwsSession, _) => t!(auth_status_bedrock_good).into(),
             (Held::GoogleCloudToken, _) => t!(auth_status_google_good).into(),
@@ -1498,6 +1782,9 @@ fn worded(row: accounts::Row) -> Line {
         match (why, &row.way) {
             (Why::Nowhere, Of::Brave) => t!(auth_status_brave_nowhere).into(),
             (Why::Nowhere, Of::Xai) => t!(auth_status_xai_nowhere).into(),
+            (Why::Nowhere, Of::Google) => t!(auth_status_google_account_nowhere).into(),
+            (Why::NothingStored, Of::Google) => t!(auth_status_google_account_none).into(),
+            (Why::Google(failure), _) => said_of_google_account(&failure),
             (Why::Nowhere, _) => t!(auth_status_chatgpt_nowhere).into(),
             (Why::NothingStored, Of::Brave) => t!(auth_status_brave_none).into(),
             (Why::NothingStored, Of::ChatGpt) => t!(auth_status_chatgpt_none).into(),
@@ -1650,6 +1937,15 @@ fn logout(args: &[String]) -> ExitCode {
 fn google_logout() -> ExitCode {
     let mut out = std::io::stdout();
     let mut err = std::io::stderr();
+    // The sign-in of bravebot's own: the copy kept here, which ends nothing at Google.
+    match accounts::forget(&accounts::Way::Google, None) {
+        Ok(forgot) if forgot.was_there => tell(&mut out, t!(google_account_forgotten)),
+        Ok(_) => {}
+        Err(accounts::ForgetError::Account(refused)) => {
+            return fail(Ending::Failed, said_of_google_account(&refused));
+        }
+        Err(other) => unreachable!("the Google account is only ever not removed: {other:?}"),
+    }
     let ending = forget_google(home::directory().as_deref(), &mut out, &mut err);
     if ending != Ending::Done {
         return ending.code();
@@ -4486,6 +4782,7 @@ mod tests {
             managed: &managed,
             terminal: !given.no_terminal,
             installed: !given.not_installed,
+            own: OwnFile::Nothing,
             directory: Some(&directory),
             lookup: &exported,
         };

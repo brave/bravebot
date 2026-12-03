@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { APPROVE_BUTTON, COMPOSER_NAME, heldTurns, REJECT_BUTTON, SHOTS_DIR, showSessions, untilIn } from './drive-support.mjs'
+import { APPROVE_BUTTON, COMPOSER_NAME, heldTurns, REJECT_BUTTON, SHOTS_DIR, showSessions, untilIn, USER_BUBBLE } from './drive-support.mjs'
 
 const theme = process.argv.includes('--theme') ? process.argv[process.argv.indexOf('--theme') + 1] : 'light'
 
@@ -87,7 +87,7 @@ try {
     }
     assert.fail('the approved run ended')
   }
-  const promptBubbles = (text) => page.locator('.bubble.user:not(.plan-task)', { hasText: text }).count()
+  const promptBubbles = (text) => page.locator(`${USER_BUBBLE}:not(.plan-task)`, { hasText: text }).count()
   const rows = (kind) => page.locator(`.entries .${kind}`).count()
 
   await composer.fill('Look around')

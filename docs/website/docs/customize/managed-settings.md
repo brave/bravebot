@@ -87,6 +87,10 @@ this file opens nothing. `bravebot doctor` says so where this file names it. The
 administrator remove the mode for a machine is not built yet
 ([#3568](https://github.com/brave/bravebot/issues/3568)).
 
+`"acp": { "slashCommands": true }` is not read here either. The key lets an editor run commands from
+a prompt, so only the file in a person's own directory and the file `--settings` names can write it.
+`bravebot doctor` says so where this file names it.
+
 `"crashReports": false` turns crash reports off on the machine, whatever the user's own
 `~/.bravebot/settings.json` says. It can only turn them off: `true` is not read, and a value that is
 not a boolean is ignored. See [`crashReports`](configuration.md#crashreports).

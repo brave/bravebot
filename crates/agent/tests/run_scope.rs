@@ -98,8 +98,9 @@ fn a_turn_asking_for(
 }
 
 /// RUN-20: the scope answer to a lone listed `gh` line writes one scope, a later session is not
-/// asked about another sub-command of the group on the same repository with another number, and is
-/// asked about another repository and about a sub-command that is not in the group.
+/// asked about another sub-command or an endpoint of the group on the same repository with another
+/// number, and is asked about another repository, a sub-command that is not in the group, a line
+/// of another group, and a `gh api` call that posts.
 ///
 /// The whole road through a turn, because the unit tests hold the table and the matching and none
 /// of them holds that the acting layer records what the table made of the plan rather than the
@@ -158,7 +159,7 @@ fn a_scope_remembered_in_one_session_covers_its_group_in_the_next() {
         0,
         "the scope answer recorded the exact line as well"
     );
-    assert_eq!(entry.scope.lines.len(), 4);
+    assert_eq!(entry.scope.lines.len(), 14, "every line of the read group");
     assert_eq!(entry.answered_in, "the-first-session");
 
     let covered = a_turn_asking_for(
@@ -172,12 +173,31 @@ fn a_scope_remembered_in_one_session_covers_its_group_in_the_next() {
         covered.is_empty(),
         "another sub-command of a remembered scope was asked about again"
     );
+    let endpoint = a_turn_asking_for(
+        &work,
+        &home,
+        "the-second-session",
+        "gh api repos/brave/bravebot/pulls/1085/comments",
+        RunDecision::reject(),
+    );
+    assert!(
+        endpoint.is_empty(),
+        "an endpoint of a remembered scope was asked about again"
+    );
 
     for (session, line) in [
         ("the-third-session", "gh pr view 1083 --repo brave/other"),
         (
             "the-fourth-session",
             "gh pr merge 1084 --repo brave/bravebot",
+        ),
+        (
+            "the-fourth-session",
+            "gh pr close 1084 --repo brave/bravebot",
+        ),
+        (
+            "the-fourth-session",
+            "gh api repos/brave/bravebot/pulls/1084/comments -f body=hi",
         ),
     ] {
         let asked = a_turn_asking_for(&work, &home, session, line, RunDecision::reject());
@@ -190,8 +210,9 @@ fn a_scope_remembered_in_one_session_covers_its_group_in_the_next() {
         [
             "pr view 1081 --repo brave/bravebot",
             "issue view 1082 --repo brave/bravebot",
+            "api repos/brave/bravebot/pulls/1085/comments",
         ],
-        "gh ran something other than the two lines that were approved or covered"
+        "gh ran something other than the lines that were approved or covered"
     );
 }
 

@@ -4,6 +4,131 @@ use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::{Event, RecordingSink};
 use bravebot_core::policy::{ReleasePlan, Routing};
 
+/// PERM-3 at the gate `read_file` asks, for a directory `D` below the workspace whose casefold flag
+/// differs from the workspace's, over a stand-in for the flag of each directory so it runs on every
+/// host. A `deny` rule for `D/.env` refuses `D/.ENV` where `D` folds and not where `D` keeps, and
+/// an `allow` rule for `D/Docs/**` grants `D/docs/a.md` only where `D` folds. No file is made, so
+/// the host's own volume decides nothing.
+///
+/// The fault this rejects: the workspace's answer used for every directory, which refuses `D/.ENV`
+/// and grants `D/docs/a.md` where `D` keeps case under a workspace that folds, and the reverse.
+#[test]
+fn a_path_rule_below_the_workspace_follows_the_casefold_flag_of_its_own_directory() {
+    use crate::testutil::directory_case::{ROOT_FOLDS_D_KEEPS, ROOT_KEEPS_D_FOLDS};
+    use bravebot_core::permissions::{Anchors, Decision, Permissions, Ruling, Subject};
+
+    let scratch = Scratch::new("casefold-subdirectory-rules");
+    let root = scratch.path.canonicalize().unwrap();
+    let key = root.to_str().unwrap().to_string();
+    for layout in [ROOT_KEEPS_D_FOLDS, ROOT_FOLDS_D_KEEPS] {
+        let name = layout.name;
+        let folds = layout.d_folds;
+        let anchors = Anchors::none().with_case_source(layout.source(&key));
+        let (permissions, rejected) = Permissions::parse(
+            &["Read(D/.env)".to_string()],
+            &[],
+            &["Edit(D/Docs/**)".to_string()],
+            &anchors,
+        );
+        assert!(rejected.is_empty(), "{name}: a rule did not parse");
+        assert_eq!(
+            permissions.for_path(Subject::Edit, "D/Docs/a.md"),
+            Decision::Ruled(Ruling::Allow),
+            "{name}: the grant does not cover the name it is written with"
+        );
+        assert_eq!(
+            permissions.for_path(Subject::Edit, "D/docs/a.md") == Decision::Ruled(Ruling::Allow),
+            folds,
+            "{name}: Edit(D/Docs/**) and D/docs/a.md"
+        );
+
+        let workspace = Workspace::new(&root).unwrap();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "read a file");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead]),
+            &mut sink,
+        )
+        .unwrap()
+        .with_permissions(permissions);
+        let mut refused =
+            |file: &str| refuse_denied_path(&mut policy, &workspace, Purpose::Read, file).is_err();
+        assert!(
+            refused("D/.env"),
+            "{name}: Read(D/.env) does not refuse the name it is written with"
+        );
+        assert_eq!(
+            refused("D/.ENV"),
+            folds,
+            "{name}: Read(D/.env) and D/.ENV, in a directory that {}",
+            if folds { "folds" } else { "keeps case" }
+        );
+    }
+}
+
+/// PERM-3 on real directories below the workspace, at the gate `read_file` asks: the same as above
+/// with the flag set on `D` and on the workspace as the layout says. A layout the host cannot build
+/// is skipped, so this runs only where `chattr +F` works (ext4 or f2fs with casefold, an empty
+/// directory, and the privilege it takes). The faults this rejects: the workspace's answer used for
+/// `D`'s names, in either layout.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_rule_follows_the_casefold_flag_of_a_real_directory_below_the_workspace() {
+    use crate::testutil::casefold_layouts::{CHILD_LAYOUTS, build_child};
+    use bravebot_core::permissions::{Decision, Ruling, Subject};
+
+    let base = crate::testutil::scratch_dir("casefold-layouts-child-rules");
+    let settings = bravebot_config::Settings::parse(
+        r#"{"permissions": {"deny": ["Read(D/.env)"], "allow": ["Edit(D/Docs/**)"]}}"#,
+    );
+    for layout in &CHILD_LAYOUTS {
+        let name = layout.name;
+        let Some(root) = build_child(&base, layout) else {
+            eprintln!(
+                "skipped {name}: this filesystem cannot set the casefold flag on a directory"
+            );
+            continue;
+        };
+        let folds = layout.child_folds;
+        let (permissions, rejected) = crate::permissions::from_settings(&settings, None, &root);
+        assert!(rejected.is_empty(), "{name}: a rule did not parse");
+        assert_eq!(
+            permissions.for_path(Subject::Edit, "D/docs/a.md") == Decision::Ruled(Ruling::Allow),
+            folds,
+            "{name}: Edit(D/Docs/**) and D/docs/a.md"
+        );
+        assert_eq!(
+            permissions.for_path(Subject::Read, "D/.ENV") == Decision::Ruled(Ruling::Deny),
+            folds,
+            "{name}: Read(D/.env) and D/.ENV"
+        );
+
+        let workspace = Workspace::new(&root).unwrap();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "read a file");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead]),
+            &mut sink,
+        )
+        .unwrap()
+        .with_permissions(permissions);
+        let mut refused =
+            |file: &str| refuse_denied_path(&mut policy, &workspace, Purpose::Read, file).is_err();
+        assert!(
+            refused("D/.env"),
+            "{name}: the name the rule is written with"
+        );
+        assert_eq!(refused("D/.ENV"), folds, "{name}: the gate and D/.ENV");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// PERM-3 on real directories, at the gate `read_file` asks. A `deny` rule for `.env` refuses the
 /// spelling `.ENV` where the workspace folds case and the directory above it does not (and where
 /// both do), and leaves it alone where the workspace keeps the spellings apart, whatever the
@@ -2754,6 +2879,57 @@ fn pointing_a_refused_write_at_the_unconfined_line_records_no_refusal_of_it() {
             "{mode}: {refused:?}"
         );
     }
+}
+
+/// TOOL-6: a refused write omits the `'unconfined': true` `run` hint when `run` is withheld.
+#[expect(
+    clippy::expect_used,
+    reason = "test fixture creates a temporary workspace and policy"
+)]
+#[test]
+fn a_refused_write_without_run_omits_unconfined_way_out() {
+    let scratch = Scratch::new("write-refused-without-run");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut trust = bravebot_core::trust::TrustStore::new("/work");
+    trust.trust(".");
+    let call_write = |with_run: bool| {
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "write");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileWrite, Capability::ShellExec]),
+            &mut sink,
+        )
+        .expect("policy")
+        .with_trust(trust.clone());
+        let produced = with_tools(&workspace, |tools| {
+            tools.confine_runs = true;
+            tools.sandbox = bravebot_sandbox::SandboxMode::WorkspaceWrite;
+            tools.profile = Some(std::path::Path::new("/profile"));
+            tools.asks_about_unconfined = true;
+            tools.beside = if with_run {
+                Beside::every()
+            } else {
+                Beside::every().without(Named::Run)
+            };
+            write_file(
+                &mut policy,
+                tools,
+                &mut crate::confirm::Unattended,
+                &json!({"path": "../escaped.txt", "contents": "hi", "why": "test"}),
+            )
+        });
+        told(&mut policy, &produced.text)
+    };
+    let control = call_write(true);
+    let withheld = call_write(false);
+    assert!(control.contains("'unconfined': true"), "{control}");
+    assert!(
+        !withheld.contains("'unconfined': true") && !withheld.contains("A run line"),
+        "{withheld}"
+    );
 }
 
 /// SANDBOX-28: a delegate that names `request_path` anyway is answered as an unknown name,

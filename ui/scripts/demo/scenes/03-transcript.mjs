@@ -6,7 +6,7 @@
 // confined content — labelled as what it is, not as text the model simply read — which is the
 // whole argument the app is making.
 import { findSession, openSession, openNewest } from '../pick.mjs'
-import { ASSISTANT_BUBBLE } from '../../drive-support.mjs'
+import { ASSISTANT_BUBBLE, USER_BUBBLE } from '../../drive-support.mjs'
 
 export default {
   id: '03-transcript',
@@ -28,7 +28,7 @@ export default {
     await s.say('The conversation', 'What was asked, and what came back.', 1.8)
     await s.shot('03-transcript')
 
-    const asked = page.locator('.bubble.user').first()
+    const asked = page.locator(USER_BUBBLE).first()
     if (await asked.count()) {
       await s.glideTo(asked)
       await s.spotlight(asked, 1.4)

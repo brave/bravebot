@@ -908,15 +908,21 @@ impl Cached {
 
 impl Usage {
     /// Add another request's cost without treating the sum as a prompt measurement.
+    ///
+    /// Every sum saturates at `u64::MAX`, since a gateway states the counts and can state the
+    /// largest number for any of them. A sum that wrapped would be a small wrong figure, and one
+    /// that panicked would end the program over a figure that only feeds accounting.
     pub fn add(&mut self, other: Self) {
-        self.prompt_tokens += other.prompt_tokens;
-        self.completion_tokens += other.completion_tokens;
+        self.prompt_tokens =
+            bravebot_core::saturating_token_sum(self.prompt_tokens, other.prompt_tokens);
+        self.completion_tokens =
+            bravebot_core::saturating_token_sum(self.completion_tokens, other.completion_tokens);
         self.cached.add(other.cached);
     }
 
-    /// Everything this request cost, in and out.
+    /// Everything this request cost, in and out. Saturates at `u64::MAX`, as `add` does.
     pub fn total(&self) -> u64 {
-        self.prompt_tokens + self.completion_tokens
+        bravebot_core::saturating_token_sum(self.prompt_tokens, self.completion_tokens)
     }
 }
 
@@ -2553,7 +2559,7 @@ mod tests {
 
     /// A gateway states both cache figures and may state the largest number. Both figures
     /// saturate when summed, whether `Cached` or the `Usage` that carries it is added. The prompt
-    /// and completion counts of `Usage` are summed as before, which this test does not reach.
+    /// and completion counts of `Usage` saturate too, and the tests below reach them.
     #[test]
     fn cache_figures_stated_at_the_largest_number_saturate_when_summed() {
         let raw = r#"{"model":"m","usage":{"prompt_tokens":10,"completion_tokens":1,
@@ -2580,6 +2586,56 @@ mod tests {
         usage.add(stated.usage());
         assert_eq!(usage.cached, largest);
         assert_eq!(usage.prompt_tokens, 20);
+    }
+
+    /// A gateway states the prompt count and may state the largest number. Summing it with
+    /// another request's count stops at that number, so the debug build does not panic and the
+    /// release build does not hold a wrapped figure.
+    #[test]
+    fn prompt_counts_stated_at_the_largest_number_saturate_when_summed() {
+        let largest = Usage {
+            prompt_tokens: u64::MAX,
+            ..Usage::default()
+        };
+        let one = Usage {
+            prompt_tokens: 1,
+            ..Usage::default()
+        };
+        let mut sum = largest;
+        sum.add(one);
+        assert_eq!(sum.prompt_tokens, u64::MAX);
+        assert_eq!(sum.completion_tokens, 0);
+        assert_eq!(sum.total(), u64::MAX);
+    }
+
+    /// The same for the completion count, which a gateway also states.
+    #[test]
+    fn completion_counts_stated_at_the_largest_number_saturate_when_summed() {
+        let largest = Usage {
+            completion_tokens: u64::MAX,
+            ..Usage::default()
+        };
+        let one = Usage {
+            completion_tokens: 1,
+            ..Usage::default()
+        };
+        let mut sum = largest;
+        sum.add(one);
+        assert_eq!(sum.completion_tokens, u64::MAX);
+        assert_eq!(sum.prompt_tokens, 0);
+        assert_eq!(sum.total(), u64::MAX);
+    }
+
+    /// Both counts at the largest number add to more than a count holds, so the total stops
+    /// at the largest number instead of wrapping to a small one.
+    #[test]
+    fn a_total_of_counts_stated_at_the_largest_number_saturates() {
+        let usage = Usage {
+            prompt_tokens: u64::MAX,
+            completion_tokens: u64::MAX,
+            ..Usage::default()
+        };
+        assert_eq!(usage.total(), u64::MAX);
     }
 
     /// A server may state the field and put `null` in it, at either level. Reading the figure is

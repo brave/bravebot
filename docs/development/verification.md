@@ -61,6 +61,7 @@ says there is none. Contracts sit on the code that ships, so an edit that breaks
 | `credentials::escape_at`, `credentials::percent_bytes` | Every offset read is inside the text, a whole `%` escape is always decoded, including one that ends the text, and the output is never longer than the input and is shorter where an escape was decoded |
 | `credentials::base64_bytes` | Fewer than eight bits are held between characters and the bits held are below two to the power of how many are held, so no shift is by 32 or more, no mask underflows, and there is at most one byte out for each character in |
 | `paging::within` | Adding the bytes a line takes to the bytes a page holds never wraps, and it returns the new count exactly when that is at most the bound. Which lines `read_git` counts, and what it does with the answer, are not proved |
+| `counts::saturating_token_sum` | The sum of two token counts a gateway states is their sum where it fits in a `u64` and `u64::MAX` where it does not, as `spec::held_at_the_largest` states it over unbounded integers, and is never below either count, so it never wraps (`spec::a_held_sum_is_never_below_a_count`). Which figures `bravebot-aichat` and its callers add with it is not proved |
 | `excerpt::window` | The characters quoted around a position a parser reported in the planner's call text are inside the text and at most `HEAD`: at most `BEFORE` before the position and `AFTER` from it, cut short only at an end of the text, with a position past the end read as the end and no position giving the first `HEAD`. The window is counted in characters, so its ends are character boundaries. |
 | `excerpt::byte_at`, `excerpt::ends_by` | The byte a parser's line start and column name is inside the text or is no answer, with the end of the text an answer, and is their sum, which never wraps; a character ends by a byte exactly where its start and width add up to no more than it. `excerpt::around` and `char_index`, which walk the text's lines and characters with iterators and hand these the counts, are not proved (TOOL-7) |
 
@@ -176,10 +177,18 @@ and lists in its job summary every contract the change removes or changes, assum
 mutation it removes and survivor it adds, counting a line the ledger already holds once more, and
 every edit to `spec.rs`, `verify/history.rs` or a script that runs the checks. The list is a
 `Proof weakened` entry in the pull request's checks, neutral where it lists anything and success
-where it does not, so it blocks nothing. A weakening labels the pull request `proof-weakened`. An
-edit to one of those files weakens nothing by itself, and is listed apart and labelled
-`proof-tooling-changed`. Either asks bbondy and darkdh to review, and a label whose list is
-empty comes off. It runs from
+where it does not, so it blocks nothing. A change that holds code the base proved to less labels the
+pull request `proof-weakened`: a contract removed or changed, a mutation removed, and an assumption
+or a survivor added on a function or loop the base had a contract for. An assumption or a survivor
+on one the base had no contract for is new code resting on something taken without proof, such as
+an `external_body` wrapper for `str::chars`. It weakens nothing the base proved, and is listed apart
+and labelled `proof-assumes`, since a wrong `ensures` on such a wrapper still makes every proof that
+calls it prove nothing. The ledger names an item by its file and name, so a new function that shares
+a name with a contracted one in the same file is counted as the contracted one, which errs toward
+`proof-weakened`. An edit to one of those files weakens nothing by itself, and is listed apart and
+labelled `proof-tooling-changed`. Each asks bbondy and darkdh to review, except the author and a reviewer
+whose latest review of the pull request approves it, so a push after an approval, a merge of the
+base included, does not ask that reviewer again. A label whose list is empty comes off. It runs from
 the default branch with that branch's copy of the script, on the commit GitHub says CI ran on, so a
 pull request can change neither the script nor which pull request is labelled, and its code is
 read with `git show` and never run.
@@ -194,8 +203,8 @@ an owner to review a change to them, and a definition a contract names lives in 
 `verify/contracts.txt` to pass, and the `Proof weakened` workflow asks bbondy and darkdh to review
 that change, a mutation removed, a survivor added to `verify/survivors.txt` and an edit to
 `verify/history.rs`. A change to `verify/` that only strengthens the checks asks nobody. The `main`
-ruleset does not require a reviewer's approval, so the `proof-weakened` label is what tells a
-reviewer to read it. The body a contract holds needs no owner, because Verus checks it.
+ruleset does not require a reviewer's approval, so the `proof-weakened` and `proof-assumes` labels
+are what tell a reviewer to read it. The body a contract holds needs no owner, because Verus checks it.
 
 ## Running
 

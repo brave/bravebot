@@ -30,8 +30,18 @@ export type Waiting = Phase | 'starting-servers'
 /** A hook holding the turn open: the moment's word and the program as the person's file spells it. */
 export type Hook = { moment: string; program: string }
 export type Checking = { lines: number } | { file: 'picture' | 'pdf' }
-/** One agent in the `agents` event. `id` is the driver's spelling of the delegate's number (VIEW-35). */
-export type AgentEntry = { id: string; kind: string; task: string; state: 'working' | 'finished' | 'failed' }
+/**
+ * One agent in the `agents` event. `id` is the driver's spelling of the delegate's number. `note` is
+ * the driver's note on an agent that finished, with its command and write counts, drawn as given,
+ * or null (VIEW-35, GROUND-3).
+ */
+export type AgentEntry = {
+  id: string
+  kind: string
+  task: string
+  state: 'working' | 'finished' | 'failed'
+  note: string | null
+}
 export type Reach = 'not_the_planner' | 'no_model'
 export type Landing = 'context' | 'quarantined' | 'reserved'
 export type TodoStatus = 'pending' | 'active' | 'waiting' | 'done' | 'cancelled'
@@ -1202,6 +1212,24 @@ export interface HostRequest {
   hosts: string[]
 }
 
+/**
+ * A hook a plugin carries, about to run for the first time in this session (HOOK-11). `plugin` and
+ * each word of `argv` are the plugin's text, to be drawn as text in a marked container. They are
+ * display copies with each character that draws as nothing written out; `hidden` counts those and
+ * `hiddenNote` says so. `moment` is the app's own word. `records` says whether a yes is saved or
+ * lasts until the session ends.
+ */
+export interface PluginHookRequest {
+  request: number
+  plugin: string
+  moment: string
+  /** One entry for each word, never joined. */
+  argv: string[]
+  records: boolean
+  hidden: number
+  hiddenNote: string | null
+}
+
 /** What starting a session's MCP servers came to: the ones started, and why each other was not. */
 export interface McpStarted { servers: string[]; confined: boolean; notes: string[] }
 
@@ -1409,7 +1437,10 @@ export interface EventMap {
   'agent.ready': { build: string; version: string; home: string | null }
   /** `shownDirectory` and `shownKeeping` are `directory` and `keeping` spelled as `ConfirmRequest.shownPath` is. Draw those. */
   'trust.request': { directory: string; shownDirectory: string; keeping?: string | null; shownKeeping?: string | null; confinedLines?: string | null }
-  'turn.started': { turn: number; sandbox?: SandboxMode }
+  /** `mode` is the permission mode the turn begins in. Older fixtures leave it out. */
+  'turn.started': { turn: number; mode?: PermissionMode; sandbox?: SandboxMode }
+  /** The session's permission mode changed while a turn ran, for example when a plan was approved (MODE-14). */
+  'session.mode': { permissionMode: PermissionMode }
   /** The planner has read the oldest line sent with `turn.interject`. `prompt` is the words it was given. */
   'turn.interjected': { prompt: string }
   /**
@@ -1475,8 +1506,9 @@ export interface EventMap {
   /**
    * Every agent the session has started, in the order started, sent whenever a delegate starts or
    * ends and when a turn or run ends with one still working. `id` is the driver's spelling of the
-   * delegate's number and may repeat. `started` and `working` are the counts. Nothing the delegate
-   * printed, its note or its report is sent (VIEW-35).
+   * delegate's number and may repeat. `started` and `working` are the counts. Each entry carries the
+   * driver's note once its agent has finished. Nothing the delegate printed and none of its report
+   * is sent (VIEW-35).
    */
   agents: { agents: AgentEntry[]; started: number; working: number }
   /** `call` is the id of the call whose result this places, the same as on its `tool.started`; `null` where no dispatch made the line. */
@@ -1503,6 +1535,7 @@ export interface EventMap {
   'mcp-call.request': McpCallRequest
   'mcp-move.request': McpMoveRequest
   'host.request': HostRequest
+  'plugin-hook.request': PluginHookRequest
   /** Sent as a session's first turn starts the MCP servers its project requests. */
   'mcp.starting': { servers: string[] }
   'mcp.started': McpStarted

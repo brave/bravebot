@@ -120,37 +120,14 @@ impl Loops {
         if self.is_empty() {
             return t!(open_loops_nothing).to_string();
         }
-        let named = |kinds: Vec<Kind>| -> String {
-            kinds
-                .into_iter()
-                .map(|kind| {
-                    let count = self.count(kind);
-                    match kind {
-                        Kind::UnbuiltChanges => t!(open_loops_unbuilt).to_string(),
-                        Kind::FailedCommand => t!(open_loops_failed).to_string(),
-                        Kind::OpenTodos => t!(open_loops_todos, count = count),
-                        Kind::KeptCheckouts => t!(open_loops_checkouts, count = count),
-                        Kind::UncommittedFiles => t!(open_loops_uncommitted, count = count),
-                        Kind::StoppedGoal => t!(open_loops_goal).to_string(),
-                        Kind::RunningJobs => t!(open_loops_jobs, count = count),
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
         let mut groups = Vec::new();
-        let planner = self.of(Owner::Planner);
-        if !planner.is_empty() {
-            groups.push(t!(open_loops_planner, items = named(planner)));
+        if let Some(items) = self.named(Owner::Planner) {
+            groups.push(t!(open_loops_planner, items = items));
         }
-        let person = self.of(Owner::Person);
-        if !person.is_empty() {
-            groups.push(t!(open_loops_person, items = named(person)));
+        if let Some(items) = self.named(Owner::Person) {
+            groups.push(t!(open_loops_person, items = items));
         }
-        let waiting = self.of(Owner::Wait);
-        if !waiting.is_empty() {
-            groups.push(named(waiting));
-        }
+        groups.extend(self.named(Owner::Wait));
         t!(open_loops_line, groups = groups.join("; "))
     }
 

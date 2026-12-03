@@ -356,7 +356,7 @@ A result touching several files is trusted only if **every one of them** is. Whe
 for make the result quarantined and a mode or a check answers `vet_content` for you, the result says that
 repeating the same search with `read: true` returns it in one call. It says nothing of this where you
 answer `vet_content`, where the call already asked, or where the result is empty or past the output cap.
-A delegate is not offered `read`, and its quarantined result says instead that `read_file` of a path
+A delegate cannot call `read`, and its quarantined result says instead that `read_file` of a path
 offers to vouch for a file nobody vouched for, except where nobody can be asked and the mode does
 not answer the offer.
 A truncated search tells
@@ -425,17 +425,22 @@ working tree, **without starting git**.
 
 | Parameter | |
 |---|---|
-| `query` | `log`, `show`, `diff`, `status`, `tags` or `search` |
+| `query` | `log`, `show`, `diff`, `status`, `tags`, `search`, `branches`, `resolve` or `stashes` |
 | `repository` | workspace-relative directory holding `.git`, defaults to `.` |
-| `revision` | in git's syntax: a branch, a tag, `HEAD`, an id or its prefix, then `~N`, `^N` or `^{commit}`. `log` takes one or a range `A..B`, or `A...B` for what either side has that the other lacks; `show` takes one, or `<revision>:<path>` for a file or directory as it was; `diff` takes two, as `A..B` or `A B`, or `A...B` to compare the merge base with B; `tags` takes none, or one to list only the tags it reaches; `search` takes one and defaults to `HEAD` |
+| `revision` | in git's syntax: a branch, a tag, `HEAD`, an id or its prefix, then `~N`, `^N` or `^{commit}`. `log` takes one or a range `A..B`, or `A...B` for what either side has that the other lacks; `show` takes one, or `<revision>:<path>` for a file or directory as it was; `diff` takes two, as `A..B` or `A B`, or `A...B` to compare the merge base with B; `tags` takes none, or one to list only the tags it reaches; `search` takes one and defaults to `HEAD`; `resolve` takes exactly one and no path; `branches` and `stashes` take none |
 | `path` | relative to the repository's root. Limits `log` to commits that changed it, `show`, `diff` and `status` to changes under it, and `search` to files under it |
 | `pattern` | `search` only, and required there: the regular expression to look for, matched against each line |
-| `count` | commits a `log` lists, tags a `tags` lists or lines a `search` prints: 20 unless given, at most 200 |
-| `skip` | `log`, `tags` and `search`: how many to pass over before listing, as `git log --skip` does |
+| `count` | commits a `log` lists, tags a `tags` lists, lines a `search` prints, or branches or stash entries listed: 20 unless given, at most 200 |
+| `skip` | `log`, `tags`, `search`, `branches` and `stashes`: how many to pass over before listing, as `git log --skip` does |
 | `offset` | `show` of `<revision>:<path>` naming a file only: the line to start at, counting from 1 |
 | `limit` | `show` of `<revision>:<path>` naming a file only: the most lines to print, 2000 unless given, at most 2000 |
 | `messages` | `log` only: print each commit's whole message beneath its line |
 | `since`, `until` | `log` only: whole days in UTC, written `YYYY-MM-DD`, both ends included |
+
+An argument given to a question that does not take it is refused by name: `count` or `skip` other
+than to `log`, `tags`, `search`, `branches` and `stashes`, and `messages`, `since` or `until` other
+than to `log`. A `skip` of 0 and a `messages` of false mean the same as leaving them out, so they are
+not refused.
 
 `log` prints one commit per line: the first ten characters of its id, the day it was authored, its
 author and its subject. With `messages`, the rest of each commit's message follows its line,
@@ -450,6 +455,13 @@ question are refused. `diff` compares two commits. Two edits far apart in a file
 `tags` lists tags newest version first, as `git tag --sort=-v:refname` does, and given a revision
 only those it reaches, as `--merged` does. `search` prints the lines `pattern` matches in the files
 at a revision, as `git grep -n` does. Both page with `skip` as a log does.
+`branches` lists local branches and then remote-tracking ones, as `git branch -a -v` does, each with
+its commit, the current one marked `*`, a detached `HEAD` shown first, and a symbolic remote ref such
+as `origin/HEAD` shown as the branch it stands for. `resolve` prints the full id one revision names,
+its kind and, for a commit, its log line, as `git rev-parse` does; for `HEAD` it first says which
+branch `HEAD` is on or that it is detached. `stashes` lists the stash newest first, as
+`git stash list` does, and is the one query that opens a file under `.git/logs`: the stash's reflog,
+`logs/refs/stash`, which a deny rule covers as it covers any other file there.
 `status` lists staged, unstaged and untracked paths as `git status --short --no-renames` does. It
 detects no renames, and lists a file an attribute or `core.autocrlf` would convert, or a
 submodule, as not compared. A `status` that runs out of time says it can be narrowed with a `path`
@@ -664,7 +676,7 @@ Only a file the driver recorded a write to, by the name the delegate typed, can 
 written through a reference or by a program other than through a redirection is not found, a link in
 a file's place is not followed, and a file over 16 MiB or that is not text is left. The file keeps
 the trust label it had in the checkout, so a file written from content nobody vouched for is still
-untrusted in your tree. A delegate is never offered this tool.
+untrusted in your tree. A call to this tool from a delegate is refused.
 
 ## `run`
 
@@ -1030,7 +1042,7 @@ only once the whole body has arrived, so a dropped connection, a stop or a body 
 leaves what was there and no partial file.
 
 The cap is 100 MiB per call and is the [`download.maxBytes`](../customize/configuration.md#downloadmaxbytes)
-setting. A delegate is never offered the tool, and plan mode and the
+setting. A call to the tool from a delegate is refused, and plan mode and the
 [sandbox mode](../security/security.md#confinement) `read-only` refuse it, since it writes a file.
 
 ## `spawn_processor`
@@ -1143,7 +1155,7 @@ A delegate started after the planner has been shown private content (by `read_ou
 `vet_content`, or in a delegate's report) starts holding it too, so what it writes is private. It is
 offered `spawn_processor` as any delegate is.
 
-A delegate is never offered `vet_content`, `ask_user`, `fetch_url` or `download_url`, and the
+A delegate cannot call `vet_content`, `ask_user`, `fetch_url` or `download_url`, and the
 description of `spawn_agent` tells the planner so. Work that needs one of them, such as reading a
 reference whole with `vet_content`, is done by the planner before it delegates or instead of
 delegating. A tool the session does not offer is not named in that sentence.
@@ -1229,15 +1241,15 @@ question about the output, or to you vouching for the command. A quarantined run
 and so does the account the turn gives of a background job that has ended.
 
 Nothing but the report crosses back: the exchange, the tool results and the quarantine end with the
-delegate, and a reference minted inside one names nothing afterwards. A delegate is offered none of
+delegate, and a reference minted inside one names nothing afterwards. A delegate cannot call
 [`ask_user`](#ask_user), a task list, or [`fetch_url`](#fetch_url), so it puts no question of its own
 to you, replaces nothing on your screen, and reaches no host.
-Naming one of those tools anyway is refused rather than run, since a model naming a tool it was never offered
-is ordinary. What it could not settle goes in the report, and the planner asks.
+A call to one of those tools is refused before anything runs or anyone is asked. What it could not
+settle goes in the report, and the planner asks.
 
-A delegate is offered this tool itself, down to three levels below the turn. One at the bottom is
-not offered it, and nor is one whose [definition](../customize/agents.md) names its tools and
-leaves this one out. A call from either anyway is refused. Every delegate in the tree counts against the
+A delegate can call this tool itself, down to three levels below the turn. One at the bottom
+cannot, and nor can one whose [definition](../customize/agents.md) names its tools and
+leaves this one out. A call from either is refused. Every delegate in the tree counts against the
 turn's one ceiling, and each is approved and narrowed by the run that started it.
 
 Fetching is out because a delegate reaching a website would stop you to approve a host for a sub-task

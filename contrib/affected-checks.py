@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 AREAS = (
-    "rust", "ui", "mobile", "build", "installers", "docs", "help", "npm", "deps", "fuzz", "verus",
+    "rust", "ui", "build", "installers", "docs", "help", "npm", "deps", "fuzz", "verus",
 )
 EVERYTHING = frozenset(AREAS)
 NOTHING = frozenset()
@@ -58,7 +58,6 @@ READ_BY_THE_SEAM_GUARD = frozenset({
     "docs/website/package.json",
     "fuzz/Cargo.lock",
     "fuzz/Cargo.toml",
-    "mobile/package.json",
     "package.json",
     "packages/agent-client/README.md",
     "packages/agent-client/package.json",
@@ -175,9 +174,8 @@ ALWAYS = (
     "check-narration", "check-reviewdog",
 )
 HOST = {
-    "rust": ("check",),
+    "rust": ("check", "check-mobile"),
     "ui": ("check-ui", "check-agent-client"),
-    "mobile": ("check-mobile",),
     "docs": ("check-docs",),
     "help": ("check-help",),
     "npm": ("check-npm",),
@@ -209,13 +207,17 @@ def classify_by_area(path, desktop, fuzz):
         return frozenset({"rust", "ui", "build", "deps", "fuzz"})
     if path == "Cargo.lock":
         return frozenset({"rust", "ui", "build", "deps"})
-    if path in (".config/deny.toml", "contrib/check-deny-reasons.py"):
+    if path in (".config/deny.toml", "contrib/check-patched-crates.py"):
+        return frozenset({"deps", "rust"})
+    if path == "contrib/check-deny-reasons.py":
         return frozenset({"deps"})
     if path == "contrib/check-pnpm-lockfiles.py":
         return frozenset({"npm"})
     if path in (
         "contrib/check-lint-increase.py",
+        "contrib/check-mobile.py",
         "contrib/check-code-selectors.py",
+        "contrib/check-refused-locations.py",
         "contrib/drive_tui.py",
     ):
         return frozenset({"rust"})
@@ -233,6 +235,12 @@ def classify_by_area(path, desktop, fuzz):
         elif parts[2:] == ["build.rs"]:
             found.add("build")
         return frozenset(found)
+    if path.startswith("uniffi-bindgen/"):
+        # UniFFI's generator, a workspace of its own that `make check-mobile` checks, in the job
+        # the Rust paths select. Its manifest and lockfile are what the dependency policy reads.
+        if path in ("uniffi-bindgen/Cargo.toml", "uniffi-bindgen/Cargo.lock"):
+            return frozenset({"rust", "deps"})
+        return frozenset({"rust"})
     if path.startswith("fuzz/"):
         # Nothing in the root workspace reads it, so the Rust jobs have nothing to check. Its
         # manifest and lockfile are what the dependency policy reads of it.
@@ -249,17 +257,16 @@ def classify_by_area(path, desktop, fuzz):
         # The job for the desktop UI runs the extensions' tests, and a Rust test reads their files.
         return frozenset({"rust", "ui"})
     if path.startswith("packages/agent-client/"):
-        # The client's tests run in the job for the desktop UI against the built bridge, and the
-        # mobile app links the client and builds it first. Only the wire contract file is also
-        # read by a Rust test.
+        # The client's tests run in the job for the desktop UI against the built bridge. Only the
+        # wire contract file is also read by a Rust test.
         name = path[len("packages/agent-client/"):]
-        found = {"ui", "mobile"}
+        found = {"ui"}
         if name == "test-fixtures/wire-contract.json":
             found.add("rust")
         if name in PACKAGE_FILES:
             found.add("npm")
         return frozenset(found)
-    for under, area in (("docs/website/", "docs"), ("ui/", "ui"), ("mobile/", "mobile")):
+    for under, area in (("docs/website/", "docs"), ("ui/", "ui")):
         if path.startswith(under):
             lockfile = path[len(under):] in PACKAGE_FILES
             found = {area, "npm"} if lockfile else {area}
@@ -460,6 +467,12 @@ CASES = (
     ("Cargo.toml", {"rust", "ui", "build", "deps", "fuzz"}),
     (".config/deny.toml", {"deps", "rust"}),
     ("contrib/check-deny-reasons.py", {"deps"}),
+    ("contrib/check-patched-crates.py", {"deps", "rust"}),
+    # A crate in third_party/ is built, and `make check-deps` reads it against the published crate, so
+    # no rule narrows it: the path is one no rule names.
+    ("third_party/crossterm/src/event.rs", EVERYTHING),
+    ("third_party/published-differences.toml", EVERYTHING),
+    ("third_party/README.md", EVERYTHING),
     ("contrib/Dockerfile.cross", {"build", "rust"}),
     ("crates/tui/src/render.rs", {"rust"}),
     ("crates/core/src/policy.rs", {"rust", "ui", "fuzz", "verus"}),
@@ -477,6 +490,9 @@ CASES = (
     ("crates/agent/src/regex.rs", {"rust", "fuzz"}),
     ("crates/agent/Cargo.toml", {"rust", "build", "deps", "fuzz"}),
     ("crates/tui/Cargo.toml", {"rust", "build", "deps"}),
+    ("uniffi-bindgen/src/main.rs", {"rust"}),
+    ("uniffi-bindgen/Cargo.toml", {"rust", "deps"}),
+    ("uniffi-bindgen/Cargo.lock", {"rust", "deps"}),
     ("fuzz/src/lib.rs", {"fuzz"}),
     ("fuzz/fuzz_targets/regex.rs", {"fuzz"}),
     ("fuzz/seeds/regex/0a1b", {"fuzz"}),
@@ -510,19 +526,16 @@ CASES = (
     ("ui/src/renderer/i18n/messages.gen.ts", {"rust", "ui"}),
     ("ui/src/main/external-open.ts", {"rust", "ui"}),
     ("ui/scripts/external-open-electron.test.mjs", {"rust", "ui"}),
-    ("packages/agent-client/src/common/client.ts", {"ui", "mobile"}),
-    ("packages/agent-client/test-fixtures/wire-contract.json", {"rust", "ui", "mobile"}),
-    ("packages/agent-client/package-lock.json", {"ui", "mobile", "npm"}),
-    ("packages/agent-client/pnpm-lock.yaml", {"ui", "mobile", "npm"}),
-    ("packages/agent-client/pnpm-workspace.yaml", {"ui", "mobile", "npm"}),
-    ("mobile/src/App.tsx", {"mobile"}),
-    ("mobile/ios/Bravebot.xcodeproj/project.pbxproj", {"mobile"}),
-    ("mobile/package.json", {"mobile", "npm", "rust"}),
-    ("mobile/pnpm-lock.yaml", {"mobile", "npm"}),
-    ("mobile/pnpm-workspace.yaml", {"mobile", "npm"}),
+    ("packages/agent-client/src/common/client.ts", {"ui"}),
+    ("packages/agent-client/test-fixtures/wire-contract.json", {"rust", "ui"}),
+    ("packages/agent-client/package-lock.json", {"ui", "npm"}),
+    ("packages/agent-client/pnpm-lock.yaml", {"ui", "npm"}),
+    ("packages/agent-client/pnpm-workspace.yaml", {"ui", "npm"}),
     ("contrib/check-pnpm-lockfiles.py", {"npm"}),
     ("contrib/check-lint-increase.py", {"rust"}),
+    ("contrib/check-mobile.py", {"rust"}),
     ("contrib/check-code-selectors.py", {"rust"}),
+    ("contrib/check-refused-locations.py", {"rust"}),
     ("contrib/drive_tui.py", {"rust"}),
     ("extension/tools.js", {"rust", "ui"}),
     ("extension/tests/tools.test.mjs", {"rust", "ui"}),

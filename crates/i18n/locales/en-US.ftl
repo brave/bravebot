@@ -153,6 +153,7 @@ mode-accept-edits = ⏵ accept edits on
 mode-plan = ⏸ plan mode on
 mode-bypass = ⏵⏵ bypass permissions on
 mode-auto = ⏵⏵ auto mode on
+mode-accept-runs = ⏵⏵ accept edits and runs on
 
 cli-options-heading = Options:
 cli-option-file = Include a workspace file as context (repeatable)
@@ -574,6 +575,8 @@ doctor-ends-chatgpt-account =
     a ChatGPT sign-in: issued by OpenAI to the account that signed in, and the refresh token replaces the access token without asking anybody, so the access token's expiry ends that copy rather than this program's access; ended at OpenAI by signing out of the account or removing this program's access in its settings, since `bravebot auth logout chatgpt` ends this machine's custody and leaves the tokens live there
 doctor-ends-xai-account =
     an xAI sign-in: issued by xAI to the account that signed in, and the refresh token replaces the access token without asking anybody. The access token was issued for 21600 seconds, observed once, and what xAI answers it past that was not observed, so its expiry is taken to end that copy rather than this program's access. The refresh token ends when xAI revokes it, which its revocation endpoint did once on 2026-10-26, a call this program does not make, since `bravebot auth logout xai` ends this machine's custody and ends nothing there
+doctor-ends-google-account =
+    a Google sign-in: issued by Google to the account that signed in, through the OAuth client that person created, and the refresh token replaces the access token without asking anybody, so the access token's expiry ends that copy rather than this program's access; ended at Google by removing this program's access on the Google account's permissions page, since `bravebot auth logout google` removes the stored file from this machine and ends nothing there
 # Which tier the gate walk left a credential on, shown under the account of what would end it. One
 # sentence per tier rather than per credential: the tier is where the walk stopped, and what is
 # particular to a credential is the line above this one. Delegated is here although nothing stands
@@ -603,6 +606,8 @@ doctor-outlives-chatgpt-account =
     an access token OpenAI already issued from the refresh token: it was refused within seconds after the refresh token was revoked at OpenAI's revocation endpoint (one account, one revocation, a call this program does not make), and whether signing out of the account or removing this program's access in its settings ends it has not been observed
 doctor-outlives-xai-account =
     an access token xAI already issued from the refresh token: one request made right after the refresh token was revoked at xAI's revocation endpoint, a call this program does not make, was accepted with an access token issued before it (one account, once, on 2026-10-26), and how long such a token keeps working was not observed, so it may work until it expires
+doctor-outlives-google-account =
+    the refresh token: it keeps working after the stored file is removed from this machine, for whoever holds a copy of it, until this program's access is removed on the Google account's permissions page
 # Whether a derived credential is bound to the party that presents it. Shown only for the
 # credentials minted from something else. A bearer secret is usable by whatever holds a copy, and the
 # two bearer sentences keep apart an issuer that offers no bound form from one nobody has asked.
@@ -671,6 +676,12 @@ doctor-dropped-xai-account-no-bound-fixed-before-issue =
     gate { $gate }, { $answer }: no bound on what the sign-in may do is fixed before it is issued, since nothing here asks xAI to narrow it to this run
 doctor-dropped-xai-account-renewable-without-authority =
     gate { $gate }, { $answer }: the agent renews it without further authority, since the refresh token xAI issued replaces the access token without asking anybody
+doctor-dropped-google-account-nothing-decides-each-use =
+    gate { $gate }, { $answer }: nothing the agent cannot impersonate decides each use, since this program presents the access token to Google itself and nothing is asked to authorise a use of it
+doctor-dropped-google-account-no-bound-fixed-before-issue =
+    gate { $gate }, { $answer }: no bound on what the sign-in may do is fixed before it is issued, since nothing here asks Google to narrow it to this run
+doctor-dropped-google-account-renewable-without-authority =
+    gate { $gate }, { $answer }: the agent renews it without further authority, since the refresh token Google issued replaces the access token without asking anybody
 # The ChatGPT sign-in, shown only where one is stored. A sign-in that cannot be read is shown on the
 # same line with the sentence that names its remedy. The instant is the one the access token expires,
 # written as 2026-10-22T21:05:27Z, and is the only part of the file shown: the file also holds the
@@ -854,6 +865,11 @@ doctor-settings-ask-idle-ignored =
 # wrote it there believes it binds.
 doctor-settings-start-in-auto-ignored =
     permissions.startInAuto in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+# Which commands an editor may use is the person's to say, so a checkout's file or the managed file
+# cannot turn them on. The managed file is named here as well, since an administrator who wrote it
+# there believes it binds.
+doctor-settings-slash-commands-ignored =
+    acp.slashCommands in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 # A name in run.scrubEnv can keep a restriction off a program as well as a secret from it, so a
 # checkout's list is not read and the names in it withhold nothing.
 doctor-settings-scrub-env-ignored =
@@ -1344,7 +1360,7 @@ auth-way-gateway = A key for { $services } or a gateway a provider block in sett
 auth-way-chatgpt = A ChatGPT Plus or Pro account, signed in to in a browser
 auth-way-xai = An xAI SuperGrok subscription, signed in to with a code entered on any device
 # The way that signs in to Google with the Google Cloud CLI and keeps no key.
-auth-way-google = Google, for Gemini on Vertex AI, signed in to with the Google Cloud CLI in a browser and a project named here, with no key kept by bravebot
+auth-way-google = Google, for Gemini on Vertex AI, signed in to in a browser with an OAuth client of your own or with the Google Cloud CLI, and a project named here, with no API key kept by bravebot
 # The status of the gateway way where keys are stored. The ids are provider ids.
 auth-gateway-held = a key stored for { $ids }
 auth-gateway-held-unreadable = the file of gateway keys cannot be read
@@ -1385,6 +1401,50 @@ auth-google-left =
 # The entry is the text to add under provider by hand, and the problem is one sentence about the file.
 auth-google-not-recorded =
     the sign-in worked, and no session uses it until a provider block names the project: add { $entry } to { $file } ({ $problem })
+# Said by bravebot auth login google where the person's own OAuth client is used. The client is typed here and
+# is never read from a setting, a variable or a file.
+auth-google-client-question = OAuth client id of your own (a Desktop client in your own Google Cloud project):
+# Said where a sign-in of bravebot's own is stored, before the question that offers its client. The id is the stored
+# client id, which is not a secret.
+auth-google-client-held =
+    a Google sign-in is stored that was made under the OAuth client { $id }, and the client secret kept with it stays
+auth-google-client-held-no-secret =
+    a Google sign-in is stored that was made under the OAuth client { $id }, which has no client secret
+auth-google-client-keep-question = OAuth client id to sign in under instead (a Desktop client in your own Google Cloud project), or nothing to sign in again under the stored client:
+auth-google-file-needs-client =
+    the stored Google sign-in cannot be read, so sessions do not use the Google Cloud CLI while it is there: run bravebot auth login google again and type an OAuth client id of your own, or run bravebot auth logout google to forget it
+auth-google-secret-question = Client secret, or nothing if the client has none (not shown as you type):
+# The error is what the operating system said about reading the terminal.
+auth-google-secret-not-read = the client secret could not be read from the terminal: { $error }
+auth-google-client-id-refused =
+    that is not an OAuth client id: it is one word of at most 256 printable characters; nothing was started and nothing was recorded
+auth-google-client-secret-refused =
+    that is not a client secret: it is one word of at most 256 printable characters; nothing was started and nothing was recorded
+auth-google-no-client-no-cli =
+    no client id was given and the Google Cloud CLI (gcloud) was not found: signing in with bravebot needs an OAuth client id of your own, a Desktop client created in your own Google Cloud project, or the Google Cloud CLI from https://cloud.google.com/sdk/docs/install; a Google API key with bravebot auth login gateway google-vertex is the other route
+auth-google-open-this = Open this address in a browser to sign in to Google:
+# The expiry is an instant and the path is where the sign-in is stored.
+auth-google-own-signed-in = signed in to Google with the OAuth client you gave; the access token expires { $expires }. The sign-in and the client are stored in { $path }
+auth-google-own-already-recorded =
+    google-vertex is already configured by a provider block or a variable that takes the Google Cloud CLI's access token, so nothing was recorded and a session uses the project that configuration names
+auth-google-own-failed-no-code =
+    the browser returned no authorization code, so the sign-in stopped and nothing was stored; run bravebot auth login google to try again
+auth-google-own-failed-exchange = the sign-in could not be completed: { $reason }; nothing was stored
+auth-google-own-failed-no-scope =
+    the sign-in did not allow the Vertex AI scope, so nothing was stored; run bravebot auth login google and allow it
+auth-google-own-failed-no-refresh-token =
+    Google returned no refresh token, so the sign-in could not be renewed and nothing was stored; run bravebot auth login google to try again
+auth-google-own-failed-clock =
+    the clock of this computer is set before 1970, so the sign-in cannot tell when the access token expires and nothing was stored; set the clock, then run bravebot auth login google to try again
+# The detail is a path and what the operating system said about it.
+google-account-nowhere = there is nowhere to keep a Google sign-in: { $detail }
+google-account-unusable =
+    the stored Google sign-in could not be read: { $detail }; run bravebot auth login google to sign in again, or bravebot auth logout google to forget it
+google-account-malformed =
+    the stored Google sign-in is unusable: { $defect }; run bravebot auth login google to sign in again, or bravebot auth logout google to forget it
+google-account-unwritable = the Google sign-in could not be stored: { $detail }; nothing was changed
+google-account-forgotten =
+    forgot the stored Google sign-in and the OAuth client kept with it. This removes the copy kept here and ends nothing at Google
 auth-which-way = Which one? Type its number or its name, or nothing to stop:
 # Said where the answer to auth-which-way names none of the ways listed.
 auth-not-a-listed-way = { $answer } is not one of the ways listed
@@ -1704,6 +1764,9 @@ xai-needs-a-terminal =
 xai-name-is-a-gateway =
     a provider block named xai is a gateway, and one name cannot select two services: rename the block, then run bravebot auth login xai again
 xai-held-unusable = a stored sign-in cannot be read
+# Said on the Google line of the list where google-account.json cannot be read, which a turn does not fall back
+# from to the Google Cloud CLI.
+google-held-unusable = a stored sign-in cannot be read
 # Said in four lines as the code arrives: this, the address, the code and the wait. The address and the
 # code are the ones xAI's reply gave, shown only where they are printable and the address is https.
 xai-open-this = Open this address on any device to sign in to xAI:
@@ -1826,6 +1889,14 @@ mcp-dir-not-text = { $path } cannot be written into mcp.json, which holds text
 mcp-dir-in-a-repository =
     { $path } is in the git repository at { $repository }, and a server may write its directory,
     where git finds commands to run: give it a directory outside any repository
+# The directory a server was declared in is judged where it leads, and is the place it is started in.
+servers-directory-not-found = { $path } is not a directory that exists now
+servers-directory-linked =
+    { $path } leads to { $resolved }, and a server is given the place itself: declare { $resolved } instead
+servers-directory-credentials =
+    { $path } is in { $location }, where credentials are kept, and a server may write its directory: give it a directory elsewhere
+servers-directory-moved =
+    { $path } is not the directory it was when it was checked: a link may have been put in its place
 mcp-not-added = { $alias } was not declared: { $problem }
 mcp-not-declared = no MCP server is declared as { $alias }
 # What is wrong with a declaration, from a flag or from mcp.json. None of these repeats a value: the
@@ -2897,6 +2968,8 @@ run-confined-machine-git = it can read this machine except the places that hold 
 run-carries-known-hosts = { $program } also adds to your ssh known hosts and can reach your ssh agent
 run-carries-toolchain = { $program } also reaches the install and the cache of the { $toolchain } toolchain
 run-carries-loopback = { $program } can also listen on, and connect to, ports of this machine
+run-carries-loopback-listen = { $program } can also listen on ports of this machine
+run-carries-loopback-nothing = { $program } gains nothing from this request on this platform
 run-carries-ssh-key = the planner asked that you choose again which ssh key { $program } offers first, where more than one could be offered, and nothing more is lent
 run-carries-remote = { $program } also reads your git and gh logins, your ssh configuration and public keys, never a private key, and adds to your ssh known hosts
 run-carries-aws = { $program } also reads your aws credentials in ~/.aws
@@ -3000,8 +3073,11 @@ run-remember-every-session = every session started in this directory reads it, n
 # Said only for a line the program's table lists, under the record's own rows. The name under the
 # first row is the scope in words, and the two rows after it say what it covers and what stays fixed.
 run-remember-scope-explained = s: stop asking about this, in this directory, from now on:
-run-remember-scope-read-covers = it covers viewing a pull request or an issue and reading a pull request's diff and checks, each with any number
-run-remember-scope-read-fixed = everything else is still asked about: another repository, another flag, and anything that writes
+run-remember-scope-read-covers = it covers viewing and listing pull requests and issues, reading a pull request's diff, checks, files, reviews, comments and review threads and an issue's comments, each with any number, and the options --json, --limit, --state, --comments, --label and --author in any order; a --label or --author name stops being covered once the model has read anything private
+run-remember-scope-runs-covers = it covers listing the repository's workflow runs, releases and labels, and viewing a run and its failed steps' log, with the options --json, --limit, --status and --branch in any order; a --branch name stops being covered once the model has read anything private
+run-remember-scope-triage-covers = it covers closing and reopening a pull request or an issue, with any number
+run-remember-scope-read-fixed = everything else is still asked about: another repository, any other option such as --jq, --search or --web, and anything that writes
+run-remember-scope-triage-fixed = everything else is still asked about: another repository, any other option, commenting, reviewing, editing and merging
 run-remember-scope-one-entry = it is saved as one entry in the same file, and deleting that line takes all of it back
 # Said where the person has already answered a prompt for this binary under other arguments, which
 # is the only thing a prompt can establish about a line that will be asked about however it is
@@ -3015,6 +3091,8 @@ run-yes = run it
 run-always = always this session
 run-remember = remember it
 run-remember-scope-read-pull-requests-and-issues = read pull requests and issues in { $repository }
+run-remember-scope-read-runs-and-releases = read runs and releases in { $repository }
+run-remember-scope-triage-pull-requests-and-issues = close and reopen pull requests and issues in { $repository }
 run-no = don't
 # Said above the keys while a row of the plan has not been on the screen. It counts rows, which is
 # what the arrows move by, and the count comes first so a narrow box does not cut it off.
@@ -3501,6 +3579,8 @@ status-trusted-commands = Trusted commands
 status-trusted-commands-note = run unasked, and their output is trusted
 status-command-in = in { $directory }
 scope-read-pull-requests-and-issues = Read pull requests and issues in { $repository }
+scope-read-runs-and-releases = Read runs and releases in { $repository }
+scope-triage-pull-requests-and-issues = Close and reopen pull requests and issues in { $repository }
 status-remembered = Remembered lines
 status-remembered-note = run unasked in this directory, and their output stays quarantined
 status-remembered-this-session = remembered in this session
@@ -3651,6 +3731,9 @@ turn-cancelled = turn { $turn } cancelled
 ## Picking up a session that ran somewhere, or on something, else
 
 session-reopen-failed = could not reopen { $directory }: { $problem }
+# The reason given when a name a session added now leads to a different directory than the one it
+# added, or the record holds no identity to compare. The directory is not opened and gets no row.
+session-reopen-not-the-recorded-directory = it no longer leads to the directory this session added, so it was not opened
 session-checkout-not-restored =
     { $count ->
         [one] checkout { $ids } was kept by this session but is not where it was made, so it is not listed
@@ -3911,6 +3994,7 @@ open-takes =
     opens one, and /open edit <number> or /open edit <path> opens a file in your editor
 # The info panel's section headings.
 panel-session = Session
+panel-worktree = Worktree
 panel-model = Model
 panel-sandbox = Sandbox
 panel-goal = Goal
@@ -4443,8 +4527,12 @@ session-cd-needs-a-path = /cd needs a directory, as in /cd ~/projects/other
 session-directory-changed = now working in { $directory }, and trusting it for this session
 # The mode the person was in, taken away by a settings layer of the directory they moved into.
 session-bypass-made-unreachable = permissions.bypassUnreachable is set here, so bypassing is off and the session is asking again
+# Said when /sandbox moved away from off while the session was accepting runs, which answers only
+# lines the sandbox does not confine.
+session-accept-runs-left-for-the-sandbox = programs are confined again, so the session stopped accepting runs and is asking again
 session-bg-auto = /bg is refused in auto, because a session nobody is watching has no one to put a question to when the classifier does not allow it. Switch to another mode first, or use a one-shot run.
 session-bg-bypass = /bg is refused in bypass, because a session nobody is watching does not run in a mode that answers every question. Switch to another mode first, or use a one-shot run.
+session-bg-accept-runs = /bg is refused while accepting runs, because nobody would see the commands a session nobody is watching ran without asking. Switch to another mode first, or use a one-shot run.
 session-bg-option-lost = /bg is refused because this session was started with { $flag }, which a background session does not receive. Start a session without that option to use /bg.
 session-bg-sandbox-moved = /bg is refused because /sandbox moved this session to { $mode }, and a background session starts in { $settled }. Run /sandbox { $settled } first to use /bg.
 session-bg-keeps-nothing-running = /bg is refused while a loop, a goal or a watch is running, because the background session would not run it. Stop it first.
@@ -4664,6 +4752,11 @@ crash-reports-notice =
     operating system and the line of bravebot's source that failed, and never your prompts, files
     or keys. To turn this off, run /crash-reports off, set crashReports to false in your settings
     file, or set BRAVEBOT_CRASH_REPORTS=0.
+# The descriptions an editor shows beside the two commands the agent advertises when
+# `acp.slashCommands` is on (ACP-13). The command names are not words and are not here.
+acp-command-compact = shortens the conversation
+acp-command-compact-hint = what to keep in focus (optional)
+acp-command-status = shows the session status
 # Said once, before the first usage ping is sent: on the startup screen, or on standard error for a
 # run without one. The command, the key and the variable are the ways of turning it off, and are not a
 # translator's to reword.
@@ -5158,6 +5251,7 @@ desktop-goal-none =
     takes it off again.
 desktop-goal-active = Working towards: { $condition }
 desktop-goal-last-check = The last check said: { $reason }
+desktop-goal-usage = It ran for { $elapsed } and the chat spent { $tokens } since it was set.
 desktop-goal-never-checked = Nothing has been judged against it yet.
 desktop-goal-not-met = The goal is not met yet: { $reason }
 desktop-goal-not-met-unsaid = The goal is not met yet, and the check did not say what is missing.
@@ -6110,7 +6204,7 @@ skill-eval-no-score = no score
 skill-eval-with = with the skill
 skill-eval-without = without it
 skill-eval-case = { $case }: WITH { $with }, W/OUT { $without }, difference { $difference }
-skill-eval-arm-counts = { $arm }: { $runs } runs, { $searched } searched for skills, { $loaded } loaded the skill, { $capped } stopped at a limit, { $failed } failed, { $refused } refused calls, { $withheld } with a rubric verdict withheld
+skill-eval-arm-counts = { $arm }: { $runs } runs, { $searched } searched for skills, { $loaded } loaded the skill, { $capped } stopped at a limit, { $failed } failed, { $refused } refused calls, { $withheld } with a rubric verdict withheld, { $unobtained } with no rubric verdict because the judge was denied or failed
 skill-eval-overall = All cases: WITH { $with }, W/OUT { $without }, difference { $difference }
 stats-scope-everything = Every recorded session, in every project
 stats-scope-days = { $days ->
@@ -6381,7 +6475,7 @@ cli-doctor-sandbox-takes-nothing-else = doctor --sandbox-check takes no other ar
 doctor-sandbox-not-here = doctor --sandbox-check runs programs under the sandbox on Linux and macOS. This platform confines programs another way, and the workflows are not run here.
 doctor-sandbox-cannot-confine = This machine cannot confine a program, so there is nothing to check. bravebot doctor reports the confinement it can apply.
 doctor-sandbox-no-place = There is no state directory to run the workflows in. bravebot doctor says which variables name one.
-doctor-sandbox-temporary = The state directory { $path } is under the temporary directory, which the sandbox lets every program write, so a refused write could not be told from a permitted one. Move the state directory.
+doctor-sandbox-temporary = The state directory { $path } is the temporary directory, is under it, or contains it. The sandbox lets every program write the temporary directory, so a refused write there could not be told from a permitted one. Move the state directory or the temporary directory.
 doctor-sandbox-io = Could not prepare { $path }: { $detail }
 doctor-sandbox-passed = passed
 doctor-sandbox-failed = FAILED
@@ -6803,6 +6897,18 @@ gcloud-no-token = the reply was not a token
 gcloud-no-reason = the Google Cloud CLI gave no reason
 gcloud-login-incomplete = the sign-in did not complete
 gcloud-revoke-incomplete = the revoke did not complete
+google-class-refused = Google refused the request
+google-class-rate-limited = Google is limiting requests; try again later
+google-class-unavailable = Google is unavailable; try again later
+google-class-incomplete = Google's reply could not be read
+google-class-transport = Google could not be reached
+google-not-signed-in = not signed in to Google. Run `bravebot auth login google` to sign in
+google-ended = the Google sign-in has ended. Run `bravebot auth login google` to sign in again
+google-renewal-failed = the Google sign-in could not be renewed: { $reason }
+google-unusable = the stored Google sign-in could not be read. Run `bravebot auth status google` to see why
+auth-status-google-account-expires = signed in to Google with bravebot's own sign-in; the access token expires { $expires }
+auth-status-google-account-nowhere = there is nowhere to keep a Google sign-in on this machine
+auth-status-google-account-none = no Google sign-in of bravebot's own is stored
 doctor-gateway-token-google-cloud = none needed (the Google Cloud CLI is asked for an access token)
 schedule-usage = schedule takes add, list, remove, pause, resume, clear and a number, pending with or without a number, run-now and a number, or history with or without a number
 schedule-add-usage = schedule add takes --cron and five fields in quotes, --prompt and the text, and may add --dir and a directory, --scheduler and crontab, launchd or systemd, --deliver-to and the absolute path of a program, and --accept-edits or --dangerously-skip-permissions

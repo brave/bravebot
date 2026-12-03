@@ -728,6 +728,7 @@ const ALLOWED = new Set([
   'session.goal',
   'session.goal.continue',
   'mentions.offer',
+  'mentions.take',
   'mentions.named',
   'confirm.reply',
   'run.reply',
@@ -745,6 +746,7 @@ const ALLOWED = new Set([
   'mcp-call.reply',
   'mcp-move.reply',
   'host.reply',
+  'plugin-hook.reply',
   'ask.reply',
   'trust.reply',
   'rules.reply',
@@ -752,6 +754,8 @@ const ALLOWED = new Set([
   'permissions.list',
   'permissions.check',
   'permissions.revoke',
+  // Each definition's memory path and standing (MEMORY-12). No memory file is read.
+  'memory.list',
   'doctor',
   'changelog.read',
   'schedule.command',
@@ -1401,6 +1405,9 @@ if (primary) app.whenReady().then(() => {
     return stagePaste(session, await clipboardPng(), async (bytes) => {
       if (!bridge) throw new Error('the agent is not running')
       return bridge.request('pastes.check', { bytes })
+    }, async (data) => {
+      if (!bridge) throw new Error('the agent is not running')
+      return bridge.request('pastes.scale', { data })
     })
   })
   // Pasted text, with the characters that draw as nothing removed by the bridge (PASTE-10).

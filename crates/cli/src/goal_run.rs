@@ -121,8 +121,8 @@ impl Earlier {
         last.steps += self.steps;
         // A run something was refused in did not do what it was asked, whichever round it was.
         last.clean = last.clean && !self.refused;
-        last.tokens += before.tokens;
-        last.output_tokens += before.output_tokens;
+        last.tokens = last.tokens.saturating_add(before.tokens);
+        last.output_tokens = last.output_tokens.saturating_add(before.output_tokens);
         last.cached.add(before.cached);
         last.timing.add(before.timing);
         let said = std::mem::take(&mut last.notices);

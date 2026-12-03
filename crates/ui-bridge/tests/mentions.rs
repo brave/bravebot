@@ -579,6 +579,40 @@ fn the_window_is_offered_no_past_session() {
     assert_eq!(offered(&answer), vec!["parser-notes.md"]);
 }
 
+/// NAME-14: the window writes a picked row into its draft through the bridge, so the caret it sets
+/// is the bridge's, in UTF-16 units. Rejects a method that is missing, one that answers without a
+/// session, and one that returns the byte caret.
+#[test]
+fn the_window_takes_a_row_into_its_draft_through_the_bridge() {
+    let (mut bridge, _) = harness();
+    let project = project(&mut bridge);
+    let take = |bridge: &mut Bridge, draft: &str, caret: u64, pick: Value| {
+        call(
+            bridge,
+            "mentions.take",
+            json!({ "session": &project.session, "draft": draft, "caret": caret, "pick": pick }),
+        )
+    };
+    let file = json!({ "kind": "reference", "path": "src/main.rs", "directory": false });
+    assert_eq!(
+        take(&mut bridge, "\u{1f600} @sr tail", 6, file.clone()),
+        Ok(json!({ "draft": "\u{1f600} @src/main.rs tail", "caret": 16 }))
+    );
+    assert_eq!(take(&mut bridge, "plain", 5, file.clone()), Ok(Value::Null));
+    let unopened = call(
+        &mut bridge,
+        "mentions.take",
+        json!({ "session": "nope", "draft": "@a", "caret": 2, "pick": file }),
+    );
+    assert!(unopened.is_err(), "{unopened:?}");
+    let missing = call(
+        &mut bridge,
+        "mentions.take",
+        json!({ "session": &project.session, "draft": "@a" }),
+    );
+    assert!(missing.is_err(), "{missing:?}");
+}
+
 /// NAME-10: the desktop sends the line as typed. A line naming `@session:<id>` of a stored session
 /// is neither refused nor read as a file (`mentions.named` names no file), and the model is sent the
 /// line with nothing of the session added: no excerpt heading, none of that session's words.

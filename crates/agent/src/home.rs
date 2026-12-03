@@ -490,7 +490,10 @@ pub fn replace(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
 /// [`replace`] for a file whose temporary is named for `stem` and not for the file: `target` is
 /// replaced by what is written to a file [`create_temporary`] makes beside `stem`, which has to be
 /// on the same file system as `target`.
-pub(crate) fn replace_through(stem: &Path, target: &Path, text: &[u8]) -> std::io::Result<()> {
+///
+/// Public for a writer in another crate whose temporary is named for something other than the
+/// file, such as a session's id, so that its sweep can recognise the name.
+pub fn replace_through(stem: &Path, target: &Path, text: &[u8]) -> std::io::Result<()> {
     let (temporary, mut file) = create_temporary(stem)?;
     let written = file.write_all(text).and_then(|()| {
         // Closed before the rename, which Windows refuses while a handle is open on either name.
@@ -550,10 +553,20 @@ fn create_temporary_in(
     held: &rustix::fd::OwnedFd,
     name: &std::ffi::OsStr,
 ) -> std::io::Result<(std::ffi::OsString, rustix::fd::OwnedFd)> {
+    create_temporary_in_named(held, || temporary_name(name))
+}
+
+/// [`create_temporary_in`] with the names to try chosen by the caller, so a test can offer names
+/// that are taken.
+#[cfg(unix)]
+fn create_temporary_in_named(
+    held: &rustix::fd::OwnedFd,
+    mut next: impl FnMut() -> std::ffi::OsString,
+) -> std::io::Result<(std::ffi::OsString, rustix::fd::OwnedFd)> {
     use rustix::fs::{Mode, OFlags};
     let mut last = None;
     for _ in 0..TEMPORARY_ATTEMPTS {
-        let temporary = temporary_name(name);
+        let temporary = next();
         match rustix::fs::openat(
             held,
             &temporary,
@@ -693,7 +706,9 @@ fn write_synced(mut file: std::fs::File, text: &[u8]) -> std::io::Result<()> {
 ///
 /// The temporary file is made by [`create_temporary`] and removed when any step fails, so a failed
 /// write leaves the file that was there and no copy of the secret beside it. Windows creates it
-/// granted to this account only, under a random name that is not made exclusively.
+/// through [`bravebot_skus::store::create_private`], which creates the name exclusively
+/// (`CREATE_NEW`) with the list that grants it to this account only in the one open, so a taken
+/// name is refused there as it is on Unix.
 pub(crate) fn replace_private(directory: &Path, file: &str, text: &str) -> std::io::Result<()> {
     create_directory(directory)?;
     let path = directory.join(file);
@@ -1658,9 +1673,102 @@ mod tests {
         assert_eq!(TAKEN_ALWAYS.load(Ordering::Relaxed), TEMPORARY_ATTEMPTS);
     }
 
+    /// STATE-1 and MCP-SERVERS: the temporary file of a write relative to a judged directory is
+    /// created exclusively there. A name that is taken, whether by a link to a file, a link to
+    /// nothing or a plain file, makes the creation fail and is not opened, truncated or made, and
+    /// the write goes on to the next name. A creation that opened a taken name for writing would
+    /// truncate the file at a link's end, make the file a dangling link names, or write over a plain
+    /// file another process made.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_temporary_file_in_a_judged_directory_is_not_created_at_a_taken_name() {
+        let scratch = Scratch::new("home-exclusive-in");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        let plain = scratch.path.join("plain");
+        std::fs::write(&plain, "theirs").expect("plain");
+        std::os::unix::fs::symlink(&victim, scratch.path.join("to-a-file")).expect("link");
+        std::os::unix::fs::symlink(scratch.path.join("absent"), scratch.path.join("to-nothing"))
+            .expect("link");
+        let held = open_without_links(&scratch.path).expect("directory");
+
+        let mut offered = ["to-a-file", "to-nothing", "plain", "fresh"].into_iter();
+        let (name, file) = create_temporary_in_named(&held, || {
+            std::ffi::OsString::from(offered.next().expect("a name was offered"))
+        })
+        .expect("a fresh name was not tried after the taken ones");
+        assert_eq!(name, "fresh");
+        drop(file);
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(std::fs::read_to_string(&plain).expect("read"), "theirs");
+        assert!(!scratch.path.join("absent").exists(), "a link was followed");
+        assert!(scratch.path.join("fresh").exists());
+    }
+
+    /// STATE-1: a stage that takes every name offered costs a failed write with `AlreadyExists`
+    /// after [`TEMPORARY_ATTEMPTS`] names, with the file at the taken name untouched.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_judged_directory_with_every_temporary_name_taken_fails_the_write() {
+        let scratch = Scratch::new("home-exclusive-in-bound");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        std::os::unix::fs::symlink(&victim, scratch.path.join("taken")).expect("link");
+        let held = open_without_links(&scratch.path).expect("directory");
+
+        let mut tried = 0;
+        let refused = create_temporary_in_named(&held, || {
+            tried += 1;
+            std::ffi::OsString::from("taken")
+        })
+        .expect_err("a taken name was opened");
+
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(tried, TEMPORARY_ATTEMPTS);
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+    }
+
+    /// STATE-1 and MCP-SERVERS: the replacement `mcp enable` and `mcp disable` make is not written
+    /// through a link planted at a name made from the process number and a count. Rejects a
+    /// temporary in a judged directory that is named for the process and opened without
+    /// `O_EXCL`, which truncates the file at the link's end and renames the link over the file.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_replacement_in_a_judged_directory_writes_through_no_link_planted_at_a_guessable_name() {
+        let scratch = Scratch::new("home-replace-in-planted");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        loosen(&victim, 0o644);
+        for write in 0..4096 {
+            let name = format!("file.{}.{write}.tmp", std::process::id());
+            std::os::unix::fs::symlink(&victim, scratch.path.join(name)).expect("plant");
+        }
+        let name = std::ffi::OsStr::new("file");
+
+        replace_in(&scratch.path, name, "new").expect("written");
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(
+            mode_of(&victim),
+            0o644,
+            "the mode of the file the link led to"
+        );
+        let file = scratch.path.join(name);
+        assert!(!is_link(&file), "the real name became a link");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "new");
+        assert_eq!(mode_of(&file), 0o600);
+    }
+
     /// STATE-1: no name of a temporary file is made from the process number and a count, which
     /// another process can compute. Many temporaries for one file are all distinct, each is `.tmp`
     /// after 32 hexadecimal digits, and none starts with the process number.
+    ///
+    /// The regression it rejects is a component built from the process number, a clock reading or a
+    /// counter and padded to 32 digits: each is a value another process computes, and the format
+    /// alone passes it. Read as two 64-bit halves, such a component has a half that is zero,
+    /// constant or a few steps from the same half of the one before it, and a random component has
+    /// none of those but with a probability of about 2^-28.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[expect(clippy::panic, reason = "a test fails by panicking")]
@@ -1669,6 +1777,7 @@ mod tests {
         let stem = scratch.path.join("file");
         let pid = std::process::id().to_string();
         let mut seen = std::collections::HashSet::new();
+        let mut halves: Vec<(u64, u64)> = Vec::new();
         for _ in 0..64 {
             let (name, _) = create_temporary(&stem).expect("a temporary");
             let name = name
@@ -1690,6 +1799,22 @@ mod tests {
                 "{name} is made from the process number"
             );
             assert!(seen.insert(name.clone()), "{name} was made twice");
+            let (first, second) = component.split_at(16);
+            halves.push((
+                u64::from_str_radix(first, 16).expect("hexadecimal"),
+                u64::from_str_radix(second, 16).expect("hexadecimal"),
+            ));
+        }
+        for pair in halves[..8].windows(2) {
+            let (first, second) = (pair[0], pair[1]);
+            assert!(
+                first.0.abs_diff(second.0) > 1 << 32,
+                "two names in a row share their first half or step it: {first:x?} {second:x?}"
+            );
+            assert!(
+                first.1.abs_diff(second.1) > 1 << 32,
+                "two names in a row share their second half or step it: {first:x?} {second:x?}"
+            );
         }
     }
 

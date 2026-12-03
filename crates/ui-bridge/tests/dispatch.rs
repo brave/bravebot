@@ -366,6 +366,41 @@ fn a_confirmation_for_no_running_turn_is_refused() {
     );
 }
 
+/// PROMPT-12: a `note` beside a write's, a run's or a call's answer is read as part of the answer,
+/// so a reply that carries one, or carries a note that is not a string, is routed as any answer is
+/// and refused only as an answer to nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answer_with_a_note_is_routed_as_an_answer() {
+    let (mut bridge, _) = harness();
+    let opened = call(
+        &mut bridge,
+        "session.new",
+        json!({ "directory": std::env::temp_dir().display().to_string() }),
+    )
+    .expect("opens");
+    let handle = opened["session"].as_str().expect("a handle").to_string();
+
+    for method in ["confirm.reply", "run.reply", "mcp-call.reply"] {
+        for note in [json!("use config.toml"), json!(7), json!({ "text": "x" })] {
+            assert_eq!(
+                call(
+                    &mut bridge,
+                    method,
+                    json!({
+                        "session": &handle,
+                        "request": 1,
+                        "decision": "reject",
+                        "note": note,
+                    })
+                ),
+                Err(ErrorCode::NoSuchRequest),
+                "{method} with note {note}"
+            );
+        }
+    }
+}
+
 /// `host.reply` is a method the bridge routes. With no host question waiting it is refused as an
 /// answer to nothing, which tells it apart from a method the bridge does not know.
 #[test]
@@ -383,6 +418,30 @@ fn a_host_answer_for_no_waiting_question_is_refused_as_an_answer_to_nothing() {
         call(
             &mut bridge,
             "host.reply",
+            json!({ "session": &handle, "request": 1, "decision": "approve" })
+        ),
+        Err(ErrorCode::NoSuchRequest)
+    );
+}
+
+/// `plugin-hook.reply` is a method the bridge routes, and with no hook question waiting it answers
+/// nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plugin_hook_answer_for_no_waiting_question_is_refused_as_an_answer_to_nothing() {
+    let (mut bridge, _) = harness();
+    let opened = call(
+        &mut bridge,
+        "session.new",
+        json!({ "directory": std::env::temp_dir().display().to_string() }),
+    )
+    .expect("opens");
+    let handle = opened["session"].as_str().expect("a handle").to_string();
+
+    assert_eq!(
+        call(
+            &mut bridge,
+            "plugin-hook.reply",
             json!({ "session": &handle, "request": 1, "decision": "approve" })
         ),
         Err(ErrorCode::NoSuchRequest)

@@ -112,6 +112,8 @@ export function installAcceptanceBridge({ ipcMain, BrowserWindow, dialog }, { di
     // The composer's spend-limit and variant controls read these when a conversation opens.
     if (method === 'session.limit') return { ok: { limit: null, spent: 0 } }
     if (method === 'session.variant') return { ok: { model: p.model ?? null, offered: [], variant: null } }
+    // The loop row beside the composer reads this, and an empty answer has no `loops` to count.
+    if (method === 'loops.list') return { ok: { loops: [], soonest: null } }
     if (settings && method === 'settings.inspect') {
       return {
         ok: {

@@ -788,6 +788,71 @@ fn a_judge_is_never_shown_a_file_nobody_vouched_for() {
     );
 }
 
+/// SKILLEVAL-7: a judge that cannot be used is not a verdict the gate withheld. The setting
+/// `summaryModel` names a model nothing serves, so every judge request is refused before it is
+/// sent. The report counts the run under the judge that could not be used, and under the withheld
+/// verdicts not at all. Rejects a runner that discards the refusal and reports the rubric as
+/// withheld, which tells the author the gate decided something it did not, and one that gives the
+/// run a score from the graders that did have a result.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_judge_that_cannot_be_used_is_counted_apart_from_a_withheld_verdict() {
+    let gateway = a_gateway_judging(
+        "load_skill",
+        |_| "{\"name\":\"demo\"}".to_string(),
+        Some(1),
+        &["MET"],
+    );
+    let scratch = Scratch::new("skill-eval-rubric-judge-unusable");
+    let mut settings: serde_json::Value =
+        serde_json::from_str(&settings_for(&gateway)).expect("settings");
+    settings["provider"]["dead"] = serde_json::json!({
+        "env": ["OPENROUTER_API_KEY"],
+        "options": {"baseURL": "http://127.0.0.1:1/api/v1"},
+        "models": {"judge-model": {}}
+    });
+    settings["summaryModel"] = serde_json::json!("dead/judge-model");
+    scratch.write(".bravebot/settings.json", &settings.to_string());
+    scratch.write(".bravebot/skills/demo/SKILL.md", SKILL);
+    scratch.write(".bravebot/skills/demo/evals/one.json", RUBRIC_CASE);
+
+    let output = bravebot(
+        &scratch.path,
+        &scratch.project(),
+        &["skill", "eval", "demo"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert_eq!(
+        stdout
+            .matches("1 with no rubric verdict because the judge was denied or failed")
+            .count(),
+        2,
+        "each arm had one run whose judge could not be used: {stdout}"
+    );
+    assert_eq!(
+        stdout.matches("0 with a rubric verdict withheld").count(),
+        2,
+        "a judge that could not be used was counted as a withheld verdict: {stdout}"
+    );
+    assert!(
+        stdout.contains("WITH no score, W/OUT no score"),
+        "a rubric with no result gave the run a score: {stdout}"
+    );
+    let asked: Vec<String> = gateway.asked.try_iter().collect();
+    assert!(
+        asked
+            .iter()
+            .all(|body| !body.contains("Condition: the imports are sorted")),
+        "a judge request was sent to a model that could not be used: {asked:?}"
+    );
+}
+
 /// SKILLEVAL-1, INSTR-17: a skill in a shared skill directory the person's settings name can be
 /// evaluated, and its saved cases are read as a skill of the person's own. Rejects an evaluation
 /// that looks only in `~/.bravebot/skills` and the project.

@@ -44,7 +44,9 @@ stores their own with `bravebot auth login brave`.
 submission URL of the Backtrace project that crash reports go to, token included, and a build made
 without it writes and sends no report ([CRASH-3](../specs/crash-reports.md#CRASH-3)). Unlike the
 others it is not read from the environment at run time at all. Leave it out of `.envrc` for day-to-day
-work: a build that has it reports its own panics too, marked as debug builds. Releases are built by
+work: a build that has it reports its own panics too, marked as debug builds. A test binary built
+there has the address too, so a test that starts an executable of the workspace does not assume the
+build has none. Releases are built by
 the Jenkins job, so the variable has to be set there as well for released binaries to report.
 
 The cross-build container does not inherit the host environment, so `make all-platforms`

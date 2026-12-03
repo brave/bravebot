@@ -1,6 +1,6 @@
 # Desktop prototype mode
 
-Stage 5b of the [implementation plan](implementation-plan.md#5b-attach-the-desktop): the desktop application as a client of `bravebot-host`, so it and another client, such as the host test client or later a phone, work in one session. The behavior is specified in [HOSTCLIENT](../../specs/desktop-host-client.md).
+Part of what the [implementation plan](implementation-plan.md#what-is-built) lists as built: the desktop application as a client of `bravebot-host`, so it and another client, such as the host test client or later a phone, work in one session. The behavior is specified in [HOSTCLIENT](../../specs/desktop-host-client.md).
 
 ## How it starts
 
@@ -15,7 +15,7 @@ bravebot-host --sessions-root <root> --workspace <dir> \
 
 The name is given twice, to `--client` and to `--host-client-name`, and the two must be the same: the host does not tell a client its name, and the window uses its own copy to say which action in the view is its own.
 
-`pnpm run drive:prototype` in `ui/` starts exactly this, with the host test client as a second client, a model service it serves itself and a scratch home. The host does not start the desktop for the person yet. A desktop that attaches to a host that is already running is [later work](implementation-plan.md#end-goal-beyond-the-prototype), which the plan leaves out of 5b because the desktop and the host are launched together.
+`pnpm run drive:prototype` in `ui/` starts exactly this, with the host test client as a second client, a model service it serves itself and a scratch home. The host does not start the desktop for the person yet. A desktop that attaches to a host that is already running is [later work](implementation-plan.md#end-goal-beyond-the-prototype), which the plan leaves out of this mode because the desktop and the host are launched together.
 
 ## The two approaches
 
@@ -54,4 +54,4 @@ Test implications. The main-process half is tested with a script that stands in 
 
 ## Limits
 
-A session whose view ended from a gap in the updates or a protocol error cannot be opened again until the app restarts, because the shared client keeps the session object and refuses a second attach of it; a session another client closed can be opened again. A view keeps the most recent rows and counts the rest as omitted, so the window can show fewer rows than the session has. The window draws a question whose card its entries support, and any other kind as a line. It is for local use with the host's anonymous channel, and does not decide the networking questions of stages 6 and 7.
+A session whose view ended from a gap in the updates or a protocol error cannot be opened again until the app restarts, because the shared client keeps the session object and refuses a second attach of it; a session another client closed can be opened again. A view keeps the most recent rows and counts the rest as omitted, so the window can show fewer rows than the session has. The window draws a question whose card its entries support, and any other kind as a line. It is for local use with the host's anonymous channel, and does not decide the questions of networking and the phone.

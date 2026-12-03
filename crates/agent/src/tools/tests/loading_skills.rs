@@ -528,6 +528,29 @@ fn a_long_documentation_page_loads_by_section_through_the_tool() {
     assert!(produced.failed, "a section the page lacks loaded");
 }
 
+/// The regression it rejects: a section of a published page growing past the whole-page limit, so
+/// that the name the outline gives loads more than a page that loads whole.
+#[test]
+fn long_help_sections_load_within_the_whole_page_limit_through_the_tool() {
+    let fixture = SkillFixture::new("help-section-limit");
+    let workspace = fixture.workspace();
+    let catalogue = fixture.catalogue(&workspace);
+    let mut sink = RecordingSink::new();
+    let mut policy = skill_policy(&mut sink);
+
+    for name in [
+        "bravebot-help/customize/agents#the-keys",
+        "bravebot-help/customize/configuration#settings-json",
+        "bravebot-help/security/security#confinement",
+        "bravebot-help/using/transcript#the-mouse",
+    ] {
+        let section = load_named(&mut policy, &catalogue, name);
+        let size = section.chars().count();
+        assert!(section.starts_with("## "), "{name}");
+        assert!(size <= 12_000, "{name} loaded {size} characters");
+    }
+}
+
 /// A helper-only selector or a full-page fallback would leave real help calls just as large.
 #[test]
 fn the_files_view_answer_loads_through_headings_and_one_small_section() {

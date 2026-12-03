@@ -497,9 +497,6 @@ struct Begin {
     label: Option<String>,
 }
 
-/// The longest label a phone may give itself, in bytes.
-const LABEL: usize = 64;
-
 fn begin_of(line: &[u8]) -> Option<Begin> {
     let value: Value = serde_json::from_slice(line).ok()?;
     let request = value.as_object()?;
@@ -515,7 +512,7 @@ fn begin_of(line: &[u8]) -> Option<Begin> {
         label: params
             .get("label")
             .and_then(Value::as_str)
-            .filter(|label| label.len() <= LABEL)
+            .filter(|label| label.len() <= crate::pairing::MAX_LABEL)
             .map(str::to_string),
     })
 }
