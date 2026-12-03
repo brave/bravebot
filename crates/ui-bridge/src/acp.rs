@@ -1744,6 +1744,40 @@ mod tests {
         assert!(expected.contains("\u{241b}[2J") && !expected.contains('\u{1b}'));
     }
 
+    /// PROMPT-4, PROMPT-13: the editor's text for a write holds every row of a 47-line body, so
+    /// Allow once never covers rows nobody was shown. An implementation that caps the change at
+    /// forty rows writes lines 41 to 47 unseen.
+    #[test]
+    fn a_long_write_reaches_the_editor_with_every_row() {
+        use bravebot_agent::confirm::{Intent, WriteRequest};
+        use bravebot_agent::diff::Diff;
+
+        let body: String = (1..=47).map(|n| format!("line {n}\n")).collect();
+        let request = WriteRequest {
+            written_since_checkout: false,
+            path: "notes.txt".to_string(),
+            contents: body.clone(),
+            existing: None,
+            diff: Diff::compute("", &body),
+            intent: Intent::Create,
+            untrusted: false,
+            remark: None,
+            protected: false,
+            credentials: Vec::new(),
+            may_always: false,
+            record: None,
+            may_edit: false,
+        };
+        let text = write_text(&crate::wire::write_request(3, &request));
+        let rows: Vec<&str> = text.lines().collect();
+        assert_eq!(rows.len(), 47, "{text}");
+        assert!(rows.contains(&"+ line 47"), "{text}");
+        assert!(
+            !text.contains(&bravebot_i18n::t!(transcript_more_lines, count = 7).to_string()),
+            "{text}"
+        );
+    }
+
     /// PROMPT-1: the editor reads a file the line writes and a directory it is confined to as the
     /// terminal draws them, so a name that would draw as nothing, or as another name, is quoted
     /// and spelled and `note.md ` is not read as `note.md`.

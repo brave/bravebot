@@ -460,6 +460,9 @@ in a window is the same question asked with a mouse, so it owes the same.
 `verified-by: bravebot_tui::confirm::write::a_long_body_keeps_the_question_on_screen_and_offers_the_rest`
 `verified-by: bravebot_tui::confirm::write::the_rest_of_a_long_body_can_be_scrolled_to`
 `verified-by: bravebot_tui::confirm::write::a_small_edit_in_a_large_file_shows_only_the_change`
+`verified-by: bravebot_approval::lib::a_change_longer_than_the_quarantine_cap_is_drawn_in_full`
+`verified-by: bravebot_cli::plain::the_plain_write_question_draws_every_row_of_a_long_body`
+`verified-by: bravebot_ui_bridge::acp::a_long_write_reaches_the_editor_with_every_row`
 `verified-by: bravebot_tui::confirm::vet::output_that_is_empty_says_so`
 `verified-by: bravebot_tui::confirm::vet::vetted_content_that_is_empty_says_so`
 `verified-by: bravebot_tui::confirm::vet::a_preview_with_nothing_in_it_says_so`
@@ -1094,6 +1097,9 @@ the person there is more.
 `verified-by: bravebot_tui::confirm::no_question_takes_a_yes_before_every_row_deciding_it_has_been_drawn`
 `verified-by: bravebot_cli::plain::the_plain_prompts_say_how_many_characters_of_the_text_draw_as_nothing`
 `verified-by: bravebot_cli::plain::the_plain_vouch_question_says_how_many_characters_of_the_preview_draw_as_nothing`
+`verified-by: bravebot_approval::lib::a_change_longer_than_the_quarantine_cap_is_drawn_in_full`
+`verified-by: bravebot_cli::plain::the_plain_write_question_draws_every_row_of_a_long_body`
+`verified-by: bravebot_ui_bridge::acp::a_long_write_reaches_the_editor_with_every_row`
 `verified-by: bravebot_ui_bridge::acp::an_editor_is_told_how_many_characters_of_a_text_draw_as_nothing`
 `verified-by: bravebot_ui_bridge::wire::an_output_and_a_vet_request_carry_how_many_characters_drew_as_nothing`
 `verified-by: bravebot_ui_bridge::wire::a_write_request_carries_how_many_characters_drew_as_nothing`
