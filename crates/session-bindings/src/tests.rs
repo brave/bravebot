@@ -704,14 +704,42 @@ fn a_post_that_throws_does_not_stop_the_timer() {
     assert!(fired.load(Ordering::SeqCst));
 }
 
+/// Sets a short wait on `timer` and waits, with a deadline, until it is posted, then checks that it
+/// was the only post. The timer posts its waits in the order they fall due, so a wait set earlier
+/// that fell due by mistake would be posted with or before this one.
+fn only_a_short_wait_is_posted(timer: &QueueTimer, queue: &Queue) {
+    let fired = Arc::new(AtomicBool::new(false));
+    let seen = fired.clone();
+    let _short = timer.schedule(
+        Duration::from_millis(5),
+        Box::new(move || seen.store(true, Ordering::SeqCst)),
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while queue.0.lock().expect("the queue").is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the short wait was not posted"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        queue.run_all(),
+        1,
+        "a wait that should not fall due was posted"
+    );
+    assert!(
+        fired.load(Ordering::SeqCst),
+        "the post was not the short wait"
+    );
+}
+
 /// A wait too long to add to the clock never falls due, and does not panic.
 #[test]
 fn a_wait_too_long_for_the_clock_never_falls_due() {
     let queue = Arc::new(Queue::default());
     let timer = QueueTimer::new(queue.clone());
     let cancel = timer.schedule(Duration::MAX, Box::new(|| {}));
-    std::thread::sleep(Duration::from_millis(20));
-    assert_eq!(queue.run_all(), 0);
+    only_a_short_wait_is_posted(&timer, &queue);
     cancel();
 }
 
@@ -765,8 +793,7 @@ fn the_longest_wait_the_platform_can_pass_is_not_posted() {
     let queue = Arc::new(Queue::default());
     let timer = QueueTimer::new(queue.clone());
     let cancel = timer.schedule(Duration::from_millis(u64::MAX), Box::new(|| {}));
-    std::thread::sleep(Duration::from_millis(20));
-    assert_eq!(queue.run_all(), 0);
+    only_a_short_wait_is_posted(&timer, &queue);
     cancel();
 }
 
