@@ -1060,7 +1060,7 @@ fn run(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
-    let mut child = match bravebot_sandbox::process::starting_a_program(|| command.spawn()) {
+    let mut child = match start(&mut command) {
         Ok(child) => child,
         Err(problem) => return Some(Trouble::NotStarted(problem.to_string())),
     };
@@ -1097,8 +1097,33 @@ fn run(
     }
 }
 
+/// A hook that has been started, and what ending it reaches.
+///
+/// On Unix the process leads a group of its own. On Windows it is in a job of its own. Either way
+/// ending it ends the programs it started.
+#[cfg(unix)]
+type Started = std::process::Child;
+
+/// See the Unix definition.
+#[cfg(windows)]
+type Started = bravebot_sandbox::process::JobChild;
+
+/// Start `command`, in the group (Unix) or the job (Windows) that [`end`] ends.
+fn start(command: &mut std::process::Command) -> std::io::Result<Started> {
+    #[cfg(unix)]
+    {
+        bravebot_sandbox::process::starting_a_program(|| command.spawn())
+    }
+    // The job is made, and the process put in it before it runs, inside the same gate a start of a
+    // program takes.
+    #[cfg(windows)]
+    {
+        bravebot_sandbox::process::spawn_in_a_job(command)
+    }
+}
+
 /// End a hook that is still running, with every program it started, and reap it.
-fn end(child: &mut std::process::Child) {
+fn end(child: &mut Started) {
     // The group first. The child has not been waited for, so its number still names its group and
     // cannot belong to anything else.
     #[cfg(unix)]
@@ -1108,6 +1133,7 @@ fn end(child: &mut std::process::Child) {
     {
         rustix::process::kill_process_group(group, rustix::process::Signal::KILL).ok();
     }
+    // On Windows this ends the job, which holds every program the hook started.
     let _ = child.kill();
     // Reaped rather than left. The turn goes on for as long as the session does, and a hook firing
     // every round would otherwise leave one zombie per round behind it.

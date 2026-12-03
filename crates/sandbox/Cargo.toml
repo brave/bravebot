@@ -29,7 +29,7 @@ landlock = { workspace = true }
 # The job a confined process and everything it starts are put in is a module of its own in these
 # bindings. A feature of a crate already in the tree, which adds nothing to the lockfile.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_JobObjects"] }
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects"] }
 
 # The console calls a test asks which processes are attached to its console with, which the crate
 # itself makes none of.

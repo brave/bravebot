@@ -1231,6 +1231,15 @@ jobs:
           export TEMP="$TMP"
           cargo test -p bravebot-agent --locked --no-fail-fast --test confine
 
+      # HOOK-7 on Windows: a hook stopped at its bound ends the programs it started, which are in
+      # the job the hook was started in. The test file is Windows only, and `1 passed` fails the
+      # step if the filter matched nothing after a rename.
+      - name: Test that a stopped hook ends the programs it started
+        run: |
+          cargo test -p bravebot-agent --locked --no-fail-fast --test hooks_windows \
+            | tee "$RUNNER_TEMP/hooks.log"
+          grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/hooks.log"
+
       # The browser opener's Windows start, `rundll32 url.dll,FileProtocolHandler` (#3860). The
       # run test starts a child of the test binary with the eleven names of the list set to a
       # stage-written helper, asserts the opener's start removes them and that the helper does not
