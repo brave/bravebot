@@ -695,10 +695,7 @@ fn a_run_that_asks_to_be_unconfined_is_put_to_the_window_in_bypass() {
     }
     let scratch = Scratch::new("bridge-mode-bypass-unconfined");
     let (endpoint, _rounds) = a_planner(|_, this_turn| match this_turn {
-        0 => Some((
-            "run",
-            json!({"command": "/usr/bin/touch no-such-directory/ran.txt"}),
-        )),
+        0 => Some(("run", json!({"command": "/usr/bin/false"}))),
         1 => Some((
             "run",
             json!({"command": "/usr/bin/touch ran.txt", "unconfined": true,
