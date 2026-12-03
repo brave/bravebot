@@ -262,9 +262,17 @@ specifier written from a drive letter without the `//`: `Read(D:\added\**)` is t
 The drive letter is read in upper case on both sides, since that host never tells `d:` from `D:`:
 `Read(//D:/added/**)` covers `d:\added\secret`. Nothing else in a name is folded.
 
+A name on this machine's own administrative share opens the file the drive path names, so it is
+spelled as that drive path too: `\\localhost\D$\added\secret`, `\\?\UNC\localhost\D$\added\secret`
+and `\\127.0.0.1\D$\added\secret` are `/D:/added/secret`, and `Read(//D:/added/**)` covers them. The
+host is `localhost` in any case, with or without a trailing dot, or an address in `127.0.0.0/8`, and the share is a drive letter and `$`. The `UNC` of `\\?\UNC\` and of `\\.\UNC\` is read in any case. A share on
+any other host, another share of this one, and a name for this machine that the rules cannot know,
+such as its host name, its own address on a network interface or an `ipv6-literal.net` name for `::1`, are not respelled (see the Known costs of [trust-map.md](trust-map.md)).
+
 Two things are left as they arrive. A command specifier is matched against argv, where a backslash
 is an argument's own byte because there is no shell (PERM-1). And a name carrying a root there is no
-`/`-spelling for stays one opaque name: a share, a device path, a name from the current drive's root
+`/`-spelling for stays one opaque name: a share on another host or one of this machine's that is not a
+drive, a device path, a name from the current drive's root
 such as `\x`, and one such as `C:x` that is relative to wherever the process last was on that drive.
 Respelling decides how a name is spelled and not which of the two namespaces it is in. Such a name
 reads as relative here, so cutting it into segments would match it against the patterns written
@@ -393,7 +401,10 @@ one of its files succeeds shows the person a protection that is not there.
 `verified-by: bravebot_core::permissions::a_rule_anchored_at_a_home_on_a_drive_covers_the_file_it_names`
 `verified-by: bravebot_core::permissions::a_rule_written_from_a_drive_letter_is_about_the_full_path_it_names`
 `verified-by: bravebot_core::permissions::a_drive_letter_names_one_drive_whichever_case_it_is_written_in`
+`verified-by: bravebot_core::permissions::a_rule_about_a_file_on_a_drive_covers_it_through_this_machines_own_share`
 `verified-by: bravebot_core::spelling::a_name_rooted_at_a_drive_letter_is_keyed_from_slash_where_a_backslash_separates`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_keyed_as_the_drive_path_it_names`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_below_a_verbatim_root_it_lands_in`
 `verified-by: bravebot_core::spelling::a_name_with_no_slash_spelling_is_not_keyed_as_a_full_path`
 `verified-by: bravebot_core::spelling::a_name_below_a_root_is_respelled_where_a_backslash_separates`
 `verified-by: bravebot_core::spelling::a_name_holding_a_backslash_is_left_alone_where_a_slash_is_the_only_separator`

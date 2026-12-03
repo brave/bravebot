@@ -50,8 +50,11 @@ pub fn to_slash(path: &str, backslash_separates: bool) -> Cow<'_, str> {
 /// rule written about a full path (PERM-3).
 ///
 /// Every other name is spelled as [`to_slash`] spells it, which leaves a share, a device path and a
-/// name starting at `\` whole, since none of those has a `/`-spelling. `C:work` is not rooted
-/// either: it names wherever the process last was on that drive. A key comes back as it went in.
+/// name starting at `\` whole, since none of those has a `/`-spelling. The exception is a name on
+/// this machine's own administrative share (`\\localhost\C$\work`, `\\?\UNC\localhost\C$\work`,
+/// `\\127.0.0.1\C$\work`), which opens the file `C:\work` names and is keyed as it is
+/// ([`loopback_share`], PERM-7). `C:work` is not rooted either: it names wherever the process last
+/// was on that drive. A key comes back as it went in.
 pub fn to_key(path: &str, backslash_separates: bool) -> Cow<'_, str> {
     match drive_rooted(path).filter(|_| backslash_separates) {
         Some(from_the_drive) => Cow::Owned(format!("/{}", from_the_drive.replace('\\', "/"))),
@@ -122,13 +125,83 @@ pub fn below(root: &Path, name: &str, backslash_separates: bool) -> Option<Strin
 }
 
 /// `path` from its drive letter on, for a name rooted at one, without the `\\?\` a canonical name
-/// carries in front of it.
-fn drive_rooted(path: &str) -> Option<&str> {
+/// carries in front of it. A name that reaches a drive of this machine through its own
+/// administrative share is the drive path it names ([`loopback_share`]).
+fn drive_rooted(path: &str) -> Option<Cow<'_, str>> {
     let bare = path.strip_prefix(r"\\?\").unwrap_or(path);
     match bare.as_bytes() {
-        [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic() => Some(bare),
-        _ => None,
+        [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic() => {
+            Some(Cow::Borrowed(bare))
+        }
+        _ => loopback_share(path).map(Cow::Owned),
     }
+}
+
+/// A name on this machine's own administrative share as the drive path it names, for a caller
+/// that has to reduce it as it reduces that path (`C:\work` for `\\localhost\C$\work`). `None` for
+/// every other name.
+pub fn own_share_drive_path(path: &str) -> Option<String> {
+    loopback_share(path)
+}
+
+/// The drive path a name on this machine's own administrative share names: `C:\work` for
+/// `\\localhost\C$\work`, `\\?\UNC\localhost\C$\work` and `\\127.0.0.1\C$\work`.
+///
+/// Windows opens the same file by either spelling, and a rule is about the file (PERM-7), so a name
+/// that only differs in how the machine is reached has to be asked about as the drive path. The
+/// host is `localhost` (with or without the trailing dot of a fully qualified name) or an address
+/// in `127.0.0.0/8`, in any case, and the share is one letter and `$`. The `UNC` of the verbatim
+/// form `\\?\UNC\` and of the device form `\\.\UNC\` is read in any case, as Windows reads it. A
+/// share on
+/// another host, a share with another name and a name for this machine that this crate cannot know
+/// (its host name, its own address, an `ipv6-literal.net` name for `::1`) are left as they arrived,
+/// since none of them is known to be a drive here.
+fn loopback_share(path: &str) -> Option<String> {
+    let separator = |c: char| c == '\\' || c == '/';
+    // `UNC` in any case, after `\\?\` or the device form `\\.\`, then a separator. `get` leaves a
+    // name whose eighth byte is inside a character with no prefix, where slicing would panic.
+    let after_unc = path
+        .get(..7)
+        .filter(|start| {
+            start.eq_ignore_ascii_case(r"\\?\UNC") || start.eq_ignore_ascii_case(r"\\.\UNC")
+        })
+        .and_then(|_| path.get(7..))
+        .and_then(|rest| rest.strip_prefix(separator));
+    let after_the_root = after_unc
+        .or_else(|| path.strip_prefix(r"\\"))
+        .or_else(|| path.strip_prefix("//"))?;
+    let (host, below_the_host) = after_the_root.split_once(separator)?;
+    if !is_loopback_host(host) {
+        return None;
+    }
+    let (share, below_the_share) = match below_the_host.split_once(separator) {
+        Some((share, rest)) => (share, Some(rest)),
+        None => (below_the_host, None),
+    };
+    let mut letters = share.chars();
+    let letter = letters.next().filter(char::is_ascii_alphabetic)?;
+    if letters.as_str() != "$" {
+        return None;
+    }
+    Some(format!("{letter}:\\{}", below_the_share.unwrap_or("")))
+}
+
+/// Whether `host` reaches this machine over the loopback interface: `localhost`, with or without
+/// a trailing dot, or a dotted address whose first octet is 127.
+fn is_loopback_host(host: &str) -> bool {
+    let name = host.strip_suffix('.').unwrap_or(host);
+    if name.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let octets: Vec<&str> = host.split('.').collect();
+    octets.len() == 4
+        && octets.iter().all(|octet| {
+            !octet.is_empty()
+                && octet.len() <= 3
+                && octet.bytes().all(|b| b.is_ascii_digit())
+                && octet.parse::<u8>().is_ok()
+        })
+        && octets.first() == Some(&"127")
 }
 
 /// Whether `path` begins with a root this does not respell: a drive letter, a share, or the
@@ -203,12 +276,26 @@ mod tests {
 
     /// A share, a device path, a name from the current drive's root and one relative to wherever
     /// the process last was on a drive have no `/`-spelling, so none is given one: the workspace
-    /// refuses to open a directory named that way rather than key it inside the project.
+    /// refuses to open a directory named that way rather than key it inside the project. A share on
+    /// another host is not a drive of this machine, whatever its name looks like.
     #[test]
     fn a_name_with_no_slash_spelling_is_not_keyed_as_a_full_path() {
         for named in [
             r"\\server\share\x",
             r"\\?\UNC\server\share\x",
+            r"\\server\C$\x",
+            r"\\localhost\share\x",
+            r"\\localhost\CC$\x",
+            r"\\localhost\$\x",
+            r"\\localhost.example\C$\x",
+            r"\\0-0-0-0-0-0-0-1.ipv6-literal.net\C$\x",
+            r"\\?\unc\server\C$\x",
+            r"\\.\UNC\server\C$\x",
+            "\\\\?\\UN\u{e9}\\localhost\\C$\\x",
+            r"\\127.0.0.1.example\C$\x",
+            r"\\127.0.0\C$\x",
+            r"\\127.0.0.256\C$\x",
+            r"\\128.0.0.1\C$\x",
             r"\\.\C:\other",
             r"\other",
             r"C:other",
@@ -218,6 +305,73 @@ mod tests {
                 "'{named}' was keyed as a full path"
             );
         }
+    }
+
+    /// A name on this machine's own administrative share opens the file the drive path names, and a
+    /// rule is about the file (PERM-7), so each spelling of the machine, the share separator and the
+    /// verbatim prefix is keyed as the drive path. Case of the host and of the drive letter does not
+    /// change the file.
+    #[test]
+    fn a_name_on_this_machines_own_share_is_keyed_as_the_drive_path_it_names() {
+        for named in [
+            r"\\localhost\C$\work\secret.md",
+            r"\\LOCALHOST\C$\work\secret.md",
+            r"\\?\UNC\localhost\C$\work\secret.md",
+            r"\\?\UNC\LocalHost\C$\work\secret.md",
+            r"\\?\unc\localhost\C$\work\secret.md",
+            r"\\?\Unc/localhost/C$/work/secret.md",
+            r"\\.\UNC\localhost\C$\work\secret.md",
+            r"\\127.0.0.1\C$\work\secret.md",
+            r"\\127.0.0.2\C$\work\secret.md",
+            r"\\localhost.\C$\work\secret.md",
+            r"\\?\UNC\127.255.255.254\C$\work\secret.md",
+            r"\\?\UNC\127.0.0.1\C$\work\secret.md",
+            "//localhost/C$/work/secret.md",
+            r"\\localhost\C$/work\secret.md",
+        ] {
+            assert_eq!(
+                to_key(named, true),
+                "/C:/work/secret.md",
+                "'{named}' was not keyed as the drive path it opens"
+            );
+        }
+        assert_eq!(to_key(r"\\localhost\d$\x", true), "/d:/x");
+        assert_eq!(
+            to_key(r"\\localhost\C$", true),
+            "/C:/",
+            "the root of the drive through its share was not the drive"
+        );
+    }
+
+    /// Where a slash is the only separator there are no drive letters and no shares, so a name
+    /// that looks like one is a file at the top of the project and is left as it arrived.
+    #[test]
+    fn a_name_on_a_share_is_left_alone_where_a_slash_is_the_only_separator() {
+        assert_eq!(
+            to_key(r"\\localhost\C$\work", false),
+            r"\\localhost\C$\work"
+        );
+    }
+
+    /// A root the platform resolved to `\\?\C:\proj` holds a name typed through this machine's own
+    /// share, which is the same directory, so a rule about the file below it is asked.
+    #[test]
+    fn a_name_on_this_machines_own_share_is_below_a_verbatim_root_it_lands_in() {
+        let root = Path::new(r"\\?\C:\proj");
+        for named in [
+            r"\\localhost\C$\proj\src\a.rs",
+            r"\\?\UNC\localhost\C$\proj\src\a.rs",
+            r"\\127.0.0.1\C$\proj\src\a.rs",
+        ] {
+            assert_eq!(
+                below(root, named, true).as_deref(),
+                Some("src/a.rs"),
+                "'{named}' under '{}'",
+                root.display()
+            );
+        }
+        assert_eq!(below(root, r"\\localhost\D$\proj\src\a.rs", true), None);
+        assert_eq!(below(root, r"\\server\C$\proj\src\a.rs", true), None);
     }
 
     /// Where a slash is the only separator `C:\notes` is a file at the top of the project, and
