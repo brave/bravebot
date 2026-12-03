@@ -358,6 +358,10 @@ enum Inbound {
     Expired(u64, String),
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact of the connection's progress, set and read on its own"
+)]
 struct State {
     framer: LineFramer,
     /// Lines read and not yet applied, in the order they arrived.
@@ -1771,8 +1775,16 @@ impl Client {
                         // behind cannot be settled with the new host, whose run differs, so a
                         // storage that cannot drop one, or panics, does not fail the pairing.
                         if kept.is_ok() {
+                            #[expect(
+                                clippy::let_underscore_must_use,
+                                reason = "a send the storage cannot drop, or a storage that panics, does not fail the pairing"
+                            )]
                             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                                 for send in storage.kept_sends().unwrap_or_default() {
+                                    #[expect(
+                                        clippy::let_underscore_must_use,
+                                        reason = "a send left behind cannot be settled with the new host"
+                                    )]
                                     let _ = storage.forget_send(&send.message_id);
                                 }
                             }));

@@ -366,6 +366,10 @@ impl Connection {
         let timed = tcp.set_read_timeout(Some(patience)).is_ok();
         let heard = self.receive();
         if timed {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a socket that closed during the read refuses the timeout, and its next read finds the end"
+            )]
             let _ = self
                 .stream
                 .get_ref()

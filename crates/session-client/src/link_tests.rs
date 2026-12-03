@@ -441,11 +441,11 @@ fn backoff() -> Backoff {
     }
 }
 
-fn phone(host: &Arc<Host>, storage: Arc<Kept>, plans: &[Plan]) -> Phone {
+fn phone(host: &Arc<Host>, storage: &Arc<Kept>, plans: &[Plan]) -> Phone {
     phone_with(host, storage, plans, Options::default())
 }
 
-fn phone_with(host: &Arc<Host>, storage: Arc<Kept>, plans: &[Plan], client: Options) -> Phone {
+fn phone_with(host: &Arc<Host>, storage: &Arc<Kept>, plans: &[Plan], client: Options) -> Phone {
     *host.storage.lock().unwrap() = Some(storage.clone());
     let clock = Arc::new(Clock::default());
     let platform = Platform::new(host.clone(), plans);
@@ -527,7 +527,7 @@ fn waiting(after: u64, past_bound: bool) -> LinkState {
 #[test]
 fn a_refusal_before_the_handshake_is_tried_again_on_a_growing_wait_and_said_past_the_bound() {
     let host = Host::new("run-1", &[]);
-    let phone = phone(&host, paired(), &[Plan::Refuse; 4]);
+    let phone = phone(&host, &paired(), &[Plan::Refuse; 4]);
     phone.link.foreground();
     assert_eq!(phone.link.state(), waiting(1, false));
     for _ in 0..3 {
@@ -563,7 +563,7 @@ fn a_refusal_before_the_handshake_is_tried_again_on_a_growing_wait_and_said_past
 #[test]
 fn a_host_whose_key_is_not_the_pin_is_tried_again_only_when_asked_or_on_return() {
     let host = Host::new("run-1", &[]);
-    let phone = phone(&host, paired(), &[Plan::WrongKey, Plan::WrongKey]);
+    let phone = phone(&host, &paired(), &[Plan::WrongKey, Plan::WrongKey]);
     phone.link.foreground();
     assert_eq!(
         phone.link.state(),
@@ -584,7 +584,7 @@ fn a_host_whose_key_is_not_the_pin_is_tried_again_only_when_asked_or_on_return()
 fn a_connection_closed_before_the_host_served_it_is_not_tried_again_and_the_pairing_is_kept() {
     let host = Host::new("run-1", &[]);
     let storage = paired();
-    let phone = phone(&host, storage.clone(), &[Plan::CloseBeforeReady]);
+    let phone = phone(&host, &storage, &[Plan::CloseBeforeReady]);
     phone.link.foreground();
     assert_eq!(
         phone.link.state(),
@@ -601,7 +601,7 @@ fn a_connection_closed_before_the_host_served_it_is_not_tried_again_and_the_pair
 #[test]
 fn leaving_the_foreground_closes_the_connection_and_stops_trying_and_returning_connects() {
     let host = Host::new("run-1", &[]);
-    let phone = phone(&host, paired(), &[Plan::Serve, Plan::Refuse]);
+    let phone = phone(&host, &paired(), &[Plan::Serve, Plan::Refuse]);
     phone.link.foreground();
     let wire = phone.platform.wire();
     phone.link.background();
@@ -628,7 +628,7 @@ fn leaving_the_foreground_closes_the_connection_and_stops_trying_and_returning_c
 #[test]
 fn a_close_for_the_background_reported_after_the_app_returned_is_the_links_own() {
     let host = Host::new("run-1", &["s1"]);
-    let phone = phone(&host, paired(), &[Plan::Serve, Plan::Serve]);
+    let phone = phone(&host, &paired(), &[Plan::Serve, Plan::Serve]);
     phone.link.foreground();
     phone.session("s1");
     let first = phone.platform.wire();
@@ -672,8 +672,8 @@ fn the_app_is_told_of_states_in_the_order_the_link_took_them() {
         })),
         ..Options::default()
     };
-    let phone = phone_with(&host, paired(), &[Plan::Refuse], client);
-    let _ = link_cell.set(phone.link.clone());
+    let phone = phone_with(&host, &paired(), &[Plan::Refuse], client);
+    assert!(link_cell.set(phone.link.clone()).is_ok());
     phone.link.foreground();
     assert_eq!(phone.link.state(), LinkState::Background);
     assert_eq!(
@@ -691,7 +691,7 @@ fn the_app_is_told_of_states_in_the_order_the_link_took_them() {
 #[test]
 fn one_attempt_is_made_at_a_time() {
     let host = Host::new("run-1", &[]);
-    let phone = phone(&host, paired(), &[Plan::Hold, Plan::Hold]);
+    let phone = phone(&host, &paired(), &[Plan::Hold, Plan::Hold]);
     phone.link.foreground();
     phone.link.background();
     phone.link.foreground();
@@ -727,7 +727,7 @@ fn one_attempt_is_made_at_a_time() {
 fn a_send_is_kept_before_its_line_is_written_and_dropped_once_answered() {
     let host = Host::new("run-1", &["s1"]);
     let storage = paired();
-    let phone = phone(&host, storage.clone(), &[]);
+    let phone = phone(&host, &storage, &[]);
     phone.link.foreground();
     let session = phone.session("s1");
     let sent = now(phone.link.send(&session, "hello")).unwrap().unwrap();
@@ -774,7 +774,7 @@ fn a_send_is_kept_before_its_line_is_written_and_dropped_once_answered() {
 fn a_send_refused_before_its_line_is_written_is_not_kept() {
     let host = Host::new("run-1", &["s1"]);
     let storage = paired();
-    let phone = phone(&host, storage.clone(), &[]);
+    let phone = phone(&host, &storage, &[]);
     phone.link.foreground();
     let session = phone.session("s1");
     let skipped = json!({"sequence": 9, "turn": 1, "target": 1, "status": "idle", "pending": null, "rows": []});
@@ -803,7 +803,7 @@ fn a_send_cut_off_is_looked_up_after_a_restart_and_not_sent_again() {
     let host = Host::new("run-1", &["s1"]);
     let storage = paired();
     {
-        let phone = phone(&host, storage.clone(), &[]);
+        let phone = phone(&host, &storage, &[]);
         phone.link.foreground();
         let session = phone.session("s1");
         host.silent_sends.store(true, Ordering::SeqCst);
@@ -818,7 +818,7 @@ fn a_send_cut_off_is_looked_up_after_a_restart_and_not_sent_again() {
     host.written.lock().unwrap().clear();
     let message_id = storage.sends.lock().unwrap()[0].message_id.clone();
 
-    let restarted = phone(&host, storage.clone(), &[]);
+    let restarted = phone(&host, &storage, &[]);
     restarted.link.foreground();
     assert_eq!(restarted.joined(), ["s1"]);
     assert_eq!(
@@ -851,7 +851,7 @@ fn a_kept_send_for_another_run_of_the_host_is_dropped_as_unknown() {
     let host = Host::new("run-2", &["s1"]);
     let storage = paired();
     storage.sends.lock().unwrap().push(kept_send("run-1", "s1"));
-    let phone = phone(&host, storage.clone(), &[]);
+    let phone = phone(&host, &storage, &[]);
     phone.link.foreground();
     assert_eq!(
         phone.kept_outcomes(),
@@ -883,7 +883,7 @@ fn a_kept_send_whose_session_cannot_be_joined_stays_unknown_and_is_not_sent_agai
         }
         let storage = paired();
         storage.sends.lock().unwrap().push(kept_send("run-1", "s1"));
-        let phone = phone(&host, storage.clone(), &[]);
+        let phone = phone(&host, &storage, &[]);
         phone.link.foreground();
         assert_eq!(
             phone.kept_outcomes(),
@@ -921,7 +921,7 @@ fn a_refused_join_is_not_tried_again_on_the_next_connection() {
         Some(json!({"code": "not_allowed", "message": "stopped", "reason": "past_ceiling"}));
     let storage = paired();
     storage.sends.lock().unwrap().push(kept_send("run-1", "s1"));
-    let phone = phone(&host, storage.clone(), &[]);
+    let phone = phone(&host, &storage, &[]);
     phone.link.foreground();
     phone.platform.wire().end("the host ended it");
     phone.clock.run_next();
@@ -940,7 +940,7 @@ fn a_refused_join_is_not_tried_again_on_the_next_connection() {
 #[test]
 fn a_session_the_app_joins_itself_is_not_told_as_a_failed_join() {
     let host = Host::new("run-1", &["s1"]);
-    let phone = phone(&host, paired(), &[Plan::Serve, Plan::ServeUnready]);
+    let phone = phone(&host, &paired(), &[Plan::Serve, Plan::ServeUnready]);
     phone.link.foreground();
     phone.session("s1");
     phone.platform.wire().end("the host ended it");
@@ -970,7 +970,7 @@ fn a_kept_send_in_a_session_the_app_joins_itself_is_looked_up_once_the_app_asks(
     let host = Host::new("run-1", &["s1"]);
     let storage = paired();
     storage.sends.lock().unwrap().push(kept_send("run-1", "s1"));
-    let phone = phone(&host, storage.clone(), &[Plan::ServeUnready]);
+    let phone = phone(&host, &storage, &[Plan::ServeUnready]);
     *host.withheld.lock().unwrap() = Some(Vec::new());
     phone.link.foreground();
     let client = phone.link.client().expect("connected");
@@ -1020,7 +1020,7 @@ fn a_kept_send_in_a_session_the_app_joins_itself_is_looked_up_once_the_app_asks(
 fn a_session_of_an_earlier_connection_looks_up_none_of_the_sends_left_to_the_app() {
     let host = Host::new("run-1", &["s1"]);
     let storage = paired();
-    let phone = phone(&host, storage.clone(), &[Plan::Serve, Plan::ServeUnready]);
+    let phone = phone(&host, &storage, &[Plan::Serve, Plan::ServeUnready]);
     phone.link.foreground();
     let earlier = phone.session("s1");
     phone.platform.wire().end("the host ended it");
@@ -1058,7 +1058,7 @@ fn a_kept_send_the_host_did_not_receive_may_be_sent_again_once() {
     let host = Host::new("run-1", &["s1"]);
     let storage = paired();
     storage.sends.lock().unwrap().push(kept_send("run-1", "s1"));
-    let phone = phone(&host, storage.clone(), &[]);
+    let phone = phone(&host, &storage, &[]);
     phone.link.foreground();
     assert_eq!(
         phone.kept_outcomes(),
@@ -1097,7 +1097,7 @@ fn a_session_closed_before_its_join_is_gone_and_not_refused() {
         Some(json!({"code": "no_such_session", "message": "no such session"}));
     let storage = paired();
     storage.sends.lock().unwrap().push(kept_send("run-1", "s1"));
-    let phone = phone(&host, storage, &[]);
+    let phone = phone(&host, &storage, &[]);
     phone.link.foreground();
     let events = phone.events.lock().unwrap();
     assert!(
@@ -1121,7 +1121,7 @@ fn a_resend_refused_before_it_is_written_keeps_the_send() {
     let host = Host::new("run-1", &["s1"]);
     let storage = paired();
     storage.sends.lock().unwrap().push(kept_send("run-1", "s1"));
-    let phone = phone(&host, storage.clone(), &[]);
+    let phone = phone(&host, &storage, &[]);
     phone.link.foreground();
     let session = phone.link.client().unwrap().sessions().pop().unwrap();
     phone.platform.wire().end("the host ended it");
@@ -1143,7 +1143,7 @@ fn a_resend_refused_before_it_is_written_keeps_the_send() {
 #[test]
 fn the_sessions_the_last_connection_held_are_joined_again_on_the_next() {
     let host = Host::new("run-1", &["s1", "s2"]);
-    let phone = phone(&host, paired(), &[]);
+    let phone = phone(&host, &paired(), &[]);
     phone.link.foreground();
     phone.session("s1");
     phone.session("s2");
@@ -1173,7 +1173,7 @@ fn a_connection_whose_host_run_cannot_be_learned_is_ended_and_tried_again() {
     host.refuse_instance.store(1, Ordering::SeqCst);
     let storage = paired();
     storage.sends.lock().unwrap().push(kept_send("run-1", "s1"));
-    let phone = phone(&host, storage, &[]);
+    let phone = phone(&host, &storage, &[]);
     phone.link.foreground();
     assert_eq!(phone.link.state(), waiting(1, false));
     phone.clock.run_next();
@@ -1188,7 +1188,7 @@ fn a_connection_whose_host_run_cannot_be_learned_is_ended_and_tried_again() {
 fn a_host_that_keeps_failing_to_say_its_run_is_tried_on_the_growing_wait() {
     let host = Host::new("run-1", &[]);
     host.refuse_instance.store(3, Ordering::SeqCst);
-    let phone = phone(&host, paired(), &[]);
+    let phone = phone(&host, &paired(), &[]);
     phone.link.foreground();
     assert_eq!(phone.link.state(), waiting(1, false));
     phone.clock.run_next();
@@ -1207,7 +1207,7 @@ fn a_host_that_keeps_failing_to_say_its_run_is_tried_on_the_growing_wait() {
 fn a_link_dropped_while_it_waits_on_the_host_closes_its_connection() {
     let host = Host::new("run-1", &[]);
     host.silent_instance.store(true, Ordering::SeqCst);
-    let phone = phone(&host, paired(), &[]);
+    let phone = phone(&host, &paired(), &[]);
     phone.link.foreground();
     let wire = phone.platform.wire();
     let Phone { link, .. } = phone;
@@ -1239,7 +1239,7 @@ fn a_connection_the_client_ends_itself_is_closed_and_tried_again() {
         } else {
             Plan::ServeUnready
         };
-        let phone = phone_with(&host, paired(), &[plan], client_options);
+        let phone = phone_with(&host, &paired(), &[plan], client_options);
         phone.link.foreground();
         let wire = phone.platform.wire();
         let client = phone.link.client().expect("connected");
@@ -1274,7 +1274,7 @@ fn a_rejoin_that_times_out_keeps_the_wait_growing() {
     let deadlines = Arc::new(Clock::default());
     let phone = phone_with(
         &host,
-        paired(),
+        &paired(),
         &[Plan::Serve, Plan::Refuse, Plan::Serve],
         timed(&deadlines),
     );
@@ -1301,7 +1301,7 @@ fn a_request_that_times_out_after_the_link_took_up_the_connection_waits_the_firs
     let deadlines = Arc::new(Clock::default());
     let phone = phone_with(
         &host,
-        paired(),
+        &paired(),
         &[Plan::Refuse, Plan::Serve],
         timed(&deadlines),
     );
@@ -1322,7 +1322,7 @@ fn a_request_that_times_out_after_the_link_took_up_the_connection_waits_the_firs
 #[test]
 fn a_dropped_link_closes_its_connection() {
     let host = Host::new("run-1", &[]);
-    let phone = phone(&host, paired(), &[]);
+    let phone = phone(&host, &paired(), &[]);
     phone.link.foreground();
     let wire = phone.platform.wire();
     let Phone { link, .. } = phone;
@@ -1338,7 +1338,7 @@ fn a_dropped_link_closes_its_connection() {
 fn with_no_pairing_the_link_makes_no_attempt() {
     let host = Host::new("run-1", &[]);
     let storage = Arc::new(Kept::default());
-    let phone = phone(&host, storage, &[]);
+    let phone = phone(&host, &storage, &[]);
     phone.link.foreground();
     assert_eq!(phone.link.state(), LinkState::NotPaired);
     assert_eq!(phone.platform.attempts(), 0);

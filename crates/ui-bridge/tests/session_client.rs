@@ -189,6 +189,10 @@ impl Transport for Wire {
     /// Shut the socket down, so the thread reading finds the end and tells the client.
     fn close(&self) {
         if let Some(socket) = &self.socket {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a socket the host already closed refuses the shutdown, and is closed either way"
+            )]
             let _ = socket.shutdown(std::net::Shutdown::Both);
         }
     }

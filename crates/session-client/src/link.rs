@@ -22,7 +22,9 @@ use std::time::Duration;
 
 use bravebot_listener::identity::KeyHash;
 
-use crate::client::{Client, MessageStatus, Options, SendResult, Session, Timer, Transport};
+use crate::client::{
+    Client, InstanceInfo, MessageStatus, Options, SendResult, Session, Timer, Transport,
+};
 use crate::error::{ClientError, Outcome};
 use crate::pairing::{self, KeptSend, PinCheck, Storage};
 
@@ -942,11 +944,38 @@ async fn settle(weak: Weak<Shared>, number: u64, client: Client) {
         }
     }
     drop(link);
+    if !join_again(&weak, number, &client, &info, wanted).await {
+        return;
+    }
+    if !look_up_each(&weak, number, &client, here).await {
+        return;
+    }
+    // The connection's sessions and sends are taken up, so an end the client makes from now on
+    // starts a new run of failures.
+    if let Some(link) = weak.upgrade() {
+        let mut inner = lock(&link.inner);
+        if inner.ended_run.is_some_and(|(ran, ..)| ran == number) {
+            inner.ended_run = None;
+        }
+    }
+}
+
+/// Join again each session in `wanted` on connection `number`, telling the app of each. Returns
+/// whether the connection is still the open one.
+async fn join_again(
+    weak: &Weak<Shared>,
+    number: u64,
+    client: &Client,
+    info: &InstanceInfo,
+    wanted: Vec<String>,
+) -> bool {
     for id in wanted {
         {
-            let Some(link) = weak.upgrade() else { return };
+            let Some(link) = weak.upgrade() else {
+                return false;
+            };
             if !link.current(number) {
-                return;
+                return false;
             }
             // Held already, or being joined by the app itself, whose join is left to it.
             if client.holds(&id) {
@@ -960,10 +989,12 @@ async fn settle(weak: Weak<Shared>, number: u64, client: Client) {
             }
         }
         let result = client.attach(&id).await;
-        let Some(link) = weak.upgrade() else { return };
+        let Some(link) = weak.upgrade() else {
+            return false;
+        };
         // A join the connection's end cut off is tried again on the next.
         if matches!(result, Err(ClientError::ConnectionLost { .. })) || !link.current(number) {
-            return;
+            return false;
         }
         link.resolved(&id);
         match result {
@@ -980,11 +1011,25 @@ async fn settle(weak: Weak<Shared>, number: u64, client: Client) {
             }
         }
     }
+    true
+}
+
+/// Look up each kept send in `here` whose session connection `number` holds, telling the app of
+/// each, and leave to the app those of a session it is joining itself. Returns whether the
+/// connection is still the open one.
+async fn look_up_each(
+    weak: &Weak<Shared>,
+    number: u64,
+    client: &Client,
+    here: Vec<KeptSend>,
+) -> bool {
     for send in here {
         let session = {
-            let Some(link) = weak.upgrade() else { return };
+            let Some(link) = weak.upgrade() else {
+                return false;
+            };
             if !link.current(number) {
-                return;
+                return false;
             }
             let joined = client.sessions();
             match joined
@@ -1007,18 +1052,13 @@ async fn settle(weak: Weak<Shared>, number: u64, client: Client) {
             }
         };
         let status = session.message_status(&send.message_id).await;
-        let Some(link) = weak.upgrade() else { return };
+        let Some(link) = weak.upgrade() else {
+            return false;
+        };
         let outcome = link.looked(&send.message_id, status);
         link.tell(LinkEvent::KeptSend { send, outcome });
     }
-    // The connection's sessions and sends are taken up, so an end the client makes from now on
-    // starts a new run of failures.
-    if let Some(link) = weak.upgrade() {
-        let mut inner = lock(&link.inner);
-        if inner.ended_run.is_some_and(|(ran, ..)| ran == number) {
-            inner.ended_run = None;
-        }
-    }
+    true
 }
 
 /// A future run by whichever thread wakes it, one poll at a time: the client settles its futures
