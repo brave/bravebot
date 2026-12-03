@@ -1,0 +1,29 @@
+#!/bin/sh
+# Link the checked-in skills, delegate definitions and instructions into each tool's discovery
+# directories in the checkout git just made or switched, so a worktree an agent starts in lists
+# the repository's skills without anybody running `make init` there (agent-configuration.md).
+#
+# `git worktree add` runs this in the new worktree, and so do a clone and a checkout of a branch.
+# The links are gitignored and per checkout, which is why a worktree made before this had none.
+#
+# The copy of agents/setup.py run is the one `make hooks` keeps beside this hook in the git
+# directory, from the main checkout, and not the checkout's own: in the worktree of a pull request
+# its own copy is that pull request's code. It reads the checkout's `agents/` as data and writes
+# only the links and the files it owns, and only inside the checkout: a discovery directory the
+# branch tracks as a link out of it is refused and reported. A checkout with no `agents/`, an
+# older branch, has nothing to link.
+#
+# It never fails the checkout: a link it cannot make, as where a sandbox refuses writes under
+# `.agents/`, is reported and the checkout goes ahead.
+
+# A file checkout passes 0 as its third argument and changes no branch, so nothing to relink.
+[ "$3" = 1 ] || exit 0
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ -d "$top/agents" ] || exit 0
+setup="$(dirname "$0")/setup.py"
+[ -f "$setup" ] || exit 0
+
+python3 "$setup" link --quiet --root "$top" ||
+    echo "post-checkout: some agent links were not made; run make init in $top" >&2
+exit 0

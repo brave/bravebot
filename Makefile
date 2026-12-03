@@ -132,7 +132,8 @@ init: hooks
 # in the worktree of a pull request git would run the hooks that pull request tracks, as
 # whoever runs git there. No branch tracks the copy. Run this again after .githooks changes.
 # A linked worktree installs nothing, since the copy would come from its branch. The directory
-# name is the one agents/pr_worktree.py reads (HOOKS_DIR).
+# name is the one agents/pr_worktree.py reads (HOOKS_DIR). agents/setup.py is copied beside the
+# hooks for post-checkout to run, where the checkout has one.
 .PHONY: hooks
 hooks:
 	@common="$$(cd "$$(git rev-parse --git-common-dir)" && pwd -P)" && \
@@ -140,6 +141,7 @@ hooks:
 		echo "hooks: nothing installed from a linked worktree, whose branch may track hooks nobody reviewed; run make hooks in the main checkout" >&2; \
 	else \
 		mkdir -p "$$common/bravebot-hooks" && cp -p .githooks/* "$$common/bravebot-hooks/" && \
+		{ [ ! -f agents/setup.py ] || cp -p agents/setup.py "$$common/bravebot-hooks/"; } && \
 		git config core.hooksPath "$$common/bravebot-hooks" && echo "hooks: $$common/bravebot-hooks"; \
 	fi
 

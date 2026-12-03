@@ -7,6 +7,8 @@ import importlib.util
 import io
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -245,6 +247,60 @@ class Linking(unittest.TestCase):
             "gamma": "real path (not ours)",
             "old": "orphan (removed by link)",
         })
+
+
+class AnotherCheckout(unittest.TestCase):
+    def test_root_links_the_named_checkout_from_its_own_agents_and_not_this_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            other = Path(tmp).resolve()
+            (other / "agents" / "skills" / "demo").mkdir(parents=True)
+            (other / "agents" / "skills" / "demo" / "SKILL.md").write_text(
+                "---\nname: demo\ndescription: d\n---\n", encoding="utf-8")
+            done = subprocess.run(
+                [sys.executable, str(Path(setup.__file__)), "link", "--quiet", "--root", str(other)],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            linked = other / ".agents" / "skills" / "demo"
+            self.assertTrue(linked.is_symlink())
+            self.assertEqual(linked.resolve(), (other / "agents" / "skills" / "demo").resolve())
+            self.assertFalse((other / ".agents" / "skills" / "pr-fix").exists(),
+                             "a skill of the checkout holding setup.py was linked into the other")
+
+
+class LinkedDiscoveryDirectory(unittest.TestCase):
+    def test_a_discovery_directory_that_is_a_link_out_of_the_checkout_is_not_written_through(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp).resolve() / "outside"
+            outside.mkdir()
+            generated = outside / "stale.toml"
+            generated.write_text(setup._GENERATED.format(source="gone.md") + "\n", encoding="utf-8")
+            with repo({"alpha.md": ALPHA}) as root:
+                (root / "agents" / "skills" / "demo").mkdir(parents=True)
+                (root / "agents" / "skills" / "demo" / "SKILL.md").write_text(
+                    "---\nname: demo\ndescription: d\n---\n", encoding="utf-8")
+                (root / ".codex").mkdir()
+                (root / ".codex" / "agents").symlink_to(outside)
+                (root / ".claude").symlink_to(outside)
+                with self.assertLogs(level="ERROR") as said:
+                    self.assertFalse(setup.link(None))
+                self.assertTrue(any("REFUSED .codex/agents/alpha.toml" in line for line in said.output),
+                                said.output)
+                self.assertEqual(sorted(p.name for p in outside.iterdir()), ["stale.toml"],
+                                 "a link or a file was made, or a file removed, outside the checkout")
+                self.assertTrue((root / ".agents" / "skills" / "demo").is_symlink(),
+                                "a discovery directory inside the checkout was not linked")
+                # What unlink would remove if it followed the links: a generated file under the name
+                # a definition writes, and a link into agents/ under the name a skill is linked as.
+                written = outside / "alpha.toml"
+                written.write_text(setup._GENERATED.format(source="agents/agents/alpha.md") + "\n",
+                                   encoding="utf-8")
+                pointing = outside / "skills" / "demo"
+                pointing.parent.mkdir()
+                pointing.symlink_to(root / "agents" / "skills" / "demo")
+                setup.unlink(None)
+                self.assertTrue(generated.exists(), "unlink removed a stale file outside the checkout")
+                self.assertTrue(written.exists(), "unlink removed a generated file outside the checkout")
+                self.assertTrue(pointing.is_symlink(), "unlink removed a link outside the checkout")
 
 
 class CheckedIn(unittest.TestCase):

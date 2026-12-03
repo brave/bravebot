@@ -13,9 +13,9 @@ four:
 make init
 ```
 
-That copies the checked-in hooks from `.githooks/` into `bravebot-hooks` in the repository's git
-directory, points Git at the copy by absolute path, creates these symlinks, and writes the Codex
-files:
+That copies the checked-in hooks from `.githooks/`, and `agents/setup.py` for the
+`post-checkout` hook to run, into `bravebot-hooks` in the repository's git directory, points Git
+at the copy by absolute path, creates these symlinks, and writes the Codex files:
 
 ```
 .claude/skills/<name>       ->  agents/skills/<name>
@@ -38,6 +38,18 @@ silent, a stale link is refreshed, and a real file somebody put in a discovery d
 is left alone rather than replaced.
 `python3 agents/setup.py list` shows the current state, and `unlink` removes only the links and
 files it owns.
+
+The links are per checkout, so each worktree needs its own. The `post-checkout` hook makes them:
+`git worktree add`, a clone and a checkout of a branch each run it in the checkout they produce,
+so a worktree, including one `/pr-fix` makes, lists the repository's skills as it opens, without
+`make init` there. A checkout of files alone changes no branch and is skipped. The hook runs the
+copy of `agents/setup.py` that `make hooks` keeps beside it in the git directory, with `--root`
+naming the checkout, and never the checkout's own: in the worktree of a pull request that copy is
+the pull request's code. It writes, links and removes nothing outside the checkout: a branch can
+track a discovery directory such as `.claude` or `.codex/agents` as a link, and a destination that
+leads out of the checkout through one is refused and reported. A branch with no `agents/` has
+nothing to link. A link it cannot make is reported and the checkout goes ahead. A worktree made before the hook was installed has no links
+until a checkout runs in it or `make init` does.
 
 The hooks are a copy because Git resolves a relative `core.hooksPath` against each worktree's own
 top level, so in the worktree of a pull request it would run the hooks that pull request tracks,
