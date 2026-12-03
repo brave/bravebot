@@ -133,27 +133,15 @@ pub(super) fn offered_tools<S: Sink>(
             false => tools::Running::Withheld,
         };
         let reached_before = policy.delegates_reached_from(delegates);
-        let mut offered =
-            tools::for_planner(scheduling, arming, &reached_before, task.deadlines, running);
-        if advisor.is_some() {
-            tools::offer_advisor(&mut offered);
-        }
-        tools::offer_remember(&mut offered);
-        tools::offer_propose_rule(&mut offered);
-        if tools::keeps_links(task.keeps_links) {
-            tools::offer_set_link(&mut offered);
-        }
-        tools::offer_recall(&mut offered);
-        if offers_web_search {
-            tools::offer_web_search(&mut offered);
-        }
-        if task.courier.is_some() {
-            tools::offer_message_session(&mut offered);
-        }
-        if task.permission_mode.get() == crate::PermissionMode::Plan {
-            tools::offer_propose_plan(&mut offered);
-        }
-        offered.retain(|tool| bravebot_core::tool_set::allows(&tool.function.name));
+        let mut offered = planner_table(
+            task,
+            advisor.is_some(),
+            offers_web_search,
+            scheduling,
+            arming,
+            &reached_before,
+            running,
+        );
         let names: Vec<&str> = offered
             .iter()
             .map(|tool| tool.function.name.as_str())
@@ -176,26 +164,15 @@ pub(super) fn offered_tools<S: Sink>(
                     true => tools::Running::Withheld,
                     false => running,
                 };
-                offered = tools::for_planner(scheduling, arming, &reached, task.deadlines, running);
-                if advisor.is_some() {
-                    tools::offer_advisor(&mut offered);
-                }
-                tools::offer_remember(&mut offered);
-                tools::offer_propose_rule(&mut offered);
-                if tools::keeps_links(task.keeps_links) {
-                    tools::offer_set_link(&mut offered);
-                }
-                tools::offer_recall(&mut offered);
-                if offers_web_search {
-                    tools::offer_web_search(&mut offered);
-                }
-                if task.courier.is_some() {
-                    tools::offer_message_session(&mut offered);
-                }
-                if task.permission_mode.get() == crate::PermissionMode::Plan {
-                    tools::offer_propose_plan(&mut offered);
-                }
-                offered.retain(|tool| bravebot_core::tool_set::allows(&tool.function.name));
+                offered = planner_table(
+                    task,
+                    advisor.is_some(),
+                    offers_web_search,
+                    scheduling,
+                    arming,
+                    &reached,
+                    running,
+                );
             }
             offered.retain(|tool| addressed.tools().contains(&tool.function.name));
         }
@@ -214,6 +191,41 @@ pub(super) fn offered_tools<S: Sink>(
         offered.retain(|tool| tool.function.name != "lsp");
     }
     Ok((None, offered))
+}
+
+/// The planner's list: what `for_planner` offers, then each tool the turn adds, then what the
+/// command line took away. Written once so the table `offered_tools` builds first and the one it
+/// builds again for a narrowed definition cannot differ in what they offer.
+fn planner_table(
+    task: &Task,
+    advisor: bool,
+    offers_web_search: bool,
+    scheduling: tools::Scheduling,
+    arming: crate::watch::Arming,
+    reached: &Definitions,
+    running: tools::Running,
+) -> Vec<Tool> {
+    let mut offered = tools::for_planner(scheduling, arming, reached, task.deadlines, running);
+    if advisor {
+        tools::offer_advisor(&mut offered);
+    }
+    tools::offer_remember(&mut offered);
+    tools::offer_propose_rule(&mut offered);
+    if tools::keeps_links(task.keeps_links) {
+        tools::offer_set_link(&mut offered);
+    }
+    tools::offer_recall(&mut offered);
+    if offers_web_search {
+        tools::offer_web_search(&mut offered);
+    }
+    if task.courier.is_some() {
+        tools::offer_message_session(&mut offered);
+    }
+    if task.permission_mode.get() == crate::PermissionMode::Plan {
+        tools::offer_propose_plan(&mut offered);
+    }
+    offered.retain(|tool| bravebot_core::tool_set::allows(&tool.function.name));
+    offered
 }
 
 /// Whether a delegate is offered `spawn_agent` and told it may delegate: it sits above the bottom
