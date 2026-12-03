@@ -8,8 +8,8 @@
 # (agents/skills/update-docs) to fold it in. The skill rewrites the sha below; nothing
 # else should.
 #
-# Format a ui/package.json script entry so make bump-version can rewrite the file (#4579)
-# 2026-11-25
-# https://github.com/brave/bravebot/commit/1f4ae57d7a0004dee415df823f2442851fb44b50
+# Pin a delegate's tools line, ask deny rules about every Unicode form of the root, and clear the bot save toast (#4779)
+# 2026-11-29
+# https://github.com/brave/bravebot/commit/4909a6e9bd4c3300213fe94bdae61bdf618a6115
 
-1f4ae57d7a0004dee415df823f2442851fb44b50
+4909a6e9bd4c3300213fe94bdae61bdf618a6115

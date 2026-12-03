@@ -78,6 +78,10 @@ cost: that prompt is drawn and scrolled.
 - **Piped stdin**, which is refused rather than dropped: a pipe is observed context, and this mode
   does not observe before it plans. Name a workspace file with `--file` instead.
 
+A plan can copy a file: it reads the file and writes what the read returned to another workspace
+path. A processor's answer can be written only to the file it is about, so a plan that processes
+the file between the read and the write is refused at the write.
+
 ## Calling a server's tool
 
 A step can call one tool of an [MCP server](../customize/mcp-servers.md) you vouched for, with

@@ -9,6 +9,12 @@ description: Resume, fork, search, name, note, import and delete sessions; costs
 A session belongs to the directory it ran in. Records live under `~/.bravebot/sessions`, one
 directory per working directory, so resuming in one project lists only that project's sessions.
 
+On Windows a directory spelled with the `\\?\` prefix and the same directory without it are one
+working directory. Sessions an earlier version filed under the prefixed spelling are moved to the
+plain one the first time that directory is looked up, along with what you vouched for, granted and
+remembered there. Where both spellings already hold a directory, only what the plain one lacks is
+moved, and nothing is replaced. An incognito session moves nothing.
+
 Each session is named after a version 4 UUID and keeps up to three files:
 
 | File | What it holds |
