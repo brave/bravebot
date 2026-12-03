@@ -370,6 +370,43 @@ impl Front {
     }
 }
 
+/// The device and inode of one directory the session added, under the name it was added by.
+///
+/// The person's own earlier `/add-dir`, read back: never content from a file or a model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredIdentity {
+    /// The name in [`Record::directories`] this is the identity of.
+    pub directory: String,
+    pub device: u64,
+    pub inode: u64,
+}
+
+/// An added directory as a record holds it: the name and the device and inode it had, which is
+/// None for a record written before these were kept and on a platform that reads none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordedDirectory<'a> {
+    pub name: &'a str,
+    pub identity: Option<(u64, u64)>,
+}
+
+impl RecordedDirectory<'_> {
+    /// Whether the name still leads to the directory the record holds, by the comparison
+    /// [`Workspace::reopen_directory`] makes: false for a name that is gone, that is now a link or
+    /// a file, that leads to another directory, or that has no recorded identity where this
+    /// platform reads one.
+    pub fn leads_there(&self) -> bool {
+        self.found().is_some()
+    }
+
+    /// The directory the name leads to now, where it is the one the record holds, as one reading
+    /// of the name. A client that opens the directories itself keeps this, so what it holds is
+    /// the identity the record vouched for and not whatever the name leads to later.
+    pub fn found(&self) -> Option<bravebot_agent::ScratchDirectory> {
+        bravebot_agent::ScratchDirectory::observed(PathBuf::from(self.name))
+            .filter(|found| found.stands_as_recorded(self.identity))
+    }
+}
+
 /// A session as it is written down.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Record {
@@ -524,6 +561,17 @@ pub struct Record {
     /// resumes with the rules it recorded and nothing open, exactly as it did before.
     #[serde(default)]
     pub directories: Vec<String>,
+    /// The device and inode each of `directories` had when the session wrote this record, so a
+    /// resume reopens a name only where it still leads to that directory (SANDBOX-18).
+    ///
+    /// Beside `directories` and not in place of it, so a reader that wants the names reads them as
+    /// it did. A name with no entry here has no recorded identity: a record written before these
+    /// were kept, or a platform that reads none, as Windows does.
+    ///
+    /// Empty for a record written before this was kept, which restores no directory on a platform
+    /// that reads an identity (see [`Record::reopen_added_directories`]).
+    #[serde(default)]
+    pub directory_identities: Vec<StoredIdentity>,
     /// Which build wrote this record: the version, the commit, and whether the tree was
     /// modified, as the front end that wrote it stamps itself.
     ///
@@ -2235,6 +2283,14 @@ impl Record {
     /// renamed: the rules still mean the same files. A rule outside the project is recorded in
     /// full and comes back as it was written.
     ///
+    /// A rule beneath an added directory that a resume will not reopen is not restored: the name
+    /// was moved, is gone, now leads to another directory, or the record holds no identity for it
+    /// ([`RecordedDirectory::leads_there`], the comparison [`Record::reopen_added_directories`]
+    /// makes). It would vouch for files nothing can open, and for whatever the name leads to if it
+    /// were added again later (TRUST-9, SANDBOX-18). A rule that distrusts a path stays, and so
+    /// does every rule when the project root is at or beneath the directory, since those are the
+    /// project's own.
+    ///
     /// None where the sitting had bypass on: the flag answered for it, and a map that outlives the
     /// flag would be a standing trust no person gave (MODE-4, TRUST-6).
     pub fn trust_map(&self, root: impl AsRef<std::path::Path>) -> Option<TrustStore> {
@@ -2243,6 +2299,12 @@ impl Record {
         }
         let rules = self.trust.as_ref()?;
         let mut trust = restored_rules(root.as_ref(), rules);
+        for recorded in self.restorable_directories() {
+            if !recorded.leads_there() && !root.as_ref().starts_with(recorded.name) {
+                trust
+                    .withdraw_beneath(&bravebot_agent::workspace::key_of(Path::new(recorded.name)));
+            }
+        }
         trust.restore_confined_lines(self.confined_lines_in.as_deref());
         Some(trust)
     }
@@ -2319,15 +2381,26 @@ impl Record {
     pub fn reopen_added_directories(&self, workspace: &mut Workspace) -> Vec<String> {
         self.restorable_directories()
             .iter()
-            .filter_map(|directory| match workspace.add_directory(directory) {
-                Ok(_) => None,
-                Err(error) => Some(t!(
-                    session_reopen_failed,
-                    directory = directory,
-                    problem = error
-                )),
+            .filter_map(|recorded| {
+                match workspace.reopen_directory(recorded.name, recorded.identity) {
+                    Ok(_) => None,
+                    Err(error) => Some(t!(
+                        session_reopen_failed,
+                        directory = recorded.name,
+                        problem = error
+                    )),
+                }
             })
             .collect()
+    }
+
+    /// The device and inode the record holds for the added directory `name`, or None where it
+    /// holds none (an older record, or a platform that reads no identity).
+    pub fn recorded_identity(&self, name: &str) -> Option<(u64, u64)> {
+        self.directory_identities
+            .iter()
+            .find(|stored| stored.directory == name)
+            .map(|stored| (stored.device, stored.inode))
     }
 
     /// The added directories a resume gives back: none where the sitting had bypass on.
@@ -2335,10 +2408,21 @@ impl Record {
     /// The rule that vouched for them is not restored (see [`Record::trust_map`]), and a
     /// directory opened with none refuses every path under it. Every client takes the list from
     /// here, so the rule is written once.
-    pub fn restorable_directories(&self) -> &[String] {
+    ///
+    /// Each carries the identity the record holds for it, so a client that opens them itself
+    /// (the desktop) keeps only the ones [`RecordedDirectory::leads_there`] and the terminal's
+    /// [`Record::reopen_added_directories`] refuses the same ones (SANDBOX-18).
+    pub fn restorable_directories(&self) -> Vec<RecordedDirectory<'_>> {
         match self.trust_answered_by_mode {
-            true => &[],
-            false => &self.directories,
+            true => Vec::new(),
+            false => self
+                .directories
+                .iter()
+                .map(|name| RecordedDirectory {
+                    name,
+                    identity: self.recorded_identity(name),
+                })
+                .collect(),
         }
     }
 
@@ -2431,9 +2515,10 @@ pub fn charge_failed_turn(
     if spent.tokens == 0 {
         return false;
     }
-    *tokens += spent.tokens;
+    *tokens = tokens.saturating_add(spent.tokens);
     split.add(Split::of_spent(spent));
-    *spend.entry(turn).or_insert(0) += spent.tokens;
+    let row = spend.entry(turn).or_insert(0);
+    *row = row.saturating_add(spent.tokens);
     let timing = timing.entry(turn).or_default();
     timing.wall_ms += u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
     timing.add_measured(spent.timing);
@@ -2463,7 +2548,11 @@ pub struct Standing<'a> {
     pub asides: &'a [Aside],
     pub trust: &'a TrustStore,
     pub programs: &'a TrustedPrograms,
-    pub directories: &'a [PathBuf],
+    /// The directories added with `/add-dir`, each as the directory it was when the session
+    /// recorded it, which the record keeps by device and inode (SANDBOX-18). A workspace's
+    /// [`Workspace::added_session_directories`] gives them; a client that keeps names itself reads
+    /// each with `ScratchDirectory::observed`.
+    pub directories: &'a [bravebot_agent::ScratchDirectory],
     /// What a manifest run produced. `None` for a turn session, which is every session the
     /// interactive interface writes.
     pub manifest: Option<&'a StoredManifest>,
@@ -3205,10 +3294,7 @@ impl Handle {
             return;
         };
         // Beside and renamed, as `save` does, so an interrupted rename leaves the record it had.
-        let temporary = directory.join(format!("{}.tmp", self.id));
-        if bravebot_agent::home::write_file(&temporary, &body).is_ok()
-            && std::fs::rename(&temporary, path).is_ok()
-        {
+        if replace_record(&directory, &self.id, &path, &body).is_ok() {
             self.revision = record.revision;
         }
     }
@@ -3291,7 +3377,18 @@ impl Handle {
             directories: standing
                 .directories
                 .iter()
-                .map(|d| d.display().to_string())
+                .map(|d| d.path().display().to_string())
+                .collect(),
+            directory_identities: standing
+                .directories
+                .iter()
+                .filter_map(|d| {
+                    d.identity().map(|(device, inode)| StoredIdentity {
+                        directory: d.path().display().to_string(),
+                        device,
+                        inode,
+                    })
+                })
                 .collect(),
             build: Some(self.build.clone()),
             front: Some(self.front.recorded().to_string()),
@@ -3351,9 +3448,7 @@ impl Handle {
 
         // Written beside and renamed, so a session killed mid-write leaves the last good record
         // rather than half of a new one.
-        let temporary = directory.join(format!("{}.tmp", self.id));
-        let written = bravebot_agent::home::write_file(&temporary, &body).is_ok()
-            && std::fs::rename(&temporary, path).is_ok();
+        let written = replace_record(directory, &self.id, &path, &body).is_ok();
         if written {
             self.wrote = true;
             self.revision = record.revision;
@@ -3394,9 +3489,10 @@ impl Handle {
             ));
         }
         record.turns = number;
-        record.tokens += next.tokens;
+        record.tokens = record.tokens.saturating_add(next.tokens);
         record.split.add(next.split);
-        *record.spend.entry(number).or_insert(0) += next.tokens;
+        let row = record.spend.entry(number).or_insert(0);
+        *row = row.saturating_add(next.tokens);
         record.timing.insert(number, next.timing);
         record.model = Some(next.model.to_string());
         record.conversation = next.conversation.clone();
@@ -3789,6 +3885,38 @@ pub fn is_a_session_name(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Replace the record `path` of the session `id` with `body`, through a temporary file beside it.
+///
+/// The temporary file is made by [`bravebot_agent::home::replace_through`] for the stem `<id>`: it
+/// is created exclusively, readable only by this user, under `<id>.<32 hex digits>.tmp`, and
+/// removed when the write or the rename fails. A link another process planted at a name it could
+/// guess is therefore not written through. [`temporary_owner`] recognises the name, so a delete
+/// and the retention sweep find a temporary an interrupted write left.
+fn replace_record(directory: &Path, id: &str, path: &Path, body: &[u8]) -> std::io::Result<()> {
+    bravebot_agent::home::replace_through(&directory.join(id), path, body)
+}
+
+/// The session id a file `name` in a project's directory is the temporary file of, where it is one.
+///
+/// A temporary file is `<id>.<32 lowercase hex digits>.tmp`, or `<id>.tmp` as builds before the
+/// name carried a random part wrote it. An id is letters, digits, `-` and `_`, so the last `.`
+/// before `.tmp` ends the id. The name is all this reads.
+fn temporary_owner(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(".tmp")?;
+    let id = match stem.rsplit_once('.') {
+        Some((id, random))
+            if random.len() == 32
+                && random
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            id
+        }
+        _ => stem,
+    };
+    is_a_session_name(id).then_some(id)
+}
+
 /// Why a stored session was not renamed.
 #[derive(Debug)]
 pub enum Renaming {
@@ -3832,9 +3960,7 @@ pub(crate) fn rename_in(directory: &Path, id: &str, name: &str) -> Result<String
     let body = serde_json::to_vec_pretty(&record)
         .map_err(|error| Renaming::Failed(std::io::Error::other(error)))?;
     // Beside and renamed, as a save does, so an interrupted rename leaves the record it had.
-    let temporary = directory.join(format!("{id}.tmp"));
-    bravebot_agent::home::write_file(&temporary, &body).map_err(Renaming::Failed)?;
-    std::fs::rename(&temporary, &path).map_err(Renaming::Failed)?;
+    replace_record(directory, id, &path, &body).map_err(Renaming::Failed)?;
     Ok(title)
 }
 
@@ -3865,7 +3991,6 @@ pub(crate) fn delete_in(directory: &Path, id: &str) -> Result<(), Deletion> {
         directory.join(format!("{id}.audit.jsonl")),
         directory.join(format!("{id}.{}", crate::search::INDEX_EXTENSION)),
         vectors.clone(),
-        directory.join(format!("{id}.tmp")),
     ] {
         let removed = if beside == vectors {
             crate::vectors::remove(&beside)
@@ -3878,8 +4003,29 @@ pub(crate) fn delete_in(directory: &Path, id: &str) -> Result<(), Deletion> {
             Err(error) => return Err(Deletion::Failed(error)),
         }
     }
+    remove_temporaries(directory, id)?;
     remove_lock(directory, id);
     std::fs::remove_file(&record).map_err(Deletion::Failed)
+}
+
+/// Remove every temporary file of the session `id` in `directory`, whichever name it was written
+/// under ([`temporary_owner`]). A link is removed as a link and never followed.
+fn remove_temporaries(directory: &Path, id: &str) -> Result<(), Deletion> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_str().and_then(temporary_owner) != Some(id) {
+            continue;
+        }
+        match std::fs::remove_file(entry.path()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(Deletion::Failed(error)),
+        }
+    }
+    Ok(())
 }
 
 /// Remove the lock beside the record `id` of `directory`, unless a process holds it.
@@ -3967,7 +4113,7 @@ fn remove_project_records_unwritten_since(
             }
         } else if let Some(id) = name
             .strip_suffix(".audit.jsonl")
-            .or_else(|| name.strip_suffix(".tmp"))
+            .or_else(|| temporary_owner(name))
             .or_else(|| name.strip_suffix(&format!(".{}", crate::vectors::EXTENSION)))
         {
             let no_record = std::fs::symlink_metadata(directory.join(format!("{id}.json")))
@@ -4684,6 +4830,30 @@ mod tests {
                 ..Default::default()
             })
         );
+    }
+
+    /// A gateway can state a token figure at the largest number; charging a failed turn on top of
+    /// a session already at that number keeps it there and does not panic or wrap.
+    #[test]
+    fn charging_a_failed_turn_at_the_largest_figure_saturates_the_totals() {
+        let (mut split, mut timing) = Default::default();
+        let mut tokens = u64::MAX;
+        let mut spend = std::collections::BTreeMap::from([(1, u64::MAX)]);
+        let spent = bravebot_agent::Spent {
+            tokens: 5,
+            ..Default::default()
+        };
+        assert!(charge_failed_turn(
+            &mut tokens,
+            &mut split,
+            &mut spend,
+            &mut timing,
+            1,
+            spent,
+            std::time::Duration::ZERO
+        ));
+        assert_eq!(tokens, u64::MAX);
+        assert_eq!(spend.get(&1), Some(&u64::MAX));
     }
 
     /// A failed or stopped turn keeps no messages of its own, so the counts of what it did before
@@ -5981,6 +6151,66 @@ mod tests {
         let record: Record = serde_json::from_str(&body).expect("an older record still parses");
         assert!(record.timing.is_empty(), "a breakdown was invented");
         assert_eq!(record.tokens, 3_400, "the figures that were kept were lost");
+    }
+
+    /// SANDBOX-18. The device and inode of an added directory are written with the record and read
+    /// back, and the directory reopens where its name still leads there.
+    ///
+    /// Rejects: a record that keeps the name alone, which has no identity to compare on resume.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_keeps_the_identity_of_each_added_directory_and_reopens_it() {
+        let project = tempfile::tempdir().unwrap();
+        let beside = tempfile::tempdir().unwrap();
+        let beside_path = beside.path().canonicalize().unwrap();
+        let made = bravebot_agent::ScratchDirectory::observed(beside_path.clone()).unwrap();
+        let identity = made.identity().unwrap();
+        let name = beside_path.display().to_string();
+
+        let mut record = a_record();
+        record.directories = vec![name.clone()];
+        record.directory_identities = vec![StoredIdentity {
+            directory: name.clone(),
+            device: identity.0,
+            inode: identity.1,
+        }];
+        let json = serde_json::to_string(&record).unwrap();
+        let read: Record = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(read.recorded_identity(&name), Some(identity));
+        assert!(read.restorable_directories()[0].leads_there());
+        let mut workspace = Workspace::new(project.path()).unwrap();
+        assert!(read.reopen_added_directories(&mut workspace).is_empty());
+        assert_eq!(workspace.added_directories(), [beside_path]);
+    }
+
+    /// SANDBOX-18. A record written before identities were kept has none, loads, and is not
+    /// reopened: a resume asks nothing, so a name it cannot compare is reported and left closed.
+    ///
+    /// Rejects: a resume that opens a recorded name with nothing to compare it with.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_written_before_directory_identities_loads_and_is_not_reopened() {
+        let project = tempfile::tempdir().unwrap();
+        let beside = tempfile::tempdir().unwrap();
+        let name = beside.path().canonicalize().unwrap().display().to_string();
+
+        let mut value = serde_json::to_value(a_record()).unwrap();
+        value["directories"] = serde_json::json!([name]);
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("directory_identities");
+        let read: Record = serde_json::from_value(value).unwrap();
+
+        assert_eq!(read.directories, std::slice::from_ref(&name));
+        assert_eq!(read.recorded_identity(&name), None);
+        assert!(!read.restorable_directories()[0].leads_there());
+        let mut workspace = Workspace::new(project.path()).unwrap();
+        let said = read.reopen_added_directories(&mut workspace);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains(&name), "{said:?}");
+        assert!(workspace.added_directories().is_empty());
     }
 
     /// A clock that has gone backwards since the session was written must not produce an age in
@@ -8846,6 +9076,7 @@ mod tests {
             confined_lines_in: None,
             programs: Vec::new(),
             directories: Vec::new(),
+            directory_identities: Vec::new(),
             build: None,
             front: None,
             asides: Vec::new(),
@@ -11335,6 +11566,7 @@ mod tests {
     /// SCREEN-9. A session nothing holds is renamed in its record, and nothing else in the record
     /// changes but the points a rename gives up.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_stored_session_is_renamed_and_the_rest_of_its_record_is_left() {
         if !in_isolated_profile() {
             return;
@@ -11356,12 +11588,15 @@ mod tests {
             (before.directory, before.turns, before.started),
             "a field the rename does not know was changed"
         );
+        let leftovers: Vec<String> =
+            std::fs::read_dir(project_directory(&root).expect("a sessions directory"))
+                .expect("read the directory")
+                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .filter(|name| name.ends_with(".tmp"))
+                .collect();
         assert!(
-            !project_directory(&root)
-                .expect("a sessions directory")
-                .join(format!("{}.tmp", before.id))
-                .exists(),
-            "the file the record was written beside is still there"
+            leftovers.is_empty(),
+            "the file the record was written beside is still there: {leftovers:?}"
         );
     }
 
@@ -11398,6 +11633,185 @@ mod tests {
             load(&root, &id).expect("still there").title,
             title,
             "a held record was renamed"
+        );
+    }
+
+    /// Calls `write` twice, once with a link to a file outside the store and once with a dangling
+    /// link standing at `<id>.tmp`, the name the record's temporary file had, and shows neither was
+    /// written through and no temporary file is left in `directory`.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn writing_through_no_link_at_the_old_temporary_name(
+        directory: &Path,
+        id: &str,
+        mut write: impl FnMut(),
+    ) {
+        let outside = tempfile::tempdir().expect("a scratch directory");
+        let victim = outside.path().join("victim");
+        std::fs::write(&victim, "keep").expect("write");
+        let absent = outside.path().join("absent");
+        let old_name = directory.join(format!("{id}.tmp"));
+
+        std::os::unix::fs::symlink(&victim, &old_name).expect("a link");
+        write();
+        assert_eq!(
+            std::fs::read_to_string(&victim).expect("read"),
+            "keep",
+            "a link at the old temporary name was written through"
+        );
+        std::fs::remove_file(&old_name).expect("remove the link");
+
+        std::os::unix::fs::symlink(&absent, &old_name).expect("a link");
+        write();
+        assert!(!absent.exists(), "a dangling link was followed");
+        std::fs::remove_file(&old_name).expect("remove the link");
+
+        let left: Vec<String> = std::fs::read_dir(directory)
+            .expect("read the directory")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "a temporary file was left: {left:?}");
+    }
+
+    /// STATE-1. `Handle::save` writes the record through a temporary file it creates, so a link
+    /// planted where the temporary file used to be named is not written through and the save still
+    /// lands.
+    ///
+    /// Rejects: a temporary opened with create and truncate, which empties the file the link leads
+    /// to, and one created exclusively under the old fixed name, which makes every save fail.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_save_is_not_written_through_a_link_at_the_old_temporary_name() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-save-link");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        let trust = a_vouched_root(&root);
+        save_a_turn_with(&mut handle, 1, "seed", &trust);
+        let directory = project_directory(&root).expect("a sessions directory");
+        let before = load(&root, handle.id()).expect("written").revision;
+
+        let mut turns = 1;
+        let id = handle.id().to_string();
+        writing_through_no_link_at_the_old_temporary_name(&directory, &id, || {
+            turns += 1;
+            save_a_turn_with(&mut handle, turns, "again", &trust);
+        });
+
+        let after = load(&root, handle.id()).expect("written");
+        assert_eq!(after.revision, before + 2, "a save was lost");
+        assert_eq!(after.turns, 3);
+    }
+
+    /// STATE-1. `Handle::rename` amends the record through a temporary file it creates, so a link
+    /// at the old name is not written through and the amendment lands.
+    ///
+    /// Rejects: as `a_save_is_not_written_through_a_link_at_the_old_temporary_name` does, for the
+    /// writer an amendment uses.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_amendment_is_not_written_through_a_link_at_the_old_temporary_name() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-amend-link");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        save_a_turn_with(&mut handle, 1, "seed", &a_vouched_root(&root));
+        let directory = project_directory(&root).expect("a sessions directory");
+        let before = load(&root, handle.id()).expect("written").revision;
+
+        let mut names = ["first name", "second name"].into_iter();
+        let id = handle.id().to_string();
+        writing_through_no_link_at_the_old_temporary_name(&directory, &id, || {
+            assert!(handle.rename(names.next().expect("two writes")));
+        });
+
+        let after = load(&root, handle.id()).expect("written");
+        assert_eq!(after.title, "second name");
+        assert_eq!(after.revision, before + 2, "an amendment was lost");
+    }
+
+    /// STATE-1. `rename_stored` writes the record through a temporary file it creates, so a link at
+    /// the old name is not written through and the rename lands.
+    ///
+    /// Rejects: as `a_save_is_not_written_through_a_link_at_the_old_temporary_name` does, for the
+    /// writer a rename of a stored session uses.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_stored_rename_is_not_written_through_a_link_at_the_old_temporary_name() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-rename-link");
+        let record = a_record_left_by_a_session(&root);
+        let directory = project_directory(&root).expect("a sessions directory");
+
+        let mut names = ["first name", "second name"].into_iter();
+        writing_through_no_link_at_the_old_temporary_name(&directory, &record.id, || {
+            rename_stored(&root, &record.id, names.next().expect("two writes")).expect("renamed");
+        });
+
+        let after = load(&root, &record.id).expect("written");
+        assert_eq!(after.title, "second name");
+        assert_eq!(after.revision, record.revision + 2, "a rename was lost");
+    }
+
+    /// STATE-4. The temporary file a save leaves under its new name when the process is killed
+    /// between creating it and renaming it is removed with its session, and a sweep removes it when
+    /// the session has no record and it is old, and keeps it beside a record that is recent.
+    ///
+    /// Rejects: a `delete_in` or a sweep that still looks for `<id>.tmp`, which leaves the file a
+    /// session wrote its record to behind for ever, and one that reads `<id>.<hex>` as the id of
+    /// another session and so deletes a live session's record file when asked about its temporary.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_leftover_temporary_file_goes_with_its_session_and_by_its_own_age() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-leftover-temporary");
+        let record = a_record_left_by_a_session(&root);
+        let directory = project_directory(&root).expect("a sessions directory");
+        let leftover = directory.join(format!("{}.{:032x}.tmp", record.id, 0x5eed_u128));
+        std::fs::write(&leftover, "words").expect("write");
+        let another = directory.join(format!("{}.{:032x}.tmp", "another-session", 7u128));
+        std::fs::write(&another, "words").expect("write");
+        assert!(!is_a_session_name(&format!(
+            "{}.{:032x}",
+            record.id, 0x5eed_u128
+        )));
+
+        delete(&root, &record.id).expect("delete");
+        assert!(
+            !leftover.exists(),
+            "the temporary file outlived its session"
+        );
+
+        assert!(
+            another.exists(),
+            "another session's temporary file was removed"
+        );
+
+        let orphan = directory.join(format!(
+            "{}.{:032x}.tmp",
+            "0a1b2c3d-0000-4000-8000-0000000000bb", 1u128
+        ));
+        std::fs::write(&orphan, "words").expect("write");
+        let removed = remove_project_records_unwritten_since(
+            &directory,
+            std::time::SystemTime::now() + std::time::Duration::from_secs(60),
+            &|_| false,
+            true,
+        );
+        assert_eq!(removed, 0, "an orphan is not a record");
+        assert!(
+            !orphan.exists(),
+            "an old temporary file with no record stayed"
         );
     }
 

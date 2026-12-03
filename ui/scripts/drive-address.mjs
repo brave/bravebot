@@ -4,7 +4,8 @@
 // row, Shift-Enter keeping it, a line holding only the marker refused with nothing sent, a send
 // running one turn under the definition with its reply labelled with the definition, the sent
 // message drawn as the task with the agent's label at its start and the conversation titled from
-// the task, and the next message going unaddressed and unlabelled.
+// the task, and the next message going unaddressed and unlabelled. Then the `agent` setting naming
+// the definition: every reply of a project chat is labelled, live and reopened (ADDRESS-12).
 //
 // The real app and the real bridge, against a model service this script serves itself, so nothing
 // is paid for. What the model was sent is read off that service.
@@ -13,10 +14,19 @@
 // (`electron-vite build`), which `pnpm run drive:address` does first. Screenshots of the open list
 // in light and dark and of the refusal go to ADDRESS_OUTPUT, or /tmp/bravebot-ui.
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { ASSISTANT_BUBBLE, COMPOSER_NAME, SHOTS_DIR } from './drive-support.mjs'
+import { approveTrust, ASSISTANT_BUBBLE, COMPOSER_NAME, SHOTS_DIR, trustQuestion, USER_BUBBLE } from './drive-support.mjs'
+
+/** Answer the trust question where reopening the project puts it again. */
+async function trustIfAsked(page) {
+  const question = trustQuestion(page)
+  await question.waitFor({ timeout: 2000 }).catch(() => undefined)
+  if (!(await question.isVisible())) return
+  await approveTrust(question)
+  await question.waitFor({ state: 'hidden' })
+}
 
 const PURPOSE = 'You are lantern, and you keep the lights on in this project.'
 
@@ -135,7 +145,7 @@ try {
   assert.ok(Math.abs(icon.x - replyText) <= 1.5, `the label's icon at ${icon.x} lines up with the reply text at ${replyText}`)
   assert.equal(Math.round(icon.width), 16, 'the agent icon is 16px')
   // The sent message is the task, with the agent it was addressed to drawn as a label at its start.
-  const bubble = page.locator('.bubble.user').first()
+  const bubble = page.locator(USER_BUBBLE).first()
   assert.equal(await bubble.locator('[data-test="address-mention"]').count(), 1)
   assert.equal((await bubble.locator('.bubble-text').innerText()).replace(/\s+/g, ' ').trim(), 'lantern say hello')
   // The conversation is titled from the task, without the marker.
@@ -148,7 +158,45 @@ try {
   await page.evaluate(() => window.bravebot.writeTheme('system'))
 
   assert.deepEqual(errors, [])
-  console.log(`PASS: @lan listed lantern as a definition with its description ahead of the file; Enter wrote [@lantern] and Shift-Enter kept it; the marker alone was refused and nothing was sent; a task after it ran one turn under lantern without the marker and its reply was labelled lantern; the next message was the planner's, unlabelled. Screenshots in ${output}/address-*.png`)
+  await app.close()
+
+  // ---- a chat standing under lantern labels every reply, live and reopened ------------------------
+  const settingsFile = join(home, '.bravebot/settings.json')
+  writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(readFileSync(settingsFile, 'utf8')), agent: 'lantern' }))
+  ;({ app, page, errors } = await launchWorld({ profile, env, viewport: { width: 1400, height: 900 } }))
+  const standing = page.locator('[data-test="address-label"]')
+  const newChat = page.getByRole('button', { name: 'New chat', exact: true }).first()
+  await newChat.click()
+  await page.getByRole('textbox', { name: COMPOSER_NAME }).waitFor()
+  await trustIfAsked(page)
+  for (const [at, text] of ['light the porch', 'and the hall'].entries()) {
+    await page.getByRole('textbox', { name: COMPOSER_NAME }).fill(text)
+    await page.keyboard.press('Enter')
+    await page.locator(ASSISTANT_BUBBLE).nth(at).waitFor()
+    await page.locator('.composer .stop').waitFor({ state: 'hidden' })
+  }
+  assert.deepEqual((await standing.allInnerTexts()).map((text) => text.trim()), ['lantern', 'lantern'], 'each live reply is labelled')
+  assert.equal(await page.locator('[data-test="address-mention"]').count(), 0, 'a message nothing was picked for is drawn as typed')
+  const shoot = async (name) => {
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((to) => window.bravebot.writeTheme(to), theme)
+      await page.waitForTimeout(400)
+      await page.screenshot({ path: join(output, `${name}-${theme}.png`) })
+    }
+    await page.evaluate(() => window.bravebot.writeTheme('system'))
+  }
+  await shoot('address-standing-live')
+  await app.close()
+
+  ;({ app, page, errors } = await launchWorld({ profile, env, viewport: { width: 1400, height: 900 } }))
+  await page.locator('.session').filter({ hasText: 'light the porch' }).first().click()
+  await page.locator(ASSISTANT_BUBBLE).nth(1).waitFor()
+  await trustIfAsked(page)
+  assert.deepEqual((await page.locator('[data-test="address-label"]').allInnerTexts()).map((text) => text.trim()), ['lantern', 'lantern'], 'each reopened reply is labelled')
+  await shoot('address-standing-reopened')
+  assert.deepEqual(errors, [])
+
+  console.log(`PASS: @lan listed lantern as a definition with its description ahead of the file; Enter wrote [@lantern] and Shift-Enter kept it; the marker alone was refused and nothing was sent; a task after it ran one turn under lantern without the marker and its reply was labelled lantern; the next message was the planner's, unlabelled; a chat standing under lantern labelled each reply, live and reopened. Screenshots in ${output}/address-*.png`)
 } catch (error) {
   if (page) await page.screenshot({ path: join(output, 'address-failure.png') }).catch(() => undefined)
   throw error

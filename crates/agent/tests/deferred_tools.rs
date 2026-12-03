@@ -885,10 +885,11 @@ fn a_delegates_requests(
         .collect()
 }
 
-/// TOOL-8: a delegate's turn is split as the planner's is. A worker's first request offers the core
-/// tools its kind holds and `load_tool`, with `lsp` listed and not offered, and a load of `lsp`
-/// offers it from the delegate's next request. The regression it rejects is a split applied to the
-/// planner's turn alone, which sends a delegate every tool its kind holds in full.
+/// TOOL-8, DELEGATE-35: a delegate is sent its parent's tool list as built, so a worker's first
+/// request offers the core tools and `load_tool`, with `lsp` listed and not offered, as the parent's
+/// does. The delegate's own `load_tool` call is refused at dispatch, so `lsp` is not offered from its
+/// next request. The regression it rejects is a delegate list built apart from the parent's, which
+/// breaks the shared prefix.
 #[test]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_delegate_is_offered_the_core_list_and_loads_the_rest_by_name() {
@@ -937,16 +938,21 @@ fn a_delegate_is_offered_the_core_list_and_loads_the_rest_by_name() {
         "lsp is not listed for the delegate to load: {offered:?}"
     );
     assert!(
-        names(second).contains(&"lsp".to_string()),
-        "the delegate's load did not offer lsp: {:?}",
+        !names(second).contains(&"lsp".to_string()),
+        "the delegate's refused load offered lsp: {:?}",
         names(second)
+    );
+    assert!(
+        second
+            .to_string()
+            .contains("delegate may not call load_tool"),
+        "the delegate's load_tool call was not refused at dispatch: {second}"
     );
 }
 
-/// TOOL-8: a delegate whose definition's `tools:` line names a held-back tool is offered it in full
-/// from its first request, and where the line names nothing else held back there is no loader. The
-/// regression it rejects is a split that reads the planner's `tools:` line and not a delegate's,
-/// which holds back a tool a person named for that delegate.
+/// TOOL-8, DELEGATE-35: a delegate whose definition's `tools:` line names a held-back tool is sent
+/// its parent's list, which holds that tool back, and the line is enforced at dispatch. The
+/// regression it rejects is a list built from the delegate's line, which breaks the shared prefix.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_delegate_definition_naming_a_held_back_tool_is_offered_it_in_full() {
@@ -980,12 +986,12 @@ fn a_delegate_definition_naming_a_held_back_tool_is_offered_it_in_full() {
     let first = sent.first().expect("the delegate asked for nothing");
     let offered = names(first);
     assert!(
-        offered.contains(&"repo_map".to_string()),
-        "a tool the definition named was held back: {offered:?}"
+        !offered.contains(&"repo_map".to_string()),
+        "the delegate's list differs from its parent's: {offered:?}"
     );
     assert!(
-        !offered.contains(&"load_tool".to_string()),
-        "a delegate holding nothing back was offered a loader: {offered:?}"
+        listed_for_loading(first).contains(&"repo_map".to_string()),
+        "the parent's loader was not sent to the delegate: {offered:?}"
     );
 }
 
@@ -1157,11 +1163,11 @@ fn a_skill_of_the_persons_own_named_watching_does_not_take_the_route() {
     );
 }
 
-/// LSP-9, TOOL-8: a delegate of a kind that holds the language server is offered `lsp` by name
-/// under `load_tool` and loads it; a `reader` is neither offered nor listed it, and its load is
-/// refused. Run with the turn's own split, so the regression it rejects is a list for loading
-/// built from the table rather than from what the delegate's kind holds, which would let a reader
-/// load a server.
+/// LSP-9, TOOL-8, DELEGATE-35: a delegate is sent its parent's list, so `lsp` is listed for loading
+/// to a checker and to a reader alike, and neither is offered it in full. Neither can load it: the
+/// delegate's `load_tool` call is refused at dispatch, so neither is offered it from its next
+/// request. The regression it rejects is a delegate list built from the kind, which breaks the
+/// shared prefix.
 #[test]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_checker_may_load_lsp_and_a_reader_may_not() {
@@ -1208,8 +1214,8 @@ fn a_checker_may_load_lsp_and_a_reader_may_not() {
         listed_for_loading(first)
     );
     assert!(
-        names(second).contains(&"lsp".to_string()),
-        "the checker's load did not offer lsp: {:?}",
+        !names(second).contains(&"lsp".to_string()),
+        "the checker's refused load offered lsp: {:?}",
         names(second)
     );
 
@@ -1218,8 +1224,8 @@ fn a_checker_may_load_lsp_and_a_reader_may_not() {
         panic!("the reader made {} requests", reader.len());
     };
     assert!(
-        !listed_for_loading(first).contains(&"lsp".to_string()),
-        "a reader was offered lsp by name: {:?}",
+        listed_for_loading(first).contains(&"lsp".to_string()),
+        "the parent's loader list was not sent to a reader: {:?}",
         listed_for_loading(first)
     );
     assert!(

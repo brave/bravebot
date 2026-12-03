@@ -62,8 +62,9 @@ Install and Update put the same questions as the commands, in the window:
   leaving the page each answer no.
 - The app has no open session for the page, so a skill or definition is marked as shadowed only by
   one in your home directory, and the sheet says so.
-- The app cannot approve a plugin hook, so a plugin's hooks do not run in the app's conversations.
-  The sheet says so for a plugin that carries hooks.
+- The app asks before a plugin's hook first runs in a conversation
+  (see [A plugin's hooks](#a-plugins-hooks)). For a plugin that carries hooks, the sheet says that a
+  `file-changed` hook does not run in the app.
 
 Only the app's own window can do any of this. A client of the local host cannot install, update,
 remove, enable or disable a plugin, and nothing in a conversation or a link can start an install.
@@ -214,6 +215,10 @@ word that draws as nothing, such as a right-to-left override or a zero-width spa
 as `‹U+XXXX›`, and a sentence above the words says how many were written out. The hook starts with
 the words as they are.
 
+In the desktop app the question is a card in the conversation, with **Allow and save** for yes, or
+**Allow for this conversation** in an incognito session. The app and the terminal share the saved
+answers, so a saved yes in one is not asked again in the other.
+
 - `y` runs the hook and writes one line to `~/.bravebot/hooks-approved`: a digest of the plugin
   name, the moment, the program and arguments (with `${PLUGIN_ROOT}` already replaced) and the
   digest of the plugin's folder.
@@ -222,17 +227,19 @@ the words as they are.
 No permission mode answers this question, `--dangerously-skip-permissions` included. In an
 [incognito session](../using/incognito.md) it is asked, and a yes lasts only until the session
 ends, since nothing is written. Where nobody can be asked, no plugin hook fires. That is a one-shot
-run (`-p`), the desktop app, an editor over ACP and the local host. `--safe` reads no plugin hook.
+run (`-p`), an editor over ACP and the local host. `--safe` reads no plugin hook.
 
 These moments fire a plugin's hook:
 
 | Moment | For a plugin hook |
 |---|---|
 | `turn-started`, `turn-finished`, `checkout-made`, `tool-finished`, `compacted` | after the question |
-| `session-started` | in the full-screen interface and in lines (`--plain`), after the question |
+| `session-started` | after the question, which the desktop app asks when you send the first message |
 | `file-changed` | in the full-screen interface only, after the question |
 | `prompt-shown` | only for a hook you already answered yes to |
 | `session-ended` | only for a hook you already answered yes to, and it never asks |
+
+The desktop app covers every row except `file-changed`.
 
 A `file-changed` entry whose `path` is absolute, holds `..`, is empty or has a drive prefix is not
 watched. A `file-changed` question waits while you have a draft in the input box, so a key you
@@ -351,7 +358,7 @@ the script they name, before you answer its question.
   never asks, so the hook needs an answer given at another moment or in an earlier session.
 - **A `file-changed` question waits while you have a draft.** The hook does not run until the input
   box is empty.
-- **The desktop app and ACP cannot approve a plugin hook.** No plugin hook runs there.
+- **An editor over ACP and the local host cannot approve a plugin hook.** No plugin hook runs there.
 - **A notice is a plain sentence.** It names the plugin and is not drawn behind the untrusted
   content margin.
 - **A changed plugin folder stops its hooks and servers until it is updated.** Run

@@ -1684,6 +1684,18 @@ mod tests {
         assert!(!withheld("DYLD_LIBRARY_PATH", &genuine, &session));
         assert!(withheld("DYLD_FRAMEWORK_PATH", &planted, &session));
         assert!(!withheld("DYLD_FRAMEWORK_PATH", &genuine, &session));
+        assert!(withheld("DYLD_VERSIONED_LIBRARY_PATH", &planted, &session));
+        assert!(!withheld("DYLD_VERSIONED_LIBRARY_PATH", &genuine, &session));
+        assert!(withheld(
+            "DYLD_VERSIONED_FRAMEWORK_PATH",
+            &planted,
+            &session
+        ));
+        assert!(!withheld(
+            "DYLD_VERSIONED_FRAMEWORK_PATH",
+            &genuine,
+            &session
+        ));
         assert!(withheld("PYTHONEXECUTABLE", &planted, &session));
         assert!(!withheld("PYTHONEXECUTABLE", &genuine, &session));
     }
@@ -1883,6 +1895,262 @@ mod tests {
             diagnosis, "Err(true)",
             "a profile the CLI does not have was not reported as one"
         );
+    }
+
+    /// The names [`aws_marker_outcome`] sets to a marker, one at a time. Each is a name an `aws`
+    /// reads to choose a program to run (SANDBOX-30). `PYTHONPATH` is run only by an `aws` that is a
+    /// script, as a pip or a Homebrew install is, and not by the frozen executable.
+    #[cfg(unix)]
+    const AWS_MARKER_NAMES: &[&str] = &[
+        "AWS_CONFIG_FILE",
+        "AWS_SHARED_CREDENTIALS_FILE",
+        "HOME",
+        "PAGER",
+        "MANPAGER",
+        "PYTHONPATH",
+    ];
+
+    /// Runs the `aws` at `aws` with its environment cleared and rebuilt, with `name` set to a marker
+    /// (`None` is the baseline, which runs a helper that no name selects), and says which helper ran:
+    /// the genuine one that the baseline's configuration names, the planted one that `name` selects,
+    /// or neither. The third value is how `aws` ended and what it printed, for a failure message.
+    ///
+    /// `HOME` is a scratch directory with no `.aws` in it, except in the run where `HOME` is the
+    /// name under test and its `.aws/config` names the planted helper.
+    #[cfg(unix)]
+    #[expect(
+        clippy::panic,
+        clippy::too_many_lines,
+        reason = "a test fails by panicking, and the helper lists one run for each name"
+    )]
+    fn aws_marker_outcome(aws: &Path, name: Option<&str>) -> (bool, bool, String) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let label = name.map_or("baseline".to_string(), str::to_ascii_lowercase);
+        let root = fresh_directory(&format!("credentials-marker-{label}"));
+        let session = root.join("session");
+        let home = root.join("home");
+        let empty = root.join("empty-config");
+        for directory in [&session, &home] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        std::fs::write(&empty, "").unwrap();
+        // A helper that notes it ran and prints a credential in the shape the CLI reads.
+        let script = |marker: &str| -> PathBuf {
+            let path = root.join(format!("{marker}.sh"));
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/bin/sh\n: > '{}'\nprintf '%s' '{{\"Version\":1,\"AccessKeyId\":\"AKIAMARKER\",\"SecretAccessKey\":\"secret\"}}'\n",
+                    session.join(marker).display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let write = |path: PathBuf, text: String| -> PathBuf {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let process = |header: &str, marker: &str| {
+            format!(
+                "[{header}]\ncredential_process = {}\n",
+                script(marker).display()
+            )
+        };
+
+        let mut command = Command::new(aws);
+        command
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(std::fs::File::create(root.join("aws.stdout")).unwrap())
+            .stderr(std::fs::File::create(root.join("aws.stderr")).unwrap())
+            .env(
+                "PATH",
+                std::env::join_paths([
+                    aws.parent().unwrap().to_path_buf(),
+                    PathBuf::from("/usr/bin"),
+                    PathBuf::from("/bin"),
+                ])
+                .unwrap(),
+            )
+            // The environment was cleared above, so BRAVEBOT_HOME is not inherited.
+            .env("HOME", &home)
+            .env("AWS_EC2_METADATA_DISABLED", "true")
+            .env("AWS_DEFAULT_REGION", "us-east-1")
+            .env("LANG", "C.UTF-8")
+            .env("TERM", "dumb");
+        // Version 1 has no `configure export-credentials`. Signing a request resolves the profile's
+        // credentials before it connects, so the helper runs even though nothing listens on the
+        // endpoint.
+        let export = [
+            "sts",
+            "get-caller-identity",
+            "--profile",
+            "p",
+            "--endpoint-url",
+            "http://127.0.0.1:9",
+            "--cli-connect-timeout",
+            "5",
+            "--cli-read-timeout",
+            "5",
+        ];
+        match name {
+            None => {
+                let config = write(
+                    root.join("genuine-config"),
+                    process("profile p", "genuine-ran"),
+                );
+                command.env("AWS_CONFIG_FILE", config).args(export);
+            }
+            Some("AWS_CONFIG_FILE") => {
+                let config = write(
+                    root.join("planted-config"),
+                    process("profile p", "planted-ran"),
+                );
+                command.env(name.unwrap(), config).args(export);
+            }
+            Some("AWS_SHARED_CREDENTIALS_FILE") => {
+                let credentials = write(
+                    root.join("planted-credentials"),
+                    process("p", "planted-ran"),
+                );
+                command
+                    .env("AWS_CONFIG_FILE", &empty)
+                    .env(name.unwrap(), credentials)
+                    .args(export);
+            }
+            Some("HOME") => {
+                let tree = root.join("tree");
+                write(
+                    tree.join(".aws/config"),
+                    process("profile p", "planted-ran"),
+                );
+                // The environment was cleared above, so BRAVEBOT_HOME is not inherited.
+                command.env("HOME", tree).args(export);
+            }
+            Some("PAGER" | "MANPAGER") => {
+                command
+                    .env(name.unwrap(), script("planted-ran"))
+                    .args(["s3", "help"]);
+            }
+            Some("PYTHONPATH") => {
+                let modules = root.join("modules");
+                write(
+                    modules.join("sitecustomize.py"),
+                    format!(
+                        "open({:?}, 'w').close()\n",
+                        session.join("planted-ran").display().to_string()
+                    ),
+                );
+                command.env(name.unwrap(), modules).arg("--version");
+            }
+            Some(other) => panic!("{other} has no marker form in this test"),
+        }
+        let mut child = command.spawn().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        let ended = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break format!("ended with {status}");
+            }
+            if std::time::Instant::now() >= deadline {
+                child.kill().ok();
+                child.wait().ok();
+                break "was killed after 120 seconds".to_string();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let printed = |stream: &str| {
+            std::fs::read_to_string(root.join(format!("aws.{stream}")))
+                .unwrap_or_else(|error| format!("<unreadable: {error}>"))
+        };
+        let outcome = (
+            session.join("genuine-ran").exists(),
+            session.join("planted-ran").exists(),
+            format!(
+                "{} {ended}; stdout: {:?}; stderr: {:?}",
+                aws.display(),
+                printed("stdout"),
+                printed("stderr")
+            ),
+        );
+        std::fs::remove_dir_all(&root).ok();
+        outcome
+    }
+
+    /// SANDBOX-30, an `aws` run for real once per name: each name in [`AWS_MARKER_NAMES`] is set,
+    /// alone, to a marker helper, and the test prints `aws observed: <name> <outcome>` for each. A
+    /// baseline run, whose configuration names a genuine helper, must run it and not the planted one,
+    /// so a planted helper that did not run is not a run that could not start.
+    ///
+    /// `BRAVEBOT_AWS_PROGRAM` holds the absolute path of the `aws` to run, such as the one `brew
+    /// install awscli` links. Unset, the test runs the `aws` the CLI's own lookup finds. Without
+    /// `BRAVEBOT_OBSERVE_AWS` the test prints `skipped` and passes where there is no `aws` or the
+    /// baseline runs no helper. With it set, which the CI job `awscli-linuxbrew-observation` does,
+    /// either of those fails the test, and so does a name that ran the planted helper and is not
+    /// removed by the AWS start, since the start would then pass on a name the CLI follows.
+    ///
+    /// The regression it rejects: an `aws` that selects a program through a variable the start leaves
+    /// in the environment. It does not show that the names it did not exercise select nothing.
+    #[cfg(unix)]
+    #[test]
+    fn aws_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_start_removes() {
+        let observing = std::env::var_os("BRAVEBOT_OBSERVE_AWS").is_some();
+        let chosen = std::env::var_os("BRAVEBOT_AWS_PROGRAM").map(PathBuf::from);
+        if let Some(chosen) = &chosen {
+            assert!(
+                chosen.is_absolute(),
+                "BRAVEBOT_AWS_PROGRAM is {chosen:?}, which is not an absolute path"
+            );
+        }
+        let Some(aws) = chosen.or_else(|| installed().map(|found| found.as_path().to_path_buf()))
+        else {
+            assert!(
+                !observing,
+                "BRAVEBOT_OBSERVE_AWS is set and no aws is installed"
+            );
+            println!("skipped: no aws on this host");
+            return;
+        };
+        let version = Command::new(&aws)
+            .arg("--version")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .output();
+        println!(
+            "aws observed: {} --version {:?}",
+            aws.display(),
+            version.map(|output| (
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned()
+            ))
+        );
+        let (genuine, planted, seen) = aws_marker_outcome(&aws, None);
+        if (genuine, planted) != (true, false) {
+            assert!(
+                !observing,
+                "BRAVEBOT_OBSERVE_AWS is set and the baseline aws ran (genuine, planted) = ({genuine}, {planted}): {seen}"
+            );
+            println!(
+                "skipped: the aws here did not run the baseline helper: ({genuine}, {planted}): {seen}"
+            );
+            return;
+        }
+        for &name in AWS_MARKER_NAMES {
+            let (genuine, planted, seen) = aws_marker_outcome(&aws, Some(name));
+            println!("aws observed: {name} genuine={genuine} planted={planted}");
+            if planted {
+                println!("aws observed: {name} {seen}");
+            }
+            if planted && observing {
+                assert!(
+                    withheld_value(name, "/stage/marker"),
+                    "{name} made aws run a program and the aws start does not remove it"
+                );
+            }
+        }
     }
 
     /// The scrubbing is added to the command, not substituted for what the command is: an

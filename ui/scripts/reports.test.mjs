@@ -22,6 +22,7 @@ const status = (overrides) => ({
   folders: ['/work/app', '/work/lib'],
   model: 'local/test',
   definition: null,
+  definitionSource: null,
   permissionMode: 'acceptEdits',
   sandboxMode: 'workspace-write',
   sessionId: 'abc123',
@@ -47,6 +48,14 @@ test('the status names the session, where it works, its modes and what it has sp
   assert.match(lines[7], /^Spent +2 turns · 2\.4k tokens$/)
   assert.doesNotMatch(notice.body, /Agent/)
   assert.match(statusNotice(status({ title: null, sessionId: null })).body, /^Session +untitled, nothing sent yet\nDirectory/)
+})
+
+test('the Agent row says every turn runs under the agent, and that the setting chose it only where it did (ADDRESS-13)', () => {
+  const agent = (definitionSource) => statusNotice(status({ definition: 'harbour', definitionSource })).rows.filter((row) => row.label === 'Agent')
+  for (const source of ['bot', 'chosen', 'recorded']) {
+    assert.deepEqual(agent(source), [{ label: 'Agent', value: 'harbour · every turn' }], source)
+  }
+  assert.deepEqual(agent('setting'), [{ label: 'Agent', value: 'harbour · every turn, chosen by the agent setting' }])
 })
 
 test('the status says the goal and its counts, and nothing of a goal where none is set (GOAL-13)', () => {

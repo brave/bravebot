@@ -15,6 +15,7 @@
 //! sentence and nothing is sent.
 
 use crate::relay::{self, Outcome};
+use crate::rpc::{INVALID_REQUEST, PARSE_ERROR, error};
 use crate::{tools, uploads};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
@@ -26,12 +27,6 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 /// JSON-RPC's code for a method this server does not have.
 const METHOD_NOT_FOUND: i64 = -32601;
-
-/// JSON-RPC's code for JSON that is not a request object.
-const INVALID_REQUEST: i64 = -32600;
-
-/// JSON-RPC's code for a line that is not JSON.
-const PARSE_ERROR: i64 = -32700;
 
 /// Serves requests from `input` until it ends, relaying each tool call through the socket in
 /// `directory`. `group` is the group of tools the server is started for, or `None` for every tool.
@@ -48,7 +43,7 @@ pub fn run(
         }
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(request) => answer(directory, group, &request),
-            Err(_) => Some(error(Value::Null, PARSE_ERROR, "not JSON")),
+            Err(_) => Some(error(&Value::Null, PARSE_ERROR, "not JSON")),
         };
         if let Some(reply) = reply {
             writeln!(output, "{reply}")?;
@@ -63,7 +58,7 @@ pub fn run(
 /// JSON that is not an object is no request at all, and is answered with an error under no id.
 fn answer(directory: &Path, group: Option<&str>, request: &Value) -> Option<Value> {
     if !request.is_object() {
-        return Some(error(Value::Null, INVALID_REQUEST, "not a request"));
+        return Some(error(&Value::Null, INVALID_REQUEST, "not a request"));
     }
     let id = request.get("id")?.clone();
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
@@ -76,7 +71,7 @@ fn answer(directory: &Path, group: Option<&str>, request: &Value) -> Option<Valu
         "ping" => json!({}),
         "tools/list" => tools::list(group),
         "tools/call" => call(directory, group, request.get("params")),
-        _ => return Some(error(id, METHOD_NOT_FOUND, "no such method")),
+        _ => return Some(error(&id, METHOD_NOT_FOUND, "no such method")),
     };
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
@@ -148,11 +143,6 @@ fn picture(result: &Value) -> Value {
 /// A tool result that is a failure, which a client reports rather than reading as an answer.
 fn failed(why: &str) -> Value {
     json!({"content": [{"type": "text", "text": why}], "isError": true})
-}
-
-/// A JSON-RPC error reply.
-fn error(id: Value, code: i64, message: &str) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
 #[cfg(test)]

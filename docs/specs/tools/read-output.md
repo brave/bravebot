@@ -59,6 +59,11 @@ asked with `read` ([RUN-22](run.md#RUN-22)). It is this release, through the sam
 endorsement, the same new value and the same trail entry, a round before a `read_output` call would
 have made it. Where a check makes it, the check is made at the run and nobody is asked.
 
+A front end that draws a finished run's output under the call (an editor over ACP, [ACP-12](../acp.md#ACP-12))
+is sent the lines the engine keeps for the terminal's own view, behind the margin. That is a release
+for a screen and not this one: the planner is told nothing more by it, and the slot's label is not
+changed. The lines are the ones the terminal draws, and are released once for both.
+
 Only output from `run` can be read this way. A file's worth is the trust map's answer, and a second
 route to it would be a way to disagree with the first.
 

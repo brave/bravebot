@@ -1580,3 +1580,66 @@ fn an_answer_to_show_a_file_does_not_cover_the_file_by_that_name_after_moving() 
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// MODE-15, INPUT-21: Shift-Tab reaches accepting runs after auto only where the sandbox mode is
+/// `off`, and walks past it to bypassing. Under the default sandbox mode the ladder is asking,
+/// accepting edits, planning, auto and bypassing. The faults it rejects are the rung offered under
+/// a confining sandbox mode and the rung missing under `off`.
+#[test]
+fn shift_tab_reaches_accepting_runs_only_where_the_sandbox_is_off() {
+    use bravebot_agent::PermissionMode::*;
+    let walked = |session: &mut Session| {
+        (0..6)
+            .map(|_| {
+                handle_key(session, shift(KeyCode::Tab));
+                session.permission_mode()
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut off = Session::new("none");
+    off.set_sandbox_mode(bravebot_sandbox::SandboxMode::Off);
+    assert_eq!(
+        walked(&mut off),
+        [AcceptEdits, Plan, Auto, AcceptRuns, Bypass, Ask]
+    );
+    let mut confined = Session::new("none");
+    assert_ne!(confined.sandbox_mode(), bravebot_sandbox::SandboxMode::Off);
+    assert_eq!(
+        walked(&mut confined),
+        [AcceptEdits, Plan, Auto, Bypass, Ask, AcceptEdits]
+    );
+}
+
+/// MODE-15, SANDBOX-22: moving the sandbox mode away from `off` takes a session accepting runs
+/// back to asking and says so, since the mode would answer nothing there and the line under the box
+/// would still name it. A move to `off` and a move while in another mode leave the mode alone. The
+/// fault it rejects is a session left named as accepting runs while every line it starts is put to
+/// the person, or the move made silently.
+#[test]
+fn a_sandbox_mode_that_confines_takes_accepting_runs_back_to_asking() {
+    use bravebot_agent::PermissionMode;
+    use bravebot_sandbox::SandboxMode;
+    let said = t!(session_accept_runs_left_for_the_sandbox);
+    let mut session = Session::new("none");
+    session.set_sandbox_mode(SandboxMode::Off);
+    for _ in 0..4 {
+        session.cycle_permission_mode();
+    }
+    assert_eq!(session.permission_mode(), PermissionMode::AcceptRuns);
+    let held_by_the_turn = session.live_permission_mode();
+    session.set_sandbox_mode(SandboxMode::Off);
+    assert_eq!(session.permission_mode(), PermissionMode::AcceptRuns);
+
+    session.set_sandbox_mode(SandboxMode::WorkspaceWrite);
+    assert_eq!(session.permission_mode(), PermissionMode::Ask);
+    assert_eq!(held_by_the_turn.get(), PermissionMode::Ask);
+    assert_eq!(last_note(&session), crate::render::printable(said));
+
+    let mut auto = Session::new("none");
+    auto.set_sandbox_mode(SandboxMode::Off);
+    for _ in 0..3 {
+        auto.cycle_permission_mode();
+    }
+    auto.set_sandbox_mode(SandboxMode::Strict);
+    assert_eq!(auto.permission_mode(), PermissionMode::Auto);
+}

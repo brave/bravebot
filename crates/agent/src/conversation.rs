@@ -506,6 +506,13 @@ pub struct Conversation {
     /// Carried byte for byte and put back after the summary (COMPACT-19). The task is the public
     /// text the kernel gave the delegate, so it comes back at the label of the context it came from.
     carried_task: Option<String>,
+    /// Where a delegate's brief is: the driver's message ahead of the task that says its kind, its
+    /// limits and the tools it cannot call. Recorded by the turn from the fact that it is a
+    /// delegate's that shares its parent's system prompt. Not part of a [`Snapshot`].
+    brief_at: Option<usize>,
+    /// A delegate's brief, once a compaction took the message holding it out of the request, carried
+    /// byte for byte as the task is (COMPACT-19).
+    carried_brief: Option<String>,
     /// Where the turn now running put the end of its opening: what it read for the prompt, and the
     /// prompt. A position in `messages`, so a compaction that moves them clears it.
     opening_end: Option<usize>,
@@ -570,6 +577,9 @@ pub struct Conversation {
     /// Whether the person has been told that a turn summarised because retrieval could not run,
     /// since retrieval last worked (RETRIEVE-7). Not part of a [`Snapshot`]: once per session.
     recall_fallback_said: bool,
+    /// Whether `load_skill` is offered on the current turn, used when carrying cut skills
+    /// across compaction or trimming (TOOL-6).
+    load_skill_offered: bool,
 }
 
 /// A window of a file as `read_file` showed it, for telling a repeat of the same read from a new one.
@@ -661,6 +671,8 @@ impl Conversation {
             carried_task_list: None,
             task_at: None,
             carried_task: None,
+            brief_at: None,
+            carried_brief: None,
             opening_end: None,
             masked_before: 0,
             skills_overview_said: false,
@@ -672,6 +684,7 @@ impl Conversation {
             left_out: 0,
             pinned: Vec::new(),
             prompt_at: None,
+            load_skill_offered: true,
             recall_fallback_said: false,
         }
     }
@@ -944,6 +957,15 @@ impl Conversation {
     pub fn task_given(&mut self) {
         self.task_at = self.messages.len().checked_sub(1);
         self.carried_task = None;
+    }
+
+    /// Record that the message just pushed is a delegate's brief, which a compaction sends again
+    /// with its task (COMPACT-19).
+    ///
+    /// Called by the turn from the fact that the delegate shares its parent's system prompt.
+    pub fn brief_given(&mut self) {
+        self.brief_at = self.messages.len().checked_sub(1);
+        self.carried_brief = None;
     }
 
     /// Record how many tasks the planner's latest list leaves open, as the kernel counted them
@@ -1225,7 +1247,10 @@ impl Conversation {
             .count();
         let carried = self.skills_to_carry(cut, Gone::Summarised);
         let task = self.task_to_carry(cut).or(self.carried_task.as_deref());
-        if given_up < kept + carried.len() + usize::from(task.is_some()) {
+        let brief = self.brief_to_carry(cut).or(self.carried_brief.as_deref());
+        if given_up
+            < kept + carried.len() + usize::from(task.is_some()) + usize::from(brief.is_some())
+        {
             return None;
         }
 
@@ -1241,7 +1266,8 @@ impl Conversation {
             .map(|index| self.sent_bytes(index))
             .chain(carried.iter().map(stored_bytes))
             .sum::<usize>()
-            + task.map_or(0, str::len);
+            + task.map_or(0, str::len)
+            + brief.map_or(0, str::len);
         (freed >= retained).then_some(cut)
     }
 
@@ -1250,6 +1276,16 @@ impl Conversation {
     /// Found from the position the turn recorded and from nothing the task says.
     fn task_to_carry(&self, boundary: usize) -> Option<&str> {
         self.task_at
+            .filter(|&at| at < boundary)
+            .and_then(|at| self.messages.get(at))
+            .and_then(|stored| stored.message.content.as_text())
+    }
+
+    /// A delegate's brief, when a cut at `boundary` would take it out of the request.
+    ///
+    /// Found from the position the turn recorded and from nothing the brief says.
+    fn brief_to_carry(&self, boundary: usize) -> Option<&str> {
+        self.brief_at
             .filter(|&at| at < boundary)
             .and_then(|at| self.messages.get(at))
             .and_then(|stored| stored.message.content.as_text())
@@ -1312,7 +1348,14 @@ impl Conversation {
             // other words, and the rest of one cut short is the person's to ask for again.
             let named = matches!(stored.composed, Some(Composed::SkillNamed { .. }));
             carried.push(Stored {
-                message: Arc::new(Message::user(kept_skill(name, shown, cut, named, gone))),
+                message: Arc::new(Message::user(kept_skill(
+                    name,
+                    shown,
+                    cut,
+                    named,
+                    gone,
+                    self.load_skill_offered,
+                ))),
                 composed: Some(Composed::SkillKept { name: name.clone() }),
                 address: None,
                 source: stored.source.clone(),
@@ -1593,6 +1636,7 @@ impl Conversation {
         };
         for position in [
             &mut self.task_at,
+            &mut self.brief_at,
             &mut self.task_list,
             &mut self.prompt_at,
             &mut self.scratch_at,
@@ -1779,6 +1823,7 @@ impl Conversation {
             return Vec::new();
         }
         let task = self.task_to_carry(cut).or(self.carried_task.as_deref());
+        let brief = self.brief_to_carry(cut).or(self.carried_brief.as_deref());
         let list = match self.task_list {
             Some(at) if at < cut => self.messages[at].message.content.as_text(),
             Some(_) => None,
@@ -1790,8 +1835,12 @@ impl Conversation {
             None => self.carried_scratch.as_deref(),
         };
         let mut pinned = Vec::new();
-        if task.is_some() || list.is_some() || scratch.is_some() {
+        if task.is_some() || brief.is_some() || list.is_some() || scratch.is_some() {
             let mut note = PINNED_PREFIX.to_string();
+            if let Some(brief) = brief {
+                note.push_str("\n\nWhat you were told about yourself, word for word:\n");
+                note.push_str(brief);
+            }
             if let Some(task) = task {
                 note.push_str("\n\nThe task you were given, word for word:\n");
                 note.push_str(task);
@@ -1851,6 +1900,18 @@ impl Conversation {
             Some(at) => self.task_at = Some(at - boundary + 1 + carried.len()),
             None => {}
         }
+        match self.brief_at {
+            Some(at) if at < boundary => {
+                self.carried_brief = self.messages[at]
+                    .message
+                    .content
+                    .as_text()
+                    .map(str::to_string);
+                self.brief_at = None;
+            }
+            Some(at) => self.brief_at = Some(at - boundary + 1 + carried.len()),
+            None => {}
+        }
         // Before the drain, while the message is still there to copy. Only a list the cut takes
         // is carried: one in the kept part is sent word for word already, and would be sent twice.
         match self.task_list {
@@ -1902,6 +1963,10 @@ impl Conversation {
         if let Some(live) = self.live_references() {
             note.push_str("\n\n");
             note.push_str(&live);
+        }
+        if let Some(brief) = &self.carried_brief {
+            note.push_str("\n\nWhat you were told about yourself, word for word:\n");
+            note.push_str(brief);
         }
         if let Some(task) = &self.carried_task {
             note.push_str("\n\nThe task you were given, word for word:\n");
@@ -2295,6 +2360,8 @@ impl Conversation {
             carried_task_list: None,
             task_at: None,
             carried_task: None,
+            brief_at: None,
+            carried_brief: None,
             opening_end: None,
             masked_before: 0,
             skills_overview_said: false,
@@ -2306,8 +2373,14 @@ impl Conversation {
             left_out: snapshot.left_out,
             pinned,
             prompt_at: None,
+            load_skill_offered: true,
             recall_fallback_said: false,
         }
+    }
+
+    /// Record whether `load_skill` is offered on the current turn (TOOL-6).
+    pub fn set_load_skill_offered(&mut self, offered: bool) {
+        self.load_skill_offered = offered;
     }
 
     /// The exchange, for an interface that wants to show what was said.
@@ -2525,20 +2598,32 @@ fn within(text: &str, limit: usize) -> (&str, bool) {
 /// A skill the planner loaded is its own to read again with `load_skill`. One the person named is
 /// not offered to it, so it is told the instructions are for the line that named it and that only the
 /// person can have the rest loaded again.
-fn kept_skill(name: &str, body: &str, cut: bool, named: bool, gone: Gone) -> String {
+fn kept_skill(
+    name: &str,
+    body: &str,
+    cut: bool,
+    named: bool,
+    gone: Gone,
+    load_skill_offered: bool,
+) -> String {
     let gone = match gone {
         Gone::Summarised => "are summarised above",
         Gone::NoLongerSent => "are no longer sent",
     };
-    let ending = match (cut, named) {
-        (false, _) => String::new(),
-        (true, false) => format!(
+    let ending = match (cut, named, load_skill_offered) {
+        (false, _, _) => String::new(),
+        (true, false, true) => format!(
             "\n\nThe rest of this skill was left out to keep the request short. Call load_skill \
              with the name {name} to read all of it."
         ),
-        (true, true) => "\n\nThe rest of this skill was left out to keep the request short. Only \
+        (true, false, false) => {
+            "\n\nThe rest of this skill was left out to keep the request short.".to_string()
+        }
+        (true, true, _) => {
+            "\n\nThe rest of this skill was left out to keep the request short. Only \
              the user can have it loaded again, by naming it in a line they type."
-            .to_string(),
+                .to_string()
+        }
     };
     match named {
         false => format!(
@@ -7204,5 +7289,17 @@ mod tests {
         assert_eq!(snapshot.retrieval_cut, cut - 1);
         let resumed = Conversation::restored(snapshot);
         assert_eq!(request_texts(&resumed), request_texts(&conversation));
+    }
+
+    #[test]
+    fn kept_skill_names_load_skill_only_where_offered() {
+        let with_tool = kept_skill("euro", "body", true, false, Gone::Summarised, true);
+        let without_tool = kept_skill("euro", "body", true, false, Gone::Summarised, false);
+        assert!(with_tool.contains("Call load_skill"), "{with_tool}");
+        assert!(!without_tool.contains("load_skill"), "{without_tool}");
+        assert!(
+            without_tool.contains("left out to keep the request short"),
+            "{without_tool}"
+        );
     }
 }

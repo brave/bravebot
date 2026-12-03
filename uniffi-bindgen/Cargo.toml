@@ -1,0 +1,42 @@
+[package]
+name = "bravebot-uniffi-bindgen"
+description = "Generates, from a built library, the Kotlin and Swift code the phone apps call the session client through; a build tool that no app links"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MPL-2.0"
+publish = false
+
+# A workspace of its own, as fuzz/ is, so no build of the root workspace compiles this program or
+# what it depends on: not a release, whose build environment holds the release keys, and not a
+# whole-workspace build, whose feature unification would carry this program's features into the
+# crates that ship.
+[workspace]
+
+# A workspace of its own is not read by the root's tests of LAYER-4, so the package forbids unsafe
+# code here as well as at its root, and every build of it, as `make check-mobile`'s, enforces it.
+[lints.rust]
+unsafe_code = "forbid"
+
+# The same table as the root workspace's `[workspace.lints.clippy]`, which a package in a workspace
+# of its own cannot inherit. `contrib/check-fuzz-lints.py --fuzz uniffi-bindgen/Cargo.toml` fails
+# when the two drift apart.
+[lints.clippy]
+unwrap_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unused_async = "deny"
+large_futures = "deny"
+future_not_send = "deny"
+let_underscore_future = "deny"
+rc_mutex = "deny"
+mutex_atomic = "deny"
+allow_attributes_without_reason = "deny"
+
+[dependencies]
+# UniFFI's generator, run on a developer's machine or in CI. Its templates, its binary parser and
+# its command line are in this program alone: the library a phone app links depends on `uniffi`
+# without the `cli` feature, which leaves all of them out. The version is pinned exactly, since
+# the generator has to be the release of the library it reads.
+uniffi = { version = "=0.33.0", features = ["cli"] }

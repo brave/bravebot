@@ -22,7 +22,7 @@ guards:
       - crates/agent/src/tools.rs: 32
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/turn.rs: 1
-      - crates/agent/src/workspace.rs: 19
+      - crates/agent/src/workspace.rs: 20
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/workspace.rs: 47
       - crates/aichat/src/anthropic.rs: 6
@@ -88,7 +88,7 @@ guards:
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
       - crates/agent/src/styles.rs: 1
-      - crates/agent/src/tools.rs: 16
+      - crates/agent/src/tools.rs: 17
       - crates/agent/src/tools/tests/activity.rs: 3
       - crates/agent/src/tools/tests/editing.rs: 9
       - crates/agent/src/tools/tests/todos.rs: 1
@@ -98,6 +98,7 @@ guards:
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/turn.rs: 2
+      - crates/agent/tests/trust_fold_volume.rs: 1
       - crates/agent/tests/workspace.rs: 330
       - crates/core/src/policy.rs: 32
       - crates/core/src/value.rs: 3
@@ -181,7 +182,7 @@ guards:
       - crates/core/src/policy.rs: 7
   - symbol: Policy::render_pair_in_place
     sites:
-      - crates/agent/src/tools.rs: 1
+      - crates/agent/src/tools.rs: 2
       - crates/core/src/policy.rs: 1
   - symbol: note_for
     sites:
@@ -787,7 +788,7 @@ and the content has no say in it.
 | what a session fetched with a tool of what a person held out in the browser, a selection, a link or a tab | untrusted and private, as any part of a server's tool result is. Holding it out gives the bytes no label: they are the page's whichever hand selected them, a selection includes the text the page hides, and the extension that keeps them is not the driver ([BROWSER-39](browser.md#BROWSER-39)) | `verified-by: bravebot_agent::browser_group_servers::what_a_person_held_out_in_the_browser_is_a_reference_and_the_planner_never_holds_it` `verified-by: bravebot_agent::browser_group_servers::an_item_held_out_reaches_the_planner_only_when_a_person_has_read_it_and_every_call_after_is_put_to_the_person` |
 | a picture or a PDF `vet_content` let through | trusted and private, from `Policy::promote_vetted_picture`, on the endorsement that let it through, as promoted text is, and the slot keeps what it had; it goes to the planner in a message of its own rather than joining the user's, so it takes a label where a paste takes none | `verified-by: bravebot_core::policy::a_picture_is_promoted_once_by_any_endorsement_and_attached_as_itself` |
 | a picture pasted at the keyboard | none, because it joins the user's own message, which carries none either, so it is recorded instead | `verified-by: bravebot_core::policy::a_pasted_image_is_recorded_in_the_audit_trail` |
-| pasted text | none, for the same reason, but with the characters a terminal draws as nothing taken out first and counted on the screen ([PASTE-10](pasting.md#PASTE-10)): a character map that reads no meaning from the text and decides no effect | `verified-by: bravebot_tui::state::a_paste_loses_the_characters_a_terminal_draws_as_nothing_and_says_how_many` |
+| pasted text | none, for the same reason, but with the characters a terminal draws as nothing taken out first and counted on the screen ([PASTE-10](pasting.md#PASTE-10)): a character map that reads no meaning from the text and decides no effect | `verified-by: bravebot_tui::state::tests::a_paste_loses_the_characters_a_terminal_draws_as_nothing_and_says_how_many` |
 | a prompt typed while a turn is running | none, for the same reason, and recorded the same way | `verified-by: bravebot_core::policy::an_interjection_is_recorded_in_the_audit_trail` |
 | a line sent while a turn is running on an input channel the person vouched for with `--trust-input-lines` | none, for the reason a typed line gets none: the flag the person typed is the vouching, and the trail records it as that and not as typed ([CLI-36](cli.md#CLI-36)) | `verified-by: bravebot_core::policy::a_vouched_line_is_recorded_as_that_and_does_not_lower_the_context` `verified-by: bravebot_agent::turn::a_line_from_a_vouched_channel_is_recorded_as_vouched_for_and_not_as_typed` |
 | the words of an `answer` line to a question of one prompt, on an input channel the person vouched for with `--trust-input-lines` | trusted and private, as an answer a person typed is, because the flag the person typed is the vouching. The trail records it as words from a vouched channel and not as typed, and a position among the choices the planner offered is recorded as neither. A channel nobody vouched for has its words refused ([CLI-36](cli.md#CLI-36)) | `verified-by: bravebot_agent::tools::tests::questions::words_from_a_vouched_channel_are_recorded_as_that_and_a_position_is_not` `verified-by: bravebot_cli::running::words_are_refused_on_a_channel_nobody_vouched_for` |
@@ -1465,8 +1466,8 @@ arrives at all.
 
   Nothing a device sends reaches a turn, a prompt or a tool, and no byte of it reaches the planner.
   A branch in the listener on any other byte of a connection, or a service that gives a device a way
-  to a session before the scope check and the destination policy of stage 6 exist, is a violation
-  and not one of these four.
+  to a session without the host's scope check and its policy of what a device is sent
+  ([local-host.md](local-host.md)), is a violation and not one of these four.
 
 - **A bounded listing's counts of the files and the subdirectories left out of each directory it
   cut are not one of the eleven.** A listing with a depth takes at most 200 files and at most 200
@@ -1637,3 +1638,15 @@ arrives at all.
   names match a pattern it chose. The count is a number and the bound is fixed, so the comparison
   with 100 is the only decision the driver takes from it. Quoting the pattern passes it to the
   program unmatched and is not refused.
+
+- **The goal gate has a second consumer, the rubric judge of `skill eval`.** `turn::goal` is
+  called by the goal judge of a session and by `judge_rubrics` in `crates/cli/src/skill_eval.rs`
+  ([SKILLEVAL-7](skill-evals.md#SKILLEVAL-7)). Both read the judge's reply only as a `Verdict`
+  the gate released ([GOAL-5](goal.md#GOAL-5)). A run that read a file nobody vouched for gives
+  the judge a reference to it and not its bytes, the request has no tools, and where the exchange
+  had met untrusted content the verdict comes back quarantined and the rubric has no result. The
+  case file's rubric is read through its skill's trust. The driver branches on the `Verdict`
+  variants the gate released and on the `Rubric` enum built from them: it passes a rubric where at
+  least two of the three released verdicts are a pass, and it counts a rubric with a withheld
+  verdict apart from one with no verdict because the request was denied or failed. It reads the
+  text of neither.

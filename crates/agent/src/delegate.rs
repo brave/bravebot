@@ -444,6 +444,27 @@ pub fn prompt_for(
     processors: Processors,
     has_token_budget: bool,
 ) -> String {
+    prompt_for_beside(
+        held,
+        standing_instruction,
+        memory,
+        may_delegate,
+        processors,
+        has_token_budget,
+        crate::tools::Beside::every(),
+    )
+}
+
+/// As [`prompt_for`], naming tools in `PLANNING` only where `beside` says they are offered (TOOL-6).
+pub fn prompt_for_beside(
+    held: &CapabilitySet,
+    standing_instruction: &str,
+    memory: &str,
+    may_delegate: bool,
+    processors: Processors,
+    has_token_budget: bool,
+    beside: crate::tools::Beside,
+) -> String {
     let delegating = if may_delegate {
         MAY_DELEGATE
     } else {
@@ -452,9 +473,72 @@ pub fn prompt_for(
     let budgeted = if has_token_budget { BUDGETED } else { "" };
     format!(
         "{DELEGATED}{budgeted}{delegating}{NO_FETCH}{}{}{memory}{}",
-        turn::PLANNING,
+        turn::planning(beside),
         standing(standing_instruction),
         limits(held, processors)
+    )
+}
+
+/// What a delegate is told about itself in the first message it reads.
+///
+/// Says it is not whatever agent the system text describes, so a definition's or a skill's role
+/// there is not taken for its own.
+const NOT_THE_ADDRESSED_ROLE: &str = "\n\n\
+You are a delegate working on the task that follows, and not the agent of any definition, skill or \
+role that the system text describes: that text was written for the agent that started you. What \
+applies to you is this message and the tools you can call.";
+
+/// What a delegate is told about the built-in tools in its list that it cannot call.
+///
+/// A server's tool (`mcp__` prefix) is left out: dispatch lets through a server tool that the
+/// delegate's own offer holds and refuses the rest as no such tool, so naming one here would
+/// say something the delegate's own list already settles.
+fn cannot_call(names: &[String]) -> String {
+    let names: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !name.starts_with("mcp__"))
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nThese tools are in your tool list and you cannot call them. A call to one is \
+         refused: {}.",
+        listed(&names)
+    )
+}
+
+/// The first message of a delegate that shares its parent's system prompt and tool list.
+///
+/// What [`prompt_for`] put in the system prompt, in the order a delegate reads it: its kind, whether
+/// it may delegate, its budget, who it is, the definition's body, where its memory is and then what
+/// it holds, with the tools it cannot call after that. The limits come after the body so a body
+/// cannot displace them. The task follows in a message of its own.
+///
+/// **The planner still writes no word of this.** Every input is the driver's: the held
+/// capabilities, the definition's body and memory, where the delegate sits and the built-in tool
+/// names the driver computed from the delegate's kind.
+pub fn brief_for(
+    held: &CapabilitySet,
+    standing_instruction: &str,
+    memory: &str,
+    may_delegate: bool,
+    processors: Processors,
+    has_token_budget: bool,
+    cannot_call_names: &[String],
+) -> String {
+    let delegating = if may_delegate {
+        MAY_DELEGATE
+    } else {
+        MAY_NOT_DELEGATE
+    };
+    let budgeted = if has_token_budget { BUDGETED } else { "" };
+    format!(
+        "{DELEGATED}{delegating}{budgeted}{NO_FETCH}{NOT_THE_ADDRESSED_ROLE}{}{memory}{}{}",
+        standing(standing_instruction),
+        limits(held, processors),
+        cannot_call(cannot_call_names)
     )
 }
 
@@ -561,6 +645,11 @@ pub struct Seeded {
     /// [`Task::every_tool_in_full`](crate::turn::Task::every_tool_in_full) here, as a delegate takes
     /// that turn's deadlines and confinement. A flag the caller chose and no byte of anything read.
     pub every_tool_in_full: bool,
+    /// The parent turn's tool list and system prompt, taken when the call started this delegate,
+    /// with the kept facts left out of the prompt. `None` from [`seed`]; the turn that starts it
+    /// sets them so the delegate's request begins with the bytes its parent's did (DELEGATE-35).
+    /// Copied from the parent's own lists, never from anything read.
+    pub inherited: Option<crate::turn::Inherited>,
 }
 
 /// How long a delegate waits for the first delegate of its call to have its first request
@@ -760,6 +849,7 @@ pub fn seed<S: Sink>(
         context: bravebot_core::label::Integrity::Trusted,
         first_request: None,
         every_tool_in_full: false,
+        inherited: None,
     }
 }
 
@@ -960,6 +1050,7 @@ pub fn run(
 
     task.file_authority = Some(seeded.file_authority.clone());
     task.every_tool_in_full = seeded.every_tool_in_full;
+    task.inherited = seeded.inherited.clone();
 
     // Its own, and it dies here. A reference minted inside a delegate names nothing once it has
     // gone, which is what makes "nothing but the report crosses back" a fact about the data rather

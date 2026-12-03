@@ -13,6 +13,7 @@ governs:
   - crates/browser/src/paths.rs
   - crates/browser/src/profile.rs
   - crates/browser/src/relay.rs
+  - crates/browser/src/rpc.rs
   - crates/browser/src/server.rs
   - crates/browser/src/tools.rs
   - crates/browser/src/uploads.rs
@@ -338,7 +339,10 @@ Several BraveBot sessions may be connected to one native host at once. The host 
 an id unique across its connections before sending it to the extension, and hands each reply back
 only on the connection the request came in on, with the id that connection used. A connection that
 does not take a line the host writes it within 5 seconds, a reply or an error, is closed, and the
-replies after it go on to theirs.
+replies after it go on to theirs. The host's thread reading a connection waits at most a quarter of
+a second at a time and looks, each time, at whether the connection is still one the host serves, so
+a closed connection's thread ends though nothing wakes its read. A line partly read when a wait
+passes is kept and completed by the next read.
 
 **Why.** There is one extension and one native messaging port. Two sessions each numbering requests
 from 1 would otherwise receive each other's replies. The host hands replies over on one thread in
@@ -349,6 +353,8 @@ later reply to every other session.
 `verified-by: bravebot_browser::relay::a_peer_that_stops_reading_holds_up_no_other_session`
 `verified-by: bravebot_browser::relay::a_peer_that_sends_lines_and_does_not_read_is_closed`
 `verified-by: bravebot_browser::host::a_peer_has_five_seconds_to_take_a_line`
+`verified-by: bravebot_browser::host::a_peer_the_host_stopped_serving_ends_though_nothing_wakes_its_read`
+`verified-by: bravebot_browser::lines::a_line_cut_by_a_wait_is_completed_by_the_next_read`
 
 <a id="BROWSER-8"></a>
 ### BROWSER-8: no message to the extension exceeds the platform limit
@@ -399,6 +405,12 @@ extension the host now serves, the one named or the one in `extension/`, and its
 an id is recorded in place of the one before, so running it again to print declarations without
 the id records the extension in `extension/`.
 
+The manifest is staged in the manifest directory as a file created exclusively under a name with 32
+random hexadecimal digits, written, and renamed over `com.brave.bravebot.json`, so a link planted
+at a name the process number would give is never written through and a reader never sees half of
+the manifest. A staged file left by a failed write or rename is removed. The relay links no
+workspace crate, so it holds its own copy of the creation ([STATE-1](state-directory.md#STATE-1)).
+
 **Why.** On macOS Brave reads Chrome's location rather than its own, so a manifest in a Brave
 directory there is never read. Chrome reads the same file, and `allowed_origins` is what keeps
 Chrome from starting the host for anything but our extension. On Linux the location is under
@@ -416,6 +428,10 @@ directory of its own finds the same manifest ([BROWSER-36](#BROWSER-36)).
 `verified-by: bravebot_browser::install::install_refuses_words_it_does_not_take`
 `verified-by: bravebot_browser::install::the_manifest_goes_where_brave_reads_it`
 `verified-by: bravebot_browser::install::an_extension_id_is_32_letters_from_a_to_p`
+`verified-by: bravebot_browser::install::a_manifest_is_not_written_through_a_link_at_a_name_from_the_process_number`
+`verified-by: bravebot_browser::install::a_failed_replacement_leaves_no_staged_file`
+`verified-by: bravebot_browser::install::a_taken_staged_name_is_replaced_by_another_up_to_a_bound`
+`verified-by: bravebot_browser::install::a_staged_name_is_not_derived_from_the_process_number`
 
 <a id="BROWSER-10"></a>
 ### BROWSER-10: the tool list is fixed, and a tool not on it is refused
@@ -751,7 +767,7 @@ first of them may be in another window or hold other work than the one they mean
 `verified-by: bravebot_mcp::stdio::a_tool_result_is_labelled_untrusted_and_private`
 `verified-by: bravebot_core::policy::untrusted_content_is_presented_as_a_reference`
 `verified-by: bravebot_core::reference::a_quarantined_presentation_shows_no_content`
-`verified-by: bravebot_tui::render::quarantined_content_is_shown_and_marked_on_every_line`
+`verified-by: bravebot_tui::render::tests::quarantined_content_is_shown_and_marked_on_every_line`
 `verified-by: bravebot_agent::turn::quarantined_content_reaches_the_person_and_not_the_planner`
 `verified-by: by-construction (extension/tests/tools.test.mjs uses tabs and frames with distinct ids, URLs and text to assert exact tab and frame selection, each navigation check and refusal, the text bound, and that a URL no tab or unique frame is at reaches no script, that a URL at which two or three tabs are open fails for each tool that names a tab, giving the number and nothing of the tabs and reaching no script, frame, window or tab API, that a tool given a URL is in the table of those tests or in the list of tools that name no open tab, and that a URL one tab is at still names it beside tabs at URLs that only resemble it, and, for the links and forms, that a tab at an address that is not HTTP or HTTPS is refused before a tab is looked for, that only the web links of the one tab asked for are listed with their text collapsed and cut, that closed and open shadow roots are entered and an open one still is without chrome.dom, that each field is listed with its name and type and no value is read, whether a field is in a form or not, that a name and the list are cut at the limits, and that a page that cannot be read, gave nothing or moved reaches no result; make check-extension runs it, and check-ui-build depends on that target, so the Front end CI job runs it on every change the classifier gives the ui area, which a change under extension/ is)`
 
@@ -1413,7 +1429,7 @@ approve.
 `verified-by: bravebot_core::browser_group_aliases::a_worker_naming_one_group_holds_that_groups_server_and_no_other`
 `verified-by: bravebot_core::browser_group_aliases::a_reader_or_a_checker_naming_a_group_holds_no_server`
 `verified-by: bravebot_agent::browser_group_servers::several_groups_are_deferred_by_their_combined_size_and_one_loads_alone`
-`verified-by: bravebot_agent::browser_group_servers::a_worker_whose_definition_names_one_group_is_offered_only_that_groups_tools`
+`verified-by: bravebot_agent::browser_group_servers::a_worker_whose_definition_names_one_group_is_sent_its_parents_list`
 `verified-by: bravebot_agent::browser_group_servers::answer_two_given_for_one_group_stops_the_question_for_that_group_only`
 
 <a id="BROWSER-22"></a>

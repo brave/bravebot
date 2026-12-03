@@ -176,15 +176,15 @@ fn a_stored_conversation_recounts_to_what_a_person_said() {
     assert!(text.contains(&"second answer"));
 }
 
-/// ADDRESS-3: the desktop addresses no definition, so a terminal session started under one and
-/// resumed here writes a record that no longer names it. The terminal would otherwise resume the
-/// desktop's turns as the definition's.
+/// ADDRESS-3: the desktop follows the definition a session was started under, so a terminal session
+/// started under one and resumed here writes a record that still names it. Without the name the
+/// terminal would resume the session with its whole reach.
 #[test]
-fn resuming_a_session_started_under_a_definition_stops_recording_it() {
+fn resuming_a_session_started_under_a_definition_keeps_recording_it() {
     if !profile::in_isolated_profile() {
         return;
     }
-    let project = scratch("resume-drops-agent");
+    let project = scratch("resume-keeps-agent");
     let trust = TrustStore::new(&project);
     let snapshot = bravebot_agent::Conversation::new().snapshot();
     let programs = TrustedPrograms::new();
@@ -232,6 +232,7 @@ fn resuming_a_session_started_under_a_definition_stops_recording_it() {
     drop(handle);
     let mut state = bravebot_ui_bridge::running::State::resumed(&project, &record, trust.clone())
         .expect("the record is free");
+    assert_eq!(state.agent.as_deref(), Some("rule-reviewer"));
     state
         .handle
         .as_mut()
@@ -241,8 +242,9 @@ fn resuming_a_session_started_under_a_definition_stops_recording_it() {
     let reread = sessions::load(&project, &id).expect("the record should still load");
     assert_eq!(reread.turns, 2, "the turn did not land in the session");
     assert_eq!(
-        reread.agent, None,
-        "a turn taken in the desktop was recorded as the definition's"
+        reread.agent.as_deref(),
+        Some("rule-reviewer"),
+        "a save in the desktop dropped the session's definition"
     );
 }
 

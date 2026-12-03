@@ -228,7 +228,7 @@ pub(super) fn change_directory(
     *exposed = bravebot_core::credentials::Exposed::new();
     *trust = trust.rebased(
         std::path::Path::new(&bravebot_agent::workspace::key_of(&moved.root)),
-        bravebot_agent::workspace::volume_case_folding(&moved.root),
+        bravebot_agent::workspace::volume_case(&moved.root),
     );
     trust.trust(".");
     // The servers go, and LSP-5 is why: what a person approved was a server reading *that* tree,
@@ -240,6 +240,8 @@ pub(super) fn change_directory(
     session.now_in_workspace(&moved.root);
     session.adopt_repository(crate::issue_link::Repository::of(&moved.root));
     session.adopt_workspace(workspace);
+    // The project's own prompt directory is not named here: the loop settles it from this root and
+    // this map on its next pass, before the next key reaches the box (CMD-17).
     // An MCP server is not a tree's, so it stays; answer 2 is about a project, so it moves.
     if let Some(mcp) = &session.servers.session {
         mcp.now_in_workspace(&moved.root);

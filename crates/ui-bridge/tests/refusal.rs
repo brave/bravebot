@@ -97,7 +97,7 @@ fn polling_for_interjections_leaves_approval_replies_untouched() {
     harness
         .running
         .answers
-        .send(Reply::Write(Decision::Approve))
+        .send(Reply::Write(WriteDecision::approve()))
         .expect("connected");
     assert_eq!(harness.confirmer.interjection(), None);
     assert!(harness.events.lock().expect("not poisoned").is_empty());
@@ -146,7 +146,7 @@ fn an_answered_write_gets_the_answer_that_was_sent() {
                 let waiting = *running.pending.lock().expect("not poisoned");
                 if let Some(question) = waiting {
                     assert!(
-                        running.answer(question.id, Reply::Write(sent)),
+                        running.answer(question.id, Reply::Write(sent.into())),
                         "the answer should apply"
                     );
                     return;
@@ -171,15 +171,15 @@ fn an_approval_cannot_be_replayed() {
     *running.pending.lock().expect("not poisoned") = Some(a_question(1));
 
     assert!(
-        running.answer(1, Reply::Write(Decision::Approve)),
+        running.answer(1, Reply::Write(WriteDecision::approve())),
         "the first answer applies"
     );
     assert!(
-        !running.answer(1, Reply::Write(Decision::Approve)),
+        !running.answer(1, Reply::Write(WriteDecision::approve())),
         "the same approval must not apply twice"
     );
     assert!(
-        !running.answer(2, Reply::Write(Decision::Approve)),
+        !running.answer(2, Reply::Write(WriteDecision::approve())),
         "an approval must not carry to a different write"
     );
 }
@@ -264,7 +264,7 @@ fn refusing_nothing_queues_nothing() {
     let handle = std::thread::spawn(move || confirmer.confirm_write(&a_write()));
 
     let (running, id) = answerer.join().expect("answerer");
-    assert!(running.answer(id, Reply::Write(Decision::Approve)));
+    assert!(running.answer(id, Reply::Write(WriteDecision::approve())));
     assert_eq!(
         handle.join().expect("confirmer"),
         WriteDecision::approve(),
@@ -284,7 +284,7 @@ fn the_question_is_emitted_with_the_diff_and_not_the_body() {
         while std::time::Instant::now() < deadline {
             let waiting = *pending.lock().expect("not poisoned");
             if let Some(question) = waiting {
-                running.answer(question.id, Reply::Write(Decision::Reject));
+                running.answer(question.id, Reply::Write(WriteDecision::reject()));
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -395,7 +395,7 @@ fn an_answer_to_another_question_does_not_apply() {
     });
 
     assert!(
-        !running.answer(1, Reply::Write(Decision::Approve)),
+        !running.answer(1, Reply::Write(WriteDecision::approve())),
         "a write approval must not answer a waiting run"
     );
     assert!(
@@ -559,7 +559,9 @@ fn a_request_for_a_path_is_refused_with_no_card_whatever_the_window_would_say() 
     for reply in [
         Reply::Server(Decision::Approve),
         Reply::McpMove(Decision::Approve),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
     ] {
         h.running.answers.send(reply).expect("connected");
     }
@@ -661,7 +663,7 @@ fn an_mcp_question_takes_no_answer_of_another_kind() {
             local_only: false,
         });
         assert!(
-            !running.answer(1, Reply::Write(Decision::Approve)),
+            !running.answer(1, Reply::Write(WriteDecision::approve())),
             "{kind:?}"
         );
         assert!(!running.answer(1, wrong), "{kind:?}");
@@ -746,7 +748,7 @@ fn vetted_content_never_approves_itself_or_consumes_another_kind_of_reply() {
         let mut h = harness();
         h.running
             .answers
-            .send(Reply::Write(Decision::Approve))
+            .send(Reply::Write(WriteDecision::approve()))
             .unwrap();
         assert_eq!(
             h.confirmer.confirm_vetted_read(&VetRequest {
@@ -799,6 +801,7 @@ fn a_fetch() -> bravebot_agent::confirm::FetchRequest {
         host: "docs.example.com".into(),
         redirected_from: None,
         classified: Default::default(),
+        may_keep_host: false,
     }
 }
 
@@ -825,7 +828,7 @@ fn an_unanswerable_fetch_refuses() {
 #[test]
 fn a_fetch_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
-        Reply::Write(Decision::Approve),
+        Reply::Write(WriteDecision::approve()),
         Reply::Run(RunDecision::approve_always()),
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
@@ -847,7 +850,9 @@ fn a_fetch_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     let mut h = harness();
     h.running
         .answers
-        .send(Reply::Fetch(Decision::Approve))
+        .send(Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )))
         .unwrap();
     assert_eq!(h.confirmer.confirm_fetch(&a_fetch()), Decision::Approve);
 
@@ -880,7 +885,12 @@ fn an_approved_fetch_answers_no_other_question() {
             local_only: false,
         });
         assert!(
-            !running.answer(1, Reply::Fetch(Decision::Approve)),
+            !running.answer(
+                1,
+                Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+                    Decision::Approve
+                ))
+            ),
             "a fetch approval answered a waiting {kind:?}"
         );
     }
@@ -928,6 +938,7 @@ fn every_kind_of_question_is_refused_in_its_own_shape() {
         Kind::Manifest,
         Kind::Exposure,
         Kind::Host,
+        Kind::PluginHook,
         Kind::Ask,
     ] {
         let refusal = kind.refusal();
@@ -977,12 +988,14 @@ fn an_unanswerable_server_refuses() {
 #[test]
 fn a_server_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
-        Reply::Write(Decision::Approve),
+        Reply::Write(WriteDecision::approve()),
         Reply::Run(RunDecision::approve_always()),
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
         Reply::Vet(Decision::Approve),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
         Reply::Manifest(Decision::Approve),
         Reply::Exposure(Decision::Approve),
     ] {
@@ -1098,12 +1111,14 @@ fn an_unanswerable_plan_refuses() {
 #[test]
 fn a_plan_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
-        Reply::Write(Decision::Approve),
+        Reply::Write(WriteDecision::approve()),
         Reply::Run(RunDecision::approve_always()),
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
         Reply::Vet(Decision::Approve),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
         Reply::Server(Decision::Approve),
         Reply::Exposure(Decision::Approve),
     ] {
@@ -1220,12 +1235,14 @@ fn an_unanswerable_exposure_refuses() {
 #[test]
 fn an_exposure_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
-        Reply::Write(Decision::Approve),
+        Reply::Write(WriteDecision::approve()),
         Reply::Run(RunDecision::approve_always()),
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
         Reply::Vet(Decision::Approve),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
         Reply::Server(Decision::Approve),
         Reply::Manifest(Decision::Approve),
     ] {
@@ -1350,7 +1367,7 @@ fn question_numbers_are_not_reused_by_a_later_turn_of_the_same_session() {
             while std::time::Instant::now() < deadline {
                 let waiting = *running.pending.lock().expect("not poisoned");
                 if let Some(question) = waiting {
-                    running.answer(question.id, Reply::Write(Decision::Reject));
+                    running.answer(question.id, Reply::Write(WriteDecision::reject()));
                     return;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(1));
@@ -1594,9 +1611,11 @@ fn an_unanswerable_host_request_refuses() {
 #[test]
 fn a_host_request_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
-        Reply::Write(Decision::Approve),
+        Reply::Write(WriteDecision::approve()),
         Reply::Run(RunDecision::approve_always()),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
         Reply::Server(Decision::Approve),
         Reply::Exposure(Decision::Approve),
         Reply::McpMove(Decision::Approve),
@@ -1659,4 +1678,167 @@ fn a_host_answer_answers_no_other_question() {
         local_only: false,
     });
     assert!(running.answer(1, Reply::Host(Decision::Approve)));
+}
+
+fn a_hook() -> bravebot_agent::confirm::HookRequest {
+    bravebot_agent::confirm::HookRequest {
+        plugin: "formatter".into(),
+        moment: "turn-started",
+        argv: vec!["/bin/sh".into(), "a b".into()],
+        records: true,
+    }
+}
+
+/// A harness whose confirmer asks about a plugin's hooks.
+fn harness_asking_about_hooks() -> Harness {
+    let mut harness = harness();
+    harness.confirmer = harness.confirmer.asking_about_hooks(true);
+    harness
+}
+
+/// HOOK-11: only a yes to a plugin hook approves one. A yes to any other question, a no, a departed
+/// window and a cancelled turn are each a no.
+///
+/// A bridge that read a yes out of any reply would save a lasting permission to run somebody else's
+/// program on a person's word about one write.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_plugin_hook_is_put_to_the_window_and_only_its_own_yes_approves_it() {
+    for other in [
+        Reply::Write(WriteDecision::approve()),
+        Reply::Run(RunDecision::approve_always()),
+        Reply::Output(Decision::Approve),
+        Reply::Vouch(Decision::Approve),
+        Reply::Vet(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::for_the_session()),
+        Reply::Server(Decision::Approve),
+        Reply::Manifest(Decision::Approve),
+        Reply::Exposure(Decision::Approve),
+        Reply::McpServer(bravebot_agent::servers::Answer::Project),
+        Reply::McpTools(Decision::Approve),
+        Reply::McpCall(CallDecision::approve()),
+        Reply::McpMove(Decision::Approve),
+        Reply::Host(Decision::Approve),
+        Reply::Ask(Vec::new()),
+        Reply::PluginHook(Decision::Reject),
+    ] {
+        let mut h = harness_asking_about_hooks();
+        h.running.answers.send(other.clone()).unwrap();
+        assert_eq!(
+            h.confirmer.confirm_hook(&a_hook()),
+            Decision::Reject,
+            "{other:?} approved a plugin's hook"
+        );
+        assert_eq!(h.events.lock().unwrap().len(), 1, "{other:?}: not asked");
+        assert!(h.running.pending.lock().unwrap().is_none());
+    }
+
+    let mut departed = harness_asking_about_hooks();
+    drop(departed.running);
+    assert_eq!(
+        departed.confirmer.confirm_hook(&a_hook()),
+        Decision::Reject,
+        "a hook was approved on nobody's word"
+    );
+
+    // The yes is already there, so only the cancel refuses it.
+    let mut cancelled = harness_asking_about_hooks();
+    let yes = Reply::PluginHook(Decision::Approve);
+    cancelled.running.answers.send(yes.clone()).unwrap();
+    cancelled.running.cancel.cancel();
+    assert_eq!(
+        cancelled.confirmer.confirm_hook(&a_hook()),
+        Decision::Reject
+    );
+
+    let mut h = harness_asking_about_hooks();
+    h.running.answers.send(yes).unwrap();
+    assert_eq!(h.confirmer.confirm_hook(&a_hook()), Decision::Approve);
+    let events = h.events.lock().unwrap();
+    let [asked] = events.as_slice() else {
+        panic!("one question was expected, and the window was sent {events:?}");
+    };
+    assert_eq!(asked.name, "plugin-hook.request");
+    assert_eq!(asked.data["plugin"], "formatter");
+    assert_eq!(asked.data["argv"], serde_json::json!(["/bin/sh", "a b"]));
+}
+
+/// A yes lets a plugin's program run and can be saved for later sessions, so it must come from a
+/// person. With the window closed or the turn stopped, nobody is left to give one, and a question
+/// left waiting would hold the turn forever.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_plugin_hook_is_refused_by_a_close_and_by_a_cancel() {
+    for cancels in [false, true] {
+        let mut h = harness_asking_about_hooks();
+        let running = h.running;
+        let ending = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while running.pending.lock().expect("not poisoned").is_none() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the hook was never registered as pending"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            match cancels {
+                true => running.cancel.cancel(),
+                false => running.refuse_pending(),
+            }
+            running
+        });
+        assert_eq!(h.confirmer.confirm_hook(&a_hook()), Decision::Reject);
+        let running = ending.join().expect("the ender should not panic");
+        assert!(running.pending.lock().unwrap().is_none());
+    }
+}
+
+/// An editor over ACP uses this confirmer too and has no card for a hook. If asking were on by
+/// default, a plugin's program could run there on a yes nobody gave to that hook.
+#[test]
+fn a_confirmer_that_was_not_told_to_ask_about_hooks_refuses_one_unasked() {
+    let mut h = harness();
+    h.running
+        .answers
+        .send(Reply::PluginHook(Decision::Approve))
+        .unwrap();
+    assert!(!h.confirmer.can_ask_about_a_hook());
+    assert_eq!(h.confirmer.confirm_hook(&a_hook()), Decision::Reject);
+    assert!(h.events.lock().unwrap().is_empty());
+}
+
+/// A plugin-hook answer settles a waiting hook question and no other.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plugin_hook_answer_answers_no_other_question() {
+    let harness = harness();
+    let running = harness.running;
+
+    for kind in [
+        Kind::Write,
+        Kind::Run,
+        Kind::Fetch,
+        Kind::Server,
+        Kind::McpCall,
+        Kind::Host,
+    ] {
+        *running.pending.lock().expect("not poisoned") = Some(Question {
+            id: 1,
+            kind,
+            local_only: false,
+        });
+        assert!(
+            !running.answer(1, Reply::PluginHook(Decision::Approve)),
+            "a hook approval answered a waiting {kind:?}"
+        );
+    }
+    *running.pending.lock().expect("not poisoned") = Some(Question {
+        id: 1,
+        kind: Kind::PluginHook,
+        local_only: false,
+    });
+    assert!(running.answer(1, Reply::PluginHook(Decision::Approve)));
 }

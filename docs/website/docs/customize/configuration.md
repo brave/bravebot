@@ -331,7 +331,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.denyRead`, `sandbox.filesystem.denyWrite` | every file's entries are kept |
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` is not read |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -375,6 +375,8 @@ repository there makes a `--settings` file beneath it a project file as well: ke
 **The project files are read from the directory you started bravebot in, and from no directory above
 it.** Searching upward would make what configures a session depend on which directory you happened to
 change into, and the file it found could sit above the thing you are working on.
+
+## The keys a settings file reads
 
 These keys are read, and anything else in the file is ignored rather than refused, and named by
 `bravebot doctor` with the file that set it:
@@ -420,6 +422,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `awaySummaryEnabled` | whether a session is recapped by itself after you have been away ([below](#awaysummaryenabled)) |
 | `awaySummaryIdleSeconds` | how long after a turn finishes the automatic recap waits ([below](#awaysummaryidleseconds)) |
 | `askIdleSeconds` | how long a question from the agent waits with no key pressed before it is closed ([below](#askidleseconds)) |
+| `acp.slashCommands` | `true` lets an editor connected through `bravebot acp` use a fixed list of slash commands ([below](#acpslashcommands)) |
 | `notificationMethod`, `notificationCondition` | how and when the terminal is told a turn ended or a question is waiting ([below](#notificationmethod-and-notificationcondition)) |
 | `suggestions` | whether the empty box offers a suggested next prompt ([below](#suggestions)) |
 | `terminalTitle` | whether the terminal's title is set to the session's name ([below](#terminaltitle)) |
@@ -439,6 +442,8 @@ A key beside those configures nothing and restricts nothing, which is worth sayi
 `sandbox` and `hooks`: a block pasted from another tool's file reads as a restriction in force and is
 not one here. `doctor` and the session as it opens name the key and the file, and never what the key
 was set to.
+
+## How the file is read and what it may name
 
 **The file is the same shape as Claude Code's `~/.claude/settings.json`**, so a block that configures
 one largely configures the other unedited. The three files resolve in the same order Claude Code's do,
@@ -499,6 +504,8 @@ variables are sent to it as a credential, and so is [`advisorModel`](#advisormod
 which model is sent the whole conversation. [`fallbackModel`](#fallbackmodel) is too, for the same reason.
 :::
 
+## Model and web search keys
+
 ### `model`
 
 ```json
@@ -539,7 +546,7 @@ Bedrock refuses a model it does not recognise, and the aichat endpoint silently 
 The model the planner may consult through the [`advisor`](../reference/tools.md#advisor) tool. With
 the key set, every session that has a planner is offered the tool. Without it, and without
 [`--advisor`](../reference/cli.md#--advisor-name), there is none. `--advisor` wins over the key for
-the run it is given to. A delegate is never offered the tool, and a `--mode manifest` run has no
+the run it is given to. A call to the tool from a delegate is refused, and a `--mode manifest` run has no
 planner to offer it to.
 
 **The key is read from `~/.bravebot/settings.json` and from the file `--settings` names, and from no
@@ -678,6 +685,8 @@ there.
 no other.** A `.bravebot/settings.json` or `.bravebot/settings.local.json` that names one is ignored and
 reported by `bravebot doctor`, so a repository you cloned cannot choose which file on your machine is
 sent to a host. The value must be an absolute path.
+
+## Planning, reference and effort keys
 
 ### `summaryModel`
 
@@ -877,6 +886,8 @@ A choice made with [`/config`](../reference/commands.md#config) outranks this fi
 somebody who has never made one. The style is a preference about the person rather than a property of
 a checkout, which is why a file in a repository is the weaker claim.
 
+## Limit, delegate, retention and idle keys
+
 ### `limit`
 
 ```json
@@ -1018,6 +1029,22 @@ since a question closed on a clock is one you were not asked.
 It closes the agent's questions in the terminal interface only. A plan to approve and a spend limit
 always wait for you, and so do questions in a session started with `--plain`, in a
 background session, and in the desktop app.
+
+### `acp.slashCommands`
+
+```json
+{ "acp": { "slashCommands": true } }
+```
+
+`true` lets an editor connected through `bravebot acp` use a fixed list of slash commands, which the
+editor shows and sends as a prompt that starts with the command. Without this key, or with `false`,
+the editor is offered none, and a prompt that starts with a slash is sent to the model as text. A
+value that is not `true` or `false` leaves it off.
+
+Only your own file and the file `--settings` names set it. A `.bravebot/settings.json` that arrived
+with a checkout is ignored and named by `bravebot doctor`, and so is the managed file's copy.
+
+## Notification, interface and mouse keys
 
 ### `notificationMethod` and `notificationCondition`
 
@@ -1190,6 +1217,8 @@ Unlike `model` and `provider`, this key is read from every settings file, so a c
 where a request goes or what is read, which is why it is not one of the keys held to your home
 directory.
 
+## Update, crash report, usage ping and run keys
+
 ### `updateCheck`
 
 ```json
@@ -1299,6 +1328,8 @@ Lists of paths that move what a program the agent runs reads and writes. See [Sa
 ### `sandbox.holdBackTemporaryDirectory`
 
 With `true`, no program the agent runs writes the system temporary directory. See [Sandbox settings](../security/sandbox.md#sandboxholdbacktemporarydirectory).
+
+## Git identity and command limit keys
 
 ### `git.identities`
 
@@ -1433,6 +1464,8 @@ which is why a server or a watcher is better started with `background: true` ins
 A figure of `0` leaves the built-in one in force rather than meaning "no limit": so does anything that
 is not a whole number of seconds. The agent is told both figures, so a ceiling you raise is one it
 knows it may ask for, and a delegate runs under whatever the session that started it is using.
+
+## Permission rules
 
 ### `permissions`
 
@@ -1608,7 +1641,9 @@ The rules are read **once per session**, so a file you edit while a session is o
 one. A session with no `permissions` block behaves exactly as one did before the block existed: every
 gate asks what it asked before, and nothing is refused for being unmentioned.
 
-#### Two refusals you do not have to enumerate
+## Standing refusals, automatic mode and attribution
+
+### Two refusals you do not have to enumerate
 
 | Key | What `true` does |
 |---|---|
@@ -1634,7 +1669,7 @@ parent holds whatever was refused beside the old directory, and allowing the mov
 every move outward. To work above where you are, start a session there. It is read when the session
 opens, so one that moves into a checkout asking for it is confined from the next session there.
 
-#### `permissions.startInAuto`
+### `permissions.startInAuto`
 
 ```json
 { "permissions": { "startInAuto": true } }
@@ -1662,8 +1697,10 @@ the key says, and `--auto` opens it in auto when the key is `false`. `--accept-e
 line that starts a session, as before.
 
 **To get back to asking,** press Shift-Tab. From auto it goes to bypassing first, where that is
-reachable, and one more press goes to asking. Where a file you can see set
-[`bypassUnreachable`](#two-refusals-you-do-not-have-to-enumerate) it goes straight to asking. In the
+reachable, and one more press goes to asking. With the sandbox off it goes to accepting runs before
+bypassing. Where a file you can see set
+[`bypassUnreachable`](#two-refusals-you-do-not-have-to-enumerate) it skips bypassing and goes to
+asking. In the
 desktop application the mode shortcut goes from auto to asking. To stop opening sessions in auto,
 remove the key or set it to `false`.
 
@@ -1685,6 +1722,8 @@ What you set here is stated to the model in front of every round of every turn, 
 did not name is not mentioned to it at all. A value is quoted as text to copy rather than written in
 as a sentence addressed to it. The block is read from your own file and the file `--settings` names
 only; a project or local file that sets it is ignored and reported by `bravebot doctor`.
+
+## Keybinding, search and vetting keys
 
 ### `keybindings`
 

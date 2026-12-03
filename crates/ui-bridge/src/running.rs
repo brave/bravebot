@@ -61,7 +61,12 @@ pub struct State {
     /// cannot express — an absolute path is refused unless its directory is open, whatever the
     /// map says. Held so a turn taken here restores the reach beside the rules it inherited,
     /// and so saving writes the grant back rather than dropping it on the session's behalf.
-    pub directories: Vec<PathBuf>,
+    ///
+    /// Each is the directory it was when it was opened, added or restored from a record, and
+    /// not what its name leads to now: the record is written from these and a turn reopens each
+    /// by its identity, so a name that is replaced while the window is open is never taken for
+    /// the folder (SANDBOX-18).
+    pub directories: Vec<bravebot_agent::ScratchDirectory>,
     /// Bypass was on at some point while this session ran, so the map and the directories above
     /// may hold what the mode answered, and the record says so (MODE-4).
     pub answered_by_mode: bool,
@@ -118,6 +123,10 @@ pub struct State {
     /// model. `None` until a turn here has reached one; a resumed record's word is kept by its
     /// handle.
     pub service: Option<bravebot_agent::BackendKind>,
+    /// The definition the session's record names, written with each save (ADDRESS-3). Loaded on
+    /// resume, carried into a fork from the parent, and cleared once the name no longer resolves
+    /// or a bot's turn takes the session. A bot's definition is never held here.
+    pub agent: Option<String>,
     pub todos: BTreeMap<usize, Vec<Row>>,
     /// What every turn of the session did, summed: the writes and commands an open loop is worked
     /// out from (OPEN-1). Seeded from the record on resume, carried into a fork from the parent,
@@ -164,6 +173,13 @@ pub struct State {
     /// state so that the end waits for the turn that is running, which holds the state for as long as
     /// it runs. Not saved: a reopened session and a fork begin their own.
     pub moments: Option<bravebot_agent::hooks::SessionMoments>,
+    /// The session's `file-changed` entries, looked at on a thread of their own from the first
+    /// turn until the session ends (HOOK-2). `None` where no entry is kept and before `looked`.
+    /// Dropped before `session-ended` fires, which stops and joins the thread. Not saved.
+    pub(crate) looking: Option<crate::looking::Looking>,
+    /// Whether the hooks were read for `looking`, so they are read once per session and a session
+    /// with no `file-changed` entry does not read them again each turn.
+    pub(crate) looked: bool,
     /// The agents this session has started and where each stands. The reporter of every turn and
     /// run reports into it, so the list lasts across them, and the window is sent the whole of it
     /// each time it changes (VIEW-35). Not saved: a reopened session and a fork start with none.
@@ -252,6 +268,15 @@ pub fn begin_named(
 }
 
 impl State {
+    /// The names of the folders open beside the project, for a reader that needs only where they
+    /// are. The identity each was opened with is in [`State::directories`].
+    pub fn directory_paths(&self) -> Vec<PathBuf> {
+        self.directories
+            .iter()
+            .map(|directory| directory.path().to_path_buf())
+            .collect()
+    }
+
     /// The id the session's record is written under, named now where it has none yet. Writes
     /// nothing: the handle made later, by the first turn, takes this id.
     pub fn id(&mut self, project: &Path) -> String {
@@ -310,6 +335,7 @@ impl State {
             timing: BTreeMap::new(),
             model: None,
             service: None,
+            agent: None,
             todos: BTreeMap::new(),
             work: Default::default(),
             written: Vec::new(),
@@ -323,6 +349,8 @@ impl State {
             question_ids: Arc::new(AtomicU64::new(0)),
             question_answers: Arc::default(),
             moments: None,
+            looking: None,
+            looked: false,
             roster: Arc::default(),
             // The ChatGPT account is sent one level for the whole of a session (BACKEND-22). The
             // bridge replaces this with the level the session's project settles on when it opens
@@ -350,17 +378,14 @@ impl State {
         record: &bravebot_session::sessions::Record,
         trust: TrustStore,
     ) -> Result<Self, bravebot_session::sessions::Held> {
-        let mut handle = Handle::resuming(project, record, crate::FRONT, crate::agent_build())?;
-        // The desktop addresses no definition, so the turns it writes are not the definition's and
-        // the record must not go on saying they were.
-        handle.set_agent(None);
+        let handle = Handle::resuming(project, record, crate::FRONT, crate::agent_build())?;
         let mut state = Self {
             // None where the record's sitting had bypass on: `Record::trust_map` took the rules
             // back, and a directory with no rule would be reachable and vouched for by nothing.
             directories: record
                 .restorable_directories()
                 .iter()
-                .map(PathBuf::from)
+                .filter_map(bravebot_session::sessions::RecordedDirectory::found)
                 .collect(),
             handle: Some(handle),
             turns: record.turns,
@@ -370,6 +395,7 @@ impl State {
             spend: record.spend.clone(),
             timing: record.timing.clone(),
             model: record.model.clone(),
+            agent: record.agent.clone(),
             todos: record.todo_rows(),
             work: record.work,
             written: record
@@ -431,7 +457,7 @@ impl State {
         before: Snapshot,
         trust: TrustStore,
         programs: TrustedPrograms,
-        directories: Vec<PathBuf>,
+        directories: Vec<bravebot_agent::ScratchDirectory>,
         turns: usize,
         todos: BTreeMap<usize, Vec<Row>>,
         first_prompt: Option<String>,

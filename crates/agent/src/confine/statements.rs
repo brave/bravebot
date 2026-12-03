@@ -6,6 +6,7 @@
 //! printed and no value the model supplied reaches a sentence.
 
 use super::Askable;
+use crate::confirm::LoopbackAdds;
 use bravebot_sandbox::SandboxMode;
 use bravebot_sandbox::base::Prelude;
 use bravebot_sandbox::network::Network;
@@ -394,6 +395,23 @@ pub(super) fn loopback_reach(
             Some("a step that asked for `loopback` could listen on this machine's own ports")
         }
         (Prelude::Linux | Prelude::Windows, _, _) => None,
+    }
+}
+
+/// What a request for `loopback` adds to one stage, for the prompt a person approves from.
+///
+/// Decided from the platform and whether the stage has egress (`Confinement::egress`), which are
+/// the facts SANDBOX-3 states it from. [`loopback_reach`] is chosen from the platform, the network
+/// and the host list for a line whose stages the description does not know. On macOS the grant
+/// lets the stage listen, and lets it connect to a port of this machine only where the stage has
+/// no egress: a stage with egress already connects, or is held to a host list's proxy port and
+/// connects to that alone. A host list changes which stage is held to the proxy and not whether a
+/// stage with no egress connects, so it is not an input. Linux and Windows read no such request.
+pub(super) fn loopback_adds(prelude: Prelude, has_egress: bool) -> LoopbackAdds {
+    match (prelude, has_egress) {
+        (Prelude::MacOs, false) => LoopbackAdds::ListenAndConnect,
+        (Prelude::MacOs, true) => LoopbackAdds::Listen,
+        (Prelude::Linux | Prelude::Windows, _) => LoopbackAdds::Nothing,
     }
 }
 

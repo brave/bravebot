@@ -179,7 +179,6 @@ fn session_variant_lists_picks_refuses_and_drops() {
     let unknown = ask(json!({"session": "no-such-session", "model": "gw/m"}));
     assert_eq!(unknown["error"]["code"], "no_such_session", "{unknown}");
 
-    drop(ask);
     let _ = child.kill();
     let _ = child.wait();
 }

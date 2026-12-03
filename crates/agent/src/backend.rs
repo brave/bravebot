@@ -71,6 +71,10 @@ pub enum BackendError {
     /// The Google Cloud CLI gave no access token for a Vertex AI project that takes no key
     /// ([BACKEND-65](../../../docs/specs/backends.md#BACKEND-65)).
     GoogleCloud(crate::gcloud::GcloudError),
+    /// The stored Google sign-in gave no access token for a Vertex AI project that takes no key. Told
+    /// from a closed value, so it holds nothing Google wrote, and it names `bravebot auth login google`
+    /// where signing in again is the remedy.
+    GoogleAccount(crate::google::GoogleFailure),
     /// A refused credential on a request that carried the stored premium key, which lets a front
     /// end word it as the key's own sentence
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)). Added by the caller of the client
@@ -120,6 +124,7 @@ impl fmt::Display for BackendError {
                 reason = key_file_fault_said(*fault)
             )),
             Self::GoogleCloud(e) => write!(f, "{e}"),
+            Self::GoogleAccount(failure) => f.write_str(&crate::google::said_of_failure(*failure)),
             Self::PremiumKey(cause) => write!(f, "{cause}"),
             // Counts belong to structured diagnostics; preserve the underlying error's display.
             Self::Attempted { cause, .. } => write!(f, "{cause}"),
@@ -366,6 +371,12 @@ impl BackendError {
                 return Diagnosis::of(Category::Unconfigured).after(0);
             }
             Self::GoogleCloud(_) => return Diagnosis::of(Category::Unauthorized).after(0),
+            // A renewal that failed is told as the class of the request that failed, as the xAI
+            // account's is. Every other failure of the sign-in is one signing in again mends.
+            Self::GoogleAccount(crate::google::GoogleFailure::Renewal(class)) => {
+                return Diagnosis::of(category_of_renewal(*class)).after(0);
+            }
+            Self::GoogleAccount(_) => return Diagnosis::of(Category::Unauthorized).after(0),
             Self::Aichat(error) => match error {
                 // Callers handle cancellation separately; its fallback diagnosis stays internal.
                 ChatError::Encode(_) | ChatError::Cancelled => Category::Internal,
@@ -1348,7 +1359,10 @@ impl<'a> Backend<'a> {
         say: impl FnMut(String),
     ) -> Result<(), BackendError> {
         let Some(bedrock) = config.bedrock_for(model) else {
-            return if Self::signs_in_with_google_cloud(config, model) {
+            // A stored Google sign-in is the token's source, so the CLI is not asked to sign in.
+            return if Self::signs_in_with_google_cloud(config, model)
+                && !crate::google::holds_account()
+            {
                 crate::gcloud::sign_in_if_needed(say).map_err(BackendError::GoogleCloud)
             } else {
                 Ok(())
@@ -1940,7 +1954,7 @@ fn gateway_client<'a>(
     let ((token, headers), access_token) = gateway_parts_or_google_token(
         provider,
         |name| std::env::var(name).ok(),
-        crate::gcloud::token,
+        crate::google::bearer_token,
     )?;
     let client = match provider.protocol() {
         Protocol::ChatCompletions => {
@@ -2008,16 +2022,20 @@ fn gateway_request_parts(
 /// Vertex AI project and no key resolves ([BACKEND-65]). The last member says the token is one.
 ///
 /// A key that resolves is used and `google_token` is not called, so a person with a key never
-/// starts the CLI.
+/// starts the CLI. `google_token` is [`crate::google::bearer_token`] in a turn: the stored Google
+/// sign-in where there is one, and the CLI's token otherwise.
+///
+/// The host test is the Provider's, so a token reaches only the https Vertex host the project and
+/// location build, and never a block that names another host or carries its own credential.
 ///
 /// [BACKEND-65]: ../../../docs/specs/backends.md#BACKEND-65
 fn gateway_parts_or_google_token(
     provider: &bravebot_config::provider::Provider,
     lookup: impl Fn(&str) -> Option<String>,
-    google_token: impl FnOnce() -> Result<bravebot_config::Secret, crate::gcloud::GcloudError>,
+    google_token: impl FnOnce() -> Result<bravebot_config::Secret, BackendError>,
 ) -> Result<(GatewayRequestParts, bool), BackendError> {
     if provider.needs_google_cloud_token(&lookup) {
-        let token = google_token().map_err(BackendError::GoogleCloud)?;
+        let token = google_token()?;
         return Ok(((Some(token), provider.request_headers(&lookup)), true));
     }
     Ok((gateway_request_parts(provider, &lookup)?, false))
@@ -5893,6 +5911,94 @@ mod tests {
         assert!(!access_token);
     }
 
+    /// BACKEND-65 and the stored Google sign-in: the held token is what the request carries, as a
+    /// bearer, for a project at the https Vertex host its project and location build, whether the
+    /// location is `global` or a region. A route that sent it only for the default host, or as a key,
+    /// is rejected.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_held_google_token_goes_to_the_vertex_host_the_project_and_location_build() {
+        for (entry, host) in [
+            (A_PROJECT, "https://aiplatform.googleapis.com/"),
+            (
+                r#"{"options": {"project": "example-project-1", "location": "us-central1"}}"#,
+                "https://us-central1-aiplatform.googleapis.com/",
+            ),
+        ] {
+            let config = vertex_config(entry);
+            let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+            assert!(provider.base_url.starts_with(host), "{}", provider.base_url);
+            let ((token, _), access_token) = gateway_parts_or_google_token(
+                provider,
+                |_| None,
+                || {
+                    crate::google::route_token(
+                        crate::google::Held::Stored,
+                        || Ok(bravebot_config::Secret::new("held-account-token")),
+                        || panic!("the CLI was asked although a sign-in is stored"),
+                    )
+                },
+            )
+            .expect("resolved");
+            assert_eq!(token.expect("a token").expose(), "held-account-token");
+            assert!(
+                access_token,
+                "the held token was not sent as a bearer: {entry}"
+            );
+        }
+    }
+
+    /// BACKEND-65 and the stored Google sign-in: a baseURL naming another host, an entry with an
+    /// `authorization` header of its own and express mode are never given the held token. The source
+    /// is not asked, the entry's own header is kept as it was written, and the request is not marked
+    /// as carrying an access token. The regression it rejects is a route that asks the held account
+    /// before the host test, which sends the token to whatever host a block names.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_held_google_token_never_goes_to_another_host_or_past_a_header_of_the_entrys_own() {
+        for (state, entry) in [
+            (
+                "another host",
+                r#"{"options": {"project": "example-project-1", "baseURL": "https://proxy.example.invalid/v1"}}"#,
+            ),
+            (
+                "a plain http host",
+                r#"{"options": {"project": "example-project-1", "baseURL": "http://aiplatform.googleapis.com/v1"}}"#,
+            ),
+            (
+                "a look-alike host",
+                r#"{"options": {"project": "example-project-1", "baseURL": "https://aiplatform.googleapis.com.example.invalid/v1"}}"#,
+            ),
+            (
+                "a header of its own",
+                r#"{"options": {"project": "example-project-1", "headers": {"authorization": "Bearer mine"}}}"#,
+            ),
+            ("express mode", r#"{"options": {}}"#),
+        ] {
+            let config = vertex_config(entry);
+            let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+            let ((token, headers), access_token) = gateway_parts_or_google_token(
+                provider,
+                |_| None,
+                || panic!("{state}: the held account was asked"),
+            )
+            .expect("resolved without it");
+            assert!(!access_token, "{state}");
+            assert!(
+                token.is_none_or(|token| token.expose() != "held-account-token"),
+                "{state}"
+            );
+            assert!(
+                headers
+                    .iter()
+                    .all(|(_, value)| value.expose() != "held-account-token"),
+                "{state}"
+            );
+        }
+    }
+
     /// BACKEND-65: the CLI's refusal ends the request before anything is sent, as its own failure.
     #[test]
     fn a_refusal_by_the_cli_ends_the_request_naming_the_cli() {
@@ -5904,8 +6010,12 @@ mod tests {
                 detail: "no credentials".into(),
             },
         ] {
-            let failure = gateway_parts_or_google_token(provider, |_| None, || Err(refusal))
-                .expect_err("refused");
+            let failure = gateway_parts_or_google_token(
+                provider,
+                |_| None,
+                || Err(BackendError::GoogleCloud(refusal)),
+            )
+            .expect_err("refused");
             assert!(matches!(failure, BackendError::GoogleCloud(_)));
             assert!(
                 format!("{failure}").contains("gcloud auth application-default login"),

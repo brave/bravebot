@@ -23,7 +23,8 @@ permissions:
   contents: read
 
 jobs:
-  # On a pull request, only where a manifest, the lockfile or .config/deny.toml changed, decided the way
+  # On a pull request, only where a manifest, the lockfile, .config/deny.toml, a vendored crate under
+  # third_party/ or contrib/check-patched-crates.py changed, decided the way
   # ci.yml decides its jobs and failing the same way: toward running. The schedule and main run it
   # whatever changed, since an advisory arrives without a diff.
   changes:

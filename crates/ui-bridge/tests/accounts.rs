@@ -97,6 +97,31 @@ impl Scratch {
         self.state().join("chatgpt-account.json")
     }
 
+    fn google_account(&self) -> PathBuf {
+        self.state().join("google-account.json")
+    }
+
+    /// A Google sign-in of made-up values, as `bravebot auth login google` stores one.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn store_google_sign_in(&self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        std::fs::write(
+            self.google_account(),
+            json!({
+                "version": 1,
+                "access_token": GOOGLE_ACCESS,
+                "refresh_token": GOOGLE_REFRESH,
+                "expires_at": now + 3600,
+                "client_id": "test-client.apps.googleusercontent.com",
+            })
+            .to_string(),
+        )
+        .expect("a stored Google sign-in");
+    }
+
     fn store_xai_sign_in(&self) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -123,6 +148,9 @@ impl Drop for Scratch {
 }
 
 type Replies = HashMap<String, VecDeque<(u16, String)>>;
+
+const GOOGLE_ACCESS: &str = "google-access-token-made-up";
+const GOOGLE_REFRESH: &str = "google-refresh-token-made-up";
 
 /// A server on a loopback port that answers each path from the replies given for it, in order, and
 /// from a fallback where none is left.
@@ -435,6 +463,34 @@ fn signing_out_removes_only_the_named_credential() {
     assert_eq!(bedrock["error"]["code"], "bad_request", "{bedrock}");
     let no_id = main.call("accounts.signOut", json!({"way": "gateway"}));
     assert_eq!(no_id["error"]["code"], "bad_request", "{no_id}");
+}
+
+/// The window draws no row for the Google account the terminal's sign-in holds, whatever the file
+/// says, shows nothing of it in what it sends, and has no way to sign out of it.
+///
+/// The regressions it rejects: a `shown` that lets the new Google way through, which draws a row for a
+/// sign-in the window cannot start; a row or an event that carries the stored token; and a `signOut`
+/// that accepts `google` and removes the file the window never offered.
+#[test]
+fn a_stored_google_account_draws_no_row_and_the_window_cannot_sign_out_of_it() {
+    let scratch = Scratch::new("accounts-google-held");
+    scratch.store_google_sign_in();
+    let mut main = Main::start(&scratch, &[]);
+    let rows = main.rows();
+    assert!(
+        rows.iter().all(|row| row["way"] != "google"),
+        "a row for the Google account: {rows:?}"
+    );
+    let refused = main.call("accounts.signOut", json!({"way": "google"}));
+    assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+    assert!(scratch.google_account().exists());
+    let written = main.written();
+    for value in [GOOGLE_ACCESS, GOOGLE_REFRESH] {
+        assert!(
+            !written.contains(value),
+            "the bridge sent {value}: {written}"
+        );
+    }
 }
 
 /// The xAI sign-in the window starts announces the address and the code to the main process, and

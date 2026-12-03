@@ -520,7 +520,7 @@ Without the mouse, the terminal's own selection is the way (see
 reply, `/copy block` a code block and `/copy text` a reply as drawn, and `v` in the scroller opens the
 whole transcript in your editor.
 
-### What a click does
+## What a click does
 
 A click is a left press and a release on one cell with nothing swept between them. A drag is a
 selection, and so is a double click on text that is no target. A double click on a target acts once:
@@ -607,7 +607,7 @@ the queue, and is carried out when the command has ended.
 
 | Click | What it does | The same from the keyboard |
 |---|---|---|
-| the permission mode | moves to the next mode, and never into bypassing every check, which only the key reaches | Shift-Tab |
+| the permission mode | moves to the next mode, as the key does, including auto, accepting runs and bypassing | Shift-Tab |
 | a hint that names a key: `ctrl-t show trail`, `? for shortcuts` (on an empty line), `ctrl-x info`, `ctrl-l to open`, `alt-l or /outputs to open`, `ctrl-b to background`, `ctrl-end to return`, `esc to cancel` in shell mode, `ctrl-v to paste` | does what the key does, and only where the key does | the key the hint names |
 | the text of the prompt box | puts the caret there. Not in vi's style of box | the arrow keys |
 | a row of the commands, skills or files offered as you type | the first click moves the cursor to it and the second puts it in the box without running anything | Up, Down and Tab |
@@ -637,7 +637,7 @@ leaves the rows where they are, scrolled or not, so a double click in place take
 The wheel and the keys move the rows as they did, and a second click counts only on the row the first
 one chose.
 
-### The scrollbar
+## The scrollbar
 
 While the mouse is captured and the transcript is longer than the room for it, a scrollbar stands in
 the last column of the transcript, in the plain view and not in the scroller, a delegate's view, the
@@ -649,7 +649,7 @@ goes: above or below the column is the first row or the last. It answers while a
 part of the text, so a drag across it copies nothing from it. The wheel, the arrow keys and the page
 keys do the same from the keyboard.
 
-### Hover
+## Hover
 
 Where your terminal reports the pointer moving, which most do, the thing under the pointer that a
 click acts on is drawn underlined and in bold, so you can see what is clickable before you click. The
@@ -661,7 +661,7 @@ not an action: moving the pointer selects nothing, clicks nothing and scrolls no
 goes when you press a key, leave the window, resize it or press a button. A terminal that does not
 report the movement never shows it and loses nothing else.
 
-### The right-click menu
+## The right-click menu
 
 A right click on a reply, on a delegate's block or inside a selection you hold opens a small menu at
 the pointer. It stays inside the screen and wraps nothing.
@@ -683,7 +683,7 @@ in a delegate's view. The menu has no key of its own because everything in it ha
 for a terminal that keeps the right click for a menu of its own or reports a ctrl-click as one, as
 macOS Terminal does.
 
-### Giving the mouse back to the terminal
+## Giving the mouse back to the terminal
 
 While the session has the mouse captured, a drag is the session's and the wheel scrolls the
 transcript. Hold your terminal's bypass modifier, Shift on most terminals and Option on macOS iTerm2

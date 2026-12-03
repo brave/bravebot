@@ -183,6 +183,15 @@ pub enum GoalHeld {
     Paused,
 }
 
+/// What a delegate takes from the turn that started it so that its requests share a prefix with
+/// that turn's: the tool list as built and the system prompt without the kept facts, which a
+/// delegate is never given.
+#[derive(Debug, Clone)]
+pub struct Inherited {
+    pub tools: Vec<bravebot_aichat::protocol::Tool>,
+    pub system: crate::request_view::Prompt,
+}
+
 /// What a turn is asked to do.
 #[derive(Debug, Clone)]
 pub struct Task {
@@ -374,6 +383,10 @@ pub struct Task {
     /// take it as they take its deadlines. Read from the task alone, never from anything the turn
     /// reads.
     pub every_tool_in_full: bool,
+    /// The tool list and system prompt of the turn that started this delegate, as that turn's next
+    /// request sends them, so the delegate's request begins with the same bytes (DELEGATE-35).
+    /// `None` for every turn that is not a delegate started by one, which builds its own.
+    pub inherited: Option<Inherited>,
     /// The front end the person is using, where the caller says so (INSTR-9).
     ///
     /// `None` unless a caller says so, and then the prompt says nothing about one: a default would
@@ -772,6 +785,7 @@ impl Task {
             courier: None,
             keeps_links: false,
             every_tool_in_full: false,
+            inherited: None,
             front_end: None,
             default_repository: None,
             model: None,
@@ -881,14 +895,6 @@ impl Task {
     pub fn with_open_loops(mut self, loops: Option<Loops>) -> Self {
         self.open_loops = loops;
         self.shows_open_loops = true;
-        self
-    }
-
-    /// Tell the planner of `loops` at the start of the turn (OPEN-4), for a caller that does not
-    /// show them to the person itself. The turn still ends with its own line about changes left
-    /// unbuilt (TURN-4).
-    pub fn telling_open_loops(mut self, loops: Option<Loops>) -> Self {
-        self.open_loops = loops;
         self
     }
 

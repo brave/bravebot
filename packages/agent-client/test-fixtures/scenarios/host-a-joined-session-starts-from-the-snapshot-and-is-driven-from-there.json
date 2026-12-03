@@ -1,0 +1,24 @@
+{
+  "name": "host-a-joined-session-starts-from-the-snapshot-and-is-driven-from-there",
+  "description": "A client lists the host's sessions, joins one another client left, starts its view from the snapshot at its sequence with its omitted count, and applies the next update and a send from there.",
+  "steps": [
+    {"start": "i", "call": "instance"},
+    {"expectRequest": "instance", "method": "instance.info", "params": {}},
+    {"send": [{"id": "$instance", "ok": {"instance": "run-1", "inspection": "refused", "sessions": [{"session": "s7", "state": "open", "working": false, "attached": false}], "answers": ["confirm", "trust"]}}]},
+    {"await": "i", "result": {"instance": "run-1", "sessions": [{"session": "s7", "state": "open", "working": false, "attached": false}], "answers": ["confirm", "trust"]}},
+    {"start": "a", "call": "attach", "args": {"session": "s7"}},
+    {"expectRequest": "info", "method": "agent.info", "params": {}},
+    {"send": [{"id": "$info", "ok": {"build": "build-1", "version": "0.24.0", "configured": true, "defaultModel": "stub-model", "capabilities": {"sessionView": {"version": 1, "start": "session.view.start", "scope": "fresh_session", "approvals": ["confirm", "run", "fetch", "ask"], "resync": "session.view.resync", "retainedRows": 256}, "actionTargets": {"version": 1, "questionIds": "session", "cancel": "expected_target", "trust": "once"}}}}]},
+    {"expectRequest": "attach", "method": "session.attach", "params": {"session": "s7"}},
+    {"send": [{"event": "session.view.snapshot", "session": "s7", "data": {"sequence": 4, "turn": 2, "target": 8, "status": "completed", "pending": null, "rows": [{"id": 4, "turn": 2, "kind": "prompt", "event": null, "data": {"text": "go"}, "resolved": false}], "omitted": 3}}, {"id": "$attach", "ok": {"version": 1, "sequence": 4, "omitted": 3}}]},
+    {"await": "a", "bindSession": "a"},
+    {"expectView": "a", "sequence": 4, "turn": 2, "target": 8, "status": "completed", "omitted": 3, "rows": [{"id": 4}], "resyncing": false, "ended": null},
+    {"expectStartupTrust": "a", "value": null},
+    {"send": [{"event": "session.view.update", "session": "s7", "data": {"sequence": 5, "turn": 3, "target": 9, "status": "running", "pending": null, "rows": [], "omitted": 3}}]},
+    {"expectView": "a", "sequence": 5, "status": "running", "rows": [{"id": 4}]},
+    {"start": "s", "call": "send", "session": "a", "args": {"text": "again"}},
+    {"expectRequest": "send", "method": "turn.send", "params": {"session": "s7", "prompt": "again", "messageId": "$fresh"}},
+    {"send": [{"id": "$send", "ok": {"turn": 3, "target": 9}}]},
+    {"await": "s", "result": {"turn": 3, "target": 9}}
+  ]
+}

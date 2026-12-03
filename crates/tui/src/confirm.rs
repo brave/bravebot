@@ -36,7 +36,8 @@ pub(crate) use chrome::scroll_hint;
 #[cfg(test)]
 pub(crate) use grants::ask_fetch_reading;
 pub use grants::{
-    ask_apply, ask_exposure, ask_fetch, ask_host, ask_manifest, ask_path, ask_remove_checkout,
+    FetchAnswer, ask_apply, ask_exposure, ask_fetch, ask_fetch_once, ask_host, ask_manifest,
+    ask_path, ask_remove_checkout,
 };
 #[cfg(test)]
 use grants::{draw_exposure, draw_host, draw_manifest, draw_path};
@@ -94,6 +95,13 @@ impl<B: Backend> Confirmer for TerminalConfirmer<'_, B> {
     }
 
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
+        ask_fetch(self.terminal, request).decision().decision
+    }
+
+    fn confirm_fetch_for_the_session(
+        &mut self,
+        request: &FetchRequest,
+    ) -> bravebot_agent::confirm::FetchDecision {
         ask_fetch(self.terminal, request).decision()
     }
 
@@ -219,6 +227,18 @@ pub trait Answered {
 
     /// What to tell the waiting turn.
     fn decision(self) -> Self::Decision;
+}
+
+impl Answered for FetchAnswer {
+    type Decision = bravebot_agent::confirm::FetchDecision;
+
+    fn stops_the_turn(&self) -> bool {
+        FetchAnswer::stops_the_turn(*self)
+    }
+
+    fn decision(self) -> bravebot_agent::confirm::FetchDecision {
+        FetchAnswer::decision(self)
+    }
 }
 
 impl Answered for Answer {
@@ -589,6 +609,7 @@ mod tests {
             host: "169.254.169.254".to_string(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: true,
         }
     }
 
@@ -653,7 +674,15 @@ mod tests {
             filesystem: Default::default(),
             requested: requested
                 .into_iter()
-                .map(|request| ("gh".to_string(), request))
+                .map(|request| {
+                    (
+                        "gh".to_string(),
+                        bravebot_agent::confirm::Asked::new(
+                            request,
+                            bravebot_agent::confirm::LoopbackAdds::ListenAndConnect,
+                        ),
+                    )
+                })
                 .collect(),
             requested_reaches: Vec::new(),
             carried: Vec::new(),
@@ -2316,7 +2345,10 @@ mod tests {
         let answers = [
             (
                 "fetch",
-                ask_fetch(&mut terminal, &a_metadata_fetch_behind_a_long_userinfo()),
+                match ask_fetch(&mut terminal, &a_metadata_fetch_behind_a_long_userinfo()) {
+                    FetchAnswer::Plain(answer) => answer,
+                    FetchAnswer::ForTheSession => Answer::Approve,
+                },
             ),
             ("server", ask_server(&mut terminal, &server)),
             ("move", ask_move(&mut terminal, &a_move(false))),

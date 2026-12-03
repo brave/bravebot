@@ -149,7 +149,8 @@ pub use touched::TouchedRecord;
 use touched::{Touched, place_by_spelling};
 pub(crate) use tree_mark::TreeMark;
 pub use volume::{
-    BACKSLASH_SEPARATES, case_answer, key_of, trust_store, volume_case_folding, volume_folds_case,
+    BACKSLASH_SEPARATES, case_answer, key_of, trust_store, volume_case, volume_case_folding,
+    volume_folds_case,
 };
 pub(crate) use volume::{on_disk, one_file};
 
@@ -457,6 +458,10 @@ pub struct Workspace {
     /// The hosts the person let programs reach for this session beyond `allowedHosts`, and the
     /// ones they declined (SANDBOX-24). Held here and nowhere else, for the reason `path_reach` is.
     host_grants: Arc<Mutex<HostGrants>>,
+    /// The hosts the person kept for fetching at the fetch prompt, for the rest of the session
+    /// (FETCH-3). Shared by a clone, as the host grants are, so a delegate is answered from the
+    /// session that spawned it.
+    fetch_hosts: Arc<Mutex<std::collections::BTreeSet<String>>>,
     /// The directories the person's own settings named, in alias order (REFER-3).
     ///
     /// Each is also in `added`, which is what makes it reachable, so a reference is exactly as
@@ -646,6 +651,7 @@ impl Workspace {
             path_reach: Arc::default(),
             call_reach: bypass::CallReach::default(),
             host_grants: Arc::default(),
+            fetch_hosts: Arc::default(),
             references: Vec::new(),
             reference_problems: Vec::new(),
             shared_skills: Vec::new(),
@@ -683,7 +689,12 @@ impl Workspace {
 
     /// [`Workspace::is_the_named_settings_file`] for a path that is not text.
     pub(crate) fn reaches_the_named_settings_file(&self, path: &Path) -> bool {
-        self.reaches_the_named_settings_file_where(path, &volume_case_folding)
+        // The workspace's own source answers for any absolute directory, as the nearest directory
+        // that exists below it says.
+        let source = volume_case(&self.root);
+        self.reaches_the_named_settings_file_where(path, &|directory: &Path| {
+            source.folding_in(&key_of(directory))
+        })
     }
 
     /// [`Workspace::reaches_the_named_settings_file`] with what the volume holding a directory says
@@ -710,13 +721,12 @@ impl Workspace {
         self.named_settings.iter().any(|named| {
             // A volume that folds case holds `Grant.json` and `grant.json` as one file, which a
             // write to a file not made yet reaches by either spelling, and `same_file` cannot
-            // tell for a file that is not there.
-            let folds = named
-                .parent()
-                .is_some_and(|directory| volume_case(directory).restricts());
+            // tell for a file that is not there. Each name is read under the answer for the
+            // directory it is looked up in, since a directory below the workspace can fold where
+            // its parent does not, and the reverse.
             spellings
                 .iter()
-                .any(|spelled| names_one_path(spelled, named, folds))
+                .any(|spelled| names_one_path(spelled, named, volume_case))
                 || same_file(named, &absolute)
                 || same_file(named, &cleaned)
         })
@@ -960,12 +970,29 @@ impl Workspace {
         self.forget_reach_and_hosts();
     }
 
-    /// The paths programs were let reach and the hosts answered, which `/branch` also ends since no
-    /// record holds them. A clone shares them, which is why a session handed on by `/resume` has to
-    /// be cleared of them as well.
+    /// The paths programs were let reach, the hosts answered and the hosts kept for fetching, which
+    /// `/branch` also ends since no record holds them. A clone shares them, which is why a session
+    /// handed on by `/resume` has to be cleared of them as well.
     pub fn forget_reach_and_hosts(&self) {
         locked(&self.path_reach).clear();
         *locked(&self.host_grants) = HostGrants::default();
+        locked(&self.fetch_hosts).clear();
+    }
+
+    /// Keep `host` for fetching for the rest of the session (FETCH-3). The name the parser read out
+    /// of a URL the person was shown.
+    pub fn keep_fetch_host(&self, host: &str) {
+        locked(&self.fetch_hosts).insert(host.to_owned());
+    }
+
+    /// Whether the person kept `host` for fetching this session.
+    pub fn fetch_host_kept(&self, host: &str) -> bool {
+        locked(&self.fetch_hosts).contains(host)
+    }
+
+    /// The hosts kept for fetching, in name order.
+    pub fn kept_fetch_hosts(&self) -> Vec<String> {
+        locked(&self.fetch_hosts).iter().cloned().collect()
     }
 
     /// Whether a `deny` rule covers reading `named`, under that name or the one it lands on
@@ -1079,16 +1106,35 @@ impl Workspace {
         policy: &mut Policy<'_, S>,
         path: &Labelled<String>,
     ) -> Result<Labelled<String>, WorkspaceError> {
-        self.read_text(policy, path, Reach::Confined)
+        self.read_text(policy, path, Reach::Confined, Decode::Exact)
     }
 
-    /// Read a text file a person dropped on the window, wherever on the disk it sits.
+    /// Read a file named with `@` as context for the turn, decoded exactly as [`read_file`] shows
+    /// it (READ-3): UTF-16 and UTF-32 under a byte order mark, and a few bytes that are not UTF-8,
+    /// read as the text they decode to.
     ///
-    /// [`Workspace::read`] in every respect but path confinement, and it gives that up for the
-    /// same reason [`Workspace::read_attachment`] does: a drop nearly always comes from
-    /// `~/Downloads` or `~/Desktop`, so confining it would refuse the case the gesture exists for.
-    /// A dropped `.md` is a dropped file exactly as a dropped `.png` is; that one becomes context
-    /// rather than bytes is a fact about its type, not about where it may live.
+    /// [`Workspace::read`] in every respect but that. This is a context-only read: what it returns
+    /// is put in the conversation and nothing writes it back, so it may take the decoding
+    /// [`Workspace::read`] refuses because *its* callers write the text back to the file or hand
+    /// it on as the file's own bytes.
+    pub fn read_mentioned_text<S: Sink>(
+        &self,
+        policy: &mut Policy<'_, S>,
+        path: &Labelled<String>,
+    ) -> Result<Labelled<String>, WorkspaceError> {
+        self.read_text(policy, path, Reach::Confined, Decode::Allowed)
+    }
+
+    /// Read a text file a person dropped on the window, wherever on the disk it sits, decoded
+    /// exactly as [`read_file`] shows it (READ-3).
+    ///
+    /// [`Workspace::read`] in every respect but path confinement and decoding, and it gives up
+    /// confinement for the same reason [`Workspace::read_attachment`] does: a drop nearly always
+    /// comes from `~/Downloads` or `~/Desktop`, so confining it would refuse the case the gesture
+    /// exists for. A dropped `.md` is a dropped file exactly as a dropped `.png` is; that one
+    /// becomes context rather than bytes is a fact about its type, not about where it may live.
+    /// It decodes because this, like [`Workspace::read_mentioned_text`], is a context-only read:
+    /// what it returns is put in the conversation and nothing writes it back.
     ///
     /// What makes reaching out sound is the same thing there too: the path is precommitted into
     /// routing before the turn starts, from a gesture a person made, and the routing gate refuses
@@ -1103,7 +1149,7 @@ impl Workspace {
         policy: &mut Policy<'_, S>,
         path: &Labelled<String>,
     ) -> Result<Labelled<String>, WorkspaceError> {
-        self.read_text(policy, path, Reach::Dropped)
+        self.read_text(policy, path, Reach::Dropped, Decode::Allowed)
     }
 
     fn read_text<S: Sink>(
@@ -1111,8 +1157,9 @@ impl Workspace {
         policy: &mut Policy<'_, S>,
         path: &Labelled<String>,
         reach: Reach,
+        decode: Decode,
     ) -> Result<Labelled<String>, WorkspaceError> {
-        self.read_text_stamped(policy, path, reach)
+        self.read_text_stamped(policy, path, reach, decode)
             .map(|(read, _)| read)
     }
 
@@ -1126,7 +1173,7 @@ impl Workspace {
         policy: &mut Policy<'_, S>,
         path: &Labelled<String>,
     ) -> Result<(Labelled<String>, Stamp), WorkspaceError> {
-        self.read_text_stamped(policy, path, Reach::Confined)
+        self.read_text_stamped(policy, path, Reach::Confined, Decode::Exact)
     }
 
     fn read_text_stamped<S: Sink>(
@@ -1134,12 +1181,13 @@ impl Workspace {
         policy: &mut Policy<'_, S>,
         path: &Labelled<String>,
         reach: Reach,
+        decode: Decode,
     ) -> Result<(Labelled<String>, Stamp), WorkspaceError> {
         // The gates read no file and decide nothing about one, so they run before the boundary is
         // taken. Inside it go the path lookup, the label lookup and the read, which have to agree.
         let relative = Self::gate_text_read(policy, path)?;
         let (measured, read, stamp) = policy.capture_files_shared(|policy| {
-            let (measured, read) = self.read_text_measured(policy, &relative, reach)?;
+            let (measured, read) = self.read_text_measured(policy, &relative, reach, decode)?;
             let stamp = policy.file_authority().stamp_of(&self.trust_key(&relative));
             Ok::<_, WorkspaceError>((measured, read, stamp))
         })?;
@@ -1155,7 +1203,7 @@ impl Workspace {
         reach: Reach,
     ) -> Result<Labelled<String>, WorkspaceError> {
         let relative = Self::gate_text_read(policy, path)?;
-        let (measured, read) = self.read_text_measured(policy, &relative, reach)?;
+        let (measured, read) = self.read_text_measured(policy, &relative, reach, Decode::Exact)?;
         policy.record_path(Capability::FileRead, measured);
         read
     }
@@ -1184,6 +1232,7 @@ impl Workspace {
         policy: &Policy<'_, S>,
         relative: &str,
         reach: Reach,
+        decode: Decode,
     ) -> Result<TextMeasured, WorkspaceError> {
         // Not a decision taken from the bytes: the caller says which of the two reads this is,
         // and it says so from the shape of the gesture that produced the path.
@@ -1202,7 +1251,19 @@ impl Workspace {
 
         let read = std::fs::read(&resolved)
             .map_err(|e| read_failure(&e, &resolved, relative, &self.root))
-            .and_then(|raw| Ok(Labelled::new(exact_text(raw, relative)?, label)));
+            .and_then(|raw| {
+                let text = match decode {
+                    Decode::Exact => exact_text(raw, relative)?,
+                    Decode::Allowed => {
+                        decode_text(raw)
+                            .ok_or_else(|| WorkspaceError::Binary {
+                                path: relative.to_string(),
+                            })?
+                            .text
+                    }
+                };
+                Ok(Labelled::new(text, label))
+            });
         Ok((measured, read))
     }
 
@@ -1880,11 +1941,21 @@ impl Workspace {
     /// The third value is whether the file is text in an encoding other than UTF-8 (READ-3), from
     /// the same bytes and labelled as the trust map holds the path. It is read only through
     /// [`holds_another_encoding`], which asks the label first.
+    ///
+    /// The fourth is whether the first two hold the file as it is: false where the bytes were not
+    /// valid UTF-8 or could not be read, so that the texts are empty and say nothing about the
+    /// file. Labelled as the first is and handed only to [`crate::tools::review_a_write`], which
+    /// leaves it inside the reshape.
     pub fn peek_labelled_for_write<S: Sink>(
         &self,
         policy: &Policy<'_, S>,
         relative: &str,
-    ) -> (Labelled<String>, Labelled<String>, Labelled<bool>) {
+    ) -> (
+        Labelled<String>,
+        Labelled<String>,
+        Labelled<bool>,
+        Labelled<bool>,
+    ) {
         let bytes = self
             .resolve(relative)
             .ok()
@@ -1892,9 +1963,13 @@ impl Workspace {
         let other_encoding = bytes.as_deref().is_some_and(|bytes| {
             std::str::from_utf8(bytes).is_err() && decode_text(bytes.to_vec()).is_some()
         });
+        let bytes_were_text = bytes
+            .as_deref()
+            .is_some_and(|bytes| std::str::from_utf8(bytes).is_ok());
         let text = bytes
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .unwrap_or_default();
+        let whole = bytes_were_text;
         let others = self.other_trust_keys(relative);
         let own = self.trust_key(relative);
         let label = if policy.read_is_quarantined_under_names(&own, &others.keys, others.complete) {
@@ -1906,6 +1981,7 @@ impl Workspace {
             Labelled::new(text.clone(), read_label()),
             Labelled::new(text, label),
             Labelled::new(other_encoding, label),
+            Labelled::new(whole, read_label()),
         )
     }
 
@@ -2232,7 +2308,7 @@ impl Workspace {
     ) -> Result<PathBuf, WorkspaceError> {
         let resolved = self.resolve(&relative)?;
         let written = policy.file_authority().key(&self.trust_key(&relative));
-        let folds = volume_case_folding(&self.root).restricts();
+        let case = crate::workspace::volume_case(&self.root);
         // Every other name of the file is recorded and reserved with this one (TRUST-4). The walk
         // for them runs before the boundary is taken, since it reads directories.
         let others = self.other_trust_keys(&relative);
@@ -2241,7 +2317,7 @@ impl Workspace {
                 crate::memory::record_before_write(
                     self.memories(),
                     &policy.file_authority().key(other),
-                    folds,
+                    &case,
                 )
                 .map_err(|e| WorkspaceError::Io {
                     path: relative.clone(),
@@ -2253,7 +2329,7 @@ impl Workspace {
         // A write refused after this leaves a line distrusting a path it did not change, which
         // is the direction that trusts nothing.
         if label.integrity == bravebot_core::label::Integrity::Untrusted {
-            crate::memory::record_before_write(self.memories(), &written, folds).map_err(|e| {
+            crate::memory::record_before_write(self.memories(), &written, &case).map_err(|e| {
                 WorkspaceError::Io {
                     path: relative.clone(),
                     detail: e.to_string(),
@@ -2307,13 +2383,13 @@ impl Workspace {
         #[cfg(test)]
         self.interrupt_after_write()?;
         effect.complete(label.integrity);
-        crate::memory::after_write(policy, self.memories(), &written, folds);
+        crate::memory::after_write(policy, self.memories(), &written, &case);
         for other in &others.keys {
             crate::memory::after_write(
                 policy,
                 self.memories(),
                 &policy.file_authority().key(other),
-                folds,
+                &case,
             );
         }
         Ok(resolved)
@@ -5374,6 +5450,14 @@ impl Workspace {
         // `resolve` refuses it.
         let expanded = self.spelled(named, home).ok().flatten();
         let named = expanded.as_deref().and_then(Path::to_str).unwrap_or(named);
+        // A name on this machine's own share is the drive path it names, so it is reduced the way
+        // that path is. Left as it arrived it is not below a root spelled `\\?\C:\..`, since its
+        // canonical form is `\\?\UNC\localhost\..`, and a rule about the file would not be asked
+        // under it.
+        let on_the_drive = backslash_separates
+            .then(|| bravebot_core::spelling::own_share_drive_path(named))
+            .flatten();
+        let named = on_the_drive.as_deref().unwrap_or(named);
         let candidate = Path::new(named);
         let climbs = candidate
             .components()
@@ -5556,6 +5640,89 @@ mod tests {
             .change_root(&moved.display().to_string())
             .expect("moved");
         assert!(!found_in(&moved, "bravebot-probe-moved", &recorded()));
+    }
+
+    /// A fresh canonical directory under the test scratch area, for the reopen tests below.
+    #[cfg(unix)]
+    fn reopen_fixture(name: &str) -> PathBuf {
+        let directory = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&directory).ok();
+        std::fs::create_dir_all(&directory).unwrap();
+        directory.canonicalize().unwrap()
+    }
+
+    /// SANDBOX-18, TRUST-9: a reopen of a name that now leads to a directory other than the one the
+    /// record holds is refused before anything is recorded. The directory is not left out of the
+    /// search for programs (SANDBOX-30) and is not opened. Rejects a reopen that records the
+    /// directory in the programs list before it compares identities.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_reopen_leaves_no_programs_entry_and_opens_nothing() {
+        let root = reopen_fixture("reopen-refused-root");
+        let relinked = reopen_fixture("reopen-refused-relinked");
+        let other = reopen_fixture("reopen-refused-other");
+        let recorded_for_other = ScratchDirectory::observed(other).unwrap().identity();
+        let workspace = Workspace::new(&root).unwrap();
+
+        let refused =
+            workspace.reopen_directory(&relinked.display().to_string(), recorded_for_other);
+
+        assert!(
+            matches!(refused, Err(WorkspaceError::Invalid { .. })),
+            "a name leading to another directory than the recorded one was reopened: {refused:?}"
+        );
+        assert!(
+            !bravebot_sandbox::programs::registered().contains(&relinked),
+            "a refused reopen left the directory in the programs list"
+        );
+        assert!(
+            !workspace.added_directories().contains(&relinked),
+            "a refused reopen opened the directory"
+        );
+
+        let identity = ScratchDirectory::observed(relinked.clone())
+            .unwrap()
+            .identity();
+        workspace
+            .reopen_directory(&relinked.display().to_string(), identity)
+            .unwrap();
+        assert!(
+            bravebot_sandbox::programs::registered().contains(&relinked),
+            "an accepted reopen did not record the directory"
+        );
+    }
+
+    /// SANDBOX-18: a directory already open under a name is still refused when the record holds
+    /// another identity for it, so a record for one directory cannot be satisfied by a different
+    /// directory opened at the same path earlier in the session. Rejects a reopen that returns
+    /// early for an open directory without comparing identities.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_directory_is_refused_by_a_reopen_whose_record_holds_another_identity() {
+        let root = reopen_fixture("reopen-open-root");
+        let open = reopen_fixture("reopen-open-added");
+        let other = reopen_fixture("reopen-open-other");
+        let recorded_for_other = ScratchDirectory::observed(other).unwrap().identity();
+        let workspace = Workspace::new(&root).unwrap();
+        workspace
+            .open_directory(&open.display().to_string())
+            .unwrap();
+
+        let refused = workspace.reopen_directory(&open.display().to_string(), recorded_for_other);
+
+        assert!(
+            matches!(refused, Err(WorkspaceError::Invalid { .. })),
+            "an open directory was reopened against the identity of another: {refused:?}"
+        );
+        let refused_for_none = workspace.reopen_directory(&open.display().to_string(), None);
+        assert!(
+            matches!(refused_for_none, Err(WorkspaceError::Invalid { .. })),
+            "an open directory was reopened against a record that held no identity"
+        );
+        let identity = ScratchDirectory::observed(open.clone()).unwrap().identity();
+        workspace
+            .reopen_directory(&open.display().to_string(), identity)
+            .unwrap();
     }
 
     /// SANDBOX-30: a session opened in a subdirectory of a checkout also leaves out the checkout, so
@@ -5848,6 +6015,43 @@ mod tests {
             Workspace::new(root).expect("workspace")
         };
         assert!(second.path_reach().is_empty());
+    }
+
+    #[test]
+    fn a_session_keeps_its_fetch_hosts_across_cd_and_forgets_them_when_it_ends() {
+        // FETCH-3: `/clear` and a resume end the session's kept hosts, on every clone a session
+        // was handed, and `/cd` leaves them, since the key is a host name and not a directory.
+        let root = crate::testutil::scratch_dir("fetch-hosts-forgotten");
+        let elsewhere = crate::testutil::scratch_dir("fetch-hosts-forgotten-elsewhere");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let mut workspace = Workspace::new(&root).unwrap();
+        let handed_on = workspace.clone();
+
+        workspace.keep_fetch_host("docs.example.com");
+        assert!(handed_on.fetch_host_kept("docs.example.com"));
+        assert!(!handed_on.fetch_host_kept("example.com"));
+        assert_eq!(handed_on.kept_fetch_hosts(), vec!["docs.example.com"]);
+        workspace.end_session();
+        assert!(
+            !handed_on.fetch_host_kept("docs.example.com"),
+            "the next session kept a host for fetching"
+        );
+
+        workspace.keep_fetch_host("docs.example.com");
+        workspace
+            .change_root(&elsewhere.display().to_string())
+            .unwrap();
+        assert!(
+            workspace.fetch_host_kept("docs.example.com"),
+            "a host kept for fetching was forgotten after `/cd`"
+        );
+
+        workspace.forget_reach_and_hosts();
+        assert!(
+            workspace.kept_fetch_hosts().is_empty(),
+            "a branch kept a host for fetching"
+        );
     }
 
     /// SANDBOX-24 and SANDBOX-28: the reach and the host answers belong to the session that was
@@ -6183,7 +6387,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let key = format!("{workspace}/.Bravebot/memory/NOTES.md");
-        crate::memory::record_before_write(Some(&home), &key, folds).unwrap();
+        crate::memory::record_before_write(Some(&home), &key, &folds.into()).unwrap();
         // The record is kept under the directory as the volume spells it through every link,
         // which differs from the literal path where a parent is a link, as `/home` is on macOS.
         let spelled = crate::workspace::on_disk(workspace).unwrap_or_else(|| workspace.to_string());
@@ -6248,7 +6452,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let key = format!("{WORKSPACE}/.Bravebot/memory/NOTES.md");
-        crate::memory::record_before_write(Some(&home), &key, case.restricts()).unwrap();
+        crate::memory::record_before_write(Some(&home), &key, &case.into()).unwrap();
         let spelled = crate::workspace::on_disk(WORKSPACE).unwrap_or_else(|| WORKSPACE.to_string());
         let recorded = crate::memory::Record::new(&home, &spelled).paths();
         let _ = std::fs::remove_dir_all(&home);
@@ -6257,6 +6461,139 @@ mod tests {
             vec![format!("{spelled}/.bravebot/memory/notes.md")],
             "a memory written under one case was not recorded under the other"
         );
+    }
+
+    /// A directory of the stand-in filesystem is asked as `per_directory`'s flag answers it: a
+    /// key naming no root is below `WORKSPACE`.
+    struct Flags<F>(F);
+
+    impl<F: Fn(&Path) -> Option<bool> + Send + Sync> bravebot_core::trust::DirectoryCase for Flags<F> {
+        fn folding_in(&self, directory: &str) -> bravebot_core::CaseFolding {
+            let path = match directory {
+                "" => PathBuf::from(WORKSPACE),
+                full if full.starts_with('/') => PathBuf::from(full),
+                below => Path::new(WORKSPACE).join(below),
+            };
+            bravebot_core::CaseFolding::from_answer((self.0)(&path))
+        }
+    }
+
+    /// A map and a source for the layout where the workspace root keeps case (or folds, as
+    /// `root_folds` says) and only the directories in `folding` fold.
+    fn mixed_source(
+        root_folds: bool,
+        folding: &'static [&'static str],
+    ) -> bravebot_core::trust::CaseSource {
+        let (_, flag) = per_directory(MIXED, folding);
+        let root_folds = move |path: &Path| match path == Path::new(WORKSPACE) {
+            true => Some(root_folds),
+            false => flag(path),
+        };
+        bravebot_core::trust::CaseSource::asked(Flags(root_folds))
+    }
+
+    const BELOW: &[&str] = &[
+        "/home/me/Workspace/D",
+        "/home/me/Workspace/D/.bravebot",
+        "/home/me/Workspace/D/.bravebot/memory",
+        "/home/me/Workspace/D/.Bravebot",
+        "/home/me/Workspace/D/.Bravebot/memory",
+    ];
+
+    /// What a memory written as `.../D/.Bravebot/memory/NOTES.md` records, under `source`, as the
+    /// directory is spelled on this host and the names recorded under it.
+    fn recorded_for_d(source: &bravebot_core::trust::CaseSource, name: &str) -> Vec<String> {
+        let home = crate::testutil::scratch_dir(&format!("trust-case-subdir-{name}"));
+        std::fs::remove_dir_all(&home).ok();
+        std::fs::create_dir_all(&home).unwrap();
+        let key = format!("{WORKSPACE}/D/.Bravebot/memory/NOTES.md");
+        crate::memory::record_before_write(Some(&home), &key, source).unwrap();
+        let directory = format!("{WORKSPACE}/D");
+        let spelled = crate::workspace::on_disk(&directory).unwrap_or(directory);
+        let recorded = crate::memory::Record::new(&home, &spelled).paths();
+        let _ = std::fs::remove_dir_all(&home);
+        recorded
+            .into_iter()
+            .map(|path| path.strip_prefix(&spelled).unwrap_or(&path).to_string())
+            .collect()
+    }
+
+    /// TRUST-2: a memory written under `D` is spelled by the answer for the directory each name is
+    /// looked up in. Where `D` folds under a root that keeps case, `D/.Bravebot/memory/NOTES.md` is
+    /// the memory `notes` and is recorded; where `D` keeps under a root that folds, it is another
+    /// file and nothing is. Rejects the root's answer for every segment, which reads both wrongly.
+    #[test]
+    fn a_memory_under_a_subdirectory_is_recorded_by_that_directorys_answer() {
+        let folding = mixed_source(false, BELOW);
+        assert_eq!(
+            recorded_for_d(&folding, "folds"),
+            ["/.bravebot/memory/notes.md"],
+            "D folds and the root keeps: the other spelling is the same file"
+        );
+        let keeping = mixed_source(true, &[]);
+        assert!(
+            recorded_for_d(&keeping, "keeps").is_empty(),
+            "D keeps and the root folds: the other spelling is another file"
+        );
+    }
+
+    /// TRUST-4: a writer holding `D/.env` refuses a second writer to `D/.ENV` where `D` folds and
+    /// the root keeps, and does not where `D` keeps and the root folds. Rejects the root's answer
+    /// for every segment.
+    #[test]
+    fn a_writer_reservation_under_a_subdirectory_follows_that_directorys_answer() {
+        use bravebot_core::file_authority::FileAuthority;
+        for (root_folds, folding, second_refused) in [(false, BELOW, true), (true, &[][..], false)]
+        {
+            let source = mixed_source(root_folds, folding);
+            let mut store = bravebot_core::TrustStore::new(key_of(Path::new(WORKSPACE)));
+            store = store.with_case_source(source);
+            let authority = FileAuthority::new(store);
+            let capture = authority.capture();
+            let first = capture.begin("D/.env");
+            assert!(first.is_some());
+            assert_eq!(
+                capture.begin("D/.ENV").is_none(),
+                second_refused,
+                "root folds: {root_folds}"
+            );
+            drop(first);
+        }
+    }
+
+    /// TRUST-2: a file untrusted as `D/.env` is untrusted as `D/.ENV` where `D` folds and the
+    /// workspace keeps, and is read as trusted where `D` keeps and the workspace folds. A trust of
+    /// `D/Docs` reaches `D/docs` only where `D` folds, so a trust is never widened to another file.
+    /// Rejects the workspace's answer for every directory, which reads both layouts the wrong way.
+    #[test]
+    fn the_trust_map_follows_the_casefold_flag_of_the_directory_below_the_workspace() {
+        use crate::testutil::directory_case::{ROOT_FOLDS_D_KEEPS, ROOT_KEEPS_D_FOLDS};
+        use bravebot_core::Integrity;
+        for layout in [ROOT_KEEPS_D_FOLDS, ROOT_FOLDS_D_KEEPS] {
+            let folds = layout.d_folds;
+            let mut store = bravebot_core::TrustStore::new(key_of(Path::new(WORKSPACE)))
+                .with_case_source(layout.source(WORKSPACE));
+            store.distrust("D/.env");
+            store.trust("D/Docs");
+            assert_eq!(
+                store.integrity_of("D/.env"),
+                Some(Integrity::Untrusted),
+                "{}: the name it was written with",
+                layout.name
+            );
+            assert_eq!(
+                store.integrity_of("D/.ENV"),
+                folds.then_some(Integrity::Untrusted),
+                "{}: D/.ENV and the distrust of D/.env",
+                layout.name
+            );
+            assert_eq!(
+                store.integrity_of("D/docs"),
+                folds.then_some(Integrity::Trusted),
+                "{}: D/docs and the trust of D/Docs",
+                layout.name
+            );
+        }
     }
 
     /// A directory that does not exist cannot be asked, and the map made for it says so.
@@ -7105,6 +7442,67 @@ mod tests {
             "a file whose name holds a backslash was keyed as a drive"
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A name typed through this machine's own administrative share opens the file the drive
+    /// path names, and every caller of [`Workspace::trust_key`] (the file tools, a `run`
+    /// redirection's destination, the trust map's lookups) asks the map under that name, so a
+    /// share spelling reaches the key of the drive path and not a key of its own that no rule
+    /// covers (TRUST-4, TRUST-18). The host's answer is given, so this runs on any host: a `run`
+    /// redirection through `\\localhost\C$\...` can only be written on Windows. The same name is
+    /// an ordinary file name where a backslash does not separate, and keeps its spelling.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_name_on_this_machines_own_share_is_asked_of_the_map_as_the_drive_path_it_names() {
+        let root = crate::testutil::scratch_dir("bravebot-own-share-key");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("create scratch");
+        let mut workspace = Workspace::new(&root).expect("workspace");
+        workspace.root = PathBuf::from(r"\\?\C:\work\project");
+
+        // Where a backslash separates and `C:\...` is an absolute path, the drive spelling is
+        // reduced to the name below the root; elsewhere it is the full drive key. The share
+        // spellings have to reach whichever key the drive spelling reaches.
+        let drive_key = workspace.keyed(r"C:\work\project\out.txt", true, None);
+        let expected = match cfg!(windows) {
+            true => "out.txt",
+            false => "/C:/work/project/out.txt",
+        };
+        assert_eq!(
+            drive_key, expected,
+            "the drive spelling was keyed as {drive_key}"
+        );
+        for named in [
+            r"\\localhost\C$\work\project\out.txt",
+            r"\\?\UNC\localhost\C$\work\project\out.txt",
+            r"\\127.0.0.1\C$\work\project\out.txt",
+            r"\\127.0.0.2\C$\work\project\out.txt",
+            r"\\localhost.\C$\work\project\out.txt",
+            r"\\?\unc\localhost\C$\work\project\out.txt",
+            r"\\.\UNC\localhost\C$\work\project\out.txt",
+        ] {
+            assert_eq!(
+                workspace.below_root_where(named, true).as_deref(),
+                Some("out.txt"),
+                "'{named}' was not below the root it lands in"
+            );
+            assert_eq!(
+                workspace.keyed(named, true, None),
+                drive_key,
+                "'{named}' was keyed under a name of its own"
+            );
+        }
+        assert_eq!(
+            workspace.keyed(r"\\localhost\C$\elsewhere\secret.txt", true, None),
+            workspace.keyed(r"C:\elsewhere\secret.txt", true, None),
+            "a file outside the project has one key through either spelling"
+        );
+        assert_eq!(
+            workspace.keyed(r"\\localhost\C$\notes", false, None),
+            r"\\localhost\C$\notes",
+            "a file whose name holds backslashes was keyed as a share"
+        );
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// What the drive-letter key is for: the project's own answer decides the project and nothing
@@ -9089,6 +9487,232 @@ mod tests {
         let _ = std::fs::remove_dir_all(home.parent().expect("base"));
     }
 
+    /// A directory a stage may write that is or lies inside a persistence location lets a file it
+    /// writes run later outside the sandbox, so `/add-dir`, `--add-dir` and a name a settings file
+    /// asked about refuse each one, at the directory, beneath it, and by where a link leads
+    /// (SANDBOX-18, SANDBOX-30). The rows come from the table, so a location added to it is tried
+    /// too, and each is made a directory because a directory is the only kind that can be added.
+    /// A name beside a location and a directory that holds one, the home directory among them, is
+    /// still accepted, and the reason does not say the directory holds credentials.
+    ///
+    /// The failures this rejects are a check against the four names the report listed, one that
+    /// compares the name as typed and not the directory it opens, a comparison of characters that
+    /// refuses `autostartfoo`, a refusal of every directory that holds a location, and the
+    /// credential reason given for a persistence location.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[test]
+    fn a_directory_at_or_inside_a_persistence_location_is_refused() {
+        let (home, project) = home_and_project("add-persistence-location");
+        let locations = bravebot_sandbox::rules::persistence_locations(&home);
+        let mut refused = Vec::new();
+        let mut beside = vec![home.join(".config/helix")];
+        for location in &locations {
+            let inside = location.join("inside");
+            std::fs::create_dir_all(&inside).expect("a persistence location");
+            let mut neighbour = location.clone().into_os_string();
+            neighbour.push("foo");
+            let neighbour = PathBuf::from(neighbour);
+            std::fs::create_dir_all(&neighbour).expect("a neighbour");
+            beside.push(neighbour);
+            refused.push(location.clone());
+            refused.push(inside);
+        }
+        std::fs::create_dir_all(&beside[0]).expect("a neighbour");
+        #[cfg(unix)]
+        for (at, location) in locations.iter().enumerate() {
+            let link = project.join(format!("innocent-{at}"));
+            std::os::unix::fs::symlink(location, &link).expect("a link");
+            refused.push(link);
+        }
+        #[cfg(unix)]
+        {
+            let link = project.join("innocent-inside");
+            std::os::unix::fs::symlink(home.join(".config/autostart/inside"), &link)
+                .expect("a link");
+            refused.push(link);
+        }
+        let held = [
+            home.clone(),
+            home.join(".config"),
+            home.join(".config/git"),
+            home.join(".local/share"),
+            home.join("Library"),
+        ];
+        for holder in &held {
+            std::fs::create_dir_all(holder).expect("a directory that holds a location");
+        }
+        let mut workspace = Workspace::new(&project)
+            .expect("workspace")
+            .with_home(Some(home.clone()));
+
+        for named in &refused {
+            let named = named.to_str().expect("utf-8 path");
+            for error in [
+                workspace
+                    .resolve_directory(named)
+                    .expect_err("a persistence location must not resolve"),
+                workspace
+                    .add_directory(named)
+                    .expect_err("a persistence location must not open"),
+                workspace
+                    .open_directory(named)
+                    .expect_err("a persistence location must not open by the shared door"),
+            ] {
+                let said = error.to_string();
+                assert!(said.contains("persistence location"), "{named}: {said}");
+                assert!(!said.contains("credential location"), "{named}: {said}");
+            }
+        }
+        assert!(workspace.added_directories().is_empty());
+
+        for accepted in beside.iter().chain(&held) {
+            workspace
+                .add_directory(accepted.to_str().expect("utf-8 path"))
+                .unwrap_or_else(|error| panic!("{} was refused: {error}", accepted.display()));
+        }
+
+        // With no home there is no location to compare, as for a credential location.
+        let homeless = Workspace::new(&project).expect("workspace").with_home(None);
+        homeless
+            .resolve_directory(home.join(".config/autostart").to_str().expect("utf-8 path"))
+            .expect("with no home nothing is a persistence location");
+        let _ = std::fs::remove_dir_all(home.parent().expect("base"));
+    }
+
+    /// The judgement of a request for reach and the judgement of a directory to add differ on a
+    /// directory above a persistence location (SANDBOX-18, SANDBOX-28). A request for writing is
+    /// refused at, inside or above one, because a grant over the directory writes the location. A
+    /// directory added is refused only at or inside one, since the stage's own profile refuses the
+    /// location beneath it and the home directory has to be addable.
+    ///
+    /// The failure this rejects is one judgement used for both: `resolve_directory` refusing a
+    /// directory that holds a location, the home directory among them, or a request for writing
+    /// granted above a location. A request for reading is not refused above one.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_request_for_writing_above_a_persistence_location_is_refused_where_adding_the_directory_is_not()
+     {
+        use bravebot_sandbox::rules::{RequestRefusal, Rules, judged_request};
+
+        let (home, project) = home_and_project("above-persistence-location");
+        let workspace = Workspace::new(&project)
+            .expect("workspace")
+            .with_home(Some(home.clone()));
+        let rules = Rules::none();
+        let mut above = Vec::new();
+        for location in bravebot_sandbox::rules::persistence_locations(&home) {
+            std::fs::create_dir_all(&location).expect("a persistence location");
+            let parent = location.parent().expect("a parent").to_path_buf();
+            if parent != home && !above.contains(&parent) {
+                above.push(parent);
+            }
+        }
+        assert!(
+            !above.is_empty(),
+            "the table has no location beneath a directory"
+        );
+
+        let mut persistence_only = 0;
+        for parent in &above {
+            let named = parent.to_str().expect("utf-8 path");
+            let refused = judged_request(parent, true, Some(&home), None, &rules);
+            assert!(
+                matches!(
+                    refused,
+                    Err(RequestRefusal::PersistenceLocation | RequestRefusal::CredentialLocation)
+                ),
+                "{named}: a request for writing above a persistence location was {refused:?}"
+            );
+            persistence_only += usize::from(refused == Err(RequestRefusal::PersistenceLocation));
+            assert_eq!(
+                workspace.resolve_directory(named).ok().as_deref(),
+                Some(parent.as_path()),
+                "{named}: a directory that holds a persistence location was refused for adding"
+            );
+        }
+        assert!(
+            persistence_only > 0,
+            "no directory above a location was refused for the persistence location, so the control proves nothing"
+        );
+
+        // The refusal is for writing: the same directory is read.
+        let named = home.join(".config/systemd");
+        assert_eq!(
+            judged_request(&named, true, Some(&home), None, &rules),
+            Err(RequestRefusal::PersistenceLocation)
+        );
+        assert_eq!(
+            judged_request(&named, false, Some(&home), None, &rules).as_ref(),
+            Ok(&named)
+        );
+        let _ = std::fs::remove_dir_all(home.parent().expect("base"));
+    }
+
+    /// A settings `references` entry that names a persistence location, by `~` or by a path, is
+    /// kept as a problem that says so and is not opened, and an entry beside it still opens
+    /// (REFER-3, SANDBOX-18).
+    ///
+    /// The failure this rejects is a refusal in `resolve_directory` alone, which leaves the route
+    /// a settings file takes (`with_references` through `add_directory`) opening the directory.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_reference_at_a_persistence_location_is_a_problem_and_is_not_opened() {
+        let (home, project) = home_and_project("reference-persistence-location");
+        for row in [".config/autostart", ".config/systemd/user", ".config/helix"] {
+            std::fs::create_dir_all(home.join(row)).expect("a directory");
+        }
+        let entry = |alias: &str, path: &str| bravebot_config::Reference {
+            alias: alias.to_string(),
+            path: path.to_string(),
+            description: None,
+        };
+        let absolute = home.join(".config/systemd/user");
+        let workspace = Workspace::new(&project)
+            .expect("workspace")
+            .with_home(Some(home.clone()))
+            .with_references(
+                &[
+                    entry("jobs", "~/.config/autostart"),
+                    entry("units", absolute.to_str().expect("utf-8 path")),
+                    entry("editor", "~/.config/helix"),
+                ],
+                &[],
+            );
+
+        let opened: Vec<_> = workspace
+            .references()
+            .map(|reference| reference.alias.as_str())
+            .collect();
+        assert_eq!(opened, ["editor"]);
+        assert_eq!(
+            workspace.added_directories(),
+            [home.join(".config/helix")].as_slice()
+        );
+        let problems = workspace.reference_problems();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        for (alias, problem) in problems {
+            assert!(
+                matches!(problem, ReferenceProblem::NotOpened(reason)
+                    if reason.contains("persistence location")),
+                "{alias}: {problem:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(home.parent().expect("base"));
+    }
+
     /// A caller that cannot resolve a path spells it out: only a whole first segment is the home,
     /// and with no home known the name is left as written for `resolve` to refuse.
     #[test]
@@ -9470,6 +10094,150 @@ mod tests {
             "{error:?}"
         );
         assert!(error.describe(&beside).contains("/add-dir"));
+        let _ = std::fs::remove_dir_all(home.parent().expect("base"));
+    }
+
+    /// A path whose directory `/add-dir` refuses as a persistence location is not refused with
+    /// `/add-dir` as the way to reach it either, and its sentence does not say the place holds
+    /// credentials. A read is left the drop, and a write or a directory is offered nothing here. A
+    /// path beside a location, and one in a directory that holds a location, is still offered the
+    /// directory. A redirection is given the remedy a write of the same path is given, and a run
+    /// with nobody to ask loses only the drop.
+    ///
+    /// The failures this rejects are a remedy chosen from the credential question alone, which
+    /// names `/add-dir` for `~/.config/autostart`, the credential remedy given to a persistence
+    /// location, which says it holds credentials, and a refusal of every directory that holds a
+    /// location, which would send the home directory's own files away from the directory.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+    #[test]
+    fn a_refusal_inside_a_persistence_location_offers_no_directory_to_open() {
+        let (home, project) = home_and_project("persistence-remedy");
+        let locations = bravebot_sandbox::rules::persistence_locations(&home);
+        let mut inside = Vec::new();
+        for location in &locations {
+            std::fs::create_dir_all(location).expect("a persistence location");
+            inside.push(location.join("x.desktop"));
+            inside.push(location.join("sub/not-yet"));
+        }
+        let mut neighbours = vec![home.join(".config/helix/config.toml")];
+        for location in &locations {
+            let mut neighbour = location.clone().into_os_string();
+            neighbour.push("foo");
+            let neighbour = PathBuf::from(neighbour);
+            std::fs::create_dir_all(&neighbour).expect("a neighbour");
+            neighbours.push(neighbour.join("x"));
+        }
+        std::fs::create_dir_all(home.join(".config/helix")).expect("a neighbour");
+        let holders = [
+            home.join("notes.txt"),
+            home.join(".config/other.txt"),
+            home.join(".local/share/other.txt"),
+        ];
+        for holder in &holders {
+            std::fs::create_dir_all(holder.parent().expect("parent")).expect("a holder");
+        }
+        let workspace = Workspace::new(&project)
+            .expect("workspace")
+            .with_home(Some(home.clone()));
+
+        for path in &inside {
+            let named = path.display().to_string();
+            let error = workspace
+                .resolve(&named)
+                .expect_err("outside the workspace");
+            assert!(
+                matches!(
+                    &error,
+                    WorkspaceError::Escapes {
+                        remedy: Remedy::Persistence,
+                        ..
+                    }
+                ),
+                "{named}: {error:?}"
+            );
+            let told = error.describe(&named);
+            assert!(
+                !told.contains("add-dir") && !told.contains("drop"),
+                "{named}: a route that cannot work was named: {told}"
+            );
+            assert!(!told.contains("credentials"), "{named}: {told}");
+            let read = error.for_a_read();
+            assert!(
+                matches!(
+                    &read,
+                    WorkspaceError::Escapes {
+                        remedy: Remedy::PersistenceDrop,
+                        ..
+                    }
+                ),
+                "{named}: {read:?}"
+            );
+            let told = read.describe(&named);
+            assert!(!told.contains("add-dir"), "{named}: {told}");
+            assert!(
+                told.contains("drop the file on the window"),
+                "{named}: {told}"
+            );
+            assert!(!told.contains("credentials"), "{named}: {told}");
+            assert_eq!(
+                Remedy::PersistenceDrop.when_nobody_can_be_asked(),
+                Some(Remedy::Persistence)
+            );
+            assert_eq!(Remedy::Persistence.when_nobody_can_be_asked(), None);
+            assert_eq!(
+                workspace
+                    .confines_writing(path)
+                    .expect_err("a redirection")
+                    .describe(&named),
+                workspace
+                    .resolve(&named)
+                    .expect_err("a write")
+                    .describe(&named),
+                "{named}"
+            );
+        }
+
+        // A name for the location itself is a directory, which cannot be dropped, so it is offered
+        // nothing.
+        for location in &locations {
+            let named = location.display().to_string();
+            let error = workspace
+                .resolve(&named)
+                .expect_err("outside the workspace");
+            assert!(
+                matches!(
+                    &error,
+                    WorkspaceError::Escapes {
+                        remedy: Remedy::Nothing,
+                        ..
+                    }
+                ),
+                "{named}: {error:?}"
+            );
+        }
+
+        for path in neighbours.iter().chain(&holders) {
+            let named = path.display().to_string();
+            let error = workspace
+                .resolve(&named)
+                .expect_err("outside the workspace");
+            assert!(
+                matches!(
+                    &error,
+                    WorkspaceError::Escapes {
+                        remedy: Remedy::Open,
+                        ..
+                    }
+                ),
+                "{named}: {error:?}"
+            );
+            assert!(error.describe(&named).contains("/add-dir"), "{named}");
+        }
         let _ = std::fs::remove_dir_all(home.parent().expect("base"));
     }
 

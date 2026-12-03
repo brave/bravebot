@@ -32,6 +32,62 @@ const ALLOW_ONCE: &str = "allow-once";
 const ALLOW_ALWAYS: &str = "allow-always";
 const REJECT_ONCE: &str = "reject-once";
 
+/// A command the agent advertises to the editor when `acp.slashCommands` is on (ACP-13).
+pub(crate) struct SlashCommand {
+    /// The name as ACP spells it, without the slash.
+    pub(crate) name: &'static str,
+    /// What the name runs. A match over it has no default arm, so a name cannot be advertised
+    /// without being dispatched.
+    pub(crate) run: Run,
+    pub(crate) description: fn() -> String,
+    /// What the editor shows for the text after the name, for a command that takes an argument.
+    pub(crate) hint: Option<fn() -> String>,
+}
+
+/// What an advertised command does (ACP-13).
+#[derive(Clone, Copy)]
+pub(crate) enum Run {
+    Compact,
+    Status,
+}
+
+/// The commands advertised, a closed list held in code (ACP-13). Only commands that need no
+/// terminal and widen nothing are in it: not `add-dir`, `cd`, or any command that chooses a model
+/// or a mode. [`slash_command`] reads the same table, so a word is run only if it is advertised.
+pub(crate) const SLASH_COMMANDS: &[SlashCommand] = &[
+    SlashCommand {
+        name: "compact",
+        run: Run::Compact,
+        description: || bravebot_i18n::t!(acp_command_compact).to_string(),
+        hint: Some(|| bravebot_i18n::t!(acp_command_compact_hint).to_string()),
+    },
+    SlashCommand {
+        name: "status",
+        run: Run::Status,
+        description: || bravebot_i18n::t!(acp_command_status).to_string(),
+        hint: None,
+    },
+];
+
+/// The `availableCommands` of an `available_commands_update`, from [`SLASH_COMMANDS`].
+fn available_commands() -> Value {
+    Value::Array(
+        SLASH_COMMANDS
+            .iter()
+            .map(|command| {
+                let mut entry = json!({
+                    "name": command.name,
+                    "description": (command.description)(),
+                });
+                if let Some(hint) = command.hint {
+                    entry["input"] = json!({ "hint": hint() });
+                }
+                entry
+            })
+            .collect(),
+    )
+}
+
 /// A tool call the editor was told about and has not been told the end of, by the id dispatch gave it.
 struct Tool {
     call: u64,
@@ -46,6 +102,8 @@ struct Session {
     prompt: Option<Value>,
     /// Whether the editor asked to stop that turn, which decides how the prompt ends.
     cancelled: bool,
+    /// Whether the prompt waiting is a `/compact` (ACP-13), which `compact.done` answers.
+    compacting: bool,
     tools: Vec<Tool>,
     next_tool: u64,
     /// How many prompts this session has sent, which names the next one's `messageId`.
@@ -57,10 +115,18 @@ struct Session {
     opening_notes: Vec<String>,
 }
 
+/// What a `session/prompt` asks for once the trust question is settled.
+enum Work {
+    /// A turn, as the `turn.send` it is.
+    Turn(Value),
+    /// A command from [`SLASH_COMMANDS`] and its argument (ACP-13).
+    Command(Run, String),
+}
+
 /// A question put to the editor and not yet answered.
 enum Asked {
     /// Whether the working directory is trusted, with the prompt waiting on the answer.
-    Trust { session: String, turn: Value },
+    Trust { session: String, work: Work },
     /// A question the bridge raised, and the request that answers it.
     Bridge {
         session: String,
@@ -128,6 +194,9 @@ impl Shared {
 pub struct Acp {
     bridge: Bridge,
     shared: Arc<Mutex<Shared>>,
+    /// Whether `acp.slashCommands` is on in the person's own file or the one `--settings` named,
+    /// read once when the server starts (ACP-13).
+    slash_commands: bool,
 }
 
 impl Acp {
@@ -147,6 +216,8 @@ impl Acp {
             next: 0,
             queued: Vec::new(),
         }));
+        // A home-only key: no checkout's file is read for it, so no project is passed.
+        let slash_commands = crate::settings::layers(None, settings.as_deref()).slash_commands();
         let heard = Arc::clone(&shared);
         let bridge = Bridge::new(Box::new(move |event| on_event(&heard, event)))
             .with_settings(settings)
@@ -155,7 +226,11 @@ impl Acp {
             // ACP has no request to put the questions about a checkout's settings with, so its
             // sessions grant none of the rules proposed and open none of the directories named.
             .not_putting_project_questions();
-        Self { bridge, shared }
+        Self {
+            bridge,
+            shared,
+            slash_commands,
+        }
     }
 
     /// The editor has gone: close every session and wait up to `limit` for the work still running
@@ -224,7 +299,25 @@ impl Acp {
             }
             other => Err((METHOD_NOT_FOUND, format!("unknown method `{other}`"))),
         };
-        self.lock().reply(id, outcome);
+        // The editor learns a session's id from this reply, so the list follows it, once for the
+        // session and only with the setting on (ACP-13).
+        let advertise = outcome
+            .as_ref()
+            .ok()
+            .and_then(|result| result["sessionId"].as_str())
+            .filter(|_| method == "session/new" && self.slash_commands)
+            .map(str::to_string);
+        let mut shared = self.lock();
+        shared.reply(id, outcome);
+        if let Some(session) = advertise {
+            shared.notify(
+                &session,
+                json!({
+                    "sessionUpdate": "available_commands_update",
+                    "availableCommands": available_commands(),
+                }),
+            );
+        }
     }
 
     fn notification(&mut self, method: &str, params: &Value) {
@@ -349,14 +442,14 @@ impl Acp {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let mut turn = match turn_params(&session, params.get("prompt")) {
+        let turn = match turn_params(&session, params.get("prompt")) {
             Ok(turn) => turn,
             Err(message) => {
                 self.lock().reply(id, Err((INVALID_PARAMS, message)));
                 return;
             }
         };
-        let trust = {
+        let (work, trust) = {
             let mut shared = self.lock();
             let Some(held) = shared.sessions.get_mut(&session) else {
                 shared.reply(id, Err((INVALID_PARAMS, "unknown session".into())));
@@ -369,28 +462,40 @@ impl Acp {
                 );
                 return;
             }
+            // Read only once no prompt is running (ACP-13).
+            let mut work = match self
+                .slash_commands
+                .then(|| slash_command(params.get("prompt")))
+                .flatten()
+            {
+                Some((run, argument)) => Work::Command(run, argument),
+                None => Work::Turn(turn),
+            };
             held.prompt = Some(id);
             held.cancelled = false;
             // A new id for each prompt, made before a trust question can hold the turn back, so
             // the turn that question releases is sent under it too.
             held.sent += 1;
-            turn["messageId"] = json!(format!("acp-{}", held.sent));
+            if let Work::Turn(turn) = &mut work {
+                turn["messageId"] = json!(format!("acp-{}", held.sent));
+            }
             let directory = held.directory.clone();
             for note in std::mem::take(&mut held.opening_notes) {
                 say(&mut shared, &session, &note);
             }
             say_crash_reports_once(&mut shared, &session);
-            shared
+            let trust = shared
                 .unasked
                 .remove(&session)
-                .map(|keeping| (directory, keeping))
+                .map(|keeping| (directory, keeping));
+            (work, trust)
         };
         if let Some((directory, keeping)) = trust {
             let mut shared = self.lock();
             let (title, allow, text) = trust_question(&directory, keeping.as_deref());
             shared.ask(
                 &session.clone(),
-                Asked::Trust { session, turn },
+                Asked::Trust { session, work },
                 json!({
                     "toolCallId": "trust",
                     "title": title,
@@ -402,7 +507,55 @@ impl Acp {
             );
             return;
         }
-        self.start_turn(&session, turn);
+        self.start(&session, work);
+    }
+
+    fn start(&mut self, session: &str, work: Work) {
+        match work {
+            Work::Turn(turn) => self.start_turn(session, turn),
+            Work::Command(run, argument) => self.run_command(session, run, &argument),
+        }
+    }
+
+    /// Carry out an advertised command in place of a turn (ACP-13). No model request is made for
+    /// the command itself: `/status` reads the session, and `/compact` is the bridge's own request
+    /// (CMD-34), whose end `compact.done` reports. The result is one agent message, and the prompt
+    /// ends as a turn does.
+    fn run_command(&mut self, session: &str, run: Run, argument: &str) {
+        let said = match run {
+            Run::Status => Some(
+                match self.call("session.report.status", json!({ "session": session })) {
+                    Ok(report) => status_text(&report),
+                    Err(failure) => failure.message,
+                },
+            ),
+            Run::Compact => {
+                let mut params = json!({ "session": session });
+                if !argument.is_empty() {
+                    params["focus"] = json!(argument);
+                }
+                // Set before the call, since the worker may end before it returns.
+                self.set_compacting(session, true);
+                match self.call("session.compact", params) {
+                    Ok(_) => None,
+                    Err(failure) => {
+                        self.set_compacting(session, false);
+                        Some(failure.message)
+                    }
+                }
+            }
+        };
+        if let Some(said) = said {
+            let mut shared = self.lock();
+            say(&mut shared, session, &said);
+            finish(&mut shared, session, "end_turn");
+        }
+    }
+
+    fn set_compacting(&mut self, session: &str, on: bool) {
+        if let Some(held) = self.lock().sessions.get_mut(session) {
+            held.compacting = on;
+        }
     }
 
     fn start_turn(&mut self, session: &str, turn: Value) {
@@ -428,7 +581,7 @@ impl Acp {
         };
         let chosen = chosen(message);
         match asked {
-            Asked::Trust { session, turn } => {
+            Asked::Trust { session, work } => {
                 let trusted = chosen.is_some();
                 let _ = self.call(
                     "trust.reply",
@@ -440,7 +593,7 @@ impl Acp {
                     .get(&session)
                     .is_some_and(|held| held.prompt.is_some())
                 {
-                    self.start_turn(&session, turn);
+                    self.start(&session, work);
                 }
             }
             Asked::Bridge {
@@ -483,9 +636,10 @@ fn chosen(message: &Value) -> Option<&'static str> {
 
 fn failed(failure: crate::protocol::Failure) -> (i64, String) {
     let code = match failure.code {
-        crate::protocol::ErrorCode::BadRequest | crate::protocol::ErrorCode::NotADirectory => {
-            INVALID_PARAMS
-        }
+        crate::protocol::ErrorCode::BadRequest
+        | crate::protocol::ErrorCode::NotADirectory
+        | crate::protocol::ErrorCode::AgentMissing
+        | crate::protocol::ErrorCode::AgentModelUnusable => INVALID_PARAMS,
         _ => INTERNAL,
     };
     (code, failure.message)
@@ -638,6 +792,116 @@ fn fenced(text: &str) -> String {
 }
 
 // ---------------------------------------------------------------- the prompt
+
+/// The command a prompt is, where it is one (ACP-13, CMD-1, CMD-2).
+///
+/// A pure function of the editor's own `session/prompt` blocks and the fixed table: only the first
+/// block, and only when it is a text block, is read, and only for a name in [`SLASH_COMMANDS`]
+/// that is the whole first word, followed by the end of the text or a space (CMD-2). The text is
+/// read as the terminal reads a line, by [`bravebot_core::slash_word`], so a leading space or a
+/// trailing newline does not defeat a command, and the argument is the rest, trimmed (CMD-5). A
+/// command with no input hint takes no argument, so `/status` followed by words is text, as in the
+/// terminal. Nothing a model wrote, a tool returned or a transcript holds comes through here: this
+/// reads the prompt the editor sent, and the result is carried out by [`Acp::run_command`] and
+/// never read back.
+fn slash_command(blocks: Option<&Value>) -> Option<(Run, String)> {
+    let first = blocks?.as_array()?.first()?;
+    if first.get("type").and_then(Value::as_str) != Some("text") {
+        return None;
+    }
+    let line = first.get("text")?.as_str()?;
+    SLASH_COMMANDS.iter().find_map(|command| {
+        let argument = bravebot_core::slash_word::argument_to(line, &format!("/{}", command.name))?;
+        bravebot_core::slash_word::is_the_command(argument, command.hint.is_some())
+            .then(|| (command.run, argument.to_string()))
+    })
+}
+
+/// What `/status` says in an editor: the lines of the `session.report.status` answer the bridge
+/// gives a window, one `Label: value` each, in the words the terminal's report labels them with.
+/// Only what the answer holds is said, and the editor's draw of it is cut by [`plain`] when sent.
+fn status_text(report: &Value) -> String {
+    let text = |key: &str| report[key].as_str().filter(|value| !value.is_empty());
+    let folders: Vec<&str> = report["folders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let rows: [(&str, Option<String>); 10] = [
+        (
+            bravebot_i18n::t!(status_session),
+            text("title").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_session_id),
+            text("sessionId").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_directory),
+            text("project").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_also_open),
+            Some(folders.join(", ")).filter(|joined| !joined.is_empty()),
+        ),
+        (
+            bravebot_i18n::t!(status_model),
+            text("model").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_agent),
+            text("definition").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_permissions),
+            text("permissionMode").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(status_sandbox_mode),
+            text("sandboxMode").map(str::to_string),
+        ),
+        (
+            bravebot_i18n::t!(stats_column_turns),
+            report["turns"].as_u64().map(|turns| turns.to_string()),
+        ),
+        (
+            bravebot_i18n::t!(stats_column_tokens),
+            report["tokens"].as_u64().map(|tokens| tokens.to_string()),
+        ),
+    ];
+    rows.into_iter()
+        .filter_map(|(label, value)| value.map(|value| format!("{label}: {value}")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What a `compact.done` event says, in the words the terminal ends `/compact` with.
+fn compact_text(done: &Value) -> String {
+    let count = |key: &str| {
+        done[key]
+            .as_u64()
+            .and_then(|count| usize::try_from(count).ok())
+            .unwrap_or_default()
+    };
+    match done["status"].as_str() {
+        Some("compacted") => bravebot_i18n::t!(
+            compact_done,
+            summarised = count("summarised"),
+            kept = count("kept")
+        )
+        .to_string(),
+        Some("nothing") => bravebot_i18n::t!(compact_nothing_to_do).to_string(),
+        Some("stopped") => bravebot_i18n::t!(compact_stopped).to_string(),
+        _ => bravebot_i18n::t!(
+            compact_failed,
+            problem = done["message"]
+                .as_str()
+                .unwrap_or(bravebot_i18n::t!(compact_ended_unexpectedly))
+        )
+        .to_string(),
+    }
+}
 
 /// The `turn.send` a `session/prompt` is.
 ///
@@ -837,14 +1101,78 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 return;
             };
             let tool = held.tools.remove(at);
-            shared.notify(
-                &session,
-                json!({
-                    "sessionUpdate": "tool_call_update",
-                    "toolCallId": tool.id,
-                    "status": status,
-                }),
-            );
+            // ACP wants an absolute path. The name is joined onto the session's directory, which
+            // leaves an absolute name as it is and puts a relative one under the directory. No
+            // decision is made from the name here.
+            let directory = held.directory.clone();
+            let mut update = json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": tool.id,
+                "status": status,
+            });
+            // The diff of a write that landed, as the agent released it for a screen. `writtenText`
+            // is set by the bridge for a landed write only, and only when it fits its bound, so
+            // there is no diff for a write that failed, was refused or changed nothing. The two
+            // texts are file content for the editor's diff view, not markdown, and are carried as
+            // they are: pictured, a line ending or a control character in the file would change
+            // what the diff says the file holds. Nothing here reads them. The path is the name as
+            // `shownFile` spells it, so a name that draws as another is visible. The note of the
+            // call is not part of it.
+            let mut content: Vec<Value> = Vec::new();
+            if let (Some(texts), Some(name)) = (data.get("writtenText"), data["shownFile"].as_str())
+            {
+                let path = Path::new(&directory).join(name);
+                content.push(json!({
+                    "type": "diff",
+                    "path": path.to_string_lossy(),
+                    "oldText": texts["old"],
+                    "newText": texts["new"],
+                }));
+            }
+            // What a command printed, as the terminal draws it: each line behind the margin with
+            // its control characters pictured, and a sentence for the lines left out, from the one
+            // function the output prompt uses (`bravebot_approval::printed_rows`), then cut as ACP-6
+            // cuts a reply. The lines are the agent's own release for a screen, already bounded, and
+            // are carried here and not read: only how many rows there are decides whether there is
+            // an item to send. A failed command sends its output too, since an error is most of
+            // what an editor's person would open the call for. Nothing is released to the planner by
+            // this, and no terminal is created (#3480).
+            if let Some(output) = data.get("output") {
+                let lines: Vec<String> = output["lines"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|line| line.as_str().map(str::to_string))
+                    .collect();
+                let total = output["total"]
+                    .as_u64()
+                    .and_then(|total| usize::try_from(total).ok())
+                    .unwrap_or_default();
+                let rows = bravebot_approval::printed_rows(&lines, total);
+                if !rows.is_empty() {
+                    content.push(json!({
+                        "type": "content",
+                        "content": { "type": "text", "text": plain(&rows.join("\n")) },
+                    }));
+                }
+            }
+            if !content.is_empty() {
+                update["content"] = Value::Array(content);
+            }
+            shared.notify(&session, update);
+        }
+        // The end of a `/compact` the editor's prompt ran (ACP-13): said once, in the terminal's
+        // words, and the prompt ends as a turn does. Nothing in the event is read to decide
+        // anything but which of four sentences to say.
+        "compact.done" => {
+            let Some(held) = shared.sessions.get_mut(&session) else {
+                return;
+            };
+            if !std::mem::take(&mut held.compacting) {
+                return;
+            }
+            say(&mut shared, &session, &compact_text(data));
+            finish(&mut shared, &session, "end_turn");
         }
         "turn.done" => {
             if let Some(text) = data["reply"].as_str() {
@@ -1660,6 +1988,7 @@ mod tests {
             host: "169.254.169.254".into(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         };
         let metadata = fetch.ambient_authority().is_some();
         assert!(metadata, "the fixture is not a metadata service");
@@ -2411,6 +2740,212 @@ mod tests {
                 .contains("sentinel"),
             "the note reached the editor"
         );
+    }
+
+    /// A shared state with one session in `/work`, and the lines it wrote.
+    fn editor_in_work() -> (Arc<Mutex<Shared>>, Arc<Mutex<Vec<Value>>>) {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let session = Session {
+            directory: "/work".to_string(),
+            ..Session::default()
+        };
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), session)]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+        }));
+        (shared, written)
+    }
+
+    /// Issue 3477: a write that landed sends the editor its diff as protocol diff content, with the
+    /// path under the session's directory and the old and new text as the agent released them,
+    /// carried unchanged (a control character in the file is not pictured, a markdown image is not
+    /// cut: the editor draws a diff of file text, not a message). No question was put for the write
+    /// (acceptEdits answers it), and the update is still paired to its start. The regression it
+    /// rejects is an update with the status alone, which leaves the editor no diff to draw.
+    #[test]
+    fn a_landed_write_sends_the_editor_a_diff_of_the_file() {
+        let (shared, written) = editor_in_work();
+        let started = json!({"call": 1, "verb": "Update", "target": "notes.md",
+            "shownTarget": "notes.md", "shownFile": "notes.md"});
+        let finished = json!({"call": 1, "verb": "Update", "target": "notes.md",
+            "shownTarget": "notes.md", "shownFile": "notes.md", "failed": false,
+            "note": "added 1 line",
+            "writtenText": {"old": "one\n", "new": "one\n![](x)\ttwo\u{1b}\n"}});
+        on_event(&shared, Event::new("tool.started", "s", started));
+        on_event(&shared, Event::new("tool.finished", "s", finished));
+
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 2);
+        assert_eq!(
+            written[1]["params"]["update"],
+            json!({"sessionUpdate": "tool_call_update",
+                "toolCallId": written[0]["params"]["update"]["toolCallId"],
+                "status": "completed",
+                "content": [{"type": "diff", "path": "/work/notes.md",
+                    "oldText": "one\n", "newText": "one\n![](x)\ttwo\u{1b}\n"}]})
+        );
+        assert!(
+            !serde_json::to_string(&written[1])
+                .unwrap()
+                .contains("added 1 line"),
+            "the note reached the editor"
+        );
+    }
+
+    /// A created file has no old text, and the diff says so with a null `oldText`, which is how the
+    /// protocol draws a new file. The regression it rejects is an empty string for it, which draws
+    /// as an existing empty file replaced.
+    #[test]
+    fn a_created_file_is_sent_as_a_diff_with_no_old_text() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 1, "verb": "Write", "target": "/work/new.md",
+            "shownFile": "/work/new.md", "failed": false,
+            "writtenText": {"old": null, "new": "hi\n"}});
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+
+        let written = written.lock().unwrap();
+        let item = &written[1]["params"]["update"]["content"][0];
+        assert_eq!(item["path"], "/work/new.md");
+        assert_eq!(item["oldText"], Value::Null);
+        assert_eq!(item["newText"], "hi\n");
+    }
+
+    /// PROMPT-1: the path of the diff is the name as `shownFile` spells it, so a name that ends in
+    /// a space is not drawn as the one without. The regression it rejects is a path built from the
+    /// raw `target`.
+    #[test]
+    fn the_diff_path_is_the_file_as_spelled() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 1, "verb": "Write", "target": "note.md ",
+            "shownTarget": "\"note.md\u{2423}\"", "shownFile": "\"note.md\u{2423}\"",
+            "failed": false, "writtenText": {"old": "a", "new": "b"}});
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+
+        let written = written.lock().unwrap();
+        let path = written[1]["params"]["update"]["content"][0]["path"]
+            .as_str()
+            .unwrap();
+        assert!(path.contains("note.md\u{2423}"), "{path}");
+        assert!(!path.ends_with("note.md "), "{path}");
+    }
+
+    /// A write that failed, was refused or changed nothing carries no `writtenText`, and the editor
+    /// is sent no content for it. The regression it rejects is a diff built from anything but the
+    /// released text, such as an empty one for a call that wrote nothing.
+    #[test]
+    fn a_write_that_did_not_land_sends_no_diff() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 1, "verb": "Write", "target": "a.md",
+            "shownFile": "a.md", "failed": true, "note": "refused"});
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+
+        let written = written.lock().unwrap();
+        assert_eq!(written[1]["params"]["update"]["status"], "failed");
+        assert!(written[1]["params"]["update"].get("content").is_none());
+    }
+
+    /// A finish for a call the editor was not told of sends nothing even when it carries a diff,
+    /// and a diff is never a terminal item.
+    #[test]
+    fn a_diff_for_an_unknown_call_is_not_sent_and_none_is_a_terminal() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 4, "verb": "Write", "target": "a.md", "shownFile": "a.md",
+            "failed": false, "writtenText": {"old": "a", "new": "b"}});
+        on_event(&shared, Event::new("tool.finished", "s", data.clone()));
+        assert!(written.lock().unwrap().is_empty());
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+        let written = written.lock().unwrap();
+        let text = serde_json::to_string(&written[1]).unwrap();
+        assert!(!text.contains("terminal"), "{text}");
+    }
+
+    /// Issue 3477: a finished command sends the editor what it printed as a text content item, the
+    /// lines behind the margin with their escapes pictured, from the same rows the terminal's output
+    /// prompt draws, and the lines the agent left out are counted in a closing row. A call with a
+    /// diff and output sends both items, the diff first. The regressions it rejects are an update
+    /// with the status alone, text without the margin, an escape or a markdown image carried
+    /// through, and the output replacing the diff.
+    #[test]
+    fn a_finished_command_sends_its_output_behind_the_margin() {
+        let (shared, written) = editor_in_work();
+        let bar = bravebot_approval::QUARANTINE_BAR;
+        let started = json!({"call": 1, "verb": "Run", "target": "make"});
+        let finished = json!({"call": 1, "verb": "Run", "target": "make", "failed": false,
+            "output": {"lines": ["ok", "\u{1b}[31mred\u{1b}[0m ![](x)"], "total": 5}});
+        on_event(&shared, Event::new("tool.started", "s", started));
+        on_event(&shared, Event::new("tool.finished", "s", finished));
+
+        let written = written.lock().unwrap();
+        let content = &written[1]["params"]["update"]["content"];
+        assert_eq!(content.as_array().unwrap().len(), 1, "{content}");
+        assert_eq!(content[0]["type"], "content");
+        assert_eq!(content[0]["content"]["type"], "text");
+        let text = content[0]["content"]["text"].as_str().unwrap();
+        let rows: Vec<&str> = text.lines().collect();
+        assert_eq!(rows.len(), 3, "{text}");
+        assert_eq!(rows[0], format!("{bar} ok"));
+        assert_eq!(rows[1], format!("{bar} \u{241b}[31mred\u{241b}[0m ! [](x)"));
+        assert!(
+            rows[2].contains('3'),
+            "the lines left out are not counted: {text}"
+        );
+        assert!(!text.contains('\u{1b}'), "{text}");
+    }
+
+    /// A failed command sends its output too (R15), and a call that carries a diff and output sends
+    /// both, the diff first. The regressions it rejects are output dropped for a failed call and
+    /// either item overwriting the other.
+    #[test]
+    fn a_failed_command_sends_its_output_and_a_diff_keeps_its_place() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 1, "verb": "Run", "target": "make", "failed": true,
+            "output": {"lines": ["error: boom"], "total": 1}});
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+        let both = json!({"call": 2, "verb": "Write", "target": "a.md", "shownFile": "a.md",
+            "failed": false, "writtenText": {"old": "a", "new": "b"},
+            "output": {"lines": ["x"], "total": 1}});
+        on_event(&shared, Event::new("tool.started", "s", both.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", both));
+
+        let written = written.lock().unwrap();
+        let failed = &written[1]["params"]["update"];
+        assert_eq!(failed["status"], "failed");
+        assert!(
+            failed["content"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("error: boom"),
+            "{failed}"
+        );
+        let both = &written[3]["params"]["update"]["content"];
+        assert_eq!(both[0]["type"], "diff");
+        assert_eq!(both[1]["type"], "content");
+    }
+
+    /// A command that printed nothing sends no empty text item, and a finish for a call the editor
+    /// was not told of sends nothing even when it carries output.
+    #[test]
+    fn a_command_with_no_output_sends_no_item_and_an_unknown_call_sends_nothing() {
+        let (shared, written) = editor_in_work();
+        let data = json!({"call": 3, "verb": "Run", "target": "true", "failed": false,
+            "output": {"lines": [], "total": 0}});
+        on_event(&shared, Event::new("tool.finished", "s", data.clone()));
+        assert!(written.lock().unwrap().is_empty());
+        on_event(&shared, Event::new("tool.started", "s", data.clone()));
+        on_event(&shared, Event::new("tool.finished", "s", data));
+        let written = written.lock().unwrap();
+        assert!(written[1]["params"]["update"].get("content").is_none());
     }
 
     /// Three calls with the same verb and target, where the middle one finishes first, each

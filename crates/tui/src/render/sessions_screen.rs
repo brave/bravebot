@@ -996,18 +996,20 @@ fn details_lines(row: &Row, width: usize) -> Vec<Line<'static>> {
         turns = task.turns
     ))));
     if task.tokens > 0 {
-        lines.push(Line::from(Span::raw(if task.read + task.written > 0 {
-            t!(
-                sessions_screen_details_tokens_split,
-                read = crate::indicator::format_tokens(task.read),
-                written = crate::indicator::format_tokens(task.written)
-            )
-        } else {
-            t!(
-                sessions_screen_details_tokens_total,
-                total = crate::indicator::format_tokens(task.tokens)
-            )
-        })));
+        lines.push(Line::from(Span::raw(
+            if task.read > 0 || task.written > 0 {
+                t!(
+                    sessions_screen_details_tokens_split,
+                    read = crate::indicator::format_tokens(task.read),
+                    written = crate::indicator::format_tokens(task.written)
+                )
+            } else {
+                t!(
+                    sessions_screen_details_tokens_total,
+                    total = crate::indicator::format_tokens(task.tokens)
+                )
+            },
+        )));
     }
     if let Some(percent) = task
         .cached
@@ -2740,6 +2742,26 @@ mod tests {
         assert_eq!(cache_share(u64::MAX, 1), Some(100));
         assert_eq!(cache_share(u64::MAX, u64::MAX), Some(100));
         assert_eq!(cache_share(5, 0), None);
+    }
+
+    /// SCREEN-3. A session whose token figures are the largest number still draws its token line,
+    /// as the split where the read and written figures are stated and as the total where they are
+    /// not, and adding the two figures overflows nothing.
+    #[test]
+    fn the_details_draw_the_token_line_when_the_figures_are_the_largest_number() {
+        let mut spent = task("t", "/work/one", Status::Saved, 50);
+        spent.tokens = u64::MAX;
+        spent.read = u64::MAX;
+        spent.written = u64::MAX;
+        let all = details_of(spent.clone());
+        assert!(all.contains("Tokens: "), "{all}");
+        assert!(all.contains("M in"), "{all}");
+
+        spent.read = 0;
+        spent.written = 0;
+        let all = details_of(spent);
+        assert!(all.contains("Tokens: "), "{all}");
+        assert!(!all.contains("M in"), "{all}");
     }
 
     /// SCREEN-4. A session found by what was said shows the line that holds the text under its row.

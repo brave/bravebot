@@ -606,11 +606,15 @@ pub const CODE_SELECTORS: &[(&str, Names)] = &[
     ("NLSPATH", Names::Options),
     ("MUSL_LOCPATH", Names::Directories),
     ("DYLD_INSERT_LIBRARIES", Names::Directories),
-    // dyld's own search paths: a library or framework a stage wrote into a directory either
+    // dyld's own search paths: a library or framework a stage wrote into a directory one of them
     // names loads ahead of the real one in a process this one starts, the same way
-    // `LD_LIBRARY_PATH` does for the Linux loader (SANDBOX-30).
+    // `LD_LIBRARY_PATH` does for the Linux loader (SANDBOX-30). For the two `VERSIONED` names dyld
+    // prefers a library or framework found there when its `current_version` is higher than the
+    // one at the install name, so a stage writes one with a higher version.
     ("DYLD_LIBRARY_PATH", Names::Directories),
     ("DYLD_FRAMEWORK_PATH", Names::Directories),
+    ("DYLD_VERSIONED_LIBRARY_PATH", Names::Directories),
+    ("DYLD_VERSIONED_FRAMEWORK_PATH", Names::Directories),
     // Language runtimes and shells: modules, startup files and tools the program runs.
     selectors::PYTHONPATH,
     selectors::PYTHONUSERBASE,
@@ -1226,6 +1230,11 @@ pub mod selectors {
     /// The address `gio open` connects to for the session bus, judged as a bus address.
     pub const DBUS_SESSION_BUS_ADDRESS: (&str, Names) =
         ("DBUS_SESSION_BUS_ADDRESS", Names::BusAddress);
+    /// The address libdbus connects to for the system bus, judged as a bus address. libdbus runs
+    /// the program a `unixexec:path=` entry names, and it is not established that no program on
+    /// the path of `gio open` links libdbus.
+    pub const DBUS_SYSTEM_BUS_ADDRESS: (&str, Names) =
+        ("DBUS_SYSTEM_BUS_ADDRESS", Names::BusAddress);
 }
 
 /// Take each variable in `selectors` off `command` unless [`may_be_run`] accepts the value `held`
@@ -3055,17 +3064,22 @@ mod tests {
         assert!(!checked("LD_LIBRARY_PATH", &genuine_dir, &session));
     }
 
-    /// The regression it rejects: `DYLD_LIBRARY_PATH` or `DYLD_FRAMEWORK_PATH` left as the
-    /// person set it, so dyld loads a library or framework a stage wrote into the directory
-    /// either names, outside confinement, in a checked start of the kind the AWS CLI start uses
-    /// (SANDBOX-30). Each name is removed only where it names a file a stage may write, the same
-    /// test `LD_LIBRARY_PATH` is held to above.
+    /// The regression it rejects: one of these four dyld names left as the person set it, so dyld
+    /// loads a library or framework a stage wrote into a directory the name gives, outside
+    /// confinement, in a checked start of the kind the AWS CLI start uses (SANDBOX-30). Each name
+    /// is removed only where it names a file a stage may write, the same test `LD_LIBRARY_PATH` is
+    /// held to above.
     #[cfg(unix)]
     #[test]
-    fn dyld_library_path_and_framework_path_are_removed_only_where_a_stage_may_write_them() {
+    fn the_dyld_search_paths_are_removed_only_where_a_stage_may_write_them() {
         let (session, _safe, planted, genuine) = planted_and_genuine("dyld");
 
-        for name in ["DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH"] {
+        for name in [
+            "DYLD_LIBRARY_PATH",
+            "DYLD_FRAMEWORK_PATH",
+            "DYLD_VERSIONED_LIBRARY_PATH",
+            "DYLD_VERSIONED_FRAMEWORK_PATH",
+        ] {
             assert!(checked(name, &planted, &session), "{name} was kept");
             assert!(!checked(name, &genuine, &session), "{name} was removed");
         }
@@ -3090,6 +3104,8 @@ mod tests {
             "DYLD_INSERT_LIBRARIES",
             "DYLD_LIBRARY_PATH",
             "DYLD_FRAMEWORK_PATH",
+            "DYLD_VERSIONED_LIBRARY_PATH",
+            "DYLD_VERSIONED_FRAMEWORK_PATH",
             "PYTHONPATH",
             "PYTHONUSERBASE",
             "PYTHONPYCACHEPREFIX",

@@ -31,7 +31,7 @@
 // directory holds copies of the real `settings.json`, `model` and `leo-premium.json`, so the agent
 // can reach the backend the real one is configured for, and the copies are removed when it ends.
 
-import { checker, launch, COMPOSER_INPUT, BOT_OPEN_BUTTON, SHOTS_DIR } from './drive-support.mjs'
+import { checker, launch, COMPOSER_INPUT, BOT_OPEN_BUTTON, SHOTS_DIR, USER_BUBBLE } from './drive-support.mjs'
 import { appBots, appState, forgetCheckoutSessions, openBot, scratchProfile, settle } from './drive-profile.mjs'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -153,7 +153,7 @@ check(second === 'done', `the second turn finished (${second})`)
 // Drawn as a bubble, because somebody typed it. The reopened transcript below is the half that
 // used to differ.
 check(
-  (await page.locator('.bubble.user').last().textContent())?.includes(LOOKALIKE) === true,
+  (await page.locator(USER_BUBBLE).last().textContent())?.includes(LOOKALIKE) === true,
   'a prompt that reads like house-keeping is drawn as the prompt it is',
 )
 await page.screenshot({ path: `${SHOTS_DIR}/26-bot-memory-nudged.png` })
@@ -192,7 +192,7 @@ check(
   (await page2.locator('.consolidation').count()) === 0,
   'a reopened transcript draws no house-keeping row for a turn the app did not send',
 )
-const bubbles = await page2.locator('.bubble.user').allTextContents()
+const bubbles = await page2.locator(USER_BUBBLE).allTextContents()
 check(
   bubbles.some((text) => text.includes(LOOKALIKE)),
   'and draws the prompt that reads like one with the words somebody typed',
@@ -202,7 +202,7 @@ check(
   'while what somebody else typed is still drawn as theirs',
 )
 check(
-  (await page2.locator('.bubble.user .fork-here').count()) === bubbles.length,
+  (await page2.locator(`${USER_BUBBLE} .fork-here`).count()) === bubbles.length,
   'every one of them offers the cut that is taken on its ordinal',
 )
 await page2.screenshot({ path: `${SHOTS_DIR}/27-bot-memory-replayed.png` })

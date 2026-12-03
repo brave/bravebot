@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { ASSISTANT_BUBBLE, BOT_GREETING, BOT_OPEN_BUTTON, COMPOSER_NAME, approveTrust, SHOTS_DIR } from './drive-support.mjs'
+import { ASSISTANT_BUBBLE, BOT_GREETING, BOT_OPEN_BUTTON, COMPOSER_NAME, approveTrust, SHOTS_DIR, USER_BUBBLE, trustQuestion } from './drive-support.mjs'
 
 // Every request lists each definition's purpose among the delegate kinds, so the sentence the
 // agent adds to a turn addressed to a definition is what says which one the turn ran under. The
@@ -44,7 +44,7 @@ try {
 
   const field = page.getByRole('textbox', { name: COMPOSER_NAME })
   const list = page.locator('[data-test="mention-list"]')
-  const trust = page.getByRole('dialog', { name: 'Project trust', exact: true })
+  const trust = trustQuestion(page)
   const idle = () => page.locator('.composer .stop').waitFor({ state: 'hidden' })
   const roundsAre = async (count) => {
     for (let tries = 0; tries < 100 && rounds.length < count; tries++) await page.waitForTimeout(50)
@@ -90,11 +90,11 @@ try {
   await roundsAre(1)
   await idle()
   assert.equal(ranUnder(0), 'lantern', 'the summoned turn ran under the summoned bot’s definition')
-  const mention = page.locator('.bubble.user [data-test="summon-mention"]')
+  const mention = page.locator(`${USER_BUBBLE} [data-test="summon-mention"]`)
   await mention.waitFor()
   assert.equal((await mention.innerText()).trim(), 'Lantern', 'the sent message shows the bot as a label where its marker was')
   await page.screenshot({ path: join(output, 'bot-summon-message.png') })
-  assert.equal((await page.locator('.bubble.user .bubble-text').first().innerText()).replace(/\s+/g, ' '), 'Ask Lantern what changed?', 'the marker’s brackets are replaced by the label')
+  assert.equal((await page.locator(`${USER_BUBBLE} .bubble-text`).first().innerText()).replace(/\s+/g, ' '), 'Ask Lantern what changed?', 'the marker’s brackets are replaced by the label')
   const label = page.locator('[data-test="summon-label"]')
   await label.first().waitFor()
   assert.equal((await label.allInnerTexts()).map((text) => text.trim()).join(), 'Lantern', 'the reply is labelled with the summoned bot')
@@ -147,7 +147,7 @@ try {
   await page.screenshot({ path: join(output, 'bot-summon-cards-dark.png') })
   await page.evaluate(() => window.bravebot.writeTheme('system'))
   await cards.filter({ has: page.locator('.replied-where', { hasText: 'Harbour' }) }).click()
-  await page.locator('.entry-hit.focused .bubble.user', { hasText: 'do you agree?' }).waitFor()
+  await page.locator(`.entry-hit.focused ${USER_BUBBLE}`, { hasText: 'do you agree?' }).waitFor()
   assert.equal((await label.allInnerTexts()).map((text) => text.trim()).join(), 'Lantern', 'the reply it opened carries its label')
 
   // ---- the earlier conversations are a page of their own, reached from the header ---------------

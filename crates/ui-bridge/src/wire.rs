@@ -24,9 +24,9 @@
 
 use bravebot_agent::PermissionMode;
 use bravebot_agent::confirm::{
-    CallDecision, Decision, ExposureRequest, FetchRequest, HostRequest, Intent, ManifestRequest,
-    McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest, ServerRequest,
-    ToolListRequest, VetRequest, VouchRequest, WriteRequest,
+    CallDecision, Decision, ExposureRequest, FetchRequest, HookRequest, HostRequest, Intent,
+    ManifestRequest, McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest,
+    ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
 };
 use bravebot_agent::conversation::{Address, Composed, Said};
 use bravebot_agent::diff::Change;
@@ -112,7 +112,8 @@ pub fn status(status: Status) -> &'static str {
 }
 
 /// The name a front end knows a permission mode by. The inverse of [`permission_mode`] for the
-/// four a window may choose.
+/// four a window may choose. A window cannot reach bypass or accepting runs (MODE-11), so their
+/// names are only ever sent.
 pub fn permission_mode_name(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask => "ask",
@@ -120,6 +121,7 @@ pub fn permission_mode_name(mode: PermissionMode) -> &'static str {
         PermissionMode::Plan => "plan",
         PermissionMode::Bypass => "bypass",
         PermissionMode::Auto => "auto",
+        PermissionMode::AcceptRuns => "acceptRuns",
     }
 }
 
@@ -206,13 +208,49 @@ pub fn decision(value: &Value) -> Decision {
 /// Anything other than a literal `true` is a no, on the same grounds as [`decision`]:
 /// remembering is nearly as consequential as approving, since it answers every later
 /// question about the same command.
-pub fn run_decision(decision_value: &Value, remember_value: &Value) -> RunDecision {
+///
+/// `note_value` goes only with the plain yes and the refusal, so a standing answer never holds a
+/// note ([PROMPT-12](../../../docs/specs/prompting.md)).
+pub fn run_decision(
+    decision_value: &Value,
+    remember_value: &Value,
+    note_value: &Value,
+) -> RunDecision {
     match decision(decision_value) {
         Decision::Approve if remember_value.as_bool() == Some(true) => {
             RunDecision::approve_always()
         }
-        Decision::Approve => RunDecision::approve(),
-        Decision::Reject => RunDecision::reject(),
+        Decision::Approve => noted(RunDecision::approve(), note_value, RunDecision::with_note),
+        Decision::Reject => noted(RunDecision::reject(), note_value, RunDecision::with_note),
+    }
+}
+
+/// Read the words a person typed beside an answer ([PROMPT-12](../../../docs/specs/prompting.md)).
+///
+/// Only a JSON string is a note. A number, a boolean, an object or null is no note, as an absent
+/// field is. The string is handed on as sent: the agent's `with_note` tidies it, and a blank one
+/// becomes no note there.
+pub fn note(value: &Value) -> Option<&str> {
+    value.as_str()
+}
+
+/// Read an answer to a write, with the note typed beside it.
+///
+/// The decision is read as [`decision`] reads it. The answers this protocol sends to a write are
+/// the plain yes and the refusal, and both may carry a note.
+pub fn write_decision(decision_value: &Value, note_value: &Value) -> WriteDecision {
+    noted(
+        WriteDecision::from(decision(decision_value)),
+        note_value,
+        WriteDecision::with_note,
+    )
+}
+
+/// `answer` with the note in `note_value` attached, where there is one.
+fn noted<T>(answer: T, note_value: &Value, with_note: fn(T, &str) -> T) -> T {
+    match note(note_value) {
+        Some(text) => with_note(answer, text),
+        None => answer,
     }
 }
 
@@ -251,8 +289,19 @@ pub fn change(change: &Change) -> Value {
 /// `waitedSeconds` is what the call spent at a model of its own, null for the nearly all of
 /// them that asked none. Whole seconds, as `remainingSeconds` is: what it answers is whether a
 /// slow call was slow because a model was, and that question is not decided in milliseconds.
+///
+/// `writtenText` is `{ old, new }`, the whole text of the file a landed write left and replaced
+/// (`old` is null for a file the write created),
+/// for a client that draws a diff of it, and is absent for every other call, for a write that
+/// failed, was refused or changed nothing, and for one past [`WRITTEN_TEXT_BYTES`] on either side.
+/// The session view does not keep it in its rows.
+///
+/// `output` is `{ lines, total }`, what a command printed, for a client that draws it under the
+/// call: the lines the agent kept (at most its kept-lines figure, each cut to its kept width) and
+/// how many there were. Absent for a call no command produced. The session view does not keep it
+/// in its rows either.
 pub fn activity(activity: &Activity) -> Value {
-    json!({
+    let mut data = json!({
         "call": activity.call.map(CallId::get),
         "verb": activity.verb,
         "target": activity.target,
@@ -264,7 +313,43 @@ pub fn activity(activity: &Activity) -> Value {
         "untrusted": activity.untrusted,
         "changes": activity.changes.iter().map(change).collect::<Vec<_>>(),
         "waitedSeconds": activity.waited.map(|waited| waited.as_secs()),
-    })
+    });
+    // Added only where a write landed, so every other call's data is as it was. The text is
+    // carried and never read here: only its length is measured against the bound.
+    if let Some(texts) = activity.texts.as_ref().filter(|texts| fits(texts))
+        && let Some(object) = data.as_object_mut()
+    {
+        object.insert(
+            "writtenText".to_string(),
+            json!({ "old": texts.old, "new": texts.new }),
+        );
+    }
+    // What a command printed, as the agent released it for a screen: its lines, already bounded,
+    // and how many there were. Present for a call a command produced, which the agent says and
+    // nothing here decides from the lines.
+    if let Some(output) = &activity.output
+        && let Some(object) = data.as_object_mut()
+    {
+        object.insert(
+            "output".to_string(),
+            json!({ "lines": output.lines, "total": output.total }),
+        );
+    }
+    data
+}
+
+/// The most bytes of either side of a write that [`activity`] carries as `writtenText`.
+///
+/// A write past it is carried with its counts and hunks and with no whole text, so a client that
+/// draws a diff of the file draws none for it. A cut text would draw as a file that was never
+/// there. The bound keeps one event, and the trace beside it, from holding a whole large file twice.
+pub const WRITTEN_TEXT_BYTES: usize = 256 * 1024;
+
+/// Whether both sides of a write are within [`WRITTEN_TEXT_BYTES`]. A measurement of lengths and
+/// nothing else.
+fn fits(texts: &bravebot_agent::report::WrittenText) -> bool {
+    texts.old.as_ref().map_or(0, String::len) <= WRITTEN_TEXT_BYTES
+        && texts.new.len() <= WRITTEN_TEXT_BYTES
 }
 
 /// Quarantined content, released for a screen and stopping there.
@@ -848,6 +933,8 @@ pub fn fetch_request(id: u64, request: &FetchRequest) -> Value {
         "url": request.url,
         "host": request.host,
         "redirectedFrom": request.redirected_from,
+        // Whether the card may offer to keep the host for the session (FETCH-3).
+        "maySession": request.may_keep_host,
         "ambient": request
             .ambient_authority()
             .iter()
@@ -903,13 +990,33 @@ pub fn start_answer(
 ///
 /// `remember` is answer 2, which stops asking about this one tool in this project. It is read as
 /// [`start_answer`] reads it.
-pub fn call_decision(decision_value: &Value, remember_value: &Value) -> CallDecision {
+///
+/// `note_value` goes only with the plain yes and the refusal, as in [`run_decision`].
+pub fn call_decision(
+    decision_value: &Value,
+    remember_value: &Value,
+    note_value: &Value,
+) -> CallDecision {
     match decision(decision_value) {
         Decision::Approve if remember_value.as_bool() == Some(true) => {
             CallDecision::approve_and_stand()
         }
-        Decision::Approve => CallDecision::approve(),
-        Decision::Reject => CallDecision::reject(),
+        Decision::Approve => noted(CallDecision::approve(), note_value, CallDecision::with_note),
+        Decision::Reject => noted(CallDecision::reject(), note_value, CallDecision::with_note),
+    }
+}
+
+/// A fetch answer: a yes, a no, and a yes that keeps the host for the session where `remember` is
+/// the boolean `true` (FETCH-3). Anything else in `remember` keeps nothing.
+pub fn fetch_decision(
+    decision_value: &Value,
+    remember_value: &Value,
+) -> bravebot_agent::confirm::FetchDecision {
+    match decision(decision_value) {
+        Decision::Approve if remember_value.as_bool() == Some(true) => {
+            bravebot_agent::confirm::FetchDecision::for_the_session()
+        }
+        answer => bravebot_agent::confirm::FetchDecision::once(answer),
     }
 }
 
@@ -1096,6 +1203,36 @@ pub fn host_request(id: u64, request: &HostRequest) -> Value {
     json!({
         "request": id,
         "hosts": request.hosts,
+    })
+}
+
+/// A hook a plugin carries, about to run for the first time in this session (HOOK-11).
+///
+/// `plugin` and each word of `argv` are the plugin's text, so a front end draws them as text behind
+/// a marker. They are display copies with each character that draws as nothing written out, and
+/// `hidden` and `hiddenNote` count those and say so (PROMPT-13). `argv` holds one entry for each
+/// word. `moment` is the driver's word. `records` says whether a yes is saved or lasts until the
+/// session ends.
+pub fn plugin_hook_request(id: u64, request: &HookRequest) -> Value {
+    use bravebot_agent::confirm::printable_spelled;
+    let argv: Vec<String> = request
+        .argv
+        .iter()
+        .map(|word| printable_spelled(word))
+        .collect();
+    json!({
+        "request": id,
+        "plugin": printable_spelled(&request.plugin),
+        "moment": request.moment,
+        "argv": argv,
+        "records": request.records,
+        "hidden": request.hidden(),
+        "hiddenNote": bravebot_approval::hook_hidden_note(&bravebot_approval::Hook {
+            plugin: &request.plugin,
+            moment: request.moment,
+            argv: &request.argv,
+            records: request.records,
+        }),
     })
 }
 

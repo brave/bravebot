@@ -856,9 +856,11 @@ impl Workspace {
     /// [`Workspace::remedy_for_absolute`] instead, which offers nothing.
     ///
     /// The directory to open is `resolved` itself where it is a directory, and the directory it is
-    /// in for a file or for a name nothing is at yet. A directory that is or lies inside a credential
-    /// location is refused by [`Workspace::resolve_directory`], so none is offered. The warning
-    /// about checkouts is asked of that directory.
+    /// in for a file or for a name nothing is at yet. A directory that is or lies inside a
+    /// credential location or a persistence location is refused by
+    /// [`Workspace::resolve_directory`], so none is offered, and the remedy says which of the two it
+    /// is ([`Remedy::Credential`], [`Remedy::Persistence`]). The warning about checkouts is asked
+    /// of that directory.
     fn remedy_outside(&self, resolved: &Path) -> Remedy {
         if resolved.starts_with(&self.root) {
             return Remedy::Inside;
@@ -872,18 +874,21 @@ impl Workspace {
         } else {
             resolved.parent()
         };
-        if let (Some(directory), Some(home)) = (to_open, self.home.as_deref())
-            && bravebot_sandbox::rules::inside_a_credential_location(
+        if let (Some(directory), Some(home)) = (to_open, self.home.as_deref()) {
+            let held_back = if bravebot_sandbox::rules::inside_a_credential_location(
                 directory,
                 home,
                 self.state.as_deref(),
-            )
-        {
-            return if itself {
-                Remedy::Nothing
+            ) {
+                Some(Remedy::Credential)
+            } else if bravebot_sandbox::rules::inside_a_persistence_location(directory, home) {
+                Some(Remedy::Persistence)
             } else {
-                Remedy::Credential
+                None
             };
+            if let Some(held_back) = held_back {
+                return if itself { Remedy::Nothing } else { held_back };
+            }
         }
         let ends_checkouts = to_open.is_some_and(|directory| self.ends_checkouts(directory));
         match (itself, ends_checkouts) {

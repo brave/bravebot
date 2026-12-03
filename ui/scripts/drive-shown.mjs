@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { agentInfo, oneModelList } from './acceptance-fixture.mjs'
 import { launchMocked, mockedSessionOpen } from './drive-mock.mjs'
 import { CASES, TRUST_CASE } from './shown-cases.mjs'
-import { APPROVE_BUTTON, COMPOSER_NAME, REJECT_BUTTON, cancelDrag, dragFiles, readTrust as read } from './drive-support.mjs'
+import { APPROVE_BUTTON, COMPOSER_NAME, REJECT_BUTTON, cancelDrag, dragFiles, readTrust as read, trustQuestion } from './drive-support.mjs'
 
 const output = process.env.SHOWN_OUTPUT || join(tmpdir(), 'bravebot-shown')
 mkdirSync(output, { recursive: true })
@@ -29,7 +29,7 @@ const SMALL = { width: 900, height: 560 }
 const WIDER = { width: 1000, height: 560 }
 
 // A window under another stops drawing frames, and the card measures nothing without them.
-const { app, page, errors } = await launchMocked({ profile, args: ['--disable-backgrounding-occluded-windows'] })
+const { app, page, errors } = await launchMocked({ profile, x11: true, args: ['--disable-backgrounding-occluded-windows'] })
 try {
   await app.evaluate(({ ipcMain, BrowserWindow }, { directory, id, info, models, opened }) => {
     const now = Math.floor(Date.now() / 1000)
@@ -294,7 +294,7 @@ try {
       await page.setViewportSize(SMALL)
       await watch(found, DIALOG)
       await page.getByRole('button', { name: 'New chat', exact: true }).click()
-      const dialog = page.getByRole('dialog', { name: 'Project trust', exact: true })
+      const dialog = trustQuestion(page)
       await dialog.waitFor()
       return dialog
     }

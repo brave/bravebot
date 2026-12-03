@@ -984,17 +984,50 @@ fn words_after_the_request_command_make_a_prompt() {
     );
 }
 
-/// A session whose prompt directory holds the given files.
-fn with_prompt_files(name: &str, files: &[(&str, &str)]) -> Session {
+/// A fresh scratch directory holding `files`.
+fn prompt_directory(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
     let directory = crate::testutil::scratch_dir(name);
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     for (file, text) in files {
         std::fs::write(directory.join(file), text).unwrap();
     }
+    directory
+}
+
+/// A session whose prompt directory holds the given files.
+fn with_prompt_files(name: &str, files: &[(&str, &str)]) -> Session {
     let mut session = Session::new("none");
-    session.adopt_prompt_files(Some(directory));
+    session.adopt_prompt_files(Some(prompt_directory(name, files)));
     session
+}
+
+/// A session whose home prompt directory holds `home_files`, and whose project holds
+/// `project_files` in its own `prompts` directory, settled as the loop settles it once the trust
+/// map vouches for the checkout, with a rule distrusting each path in `distrusted`.
+///
+/// The project's own `prompts` directory is returned, so a test can name the file a refusal names.
+fn with_workspace_prompt_files(
+    name: &str,
+    home_files: &[(&str, &str)],
+    project_files: &[(&str, &str)],
+    distrusted: &[&str],
+) -> (Session, std::path::PathBuf) {
+    let mut session = with_prompt_files(&format!("{name}-home"), home_files);
+    let root = prompt_directory(&format!("{name}-workspace"), &[]);
+    let directory = root.join("prompts");
+    std::fs::create_dir_all(&directory).unwrap();
+    for (file, text) in project_files {
+        std::fs::write(directory.join(file), text).unwrap();
+    }
+    let workspace = bravebot_agent::Workspace::new(&root).unwrap();
+    let mut trust = bravebot_core::trust::TrustStore::new(&root);
+    trust.trust(".");
+    for path in distrusted {
+        trust.distrust(path);
+    }
+    session.settle_workspace_prompt_files(&workspace, &trust);
+    (session, directory)
 }
 
 /// CMD-17: Enter on `/name args` puts the file's text in the box and sends nothing. The text
@@ -1030,6 +1063,288 @@ fn a_slash_word_with_no_file_is_sent_as_typed() {
     assert_eq!(
         enter_line(&mut unset, "/triage the diff"),
         Action::Submit("/triage the diff".to_string())
+    );
+}
+
+/// CMD-17: a project's own prompt file is read once the loop has settled a workspace prompt
+/// directory, which only happens where the trust map has vouched for it.
+#[test]
+fn a_workspace_prompt_file_expands_into_the_box() {
+    let (mut session, _) = with_workspace_prompt_files(
+        "prompt-files-workspace",
+        &[],
+        &[("ship.md", "Ship $ARGUMENTS\n")],
+        &[],
+    );
+
+    assert_eq!(enter_line(&mut session, "/ship it"), Action::Redraw);
+    assert_eq!(session.input(), "Ship it");
+}
+
+/// CMD-17: a name in both the home and the workspace directory expands the workspace's file, a
+/// project's own shadowing the person's.
+#[test]
+fn a_name_in_both_directories_expands_the_workspace_file() {
+    let (mut session, _) = with_workspace_prompt_files(
+        "prompt-files-shadow-workspace",
+        &[("triage.md", "From home")],
+        &[("triage.md", "From the workspace")],
+        &[],
+    );
+
+    assert_eq!(enter_line(&mut session, "/triage"), Action::Redraw);
+    assert_eq!(session.input(), "From the workspace");
+}
+
+/// CMD-17: with no workspace prompt directory settled, which is what an unvouched `prompts`
+/// directory leaves, a name only there is a prompt as typed.
+///
+/// Rejects a gate that is not there at all: `root` and `prompts/ship.md` are real, the trust map
+/// is asked through `settle_workspace_prompt_files` exactly as the loop asks it, and no rule
+/// trusts `.`, so `Project::vouched_for` has to answer `None` for the line to stay as typed. A
+/// test that writes `ship.md` to a directory no `Session`, `Workspace` or `TrustStore` is told
+/// about would pass whether or not the gate exists, since nothing offers that file either way.
+#[test]
+fn a_name_only_in_an_unadopted_workspace_directory_is_sent_as_typed() {
+    let mut session = with_prompt_files("prompt-files-no-workspace", &[]);
+    let root = prompt_directory("prompt-files-no-workspace-unadopted", &[]);
+    let prompts = root.join("prompts");
+    std::fs::create_dir_all(&prompts).unwrap();
+    std::fs::write(prompts.join("ship.md"), "Ship it\n").unwrap();
+    let workspace = bravebot_agent::Workspace::new(&root).unwrap();
+    let trust = bravebot_core::trust::TrustStore::new(&root);
+
+    session.settle_workspace_prompt_files(&workspace, &trust);
+
+    assert_eq!(
+        enter_line(&mut session, "/ship it"),
+        Action::Submit("/ship it".to_string())
+    );
+}
+
+/// CMD-17: a project's own file that cannot be used is refused with the project's own path named,
+/// not the person's directory, so the note says which file was read.
+#[test]
+fn a_workspace_prompt_file_that_cannot_be_used_names_the_workspace_path() {
+    let (mut session, directory) = with_workspace_prompt_files(
+        "prompt-files-workspace-empty",
+        &[],
+        &[("blank.md", "---\n---\n\n")],
+        &[],
+    );
+
+    assert_eq!(enter_line(&mut session, "/blank now"), Action::Redraw);
+    assert_eq!(session.input(), "/blank now");
+    assert_eq!(session.status, Status::Idle);
+    let note = last_note(&session);
+    assert!(note.contains("nothing in it"), "{note}");
+    assert!(
+        note.contains(&directory.join("blank.md").display().to_string()),
+        "{note}"
+    );
+}
+
+/// CMD-17: a project's own file that cannot be used is refused even where the person has a file of
+/// the same name: the line stays as typed and the home file is not read in its place.
+#[test]
+fn an_unusable_workspace_file_does_not_fall_through_to_the_home_file() {
+    let (mut session, directory) = with_workspace_prompt_files(
+        "prompt-files-workspace-shadow-empty",
+        &[("blank.md", "From home")],
+        &[("blank.md", "---\n---\n\n")],
+        &[],
+    );
+
+    assert_eq!(enter_line(&mut session, "/blank"), Action::Redraw);
+    assert_eq!(session.input(), "/blank", "the home file was read instead");
+    let note = last_note(&session);
+    assert!(
+        note.contains(&directory.join("blank.md").display().to_string()),
+        "{note}"
+    );
+}
+
+/// CMD-17: a file the trust map no longer vouches for is refused when the line is expanded, which
+/// is what a turn that wrote untrusted bytes to `prompts/ship.md` leaves. The vouch for the
+/// directory stands, so the answer has to be asked of the file at the press.
+#[test]
+fn a_workspace_file_the_map_no_longer_vouches_for_is_refused() {
+    let (mut session, directory) = with_workspace_prompt_files(
+        "prompt-files-workspace-distrusted",
+        &[("ship.md", "From home")],
+        &[("ship.md", "Ship it\n")],
+        &["prompts/ship.md"],
+    );
+
+    assert_eq!(enter_line(&mut session, "/ship it"), Action::Redraw);
+    assert_eq!(session.input(), "/ship it", "the file was read anyway");
+    let note = last_note(&session);
+    assert!(note.contains("nothing vouches for"), "{note}");
+    assert!(
+        note.contains(&directory.join("ship.md").display().to_string()),
+        "{note}"
+    );
+}
+
+/// CMD-17: a file the running turn has just distrusted is refused at the next Enter mid-turn, not
+/// only once the turn ends and the loop next settles between frames. `settle_workspace_prompt_files`
+/// runs in `settle_between_frames`, which a running turn does not reach, so the clone it took
+/// before the turn began would otherwise still vouch for a file the turn has written untrusted
+/// bytes to since. The turn's own map, named through `set_turn_files` as a turn names it, is asked
+/// instead.
+#[test]
+fn a_file_the_running_turn_has_just_distrusted_is_refused_mid_turn() {
+    let (mut session, directory) = with_workspace_prompt_files(
+        "prompt-files-turn-distrust",
+        &[],
+        &[("ship.md", "Ship it\n")],
+        &[],
+    );
+    type_line(&mut session, "first");
+    handle_key(&mut session, key(KeyCode::Enter));
+    assert_eq!(session.status, Status::Working);
+
+    let root = directory.parent().unwrap().to_path_buf();
+    let mut turn_trust = bravebot_core::trust::TrustStore::new(&root);
+    turn_trust.trust(".");
+    turn_trust.distrust("prompts/ship.md");
+    session.set_turn_files(Some(bravebot_core::file_authority::FileAuthority::new(
+        turn_trust,
+    )));
+
+    for c in "/ship it".chars() {
+        handle_key_while_working(&mut session, key(KeyCode::Char(c)));
+    }
+    assert_eq!(
+        handle_key_while_working(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+    assert_eq!(session.input(), "/ship it", "the file was read anyway");
+    let note = last_note(&session);
+    assert!(note.contains("nothing vouches for"), "{note}");
+    assert!(
+        note.contains(&directory.join("ship.md").display().to_string()),
+        "{note}"
+    );
+}
+
+/// The opening `a_session_to_branch` builds, with no prompt sent and no goal or loop started, for
+/// a test about the per-pass settle that wants a session at rest and not one with a running
+/// loop in the way of an ordinary `enter_line`.
+fn a_fresh_session_at(
+    root: &std::path::Path,
+) -> (
+    Workspace,
+    Session,
+    bravebot_session::sessions::Handle,
+    Conversation,
+    Answers,
+) {
+    use bravebot_session::sessions;
+
+    let workspace = Workspace::new(root).unwrap();
+    let trust = TrustStore::new(root);
+    let programs = TrustedPrograms::new();
+    let mut session = Session::new("none");
+    // CMD-17 looks nowhere at all where no home prompt directory is adopted, so an empty one is
+    // given here: a test using this fixture is about the workspace directory alone.
+    let home_prompts = root.join("home-prompts");
+    std::fs::create_dir_all(&home_prompts).unwrap();
+    session.adopt_prompt_files(Some(home_prompts));
+    let rules = starting_rules(&mut session, &root.join("state"), workspace.root());
+    let answers = Answers::opening(trust, programs, rules);
+    let stored = sessions::Handle::begin(root, sessions::Front::Terminal, bravebot_stamp::BUILD);
+    let conversation = Conversation::new();
+    (workspace, session, stored, conversation, answers)
+}
+
+/// CMD-17: `settle_workspace_prompt_files` is asked again on every pass of
+/// `settle_between_frames`, which is what keeps the answer for a file current between turns and
+/// not only as of the first settle. Rejects an `is_for` that always reports no change, or the
+/// call being dropped from `settle_between_frames`: either leaves a project settled once with a
+/// vouching map still vouching for a file a later pass's map distrusts, which every other added
+/// test here would still pass under, since each settles once with the final map alone.
+#[test]
+fn a_later_settle_with_a_distrusted_file_refuses_what_an_earlier_one_vouched_for() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-prompt-files-resettle");
+    std::fs::create_dir_all(&root).unwrap();
+    let prompts = root.join("prompts");
+    std::fs::create_dir_all(&prompts).unwrap();
+    std::fs::write(prompts.join("ship.md"), "Ship it\n").unwrap();
+    let (workspace, mut session, mut stored, conversation, mut answers) = a_fresh_session_at(&root);
+    answers.trust.trust(".");
+    settled(
+        &mut session,
+        &workspace,
+        &mut stored,
+        &conversation,
+        &answers,
+    );
+
+    answers.trust.distrust("prompts/ship.md");
+    settled(
+        &mut session,
+        &workspace,
+        &mut stored,
+        &conversation,
+        &answers,
+    );
+
+    assert_eq!(enter_line(&mut session, "/ship it"), Action::Redraw);
+    assert_eq!(session.input(), "/ship it", "the file was read anyway");
+    assert!(last_note(&session).contains("nothing vouches for"));
+}
+
+/// CMD-17: the project a line's first word is looked up in follows the workspace root the way
+/// `/cd` moves it, through the same per-pass settle. The map is kept the same object across both
+/// settles, and it already vouches for `prompts` by name under either root, so the only thing
+/// that can make the second settle answer differently is the directory, not the map. Rejects an
+/// `is_for` that compares the trust map alone and keeps the first root's directory once the
+/// workspace has moved to a second root with a prompt file of its own.
+#[test]
+fn a_later_settle_at_a_changed_root_reads_the_second_roots_file() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let first = crate::test_profile::project("bravebot-app-prompt-files-root-first");
+    let second = crate::test_profile::project("bravebot-app-prompt-files-root-second");
+    for (root, body) in [
+        (&first, "Ship it from first\n"),
+        (&second, "Ship it from second\n"),
+    ] {
+        std::fs::create_dir_all(root).unwrap();
+        let prompts = root.join("prompts");
+        std::fs::create_dir_all(&prompts).unwrap();
+        std::fs::write(prompts.join("ship.md"), body).unwrap();
+    }
+    let (mut workspace, mut session, mut stored, conversation, mut answers) =
+        a_fresh_session_at(&first);
+    answers.trust.trust(".");
+    settled(
+        &mut session,
+        &workspace,
+        &mut stored,
+        &conversation,
+        &answers,
+    );
+
+    workspace = Workspace::new(&second).unwrap();
+    settled(
+        &mut session,
+        &workspace,
+        &mut stored,
+        &conversation,
+        &answers,
+    );
+
+    assert_eq!(enter_line(&mut session, "/ship"), Action::Redraw);
+    assert_eq!(
+        session.input(),
+        "Ship it from second",
+        "the file was read anyway"
     );
 }
 
@@ -1244,7 +1559,7 @@ fn a_prompt_file_naming_a_model_opens_no_picker_under_a_definition_that_names_on
         "prompt-files-model-definition",
         &[("audit.md", "---\nmodel: some-model\n---\nAudit\n")],
     );
-    session.work_under(crate::state::Addressed {
+    session.work_under(bravebot_agent::standing_definition::Addressed {
         model: Some("the-definitions-model".to_string()),
         ..standing()
     });
@@ -1293,7 +1608,7 @@ fn a_prompt_file_naming_a_model_under_a_definition_that_names_one_is_said_while_
         "prompt-files-model-definition-working",
         &[("audit.md", "---\nmodel: some-model\n---\nAudit\n")],
     );
-    session.work_under(crate::state::Addressed {
+    session.work_under(bravebot_agent::standing_definition::Addressed {
         model: Some("the-definitions-model".to_string()),
         ..standing()
     });
@@ -1384,7 +1699,7 @@ fn model_session_under_a_definition_naming_a_model_is_refused_as_model_is() {
         let config = a_config_needing_no_sign_in();
         let mut session = Session::new("none");
         session.choose_model("the-sessions-model", &config);
-        session.work_under(crate::state::Addressed {
+        session.work_under(bravebot_agent::standing_definition::Addressed {
             model: Some("the-definitions-model".to_string()),
             ..standing()
         });
@@ -1524,6 +1839,117 @@ fn a_skill_is_completed_mid_sentence_and_sent_as_a_prompt() {
         handle_key(&mut session, key(KeyCode::Enter)),
         Action::Submit("this is /release-notes".to_string())
     );
+}
+
+/// A slash word written in front of text already in the box is offered as it is at the end of a
+/// line, from the text before the caret, and taking one leaves the text after it as it was (CMD-9).
+#[test]
+fn a_slash_word_written_before_an_argument_is_offered_and_completed() {
+    // The argument after a space, and the word written directly against it.
+    for (argument, completed) in [
+        (" fix the parser", "/release-notes fix the parser"),
+        ("fix the parser", "/release-notes fix the parser"),
+    ] {
+        let mut session = Session::new("none");
+        type_with_skills(&mut session, argument);
+        handle_key(&mut session, key(KeyCode::Home));
+        type_with_skills(&mut session, "/rele");
+
+        assert_eq!(
+            session.highlighted_skill().map(|skill| skill.name),
+            Some("release-notes".to_string()),
+            "nothing was offered in front of {argument:?}"
+        );
+        assert_eq!(handle_key(&mut session, key(KeyCode::Tab)), Action::Redraw);
+        assert_eq!(session.input(), completed);
+        assert_eq!(session.caret(), "/release-notes ".len());
+    }
+}
+
+/// A command is offered the same way, and taking it keeps the argument written after it.
+#[test]
+fn a_command_written_before_an_argument_is_completed_in_front_of_it() {
+    let mut session = Session::new("none");
+    type_with_skills(&mut session, " high");
+    handle_key(&mut session, key(KeyCode::Home));
+    type_with_skills(&mut session, "/effor");
+
+    assert_eq!(
+        session.highlighted_completion().map(|command| command.name),
+        Some("/effort")
+    );
+    assert_eq!(handle_key(&mut session, key(KeyCode::Tab)), Action::Redraw);
+    assert_eq!(session.input(), "/effort high");
+    assert_eq!(session.caret(), "/effort ".len());
+}
+
+/// The list is about the word before the caret and not about the last word of the line: with the
+/// caret in the sentence after a slash word that is complete or past a space, nothing is offered
+/// for what was typed first.
+#[test]
+fn nothing_is_offered_where_the_caret_is_not_after_a_slash_word() {
+    let mut session = Session::new("none");
+    type_with_skills(&mut session, "/rev fix the parser");
+    assert!(!session.is_completing(), "the caret is after the sentence");
+
+    handle_key(&mut session, key(KeyCode::Home));
+    for _ in 0.."/rev".len() {
+        handle_key(&mut session, key(KeyCode::Right));
+    }
+    assert!(session.is_completing(), "the caret is after the half word");
+
+    handle_key(&mut session, key(KeyCode::Right));
+    assert!(!session.is_completing(), "a space is before the caret");
+}
+
+/// A prompt of a server is taken with a stub for each argument, which text after the caret would be
+/// read as the values of, so it is not offered in front of text (CMD-26).
+#[test]
+fn a_servers_prompt_is_not_offered_in_front_of_text() {
+    let mut session = Session::new("none");
+    type_with_prompts(&mut session, "/mcp__");
+    assert!(session.is_completing(), "the control offers nothing");
+
+    let mut session = Session::new("none");
+    type_with_prompts(&mut session, " fix the parser");
+    handle_key(&mut session, key(KeyCode::Home));
+    type_with_prompts(&mut session, "/mcp__");
+    assert!(!session.is_completing(), "{:?}", session.offered());
+}
+
+/// A slash word that begins no skill's name still offers the skill whose description holds it,
+/// so a person who remembers what a skill is for and not what it is called can find it, and taking
+/// the row writes the skill's name over the word (CMD-9).
+#[test]
+fn a_word_from_a_skills_description_offers_the_skill() {
+    let held = || {
+        vec![crate::skills::Skill {
+            name: "peer-advisories".to_string(),
+            description: "Check other coding agents' advisories. Triggers on: the Claude Code CVE"
+                .to_string(),
+            argument_hint: None,
+            source: bravebot_agent::skills::Source::Workspace.into(),
+            person_only: false,
+        }]
+    };
+    let mut session = Session::new("none");
+    for c in "/cve".chars() {
+        handle_key(&mut session, key(KeyCode::Char(c)));
+        session.settle_skills(held);
+    }
+
+    assert_eq!(
+        session.highlighted_skill().map(|skill| skill.name),
+        Some("peer-advisories".to_string()),
+        "{:?}",
+        session.offered()
+    );
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw,
+        "Enter sent a word that names no skill"
+    );
+    assert_eq!(session.input(), "/peer-advisories ");
 }
 
 /// Enter on a half-typed skill name completes it, as it does a half-typed command. On a name

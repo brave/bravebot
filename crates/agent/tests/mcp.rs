@@ -6864,9 +6864,10 @@ fn a_delegate_whose_tools_line_names_no_server_tool_still_calls_the_server_it_na
 
 /// A delegate's definition narrows the servers its parent holds (`delegation.md` DELEGATE-24). The
 /// turn holds both servers and is offered both tools, and the worker it spawns under a definition
-/// naming the weather server is offered that one's tool and not the other's.
+/// naming the weather server is sent the same list (DELEGATE-35), so the other server is narrowed
+/// at dispatch and not in the list.
 #[test]
-fn a_worker_whose_definition_names_one_server_is_offered_only_its_tool() {
+fn a_worker_whose_definition_names_one_server_is_sent_its_parents_list() {
     let scratch = Scratch::new("delegate-names-a-server");
     let home = Scratch::new("delegate-names-a-server-home");
     a_fixer_naming_the_weather(&home);
@@ -6914,30 +6915,91 @@ fn a_worker_whose_definition_names_one_server_is_offered_only_its_tool() {
         "the worker was not offered the tool of the server its definition named: {delegate}"
     );
     assert!(
-        !delegate.contains(DOCS_TOOL),
-        "the worker was offered the tool of a server its definition left off: {delegate}"
+        delegate.contains(DOCS_TOOL),
+        "the worker's list differs from its parent's, which breaks the shared prefix: {delegate}"
+    );
+}
+
+/// A delegate's definition narrows the servers its parent holds, and a tool of a server it does
+/// not name stays in its list because the list is shared with its parent (DELEGATE-35). A call to
+/// that tool is refused at dispatch as an error result: the server it belongs to hears nothing and
+/// nobody is asked.
+#[test]
+fn a_worker_whose_definition_names_only_the_weather_server_is_refused_a_docs_tool_the_shared_list_holds()
+ {
+    let scratch = Scratch::new("delegate-weather-calls-docs");
+    let home = Scratch::new("delegate-weather-calls-docs-home");
+    a_fixer_naming_the_weather(&home);
+    let (session, [_weather, docs]) = two_servers(&scratch);
+    let _ = methods(&docs);
+    let spawn = format!(r#"{{"kind":"fixer","task":"{DELEGATED}"}}"#);
+    let (endpoint, chat) = serve_chat_by_marker(vec![
+        (
+            PARENT,
+            vec![
+                tool_request("spawn_agent", &spawn),
+                reply_with("waiting"),
+                reply_with("the delegate reported"),
+            ],
+        ),
+        (
+            DELEGATED,
+            vec![
+                tool_request(DOCS_TOOL, r#"{"query":"rain"}"#),
+                reply_with("the docs tool was refused"),
+            ],
+        ),
+    ]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new(PARENT)
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session)),
+        &mut asked,
+    );
+    let sent = rounds(&chat);
+    let delegate: Vec<&String> = sent
+        .iter()
+        .filter(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+        .collect();
+    assert!(
+        delegate
+            .first()
+            .is_some_and(|body| { body.contains("FIX-BY-DEFINITION") && body.contains(DOCS_TOOL) }),
+        "the worker did not run under the definition with the docs tool in the shared list, so this says nothing"
+    );
+    assert!(
+        delegate.len() >= 2
+            && delegate
+                .last()
+                .is_some_and(|body| body.contains("delegate may not call mcp__docs__lookup;")),
+        "the worker's call to the docs tool was not answered as an error result"
+    );
+    assert!(
+        asked.calls.is_empty(),
+        "the worker's call to a server it does not name was put to the person"
+    );
+    assert!(
+        !methods(&docs).iter().any(|method| method == "tools/call"),
+        "the docs server heard a call from a worker whose definition does not name it"
     );
 }
 
 /// `spawn-agent.md` AGENT-6. A call's `mcp_servers` narrows the servers its worker holds. The turn
-/// holds both servers and is offered both tools; a worker spawned keeping none is offered neither,
-/// one spawned keeping the docs server is offered that one's tool alone, and so is each worker a
-/// fan-out keeping it starts.
+/// holds both servers and is offered both tools; a worker spawned keeping none, one keeping the docs
+/// server, and each worker a fan-out keeping it starts are all sent the same list (DELEGATE-35), so
+/// the servers they keep are narrowed at dispatch and not in the list.
 #[test]
-fn a_worker_spawned_keeping_no_server_is_offered_no_servers_tool() {
-    for (name, fields, delegates, offered) in [
-        ("none", r#""mcp_servers":[]"#, vec![DELEGATED], vec![]),
-        (
-            "docs",
-            r#""mcp_servers":["docs"]"#,
-            vec![DELEGATED],
-            vec![DOCS_TOOL],
-        ),
+fn a_worker_keeping_no_server_is_sent_its_parents_list() {
+    for (name, fields, delegates) in [
+        ("none", r#""mcp_servers":[]"#, vec![DELEGATED]),
+        ("docs", r#""mcp_servers":["docs"]"#, vec![DELEGATED]),
         (
             "fan-out",
             r#""mcp_servers":["docs"],"each":["ENTRY-ONE","ENTRY-TWO"]"#,
             vec!["ENTRY-ONE", "ENTRY-TWO"],
-            vec![DOCS_TOOL],
         ),
     ] {
         let scratch = Scratch::new(&format!("delegate-keeps-{name}"));
@@ -6978,19 +7040,19 @@ fn a_worker_spawned_keeping_no_server_is_offered_no_servers_tool() {
                 .find(|body| body.contains(marker) && !body.contains(PARENT))
                 .unwrap_or_else(|| panic!("{name}: the worker told {marker} never asked"));
             for tool in [FORECAST, DOCS_TOOL] {
-                assert_eq!(
+                assert!(
                     delegate.contains(tool),
-                    offered.contains(&tool),
-                    "{name}: the worker told {marker} and {tool}: {delegate}"
+                    "{name}: the worker told {marker} was not sent {tool}, so its list differs from its parent's: {delegate}"
                 );
             }
         }
     }
 }
 
-/// A reader and a checker hold no server, so neither is offered a server's tool, and a call to one
-/// anyway is answered as any other unknown name is: nothing is put to the person and the server
-/// hears nothing. The turn settled the list, so the tool was there to be offered.
+/// A reader and a checker hold no server. Each is sent the parent's list (DELEGATE-35), which holds
+/// the server's tool, and a call to it anyway is refused by the driver at dispatch as any tool its
+/// kind may not call is: nothing is put to the person and the server hears nothing. The turn settled
+/// the list, so the tool was there to be sent.
 #[test]
 fn a_reader_or_a_checker_delegate_holds_no_server_and_reaches_none() {
     for kind in ["reader", "checker"] {
@@ -7008,15 +7070,11 @@ fn a_reader_or_a_checker_delegate_holds_no_server_and_reaches_none() {
             "{kind}: the turn did not settle the list"
         );
         assert!(
-            !first.contains(FORECAST),
-            "a {kind} was offered the server's tool: {first}"
+            first.contains(FORECAST),
+            "a {kind} was not sent the parent's list, which holds the server's tool: {first}"
         );
         assert!(
-            !first.contains("a tool of an MCP server"),
-            "a {kind} was told about calls it cannot make: {first}"
-        );
-        assert!(
-            second.contains("no such tool"),
+            second.contains(&format!("the {kind} delegate may not call")),
             "a {kind}'s call to the server's tool was not refused: {second}"
         );
         assert!(
@@ -9122,12 +9180,37 @@ fn defer_to_a_delegate(name: &str, spawn: &str) -> Delegated {
     }
 }
 
-/// SERVERS-16: a delegate that holds no server is offered no server tool through `load_tool`, because
-/// it has none to load: the loader it is offered for held-back built-ins (TOOL-8) lists none, and its
-/// load of one is refused as a name the loader does not list. A reader and a checker hold none by
-/// kind, and a worker spawned keeping no server holds none by its call.
+/// What the driver's brief says follows the words "you cannot call them": the tools of the list the
+/// delegate is told a call to is refused. Nothing where the brief holds none.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn cannot_call_sentence(request: &str) -> String {
+    let request: Value = serde_json::from_str(request).expect("a request");
+    request["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "user")
+        .map(|message| match message["content"].as_array() {
+            Some(parts) => parts
+                .iter()
+                .filter_map(|part| part["text"].as_str())
+                .collect::<String>(),
+            None => message["content"].as_str().unwrap_or_default().to_string(),
+        })
+        .find_map(|text| {
+            text.split_once("you cannot call them.")
+                .map(|(_, after)| after.to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// SERVERS-16, DELEGATE-35: a delegate that holds no server is sent the parent's list, so the loader
+/// it is offered lists the server's tool, and its load of one is refused at dispatch because a
+/// delegate does not load tools. Its brief says so: `load_tool` is among the tools it is told it
+/// cannot call. A reader and a checker hold none by kind, and a worker spawned keeping no server
+/// holds none by its call.
 #[test]
-fn a_delegate_holding_no_server_is_offered_no_loader_and_cannot_call_one() {
+fn a_delegate_holding_no_server_is_sent_the_parents_loader_and_refused_its_call() {
     for (name, spawn) in [
         (
             "reader",
@@ -9156,15 +9239,19 @@ fn a_delegate_holding_no_server_is_offered_no_loader_and_cannot_call_one() {
             "{name}: the turn did not settle the list, so this says nothing"
         );
         assert!(
-            !loader_description(first).contains("weather:get_forecast"),
-            "{name}: was offered the server's tool to load: {}",
+            loader_description(first).contains("weather:get_forecast"),
+            "{name}: was not sent the parent's loader: {}",
             loader_description(first)
         );
         assert!(
-            answer_to_the_call(second).contains("no such tool")
-                || answer_to_the_call(second).contains("no tool named"),
+            answer_to_the_call(second).contains("delegate may not call load_tool"),
             "{name}: its load of the server's tool was not refused: {}",
             answer_to_the_call(second)
+        );
+        assert!(
+            cannot_call_sentence(first).contains("load_tool"),
+            "{name}: the brief did not say the load is refused: {}",
+            cannot_call_sentence(first)
         );
         assert!(
             !offered_names(second).contains(&FORECAST.to_string()),
@@ -9193,6 +9280,11 @@ fn a_delegate_holding_the_server_is_offered_the_loader_and_loads_through_it() {
     let before = offered_names(first);
     assert!(before.contains(&"load_tool".to_string()), "{before:?}");
     assert!(!before.contains(&FORECAST.to_string()), "{before:?}");
+    assert!(
+        !cannot_call_sentence(first).contains("load_tool"),
+        "the brief told a delegate that loads through its own server that the load is refused: {}",
+        cannot_call_sentence(first)
+    );
     assert!(
         offered_names(second).contains(&FORECAST.to_string()),
         "the loaded tool was not offered on the next request: {:?}",

@@ -38,6 +38,7 @@ Security
 Locales
 Versions
 Code selectors
+Refused locations
 Dependency policy
 Fuzz build and replay
 Verus

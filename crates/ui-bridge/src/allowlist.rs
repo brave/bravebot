@@ -275,11 +275,15 @@ pub const DENIED: &[&str] = &[
     "session.sandbox",
     "session.limit",
     "session.variant",
+    "session.agent",
     "settings.inspect",
     "settings.select",
     "permissions.list",
     "permissions.check",
     "permissions.revoke",
+    // Each definition's memory path and its standing in the session's map, which names absolute
+    // paths under the project as `permissions.list` does.
+    "memory.list",
     "hooks.inspect",
     "language.get",
     "language.set",
@@ -351,9 +355,11 @@ pub const DENIED: &[&str] = &[
     "caffeinate.confirm",
     // Read files or attach them to a turn.
     "mentions.offer",
+    "mentions.take",
     "mentions.named",
     "drops.classify",
     "pastes.check",
+    "pastes.scale",
     "pastes.clean",
     // Work that runs without a request, or a plan walked as one run.
     "watches.list",
@@ -423,6 +429,7 @@ pub const DENIED: &[&str] = &[
     "server.reply",
     "exposure.reply",
     "host.reply",
+    "plugin-hook.reply",
     "mcp-server.reply",
     "mcp-tools.reply",
     "mcp-call.reply",
@@ -500,6 +507,7 @@ mod tests {
         for method in [
             "session.list",
             "background.list",
+            "session.agent",
             "settings.select",
             "crash_reports.notice_due",
             "crash_reports.mark_notice_shown",
@@ -517,6 +525,8 @@ mod tests {
             ("turn.send", "files"),
             ("turn.send", "model"),
             ("run.reply", "remember"),
+            // FETCH-3: a device answers a fetch once; keeping a host is the computer's answer.
+            ("fetch.reply", "remember"),
             ("trust.reply", "remember"),
             ("session.new", "settings"),
             ("changelog.read", "path"),

@@ -13,6 +13,8 @@ governs:
   - crates/config/src/import.rs
   - crates/cli/src/mcp.rs
   - crates/agent/src/servers.rs
+  - crates/agent/src/servers/openshell.rs
+  - crates/agent/src/servers/policy_view.rs
   - crates/agent/src/plugin_servers.rs
   - crates/agent/src/images.rs
   - crates/core/src/capability.rs
@@ -388,6 +390,9 @@ not written through ([STATE-1](state-directory.md#STATE-1)).
 `verified-by: bravebot_cli::mcp::a_link_made_while_the_question_waits_is_not_written_through`
 `verified-by: bravebot_cli::mcp::a_link_made_after_the_check_and_before_the_write_is_not_written_through`
 `verified-by: bravebot_agent::home::a_replacement_in_a_judged_directory_follows_no_link_to_it`
+`verified-by: bravebot_agent::home::a_replacement_in_a_judged_directory_writes_through_no_link_planted_at_a_guessable_name`
+`verified-by: bravebot_agent::home::a_temporary_file_in_a_judged_directory_is_not_created_at_a_taken_name`
+`verified-by: bravebot_agent::home::a_judged_directory_with_every_temporary_name_taken_fails_the_write`
 `verified-by: bravebot_config::import::a_destination_requests_a_server_once_and_withdraws_only_it`
 `verified-by: bravebot_cli::running::a_server_enabled_in_a_checkout_is_requested_there_until_disabled`
 `verified-by: bravebot_agent::servers::a_requested_name_that_is_not_an_alias_is_shown_quoted_with_its_escapes`
@@ -1144,7 +1149,7 @@ the grant naming that server and no other.
 `verified-by: bravebot_agent::mcp::a_worker_is_offered_only_the_servers_its_parent_holds`
 `verified-by: bravebot_core::delegate::a_worker_naming_servers_holds_only_those_of_them_its_parent_holds`
 `verified-by: bravebot_core::policy::a_definition_naming_servers_is_delegated_with_only_those_its_parent_holds`
-`verified-by: bravebot_agent::mcp::a_worker_whose_definition_names_one_server_is_offered_only_its_tool`
+`verified-by: bravebot_agent::mcp::a_worker_whose_definition_names_one_server_is_sent_its_parents_list`
 
 <a id="SERVERS-10"></a>
 ### SERVERS-10: a variable a server needs is named or stored in the declaration, and reaches that server alone
@@ -1251,7 +1256,22 @@ The process is confined under [MCP-3](mcp.md#MCP-3), and what it may reach is bu
   which is not the file the person was shown, or is in the state directory, which only a hand edit
   of the file can have declared.
 - The declared directory, which the server may read and write and starts in. Without one it starts
-  in the system temporary directory, and reads nothing of the workspace.
+  in the system temporary directory, and reads nothing of the workspace. It is judged where it
+  leads: the path is resolved once, the repository refusal below is made on the resolved
+  directory, and that directory is the one granted and started in. The resolved path is carried
+  from planning to the start, through `/mcp` reconnect and the wait on a question, and the server
+  is held to that place when it starts. A name that leads to no directory is refused at planning,
+  and so is one that leads somewhere other than its own spelling, so a declaration written by hand
+  through a link is refused at planning with a line naming where it leads. `bravebot mcp add`
+  stores the canonical path, so the person is never asked to write the resolved one. The server is
+  not started, with a line saying the directory is not the one that was checked, when its name now
+  leads somewhere else, whether the name or a directory above it became a link after the
+  judgement. No row is given, and the server is not started in it, where the name no longer leads
+  to a directory or the directory is at or inside a credential location
+  ([SANDBOX-18](sandboxing.md#SANDBOX-18)), as a stage's rows are not. A directory in a credential
+  location is refused with its own sentence, which names the location and is not the one for a
+  moved directory. On Linux the row is also marked so the backend opens it without following a link
+  in its last component ([SANDBOX-28](sandboxing.md#SANDBOX-28)).
 - A look at any path, and no read or listing beyond the rows above, which is
   [SANDBOX-13](sandboxing.md#SANDBOX-13)'s: node resolves its own script through each directory
   above it, and a server that cannot is not started by any runner.
@@ -1365,6 +1385,17 @@ the server is not started either, and the line says why.
 `verified-by: bravebot_agent::servers::a_host_list_holds_a_local_server_to_the_proxy_or_refuses_it`
 `verified-by: bravebot_agent::servers::a_closed_session_starts_no_local_server_where_the_network_cannot_be_denied`
 `verified-by: bravebot_agent::servers::a_declared_directory_holding_a_repository_is_refused`
+`verified-by: bravebot_agent::servers::a_declared_directory_that_became_a_link_after_it_was_judged_is_not_granted`
+`verified-by: bravebot_agent::servers::a_declared_directory_that_leads_nowhere_is_refused`
+`verified-by: bravebot_agent::servers::a_declared_directory_that_leads_elsewhere_than_its_name_is_refused`
+`verified-by: bravebot_agent::servers::a_stored_directory_replaced_by_a_link_is_refused_when_planned_again`
+`verified-by: bravebot_agent::servers::a_declared_directory_inside_a_credential_location_is_given_no_row`
+`verified-by: bravebot_agent::servers::a_plan_whose_directory_or_ancestor_became_a_link_is_not_started`
+`verified-by: bravebot_agent::servers::a_plan_whose_directory_became_a_link_is_not_foreseen_as_confined`
+`verified-by: bravebot_agent::servers::unreached_counts_a_file_under_a_linked_directory_as_not_covered`
+`verified-by: bravebot_agent::servers::a_directory_linked_while_a_reconnect_waited_is_not_started_in`
+`verified-by: bravebot_agent::servers::a_directory_linked_while_the_question_waited_is_not_started_in`
+`verified-by: bravebot_sandbox::linux::opened_rows_refuses_a_declared_directory_that_became_a_link`
 `verified-by: bravebot_cli::mcp::add_declares_no_directory_inside_a_repository`
 `verified-by: bravebot_sandbox::macos::a_write_row_does_not_reach_a_git_directory_beneath_it`
 `verified-by: bravebot_agent::servers::a_directory_a_started_server_may_write_is_kept_out_of_the_search_for_programs`
@@ -1963,7 +1994,7 @@ text is shown and decides nothing from it.
 `verified-by: bravebot_agent::mcp::a_call_to_a_deferred_tool_that_is_not_loaded_is_refused_and_reaches_no_one`
 `verified-by: bravebot_agent::mcp::a_loaded_tool_is_still_put_to_the_person_before_each_call`
 `verified-by: bravebot_agent::mcp::tools_under_the_threshold_are_offered_in_full_with_no_loader`
-`verified-by: bravebot_agent::mcp::a_delegate_holding_no_server_is_offered_no_loader_and_cannot_call_one`
+`verified-by: bravebot_agent::mcp::a_delegate_holding_no_server_is_sent_the_parents_loader_and_refused_its_call`
 `verified-by: bravebot_agent::mcp::a_delegate_holding_the_server_is_offered_the_loader_and_loads_through_it`
 `verified-by: bravebot_agent::mcp::an_addressed_worker_with_a_tools_line_is_offered_no_loader_unless_it_names_the_server`
 `verified-by: bravebot_cli::running::a_tools_list_offers_no_loader_for_deferred_server_tools`
@@ -2198,6 +2229,14 @@ This spec cannot land without these. Each is named by what the clause says rathe
   session opened (#2777, #3893).
 
 ## Known costs
+
+- **A declared directory is held to its place by name, with three gaps.** The Windows backend
+  ignores `not_through_a_link`, so a name that becomes a link between the check at start and the
+  grant is followed there, and the check at start is the only one. On Linux a link in a directory
+  above the last component is still followed when the row is opened
+  ([SANDBOX-28](sandboxing.md#SANDBOX-28)); only a relink before the server starts is caught, by
+  the comparison of the name with where it leads. On macOS the profile matches the path a process
+  opens, so the judgement made as the policy is built is the check.
 
 - **A settings file `mcp` writes is rewritten whole.** `enable`, `disable` and an `add` that requests
   keep every value, and not the file's spacing or key order, for the reason
@@ -2898,7 +2937,9 @@ it on again asks nothing for a directory that still matches. The alias a plugin'
 every note and listing about it as a name a checkout wrote is, with a control character written out.
 Removing a plugin takes its `plugin` lines
 out of `mcp-approved` before the directory is deleted, and a remove that cannot rewrite the file stops
-with the plugin still installed.
+with the plugin still installed. The file is rewritten through a temporary file made exclusively
+under a name that cannot be guessed, and it keeps the permissions it had
+([STATE-1](state-directory.md#STATE-1)).
 
 **What the listing shows.** `bravebot mcp list`, `get` and `doctor` and `/mcp list` read a plugin's
 servers with the reader a session uses and take the decision a session takes about each, so a row
@@ -2935,6 +2976,7 @@ decide what runs under that name.
 `verified-by: bravebot_agent::servers::plugin_tests::a_disabled_plugin_starts_no_server_and_its_answers_stay`
 `verified-by: bravebot_agent::servers::plugin_tests::a_declaration_in_mcp_json_wins_over_a_plugins_server_of_the_same_alias`
 `verified-by: bravebot_agent::servers::plugin_tests::an_enabled_plugin_requests_each_server_it_carries_once`
+`verified-by: bravebot_config::mcp::a_plugins_withdrawal_writes_through_no_link_at_the_old_temporary_name`
 `verified-by: bravebot_agent::servers::plugin_tests::removing_a_plugin_withdraws_its_servers_answers_and_leaves_the_rest`
 `verified-by: bravebot_agent::plugin_servers::a_server_is_reached_as_its_plugin_and_its_alias_joined_by_an_underscore`
 `verified-by: bravebot_agent::plugin_servers::the_digest_is_over_the_expanded_declaration_and_follows_the_plugin_and_its_directory`

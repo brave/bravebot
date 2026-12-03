@@ -1,0 +1,22 @@
+{
+  "name": "host-the-answer-to-an-earlier-resync-does-not-end-a-view-waiting-for-a-later-one",
+  "description": "A second gap after a snapshot asks again, and the late answer to the first resync does not end the view waiting for the second.",
+  "steps": [
+    {"start": "a", "call": "createSession", "args": {"workspace": "work"}},
+    {"expectRequest": "info", "method": "agent.info", "params": {}},
+    {"send": [{"id": "$info", "ok": {"build": "build-1", "version": "0.24.0", "configured": true, "defaultModel": "stub-model", "capabilities": {"sessionView": {"version": 1, "start": "session.view.start", "scope": "fresh_session", "approvals": ["confirm", "run", "fetch", "ask"], "resync": "session.view.resync", "retainedRows": 256}, "actionTargets": {"version": 1, "questionIds": "session", "cancel": "expected_target", "trust": "once"}}}}]},
+    {"expectRequest": "new", "method": "session.new", "params": {"directory": "/work"}},
+    {"send": [{"id": "$new", "ok": {"session": "s1"}}]},
+    {"expectRequest": "view", "method": "session.view.start", "params": {"session": "s1", "version": 1}},
+    {"send": [{"event": "session.view.initial", "session": "s1", "data": {"sequence": 0, "turn": 1, "target": 1, "status": "running", "pending": null, "rows": []}}, {"id": "$view", "ok": {"version": 1}}]},
+    {"await": "a", "bindSession": "a"},
+    {"send": [{"event": "session.view.update", "session": "s1", "data": {"sequence": 1, "turn": 1, "target": 1, "status": "running", "pending": null, "rows": [{"id": 1, "turn": 1, "kind": "narration", "event": null, "data": "row 1", "resolved": false}], "omitted": 0}}, {"event": "session.view.update", "session": "s1", "data": {"sequence": 3, "turn": 1, "target": 1, "status": "running", "pending": null, "rows": [{"id": 3, "turn": 1, "kind": "narration", "event": null, "data": "row 3", "resolved": false}], "omitted": 0}}]},
+    {"expectRequest": "first", "method": "session.view.resync", "params": {"session": "s1"}},
+    {"send": [{"event": "session.view.snapshot", "session": "s1", "data": {"sequence": 3, "turn": 1, "target": 1, "status": "running", "pending": null, "rows": [{"id": 1, "turn": 1, "kind": "narration", "event": null, "data": "row 1", "resolved": false}, {"id": 2, "turn": 1, "kind": "narration", "event": null, "data": "row 2", "resolved": false}, {"id": 3, "turn": 1, "kind": "narration", "event": null, "data": "row 3", "resolved": false}], "omitted": 0}}, {"event": "session.view.update", "session": "s1", "data": {"sequence": 5, "turn": 1, "target": 1, "status": "running", "pending": null, "rows": [{"id": 5, "turn": 1, "kind": "narration", "event": null, "data": "row 5", "resolved": false}], "omitted": 0}}]},
+    {"expectRequest": "second", "method": "session.view.resync", "params": {"session": "s1"}},
+    {"send": [{"id": "$first", "ok": {"version": 1, "sequence": 3, "omitted": 0}}]},
+    {"expectView": "a", "sequence": 3, "resyncing": true, "ended": null},
+    {"send": [{"event": "session.view.snapshot", "session": "s1", "data": {"sequence": 5, "turn": 1, "target": 1, "status": "running", "pending": null, "rows": [{"id": 1, "turn": 1, "kind": "narration", "event": null, "data": "row 1", "resolved": false}, {"id": 2, "turn": 1, "kind": "narration", "event": null, "data": "row 2", "resolved": false}, {"id": 3, "turn": 1, "kind": "narration", "event": null, "data": "row 3", "resolved": false}, {"id": 4, "turn": 1, "kind": "narration", "event": null, "data": "row 4", "resolved": false}, {"id": 5, "turn": 1, "kind": "narration", "event": null, "data": "row 5", "resolved": false}], "omitted": 0}}, {"id": "$second", "ok": {"version": 1, "sequence": 5, "omitted": 0}}]},
+    {"expectView": "a", "sequence": 5, "resyncing": false, "ended": null}
+  ]
+}

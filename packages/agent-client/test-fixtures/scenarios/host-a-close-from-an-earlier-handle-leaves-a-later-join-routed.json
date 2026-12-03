@@ -1,0 +1,23 @@
+{
+  "name": "host-a-close-from-an-earlier-handle-leaves-a-later-join-routed",
+  "description": "After a session another client closed is joined again, a close sent from the earlier handle does not stop the later join's updates reaching it.",
+  "steps": [
+    {"start": "a", "call": "attach", "args": {"session": "s7"}},
+    {"expectRequest": "info", "method": "agent.info", "params": {}},
+    {"send": [{"id": "$info", "ok": {"build": "build-1", "version": "0.24.0", "configured": true, "defaultModel": "stub-model", "capabilities": {"sessionView": {"version": 1, "start": "session.view.start", "scope": "fresh_session", "approvals": ["confirm", "run", "fetch", "ask"], "resync": "session.view.resync", "retainedRows": 256}, "actionTargets": {"version": 1, "questionIds": "session", "cancel": "expected_target", "trust": "once"}}}}]},
+    {"expectRequest": "attach", "method": "session.attach", "params": {"session": "s7"}},
+    {"send": [{"event": "session.view.snapshot", "session": "s7", "data": {"sequence": 4, "turn": 2, "target": 8, "status": "completed", "pending": null, "rows": [{"id": 4, "turn": 2, "kind": "prompt", "event": null, "data": {"text": "go"}, "resolved": false}], "omitted": 3}}, {"id": "$attach", "ok": {"version": 1, "sequence": 4, "omitted": 3}}]},
+    {"await": "a", "bindSession": "a"},
+    {"send": [{"event": "session.view.update", "session": "s7", "data": {"sequence": 5, "turn": 3, "target": 9, "status": "detached", "pending": null, "rows": [], "omitted": 3}}]},
+    {"start": "b", "call": "attach", "args": {"session": "s7"}},
+    {"expectRequest": "attach", "method": "session.attach", "params": {"session": "s7"}},
+    {"send": [{"event": "session.view.snapshot", "session": "s7", "data": {"sequence": 4, "turn": 2, "target": 8, "status": "completed", "pending": null, "rows": [{"id": 4, "turn": 2, "kind": "prompt", "event": null, "data": {"text": "go"}, "resolved": false}], "omitted": 3}}, {"id": "$attach", "ok": {"version": 1, "sequence": 4, "omitted": 3}}]},
+    {"await": "b", "bindSession": "b"},
+    {"start": "c", "call": "close", "session": "a"},
+    {"expectRequest": "close", "method": "session.close", "params": {"session": "s7"}},
+    {"send": [{"id": "$close", "ok": {}}]},
+    {"await": "c"},
+    {"send": [{"event": "session.view.update", "session": "s7", "data": {"sequence": 5, "turn": 3, "target": 9, "status": "running", "pending": null, "rows": [], "omitted": 3}}]},
+    {"expectView": "b", "sequence": 5, "ended": null}
+  ]
+}

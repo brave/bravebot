@@ -45,6 +45,14 @@ reference, and a bare `@` names nothing.
 
 Sending a prompt that ends in a half-typed reference completes it rather than sending the fragment.
 
+The picker is offered for the word before the caret, so a reference written in front of text already
+in the box, or with the caret inside it, opens the same list. Taking a row replaces that word and
+leaves the text after the caret as it was, with a space between them where the text had none. The
+caret goes after that space for a file and directly after the `/` for a directory, so you can go on
+typing into it. In vi's NORMAL and VISUAL modes the character under the caret counts as before it.
+The same holds for a definition or an earlier session picked from the list, and for the desktop
+app's message box.
+
 A name containing whitespace is written with a backslash before each whitespace character, as in
 `@My\ Documents/notes.md`, and a backslash in a name is written as two. Completing it from the picker
 writes that form for you. The picker leaves out a file or folder whose name holds a line break, and a file whose

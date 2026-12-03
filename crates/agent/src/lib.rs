@@ -40,6 +40,7 @@ pub mod gcloud;
 pub mod git;
 pub mod glob;
 pub mod goal;
+pub mod google;
 pub mod granted;
 pub mod help;
 pub mod home;
@@ -110,6 +111,7 @@ pub mod skills;
 mod spec_headings;
 pub mod spend_limit;
 pub mod stage_record;
+pub mod standing_definition;
 pub mod styles;
 pub mod subscription;
 #[cfg(test)]
@@ -137,8 +139,8 @@ pub mod xai;
 pub use bravebot_sandbox::crash;
 
 pub use confirm::{
-    Carried, Confined, Confirmer, Decision, Intent, PromptAlert, Remark, RunDecision, RunRequest,
-    Unattended, WriteDecision, WriteRequest,
+    Asked, Carried, Confined, Confirmer, Decision, Intent, LoopbackAdds, PromptAlert, Remark,
+    RunDecision, RunRequest, Unattended, WriteDecision, WriteRequest,
 };
 pub use conversation::Conversation;
 pub use delegate::Delegated;

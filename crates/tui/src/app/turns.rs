@@ -1108,10 +1108,7 @@ fn answer_in_a_turn(
             );
         }
         crate::remote_confirm::ToMain::Fetch(request) => {
-            let answer = crate::confirm::ask_fetch(terminal, &request);
-            // Nothing is noted on the transcript: an approval covers this one URL and leaves
-            // no standing permission behind, so there is no decision to record.
-            replying.plainly(session, answer, crate::remote_confirm::Reply::Fetch);
+            answer_fetch_in_a_turn(terminal, session, replying, &request);
         }
         crate::remote_confirm::ToMain::Vouch(request) => {
             answer_vouch_in_a_turn(terminal, session, replying, &request);
@@ -1175,6 +1172,29 @@ fn answer_in_a_turn(
     if asks {
         mark_title(terminal, crate::title::State::Working);
     }
+}
+
+/// Put a fetch to the person and send the answer back.
+///
+/// A yes covers this one URL and is noted nowhere. A yes for the session is said on the transcript,
+/// since later fetches of the host then go unasked (FETCH-3).
+fn answer_fetch_in_a_turn(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    session: &mut Session,
+    replying: &Replying<'_>,
+    request: &bravebot_agent::confirm::FetchRequest,
+) {
+    let answer = crate::confirm::ask_fetch(terminal, request);
+    replying.reply(
+        session,
+        answer,
+        |session, answer| {
+            if *answer == crate::confirm::FetchAnswer::ForTheSession {
+                session.note(t!(session_fetch_host_kept, host = request.host.as_str()));
+            }
+        },
+        crate::remote_confirm::Reply::Fetch,
+    );
 }
 
 /// Put the offer to vouch for a quarantined file to the person and send the answer back.
@@ -1460,7 +1480,7 @@ pub(super) fn the_turn_task(
     file_authority: &bravebot_core::file_authority::FileAuthority,
     prompt: &str,
     wrote: Wrote,
-    addressed: Option<&crate::state::Addressed>,
+    addressed: Option<&bravebot_agent::standing_definition::Addressed>,
 ) -> TurnTask {
     // Whether a wait this turn asks for would become a later look at this line, which decides
     // whether it is offered a way to ask for one. Read here for the reason `arming` is: only the
@@ -1832,7 +1852,7 @@ pub(super) struct Occupied {
 pub(super) struct Line<'a> {
     pub(super) text: &'a str,
     // The definition a person's `/agent` line addressed, which `text` does not carry.
-    pub(super) addressed: Option<&'a crate::state::Addressed>,
+    pub(super) addressed: Option<&'a bravebot_agent::standing_definition::Addressed>,
     // Whether the turn was offered a later look at this line before it ran ([`will_look_again`]).
     pub(super) offered_a_later_look: bool,
 }
@@ -1843,7 +1863,10 @@ impl Line<'_> {
     ///
     /// Only the task where the name is the session's standing definition, because Enter on the task
     /// already addresses it, and a line naming it again would look like a second definition.
-    pub(super) fn as_typed(&self, standing: Option<&crate::state::Addressed>) -> String {
+    pub(super) fn as_typed(
+        &self,
+        standing: Option<&bravebot_agent::standing_definition::Addressed>,
+    ) -> String {
         match self.addressed {
             Some(addressed) if standing.is_none_or(|standing| standing.name != addressed.name) => {
                 format!("{AGENT_COMMAND} {} {}", addressed.name, self.text)

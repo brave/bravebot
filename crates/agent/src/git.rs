@@ -20,6 +20,7 @@ use gix_hash::{Kind as HashKind, ObjectId};
 #[cfg(test)]
 use gix_object::Kind;
 
+mod branches;
 pub mod checkout;
 pub(crate) mod config;
 mod dates;
@@ -32,6 +33,7 @@ mod resolve;
 mod revision;
 mod search;
 mod show;
+mod stashes;
 mod status;
 mod survey;
 mod tags;
@@ -116,6 +118,12 @@ pub enum Query {
     Status,
     Tags,
     Search,
+    /// The local and remote-tracking branches, with the one `HEAD` names marked (GIT-16).
+    Branches,
+    /// The object one revision names, its kind and its commit (GIT-17).
+    Resolve,
+    /// The stash's entries, newest first (GIT-18).
+    Stashes,
     /// HEAD's tree against the index, as `git diff --cached` prints it. Asked only by the driver,
     /// for a commit message to be drafted from: [`Query::named`] never returns it, so no tool
     /// argument can ask for it.
@@ -131,6 +139,9 @@ impl Query {
             "status" => Some(Query::Status),
             "tags" => Some(Query::Tags),
             "search" => Some(Query::Search),
+            "branches" => Some(Query::Branches),
+            "resolve" => Some(Query::Resolve),
+            "stashes" => Some(Query::Stashes),
             _ => None,
         }
     }
@@ -139,7 +150,7 @@ impl Query {
     /// [`Query::refuse_untaken`] is given are listed.
     pub(crate) fn takers(argument: &str) -> &'static str {
         match argument {
-            "count" | "skip" => "log, tags and search",
+            "count" | "skip" => "log, tags, search, branches and stashes",
             _ => "log",
         }
     }
@@ -147,7 +158,10 @@ impl Query {
     /// Whether this query uses `argument`, one of `count`, `skip`, `messages`, `since` and `until`.
     fn takes(self, argument: &str) -> bool {
         match argument {
-            "count" | "skip" => matches!(self, Query::Log | Query::Tags | Query::Search),
+            "count" | "skip" => matches!(
+                self,
+                Query::Log | Query::Tags | Query::Search | Query::Branches | Query::Stashes
+            ),
             "messages" | "since" | "until" => self == Query::Log,
             _ => true,
         }
@@ -174,6 +188,9 @@ impl Query {
             Query::Status => "status",
             Query::Tags => "tags",
             Query::Search => "search",
+            Query::Branches => "branches",
+            Query::Resolve => "resolve",
+            Query::Stashes => "stashes",
             Query::Staged => "staged",
         }
     }
@@ -376,6 +393,16 @@ impl Repository {
         if request.query == Query::Tags && request.path.is_some() {
             return Err(Declined::TagsTakeNoPath);
         }
+        if matches!(request.query, Query::Branches | Query::Stashes) && request.revision.is_some() {
+            return Err(Declined::ListTakesNoRevision(request.query));
+        }
+        if matches!(
+            request.query,
+            Query::Branches | Query::Resolve | Query::Stashes
+        ) && request.path.is_some()
+        {
+            return Err(Declined::ListTakesNoPath(request.query));
+        }
         if request.query != Query::Show && (request.offset.is_some() || request.limit.is_some()) {
             return Err(Declined::LinesAreForShow(request.query));
         }
@@ -416,6 +443,9 @@ impl Repository {
             Query::Staged => status::staged(self, &mut out, filter.as_deref())?,
             Query::Tags => next = self.tags(&mut out, request)?,
             Query::Search => next = self.search(&mut out, request, filter.as_deref())?,
+            Query::Branches => next = self.branches(&mut out, request)?,
+            Query::Resolve => self.resolve_one(&mut out, request)?,
+            Query::Stashes => next = self.stashes(&mut out, request)?,
         }
         let mut shown = out.shown;
         shown.sort();
@@ -1144,7 +1174,7 @@ mod tests {
     /// shown as a right one.
     #[test]
     fn revisions_resolve_through_names_ancestry_and_peels_as_git_does() {
-        let (h, side, merge, tag) = branchy("resolve");
+        let (h, side, merge, tag) = branchy("revisions");
         let repository = h.repo.opened().expect("opened");
         let full = h.third.to_hex().to_string();
         for (text, want) in [
@@ -3002,7 +3032,7 @@ mod tests {
     /// differ only in such a byte are shown differing rather than as one line twice.
     #[test]
     fn bytes_that_are_not_utf8_are_shown_escaped_and_diffed_as_bytes() {
-        let repo = Repo::new("not-utf8");
+        let repo = Repo::new("not-utf8-diff");
         let before = repo.object(Kind::Blob, b"caf\xe9\n");
         let after = repo.object(Kind::Blob, b"caf\xe8\n");
         let first = repo.commit(repo.tree(&[("100644", "menu", before)]), &[], T1, "one");
@@ -6613,6 +6643,55 @@ mod tests {
             assert!(unlisted(&at.join("absent"), &|_| false).is_empty());
         }
 
+        /// Removing only a checkout's entry takes `worktrees/<id>` and leaves the checkout's
+        /// directory and every other entry, and refuses what [`remove`] refuses: an `id` that is not
+        /// a plain name, and a `worktrees` that is a link.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn removing_only_an_entry_leaves_the_directory_and_the_other_entries() {
+            use crate::git::checkout::remove_worktree_entry;
+            let repo = Repo::new("checkout-entry-removed");
+            let readme = repo.blob("hello\n");
+            committed(&repo, &[("100644", "README", readme)]);
+            repo.put("worktrees/other/gitdir", "/elsewhere/.git\n");
+            made(&repo).expect("made");
+            assert!(admin(&repo).exists());
+
+            for id in ["", "../c1", "c1/x", "c 1"] {
+                assert!(
+                    remove_worktree_entry(&repo.git, id).is_err(),
+                    "removed with the id {id:?}"
+                );
+            }
+            assert!(admin(&repo).exists());
+
+            remove_worktree_entry(&repo.git, "c1").expect("removed");
+            assert!(!admin(&repo).exists());
+            assert!(target(&repo).join("README").exists());
+            assert!(repo.git.join("worktrees/other/gitdir").exists());
+            remove_worktree_entry(&repo.git, "c1").expect("already gone");
+        }
+
+        #[cfg(unix)]
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn removing_only_an_entry_goes_through_no_link() {
+            use crate::git::checkout::remove_worktree_entry;
+            let repo = Repo::new("checkout-entry-linked");
+            let readme = repo.blob("hello\n");
+            committed(&repo, &[("100644", "README", readme)]);
+            made(&repo).expect("made");
+            let elsewhere = repo.root.join("elsewhere");
+            std::fs::rename(repo.git.join("worktrees"), &elsewhere).expect("moved");
+            std::os::unix::fs::symlink(&elsewhere, repo.git.join("worktrees")).expect("link");
+
+            assert_eq!(
+                remove_worktree_entry(&repo.git, "c1").expect_err("linked"),
+                Refused::Declined(Declined::Linked)
+            );
+            assert!(elsewhere.join("c1").exists());
+        }
+
         #[cfg(unix)]
         #[test]
         fn removing_a_checkout_leaves_everything_where_worktrees_is_a_link() {
@@ -6882,6 +6961,256 @@ mod tests {
             assert_eq!(
                 size(u64::MAX, true).and(size(2, true)),
                 size(u64::MAX, true)
+            );
+        }
+    }
+
+    /// GIT-16: local branches, then remote-tracking ones, each with its commit, and the one HEAD
+    /// names marked. A symbolic remote ref is shown as the branch it stands for. The faults it
+    /// rejects are the mark on the wrong branch, remote branches left out or listed before local
+    /// ones, and a symbolic ref shown as a commit.
+    #[test]
+    fn branches_lists_local_then_remote_branches_with_the_current_one_marked() {
+        let h = history("branches");
+        h.repo.point("refs/heads/feature", h.second);
+        h.repo.point("refs/remotes/origin/main", h.first);
+        h.repo.put(
+            "refs/remotes/origin/HEAD",
+            "ref: refs/remotes/origin/main\n",
+        );
+        let text = h.repo.ask(Query::Branches, None, None).unwrap().text;
+        let lines: Vec<&str> = text.lines().collect();
+        let short = |id: ObjectId| id.to_hex_with_len(SHORT).to_string();
+        assert_eq!(lines.len(), 4, "{text}");
+        assert!(
+            lines[0].starts_with(&format!("  feature {}", short(h.second))),
+            "{text}"
+        );
+        assert!(
+            lines[1].starts_with(&format!("* main {}", short(h.third))),
+            "{text}"
+        );
+        assert_eq!(lines[2], "  remotes/origin/HEAD -> origin/main", "{text}");
+        assert!(
+            lines[3].starts_with(&format!("  remotes/origin/main {}", short(h.first))),
+            "{text}"
+        );
+        assert!(lines[1].ends_with("third"), "{text}");
+    }
+
+    /// GIT-16: a detached HEAD is shown first with its commit, and a branch with no commits yet is
+    /// listed under the name HEAD gives it.
+    #[test]
+    fn branches_marks_a_detached_head_and_an_unborn_branch() {
+        let h = history("branches-detached");
+        h.repo.point("HEAD", h.second);
+        let text = h.repo.ask(Query::Branches, None, None).unwrap().text;
+        let first = text.lines().next().unwrap();
+        assert!(
+            first.starts_with(&format!(
+                "* (HEAD detached at {})",
+                h.second.to_hex_with_len(SHORT)
+            )),
+            "{text}"
+        );
+        assert!(text.contains("  main "), "{text}");
+
+        let h = history("branches-unborn");
+        h.repo.put("HEAD", "ref: refs/heads/fresh\n");
+        let text = h.repo.ask(Query::Branches, None, None).unwrap().text;
+        assert_eq!(text.lines().next(), Some("* fresh"), "{text}");
+    }
+
+    /// GIT-16: branches page by count and skip, and name the skip for the next page.
+    #[test]
+    fn branches_pages_by_count_and_skip() {
+        let h = history("branches-pages");
+        for n in 0..5 {
+            h.repo.point(&format!("refs/heads/b{n}"), h.first);
+        }
+        let repository = h.repo.opened().unwrap();
+        let mut asked = request(Query::Branches, None, None);
+        asked.count = 2;
+        let first = repository.answer(&asked, &|_| false).unwrap();
+        assert_eq!(first.text.lines().count(), 2);
+        assert_eq!(first.next, Some(2));
+        asked.skip = 4;
+        let last = repository.answer(&asked, &|_| false).unwrap();
+        assert_eq!(last.text.lines().count(), 2, "{}", last.text);
+        assert_eq!(last.next, None);
+    }
+
+    /// GIT-17: the full id, the kind, and for a commit its line; a tag names the tag object and its
+    /// commit's line.
+    #[test]
+    fn resolve_names_the_id_kind_and_commit_a_revision_is() {
+        let h = history("resolve");
+        let text = h.repo.text(Query::Resolve, "main~1");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], format!("{} commit", h.second.to_hex()), "{text}");
+        assert!(lines[1].ends_with("second"), "{text}");
+        let text = h.repo.text(Query::Resolve, &h.readme.to_hex().to_string());
+        assert_eq!(text.trim(), format!("{} blob", h.readme.to_hex()), "{text}");
+    }
+
+    /// GIT-17: HEAD says which branch it is on, or that it is detached, before its commit.
+    #[test]
+    fn resolve_of_head_names_the_branch_or_says_it_is_detached() {
+        let h = history("resolve-head");
+        let text = h.repo.text(Query::Resolve, "HEAD");
+        assert_eq!(text.lines().next(), Some("HEAD is on main"), "{text}");
+        assert_eq!(
+            text.lines().nth(1),
+            Some(format!("{} commit", h.third.to_hex()).as_str())
+        );
+        h.repo.point("HEAD", h.first);
+        let text = h.repo.text(Query::Resolve, "HEAD");
+        assert_eq!(text.lines().next(), Some("HEAD is detached"), "{text}");
+    }
+
+    /// GIT-17, GIT-5: resolve takes one revision and no path, and needs one.
+    #[test]
+    fn resolve_refuses_a_range_a_pair_and_a_path() {
+        let h = history("resolve-refused");
+        assert_eq!(
+            h.repo.ask(Query::Resolve, Some("HEAD~1..HEAD"), None).err(),
+            Some(Declined::TakesOne(
+                Query::Resolve,
+                "HEAD~1..HEAD".to_owned()
+            ))
+        );
+        assert!(matches!(
+            h.repo.ask(Query::Resolve, Some("HEAD main"), None),
+            Err(Declined::PairIsForDiff(_))
+        ));
+        assert_eq!(
+            h.repo.ask(Query::Resolve, Some("HEAD:README"), None).err(),
+            Some(Declined::ResolveTakesNoPath)
+        );
+        assert_eq!(
+            h.repo.ask(Query::Resolve, None, None).err(),
+            Some(Declined::ResolveNeedsRevision)
+        );
+        assert_eq!(
+            h.repo
+                .ask(Query::Resolve, Some("HEAD"), Some("README"))
+                .err(),
+            Some(Declined::ListTakesNoPath(Query::Resolve))
+        );
+        for query in [Query::Branches, Query::Stashes] {
+            assert_eq!(
+                h.repo.ask(query, Some("HEAD"), None).err(),
+                Some(Declined::ListTakesNoRevision(query))
+            );
+        }
+    }
+
+    /// A stash reflog of `entries`, each `(commit, message)`, oldest first as git writes it.
+    fn stash(repo: &Repo, entries: &[(ObjectId, &str)]) {
+        let zero = "0".repeat(40);
+        let mut text = String::new();
+        let mut old = zero.clone();
+        for (commit, message) in entries {
+            let new = commit.to_hex().to_string();
+            text.push_str(&format!("{old} {new} t <t@t> {T1} +0000\t{message}\n"));
+            old = new;
+        }
+        repo.put("logs/refs/stash", &text);
+        if let Some((last, _)) = entries.last() {
+            repo.point("refs/stash", *last);
+        }
+    }
+
+    fn stashes_of(repo: &Repo) -> String {
+        survey(&repo.git, Query::Stashes, later()).unwrap();
+        Repository::open(&repo.git)
+            .unwrap()
+            .answer(&request(Query::Stashes, None, None), &|_| false)
+            .unwrap()
+            .text
+    }
+
+    /// GIT-18: entries newest first, each `stash@{n}`, its commit's line and its message.
+    #[test]
+    fn stashes_lists_the_entries_newest_first_as_git_stash_list_does() {
+        let h = history("stashes");
+        stash(
+            &h.repo,
+            &[
+                (h.first, "On main: wip one"),
+                (h.second, "WIP on main: two"),
+            ],
+        );
+        let text = stashes_of(&h.repo);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(
+            lines[0].starts_with(&format!("stash@{{0}} {}", h.second.to_hex_with_len(SHORT))),
+            "{text}"
+        );
+        assert!(lines[0].ends_with("WIP on main: two"), "{text}");
+        assert!(lines[1].starts_with("stash@{1} "), "{text}");
+        assert!(lines[1].ends_with("On main: wip one"), "{text}");
+    }
+
+    /// GIT-18: a repository with no stash says so.
+    #[test]
+    fn a_repository_with_no_stash_says_so() {
+        let h = history("stashes-none");
+        assert_eq!(stashes_of(&h.repo).trim(), "(no stash)");
+    }
+
+    /// GIT-18: a line that is not an entry is counted and not listed.
+    #[test]
+    fn a_stash_line_of_another_shape_is_counted_and_not_listed() {
+        let h = history("stashes-odd");
+        stash(&h.repo, &[(h.first, "On main: kept")]);
+        let path = h.repo.git.join("logs/refs/stash");
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("not an entry\n");
+        std::fs::write(&path, text).unwrap();
+        let answer = stashes_of(&h.repo);
+        assert_eq!(
+            answer.lines().filter(|l| l.starts_with("stash@")).count(),
+            1
+        );
+        assert!(answer.contains("1 line of the stash's reflog"), "{answer}");
+    }
+
+    /// GIT-18, GIT-2: the survey lists `logs/refs/stash` for stashes and for no other query, and a
+    /// link at any part of its path refuses the repository. The faults it rejects are the reflog
+    /// opened by another query, the file read without being on the list the trust map is held
+    /// against, and a link followed to another file.
+    #[test]
+    fn survey_lists_the_stash_reflog_for_stashes_and_for_no_other_query() {
+        let h = history("stashes-survey");
+        stash(&h.repo, &[(h.first, "On main: one")]);
+        let listed = |query| relative(&h.repo.git, &survey(&h.repo.git, query, later()).unwrap());
+        assert!(listed(Query::Stashes).contains(&"logs/refs/stash".to_owned()));
+        for query in [
+            Query::Log,
+            Query::Show,
+            Query::Diff,
+            Query::Tags,
+            Query::Search,
+            Query::Branches,
+            Query::Resolve,
+        ] {
+            assert!(
+                !listed(query).iter().any(|name| name.starts_with("logs/")),
+                "{query:?} listed a reflog"
+            );
+        }
+        #[cfg(unix)]
+        {
+            let h = history("stashes-linked");
+            h.repo.put("elsewhere/stash", "x\n");
+            std::fs::create_dir_all(h.repo.git.join("logs")).unwrap();
+            std::os::unix::fs::symlink(h.repo.git.join("elsewhere"), h.repo.git.join("logs/refs"))
+                .unwrap();
+            assert_eq!(
+                survey(&h.repo.git, Query::Stashes, later()).err(),
+                Some(Declined::Linked)
             );
         }
     }

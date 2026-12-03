@@ -1008,6 +1008,32 @@ The files a prompt names with `@`, surveyed as `turn.send` surveys them, or the 
 `bad_request` that `turn.send` would answer. For drawing the **Read** rows before a send and
 refusing it early; `turn.send` reads the prompt again, and that is the check that decides.
 
+#### `mentions.take`
+
+```json
+{ "id": 9, "method": "mentions.take", "params": { "session": "s1", "draft": "Summarise @src/ma now", "caret": 17,
+  "pick": { "kind": "reference", "path": "src/main.rs", "directory": false } } }
+→ { "draft": "Summarise @src/main.rs now", "caret": 23 }
+{ "id": 10, "method": "mentions.take", "params": { "session": "s1", "draft": "ask @rev", "caret": 8,
+  "pick": { "kind": "definition", "marker": "[@reviewer]", "earlier": null } } }
+→ { "draft": "ask [@reviewer] ", "caret": 16 }
+```
+
+The draft after a picked row is written into it (NAME-14), from the `bravebot-mentions` splice the
+terminal uses, so the window writes nothing into the draft itself. `caret` is in UTF-16 units, as
+the text box counts, and so is the answer's. The word that ends at `caret` replaces the `@` word:
+a `reference` pick writes `@` and `path` escaped as `written` is, a file or session with the space
+that closes it and a directory (`directory: true`) with the caret directly after its `/`; a
+`definition` pick writes `marker` and a space, and removes the marker `earlier` from the draft
+where it stands. The text after the caret is kept byte for byte, with one space between it and the
+word where it does not start with whitespace.
+
+The answer is `null` where nothing may be taken: `caret` is past the draft or between the two
+units of a surrogate pair, the text before it does not end in a word beginning with `@`, or the
+pick is malformed, has an empty `path` or `marker`, holds a line break or a NUL, or is over 4096
+bytes. A missing `draft`, `caret` or `session` is `bad_request`. The pick is not checked against
+`mentions.offer`: it is written into the person's own draft and no effect follows from it.
+
 #### `drops.classify`
 
 ```json
@@ -1057,6 +1083,28 @@ window shows it as it stands. `bytes` that is not a whole number is `bad_request
 process calls it when it stages a paste, once for the picture as it came off the clipboard and
 again once it is re-encoded, and the renderer cannot.
 
+#### `pastes.scale`
+
+```json
+{ "id": 14, "method": "pastes.scale", "params": { "data": "iVBORw0KGgo…" } }
+→ { "ok": true, "media": "image/png", "noun": "Image", "data": "iVBORw0KGgo…", "bytes": 1843201 }
+
+{ "id": 15, "method": "pastes.scale", "params": { "data": "iVBORw0KGgo…" } }
+→ { "ok": false, "note": "that picture is 23.1 MB, and a paste carries at most 10.0 MB" }
+```
+
+A pasted picture over the cap `pastes.check` holds a paste to, scaled down the way the terminal
+scales one (PASTE-6). `data` is the picture as it came off the clipboard, as standard base64. The
+bridge calls `bravebot_agent::picture::pasted_within_cap`, the function the terminal's clipboard
+reader calls: the picture is decoded within the agent's decode limits, scaled so its longest side
+is at most 2048 pixels and re-encoded as PNG. When the result is within the cap the answer is
+`ok: true` with `media` and `noun` as `pastes.check` gives them, `data` the scaled PNG as standard
+base64 and `bytes` its length. When the picture will not decode or is still over the cap, `note` is
+the terminal's note at the size the picture was pasted at, in `en-US`. Data that would decode to
+more than 64 MiB (`MAX_SCALABLE_PICTURE_BYTES`, the ceiling a dropped picture is read to) is
+answered with that note without being decoded. `data` that is missing, not a string, not base64 or
+empty is `bad_request`. It is for clipboard bytes that `pastes.check` says are over the cap.
+
 #### `pastes.clean`
 
 ```json
@@ -1086,15 +1134,15 @@ See §8. Returns `{}`. An unknown or already-answered `request` errors
 
 `run.reply`, `output.reply`, `vouch.reply`, `fetch.reply`, `server.reply`,
 `manifest.reply`, `exposure.reply`, `mcp-server.reply`, `mcp-tools.reply`, `mcp-call.reply`,
-`mcp-move.reply`, `host.reply` and `ask.reply` all require `session` and `request`, and
+`mcp-move.reply`, `host.reply`, `plugin-hook.reply` and `ask.reply` all require `session` and `request`, and
 must match the pending question's kind as well as its ID. `run.reply` accepts `decision` and `remember`; only an approval with literal
 `remember: true` records a command grant. Output, vouch, fetch, server, manifest and
 exposure replies accept `decision`. A fetch reply has no `remember`: an approval covers the one URL it was given
 for. A server reply has none either: an approval lasts as long as the session does.
 `mcp-server.reply` and `mcp-call.reply` accept `decision` and `remember`, read as a run's are:
 `remember: true` with an approval is the third answer, every future server in this project for
-the first and no more questions about this tool in this project for the second. `mcp-tools.reply`
-and `mcp-move.reply` accept `decision`.
+the first and no more questions about this tool in this project for the second. `mcp-tools.reply`,
+`mcp-move.reply` and `plugin-hook.reply` accept `decision`.
 `ask.reply` accepts an `answers` array, whose entries contain `typed` text or `chosen`
 indices; unreadable entries decline. Choices are fitted to the question before use. The entries
 answer the `prompts` of the request by position. A question the person answered earlier in the
@@ -1159,6 +1207,28 @@ a reason beside it. Another client has no way to name it either; it stays in the
 session record is edited. The alternative is to match a rendering of the tree, which would let a
 revoke for one tree remove the entry for another that renders alike
 ([RUN-9](../../docs/specs/tools/run.md#RUN-9)).
+
+#### Memories
+
+`memory.list` takes `session` and returns `{ memories, left }`, the listing the terminal's
+`/memory` draws ([MEMORY-12](../../docs/specs/definition-memory.md#MEMORY-12)), from the same
+function, `bravebot_agent::agents::memories_with_left`. The definitions are resolved as a turn
+starting now resolves them, and the map is the session's with the untrusted-memory record applied.
+No memory file is read.
+- Each `memories` entry is `{ name, path, standing, recorded }` for a definition that keeps a
+  memory. `path` is absolute, under the resolved working directory, spelled as `permissions.list`
+  spells a path, with no `~` for the home directory.
+- `standing` is `withheld` where the map does not trust the path, whatever is on disk; `notRead`
+  where the path is trusted and is a link, is reached through one or is not a file; `empty` where
+  it is trusted and nothing is there; and `kept` where it is trusted and a file is there.
+- `recorded` is true where the record of memories a write left untrusted names the path, which is
+  then the reason a `withheld` memory is withheld.
+- `left` names the definitions that keep no memory because the working directory is the home
+  directory, so their memory would be under the state directory.
+
+It refuses with `no_such_session` for an unknown handle, and with `turn_in_flight` while a turn
+holds the session's state. It reads, writes, grants and revokes nothing. A client of the host may
+not call it.
 
 ### 7.3 Trust and diagnostics
 
@@ -1294,7 +1364,9 @@ instead. The flag exists so the client can be written once against both.
 `{ "build": "…", "version": "0.1.0", "home": "/Users/me/.bravebot",
 "configured": true, "defaultModel": "…" }`. `version` is the bridge package
 version; `home` and `defaultModel` may be null. Sent as the
-`agent.ready` event at startup and also available as a request.
+`agent.ready` event at startup and also available as a request. The event is sent once, and the
+desktop app can start the agent before its page has a listener, so the page takes `build` and
+`configured` from the `agent.info` answer it asks for at start as well as from the event.
 
 #### `schedule.command`
 
@@ -1328,6 +1400,8 @@ unknown `session` is `no_such_session`.
 | `no_home` | `~/.bravebot` could not be located or created |
 | `state_unusable` | a file in `~/.bravebot` exists and cannot be used, or another program holds its lock; `message` names the file |
 | `config` | `Config::from_env` failed; `message` carries the detail |
+| `agent_missing` | `turn.send` was refused because the agent picked for the chat no longer exists; `message` is the sentence to show (ADDRESS-3) |
+| `agent_model_unusable` | `turn.send` was refused because the model of the chat's agent cannot be used; `message` is the sentence to show (ADDRESS-11) |
 | `internal` | a bug; `message` is for a report, not for a user |
 
 ---
@@ -1340,6 +1414,8 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 |---|---|---|
 | `agent.ready` | `{ build, version, home, configured, defaultModel }` | startup, no `session` |
 | `turn.started` | `{ turn, mode }` | `turn.send` accepted |
+| `session.mode` | `{ permissionMode }` | a running turn changed the session's mode, for example when a plan was approved (MODE-14) |
+| `session.agent` | `{ definition, source, notice }` | a session that a person's pick, the record or the `agent` setting names a definition for took its first turn here, and the name was found, or the record's or setting's is gone (ADDRESS-3, ADDRESS-13). `source` is `chosen`, `recorded` or `setting`; `definition` and `source` are `null` where it is gone. `notice` is the text to show |
 | `turn.interjected` | `{ prompt }` | the planner was given the oldest line sent with `turn.interject` |
 | `enhance.done` | `{ status, text?, removed?, limit?, message? }` | what a `session.enhance` came back with: `ready` (`text`, and `removed` characters that draw as nothing taken out), `untrusted`, `unusable` (empty or past `limit` characters), `stopped`, or `failed` (`message`) |
 | `aside.done` | `{ status, question, recap, answer?, kept?, message? }` | what a `session.btw` or `session.recap` came back with: `answered` (`answer`, and `kept`, whether the record keeps it), `stopped`, or `failed` (`message`). `question` is the row's label: the person's question, or `/recap` for a recap |
@@ -1380,6 +1456,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `mcp-call.request` | `{ request, alias, tool, name, arguments, description, mayStand, askedForPrivateArguments, also }` | call a server's tool (SERVERS-7) |
 | `mcp-move.request` | `{ request, alias, declared, destination, authority, mayRecord }` | a remote server's reply pointed elsewhere (SERVERS-11) |
 | `host.request` | `{ request, hosts }` | let programs reach hosts `sandbox.network.allowedHosts` does not list (SANDBOX-24) |
+| `plugin-hook.request` | `{ request, plugin, moment, argv, records, hidden, hiddenNote }` | run a hook a plugin carries (HOOK-11) |
 | `ask.request` | `{ request, prompts }` | user questions |
 | `trust.request` | `{ directory, shownDirectory, keeping, shownKeeping, confinedLines }` | initial project trust; `keeping` as §9 |
 | `rules.request` | `{ request, rules, grantedBefore, keeping, shownKeeping }` | grant the checkout's proposed `allow` rules, §9.1 |
@@ -1420,6 +1497,21 @@ call that asked none, which is nearly every call: only a confined check and a pr
 own round ask one. A client has no clock on a tool call, so without it a call that was slow
 because a model was slow is indistinguishable from a slow program. A wait under a second
 arrives as `0` and is not worth drawing.
+
+`writtenText` is `{ "old": …, "new": … }`, the whole text of the file a write landed on and the text
+it left (`old` is `null` for a file the write created). It is on a `tool.finished` only, only for a
+write that landed, and is absent where the write failed, was refused or changed nothing, where the
+file it replaced was not valid UTF-8 and where
+either side is over 262144 bytes. It is released for the screen with `changes`, and is the whole
+file where `changes` is the condensed hunks, so it is more than a terminal draws. A client that
+draws a diff of the file draws it. The session view does not keep it in the row of the call, and
+nothing is released to the model by it.
+
+`output` is `{ "lines": […], "total": N }`, what a command printed: the lines the engine kept (at
+most 2000, each cut to 400 characters, the last ones) and how many there were. It is on the
+`tool.finished` of a call a command produced, for a failed command as well, and is absent for
+every other call. It is released for the screen by the release that gives the terminal its lines
+and is not what the model is told. The session view does not keep it in the row of the call.
 
 `check.started` and `check.finished` bracket a confined check that runs *inside* a call
 already reported, over `lines` of quarantined content, or over one `file` that is a
@@ -1765,9 +1857,9 @@ be opened is. The local host and the ACP server put none of these questions.
 - MCP configuration (declaring, approving ahead of time, enabling and forgetting), subscription
   import and skills authoring have no dedicated UI. `bravebot mcp` in a terminal does the first.
 - File browsing, previews and attachments are Electron IPC features, not RPC methods. `@`
-  completion is `mentions.offer` and `mentions.named`, what a dropped file is comes from
-  `drops.classify`, whether a paste fits from `pastes.check`, and pasted text with its hidden
-  characters removed from `pastes.clean`.
+  completion is `mentions.offer`, `mentions.take` and `mentions.named`, what a dropped file is comes from
+  `drops.classify`, whether a paste fits from `pastes.check`, a paste over the cap scaled down
+  from `pastes.scale`, and pasted text with its hidden characters removed from `pastes.clean`.
 - One `bravebot-rpc` process has one client. There is no multi-client transport.
 
 ---
@@ -2091,6 +2183,15 @@ Still open:
   bypass mode, as in the terminal.
 - An approval covers the file for the session, as the agent keeps it. It is not written to the
   record, so a reopened or new session asks again.
+- `plugin-hook.request` asks whether a plugin's hook may run, before it first does
+  ([HOOK-11](../../docs/specs/hooks.md#HOOK-11)). A desktop session sends it during a
+  turn. An editor's session and the local host's never do. `plugin` is the plugin's name and `argv` is the command, one string for each word. A
+  client does not join the words. The name and the words are the plugin's text, drawn as plain text
+  in a marked container. Characters that draw as nothing arrive written out in them; `hidden` counts
+  those and `hiddenNote` is the sentence saying so, or null where there are none. `moment` is the
+  application's own word. `records` is true where a yes is saved in `~/.bravebot/hooks-approved`,
+  and false where it lasts until the session ends. `plugin-hook.reply` carries the session, request
+  and explicit decision, and none of the words. A phone is shown a placeholder and cannot answer.
 - A session's first turn or first plan run, whichever comes first, starts the MCP servers its
   settings request, after the trust question, and sends `mcp.starting` and then `mcp.started`.
   The questions it puts while it does are `mcp-server.request` and `mcp-move.request`, through
@@ -2156,7 +2257,14 @@ Still open:
   and a fork does not take its parent's (MODE-10). The key from auto goes to `ask`, since a window has
   no bypassing. The bridge behind ACP and the one behind the local host open every session in `ask`,
   so a `session.new` reply from either says `ask` as `permissionMode` (ACP-7, HOST-2).
-- `turn.started` and `manifest.started` carry `mode`, the mode the turn or run started in.
+- `turn.started` and `manifest.started` carry `mode`, the mode the turn or run started in. The window
+  takes `turn.started`'s `mode` as the session's mode.
+- The `session.mode` event, `{ permissionMode }`, is sent whenever a running turn's mode changes, for
+  example when a plan is approved (MODE-14). It has the shape of the `session.mode` reply, and the
+  window applies it the same way. It is sent once for each change: after the `tool.finished` of the
+  call that made it, otherwise before the next `phase`, and at the latest before `turn.done` or
+  `turn.error`. A delegate's plan approval changes no mode, so it sends nothing. A `session.mode`
+  request made while a turn runs is followed by this event with the value the reply named.
 - `session.sandbox` takes `session` and `mode`, one of `strict`, `read-only` or `workspace-write`, and answers
   `{ sandboxMode }`. `off`, and any other word, is `bad_request`: a window has no line that shows
   its programs are unconfined (SANDBOX-22). A mode looser than the managed file's `sandbox.mode` pin
@@ -2166,6 +2274,15 @@ Still open:
   under now: the settings and the pin, and `workspace-write` where neither names a mode or the
   settings say `off`. A choice is not written to the record and a resume or fork does not take it.
 - `turn.started` and `manifest.started` also carry `sandbox`, the mode the turn or run started in.
+- `session.agent` takes `session` and, to pick the definition every turn of the session is addressed
+  to, `name`; a `null` `name` drops the pick (ADDRESS-3). It answers
+  `{ definition, source, offered, fixed }`. `definition` is the name the session stands under, or
+  before its first turn the name that turn would be settled from, and `source` is `chosen`,
+  `recorded`, `setting` or `bot`; both are `null` where there is none. `offered` holds the names that
+  can be picked from the `@` list. `fixed` is true once a turn has settled the definition. A read is
+  answered while a turn runs. A pick, or a `null`, is `turn_in_flight` while a turn runs, and
+  `bad_request` once `fixed` and in a bot's chat. A name that matches no definition is `bad_request`
+  and changes nothing.
 
 ## Shared session view, version 1
 

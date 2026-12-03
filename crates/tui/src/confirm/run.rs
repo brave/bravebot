@@ -883,6 +883,14 @@ pub(crate) fn scope_name(scope: &Scope) -> String {
             scope_read_pull_requests_and_issues,
             repository = scope.repository.as_str()
         ),
+        scopes::Kind::ReadRunsAndReleases => t!(
+            scope_read_runs_and_releases,
+            repository = scope.repository.as_str()
+        ),
+        scopes::Kind::TriagePullRequestsAndIssues => t!(
+            scope_triage_pull_requests_and_issues,
+            repository = scope.repository.as_str()
+        ),
     }
 }
 
@@ -894,6 +902,14 @@ fn scope_label(scope: &Scope) -> String {
             run_remember_scope_read_pull_requests_and_issues,
             repository = scope.repository.as_str()
         ),
+        scopes::Kind::ReadRunsAndReleases => t!(
+            run_remember_scope_read_runs_and_releases,
+            repository = scope.repository.as_str()
+        ),
+        scopes::Kind::TriagePullRequestsAndIssues => t!(
+            run_remember_scope_triage_pull_requests_and_issues,
+            repository = scope.repository.as_str()
+        ),
     }
 }
 
@@ -903,6 +919,14 @@ fn scope_rows(scope: &Scope) -> Vec<Line<'static>> {
         scopes::Kind::ReadPullRequestsAndIssues => (
             t!(run_remember_scope_read_covers),
             t!(run_remember_scope_read_fixed),
+        ),
+        scopes::Kind::ReadRunsAndReleases => (
+            t!(run_remember_scope_runs_covers),
+            t!(run_remember_scope_read_fixed),
+        ),
+        scopes::Kind::TriagePullRequestsAndIssues => (
+            t!(run_remember_scope_triage_covers),
+            t!(run_remember_scope_triage_fixed),
         ),
     };
     vec![
@@ -2312,7 +2336,7 @@ mod tests {
             filesystem: Default::default(),
             requested: vec![(
                 "git".into(),
-                bravebot_sandbox::scope::Requested::Scope(bravebot_sandbox::scope::Scope::Aws),
+                bravebot_agent::confirm::Asked::Scope(bravebot_sandbox::scope::Scope::Aws),
             )],
             requested_reaches: Vec::new(),
             carried: Vec::new(),
@@ -2345,7 +2369,7 @@ mod tests {
     /// A confinement for `a_run(false)` whose stages carry `remembered` and that asks for
     /// `requested`, as the agent builds it for a line after a person kept a reach with `m` or `e`.
     fn confined_with(
-        requested: Vec<(String, bravebot_sandbox::scope::Requested)>,
+        requested: Vec<(String, bravebot_agent::confirm::Asked)>,
         remembered: Vec<bravebot_agent::confirm::Remembered>,
     ) -> bravebot_agent::Confined {
         bravebot_agent::Confined {
@@ -2474,7 +2498,7 @@ mod tests {
         asked.confined = Some(confined_with(
             vec![(
                 "git".into(),
-                bravebot_sandbox::scope::Requested::Scope(bravebot_sandbox::scope::Scope::Aws),
+                bravebot_agent::confirm::Asked::Scope(bravebot_sandbox::scope::Scope::Aws),
             )],
             Vec::new(),
         ));
@@ -2494,7 +2518,7 @@ mod tests {
         both.confined = Some(confined_with(
             vec![(
                 "git".into(),
-                bravebot_sandbox::scope::Requested::Scope(bravebot_sandbox::scope::Scope::Docker),
+                bravebot_agent::confirm::Asked::Scope(bravebot_sandbox::scope::Scope::Docker),
             )],
             vec![remembered_reach(bravebot_agent::reach::Reached::Scope(
                 bravebot_sandbox::scope::Scope::Aws,
@@ -2744,8 +2768,11 @@ mod tests {
         for wanted in [
             "Read pull requests and issues in brave/bravebot",
             "read pull requests and issues in brave/bravebot",
-            "viewing a pull request or an issue and reading a pull request's diff and checks",
-            "everything else is still asked about: another repository, another flag, and anything that writes",
+            "viewing and listing pull requests and issues",
+            "everything else is still asked about: another repository, any other option such as \
+             --jq, --search or --web, and anything that writes",
+            "--comments, --label and --author",
+            "read anything private",
             "deleting that line takes all of it back",
         ] {
             assert!(drawn.contains(wanted), "{wanted:?} was not drawn: {drawn}");
@@ -2914,7 +2941,7 @@ mod tests {
             .requested
             .push((
                 "gh".to_string(),
-                bravebot_sandbox::scope::Requested::Toolchain(
+                bravebot_agent::confirm::Asked::Toolchain(
                     bravebot_sandbox::toolchain::Toolchain::Cargo,
                 ),
             ));
@@ -2925,7 +2952,9 @@ mod tests {
             .requested
             .push((
                 "gh".to_string(),
-                bravebot_sandbox::scope::Requested::Loopback,
+                bravebot_agent::confirm::Asked::Loopback(
+                    bravebot_agent::confirm::LoopbackAdds::ListenAndConnect,
+                ),
             ));
         let drawn = fully_rendered_run(&request);
         for wanted in [

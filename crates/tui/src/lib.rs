@@ -32,6 +32,7 @@ pub mod config_prompt;
 pub mod confirm;
 pub mod crash_notice;
 pub mod crash_reports_command;
+mod depth;
 pub mod dropped;
 pub mod editor;
 pub mod effort_prompt;

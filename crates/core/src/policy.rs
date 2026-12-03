@@ -981,6 +981,11 @@ fn server_call(alias: &str, tool: &str) -> String {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) enum FetchReason {
     Ruled(crate::permissions::Ruling),
+    /// The person kept the host for the session, and the planner's context is public (FETCH-3).
+    KeptForTheSession,
+    /// The person kept the host for the session, and the planner's context holds private content,
+    /// which a URL's path or query could carry to the host (FETCH-3).
+    KeptButPrivate,
     Unanswered,
 }
 
@@ -996,23 +1001,36 @@ impl FetchReason {
                 let fetch_allowed = ruling == crate::permissions::Ruling::Allow;
                 !fetch_allowed
             }
-            Self::Unanswered => true,
+            Self::KeptForTheSession => false,
+            Self::KeptButPrivate | Self::Unanswered => true,
         }
     }
 }
 
 /// The question that decides whether a fetch from a host is put to a person: a rule about the
-/// host, and where none matched, the default question. A `deny` rule has refused the fetch before
-/// this is asked ([`Policy::before_fetch_rules`]).
+/// host, then a host the person kept for the session, read only while the planner's context is
+/// public, and where neither answers, the default question. A `deny` rule has refused the fetch
+/// before this is asked ([`Policy::before_fetch_rules`]).
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
-        crate::spec::fetch_reason_is_sound(rule, r),
+        crate::spec::fetch_reason_is_sound(rule, kept, public_context, r),
 ))]
-fn fetch_reason(rule: crate::permissions::Decision) -> FetchReason {
+fn fetch_reason(
+    rule: crate::permissions::Decision,
+    kept: bool,
+    public_context: bool,
+) -> FetchReason {
     if let crate::permissions::Decision::Ruled(ruling) = rule {
         // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
         let ruled = FetchReason::Ruled(ruling);
         return ruled;
+    }
+    if kept {
+        // The path and the query are the planner's words, so a private context is asked about.
+        if !public_context {
+            return FetchReason::KeptButPrivate;
+        }
+        return FetchReason::KeptForTheSession;
     }
     FetchReason::Unanswered
 }
@@ -2110,6 +2128,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// A `deny` rule never reaches this. [`Policy::before_fetch_rules`] has refused by then, so
     /// the only rule that decides anything here is one that answers the prompt.
     pub fn fetch_needs_approval(&mut self, url: &str) -> bool {
+        self.fetch_needs_approval_keeping(url, &|_| false)
+    }
+
+    /// [`Policy::fetch_needs_approval`], where `kept` says whether the person kept a host for the
+    /// session at the fetch prompt (FETCH-3). It is asked of the host the parser read out of the
+    /// URL and of nothing else, and only where no rule decided.
+    pub fn fetch_needs_approval_keeping(&mut self, url: &str, kept: &dyn Fn(&str) -> bool) -> bool {
         let Some(host) = crate::url::host_of(url) else {
             // Nothing to ask about yet. The fetch fails on the URL itself further down, and
             // asking about a URL with no host would put a question nobody can answer.
@@ -2120,17 +2145,37 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             return true;
         };
 
-        let reason = fetch_reason(self.permissions.for_host(&host));
+        let reason = fetch_reason(
+            self.permissions.for_host(&host),
+            kept(&host),
+            self.context_label().is_public(),
+        );
         let needed = reason.asks();
         let said = match reason {
             FetchReason::Ruled(ruling) => format!(
                 "a rule in the settings file says {ruling} for {host}, {}",
                 if needed { "asking" } else { "no prompt" }
             ),
+            FetchReason::KeptForTheSession => {
+                format!("the person kept {host} for this session, no prompt")
+            }
+            FetchReason::KeptButPrivate => format!(
+                "the person kept {host} for this session, but the context holds private content, \
+                 asking"
+            ),
             FetchReason::Unanswered => format!("nothing says who {host} is, asking"),
         };
         self.allow("approval", said);
         needed
+    }
+
+    /// Record that the person kept `host` for fetching for the rest of the session (FETCH-3, TRACE-7).
+    /// The host is the name the parser read out of a URL the planner proposed.
+    pub fn record_fetch_host_kept(&mut self, host: &str) {
+        self.allow(
+            "approval",
+            format!("the person kept {host} for fetching for the rest of this session"),
+        );
     }
 
     /// Record that a person approved fetching this exact URL.
@@ -9811,7 +9856,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             held: containment == Containment::Held
                 && self.confined_lines_were_allowed(plan)
                 && (self.read_proven(plan).is_some() || !self.names_a_distrusted_path(plan)),
-            remembered: self.remembered.covers(plan),
+            remembered: self
+                .remembered
+                .covers_while(plan, self.context_label().is_public()),
         };
         let reason = run_reason(facts);
         if reason == RunReason::DirectoryTrust {
@@ -10766,6 +10813,22 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             format!(
                 "{call}: this run holds no '{}' capability, so nothing was written and nobody was asked",
                 Capability::FileWrite
+            ),
+        );
+    }
+
+    /// Record that a delegate named a tool its kind may not call and the call was refused at
+    /// dispatch, before anything ran and before anyone was asked.
+    ///
+    /// The refusal is answered before any other gate sees the call, for the reason
+    /// [`Policy::refuse_write_in_mode`] gives. `kind` is the delegate's kind, fixed by the driver.
+    /// The tool's name is the model's own text, so the reason holds fixed words and the kind only.
+    pub fn refuse_tool_outside_a_delegate(&mut self, kind: &str) {
+        let _ = self.deny(
+            "delegate_tools",
+            Principle::Capability,
+            format!(
+                "the {kind} delegate called a tool its kind may not call, so nothing ran and nobody was asked"
             ),
         );
     }
@@ -17207,6 +17270,58 @@ five
         assert!(!policy.plan_needs_approval(&a_plan()));
     }
 
+    /// RUN-20: a scope's line that gives a label sends that name to the server, so a saved scope
+    /// answers it only while the planner's context is public. A line of the same scope that gives
+    /// no name answers in either context. The fault it rejects is a name slot that answers after
+    /// private content was shown, which would send what was read out with nobody asked.
+    #[test]
+    fn a_scope_line_that_names_a_label_is_answered_only_while_the_context_is_public() {
+        let line = |args: &[&str]| plan_of(vec![step_named("gh", args)]);
+        let listed = line(&["issue", "list", "--repo", "brave/bravebot"]);
+        let scope = crate::remembered::scopes::offered_for(&listed).unwrap();
+        let mut record = crate::remembered::Remembered::new();
+        record.record_scope(scope, "an-earlier-session");
+        let labelled = line(&[
+            "issue",
+            "list",
+            "--label",
+            "bug",
+            "--repo",
+            "brave/bravebot",
+        ]);
+        let closed = line(&[
+            "issue",
+            "list",
+            "--state",
+            "closed",
+            "--repo",
+            "brave/bravebot",
+        ]);
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        policy.recall(record.clone());
+        assert!(
+            !policy.plan_needs_approval(&labelled),
+            "a public context asked"
+        );
+        assert!(!policy.plan_needs_approval(&closed));
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .holding(Confidentiality::Private);
+        policy.recall(record);
+        assert!(
+            policy.plan_needs_approval(&labelled),
+            "a name went out unasked after private content was shown"
+        );
+        assert!(
+            !policy.plan_needs_approval(&closed),
+            "a line with no name was asked about in a private context"
+        );
+    }
+
     /// RUN-20: a scope remembered past the session stops the asking for each sub-command of its
     /// group on the same repository with another number, and for nothing near it.
     #[test]
@@ -18854,6 +18969,81 @@ five
             policy.search_needs_approval(),
             "an allow rule let a query out after private content was shown"
         );
+    }
+
+    /// FETCH-3: a host the person kept for the session answers a later fetch of it while the
+    /// planner's context is public, and is asked about once the context holds private content. An
+    /// `ask` rule still asks, and an `allow` rule answers whatever is kept. The faults it rejects are
+    /// the kept host answering after private content was shown, and a kept host overturning an `ask`.
+    #[test]
+    fn a_host_kept_for_the_session_answers_a_fetch_only_while_the_context_is_public() {
+        let docs = |host: &str| host == "docs.example.com";
+        let url = "https://docs.example.com/guide/2";
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        assert!(!policy.fetch_needs_approval_keeping(url, &docs));
+        assert!(policy.fetch_needs_approval(url), "nothing kept, so it asks");
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).holding(Confidentiality::Private);
+        assert!(
+            policy.fetch_needs_approval_keeping(url, &docs),
+            "a kept host let a URL out after private content was shown"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).with_permissions(permissions(
+            &[],
+            &["WebFetch(domain:docs.example.com)"],
+            &[],
+        ));
+        assert!(
+            policy.fetch_needs_approval_keeping(url, &docs),
+            "a kept host overturned an ask rule"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_permissions(permissions(
+                &[],
+                &[],
+                &["WebFetch(domain:docs.example.com)"],
+            ))
+            .holding(Confidentiality::Private);
+        assert!(
+            !policy.fetch_needs_approval_keeping(url, &docs),
+            "an allow rule answers whatever the context holds, as before"
+        );
+    }
+
+    /// FETCH-3: the kept host is the name the parser read out of the URL and no other: a subdomain,
+    /// a parent domain and a host written in a URL's userinfo are each asked about.
+    #[test]
+    fn a_host_kept_for_the_session_covers_that_name_and_no_other() {
+        let docs = |host: &str| host == "docs.example.com";
+        for url in [
+            "https://api.docs.example.com/x",
+            "https://example.com/x",
+            "https://docs.example.com.evil.test/x",
+            "https://docs.example.com@evil.test/x",
+        ] {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            assert!(
+                policy.fetch_needs_approval_keeping(url, &docs),
+                "{url} was answered by a host kept for docs.example.com"
+            );
+        }
+        for url in [
+            "https://docs.example.com/",
+            "https://docs.example.com:8443/a?b=c",
+            "http://docs.example.com/other",
+        ] {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            assert!(!policy.fetch_needs_approval_keeping(url, &docs), "{url}");
+        }
     }
 
     /// WEBSEARCH-2: a `deny` rule for the family refuses before anybody is asked, and a `WebFetch` deny

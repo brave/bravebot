@@ -117,6 +117,27 @@ contrib/alien-wallpaper/install.sh --uninstall
 starts it. `--login` installs a LaunchAgent that starts it at login. `--snapshot FILE.png [--seconds N]
 [--size WxH]` on the binary renders one frame to a PNG. Nothing in CI builds this app.
 
+## linux-install-check.sh
+
+Installs the CLI from the published apt and dnf repositories in a clean container of each release the
+[install page](../docs/website/docs/install.md#debian-ubuntu-and-fedora-packages) names (`debian:12`,
+`debian:13`, `ubuntu:22.04`, `ubuntu:24.04`, `ubuntu:26.04` and the Fedora release the page names), on
+amd64 and arm64, and removes it. It reads the page's apt and dnf blocks and runs them as root, then
+checks the key's fingerprint, that `apt update` shows no `NO_PUBKEY`, `not signed` or `Architectures`
+warning, that `bravebot --version` runs and that the package removes. Each image and architecture
+prints `PASS`, `FAIL` or `SKIP`. With no `docker` or `podman`, or with no qemu binfmt for the other
+architecture, it skips and exits 0, and a cell that runs and fails exits 1.
+
+```sh
+make linux-install-check                      # or contrib/linux-install-check.sh
+make linux-install-check IMAGES="ubuntu:24.04"
+contrib/linux-install-check.sh --dry-run      # print the script each image runs, with no runtime
+```
+
+It needs a container runtime and the network, so no `check-*` target and no workflow runs it.
+`docs/development/releasing.md` describes it under
+[the apt and dnf repositories](../docs/development/releasing.md#the-apt-and-dnf-repositories).
+
 ## check-toolchain.py
 
 Answers whether clippy on this machine knows the lints CI will fail on.
@@ -169,6 +190,33 @@ something skipped: the parser is hand written against the subset of Fluent in
 [locales/README.md](../crates/i18n/locales/README.md), and one that quietly matches nothing would
 report every catalog complete forever. `--selftest` checks the parse and the verdict against inputs
 whose answer is known, and reads no catalog; `make check-locales` runs it first, for the same reason.
+
+## check-refused-locations.py
+
+Fails while a function under `crates/` calls a credential predicate (`inside_a_credential_location`,
+`inside_a_credential_location_for`, `outside_every_credential_location`, `credential_spellings`,
+`credential_spellings_for` or `credential_rows`) and no persistence predicate
+(`inside_a_persistence_location`, `persistence_locations`, `persistence_spellings` or
+`clear_of_every_refused_location`), and `EXCEPTIONS` in the script does not list it.
+
+A path a person or the model names is judged against the credential locations and the persistence
+locations, and several functions make that judgement. One that tests the first set and not the
+second accepts a name that leads to a persistence location, which another function refuses. An
+entry in `EXCEPTIONS` gives the reason: the issue that tracks the difference, or that the function
+judges a read. The script fails an entry whose function no longer has that shape, and an entry
+whose reason names no issue and does not say the function judges a read. It reads the text of each
+file before its inline test module, so a test is not flagged.
+
+```sh
+make check-refused-locations   # or contrib/check-refused-locations.py
+```
+
+`make check` runs it and CI has a job for it. It compiles nothing and needs no toolchain. It cannot
+find a judge that calls neither family, cannot tell that both are applied to the same path, and
+cannot find a name stored to be judged again, which
+[PATH-009](../docs/best-practices/paths.md#PATH-009) leaves to a reviewer. `--selftest` checks it
+against text that holds each shape and reads no file under `crates/`; `make check-refused-locations`
+runs it first.
 
 ## check-code-selectors.py
 
@@ -296,6 +344,34 @@ contrib/check-deny-reasons.py
 
 `--selftest` checks the verdict on inputs whose answer is known and reads no file. CI reaches it
 through the Dependency policy job.
+
+## check-patched-crates.py
+
+Checks the crates in `[patch.crates-io]` as the crates.io crates they are copies of. Cargo reads a
+patched crate as a path crate, so cargo-deny looks up no advisory, unmaintained notice or yank for it.
+
+It reads the patched crates from the root `Cargo.toml`, runs `cargo metadata` as cargo-deny reads the
+graph, gives each patched crate the crates.io source it has upstream and runs `cargo-deny check
+advisories` over the result with `.config/deny.toml`, without changing `Cargo.toml`, `Cargo.lock` or
+anything else in the tree. A patch with no package in the graph fails. It then unpacks the published
+`.crate` whose sha256 `third_party/README.md` records, and fails on a file that differs, is only in the
+copy or is only in the crate where `third_party/published-differences.toml` does not list it, on a list
+entry that matches nothing, and on a file the README section and the list do not both name. The
+`.crate` comes from Cargo's registry cache, or from static.crates.io unless `--offline` is set.
+
+```sh
+make check-deps           # runs the selftest and the check with the cargo-deny it builds
+contrib/check-patched-crates.py --deny ~/.cache/bravebot-deny/bin/cargo-deny
+```
+
+`--selftest --deny <cargo-deny>` runs its cases offline against fixture crates, a fixture advisory
+database and a fixture crates.io index in a scratch `CARGO_HOME`. The classifier gives a change to the
+script the `deps` area, and a change under `third_party/` every area.
+
+GitHub's dependency graph and Renovate's vulnerability alerts are outside this repository: the graph
+does not list these crates, `brave/renovate-config` turns vulnerability alerts off and
+`.github/renovate.json` turns Renovate off for ratatui-image. This check covers the advisories and
+yanks of the patched crates for this repository's CI only.
 
 ## check-narration.py
 

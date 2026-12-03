@@ -21,6 +21,7 @@
 
 use bravebot_agent::conversation::Conversation;
 use bravebot_agent::lsp::LanguageServers;
+use bravebot_agent::standing_definition::{Settled, Unusable, definition_named, settle_definition};
 use bravebot_agent::turn::{self, PastedImage, Task};
 use bravebot_agent::{SessionScratch, Workspace};
 use bravebot_config::Attribution;
@@ -1050,102 +1051,6 @@ fn address(
     Action::Submit(session.address(addressed, task, pasted, attached, names_of_the_line))
 }
 
-/// Why a definition a name selects cannot be worked under.
-///
-/// Kept apart because a session resumed under a name its record carries goes on without a
-/// definition that no longer exists and refuses one it cannot reach: continuing without a model
-/// that needs a sign-in would substitute the planner's (ADDRESS-11, CLI-9).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Unusable {
-    /// Nothing in the set a turn starting now would resolve has the name.
-    Missing(String),
-    /// The definition exists, and the model it asks for is refused or needs a sign-in.
-    Refused(String),
-}
-
-impl Unusable {
-    /// The sentence saying why, for whoever is to read it.
-    pub fn into_message(self) -> String {
-        match self {
-            Unusable::Missing(message) | Unusable::Refused(message) => message,
-        }
-    }
-}
-
-/// What a session or a run is to work under, once the name typed on the command line, the name
-/// its record carries and the name the person's settings carry have been weighed.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Settled<T> {
-    /// No source named a definition.
-    Nothing,
-    /// The session works under `name`, which `work` accepted as `found`, and its record says so.
-    /// `by_setting` is true where the `agent` setting is what named it.
-    Under {
-        name: String,
-        found: T,
-        by_setting: bool,
-    },
-    /// The record's definition no longer exists. The session goes on without it, says so, and
-    /// stops recording the name.
-    Gone { name: String, why: String },
-    /// The `agent` setting names a definition that does not exist. The session goes on without
-    /// one, says so, and records nothing.
-    SettingGone { name: String, why: String },
-}
-
-/// Decide which definition a session or run works under, the one policy every front end shares
-/// (ADDRESS-3, ADDRESS-13).
-///
-/// A name typed on this command line wins and ends the session when `work` finds nothing for it.
-/// A recorded name is next. It is the person's own earlier `--agent`, so one that matches nothing
-/// now is reported as [`Settled::Gone`] for the caller to say in its own way, and one whose model
-/// is refused or needs a sign-in ends the session too, because going on would substitute the
-/// planner's model for the one the definition asked for (ADDRESS-11, CLI-9). The `agent` setting
-/// is last and is a default, so one that matches nothing is [`Settled::SettingGone`] and does not
-/// end a session that never asked for it, while one whose model is refused ends it for the reason
-/// a recorded name does. `work` is given the name to try and is called at most once.
-pub fn settle_definition<T>(
-    typed: Option<&str>,
-    recorded: Option<&str>,
-    configured: Option<&str>,
-    work: impl FnOnce(&str) -> Result<T, Unusable>,
-) -> Result<Settled<T>, String> {
-    match (typed, recorded, configured) {
-        (Some(name), _, _) => work(name)
-            .map(|found| Settled::Under {
-                name: name.to_string(),
-                found,
-                by_setting: false,
-            })
-            .map_err(Unusable::into_message),
-        (None, Some(name), _) => match work(name) {
-            Ok(found) => Ok(Settled::Under {
-                name: name.to_string(),
-                found,
-                by_setting: false,
-            }),
-            Err(Unusable::Missing(why)) => Ok(Settled::Gone {
-                name: name.to_string(),
-                why,
-            }),
-            Err(refused) => Err(refused.into_message()),
-        },
-        (None, None, Some(name)) => match work(name) {
-            Ok(found) => Ok(Settled::Under {
-                name: name.to_string(),
-                found,
-                by_setting: true,
-            }),
-            Err(Unusable::Missing(why)) => Ok(Settled::SettingGone {
-                name: name.to_string(),
-                why,
-            }),
-            Err(refused) => Err(refused.into_message()),
-        },
-        (None, None, None) => Ok(Settled::Nothing),
-    }
-}
-
 /// Work every turn of `session` under the definition `name` selects, or say why it selects none.
 ///
 /// Matched against the set a turn starting now would resolve under `trust`, as a `/agent` line is
@@ -1178,63 +1083,6 @@ fn work_under(
         ask_for_the_budget_of_the_model_in_force(session, config);
     }
     Ok(())
-}
-
-/// The definition `name` selects from `definitions`, or the sentence saying why it selects none.
-///
-/// Applies the two refusals a `/agent` line with a task can meet, in the same words, so a name
-/// given on the command line is refused as the same name typed into the box would be (ADDRESS-5,
-/// ADDRESS-11).
-pub fn definition_named(
-    config: &Config,
-    definitions: &bravebot_core::delegate::Definitions,
-    name: &str,
-) -> Result<crate::state::Addressed, Unusable> {
-    let Some(definition) = definitions.get(name) else {
-        return Err(Unusable::Missing(t!(
-            agent_no_such_definition,
-            name = name,
-            names = definitions.names().join(", ")
-        )));
-    };
-    // The machine-level layer first: a model this machine does not request is refused whatever the
-    // credentials for it are, and asking about a sign-in would send somebody to fix the wrong thing
-    // (BACKEND-48).
-    if let Some(written) = definition.model()
-        && let Some((file, why)) = config.model_refused(written)
-    {
-        return Err(Unusable::Refused(t!(
-            delegate_model_refused,
-            definition = name,
-            model = written,
-            reason = bravebot_agent::backend::refusal_reason(file, why)
-        )));
-    }
-    if let Some(written) = definition.model()
-        && let Some(id) = config.unconfigured_service(&config.model_named(written))
-    {
-        return Err(Unusable::Refused(t!(
-            delegate_model_unconfigured,
-            definition = name,
-            model = written,
-            id = id
-        )));
-    }
-    if let Some(written) = definition.model()
-        && bravebot_agent::backend::Backend::needs_sign_in(config, &config.model_named(written))
-    {
-        return Err(Unusable::Refused(t!(
-            delegate_model_needs_sign_in,
-            definition = name,
-            model = written
-        )));
-    }
-    Ok(crate::state::Addressed {
-        name: name.to_string(),
-        model: definition
-            .model()
-            .map(|written| config.model_named(written)),
-    })
 }
 
 /// Carry out what a key or a paste answered with while a turn is running.
@@ -1762,6 +1610,7 @@ pub fn run(
     crate::theme::sense_no_color();
     crate::indicator::sense_no_motion();
     crate::blocks::sense();
+    crate::depth::sense();
 
     // Read before the takeover, which is where capture is asked for, and again with the rest of the
     // settings once the session exists: the file is small and the session is built after the
@@ -2010,6 +1859,7 @@ fn handed_to_the_background(
         Refusal::Unsupported => t!(bg_unsupported).to_string(),
         Refusal::Auto => t!(session_bg_auto).to_string(),
         Refusal::Bypass => t!(session_bg_bypass).to_string(),
+        Refusal::AcceptRuns => t!(session_bg_accept_runs).to_string(),
         Refusal::SandboxMoved { mode, settled } => t!(
             session_bg_sandbox_moved,
             mode = mode.name(),
@@ -2914,6 +2764,82 @@ fn start_the_session<T>(
     Ok(())
 }
 
+/// The files a person asked to have a command run for, and the files a plugin's `file-changed` hook
+/// names, looked at on a thread of their own until the returned [`Watching`] is dropped (HOOK-2).
+///
+/// Read from `directory`, the one the session opened in, as the session moments are. The one
+/// construction, used where the interface begins and again after a `/plugin` command changed what
+/// the plugins carry ([`after_a_plugin_command`]). Each build takes the first look at every file, so
+/// a file that changed between two builds is not reported as a change.
+fn watch_files(
+    home: Option<&Path>,
+    directory: &Path,
+    account: &bravebot_agent::chatgpt::AccountSession,
+) -> Option<bravebot_agent::hooks::Watching> {
+    bravebot_agent::hooks::Watching::begin(
+        bravebot_agent::hooks::FileChanged::read(home, directory, Instant::now()).with_plugins(
+            home,
+            account.clone(),
+            Instant::now(),
+        ),
+    )
+}
+
+/// What the interface holds that was read from the plugins, brought up to date after a `/plugin`
+/// command that changed something (PLUGIN-7, PLUGIN-9, PLUGIN-11).
+///
+/// The watcher reads each plugin's `file-changed` hooks once, with the tree digest the record held
+/// then. It is built again, and the old one is dropped, which stops its thread (HOOK-2). Where a
+/// plugin's files changed, what the session answered about its hooks is dropped first, so each hook
+/// is asked about again. Which changes drop them is decided in the agent, where the desktop Plugins
+/// page asks the same question ([`bravebot_agent::plugin_hooks::Answers::after_plugin_change`]); the
+/// commands that only flip the enabled flag leave the answers (PLUGIN-11).
+///
+/// What is compared is the command's own result, and the name it carries is one the plugin
+/// commands accepted as a plugin's name. A name that matched nothing drops nothing.
+fn after_a_plugin_command(
+    changed: Option<&crate::plugin_command::Changed>,
+    home: Option<&Path>,
+    directory: &Path,
+    account: &bravebot_agent::chatgpt::AccountSession,
+    watching: &mut Option<bravebot_agent::hooks::Watching>,
+) {
+    let Some(changed) = changed else {
+        return;
+    };
+    account
+        .plugin_hook_answers()
+        .after_plugin_change(&changed.plugin, changed.change);
+    // The old watcher is dropped when it is replaced, which tells its thread to stop.
+    *watching = watch_files(home, directory, account);
+}
+
+/// `/plugin <argument>`: carry out the command, then bring up to date what the interface read from
+/// the plugins before it ran ([`after_a_plugin_command`]). The one place the five commands that
+/// change a plugin pass through, so each of them does both.
+///
+/// `directory` is the workspace root now, which a relative path typed after `/plugin add` is read
+/// from. `opened_in` is the directory the session opened in, which the watcher is built for again,
+/// so a `/cd` does not move where a plugin's relative `file-changed` path is read (HOOK-2).
+fn plugin_command<A: bravebot_agent::plugins::Asker + ?Sized>(
+    session: &mut Session,
+    home: Option<&Path>,
+    directory: &Path,
+    opened_in: &Path,
+    argument: &str,
+    asker: &mut A,
+    watching: &mut Option<bravebot_agent::hooks::Watching>,
+) {
+    let changed = crate::plugin_command::run(session, home, directory, argument, asker);
+    after_a_plugin_command(
+        changed.as_ref(),
+        home,
+        opened_in,
+        session.account_session(),
+        watching,
+    );
+}
+
 /// Whether a question about a plugin's `file-changed` entry may be put now: the box holds no draft,
 /// so a key typed into it is never taken as the answer, and the Sessions screen is not what is on
 /// the screen. The event loop needs a real terminal, so this is the condition it tests, named so a
@@ -2967,18 +2893,13 @@ fn event_loop(
     // The files a person asked to have a command run for, looked at from here until the interface is
     // left (HOOK-2). Read from the directory the session opened in, as the session moments are. A
     // plugin's entries are watched too, and each is asked about at the first change that would run
-    // it.
-    let watching = bravebot_agent::hooks::Watching::begin(
-        bravebot_agent::hooks::FileChanged::read(
-            bravebot_agent::home::directory().as_deref(),
-            workspace.root(),
-            Instant::now(),
-        )
-        .with_plugins(
-            bravebot_agent::home::directory().as_deref(),
-            session.account_session().clone(),
-            Instant::now(),
-        ),
+    // it. The directory is kept, since a `/plugin` command builds the watcher again for it after a
+    // `/cd` has moved the root.
+    let opened_in = workspace.root().to_path_buf();
+    let mut watching = watch_files(
+        bravebot_agent::home::directory().as_deref(),
+        &opened_in,
+        session.account_session(),
     );
 
     // Drawn when something has changed rather than on every pass. A drag arrives as a stream of
@@ -3185,7 +3106,7 @@ fn event_loop(
             }
             Action::Reach(argument) => held.reach(&argument),
             Action::Mcp(argument) => held.mcp(terminal, &argument, skip_permissions),
-            Action::Plugin(argument) => held.plugin(terminal, &argument),
+            Action::Plugin(argument) => held.plugin(terminal, &opened_in, &argument, &mut watching),
             Action::ListCheckouts => held.list_checkouts(),
             Action::Unfinished => held.session.report_unfinished(held.workspace),
             Action::ListMemories => held.list_memories(),
@@ -3280,6 +3201,11 @@ fn settle_between_frames(
             &mut Trail::new(),
         )
     });
+    // The project's own prompt directory, where the trust map vouches for it, the vouch a skill
+    // directory needs. Every pass, so the answer for a file there is the one in force at the press
+    // that expands a line and not the one that held when the session opened or when `/cd` moved
+    // the root (CMD-17).
+    session.settle_workspace_prompt_files(workspace, &answers.trust);
     // The same for the sessions an `@` offers after the files.
     session.settle_sessions(|| past_sessions_offered(workspace.root(), stored.id()));
     session.settle_definitions(|| {
@@ -3919,7 +3845,9 @@ fn refusal(message: &crate::remote_confirm::ToMain) -> Option<crate::remote_conf
         ToMain::Run(_) => Reply::Run(RunDecision::reject()),
         ToMain::ReadOutput(_) => Reply::ReadOutput(Decision::Reject),
         ToMain::Vet(_) => Reply::Vet(Decision::Reject),
-        ToMain::Fetch(_) => Reply::Fetch(Decision::Reject),
+        ToMain::Fetch(_) => Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Reject,
+        )),
         ToMain::Vouch(_) => Reply::Vouch(Decision::Reject),
         ToMain::Exposure(_) => Reply::Exposure(Decision::Reject),
         ToMain::Server(_) => Reply::Server(Decision::Reject),
@@ -4028,3 +3956,7 @@ mod suspend_tests;
 #[cfg(all(test, unix))]
 #[path = "session_moments_tests.rs"]
 mod session_moments_tests;
+
+#[cfg(all(test, unix))]
+#[path = "plugin_watch_tests.rs"]
+mod plugin_watch_tests;

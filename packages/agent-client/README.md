@@ -10,10 +10,7 @@ and [the spec](../../docs/specs/session-view.md).
 src/common   wire types, framing, correlation, view application, AgentClient interface
              (no Node, DOM, Electron or JNI)
 src/node     the child-process adapter
-src/dev-relay  a client over the development relay (no Node, DOM, Electron or JNI)
 scripts      local-client: drives one session from a terminal
-             dev-relay, websocket: the development relay that bravebot-host runs as its client
-             dev-relay-demo: the host and the relay against a stub model, for trying the app
 test-fixtures  wire-contract.json (written by a Rust test) and scenarios/ (language-independent)
 tests        node:test suites, including ones that run a real bravebot-rpc
 ```
@@ -80,32 +77,9 @@ Before you use it:
 - If an answer cannot be sent, the program cancels the turn, and if the bridge does not end it within
   `--grace` seconds (default 10) it gives up and exits non-zero.
 
-## The development relay
-
-The relay lets an app on a phone or emulator drive `bravebot-host` for the stage-3d experiment. It is a development transport for synthetic data. It does not close the untested local-control cases or authorize control of a real session.
-
-```sh
-bravebot-host --sessions-root <root> --workspace <dir> \
-  --client relay --answers confirm,run,fetch,ask --program "$(command -v node)" \
-  --arg dist/scripts/dev-relay.js --arg --workspace --arg <dir>
-```
-
-The host runs `dist/scripts/dev-relay.js` as its client. The relay listens on 127.0.0.1 on a port the system picks and prints the port and a six-digit code for this launch on standard error. Nothing else records the code, and it is not part of the address. It takes one WebSocket connection, and the first message must be the code. A wrong code, or none within a minute, ends the relay. After the code it sends the host's workspaces and then passes the channel through unchanged. `--answers` lists the questions the phone may answer. The relay is given no `trust`, so the folder's trust question is answered by a client the person runs on the computer, such as the host test client below, and not by any program that has the port and code. A phone that is not asked sees the session wait for trust. Use a scratch folder. When either end closes the relay exits, and typing `launch relay` to the host starts a new one with a new port and code. Any program on the computer that can reach 127.0.0.1 can reach the port, and only the code keeps it out.
-
-`@brave/agent-client/dev-relay` is the app's end. `connectDevRelay({ port, code, open })` takes the WebSocket constructor from the caller and resolves with a client and an `ended` promise. It is a separate export so a release build need not import it.
-
-To try it with synthetic data:
-
-```sh
-make check-agent-client    # builds bravebot-host and dist/
-node packages/agent-client/dist/scripts/dev-relay-demo.js --host "$PWD/target/debug/bravebot-host"
-```
-
-The demo makes a scratch home, workspace and sessions root, starts a stub model, and removes the scratch directory when the host stops. The prompts `plan:hello` and `plan:write` give a reply and a write to approve. [mobile/README.md](../../mobile/README.md#connect-to-a-host) covers the tunnel and the app.
-
 ## The host test client
 
-`dist/scripts/host-client.js` is a second kind of client for `bravebot-host`, which a person or a test types into. The host starts it like the relay, and its standard input and output are the host's channel, so it reads its commands from `--input` (the terminal by default) and writes what it sees to standard error, each line starting with `host-client NAME:`.
+`dist/scripts/host-client.js` is a client for `bravebot-host` that a person or a test types into. The host starts it as one of its clients (`--client NAME --answers KINDS --program PATH`), and its standard input and output are the host's channel, so it reads its commands from `--input` (the terminal by default) and writes what it sees to standard error, each line starting with `host-client NAME:`.
 
 ```sh
 bravebot-host --sessions-root <root> --workspace <dir> \

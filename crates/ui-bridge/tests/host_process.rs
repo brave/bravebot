@@ -2162,6 +2162,45 @@ fn a_host_that_quits_ends_the_sessions_it_holds_before_it_exits() {
     client.leave();
 }
 
+/// A `file-changed` hook runs for a session the host holds while no turn is running (HOOK-2). The
+/// host opens its sessions through the same bridge as a window, so a change made after the turn has
+/// ended runs the hook in the session's directory. A host that looked only while a turn ran, or
+/// never, would leave the log empty.
+#[test]
+fn the_local_host_runs_a_file_changed_hook_between_turns() {
+    let scratch = Scratch::new();
+    let log = scratch.project().join("changed-log");
+    let watched = scratch.project().join("watched.txt");
+    std::fs::write(&watched, "before").unwrap();
+    std::fs::write(
+        scratch.home().join(".bravebot/hooks.json"),
+        json!({"hooks": [{"on": "file-changed", "path": "watched.txt", "run": ["/bin/sh", "-c",
+            format!("echo changed >> '{}'", log.display())]}]})
+        .to_string(),
+    )
+    .unwrap();
+    let endpoint = a_model_service(ends_the_turn, || {});
+    let host = Host::start(&scratch, &endpoint);
+    let mut client = host.client();
+    let session = client.session_in(&scratch.project());
+    client.call(
+        "turn.send",
+        message_ids::with_fresh(json!({"session": session, "prompt": "hello"})),
+    );
+    client.event("turn.done");
+    assert_eq!(session_log(&log), Vec::<String>::new());
+
+    std::fs::write(&watched, "after the turn, and longer").unwrap();
+
+    let deadline = Instant::now() + PATIENCE;
+    while session_log(&log).is_empty() {
+        assert!(Instant::now() < deadline, "the hook never ran");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(session_log(&log), ["changed"]);
+    client.leave();
+}
+
 // ---------------------------------------------------------------- named clients and their answers
 
 /// The answers the host reports for the client that asks.

@@ -44,6 +44,7 @@ pub(crate) struct OfferedFor {
     shortcuts: bool,
     shell: bool,
     input: String,
+    caret: usize,
     workspace: std::path::PathBuf,
     reference_sources: Vec<(String, std::path::PathBuf)>,
     offered: Offered,
@@ -71,15 +72,15 @@ impl Session {
         }
     }
 
-    /// Hold the past sessions an `@` could name while the line ends in a reference, and let them go
-    /// once it does not.
+    /// Hold the past sessions an `@` could name while the caret follows a reference, and let them
+    /// go once it does not.
     ///
     /// `resolve` returns a row for each session of the directory, newest first, and is called once
     /// per reference rather than once per key.
     pub fn settle_sessions(&mut self, resolve: impl FnOnce() -> Vec<bravebot_mentions::Entry>) {
         let typing = !self.shell
             && self.status != Status::Working
-            && bravebot_mentions::typed_reference(&self.input).is_some();
+            && bravebot_mentions::typed_reference(self.slash_head()).is_some();
         match (typing, self.past_sessions.is_some()) {
             (true, false) => {
                 self.past_sessions = Some(resolve());
@@ -93,7 +94,7 @@ impl Session {
         }
     }
 
-    /// Hold the definitions an `@` could address the line to while the line ends in a reference,
+    /// Hold the definitions an `@` could address the line to while the caret follows a reference,
     /// and let them go once it does not.
     ///
     /// `resolve` returns a row for each definition the session resolves, and is called once per
@@ -101,7 +102,7 @@ impl Session {
     pub fn settle_definitions(&mut self, resolve: impl FnOnce() -> Vec<bravebot_mentions::Entry>) {
         let typing = !self.shell
             && self.status != Status::Working
-            && bravebot_mentions::typed_reference(&self.input).is_some();
+            && bravebot_mentions::typed_reference(self.slash_head()).is_some();
         match (typing, self.definitions_offered.is_some()) {
             (true, false) => {
                 self.definitions_offered = Some(resolve());
@@ -151,6 +152,7 @@ impl Session {
                         && kept.shortcuts == self.shortcuts
                         && kept.shell == self.shell
                         && kept.input == self.input
+                        && kept.caret == self.caret
                         && kept.workspace == self.workspace
                         && kept.reference_sources == self.reference_sources
                 },
@@ -161,6 +163,7 @@ impl Session {
                     shortcuts: self.shortcuts,
                     shell: self.shell,
                     input: self.input.clone(),
+                    caret: self.caret,
                     workspace: self.workspace.clone(),
                     reference_sources: self.reference_sources.clone(),
                     offered: self.compute_offered(),
@@ -192,7 +195,7 @@ impl Session {
             let commands = if self.shell {
                 Vec::new()
             } else {
-                crate::command_table::completions(&self.input)
+                self.commands_before_the_caret()
             };
             return if commands.is_empty() {
                 Offered::Nothing
@@ -209,15 +212,20 @@ impl Session {
         if self.shell {
             return Offered::Nothing;
         }
-        let commands = crate::command_table::completions(&self.input);
+        let commands = self.commands_before_the_caret();
         let skills = match &self.skills {
-            Some(held) => crate::skills::offered_for(held, &self.input),
+            Some(held) => crate::skills::offered_for(held, self.slash_head())
+                .into_iter()
+                // A prompt of a server is taken with a stub for each argument, which would be
+                // written in front of the text after the caret and read as that text's arguments.
+                .filter(|skill| !self.text_follows_the_slash_head() || !skill.is_a_server_prompt())
+                .collect(),
             None => Vec::new(),
         };
         if !commands.is_empty() || !skills.is_empty() {
             return Offered::Slash { commands, skills };
         }
-        match bravebot_mentions::typed_reference(&self.input) {
+        match bravebot_mentions::typed_reference(self.slash_head()) {
             Some(typed) => {
                 // Ahead of the files, where `bravebot-mentions` puts them for both front ends: a
                 // person who types `@` is most often addressing somebody.
@@ -325,7 +333,7 @@ impl Session {
         match self.offered() {
             Offered::Nothing | Offered::Shortcuts => false,
             Offered::Slash { skills, .. } => {
-                let typed = crate::skills::typed(&self.input);
+                let typed = crate::skills::typed(self.slash_head());
                 // A skill's name typed in full is a finished sentence, as a file's is, whatever
                 // the untouched cursor is on: `/review` names a skill of its own while `/review-pr`
                 // or a command sharing the letters is listed above it.
@@ -335,14 +343,14 @@ impl Session {
                     return false;
                 }
                 if let Some(command) = self.highlighted_completion() {
-                    return crate::command_table::enter_takes_the_row(&self.input, &command);
+                    return crate::command_table::enter_takes_the_row(self.slash_head(), &command);
                 }
                 self.highlighted_skill()
                     .zip(typed)
                     .is_some_and(|(skill, typed)| skill.name != typed)
             }
             Offered::Files(entries) => {
-                let Some(typed) = bravebot_mentions::typed_reference(&self.input) else {
+                let Some(typed) = bravebot_mentions::typed_reference(self.slash_head()) else {
                     return false;
                 };
                 bravebot_mentions::enter_completes(
@@ -422,19 +430,23 @@ impl Session {
         match self.offered() {
             Offered::Slash { .. } => {
                 if let Some(command) = self.highlighted_completion() {
-                    let line = if command.argument.is_empty() {
+                    let word = if command.argument.is_empty() {
                         command.name.to_string()
                     } else {
                         format!("{} ", command.name)
                     };
-                    self.put_in_the_box(line);
+                    self.write_slash_word("", &word);
                 } else if let Some(skill) = self.highlighted_skill() {
                     let start = self.last_word_starts_at();
-                    if !self.input[start..].starts_with('/') {
+                    if !self
+                        .slash_head()
+                        .get(start..)
+                        .is_some_and(|word| word.starts_with('/'))
+                    {
                         return;
                     }
                     let kept = self.input[..start].to_string();
-                    self.put_in_the_box(format!("{kept}{}", skill.taken_as()));
+                    self.write_slash_word(&kept, &skill.taken_as());
                 } else {
                     return;
                 }
@@ -447,20 +459,23 @@ impl Session {
                     self.pick_definition(&entry.path);
                     return;
                 }
-                // The `@` that opened the reference is the one at the head of the last word,
-                // not the last `@` in the line. A file may have one in its name, and cutting
-                // there rebuilds the line around a path nobody chose: `@logo@2` plus the
-                // offered `logo@2x.png` becomes `@logo@logo@2x.png`.
-                let start = bravebot_mentions::last_word_starts_at(&self.input);
-                if !self.input[start..].starts_with('@') {
-                    return;
-                }
-                let kept = self.input[..start].to_string();
-                let trailing = if entry.is_directory { "" } else { " " };
+                // The `@` that opened the reference is the one at the head of the last word
+                // before the caret, not the last `@` in the line. A file may have one in its
+                // name, and cutting there rebuilds the line around a path nobody chose:
+                // `@logo@2` plus the offered `logo@2x.png` becomes `@logo@logo@2x.png`.
+                //
                 // Escaped, so a name holding whitespace or a backslash is still one word, and the
                 // same name, when the line is read back.
                 let path = bravebot_mentions::escape(&entry.path);
-                self.put_in_the_box(format!("{kept}@{path}{trailing}"));
+                let Some(spliced) = bravebot_mentions::take_reference(
+                    &self.input,
+                    self.slash_head().len(),
+                    &path,
+                    !entry.is_directory,
+                ) else {
+                    return;
+                };
+                self.put_spliced_in_the_box(spliced);
             }
             Offered::Nothing | Offered::Shortcuts => return,
         }
@@ -480,27 +495,18 @@ impl Session {
     /// taken out. The name is one the list offered, taken from the set the session resolved, and is
     /// checked against that set again when the line is sent.
     fn pick_definition(&mut self, name: &str) {
-        let start = bravebot_mentions::last_word_starts_at(&self.input);
-        let Some((kept, word)) = self.input.split_at_checked(start) else {
-            return;
-        };
-        if !word.starts_with('@') {
-            return;
-        }
         let marker = bravebot_mentions::marker(name, name);
-        // A line holds one pick, so a second takes the first one's marker out of the line.
-        let kept = match self.pick.take() {
-            Some(earlier) if bravebot_mentions::marker_in(kept, &earlier.marker) => {
-                let without = bravebot_mentions::without_marker(kept, &earlier.marker);
-                if without.is_empty() {
-                    without
-                } else {
-                    format!("{without} ")
-                }
-            }
-            _ => kept.to_string(),
+        // A line holds one pick, so a second takes the first one's marker out of the line, from
+        // the text before the word or from the text after the caret.
+        let Some(spliced) = bravebot_mentions::take_definition(
+            &self.input,
+            self.slash_head().len(),
+            &marker,
+            self.pick.as_ref().map(|earlier| earlier.marker.as_str()),
+        ) else {
+            return;
         };
-        self.put_in_the_box(format!("{kept}{marker} "));
+        self.put_spliced_in_the_box(spliced);
         self.pick = Some(Pick {
             name: name.to_string(),
             marker,
@@ -578,9 +584,83 @@ impl Session {
         }
     }
 
-    /// Where the line's last word begins, which is where a completion of it is written.
+    /// The line up to the caret, which is what a slash word or an `@` reference is completed from.
+    ///
+    /// What follows the caret was written before the word and is neither read nor replaced, so a
+    /// word put in front of a sentence is offered as it is at the end of one. In NORMAL and
+    /// VISUAL mode the caret is on a character and not between two, so the character under it is
+    /// the last one typed.
+    fn slash_head(&self) -> &str {
+        let end = if self.vi_normal() {
+            self.input
+                .get(self.caret..)
+                .and_then(|rest| rest.chars().next())
+                .map_or(self.caret, |under| self.caret + under.len_utf8())
+        } else {
+            self.caret
+        };
+        self.input.get(..end).unwrap_or(&self.input)
+    }
+
+    /// Whether the line goes on after [`Session::slash_head`].
+    fn text_follows_the_slash_head(&self) -> bool {
+        self.slash_head().len() < self.input.len()
+    }
+
+    /// The commands the slash word before the caret could still become.
+    ///
+    /// None once the word is settled by a space, and so none for the word `/model session` is
+    /// offered after, which is written over the whole line.
+    fn commands_before_the_caret(&self) -> Vec<crate::command_table::Command> {
+        let head = self.slash_head();
+        if self.text_follows_the_slash_head() && head.trim_start().contains(char::is_whitespace) {
+            return Vec::new();
+        }
+        crate::command_table::completions(head)
+    }
+
+    /// Write `word` where the slash word before the caret begins, after `kept`, and leave the text
+    /// after the caret as it was.
+    ///
+    /// A word ending where the line does is the whole of what the box holds, with the caret at its
+    /// end. Where text follows, a space keeps the word from running into it, the one already there
+    /// where there is one, and the caret goes after that space to carry on from.
+    fn write_slash_word(&mut self, kept: &str, word: &str) {
+        let tail = self
+            .input
+            .get(self.slash_head().len()..)
+            .unwrap_or_default()
+            .to_string();
+        if tail.is_empty() {
+            self.put_in_the_box(format!("{kept}{word}"));
+            return;
+        }
+        let written = format!("{kept}{}", word.trim_end());
+        let gap = if tail.starts_with(char::is_whitespace) {
+            ""
+        } else {
+            " "
+        };
+        let step = if gap.is_empty() {
+            tail.chars().next().map_or(0, char::len_utf8)
+        } else {
+            gap.len()
+        };
+        let caret = written.len() + step;
+        self.put_in_the_box(format!("{written}{gap}{tail}"));
+        self.caret = caret;
+    }
+
+    /// Put a line a reference or marker was spliced into in the box, with the caret where the
+    /// splice put it (NAME-14).
+    fn put_spliced_in_the_box(&mut self, spliced: bravebot_mentions::Spliced) {
+        self.put_in_the_box(spliced.text);
+        self.caret = spliced.caret;
+    }
+
+    /// Where the last word before the caret begins, which is where a completion of it is written.
     fn last_word_starts_at(&self) -> usize {
-        self.input
+        self.slash_head()
             .char_indices()
             .rev()
             .find(|(_, c)| c.is_whitespace())

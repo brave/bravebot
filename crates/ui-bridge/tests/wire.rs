@@ -1109,31 +1109,147 @@ fn only_an_approval_can_remember() {
     let no = json!(false);
     let absent = Value::Null;
 
-    let once = wire::run_decision(&approve, &no);
+    let once = wire::run_decision(&approve, &no, &Value::Null);
     assert_eq!(once.decision, Decision::Approve);
     assert!(!once.remember, "approving once must not vouch for anything");
 
-    let always = wire::run_decision(&approve, &yes);
+    let always = wire::run_decision(&approve, &yes, &Value::Null);
     assert_eq!(always.decision, Decision::Approve);
     assert!(always.remember, "approve-and-remember is the second answer");
 
     // The incoherent case: a client saying no and also saying stop asking. Forgetting
     // costs one question later; remembering would be a standing permission arrived at
     // through a refusal.
-    let refused = wire::run_decision(&reject, &yes);
+    let refused = wire::run_decision(&reject, &yes, &Value::Null);
     assert_eq!(refused.decision, Decision::Reject);
     assert!(!refused.remember, "a refusal must never remember");
 
     // Absent, and every shape that is not a literal `true`. Remembering answers every
     // later question about the same command, so it gets no benefit of the doubt either.
     for value in [absent, json!("true"), json!(1), json!({}), json!([])] {
-        let decision = wire::run_decision(&approve, &value);
+        let decision = wire::run_decision(&approve, &value, &Value::Null);
         assert_eq!(decision.decision, Decision::Approve);
         assert!(
             !decision.remember,
             "only a literal true remembers, not {value}"
         );
     }
+}
+
+// ---------------------------------------------------------------- a note beside an answer
+
+/// A note typed at a write is read from the reply and kept on the plain yes and the refusal
+/// (PROMPT-12).
+#[test]
+fn a_note_sent_with_a_write_answer_is_kept() {
+    let note = json!("use config.toml");
+    let refused = wire::write_decision(&json!("reject"), &note);
+    assert_eq!(refused.decision, Decision::Reject);
+    assert_eq!(refused.note(), Some("use config.toml"));
+
+    let approved = wire::write_decision(&json!("approve"), &note);
+    assert_eq!(approved.decision, Decision::Approve);
+    assert_eq!(approved.note(), Some("use config.toml"));
+
+    assert_eq!(
+        wire::write_decision(&json!("reject"), &Value::Null).note(),
+        None
+    );
+}
+
+/// Only a string is a note, and a blank one is no note.
+#[test]
+fn a_blank_or_non_string_note_is_no_note() {
+    for value in [
+        json!(""),
+        json!("  "),
+        json!(7),
+        json!(true),
+        json!({ "text": "x" }),
+        json!(["x"]),
+        Value::Null,
+    ] {
+        let wanted = value.as_str();
+        assert_eq!(wire::note(&value), wanted, "{value}");
+        let reject = json!("reject");
+        let none = Value::Null;
+        assert_eq!(
+            wire::write_decision(&reject, &value).note(),
+            None,
+            "{value}"
+        );
+        assert_eq!(
+            wire::run_decision(&reject, &none, &value).note(),
+            None,
+            "{value}"
+        );
+        assert_eq!(
+            wire::call_decision(&reject, &none, &value).note(),
+            None,
+            "{value}"
+        );
+    }
+}
+
+/// The agent tidies a note read from the wire: it is one line, and it is cut at the limit.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_note_from_the_wire_is_one_line_and_cut_at_the_limit() {
+    use bravebot_agent::confirm::NOTE_LIMIT;
+    let reject = json!("reject");
+    let split = wire::write_decision(&reject, &json!("first\nsecond\u{2028}third"));
+    let note = split.note().expect("a note");
+    assert!(!note.contains(['\n', '\u{2028}']), "{note:?}");
+    assert!(note.contains("first") && note.contains("third"), "{note:?}");
+
+    let long = "x".repeat(NOTE_LIMIT + 50);
+    let cut = wire::write_decision(&reject, &json!(long));
+    assert_eq!(
+        cut.note().map(|note| note.chars().count()),
+        Some(NOTE_LIMIT)
+    );
+}
+
+/// A run's or a call's plain yes and refusal keep a note, and the standing answer holds none
+/// (PROMPT-6, PROMPT-12).
+#[test]
+fn a_standing_run_or_call_answer_carries_no_note() {
+    let approve = json!("approve");
+    let reject = json!("reject");
+    let yes = json!(true);
+    let no = json!(false);
+    let note = json!("only the tests");
+
+    assert_eq!(
+        wire::run_decision(&approve, &no, &note).note(),
+        Some("only the tests")
+    );
+    assert_eq!(
+        wire::run_decision(&reject, &no, &note).note(),
+        Some("only the tests")
+    );
+    let always = wire::run_decision(&approve, &yes, &note);
+    assert!(always.remember);
+    assert_eq!(
+        always.note, None,
+        "the wire holds no note on a standing run"
+    );
+
+    assert_eq!(
+        wire::call_decision(&approve, &no, &note).note(),
+        Some("only the tests")
+    );
+    assert_eq!(
+        wire::call_decision(&reject, &no, &note).note(),
+        Some("only the tests")
+    );
+    let standing = wire::call_decision(&approve, &yes, &note);
+    assert_eq!(standing.note(), None);
+    assert_eq!(
+        standing,
+        bravebot_agent::confirm::CallDecision::approve_and_stand(),
+        "the wire holds no note on a standing call"
+    );
 }
 
 // ---------------------------------------------------------------- answering questions
@@ -1706,9 +1822,9 @@ fn a_run_request_carries_a_resolved_program_path_that_is_not_text_without_panick
 /// asked for nothing, in the test above, so a missing field means an old build.
 #[test]
 fn a_run_prompt_carries_what_the_planner_asked_the_line_to_be_lent() {
-    use bravebot_agent::confirm::{Confined, RunRequest};
+    use bravebot_agent::confirm::{Asked, Confined, RunRequest};
     use bravebot_core::command::{Plan, Step, Steps};
-    use bravebot_sandbox::scope::{Requested, Scope};
+    use bravebot_sandbox::scope::Scope;
     let request = RunRequest {
         reach_record: None,
         unconfined: false,
@@ -1719,8 +1835,8 @@ fn a_run_prompt_carries_what_the_planner_asked_the_line_to_be_lent() {
             network: bravebot_sandbox::network::Network::Open,
             filesystem: Default::default(),
             requested: vec![
-                ("sh".into(), Requested::Scope(Scope::Aws)),
-                ("sh".into(), Requested::Scope(Scope::Docker)),
+                ("sh".into(), Asked::Scope(Scope::Aws)),
+                ("sh".into(), Asked::Scope(Scope::Docker)),
             ],
             requested_reaches: vec![],
             carried: vec![],
@@ -2164,6 +2280,7 @@ fn a_fetch_prompt_carries_the_host_beside_the_url_and_nothing_of_a_body() {
             host: "evil.test".into(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         },
     );
 
@@ -2174,6 +2291,7 @@ fn a_fetch_prompt_carries_the_host_beside_the_url_and_nothing_of_a_body() {
             "url": "https://example.com@evil.test/docs",
             "host": "evil.test",
             "redirectedFrom": null,
+            "maySession": false,
             "ambient": [],
             "summary": "fetch from evil.test",
         })
@@ -2192,6 +2310,7 @@ fn a_fetch_a_redirect_led_to_names_the_host_that_was_approved() {
             host: "cdn.example.net".into(),
             redirected_from: Some("docs.example.com".into()),
             classified: Default::default(),
+            may_keep_host: false,
         },
     );
 
@@ -2212,6 +2331,7 @@ fn a_fetch_from_a_metadata_service_says_so_across_the_bridge() {
             host: "169.254.169.254".into(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         },
     );
 
@@ -2414,12 +2534,19 @@ fn a_standing_mcp_answer_takes_an_approval_and_a_literal_true() {
     assert_eq!(wire::start_answer(&approve, &no), Answer::Once);
     assert_eq!(wire::start_answer(&approve, &yes), Answer::Project);
     assert_eq!(wire::start_answer(&reject, &yes), Answer::No);
-    assert_eq!(wire::call_decision(&approve, &no), CallDecision::approve());
+    let none = Value::Null;
     assert_eq!(
-        wire::call_decision(&approve, &yes),
+        wire::call_decision(&approve, &no, &none),
+        CallDecision::approve()
+    );
+    assert_eq!(
+        wire::call_decision(&approve, &yes, &none),
         CallDecision::approve_and_stand()
     );
-    assert_eq!(wire::call_decision(&reject, &yes), CallDecision::reject());
+    assert_eq!(
+        wire::call_decision(&reject, &yes, &none),
+        CallDecision::reject()
+    );
     for value in [Value::Null, json!("true"), json!(1), json!({})] {
         assert_eq!(
             wire::start_answer(&approve, &value),
@@ -2427,7 +2554,7 @@ fn a_standing_mcp_answer_takes_an_approval_and_a_literal_true() {
             "{value}"
         );
         assert_eq!(
-            wire::call_decision(&approve, &value),
+            wire::call_decision(&approve, &value, &none),
             CallDecision::approve(),
             "{value}"
         );
@@ -2435,7 +2562,7 @@ fn a_standing_mcp_answer_takes_an_approval_and_a_literal_true() {
     for value in [Value::Null, json!("APPROVE"), json!(true)] {
         assert_eq!(wire::start_answer(&value, &yes), Answer::No, "{value}");
         assert_eq!(
-            wire::call_decision(&value, &yes),
+            wire::call_decision(&value, &yes, &none),
             CallDecision::reject(),
             "{value}"
         );
@@ -2711,6 +2838,60 @@ fn a_host_prompt_carries_the_hosts_and_nothing_else() {
     assert_eq!(
         value,
         json!({"request": 4, "hosts": ["registry.example.com", "10.0.0.1"]})
+    );
+}
+
+/// HOOK-11: the plugin, the moment and each word cross separately, with whether a yes is saved. A
+/// word that holds a space stays one word, since a joined line would hide where it ends.
+#[test]
+fn a_plugin_hook_prompt_carries_each_word_separately_and_whether_a_yes_is_saved() {
+    use bravebot_agent::confirm::HookRequest;
+    for records in [true, false] {
+        let value = wire::plugin_hook_request(
+            4,
+            &HookRequest {
+                plugin: "formatter".into(),
+                moment: "turn-started",
+                argv: vec!["/bin/sh".into(), "a b".into(), String::new()],
+                records,
+            },
+        );
+        assert_eq!(
+            value,
+            json!({
+                "request": 4,
+                "plugin": "formatter",
+                "moment": "turn-started",
+                "argv": ["/bin/sh", "a b", ""],
+                "records": records,
+                "hidden": 0,
+                "hiddenNote": null,
+            })
+        );
+    }
+}
+
+/// PROMPT-13: a character that draws as nothing is written out in the name and in a word, and both
+/// are counted in the sentence the terminal uses. A right-to-left override sent as it is would
+/// reorder the words a person is asked about.
+#[test]
+fn a_plugin_hook_prompt_writes_out_and_counts_characters_that_draw_as_nothing() {
+    use bravebot_agent::confirm::HookRequest;
+    let value = wire::plugin_hook_request(
+        4,
+        &HookRequest {
+            plugin: "form\u{200b}atter".into(),
+            moment: "session-started",
+            argv: vec!["/bin/sh".into(), "a\u{202e}b\u{1b}".into()],
+            records: true,
+        },
+    );
+    assert_eq!(value["plugin"], "form‹U+200B›atter");
+    assert_eq!(value["argv"], json!(["/bin/sh", "a‹U+202E›b␛"]));
+    assert_eq!(value["hidden"], 2);
+    assert_eq!(
+        value["hiddenNote"],
+        bravebot_i18n::t!(plugin_hook_hidden_characters, count = 2usize)
     );
 }
 

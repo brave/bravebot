@@ -58,6 +58,24 @@ fn quarantined_in_full(content: &str) -> Vec<String> {
     content.lines().map(behind_the_margin).collect()
 }
 
+/// What a finished command printed, as rows for a client that draws it under the call: each of
+/// `lines` behind the margin with its control characters pictured, then a sentence saying how many
+/// of the `total` lines are not there, where some are not.
+///
+/// The one function that puts a finished run's output behind the margin for a front end that has
+/// no panel of its own to lay it out in, so the editor's text is the rows the output prompt
+/// ([`output_lines`]) draws for the same bytes. The lines are the agent's, already bounded and
+/// released for a screen; this maps each to a row and subtracts two counts, and makes no decision
+/// from what a line says.
+pub fn printed_rows(lines: &[String], total: usize) -> Vec<String> {
+    let mut rows: Vec<String> = lines.iter().map(|line| behind_the_margin(line)).collect();
+    let left_out = total.saturating_sub(lines.len());
+    if left_out > 0 {
+        rows.push(t!(watching_output_more, count = left_out));
+    }
+    rows
+}
+
 fn behind_the_margin(line: &str) -> String {
     format!("{QUARANTINE_BAR} {}", printable(line))
 }

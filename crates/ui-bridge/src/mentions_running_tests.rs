@@ -76,6 +76,49 @@ fn naming_a_file_does_not_wait_for_a_turn_holding_the_session() {
     );
 }
 
+/// ADDRESS-3: the session's definition is read while a turn holds the session's state, and the names
+/// to pick are the last list's. Rejects a read that waits for the state.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn reading_the_sessions_agent_does_not_wait_for_a_turn_holding_the_session() {
+    let answer = answered_while_held_after("session.agent", json!({}), |open| {
+        *open.offered_definitions.lock().unwrap() = vec![bravebot_mentions::definition_entry(
+            "lantern",
+            "Keeps the lights.",
+        )];
+    })
+    .expect("the request waited on the session's state")
+    .expect("the read was refused");
+    assert_eq!(answer["offered"], json!(["lantern"]), "{answer}");
+}
+
+/// ADDRESS-3: a pick and a clear are refused while a turn runs, as a turn in flight, and the pick
+/// already held is kept. Nothing has settled the session, so it is the running turn that refuses.
+#[test]
+fn an_agent_is_not_picked_or_cleared_while_a_turn_runs() {
+    let mut bridge = Bridge::new(Box::new(|_| {}));
+    let handle = open_session(&mut bridge, Path::new(env!("CARGO_MANIFEST_DIR")));
+    let started = Running::start();
+    let open = bridge.open.get_mut(&handle).unwrap();
+    open.running = Some(started.running);
+    open.standing.picked = Some("lantern".to_string());
+    for name in [json!("harbour"), Value::Null] {
+        let line = json!({
+            "id": 1,
+            "method": "session.agent",
+            "params": { "session": handle, "name": name },
+        });
+        let refused = bridge
+            .dispatch(&Request::parse(&line.to_string()).unwrap())
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::TurnInFlight, "{name}");
+    }
+    assert_eq!(
+        bridge.open[&handle].standing.picked.as_deref(),
+        Some("lantern")
+    );
+}
+
 /// ADDRESS-2: a list asked for while a turn holds the session's state offers the definitions the
 /// last list was drawn from. The set is resolved under the state's trust map, which the turn has,
 /// so a request that waited for it would be one a turn waiting on a reply could never get. Rejects:

@@ -1536,21 +1536,32 @@ fn a_click_on_the_footers_permission_mode_cycles_it() {
 
 /// MOUSE-14: a click on the permission mode moves to the mode the key moves to and says nothing
 /// the key does not, at the plain prompt and while a turn runs, at each step as far as the row
-/// draws a name to click on, with one difference: the key reaches bypass and the click never
-/// does, because a stray click on the indicator would otherwise stop every later question
-/// being asked. Auto is the same: the key reaches it, and a click passes it by because it hands
-/// the run and fetch questions to a model. The regressions it rejects are a click that cycles by
-/// another order than the key, one that reaches a mode the key does not, one that writes a note,
-/// and one that moves into bypass or auto, which the key still does from the same state.
+/// draws a name to click on. The click reaches auto, accepting runs where the sandbox mode is
+/// `off` (MODE-15), and bypass where it is reachable, as the key does, and a session where a
+/// settings layer took bypass off the ladder is never clicked into it (PERM-17). The regressions it
+/// rejects are a click that cycles by another order than the key, one that passes a mode the key
+/// reaches, one that reaches a mode the key does not, and one that writes a note the key does not.
 #[test]
-fn a_click_on_the_permission_mode_moves_as_the_key_does_and_never_into_bypass() {
+fn a_click_on_the_permission_mode_moves_as_the_key_does_into_auto_and_bypass() {
     use bravebot_agent::PermissionMode;
-    for turn_running in [false, true] {
-        let start = |turn_running: bool| {
+    for (turn_running, sandbox_off, bypass_reachable) in [
+        (false, false, true),
+        (true, false, true),
+        (false, true, true),
+        (true, true, true),
+        (false, false, false),
+    ] {
+        let start = || {
             let mut session = match turn_running {
                 true => a_turn_running_on("first"),
                 false => Session::new("none"),
             };
+            if sandbox_off {
+                session.set_sandbox_mode(bravebot_sandbox::SandboxMode::Off);
+            }
+            if !bypass_reachable {
+                session.make_bypass_unreachable();
+            }
             session.cycle_permission_mode();
             session
         };
@@ -1561,9 +1572,12 @@ fn a_click_on_the_permission_mode_moves_as_the_key_does_and_never_into_bypass() 
                 false => handle_key(session, back_tab),
             };
         };
-        let (mut clicked, mut keyed) = (start(turn_running), start(turn_running));
-        let (mut steps, mut key_reached_bypass, mut key_reached_auto) = (0, false, false);
-        while let Some(name) = crate::status::named_mode(clicked.permission_mode(), false) {
+        let (mut clicked, mut keyed) = (start(), start());
+        let mut reached = Vec::new();
+        for step in 0..8 {
+            let Some(name) = crate::status::named_mode(clicked.permission_mode(), false) else {
+                break;
+            };
             let buffer = drawn(&mut clicked);
             let (row, column) = find_cell(&buffer, name);
             // The name moves under the pointer, so a second click on the cell is not a double
@@ -1571,51 +1585,43 @@ fn a_click_on_the_permission_mode_moves_as_the_key_does_and_never_into_bypass() 
             clicked.last_click = None;
             click(&mut clicked, row, column + 1);
             press_the_key(&mut keyed);
-            assert!(
-                !matches!(
-                    clicked.permission_mode(),
-                    PermissionMode::Bypass | PermissionMode::Auto
-                ),
-                "step {steps}, turn running: {turn_running}: the click moved into a mode that stops asking"
+            let case = format!(
+                "step {step}, turn running: {turn_running}, sandbox off: {sandbox_off}, \
+                 bypass reachable: {bypass_reachable}"
             );
-            // The key goes on round from auto and bypass to where the click already is.
-            while matches!(
-                keyed.permission_mode(),
-                PermissionMode::Bypass | PermissionMode::Auto
-            ) {
-                key_reached_bypass |= keyed.permission_mode() == PermissionMode::Bypass;
-                key_reached_auto |= keyed.permission_mode() == PermissionMode::Auto;
-                press_the_key(&mut keyed);
-            }
-            assert_eq!(
-                clicked.permission_mode(),
-                keyed.permission_mode(),
-                "step {steps}, turn running: {turn_running}"
-            );
+            assert_eq!(clicked.permission_mode(), keyed.permission_mode(), "{case}");
             assert_eq!(
                 said_in_the_transcript(&clicked),
                 said_in_the_transcript(&keyed),
-                "step {steps}, turn running: {turn_running}"
+                "{case}"
             );
-            steps += 1;
-            assert!(steps < 6, "the modes never came back round");
+            reached.push(clicked.permission_mode());
         }
-        assert!(steps >= 2, "fewer modes than the key has were reached");
-        assert!(
-            key_reached_bypass,
-            "the key no longer reaches bypass from the state the click left"
+        assert_eq!(
+            reached.last(),
+            Some(&PermissionMode::Ask),
+            "the modes never came back round: {reached:?}"
         );
         assert!(
-            key_reached_auto,
-            "the key no longer reaches auto from the state the click left"
+            reached.contains(&PermissionMode::Auto),
+            "the click never reached auto: {reached:?}"
+        );
+        assert_eq!(
+            reached.contains(&PermissionMode::Bypass),
+            bypass_reachable,
+            "bypass reached other than exactly where it is reachable: {reached:?}"
+        );
+        assert_eq!(
+            reached.contains(&PermissionMode::AcceptRuns),
+            sandbox_off,
+            "accepting runs reached other than exactly where the sandbox is off: {reached:?}"
         );
     }
 }
 
 /// MOUSE-14: a click on the permission mode while the session is in bypass moves out of it, to the
-/// mode the key goes to from there, and a session where a settings layer took bypass off the
-/// ladder cycles by click as it does by key. Rejects: a click that is refused in bypass, so
-/// that the indicator that shows bypass is one the click cannot leave.
+/// mode the key goes to from there. Rejects: a click that is refused in bypass, so that the
+/// indicator that shows bypass is one the click cannot leave.
 #[test]
 fn a_click_on_the_permission_mode_in_bypass_moves_out_of_it() {
     use bravebot_agent::PermissionMode;

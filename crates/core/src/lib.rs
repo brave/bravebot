@@ -36,6 +36,7 @@ pub mod capability;
 pub mod colour_codes;
 pub mod command;
 mod compare;
+pub mod counts;
 pub mod credentials;
 pub mod delegate;
 pub mod device;
@@ -63,6 +64,7 @@ pub mod scope;
 pub mod selector;
 #[path = "../../ui-files/src/short_name.rs"]
 mod short_name;
+pub mod slash_word;
 pub mod slot;
 #[cfg(verus_keep_ghost)]
 mod spec;
@@ -78,6 +80,7 @@ pub use ask::{Answer, Choice, Prompt, Question};
 pub use cancel::Cancel;
 pub use capability::{Capability, CapabilitySet, ConnectorName, ServerAlias};
 pub use command::{Pipeline, Stage};
+pub use counts::saturating_token_sum;
 pub use delegate::{DelegateSpec, Kind as DelegateKind};
 pub use event::{Event, NullSink, Principle, RecordingSink, Role, Sink};
 pub use label::{Confidentiality, Integrity, Label, taint_all};

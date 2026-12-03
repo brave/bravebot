@@ -45,6 +45,28 @@ pub const LAYOUTS: [Layout; 4] = [
     },
 ];
 
+/// Whether the workspace folds case, and whether the directory `D` made directly below it does
+/// (issue 4829): the flag set on the child level.
+pub struct ChildLayout {
+    pub name: &'static str,
+    pub workspace_folds: bool,
+    pub child_folds: bool,
+}
+
+/// The two ways the flag on a workspace and on a directory below it can differ.
+pub const CHILD_LAYOUTS: [ChildLayout; 2] = [
+    ChildLayout {
+        name: "ordinary-workspace-casefold-child",
+        workspace_folds: false,
+        child_folds: true,
+    },
+    ChildLayout {
+        name: "casefold-workspace-ordinary-child",
+        workspace_folds: true,
+        child_folds: false,
+    },
+];
+
 /// Set or clear the casefold flag of the empty directory `directory`. `false` where the host
 /// refuses.
 fn set_flag(directory: &Path, on: bool) -> bool {
@@ -100,6 +122,49 @@ pub fn build(base: &Path, layout: &Layout) -> Option<PathBuf> {
         root.parent().unwrap().join("wORKSPACE").exists(),
         layout.parent_folds,
         "{}: the parent did not fold as the layout says",
+        layout.name
+    );
+    Some(root)
+}
+
+/// The workspace `<base>/<layout name>/Workspace`, canonical, holding a directory `D` that holds a
+/// file `.env`, with the flag set on each as `layout` says; `None` where the host cannot set it.
+///
+/// A directory made inside a flagged one inherits the flag, so `D` is cleared as well as set. A
+/// clear that fails is a skip, and a clear of a flag that is not set writes nothing, so only a
+/// flagged workspace can make it fail. The directory is made again each time.
+pub fn build_child(base: &Path, layout: &ChildLayout) -> Option<PathBuf> {
+    let top = base.join(layout.name);
+    std::fs::remove_dir_all(&top).ok();
+    let workspace = top.join("Workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    if !set_flag(&workspace, layout.workspace_folds) {
+        std::fs::remove_dir_all(&top).ok();
+        return None;
+    }
+    let root = workspace.canonicalize().unwrap();
+    // The names inside the workspace, asked before D exists so that D's flag cannot answer.
+    std::fs::write(root.join("Probe"), "").unwrap();
+    let probe_folds = root.join("pROBE").exists();
+    std::fs::remove_file(root.join("Probe")).unwrap();
+    let child = root.join("D");
+    std::fs::create_dir(&child).unwrap();
+    if !set_flag(&child, layout.child_folds) {
+        std::fs::remove_dir_all(&top).ok();
+        return None;
+    }
+    std::fs::write(child.join(".env"), "SECRET=1\n").unwrap();
+
+    // The oracle is the filesystem, asked with names of the test's own on each level.
+    assert_eq!(
+        probe_folds, layout.workspace_folds,
+        "{}: the workspace did not fold as the layout says",
+        layout.name
+    );
+    assert_eq!(
+        child.join(".ENV").exists(),
+        layout.child_folds,
+        "{}: D did not fold as the layout says",
         layout.name
     );
     Some(root)

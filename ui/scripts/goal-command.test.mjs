@@ -277,6 +277,40 @@ test('a goal notice draws its mark, and every whole command it names as one code
   assert.ok(draw(own.goalNoticed('<b>x</b> /goal clear', 'plain')).includes('&lt;b&gt;x&lt;/b&gt; <code>/goal clear</code>'), 'the sentence is text')
 })
 
+// The notice a goal ends or stops with. The faults these reject are a line lost or split into a row
+// of its own, a copy that leaves a line out, and a style that runs the lines together.
+test('a verdict of several lines is one row, drawn and copied with every line', async () => {
+  const { Row, transcript: own } = await loaded()
+  const figures = 'It ran for 2m 05s and the chat spent 4.2k tokens since it was set.'
+  const last = 'The last check said: a.txt is missing'
+  const cases = [
+    { outcome: 'met', tone: 'met', next: 'ended', goal: null, lines: ['The goal is met: a.txt is there', figures] },
+    { outcome: 'spent', tone: 'warning', next: 'ended', goal: null, lines: ['The goal has sent the work back 10 times without being met, and has stopped rather than carrying on.', figures, last] },
+    { outcome: 'stalled', tone: 'warning', next: 'stalled', goal: snapshot({ stalled: true }), lines: ['The goal has sent the work back without a turn making a tool call, and has stopped sending it. It is still set, and your next message is judged against it.', last] },
+  ]
+  for (const { tone, lines, ...fields } of cases) {
+    const line = lines.join('\n')
+    const after = hook.judged(hook.checkBegun(live({ goal: snapshot() })), verdict({ ...fields, line }))
+    assert.equal(after.entries.length, 1, `${fields.outcome}: one row per check`)
+    const [entry] = after.entries
+    assert.equal(entry.kind, 'goal-notice', fields.outcome)
+    const markup = renderToStaticMarkup(React.createElement(Row, { entry, onDecide() {}, onAnswer() {}, onFork() {}, forkable: false }))
+    assert.ok(markup.includes(`class="goal-notice ${tone}"`), markup)
+    const blocks = lines.map((each) => `<div>${each}</div>`).join('')
+    assert.ok(markup.includes(`<div class="goal-notice-lines">${blocks}</div>`), markup)
+    assert.equal(own.plainText(entry), line, `${fields.outcome}: copies every line`)
+  }
+})
+
+test('a goal notice spaces its lines, and its verdict leads where the goal was met, ended unmet or stalled', () => {
+  const css = readFileSync('src/renderer/styles/activity.css', 'utf8')
+  assert.match(css, /^\.goal-notice \{[^}]*color: var\(--ink-tertiary\);[^}]*white-space: pre-wrap;/m)
+  assert.match(css, /^\.goal-notice-lines \{ display: flex; flex-direction: column; gap: var\(--leo-spacing-s\);/m)
+  assert.match(css, /^\.goal-notice\.met \.goal-notice-lines > :first-child,\n\.goal-notice\.warning \.goal-notice-lines > :first-child \{ color: var\(--ink-secondary\); \}/m)
+  // The lines under the verdict keep the notice's tertiary ink.
+  assert.doesNotMatch(css, /^\.goal-notice\.(met|warning) \{[^}]*[{;]\s*color:/m)
+})
+
 test('a check is drawn in the working row with its own word and no token count', () => {
   const source = readFileSync('src/renderer/components/Transcript.tsx', 'utf8')
   assert.match(source, /word=\{live\.goalChecking \? \(\) => GOAL_CHECK_WORD : /)

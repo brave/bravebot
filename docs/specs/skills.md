@@ -325,7 +325,9 @@ Its name is the heading lowercased, with each run of characters other than lette
 written as one hyphen and `-2`, `-3` added to a heading that repeats. A section loads with
 `load_skill` by that name, matched exactly against the sections of the compiled page, so it is
 never a path. A page of 12000 characters or fewer loads whole. A section is not split further, so
-a section of more than 12000 characters loads whole.
+no published section is longer than 12000 characters: a page whose section grows past that is
+divided with another `##` heading, and a test fails until it is. A section selected by
+`::section:` is held to the same size for every heading below the page's title.
 
 The clause headings of `docs/specs/` are carried the same way. The index has one more line, for the
 page `bravebot-help/specs`, which lists every spec with its title and the number of its clauses. The
@@ -378,6 +380,8 @@ wording of a rule is answered from its heading, and the program holds the clause
 `verified-by: bravebot_agent::help::the_index_teaches_sizes_and_the_two_ways_to_reach_a_section`
 `verified-by: bravebot_agent::help::the_outline_and_the_heading_list_agree_on_which_lines_are_inside_a_fence`
 `verified-by: bravebot_agent::help::every_long_pages_outline_is_small_and_each_name_loads_exactly_its_section`
+`verified-by: bravebot_agent::help::no_heading_below_a_pages_title_loads_more_than_the_page_limit`
+`verified-by: bravebot_agent::tools::tests::loading_skills::long_help_sections_load_within_the_whole_page_limit_through_the_tool`
 `verified-by: bravebot_agent::help::spec_pages_carry_only_their_source_headings_in_file_order`
 `verified-by: bravebot_agent::tools::tests::loading_skills::compiled_help_dispatch_loads_every_advertised_page_and_rejects_near_misses`
 `verified-by: bravebot_agent::tools::tests::loading_skills::compiled_help_dispatch_is_trusted_and_opens_no_files_or_directories`
@@ -631,7 +635,8 @@ does not stop a skill the person names in their own line, which is supplied as i
 **Refused always.** `load_skill` selects from the set a turn found and never selects a skill kept
 from the planner, whether or not the person named it in that turn: the instructions were supplied for
 the line, so a call is answered as for a name that matches nothing and says nothing about a skill the
-planner was never told of. A delegate is offered none. The prompt of a delegate's task, a prompt the
+planner was never told of. A call to `load_skill` from a delegate is refused at dispatch
+([DELEGATE-35](delegation.md#DELEGATE-35)). The prompt of a delegate's task, a prompt the
 driver composed and a name inside a file or a tool result name nothing. The line is the person's own
 prompt and the names are the driver's, so nothing a file or a tool said decides what is supplied.
 
@@ -717,7 +722,7 @@ a project was vouched for from outliving the vouching.
 `verified-by: bravebot_agent::turn::a_skill_mode_that_the_gate_or_the_catalogue_does_not_hold_is_not_applied_and_is_said`
 `verified-by: bravebot_session::sessions::a_session_records_the_skill_mode_and_its_fork_and_resume_keep_it`
 `verified-by: bravebot_tui::app::tests::instructions::a_resumed_session_is_in_the_mode_its_record_names`
-`verified-by: bravebot_tui::render::the_box_names_the_mode_while_one_is_in_force`
+`verified-by: bravebot_tui::render::tests::the_box_names_the_mode_while_one_is_in_force`
 
 <a id="SKILL-22"></a>
 ### SKILL-22: `watching` is a built-in skill holding how a request about change is answered

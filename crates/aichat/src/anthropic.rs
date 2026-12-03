@@ -334,17 +334,12 @@ impl<'a> AnthropicClient<'a> {
         let bound = reply_bound(messages.max_tokens);
         let mut body = serde_json::to_value(&messages)
             .map_err(|error| ChatError::Encode(error.to_string()))?;
-        if let (Some(object), Some(options)) = (
-            body.as_object_mut(),
-            self.provider
-                .model(&self.model)
-                .and_then(|model| model.request_options(request.variant.as_deref())),
-        ) {
-            for (key, value) in &options {
-                if !protocol::TOOL_KEYS.contains(&key.as_str()) {
-                    object.entry(key.clone()).or_insert_with(|| value.clone());
-                }
-            }
+        if let Some(options) = self
+            .provider
+            .model(&self.model)
+            .and_then(|model| model.request_options(request.variant.as_deref()))
+        {
+            crate::merge_options(&mut body, &options, &protocol::TOOL_KEYS);
         }
         let body =
             serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))?;

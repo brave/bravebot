@@ -200,6 +200,84 @@ fn a_second_definition_picked_replaces_the_first_and_only_it_is_sent() {
     );
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// NAME-14. A definition is offered for the `@` word written in front of text already in the box,
+/// and picking it replaces that word, keeps the text after it, and leaves the caret after the
+/// marker's space. Rejects: nothing offered while text follows the caret, the pick replacing the
+/// last word of the line (`this`), or the text after the caret dropped.
+#[test]
+fn a_definition_is_offered_and_picked_in_front_of_text() {
+    let (mut session, root) = typing("a_definition_is_picked_before_text", "explain this");
+    handle_key(&mut session, key(KeyCode::Home));
+    type_line(&mut session, "@l");
+    session.settle_definitions(rows);
+
+    let offered = session.offered();
+    assert!(
+        matches!(&offered, crate::state::Offered::Files(entries)
+            if entries.first().is_some_and(|entry| entry.path == "lantern")),
+        "{offered:?}"
+    );
+
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw,
+        "Enter on the row picks it and sends nothing"
+    );
+    assert_eq!(session.input(), "[@lantern] explain this");
+    assert_eq!(session.caret(), "[@lantern] ".len());
+    assert!(session.pick_stands());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// NAME-14. A second pick takes the first one's marker out of the line wherever it is: from the
+/// text before the word, and from the text after the caret. Rejects: the first marker staying in
+/// the line beside the second, or the text around it lost with it.
+#[test]
+fn a_second_pick_removes_the_first_marker_from_the_text_before_or_after_the_caret() {
+    // The marker is in the text before the word, and text follows the caret.
+    let (mut session, root) = typing("a_second_pick_removes_a_marker_before", "@l");
+    handle_key(&mut session, key(KeyCode::Enter));
+    type_line(&mut session, "ask @rev now");
+    for _ in 0.." now".len() {
+        handle_key(&mut session, key(KeyCode::Left));
+    }
+    session.settle_definitions(rows);
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+    assert_eq!(session.input(), "ask [@reviewer] now");
+    assert_eq!(session.caret(), "ask [@reviewer] ".len());
+    assert!(session.pick_stands());
+    std::fs::remove_dir_all(&root).ok();
+
+    // The marker is in the text after the caret.
+    let (mut session, root) = typing("a_second_pick_removes_a_marker_after", "@l");
+    handle_key(&mut session, key(KeyCode::Enter));
+    type_line(&mut session, "review the diff");
+    handle_key(&mut session, key(KeyCode::Home));
+    type_line(&mut session, "@rev");
+    session.settle_definitions(rows);
+    assert_eq!(session.input(), "@rev[@lantern] review the diff");
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+    assert_eq!(session.input(), "[@reviewer] review the diff");
+    assert_eq!(session.caret(), "[@reviewer] ".len());
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Address(
+            "reviewer review the diff".to_string(),
+            Vec::new(),
+            Vec::new(),
+            crate::state::NamesFrom::the_line_in_a_test("[@reviewer] review the diff")
+        )
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// Shift-Enter starts a line, so with a pick staged it leaves the box as typed, marker and all, and
 /// keeps the pick, while a turn is idle or running. Rejects: Shift-Enter sending the line as the
 /// `/agent` line it stands for.

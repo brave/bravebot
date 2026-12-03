@@ -9,8 +9,9 @@
 //! A finish therefore goes to the latest agent with that number that is still working, and an
 //! agent that has ended is never changed by a later finish.
 //!
-//! Everything here comes from the driver. The kind and the task are carried for display and are
-//! never compared or branched on, and nothing a delegate printed is given to this type.
+//! Everything here comes from the driver. The kind, the task and the note are carried for display
+//! and are never compared or branched on, and nothing a delegate printed or reported is given to
+//! this type.
 
 use crate::report::DelegateId;
 
@@ -36,6 +37,10 @@ pub struct Agent {
     pub task: String,
     /// Where it stands.
     pub state: AgentState,
+    /// The driver's note on how it finished, with the counts of its commands and writes
+    /// (GROUND-3). `None` until the driver gives one, and for an agent its turn's end cut off.
+    /// Display only.
+    pub note: Option<String>,
 }
 
 /// How many agents have been started and how many of those are still working.
@@ -66,6 +71,7 @@ impl Roster {
             kind,
             task,
             state: AgentState::Working,
+            note: None,
         });
     }
 
@@ -84,6 +90,14 @@ impl Roster {
             AgentState::Finished
         };
         Some(at)
+    }
+
+    /// The driver's note for the agent at `at`, the place [`Roster::finish`] returned. A place
+    /// past the end of the list changes nothing.
+    pub fn noted(&mut self, at: usize, note: String) {
+        if let Some(agent) = self.agents.get_mut(at) {
+            agent.note = Some(note);
+        }
     }
 
     /// The turn is over, and an agent does not outlive the turn that started it (DELEGATE-17).
@@ -254,6 +268,111 @@ mod tests {
                 working: 0
             }
         );
+    }
+
+    fn notes(roster: &Roster) -> Vec<Option<&str>> {
+        roster
+            .agents()
+            .iter()
+            .map(|agent| agent.note.as_deref())
+            .collect()
+    }
+
+    fn finished_with(roster: &mut Roster, number: u32, failed: bool, note: &str) -> Option<usize> {
+        let at = roster.finish(DelegateId::nth(number), failed)?;
+        roster.noted(at, note.into());
+        Some(at)
+    }
+
+    #[test]
+    fn a_started_agent_has_no_note() {
+        let mut roster = Roster::new();
+        started(&mut roster, 1, "first");
+        assert_eq!(notes(&roster), [None]);
+    }
+
+    #[test]
+    fn a_note_lands_on_the_agent_that_finished_whatever_order_they_end_in() {
+        let mut roster = Roster::new();
+        started(&mut roster, 1, "first");
+        started(&mut roster, 2, "second");
+        started(&mut roster, 3, "third");
+        assert_eq!(
+            finished_with(&mut roster, 2, false, "d2 ran 2 commands"),
+            Some(1)
+        );
+        assert_eq!(notes(&roster), [None, Some("d2 ran 2 commands"), None]);
+        assert_eq!(finished_with(&mut roster, 1, true, "d1 failed"), Some(0));
+        assert_eq!(
+            notes(&roster),
+            [Some("d1 failed"), Some("d2 ran 2 commands"), None]
+        );
+    }
+
+    #[test]
+    fn a_note_for_a_number_used_again_goes_to_the_latest_agent_still_working() {
+        let mut roster = Roster::new();
+        started(&mut roster, 1, "earlier turn");
+        assert_eq!(
+            finished_with(&mut roster, 1, false, "earlier note"),
+            Some(0)
+        );
+        started(&mut roster, 1, "later turn");
+        started(&mut roster, 1, "later still");
+        assert_eq!(finished_with(&mut roster, 1, false, "latest note"), Some(2));
+        assert_eq!(finished_with(&mut roster, 1, false, "middle note"), Some(1));
+        assert_eq!(
+            notes(&roster),
+            [
+                Some("earlier note"),
+                Some("middle note"),
+                Some("latest note")
+            ]
+        );
+        assert_eq!(finished_with(&mut roster, 1, false, "no one working"), None);
+        assert_eq!(
+            notes(&roster),
+            [
+                Some("earlier note"),
+                Some("middle note"),
+                Some("latest note")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_note_past_the_end_of_the_list_changes_nothing() {
+        let mut roster = Roster::new();
+        started(&mut roster, 1, "first");
+        let before = roster.clone();
+        roster.noted(5, "nowhere".into());
+        assert_eq!(roster, before);
+    }
+
+    #[test]
+    fn a_turn_ending_leaves_the_agents_it_cut_off_without_a_note() {
+        let mut roster = Roster::new();
+        started(&mut roster, 1, "ended");
+        started(&mut roster, 2, "cut off");
+        finished_with(&mut roster, 1, false, "d1 finished");
+        assert_eq!(roster.turn_ended(), [1]);
+        assert_eq!(notes(&roster), [Some("d1 finished"), None]);
+        assert_eq!(roster.agents()[1].state, AgentState::Failed);
+    }
+
+    #[test]
+    fn truncating_and_clearing_drop_notes_with_their_agents() {
+        let mut roster = Roster::new();
+        started(&mut roster, 1, "a");
+        started(&mut roster, 2, "b");
+        finished_with(&mut roster, 1, false, "kept");
+        finished_with(&mut roster, 2, false, "dropped");
+        roster.truncate(1);
+        assert_eq!(notes(&roster), [Some("kept")]);
+        started(&mut roster, 2, "b again");
+        assert_eq!(notes(&roster), [Some("kept"), None]);
+        roster.clear();
+        assert!(notes(&roster).is_empty());
     }
 
     #[test]

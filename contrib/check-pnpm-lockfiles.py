@@ -34,7 +34,6 @@ LOCKFILES = (
     "ui/pnpm-lock.yaml",
     "docs/website/pnpm-lock.yaml",
     "packages/agent-client/pnpm-lock.yaml",
-    "mobile/pnpm-lock.yaml",
 )
 
 ALLOWED_GIT_REPOS = ("brave/leo",)

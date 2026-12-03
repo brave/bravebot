@@ -14,7 +14,9 @@ use crate::policy::{
     WriteFacts, WriteReason,
 };
 use crate::programs::Command;
-use crate::remembered::{Remembered, RememberedArg, RememberedLine, RememberedStep, Shape};
+use crate::remembered::{
+    OptionValue, Remembered, RememberedArg, RememberedLine, RememberedOption, RememberedStep, Shape,
+};
 use crate::scope::{Approvals, Confinement, Field, Reads, Scope, Writes};
 use std::path::PathBuf;
 use vstd::prelude::*;
@@ -458,6 +460,26 @@ pub open spec fn part_vouched(listed: Seq<Command>, part: ValuePart, directory: 
 /// to answer it.
 pub uninterp spec fn is_number(text: Seq<char>) -> bool;
 
+/// Whether a text is a number an id slot admits. Uninterpreted, and `compare::is_id` is assumed
+/// to answer it.
+pub uninterp spec fn is_id(text: Seq<char>) -> bool;
+
+/// Whether a text is a name an option admits. Uninterpreted, and `compare::is_name` is assumed to
+/// answer it.
+pub uninterp spec fn is_name(text: Seq<char>) -> bool;
+
+/// Whether a text is a list of field names. Uninterpreted, and `compare::is_field_list` is assumed
+/// to answer it.
+pub uninterp spec fn is_field_list(text: Seq<char>) -> bool;
+
+/// Whether `seen` is `before`, a number a slot admits, and `after`, one after the next.
+pub open spec fn is_number_between(before: Seq<char>, after: Seq<char>, seen: Seq<char>) -> bool {
+    seen.len() >= before.len() + after.len()
+        && seen.subrange(0, before.len() as int) == before
+        && seen.subrange(seen.len() - after.len(), seen.len() as int) == after
+        && is_number(seen.subrange(before.len() as int, seen.len() - after.len()))
+}
+
 pub open spec fn same_environment(a: Seq<(String, String)>, b: Seq<(String, String)>) -> bool {
     a.len() == b.len() && forall|i: int|
         0 <= i < a.len() ==> (#[trigger] a[i]).0@ == b[i].0@ && a[i].1@ == b[i].1@
@@ -481,11 +503,14 @@ pub open spec fn same_routes(a: Seq<Route>, b: Seq<Route>) -> bool {
     a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> same_route(#[trigger] a[i], b[i])
 }
 
-/// A held argument admits exactly its own text, or a number where it is a slot.
+/// A held argument admits exactly its own text, a number where it is a slot, and its two texts
+/// with a number between them where it is a number between.
 pub open spec fn arg_admits(held: RememberedArg, seen: Seq<char>) -> bool {
     match held {
         RememberedArg::Literal(text) => text@ == seen,
         RememberedArg::Number => is_number(seen),
+        RememberedArg::Id => is_id(seen),
+        RememberedArg::NumberBetween { before, after } => is_number_between(before@, after@, seen),
     }
 }
 
@@ -494,10 +519,92 @@ pub open spec fn args_admit(held: Seq<RememberedArg>, seen: Seq<String>) -> bool
         0 <= i < held.len() ==> arg_admits(#[trigger] held[i], seen[i]@)
 }
 
+/// An option with a value takes the argument after its flag, and a flag alone takes none.
+pub open spec fn takes_value(value: OptionValue) -> bool {
+    !(value is Flag)
+}
+
+/// The value after a flag is the option's own kind of value: its text, a number, an id, or a list
+/// of field names. A flag alone admits no value.
+pub open spec fn value_admits(value: OptionValue, seen: Seq<char>) -> bool {
+    match value {
+        OptionValue::Flag => false,
+        OptionValue::Literal(text) => text@ == seen,
+        OptionValue::Number => is_number(seen),
+        OptionValue::Id => is_id(seen),
+        OptionValue::Fields => is_field_list(seen),
+        OptionValue::OneOf(texts) => one_of(texts@, seen),
+        OptionValue::Name => is_name(seen),
+    }
+}
+
+/// `seen` is one of the texts.
+pub open spec fn one_of(texts: Seq<String>, seen: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < texts.len() && #[trigger] texts[i]@ == seen
+}
+
+/// How many arguments option `i` takes: its flag, and its value where it takes one.
+pub open spec fn option_width(held: Seq<RememberedOption>, i: int) -> int {
+    if takes_value(held[i].value) {
+        2
+    } else {
+        1
+    }
+}
+
+/// Option `i` is not yet used, and the argument at `from` is its flag followed, where it takes one,
+/// by a value it admits.
+pub open spec fn names_option(
+    held: Seq<RememberedOption>,
+    used: Seq<bool>,
+    seen: Seq<String>,
+    from: int,
+    i: int,
+    public: bool,
+) -> bool {
+    0 <= from < seen.len() && 0 <= i < held.len() && i < used.len() && !used[i]
+        && (public || !(held[i].value is Name))
+        && held[i].flag@ == seen[from]@
+        && (takes_value(held[i].value) ==> from + 1 < seen.len()
+            && value_admits(held[i].value, seen[from + 1]@))
+}
+
+/// Every option marked required is marked used.
+pub open spec fn every_required_used(held: Seq<RememberedOption>, used: Seq<bool>) -> bool {
+    forall|i: int| 0 <= i < held.len() ==> (#[trigger] held[i]).required ==> used[i]
+}
+
+/// The arguments from `from` on are options each held option names once at most, in any order,
+/// and every required one is used by the end (RUN-20). Each option is read as its flag followed by
+/// its value where it takes one, so no flag stands in for another and no value for a flag. An
+/// option that takes a name the planner writes is not admitted unless the context is `public`.
+pub open spec fn options_admit(
+    held: Seq<RememberedOption>,
+    used: Seq<bool>,
+    seen: Seq<String>,
+    from: int,
+    public: bool,
+) -> bool
+    decreases seen.len() - from,
+{
+    if from < 0 || from >= seen.len() {
+        every_required_used(held, used)
+    } else {
+        exists|i: int|
+            #[trigger] names_option(held, used, seen, from, i, public) && options_admit(
+                held,
+                used.update(i, true),
+                seen,
+                from + option_width(held, i),
+                public,
+            )
+    }
+}
+
 /// A remembered step covers a step exactly where every field it holds is the step's, the
 /// arguments one for one, and the step carries no expansion, which no entry holds (RUN-19). Both
 /// structs are named field by field, so a field added to either stops the build here.
-pub open spec fn remembered_step_matches(held: RememberedStep, step: Step) -> bool {
+pub open spec fn remembered_step_matches(held: RememberedStep, step: Step, public: bool) -> bool {
     let Step {
         program,
         resolved,
@@ -514,53 +621,77 @@ pub open spec fn remembered_step_matches(held: RememberedStep, step: Step) -> bo
         resolved: held_resolved,
         started_as: held_started_as,
         args: held_args,
+        options: held_options,
         environment: held_environment,
         routes: held_routes,
     } = held;
     expansions@.len() == 0 && held_program@ == program@ && same_path_buf(held_resolved, resolved)
         && same_path_buf(held_started_as, started_as)
         && same_environment(held_environment@, environment@)
-        && same_routes(held_routes@, routes@) && args_admit(held_args@, args@)
+        && same_routes(held_routes@, routes@)
+        && held_args@.len() <= args@.len()
+        && args_admit(held_args@, args@.subrange(0, held_args@.len() as int))
+        && options_admit(
+            held_options@,
+            Seq::new(held_options@.len(), |_i: int| false),
+            args@.subrange(held_args@.len() as int, args@.len() as int),
+            0,
+            public,
+        )
 }
 
-pub open spec fn steps_match(held: Seq<RememberedStep>, seen: Seq<Step>) -> bool {
+pub open spec fn steps_match(held: Seq<RememberedStep>, seen: Seq<Step>, public: bool) -> bool {
     held.len() == seen.len() && forall|i: int|
-        0 <= i < held.len() ==> remembered_step_matches(#[trigger] held[i], seen[i])
+        0 <= i < held.len() ==> remembered_step_matches(#[trigger] held[i], seen[i], public)
 }
 
 /// A remembered line covers a line exactly where both are joined the same way, part for part, and
 /// each step matches the step in its place.
-pub open spec fn shape_matches(held: Shape, seen: Steps) -> bool
+pub open spec fn shape_matches(held: Shape, seen: Steps, public: bool) -> bool
     decreases held,
 {
     match (held, seen) {
-        (Shape::Pipeline(held), Steps::Pipeline(seen)) => steps_match(held@, seen@),
+        (Shape::Pipeline(held), Steps::Pipeline(seen)) => steps_match(held@, seen@, public),
         (
             Shape::Join { left: held_left, joiner: held_joiner, right: held_right },
             Steps::Join { left, joiner, right },
-        ) => held_joiner == joiner && shape_matches(*held_left, *left) && shape_matches(
+        ) => held_joiner == joiner && shape_matches(*held_left, *left, public) && shape_matches(
             *held_right,
             *right,
+            public,
         ),
-        (Shape::Group(held), Steps::Group(seen)) => shape_matches(*held, *seen),
+        (Shape::Group(held), Steps::Group(seen)) => shape_matches(*held, *seen, public),
         _ => false,
     }
 }
 
 /// Some line of a list covers a plan exactly where one of them matches it.
 pub open spec fn some_line_covers(lines: Seq<RememberedLine>, plan: Plan) -> bool {
-    exists|i: int| 0 <= i < lines.len() && shape_matches(#[trigger] lines[i].steps, plan.steps)
+    some_line_covers_while(lines, plan, true)
 }
 
 /// The remembered lines cover a plan exactly where an entry, or a line in a scope, matches it
 /// (RUN-19, RUN-20). The files a write may create a credential in say nothing about a line.
 pub open spec fn remembered_covers(remembered: Remembered, plan: Plan) -> bool {
+    remembered_covers_while(remembered, plan, true)
+}
+
+/// Some line of a list covers a plan, in a context that is `public` or not.
+pub open spec fn some_line_covers_while(lines: Seq<RememberedLine>, plan: Plan, public: bool) -> bool {
+    exists|i: int|
+        0 <= i < lines.len() && shape_matches(#[trigger] lines[i].steps, plan.steps, public)
+}
+
+/// The remembered lines cover a plan, in a context that is `public` or not, where an entry or a
+/// line in a scope matches it (RUN-19, RUN-20). An entry `r` records holds no option, so the context
+/// changes nothing for it; an option that takes a name is admitted only while the context is public.
+pub open spec fn remembered_covers_while(remembered: Remembered, plan: Plan, public: bool) -> bool {
     let entries = crate::remembered::spec_entries(remembered);
     let scopes = crate::remembered::spec_scopes(remembered);
     (exists|i: int|
-        0 <= i < entries.len() && shape_matches(#[trigger] entries[i].line.steps, plan.steps))
+        0 <= i < entries.len() && shape_matches(#[trigger] entries[i].line.steps, plan.steps, public))
         || (exists|i: int|
-        0 <= i < scopes.len() && some_line_covers(#[trigger] scopes[i].scope.lines@, plan))
+        0 <= i < scopes.len() && some_line_covers_while(#[trigger] scopes[i].scope.lines@, plan, public))
 }
 
 /// Which list decides a single action, given which lists hold a matching rule: a deny decides
@@ -709,16 +840,27 @@ pub open spec fn shown_to_the_planner(label: Label, picture: bool) -> bool {
 pub(crate) open spec fn fetch_reason_asks(reason: FetchReason) -> bool {
     match reason {
         FetchReason::Ruled(ruling) => ruling != Ruling::Allow,
-        FetchReason::Unanswered => true,
+        FetchReason::KeptForTheSession => false,
+        FetchReason::KeptButPrivate | FetchReason::Unanswered => true,
     }
 }
 
-/// A fetch goes unasked only on an `allow` rule for its host. Every other host is asked about,
-/// since nothing else says who a host is (FETCH-2).
-pub(crate) open spec fn fetch_reason_is_sound(rule: Decision, reason: FetchReason) -> bool {
-    (!fetch_reason_asks(reason) <==> rule == Decision::Ruled(Ruling::Allow)) && match reason {
+/// A fetch goes unasked only on an `allow` rule for its host, or where no rule matched, on the
+/// person having kept the host for the session while the planner's context is public. An `ask`
+/// rule is never overturned by a kept host, and a private context is always asked about where no
+/// rule allows (FETCH-2, FETCH-3).
+pub(crate) open spec fn fetch_reason_is_sound(
+    rule: Decision,
+    kept: bool,
+    public_context: bool,
+    reason: FetchReason,
+) -> bool {
+    (!fetch_reason_asks(reason) <==> (rule == Decision::Ruled(Ruling::Allow) || (rule
+        == Decision::Unmatched && kept && public_context))) && match reason {
         FetchReason::Ruled(ruling) => rule == Decision::Ruled(ruling),
-        FetchReason::Unanswered => rule == Decision::Unmatched,
+        FetchReason::KeptForTheSession => rule == Decision::Unmatched && kept && public_context,
+        FetchReason::KeptButPrivate => rule == Decision::Unmatched && kept && !public_context,
+        FetchReason::Unanswered => rule == Decision::Unmatched && !kept,
     }
 }
 
@@ -856,7 +998,8 @@ pub open spec fn approvals_rank(approvals: Approvals) -> int {
         Approvals::Ask => 1,
         Approvals::AcceptEdits => 2,
         Approvals::Auto => 3,
-        Approvals::Bypass => 4,
+        Approvals::AcceptRuns => 4,
+        Approvals::Bypass => 5,
     }
 }
 
@@ -1226,6 +1369,30 @@ pub open spec fn after_segments(key: Seq<char>, n: nat) -> Seq<char>
     } else {
         after_segments(key.drop_first(), n)
     }
+}
+
+/// What a figure a gateway states is added up to: the exact sum where a count can hold it, and the
+/// largest number a count holds where it cannot. The sum of two counts is a number, so it is read
+/// as an integer here, where nothing wraps.
+pub open spec fn held_at_the_largest(a: int, b: int) -> int {
+    if a + b <= u64::MAX as int {
+        a + b
+    } else {
+        u64::MAX as int
+    }
+}
+
+/// Adding a count never lowers the figure, and a figure that cannot be held is held at the largest
+/// number, which no count passes. A wrapped sum breaks the first: it is below both counts.
+pub proof fn a_held_sum_is_never_below_a_count(a: int, b: int)
+    requires
+        0 <= a <= u64::MAX as int,
+        0 <= b <= u64::MAX as int,
+    ensures
+        held_at_the_largest(a, b) >= a,
+        held_at_the_largest(a, b) >= b,
+        held_at_the_largest(a, b) <= u64::MAX as int,
+{
 }
 
 /// What is left of `key` beneath a key `prefix` covers it under: `key`, past the `/`s it starts

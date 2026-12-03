@@ -377,19 +377,23 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
     /// is made and forwarded under one lock so reports reach the interface in the order they
     /// were summed.
     fn spent(&mut self, spent: crate::outcome::Spent) {
-        self.spent = spent;
-        let mut totals = self.lent.totals();
-        match self.from {
-            Some(delegate) => totals.delegates.entry(delegate).or_default().spent = spent,
-            None => {
-                totals.turn = spent;
-                totals.delegates.retain(|_, delegate| !delegate.collected);
-            }
-        }
-        let combined = totals.reported();
+        let combined = self.fold_spent(spent);
         let mut held = self.lent.hold();
         held.reporting_for(None);
         held.spent(combined);
+    }
+
+    /// As `spent`, with the request's own usage forwarded beside the combined total and named
+    /// for the delegate whose handle it came through.
+    fn request_spent(&mut self, request: crate::report::Request, spent: crate::outcome::Spent) {
+        let combined = self.fold_spent(spent);
+        let request = crate::report::Request {
+            from: request.from.or(self.from),
+            ..request
+        };
+        let mut held = self.lent.hold();
+        held.reporting_for(None);
+        held.request_spent(request, combined);
     }
 
     /// Not through the macro: whose report this is was settled when the handle was made, and a
@@ -478,6 +482,21 @@ impl<T: Confirmer + ?Sized> Confirmer for Borrowed<'_, '_, T> {
             |unasked| unasked.fetch(request),
             |held| held.confirm_fetch(request),
             |refuse| refuse.confirm_fetch(request),
+        )
+    }
+
+    fn confirm_fetch_for_the_session(
+        &mut self,
+        request: &crate::confirm::FetchRequest,
+    ) -> crate::confirm::FetchDecision {
+        self.asked(
+            |unasked| {
+                unasked
+                    .fetch(request)
+                    .map(crate::confirm::FetchDecision::once)
+            },
+            |held| held.confirm_fetch_for_the_session(request),
+            |refuse| refuse.confirm_fetch_for_the_session(request),
         )
     }
 
@@ -737,6 +756,21 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
     /// Whose the call being forwarded is: the descendant it was relayed for, or this handle's own.
     fn whose(&mut self) -> Option<DelegateId> {
         self.relayed.take().or(self.from)
+    }
+
+    /// Record this handle's cumulative figure and return the turn's total with every delegate's
+    /// added, summed under one lock so reports reach the interface in the order they were summed.
+    fn fold_spent(&mut self, spent: crate::outcome::Spent) -> crate::outcome::Spent {
+        self.spent = spent;
+        let mut totals = self.lent.totals();
+        match self.from {
+            Some(delegate) => totals.delegates.entry(delegate).or_default().spent = spent,
+            None => {
+                totals.turn = spent;
+                totals.delegates.retain(|_, delegate| !delegate.collected);
+            }
+        }
+        totals.reported()
     }
 
     /// Keep request intervals available on successful, failed and cancelled returns alike.

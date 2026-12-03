@@ -33,6 +33,9 @@ pub enum Way {
     ChatGpt,
     /// The xAI account.
     Xai,
+    /// The Google account bravebot's own sign-in holds, which a turn to a Vertex AI project uses before
+    /// the Google Cloud CLI's.
+    Google,
     /// The Google Cloud CLI's sign-in, which signs a request to a Vertex AI project that has no key
     /// ([BACKEND-65](../../../docs/specs/backends.md#BACKEND-65)).
     GoogleCloud,
@@ -89,6 +92,8 @@ pub enum Why {
     ChatGpt(AccountError),
     /// The stored xAI account cannot be read.
     Xai(AccountError),
+    /// The stored Google account cannot be read.
+    Google(AccountError),
     /// The AWS session has lapsed.
     BedrockLapsed,
     /// The AWS CLI has no profile by the name the account gives.
@@ -193,6 +198,8 @@ pub struct Inputs {
     pub in_flight: InFlight,
     pub chatgpt: Loaded,
     pub xai: Loaded,
+    /// The Google account bravebot's own sign-in holds ([`google_account_loaded`]).
+    pub google_account: Loaded,
     pub google: GoogleCheck,
     pub google_session: GoogleSession,
 }
@@ -215,6 +222,7 @@ impl Inputs {
             in_flight: Arc::clone(&IN_FLIGHT),
             chatgpt: chatgpt_loaded(),
             xai: xai_loaded(),
+            google_account: google_account_loaded(),
             google,
             google_session: Arc::new(crate::gcloud::session),
         }
@@ -231,10 +239,15 @@ pub fn xai_loaded() -> Loaded {
     bravebot_skus::xai::Account::load().map(|account| account.map(|account| account.expires()))
 }
 
+/// The Google account bravebot's own sign-in holds, read from where a turn reads it.
+pub fn google_account_loaded() -> Loaded {
+    bravebot_skus::google::Account::load().map(|account| account.map(|account| account.expires()))
+}
+
 /// Which ways to list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Which {
-    /// Every way, in the order Brave, Bedrock, the gateways, ChatGPT, xAI, Google Cloud.
+    /// Every way, in the order Brave, Bedrock, the gateways, ChatGPT, xAI, Google, Google Cloud.
     All,
     Brave,
     Bedrock,
@@ -242,7 +255,10 @@ pub enum Which {
     Gateways(Option<String>),
     ChatGpt,
     Xai,
+    Google,
     GoogleCloud,
+    /// Both Google ways, the sign-in bravebot made and the Google Cloud CLI, in that order.
+    EveryGoogle,
 }
 
 /// Why a gateway asked about by name has no row.
@@ -256,6 +272,10 @@ pub enum ListError {
 }
 
 /// How each way `which` names stands.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one step for each way a listing can name, in the order the rows are given"
+)]
 pub fn list(inputs: Inputs, which: Which) -> Result<Vec<Row>, ListError> {
     let Inputs {
         config,
@@ -269,6 +289,7 @@ pub fn list(inputs: Inputs, which: Which) -> Result<Vec<Row>, ListError> {
         in_flight,
         chatgpt,
         xai,
+        google_account,
         google,
         google_session,
     } = inputs;
@@ -277,7 +298,19 @@ pub fn list(inputs: Inputs, which: Which) -> Result<Vec<Row>, ListError> {
     let with_xai = all || which == Which::Xai;
     // Asked at once with the AWS accounts and waited for until one deadline of its own, so a listing
     // takes at most the longer of the two waits. Started only where a project could be signed in.
-    let wants_google = all || which == Which::GoogleCloud;
+    // A turn never uses the CLI where a sign-in file is held (`google::route_token`), so `status google`
+    // neither asks nor lists the CLI then: its row would count against a sign-in that is usable.
+    let own_account_held = match &google_account {
+        Ok(held) => held.is_some(),
+        Err(AccountError::Nowhere { .. }) => false,
+        Err(_) => true,
+    };
+    // `status google` lists the sign-in only where one is held, so a person who uses the CLI route
+    // is not told about a sign-in they never made, and the CLI's own row decides the exit code.
+    let with_google_account =
+        all || which == Which::Google || (which == Which::EveryGoogle && own_account_held);
+    let wants_google =
+        all || which == Which::GoogleCloud || (which == Which::EveryGoogle && !own_account_held);
     let google_asked = match google {
         GoogleCheck::Check { timeout }
             if wants_google && google_cloud_is_asked(&config, &lookup) =>
@@ -349,6 +382,9 @@ pub fn list(inputs: Inputs, which: Which) -> Result<Vec<Row>, ListError> {
     }
     if with_xai {
         rows.push(account(Way::Xai, xai));
+    }
+    if with_google_account {
+        rows.push(account(Way::Google, google_account));
     }
     rows.extend(google_row);
     Ok(rows)
@@ -483,11 +519,12 @@ pub fn brave(directory: Option<&Path>) -> Row {
     }
 }
 
-/// The ChatGPT or the xAI account, as it loaded. One whose access token has expired is still signed
+/// The ChatGPT, the xAI or the Google account, as it loaded. One whose access token has expired is still signed
 /// in, since the next request renews it.
 pub fn account(way: Way, loaded: Loaded) -> Row {
     let unreadable = |failure| match way {
         Way::Xai => Why::Xai(failure),
+        Way::Google => Why::Google(failure),
         _ => Why::ChatGpt(failure),
     };
     let (standing, stored) = match loaded {
@@ -1007,14 +1044,14 @@ pub enum ForgetError {
         path: PathBuf,
         error: std::io::Error,
     },
-    /// The stored ChatGPT or xAI account could not be removed.
+    /// The stored ChatGPT, xAI or Google account could not be removed.
     Account(AccountError),
 }
 
 /// Forget what bravebot keeps for `way` in `directory`, which ends nothing at the service that
 /// issued it. Forgetting what is not there is not an error, so it can be repeated.
 ///
-/// The ChatGPT and xAI accounts are kept where their own module says, whatever `directory` is.
+/// The ChatGPT, xAI and Google accounts are kept where their own module says, whatever `directory` is.
 pub fn forget(way: &Way, directory: Option<&Path>) -> Result<Forgot, ForgetError> {
     let forgot = |was_there| Forgot {
         was_there,
@@ -1058,6 +1095,9 @@ pub fn forget(way: &Way, directory: Option<&Path>) -> Result<Forgot, ForgetError
             .map(forgot)
             .map_err(ForgetError::Account),
         Way::Xai => bravebot_skus::xai::Account::forget()
+            .map(forgot)
+            .map_err(ForgetError::Account),
+        Way::Google => bravebot_skus::google::Account::forget()
             .map(forgot)
             .map_err(ForgetError::Account),
     }
@@ -1218,6 +1258,7 @@ mod tests {
             in_flight: InFlight::default(),
             chatgpt: Ok(None),
             xai: Ok(None),
+            google_account: Ok(None),
             google: GoogleCheck::Skip,
             google_session: Arc::new(|| Ok(())),
         }
@@ -1596,6 +1637,7 @@ mod tests {
                 ),
                 (&Way::ChatGpt, false),
                 (&Way::Xai, false),
+                (&Way::Google, false),
                 (&Way::GoogleCloud, false),
             ]
         );
@@ -2195,6 +2237,67 @@ mod tests {
             }]
         ));
         assert_eq!(asked(), 2, "a skipped check asked the CLI");
+        std::fs::remove_dir_all(&directory).expect("the scratch directory removed");
+    }
+
+    /// CLI-23 and the route a turn takes: where a sign-in of the program's own is held, `EveryGoogle`
+    /// lists only that row and never asks the CLI, so a CLI that is absent cannot turn a usable sign-in
+    /// into a failure; where none is held, only the CLI's row is listed, as before the sign-in
+    /// existed, so a CLI that is signed in is not made a failure by a sign-in nobody made. A file
+    /// that is there and unreadable counts as held, as `google::route_token` treats it.
+    ///
+    /// Rejects a listing that adds the CLI's row (or asks the CLI) beside a held sign-in.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_held_google_sign_in_is_listed_without_the_cli_row() {
+        let directory = scratch("google-every");
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let rows = |held: Loaded| {
+            let counted = Arc::clone(&calls);
+            let mut given = inputs(Some(directory.clone()), BedrockCheck::Skip, good());
+            given.config = Ok(configured(VERTEX_PROJECT, &Ok(Keys::default())));
+            given.google_account = held;
+            given.google = GoogleCheck::Check {
+                timeout: Duration::from_secs(5),
+            };
+            given.google_session = Arc::new(move || {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err(GcloudError::NotInstalled)
+            });
+            list(given, Which::EveryGoogle).expect("rows")
+        };
+
+        let held = rows(Ok(Some("2030-01-01T00:00:00Z".into())));
+        assert!(
+            matches!(
+                held.as_slice(),
+                [Row {
+                    way: Way::Google,
+                    standing: Standing::SignedIn(Held::Account { .. }),
+                    ..
+                }]
+            ),
+            "{held:?}"
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        let unreadable = rows(Err(AccountError::Malformed(Defect::MissingField)));
+        assert_eq!(unreadable.len(), 1, "{unreadable:?}");
+        assert!(matches!(unreadable[0].way, Way::Google));
+
+        let none = rows(Ok(None));
+        assert!(
+            matches!(
+                none.as_slice(),
+                [Row {
+                    way: Way::GoogleCloud,
+                    standing: Standing::Unusable(Why::GoogleCloudNoCli),
+                    ..
+                }]
+            ),
+            "{none:?}"
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         std::fs::remove_dir_all(&directory).expect("the scratch directory removed");
     }
 }

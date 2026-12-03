@@ -40,7 +40,9 @@ const draw = (entry, onDecide = () => {}) =>
     React.createElement(Row, { entry, onDecide, onAnswer() {}, onFork() {}, forkable: false }),
   )
 
-const buttons = (markup) => [...markup.matchAll(/<(?:leo-)?button[^>]*>(.*?)<\/(?:leo-)?button>/g)].map((found) => found[1]).filter((label) => label !== 'Show' && label !== 'Hide')
+// The note toggle draws both its labels in one cell; the closed one, "Add a note", is what shows.
+const shownLabel = (label) => label.match(/data-open="false"><span>([^<]*)<\/span>/)?.[1] ?? label
+const buttons = (markup) => [...markup.matchAll(/<(?:leo-)?button[^>]*>(.*?)<\/(?:leo-)?button>/g)].map((found) => shownLabel(found[1])).filter((label) => label !== 'Show' && label !== 'Hide')
 
 const server = (overrides = {}) =>
   t.askedMcpServer({
@@ -206,12 +208,13 @@ test('the call card shows each argument as the model wrote it', () => {
 })
 
 test('the call card offers to stop asking only where that can be recorded', () => {
-  assert.deepEqual(buttons(draw(call())), ['Don’t call', 'Call, and stop asking for get_forecast here', 'Call once'])
+  // "Add a note" opens the note field a call takes (PROMPT-12); answer-note.test.mjs holds it.
+  assert.deepEqual(buttons(draw(call())), ['Add a note', 'Don’t call', 'Call, and stop asking for get_forecast here', 'Call once'])
   const unrecorded = draw(call({ mayStand: false }))
-  assert.deepEqual(buttons(unrecorded), ['Don’t call', 'Call once'])
+  assert.deepEqual(buttons(unrecorded), ['Add a note', 'Don’t call', 'Call once'])
   assert.ok(unrecorded.includes('cannot stop asking'), unrecorded)
   const priv = draw(call({ mayStand: false, askedForPrivateArguments: true }))
-  assert.deepEqual(buttons(priv), ['Don’t call', 'Call once'])
+  assert.deepEqual(buttons(priv), ['Add a note', 'Don’t call', 'Call once'])
   assert.ok(priv.includes('something read earlier was private'), priv)
   assert.ok(!priv.includes('cannot stop asking'), priv)
 })

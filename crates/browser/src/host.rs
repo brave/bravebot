@@ -8,8 +8,9 @@
 //! and returns.
 
 use crate::framing;
-use crate::lines::{self, Line};
+use crate::lines::{self, Line, Partial};
 use crate::paths::{self, EXTENSION, LOCK, SECRET, SOCKET};
+use crate::rpc::{PARSE_ERROR, SERVER_ERROR, error};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
@@ -36,6 +37,19 @@ pub const WAITING_LIMIT: usize = 32;
 /// hold every later reply to every other session.
 pub const REPLY_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long the host waits in one read of a peer before it looks at whether the peer is still one
+/// it serves. It bounds how long a peer's thread outlives the host giving up on a reply to it if
+/// the shutdown of its socket does not wake the read.
+const PEER_POLL: Duration = Duration::from_millis(250);
+
+/// Whether a read ended because its timeout passed.
+fn is_wait(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
 /// The longest request line a peer may send. A request is forwarded only if it still fits in one
 /// message to the extension once its id is replaced, which is checked after it is read. This is
 /// that limit with room for an id, so a request just over it is read and refused under its own id,
@@ -44,12 +58,6 @@ const REQUEST_LINE_LIMIT: usize = framing::TO_EXTENSION_LIMIT + 4096;
 
 /// How many random bytes the secret holds.
 const SECRET_BYTES: usize = 32;
-
-/// JSON-RPC's code for a request the server could not act on.
-const SERVER_ERROR: i64 = -32000;
-
-/// JSON-RPC's code for a line that is not JSON.
-const PARSE_ERROR: i64 = -32700;
 
 /// Serves the extension whose origin Brave passed until the extension's port closes.
 ///
@@ -289,7 +297,8 @@ impl Relay {
                 && write_line(&peer, &reply).is_err()
             {
                 // Part of the line may have gone, so nothing later on this connection could be
-                // read as a message. Its own thread ends on the shutdown and drops what it waits on.
+                // read as a message. Its own thread finds it is no longer a peer within
+                // `PEER_POLL` and drops what it waits on; the shutdown tells the peer.
                 locked(&self.peers).remove(&pending.peer);
                 let _ = locked(&peer).shutdown(std::net::Shutdown::Both);
             }
@@ -310,20 +319,41 @@ impl Relay {
             _ => return,
         }
         drop(waiting);
-        if reader.get_ref().set_read_timeout(None).is_err() {
+        if reader.get_ref().set_read_timeout(Some(PEER_POLL)).is_err() {
             return;
         }
 
         let peer = self.next_peer.fetch_add(1, Ordering::Relaxed);
         locked(&self.peers).insert(peer, Arc::clone(&writer));
 
+        let mut partial = Partial::default();
+        let mut request_id = RequestId::default();
         loop {
-            let mut request_id = RequestId::default();
-            let served = match lines::read_line_observed(&mut reader, REQUEST_LINE_LIMIT, |bytes| {
-                request_id.observe(bytes)
-            }) {
-                Ok(Line::Read(line)) => self.forward(peer, &writer, &line),
-                Ok(Line::TooLong) => write_line(&writer, &too_large(request_id.value())),
+            let served = match lines::read_line_resumed(
+                &mut reader,
+                REQUEST_LINE_LIMIT,
+                &mut partial,
+                |bytes| request_id.observe(bytes),
+            ) {
+                Ok(Line::Read(line)) => {
+                    let served = self.forward(peer, &writer, &line);
+                    request_id = RequestId::default();
+                    served
+                }
+                Ok(Line::TooLong) => {
+                    let served = write_line(&writer, &too_large(&request_id.value()));
+                    request_id = RequestId::default();
+                    served
+                }
+                // The poll passed with no more to read. A peer whose reply could not be written
+                // was removed from the peers, and its connection is over whether or not this
+                // read is woken.
+                Err(error) if is_wait(&error) => {
+                    if locked(&self.peers).contains_key(&peer) {
+                        continue;
+                    }
+                    break;
+                }
                 Ok(Line::End) | Err(_) => break,
             };
             // A line not taken in time may be half written, so nothing later on this connection
@@ -344,26 +374,23 @@ impl Relay {
     /// cannot be sent. An error is a line to the peer that could not be written.
     fn forward(&self, peer: u64, writer: &Mutex<UnixStream>, line: &[u8]) -> io::Result<()> {
         let Ok(mut request) = serde_json::from_slice::<Value>(line) else {
-            return write_line(writer, &error(Value::Null, PARSE_ERROR, "not JSON".into()));
+            return write_line(writer, &error(&Value::Null, PARSE_ERROR, "not JSON"));
         };
         if !request.is_object() {
-            return write_line(
-                writer,
-                &error(Value::Null, PARSE_ERROR, "not a request".into()),
-            );
+            return write_line(writer, &error(&Value::Null, PARSE_ERROR, "not a request"));
         }
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         // An id as long as a message may be is kept on neither road, the line read whole or drained,
         // so a peer cannot hold that much in the host until a reply comes.
         let kept = serde_json::to_vec(&id).is_ok_and(|id| id.len() < framing::TO_EXTENSION_LIMIT);
         if !kept {
-            return write_line(writer, &too_large(Value::Null));
+            return write_line(writer, &too_large(&Value::Null));
         }
         let sent = self.next_id.fetch_add(1, Ordering::Relaxed);
         request["id"] = json!(sent);
         let message = serde_json::to_vec(&request).unwrap_or_default();
         if message.len() > framing::TO_EXTENSION_LIMIT {
-            return write_line(writer, &too_large(id));
+            return write_line(writer, &too_large(&id));
         }
 
         locked(&self.pending).insert(
@@ -378,7 +405,7 @@ impl Relay {
             locked(&self.pending).remove(&sent);
             return write_line(
                 writer,
-                &error(id, SERVER_ERROR, "the extension is not connected".into()),
+                &error(&id, SERVER_ERROR, "the extension is not connected"),
             );
         }
         Ok(())
@@ -512,17 +539,12 @@ impl RequestId {
     }
 }
 
-/// A JSON-RPC error reply.
-fn error(id: Value, code: i64, message: String) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
-}
-
 /// The reply to a request too large to send to the extension.
-fn too_large(id: Value) -> Value {
+fn too_large(id: &Value) -> Value {
     error(
         id,
         SERVER_ERROR,
-        format!(
+        &format!(
             "the request is over native messaging's limit of {} bytes and was not sent",
             framing::TO_EXTENSION_LIMIT
         ),
@@ -578,6 +600,47 @@ mod tests {
         assert_eq!(read(br#"{"id":"a  b"}"#), "a  b");
         assert_eq!(read(br#"{"id":1 2}"#), Value::Null);
         assert_eq!(read(b"{\"id\":\x0c5}"), Value::Null);
+    }
+
+    /// A peer the host stopped serving ends its thread's read within a poll, though nothing wakes
+    /// that read: the peer is taken out of the peers without its socket being shut, and the peer
+    /// sends nothing. A thread that waits for the peer to send or close stays in its read.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_peer_the_host_stopped_serving_ends_though_nothing_wakes_its_read() {
+        let relay = Arc::new(Relay {
+            secret: "secret".into(),
+            to_extension: Mutex::new(io::stdout()),
+            next_id: AtomicU64::new(1),
+            next_peer: AtomicU64::new(1),
+            pending: Mutex::new(HashMap::new()),
+            peers: Mutex::new(HashMap::new()),
+            waiting: Arc::new(AtomicUsize::new(0)),
+        });
+        let (host_end, mut client_end) = UnixStream::pair().unwrap();
+        let waiting = Waiting::claim(&relay.waiting).unwrap();
+        let (done, ended) = std::sync::mpsc::channel();
+        let serving = Arc::clone(&relay);
+        std::thread::spawn(move || {
+            serving.serve(host_end, waiting, Instant::now() + Duration::from_secs(10));
+            done.send(()).ok();
+        });
+        client_end.write_all(b"secret\n").unwrap();
+        let started = Instant::now();
+        while locked(&relay.peers).is_empty() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the peer was never registered after it sent the secret"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        locked(&relay.peers).clear();
+
+        ended
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the thread of a peer the host stopped serving went on reading it");
+        drop(client_end);
     }
 
     /// The bounds on a connection that has not presented the secret are the ones the spec states,

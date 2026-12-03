@@ -5,5 +5,5 @@
     "types": [],
     "rootDir": "src"
   },
-  "include": ["src/common/**/*.ts", "src/dev-relay/**/*.ts"]
+  "include": ["src/common/**/*.ts"]
 }

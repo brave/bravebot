@@ -5,7 +5,8 @@
 //! row's serialized length to bound the bytes it keeps, and nothing else of it.
 
 use crate::protocol::Event;
-use serde::{Deserialize, Serialize};
+/// The shapes the view sends, in a crate of their own so a client can read them without this one.
+pub use bravebot_view_wire::{Pending, Row, RowKind, Status, Update};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,71 +16,6 @@ pub const RETAINED_ROWS: usize = 256;
 
 /// How many bytes of serialized rows a view keeps for a snapshot, beside [`RETAINED_ROWS`].
 pub const RETAINED_BYTES: usize = 4 << 20;
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Status {
-    AwaitingTrust,
-    Idle,
-    Running,
-    Waiting,
-    Completed,
-    Failed,
-    Cancelled,
-    Detached,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum RowKind {
-    Prompt,
-    Narration,
-    Quarantined,
-    Approval,
-    Reply,
-    Error,
-    Activity,
-}
-
-/// A replacement at a stable position. `data` is the existing wire payload, without reshaping.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Row {
-    pub id: u64,
-    pub turn: u64,
-    pub kind: RowKind,
-    pub event: Option<String>,
-    pub data: Value,
-    pub resolved: bool,
-}
-
-/// The exact question displayed. Unsupported kinds require a legacy local client.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Pending {
-    pub row: u64,
-    pub request: u64,
-    pub kind: String,
-    pub supported: bool,
-    pub data: Value,
-}
-
-/// Initial state or a patch: replace listed rows and every status field, in sequence order.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Update {
-    pub sequence: u64,
-    pub turn: u64,
-    /// What a cancel names to stop the turn on screen (RPCVIEW-6); 0 before any turn has started.
-    pub target: u64,
-    pub status: Status,
-    pub pending: Option<Pending>,
-    pub rows: Vec<Row>,
-    /// How many rows, from the first, the view no longer keeps. A client leaves those out too.
-    pub omitted: u64,
-    /// The name the person gave the host's client that sent the last send, answer, trust answer or
-    /// cancel that took effect. Null when the last change was a refusal made because a client left, and
-    /// before any client has acted.
-    #[serde(default)]
-    pub actor: Option<String>,
-}
 
 /// Who a change to the view is credited to. The name is one the person gave a host client on its
 /// command line, never anything a session wrote.
@@ -313,18 +249,21 @@ impl View {
                 // A finish replaces the row of the call with its id. Nothing in a call's content
                 // decides the row, because a call's target can be content from outside. A finish
                 // for no call still running is a row of its own.
+                //
+                // The whole text of a write and the lines a command printed are for an editor and
+                // stay out of the row, so a snapshot holds the hunks and the counts and not every
+                // file written twice over or a log of two thousand lines for each call.
+                let mut data = event.data.clone();
+                if let Some(object) = data.as_object_mut() {
+                    object.remove("writtenText");
+                    object.remove("output");
+                }
                 let running = event.data["call"]
                     .as_u64()
                     .and_then(|call| self.running_calls.remove(&call));
                 let row = match running {
-                    Some(id) => self.row_with(
-                        id,
-                        RowKind::Activity,
-                        Some(event.name),
-                        event.data.clone(),
-                        false,
-                    ),
-                    None => self.row(RowKind::Activity, Some(event.name), event.data.clone()),
+                    Some(id) => self.row_with(id, RowKind::Activity, Some(event.name), data, false),
+                    None => self.row(RowKind::Activity, Some(event.name), data),
                 };
                 return Some(self.changed(vec![row]));
             }

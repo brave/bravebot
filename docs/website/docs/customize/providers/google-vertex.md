@@ -70,14 +70,66 @@ on the built-in list is named with the id in front, as `google-vertex/google/gem
 
 ## Signing in with Google Cloud credentials instead of a key
 
-A project whose organisation disallows API keys is reached with the Google Cloud CLI's Application
-Default Credentials. This needs [`gcloud`](https://cloud.google.com/sdk/docs/install), a Google Cloud
-project that has the Vertex AI API enabled, and a role on it that may call the API, such as Vertex AI User.
-No key is stored. Sign in and record the project with:
+A project whose organisation disallows API keys is reached with a Google sign-in instead. There are two
+routes, and no key is stored in either: an OAuth client of your own, or the Google Cloud CLI. Both need a
+Google Cloud project that has the Vertex AI API enabled, and a role on it that may call the API, such as
+Vertex AI User. Both start with `bravebot auth login google`.
+
+### With an OAuth client of your own
+
+This route needs no Google Cloud CLI. Create an OAuth client of the Desktop type in your own Google Cloud
+project, in the Google Cloud console under APIs & Services, Credentials. Then run:
 
 ```sh
 bravebot auth login google
 ```
+
+It asks three questions at the terminal, the first only where it applies:
+
+- The OAuth client id of your client, such as `test-client.apps.googleusercontent.com`. It is asked for where
+  `gcloud` is not installed, and an empty answer is refused there. Where `gcloud` is installed and no sign-in is
+  stored it is not asked for, and the Google Cloud CLI route below runs. Where a sign-in is stored, the command
+  names the client it was made under and asks for an id to use instead: typing nothing signs in again under the
+  stored client. With `gcloud` installed and nothing stored, this route cannot be reached through the command.
+- The client secret, with nothing shown as you type. Typing nothing means the client has none.
+- The Google Cloud project, unless a block or `GOOGLE_CLOUD_PROJECT` already configures the service. No
+  location is asked for, and the block records `global`.
+
+A client id or secret that is not one printable word of bounded length is refused with status 2, and nothing
+is started or stored. bravebot never reads the client from a setting, an environment variable, a model
+or the workspace, only from this question.
+
+bravebot then prints an address on `accounts.google.com`, opens it in a browser and waits five minutes
+for the browser to return to a port on `127.0.0.1`. You sign in there and grant access to the Google Cloud
+platform. The sign-in ends without storing anything if no code comes back, the exchange is refused, the
+scope is not granted, Google returns no refresh token, or the clock cannot be read. On success it prints
+when the access token expires and where the sign-in is stored, and adds the block below to
+`~/.bravebot/settings.json`, as the Google Cloud CLI route does (the block is shown under that route). Where a
+block or `GOOGLE_CLOUD_PROJECT` already configures the service, no project is asked for, nothing is written and
+the command says so.
+
+The sign-in and the client are kept in `google-account.json` in bravebot's state directory, readable by your
+account only. The file is not available to the commands bravebot runs. The client is the one you gave, so
+you are responsible for using it under Google's terms.
+
+A session sends the access token only to the Vertex AI host built from your project and location, and
+renews it with the refresh token before it expires. An entry with a `baseURL` that names another host, or with
+an `authorization` header of its own, is never sent one. Where this file is stored, bravebot does not start
+`gcloud`, and a file that cannot be read stops the request and does not fall back to `gcloud`.
+
+`bravebot auth status google` reports the stored sign-in and exits 0 only where it is usable. It lists the
+Google Cloud CLI as well only where no sign-in is stored. `bravebot auth logout google` removes the stored
+sign-in and the client from this machine, then removes the block the sign-in wrote, only where it still holds
+exactly that. It ends nothing at Google: to remove the access, use the permissions page of your Google account.
+`auth login google` is refused in an incognito session, since it writes the settings, and without a terminal;
+`auth logout google` and `auth status google` still work. The desktop window
+shows no Google row, so the sign-in is made and removed with these commands. [Signing in](../signing-in.md#google)
+has the full description.
+
+### With the Google Cloud CLI
+
+This route needs [`gcloud`](https://cloud.google.com/sdk/docs/install) and uses its Application Default
+Credentials. Run `bravebot auth login google`: where no sign-in of bravebot's own is stored, no client id is asked for.
 
 It asks for the project at the terminal, unless a block or `GOOGLE_CLOUD_PROJECT` already configures the
 service, runs `gcloud auth application-default login` and shows the address

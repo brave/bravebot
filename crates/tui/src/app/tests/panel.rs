@@ -611,7 +611,7 @@ fn a_section_turned_off_mid_turn_is_saved_at_once_and_the_turn_is_not_touched() 
     assert!(session.picking().is_some(), "the checklist closed");
     assert_eq!(
         bravebot_session::store::load_sidebar(),
-        Some(vec!["session".to_string(), "model".to_string()])
+        Some(vec!["session".to_string(), "worktree".to_string()])
     );
     assert!(session.queued.is_empty(), "a toggle waited");
     assert_eq!(session.interjections().take(), None);

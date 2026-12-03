@@ -40,6 +40,8 @@ pub mod profile;
 #[cfg(unix)]
 pub mod relay;
 #[cfg(unix)]
+mod rpc;
+#[cfg(unix)]
 pub mod server;
 #[cfg(unix)]
 pub mod uploads;
