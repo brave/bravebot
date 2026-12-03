@@ -9495,7 +9495,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// argument a filename pattern produced, matched or passed through as written, is one the
     /// audited entry reads as a path ([CMDLINE-4]),
     /// the step carries no environment assignment, and it opens no file for a stream. `2>&1`
-    /// renames a descriptor and opens nothing, so it is not one.
+    /// renames a descriptor and a stream sent to the null device is discarded, so neither opens
+    /// one: `ls src 2>/dev/null` reads what `ls src` reads.
     ///
     /// The table's entries are claims about the programs a system provides under those names, and it
     /// matches on the file name a program resolved to, which names no particular file: so a `wc` in
@@ -9530,10 +9531,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
 
         let mut paths = Vec::new();
         for step in steps {
-            let opens_a_file = step
-                .routes
-                .iter()
-                .any(|route| !matches!(route, crate::command::Route::StderrToStdout));
+            let opens_a_file = step.routes.iter().any(|route| !route.opens_no_file());
             let renamed = step.started_as.file_name() != step.resolved.file_name();
             if names_a_path(&step.program)
                 || self.resolves_inside_the_project(&step.resolved)
@@ -15221,8 +15219,11 @@ five
     }
 
     /// A redirection opens a file the argv does not name, so the answer would not cover what was
-    /// read. `2>&1` is not one: it renames a descriptor and opens nothing.
+    /// read. `2>&1` is not one: it renames a descriptor and opens nothing. Nor is a stream sent to
+    /// `/dev/null` spelled exactly so, which discards it; any other spelling of the device is a
+    /// path, and a stream sent to it is a file opened.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_redirection_leaves_a_step_unproven_and_a_descriptor_rename_does_not() {
         let mut sink = RecordingSink::new();
         let mut policy = in_a_project(&mut sink, &[]);
@@ -15242,6 +15243,37 @@ five
             !policy.plan_needs_approval(&plan_of(vec![joined])),
             "joining the streams, which opens no file, cost the line its proof"
         );
+
+        let discarding = |path: &str| {
+            let path = std::path::PathBuf::from(path);
+            let mut step = step_named("ls", &["src"]);
+            step.routes = vec![
+                crate::command::Route::Stderr {
+                    path: path.clone(),
+                    append: false,
+                },
+                crate::command::Route::Both { path },
+            ];
+            plan_of(vec![step])
+        };
+        assert!(
+            !policy.plan_needs_approval(&discarding("/dev/null")),
+            "discarding a stream, which opens no file, cost the line its proof"
+        );
+        policy.endorse_plan(&discarding("/dev/null"));
+        assert!(
+            policy
+                .before_plan(&discarding("/dev/null"))
+                .expect("an endorsed plan runs")
+                .is_trusted(),
+            "a line that discards a stream was not labelled from what it read"
+        );
+        for other in ["/dev//null", "/dev/./null", "/work/null"] {
+            assert!(
+                policy.plan_needs_approval(&discarding(other)),
+                "a stream sent to {other} was read as discarded"
+            );
+        }
     }
 
     /// The operands are spelled relative to the directory the line runs in, and the map's rules are

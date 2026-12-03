@@ -732,7 +732,10 @@ the two are equal and a step is never read as started by another name there. The
 a Windows path, because it matches the file name after the last `/`. An assignment decides what a
 program loads and reads before its own arguments are looked at, and a redirection opens a file the argv does not name,
 so neither is covered by an audit of an option surface. Joining standard error to standard output
-renames a descriptor and opens nothing, so it is not a redirection for this purpose.
+renames a descriptor and opens nothing, so it is not a redirection for this purpose, and neither is
+sending a stream to `/dev/null` spelled exactly so, which discards it ([CMDLINE-5](#CMDLINE-5)):
+`ls src 2>/dev/null` reads what `ls src` reads. Any other spelling of the device, and any link to
+it, is a file opened for a stream.
 
 A `$PATH` directory outside that set is honoured whatever the trust map holds about it, since
 the audited utilities live in one: Homebrew installs to its own prefix and Nix to a store path, and
@@ -851,6 +854,7 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::policy::one_step_nothing_can_account_for_makes_the_whole_line_opaque`
 `verified-by: bravebot_core::policy::an_environment_assignment_leaves_a_step_unproven`
 `verified-by: bravebot_core::policy::a_redirection_leaves_a_step_unproven_and_a_descriptor_rename_does_not`
+`verified-by: bravebot_agent::turn::a_read_proven_line_discarding_a_stream_needs_no_prompt`
 `verified-by: bravebot_core::policy::a_program_named_by_path_is_not_proven`
 `verified-by: bravebot_core::policy::a_program_resolving_inside_the_project_is_not_proven`
 `verified-by: bravebot_core::policy::a_line_running_outside_the_project_root_is_not_proven`

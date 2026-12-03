@@ -322,7 +322,8 @@ resolves to a file inside the workspace, the checkout holding it, a directory yo
 with `/cd`, or a directory a stage was granted to write, or one an earlier process recorded (and, for a delegate working in a checkout,
 the directory the checkout was made from), for the same reason: a `PATH` entry in the project can
 put one there. An environment assignment, which decides what a program loads before its own arguments are read. A
-redirection, which opens a file the argument list does not name. And running anywhere but the
+redirection, which opens a file the argument list does not name; `2>&1` and a stream sent to `/dev/null`
+(spelled exactly so) open no file, so `ls src 2>/dev/null` is still proven. And running anywhere but the
 directory the trust map's rules are written against.
 
 **`git` is not audited and will not be.** A repository's own config can define an alias that runs a
