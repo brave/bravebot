@@ -330,6 +330,10 @@ left open that way; `picture(app, size, colour, noise)` draws a PNG in the main 
 `drive-drop`, `drive-manifest-drop`, `drive-aside-staged`, `drive-paste` and `drive-shown` take the drag
 from it, and all of them but `drive-shown` also take their pictures.
 
+`settleAnimations(page)` waits two animation frames and then every finite animation of the document and of each
+shadow root, so a screenshot taken after it does not catch a control mid-fade; the `drive-crash-reports` and
+`drive-language` drivers call it before each capture.
+
 Of those, **`drive-run`, `drive-ask` and `drive-markdown` send live model turns** against the
 real profile (and so does `drive-turn`), which spends credits from whatever backend is configured.
 `drive-bot-turn` and `drive-bot-memory` send live model turns as well, from a scratch profile. `drive-columns`, `drive-panels`, `drive-tree` and
