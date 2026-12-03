@@ -36,6 +36,7 @@ import {
   picture,
   readTrust,
   sessionsOrSkip,
+  settleAnimations,
   showSessions,
   trustQuestion,
   untilIn,
@@ -501,4 +502,79 @@ test('menuPaste pastes into the first window through webContents.paste', async (
   const BrowserWindow = { getAllWindows: () => [window('first'), window('second')] }
   assert.equal(await menuPaste(electronApp({ BrowserWindow })), 'first')
   assert.deepEqual(pasted, ['first'])
+})
+
+// A page whose `evaluate` runs the function it is given in this process, against a stubbed
+// `requestAnimationFrame` and `document`. `log` records each frame, each `getAnimations` call and
+// each animation that finishes, in order. An animation is `{ end, finished, name }`: `end` is its
+// computed end time (none means it has no effect), and `finished` is `'never'` or `'reject'` for a
+// `finished` promise that does that, and otherwise resolves after a short wait.
+function animationPage({ documentAnimations = [], shadowAnimations = [] } = {}) {
+  const log = []
+  const animation = ({ end, finished, name }) => ({
+    effect: end === undefined ? null : { getComputedTiming: () => ({ endTime: end }) },
+    finished: finished === 'never'
+      ? new Promise(() => {})
+      : finished === 'reject'
+        ? Promise.reject(new Error('cancelled'))
+        : new Promise((resolve) => setTimeout(() => { log.push(['finished', name]); resolve() }, 5)),
+  })
+  const rootOf = (animations, which) => ({ getAnimations: () => { log.push(['getAnimations', which]); return animations.map(animation) } })
+  const host = { shadowRoot: rootOf(shadowAnimations, 'shadow') }
+  const document = {
+    ...rootOf(documentAnimations, 'document'),
+    querySelectorAll: () => [{ shadowRoot: null }, host, {}],
+  }
+  const page = {
+    evaluate: async (fn) => {
+      const saved = { requestAnimationFrame: globalThis.requestAnimationFrame, document: globalThis.document }
+      globalThis.requestAnimationFrame = (callback) => { log.push(['frame']); setImmediate(callback) }
+      globalThis.document = document
+      try {
+        return await fn()
+      } finally {
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete globalThis[key]
+          else globalThis[key] = value
+        }
+      }
+    },
+  }
+  return { page, log }
+}
+
+// Fails the test, rather than hanging it, when `promise` is still pending after `ms`.
+const within = (promise, ms, what) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(what)), ms))])
+
+test('settleAnimations waits two animation frames before it reads any animation', async () => {
+  const { page, log } = animationPage()
+  await settleAnimations(page)
+  assert.deepEqual(log, [['frame'], ['frame'], ['getAnimations', 'document'], ['getAnimations', 'shadow']])
+})
+
+test('settleAnimations waits for the finite animations of the document and of each shadow root', async () => {
+  const { page, log } = animationPage({
+    documentAnimations: [{ end: 200, name: 'document-fade' }],
+    shadowAnimations: [{ end: 100, name: 'shadow-fade' }],
+  })
+  await settleAnimations(page)
+  assert.deepEqual(log.filter(([kind]) => kind === 'getAnimations'), [['getAnimations', 'document'], ['getAnimations', 'shadow']])
+  assert.deepEqual(log.filter(([kind]) => kind === 'finished').map(([, name]) => name).sort(), ['document-fade', 'shadow-fade'])
+})
+
+test('settleAnimations does not wait for an animation that never ends or has no effect', async () => {
+  const { page, log } = animationPage({
+    documentAnimations: [{ end: Infinity, finished: 'never' }, { finished: 'never' }, { end: 50, name: 'fade' }],
+    shadowAnimations: [{ end: Infinity, finished: 'never' }],
+  })
+  await within(settleAnimations(page), 1000, 'waited on an animation that never finishes')
+  assert.deepEqual(log.filter(([kind]) => kind === 'finished'), [['finished', 'fade']])
+})
+
+test('settleAnimations carries on when an animation it waits for is cancelled', async () => {
+  const { page, log } = animationPage({
+    documentAnimations: [{ end: 50, finished: 'reject' }, { end: 50, name: 'fade' }],
+  })
+  await within(settleAnimations(page), 1000, 'rejected on a cancelled animation')
+  assert.deepEqual(log.filter(([kind]) => kind === 'finished'), [['finished', 'fade']])
 })

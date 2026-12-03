@@ -172,6 +172,23 @@ export function checker() {
   return { check, problems }
 }
 
+/**
+ * Wait for the page to stop animating before a screenshot. A control that has just been enabled
+ * fades into its colours, and a capture taken mid-fade shows it looking disabled, so this waits
+ * two animation frames and then every finite animation of the document and of each shadow root.
+ * An animation that is cancelled while waited for is ignored, and one that never ends is not
+ * waited for.
+ */
+export async function settleAnimations(page) {
+  await page.evaluate(async () => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const roots = [document, ...[...document.querySelectorAll('*')].flatMap((element) => element.shadowRoot ? [element.shadowRoot] : [])]
+    await Promise.all(roots.flatMap((root) => root.getAnimations())
+      .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+      .map((animation) => animation.finished.catch(() => {})))
+  })
+}
+
 export const launchArguments = (userData) => ['.', ...(userData ? [`--user-data-dir=${userData}`] : [])]
 
 /**
