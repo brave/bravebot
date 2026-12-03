@@ -77490,6 +77490,164 @@ fn a_redirect_off_the_approved_host_is_put_to_the_person_and_followed_on_a_yes()
     );
 }
 
+/// FETCH-3, FETCH-4: a redirect's question is asked with a yes and a no. The host a server
+/// chose is not one a person was shown in the planner's URL, so it is never kept for the session,
+/// and a fetch of it later is asked again. `localhost` is a name other than the `127.0.0.1` the
+/// first URL was approved for, so the redirect leaves the approved host.
+#[test]
+fn a_redirect_is_not_offered_the_session_key() {
+    let scratch = Scratch::new("fetch-hop-unkept");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (landing, _landed) = serve_pages(vec![page("the moved page")]);
+    let landing = landing.replace("127.0.0.1", "localhost");
+    let (site, _requests) = serve_pages(vec![moved_to(&format!("{landing}/landed"))]);
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/start"}}"#)),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut confirmer = ApprovesFetchesAndWrites {
+        keeps_hosts: true,
+        ..ApprovesFetchesAndWrites::default()
+    };
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("read the start page"),
+        &mut confirmer,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        confirmer.hops,
+        vec![("localhost".to_string(), "127.0.0.1".to_string())],
+        "the redirect was not put to the person, so nothing here was tested"
+    );
+    assert_eq!(
+        confirmer.offered_the_session,
+        ["127.0.0.1"],
+        "the planner's URL was not offered the session answer, or the redirect's question was"
+    );
+    assert!(
+        !workspace.fetch_host_kept("localhost"),
+        "the host a server chose was kept for the session"
+    );
+    assert!(
+        workspace.fetch_host_kept("127.0.0.1"),
+        "the host the person was shown was not kept"
+    );
+}
+
+/// FETCH-3: a host kept for the session answers a later fetch of another page on it, with no
+/// question put, and a fetch of another name is asked as any fetch is. Each fetch is sent.
+#[test]
+fn a_host_kept_for_the_session_answers_later_urls_on_it_and_asks_about_another() {
+    let scratch = Scratch::new("fetch-host-kept");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (site, requests) = serve_pages(vec![page("one"), page("two"), page("three")]);
+    let other = site.replace("127.0.0.1", "localhost");
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/one"}}"#)),
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/two?page=2"}}"#)),
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{other}/three"}}"#)),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut confirmer = ApprovesFetchesAndWrites {
+        keeps_hosts: true,
+        ..ApprovesFetchesAndWrites::default()
+    };
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("read the pages"),
+        &mut confirmer,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        confirmer.asked,
+        vec![format!("{site}/one"), format!("{other}/three")],
+        "a kept host was asked about again, or another name was answered by it"
+    );
+    let _first = requests.recv().unwrap();
+    let second = requests
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(second.contains("/two?page=2"), "{second}");
+}
+
+/// FETCH-3: a kept host answers a fetch only while nothing private is in the planner's context.
+/// The planner reads what a run printed, which makes its context private, and the next fetch of
+/// the kept host is put to the person again.
+#[test]
+fn a_host_kept_for_the_session_asks_again_once_the_context_is_private() {
+    let scratch = Scratch::new("fetch-host-kept-private");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    std::fs::write(scratch.path.join("mail.txt"), "SENTINEL-MAIL\n").unwrap();
+
+    let (site, _requests) = serve_pages(vec![page("one"), page("two")]);
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/one"}}"#)),
+        tool_request("run", r#"{"command":"sed -n p mail.txt"}"#),
+        tool_request("read_output", r#"{"ref":"ref:3"}"#),
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/two"}}"#)),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut conversation = bravebot_agent::Conversation::new();
+    let mut confirmer = ApprovesFetchesAndWrites {
+        keeps_hosts: true,
+        reads_output: true,
+        ..ApprovesFetchesAndWrites::default()
+    };
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("read the pages and the mail"),
+        &mut conversation,
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .unwrap();
+
+    assert_eq!(
+        conversation.holds(),
+        bravebot_core::label::Confidentiality::Private,
+        "the planner's context stayed public, so nothing here was tested"
+    );
+    assert!(workspace.fetch_host_kept("127.0.0.1"));
+    assert_eq!(
+        confirmer.asked,
+        vec![format!("{site}/one"), format!("{site}/two")],
+        "a kept host answered a fetch after the planner read something private"
+    );
+}
+
 /// The other answer. A no sends nothing to the host the redirect named, and the planner reads the
 /// refusal it was always given for a redirect, which names the approved host and not the other.
 #[test]
@@ -79183,6 +79341,10 @@ fn a_denied_host_is_not_fetched_whatever_a_person_would_have_answered() {
 /// Approving is what makes the record worth having: a double that refused could not tell a prompt
 /// nobody answered from a prompt that was never put.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one answer the double gives, set by the test that needs it"
+)]
 struct ApprovesFetchesAndWrites {
     asked: Vec<String>,
     /// The host each question carried as its own field, beside the URL in `asked`.
@@ -79206,9 +79368,31 @@ struct ApprovesFetchesAndWrites {
     /// Every question about letting vetted content through, which it refuses. A test of a release
     /// nobody is asked about reads this to say no question was put.
     vets: Vec<bravebot_agent::confirm::VetRequest>,
+    /// Answers a fetch that offers it with the answer that keeps its host for the session.
+    keeps_hosts: bool,
+    /// The host of each question that was offered the session answer, in the order asked.
+    offered_the_session: Vec<String>,
+    /// Approves every run and every read of what a run printed, so a test can make the planner's
+    /// context private.
+    reads_output: bool,
 }
 
 impl bravebot_agent::Confirmer for ApprovesFetchesAndWrites {
+    fn confirm_fetch_for_the_session(
+        &mut self,
+        request: &bravebot_agent::confirm::FetchRequest,
+    ) -> bravebot_agent::confirm::FetchDecision {
+        if request.may_keep_host {
+            self.offered_the_session.push(request.host.clone());
+        }
+        let decision = self.confirm_fetch(request);
+        if self.keeps_hosts && decision == bravebot_agent::Decision::Approve {
+            bravebot_agent::confirm::FetchDecision::for_the_session()
+        } else {
+            bravebot_agent::confirm::FetchDecision::once(decision)
+        }
+    }
+
     /// Refuses. A test double is not a person agreeing to start a process.
     fn confirm_server(
         &mut self,
@@ -79241,14 +79425,22 @@ impl bravebot_agent::Confirmer for ApprovesFetchesAndWrites {
         &mut self,
         _request: &bravebot_agent::RunRequest,
     ) -> bravebot_agent::RunDecision {
-        bravebot_agent::RunDecision::reject()
+        if self.reads_output {
+            bravebot_agent::RunDecision::approve()
+        } else {
+            bravebot_agent::RunDecision::reject()
+        }
     }
 
     fn confirm_read_output(
         &mut self,
         _request: &bravebot_agent::confirm::OutputRequest,
     ) -> bravebot_agent::Decision {
-        bravebot_agent::Decision::Reject
+        if self.reads_output {
+            bravebot_agent::Decision::Approve
+        } else {
+            bravebot_agent::Decision::Reject
+        }
     }
 
     fn confirm_vetted_read(
@@ -111660,6 +111852,67 @@ fn a_download_asks_about_the_host_and_then_shows_url_and_path() {
         "the question did not say whose bytes these are"
     );
     assert!(!shown.is_overwrite());
+}
+
+/// DOWNLOAD-2, FETCH-3: a host kept for the session at a fetch prompt does not answer a download's
+/// host question, which offers no answer that keeps a host, and a yes to it keeps none. The person
+/// keeps the host at the fetch, then the planner downloads from it twice, and both downloads ask.
+#[test]
+fn a_host_kept_for_fetching_does_not_answer_a_downloads_host() {
+    let scratch = Scratch::new("download-not-kept");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (site, _requests) = serve_pages(vec![page("the index")]);
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/index"}}"#)),
+        tool_request_2(
+            "download_url",
+            &format!(r#"{{"url":"{site}/a.pdf","path":"a.pdf"}}"#),
+        ),
+        tool_request_2(
+            "download_url",
+            &format!(r#"{{"url":"{site}/b.pdf","path":"b.pdf"}}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut confirmer = ApprovesFetchesAndWrites {
+        keeps_hosts: true,
+        declines_writes: true,
+        ..ApprovesFetchesAndWrites::default()
+    };
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("save the papers").offering_every_tool_in_full(),
+        &mut confirmer,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .unwrap();
+
+    assert!(
+        workspace.fetch_host_kept("127.0.0.1"),
+        "the fetch did not keep its host, so nothing here was tested"
+    );
+    assert_eq!(
+        confirmer.asked,
+        [
+            format!("{site}/index"),
+            format!("{site}/a.pdf"),
+            format!("{site}/b.pdf")
+        ],
+        "a download's host was answered by the host kept for fetching"
+    );
+    assert_eq!(
+        confirmer.offered_the_session,
+        ["127.0.0.1"],
+        "a download's host question offered to keep its host"
+    );
 }
 
 /// An existing file is replaced only after the person is told that it is.

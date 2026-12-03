@@ -566,6 +566,14 @@ mutation: fetch_reason reads a rule about a host as no rule
 file: crates/core/src/policy.rs
 replace: let ruled = FetchReason::Ruled(ruling); => let ruled = FetchReason::Ruled(crate::permissions::Ruling::Allow);
 
+mutation: fetch_reason answers a kept host while the context is private
+file: crates/core/src/policy.rs
+replace: return FetchReason::KeptButPrivate; => return FetchReason::KeptForTheSession;
+
+mutation: fetch_reason answers a host nobody kept as kept
+file: crates/core/src/policy.rs
+replace: if kept { => if true {
+
 mutation: FetchReason::asks reads an ask rule as no prompt
 file: crates/core/src/policy.rs
 replace: let fetch_allowed = ruling == crate::permissions::Ruling::Allow; => let fetch_allowed = ruling != crate::permissions::Ruling::Deny;

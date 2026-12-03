@@ -485,6 +485,21 @@ impl<T: Confirmer + ?Sized> Confirmer for Borrowed<'_, '_, T> {
         )
     }
 
+    fn confirm_fetch_for_the_session(
+        &mut self,
+        request: &crate::confirm::FetchRequest,
+    ) -> crate::confirm::FetchDecision {
+        self.asked(
+            |unasked| {
+                unasked
+                    .fetch(request)
+                    .map(crate::confirm::FetchDecision::once)
+            },
+            |held| held.confirm_fetch_for_the_session(request),
+            |refuse| refuse.confirm_fetch_for_the_session(request),
+        )
+    }
+
     fn confirm_vouch(&mut self, request: &VouchRequest) -> Decision {
         self.asked(
             |unasked| unasked.vouch().map(|(answer, _)| answer),

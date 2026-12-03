@@ -185,6 +185,7 @@ mod tests {
                 host: "example.test".into(),
                 redirected_from: None,
                 classified: Default::default(),
+                may_keep_host: false,
             }),
             ToMain::Ask(bravebot_core::ask::Asking::default()),
         ];

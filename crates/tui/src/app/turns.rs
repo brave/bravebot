@@ -1108,10 +1108,7 @@ fn answer_in_a_turn(
             );
         }
         crate::remote_confirm::ToMain::Fetch(request) => {
-            let answer = crate::confirm::ask_fetch(terminal, &request);
-            // Nothing is noted on the transcript: an approval covers this one URL and leaves
-            // no standing permission behind, so there is no decision to record.
-            replying.plainly(session, answer, crate::remote_confirm::Reply::Fetch);
+            answer_fetch_in_a_turn(terminal, session, replying, &request);
         }
         crate::remote_confirm::ToMain::Vouch(request) => {
             answer_vouch_in_a_turn(terminal, session, replying, &request);
@@ -1175,6 +1172,29 @@ fn answer_in_a_turn(
     if asks {
         mark_title(terminal, crate::title::State::Working);
     }
+}
+
+/// Put a fetch to the person and send the answer back.
+///
+/// A yes covers this one URL and is noted nowhere. A yes for the session is said on the transcript,
+/// since later fetches of the host then go unasked (FETCH-3).
+fn answer_fetch_in_a_turn(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    session: &mut Session,
+    replying: &Replying<'_>,
+    request: &bravebot_agent::confirm::FetchRequest,
+) {
+    let answer = crate::confirm::ask_fetch(terminal, request);
+    replying.reply(
+        session,
+        answer,
+        |session, answer| {
+            if *answer == crate::confirm::FetchAnswer::ForTheSession {
+                session.note(t!(session_fetch_host_kept, host = request.host.as_str()));
+            }
+        },
+        crate::remote_confirm::Reply::Fetch,
+    );
 }
 
 /// Put the offer to vouch for a quarantined file to the person and send the answer back.

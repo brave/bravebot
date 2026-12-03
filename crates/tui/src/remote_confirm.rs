@@ -162,7 +162,7 @@ pub enum Reply {
     Run(RunDecision),
     ReadOutput(Decision),
     Vet(Decision),
-    Fetch(Decision),
+    Fetch(bravebot_agent::confirm::FetchDecision),
     Vouch(Decision),
     Exposure(Decision),
     Server(Decision),
@@ -243,10 +243,17 @@ impl Confirmer for RemoteConfirmer {
     }
 
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
+        self.confirm_fetch_for_the_session(request).decision
+    }
+
+    fn confirm_fetch_for_the_session(
+        &mut self,
+        request: &FetchRequest,
+    ) -> bravebot_agent::confirm::FetchDecision {
         match self.exchange(ToMain::Fetch(request.clone())) {
             Some(Reply::Fetch(decision)) => decision,
             // A reply to another question is not consent to leave this machine.
-            _ => Decision::Reject,
+            _ => bravebot_agent::confirm::FetchDecision::once(Decision::Reject),
         }
     }
 

@@ -187,6 +187,7 @@ fn fetch_question() -> crate::remote_confirm::ToMain {
         host: "example.test".into(),
         redirected_from: None,
         classified: Default::default(),
+        may_keep_host: false,
     })
 }
 

@@ -876,6 +876,7 @@ fn fetch_staged<A: Asker + ?Sized>(
         host: git.host.clone(),
         redirected_from: None,
         classified: Classified::NotAsked,
+        may_keep_host: false,
     };
     if !asker.confirm_fetch_host(&request) {
         return Err(Refusal::Declined);
@@ -2745,6 +2746,7 @@ mod tests {
                 host: "evil.test".to_string(),
                 redirected_from: None,
                 classified: Classified::NotAsked,
+                may_keep_host: false,
             }]
         );
     }
@@ -3390,6 +3392,7 @@ mod tests {
                 host: "127.0.0.1".to_string(),
                 redirected_from: None,
                 classified: Classified::NotAsked,
+                may_keep_host: false,
             }]
         );
         assert!(no.updates.is_empty());

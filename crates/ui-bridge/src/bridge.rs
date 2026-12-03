@@ -645,7 +645,13 @@ impl Bridge {
                 request,
                 Reply::Vet(wire::decision(request.param("decision"))),
             ),
-            "fetch.reply" => self.reply_decision(request, Reply::Fetch),
+            "fetch.reply" => self.deliver(
+                request,
+                Reply::Fetch(wire::fetch_decision(
+                    request.param("decision"),
+                    request.param("remember"),
+                )),
+            ),
             "server.reply" => self.reply_decision(request, Reply::Server),
             "manifest.run" => self.start_manifest(request),
             "manifest.read" => crate::manifest::read(request),
