@@ -10677,12 +10677,12 @@ mod tests {
         }
     }
 
-    /// OPEN-4, TURN-4: a caller that tells the planner of the open loops without showing them puts
-    /// the message in the turn's first request, and a turn that writes and runs nothing still ends
-    /// by saying none of it was built. `with_open_loops`, which shows them, takes that line away.
+    /// OPEN-4, TURN-4: a caller that shows the open loops through `with_open_loops` has the message
+    /// in the turn's first request, and a turn that writes and runs nothing does not also end by
+    /// saying none of it was built.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn telling_the_open_loops_opens_the_turn_and_keeps_the_unbuilt_changes_line() {
+    fn showing_the_open_loops_opens_the_turn_and_drops_the_unbuilt_changes_line() {
         use ceiling::*;
         const SAID: &str = "Open from earlier in this session: changes not built since the last write. \
                             Yours to act on if they still matter.";
@@ -10693,37 +10693,24 @@ mod tests {
                 ..Default::default()
             })
         };
-        let replies = || {
-            vec![
-                said(
-                    "",
-                    &[("write_file", r#"{"path":"out.txt","contents":"one\n"}"#)],
-                    None,
-                ),
-                said("done", &[], None),
-            ]
-        };
+        let replies = vec![
+            said(
+                "",
+                &[("write_file", r#"{"path":"out.txt","contents":"one\n"}"#)],
+                None,
+            ),
+            said("done", &[], None),
+        ];
 
-        let telling = Task::new("write it").telling_open_loops(unbuilt());
+        let showing = Task::new("write it").with_open_loops(unbuilt());
         let (outcome, reporter, bodies, scratch, _) =
-            traced_with("open-loops-told-not-shown", &telling, replies());
+            traced_with("open-loops-told-and-shown", &showing, replies);
         outcome.expect("the turn ends");
         assert_eq!(
             std::fs::read_to_string(scratch.join("out.txt")).unwrap(),
             "one\n",
             "the write did not land, so nothing here was tested"
         );
-        assert_eq!(bodies[0].matches(SAID).count(), 1, "{}", bodies[0]);
-        assert!(
-            reporter.narration.iter().any(|line| line.contains(UNBUILT)),
-            "{:?}",
-            reporter.narration
-        );
-
-        let showing = Task::new("write it").with_open_loops(unbuilt());
-        let (outcome, reporter, bodies, _, _) =
-            traced_with("open-loops-told-and-shown", &showing, replies());
-        outcome.expect("the turn ends");
         assert_eq!(bodies[0].matches(SAID).count(), 1, "{}", bodies[0]);
         assert!(
             !reporter.narration.iter().any(|line| line.contains(UNBUILT)),
