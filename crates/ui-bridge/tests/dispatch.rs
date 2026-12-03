@@ -788,6 +788,7 @@ fn a_bridge_opening_in_ask_opens_every_session_asking_where_the_setting_says_aut
 }
 
 /// A project with a stored session in it, for [`reaching`].
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_project_with_a_record(name: &str) -> std::path::PathBuf {
     let project = test_profile::project(name);
     std::fs::create_dir_all(project.join(".bravebot")).expect("a project directory");
@@ -844,6 +845,7 @@ const BYPASS_UNREACHABLE: &str = r#"{"permissions": {"bypassUnreachable": true}}
 /// built with `opening_in_ask`. The faults it rejects are a reply that leaves the field out, a layer
 /// that is not read for one of the three ways of opening, and an option that is not consulted.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn each_way_of_opening_a_session_says_whether_bypass_is_reachable() {
     if !test_profile::in_isolated_profile() {
         return;
@@ -882,6 +884,7 @@ fn each_way_of_opening_a_session_says_whether_bypass_is_reachable() {
 /// PERM-17: a fork has its parent's value, whatever the settings files say when it is cut. The fault
 /// it rejects is a fork that reads the files again.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_fork_has_its_parents_answer_about_bypass() {
     if !test_profile::in_isolated_profile() {
         return;

@@ -58,6 +58,10 @@ enum Stored {
 }
 
 /// A session this process has open.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is a separate fact about the session, and none decides another"
+)]
 struct Open {
     project: PathBuf,
     /// What the session carries between turns. Behind a mutex because a worker takes it
