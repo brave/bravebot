@@ -215,6 +215,8 @@ export interface Live {
   autoVetting: boolean
   /** What the session's next turn asks before it acts, as the bridge last reported it. */
   permissionMode: PermissionMode
+  /** Whether the session can reach bypass, as the bridge last reported it (MODE-11). */
+  bypassReachable: boolean
   /** What the session's next turn holds a program to, as the bridge last reported it. */
   sandboxMode: SandboxMode
   /** The permission rules this session opened under. Null where the bridge reported none. */
@@ -370,6 +372,7 @@ export function settledBy(answer: SessionSettled) {
     trustRemembered: answer.remembered ?? null,
     autoVetting: answer.autoVetting,
     permissionMode: answer.permissionMode,
+    bypassReachable: answer.bypassReachable ?? false,
     sandboxMode: answer.sandboxMode,
     rules: answer.settingsRules ?? null,
   }

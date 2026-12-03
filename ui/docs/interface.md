@@ -156,19 +156,31 @@ The composer has two controls on the right, before Send: the session controls me
 picker, the model last. The menu has two groups, **Approvals** and **Sandbox**. Its button shows the approval mode, and
 adds the sandbox mode when it is not Workspace write, so nothing that changes what the session
 does is hidden in the closed menu. The button's accessible name lists both, and `⇧⌘M` still cycles the approval mode.
-The menu opens upward from the button and is no taller than the space above it, so a short window
-scrolls it instead of cropping it.
+The menu opens upward from the button, or beside it where the space above does not hold it. It stays
+below the header, and a short window scrolls it instead of cropping it.
 
 The **Approvals** group says how much the session asks before it acts: **Ask** (every
 write and command is put to you), **Accept edits** (writes go through, commands and writes that
 would create a credential are still asked about), **Plan** (nothing is written, commands are still
-asked about) or **Auto** (writes go through as in Accept edits, and a model decides whether to run
-a command or fetch a URL; anything it does not allow is still put to you, as in Ask). Each is
+asked about), **Auto** (writes go through as in Accept edits, and a model decides whether to run
+a command or fetch a URL; anything it does not allow is still put to you, as in Ask) or **Bypass**
+(permission questions are answered yes without being put to you, so use it only in a sandbox). Each is
 drawn in a hue of its own, on the button and on the chosen item: yellow for Ask, green for Accept
-edits, blue for Plan and pink for Auto. Every session
-opens in Ask, including a resumed one and a fork. A change while a turn runs applies to the rest
-of that turn. Bypassing every check is not offered here, because it is reached
-only through the terminal's `--dangerously-skip-permissions` flag.
+edits, blue for Plan, pink for Auto and red for Bypass. Every session
+opens in Ask, including a resumed one and a fork, unless your `permissions.startInAuto` is true, and
+then it opens in Auto. A change while a turn runs applies to the rest
+of that turn. The shortcut goes from Auto to Bypass and from Bypass to Ask. Nothing is asked on
+entering Bypass. With auto-vetting on, one transcript line says that a read a check does not pass is
+refused. In a chat with no message yet, it stands with the notes over the composer while Bypass holds. Where `permissions.bypassUnreachable` or locked mode forbids Bypass, its item is absent and
+the shortcut goes from Auto to Ask.
+
+Bypass skips the questions about writes, commands, command output, fetches, trusting files and the
+directory, opening named folders, and requested MCP servers. A command that asks to run with no
+sandbox, a language server start, the planner's own questions, a finished plan, and installing or
+updating a plugin in Settings are still put to you. A plugin's server that you have not already
+approved does not start in Bypass and is not asked about. A `deny` rule still refuses. The launch
+flags, such as `--dangerously-skip-permissions` and `--dangerously-bypass-approvals-and-sandbox`, are
+terminal-only.
 
 The **Sandbox** group says how much a program the agent runs is held to: **Workspace write**
 (the machine can be read except credential locations, and writes stay in the session), **Read only**

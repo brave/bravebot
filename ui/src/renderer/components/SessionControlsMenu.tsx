@@ -30,6 +30,11 @@ const PERMISSIONS: Record<PermissionMode, Choice> = {
     icon: 'product-brave-leo',
     says: 'Writes freely. A model checks commands',
   },
+  bypass: {
+    label: 'Bypass',
+    icon: 'warning-triangle-outline',
+    says: 'Asks for nothing. Throwaway machines only',
+  },
 }
 
 const SANDBOXES: Record<SandboxMode, Choice> = {
@@ -66,7 +71,7 @@ const SANDBOXES_ON_WINDOWS: Record<SandboxMode, Choice> = {
   },
 }
 
-/** The most the popup is allowed to grow to, and what it leaves clear above itself. */
+/** The most the popup is allowed to grow to, and what it leaves clear of the header and the window's edge. */
 const MENU_MAX_HEIGHT = 640
 const MENU_EDGE_GAP = 16
 
@@ -77,6 +82,8 @@ export interface SessionControlsMenuProps {
   /** Absent where no session exists to hold a mode, as on a bot's first page. */
   permissionMode?: PermissionMode
   onPermissionMode?: (mode: PermissionMode) => void
+  /** Whether the session can reach bypass (MODE-11). Its row is left out where it cannot. */
+  bypassReachable?: boolean
   sandboxMode?: SandboxMode
   onSandboxMode?: (mode: SandboxMode) => void
 }
@@ -92,9 +99,10 @@ export interface SessionControlsMenuProps {
  * that turn (MODE-8) and a change of the sandbox mode from the next one.
  */
 export function SessionControlsMenu({
-  permissionMode, onPermissionMode, sandboxMode, onSandboxMode,
+  permissionMode, onPermissionMode, bypassReachable = false, sandboxMode, onSandboxMode,
 }: SessionControlsMenuProps): React.JSX.Element | null {
   const [open, setOpen] = useState(false)
+  const [placement, setPlacement] = useState<'top-end' | 'left'>('top-end')
   const trigger = useRef<HTMLElement>(null)
   const { onClose, restoreFocus } = useFocusReturn(trigger)
   const sandboxes = window.bravebot.platform === 'win32' ? SANDBOXES_ON_WINDOWS : SANDBOXES
@@ -150,6 +158,7 @@ export function SessionControlsMenu({
   if (permissions) {
     groups.push(<div key="permission" className="controls-heading" role="presentation">Approvals</div>)
     for (const choice of PERMISSION_MODES) {
+      if (choice === 'bypass' && !bypassReachable) continue
       groups.push(row(choice, permissionMode, PERMISSIONS, `mode-option-${choice}`, onPermissionMode))
     }
   }
@@ -164,15 +173,23 @@ export function SessionControlsMenu({
     <ButtonMenu
       className="controls-menu"
       isOpen={open}
-      placement="top-end"
+      placement={placement}
       positionStrategy="fixed"
       onClose={onClose}
       onChange={({ isOpen }) => {
-        // The popup grows upward from the button, so the room above it is all it has.
+        // The popup opens upward, under the conversation's header. Where there is not room for all of
+        // it, as with a fresh session's composer mid-window, it opens beside the button and takes the
+        // window's height. Leo centres it on the button there and moves it up off the window's edge.
         const host = trigger.current?.closest<HTMLElement>('.controls-menu')
         if (isOpen && trigger.current && host) {
-          const room = Math.floor(trigger.current.getBoundingClientRect().top - MENU_EDGE_GAP)
-          host.style.setProperty('--leo-menu-max-height', `${Math.max(0, Math.min(MENU_MAX_HEIGHT, room))}px`)
+          const button = trigger.current.getBoundingClientRect()
+          const ceiling = (host.closest('.transcript')?.querySelector('.transcript-head')?.getBoundingClientRect().bottom ?? 0) + MENU_EDGE_GAP
+          const above = Math.floor(button.top - ceiling)
+          const middle = (button.top + button.bottom) / 2
+          const beside = Math.floor(Math.min(window.innerHeight - MENU_EDGE_GAP - ceiling, 2 * (middle - ceiling)))
+          const upward = above >= MENU_MAX_HEIGHT || above >= beside
+          setPlacement(upward ? 'top-end' : 'left')
+          host.style.setProperty('--leo-menu-max-height', `${Math.max(0, Math.min(MENU_MAX_HEIGHT, upward ? above : beside))}px`)
         }
         setOpen(isOpen)
         if (!isOpen) restoreFocus()

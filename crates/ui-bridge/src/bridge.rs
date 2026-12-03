@@ -58,6 +58,10 @@ enum Stored {
 }
 
 /// A session this process has open.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is a separate fact about the session, and none decides another"
+)]
 struct Open {
     project: PathBuf,
     /// What the session carries between turns. Behind a mutex because a worker takes it
@@ -96,6 +100,10 @@ struct Open {
     /// value the session's rules hold, kept here so a request answered while a turn holds the
     /// session's state builds its workspace under the same answer.
     reads_stay_in_workspace: bool,
+    /// Whether bypass is out of reach (PERM-17). Read with the permission rules when the session
+    /// opens. A copy of the value the session's rules hold, for the reason
+    /// `reads_stay_in_workspace` is.
+    bypass_unreachable: bool,
     /// The definition this session's conversation belongs to, once a turn has said so
     /// ([MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
     ///
@@ -194,6 +202,7 @@ impl Open {
             auto_vetting,
             // Set with the rules, which are read once the session is minted.
             reads_stay_in_workspace: false,
+            bypass_unreachable: false,
             definition: None,
             permission_mode: LiveMode::default(),
             sandbox: None,
@@ -1014,7 +1023,8 @@ impl Bridge {
     ///
     /// Read from the settings files once, here, and kept by the session (PERM-12). `inherited`
     /// is a parent's rules, which a fork takes in place of reading the files again. Whether the
-    /// file tools are held to the project comes with them (PERM-16).
+    /// file tools are held to the project comes with them (PERM-16), and whether bypass is out of
+    /// reach (PERM-17).
     ///
     /// The layers read are also what the questions after the trust question ask about, so they are
     /// held until those are settled.
@@ -1034,7 +1044,6 @@ impl Bridge {
             }
             rules
         });
-        open.reads_stay_in_workspace = rules.reads_stay_in_workspace;
         let reported = rules.json();
         held_to(open, rules);
         reported
@@ -1380,6 +1389,17 @@ impl Bridge {
         )
     }
 
+    /// Whether nothing puts bypass out of reach of the session opened as `handle`: no setting it
+    /// opened under (PERM-17), and no [`Bridge::opening_in_ask`]. A handle that is not open reaches
+    /// nothing.
+    fn bypass_reachable(&self, handle: &str) -> bool {
+        !self.opening_in_ask
+            && self
+                .open
+                .get(handle)
+                .is_some_and(|open| !open.bypass_unreachable)
+    }
+
     fn auto_vetting(&self, project: &std::path::Path) -> bool {
         crate::settings::auto_vetting(&crate::settings::layers(
             Some(project),
@@ -1454,6 +1474,7 @@ impl Bridge {
             ),
             "autoVetting": auto_vetting,
             "permissionMode": self.permission_mode_of(handle),
+            "bypassReachable": self.bypass_reachable(handle),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(directory, None)),
         })
     }
@@ -1552,6 +1573,7 @@ impl Bridge {
             "autoVetting": auto_vetting,
             "scratch": self.scratch_report(&handle),
             "permissionMode": self.permission_mode_of(&handle),
+            "bypassReachable": self.bypass_reachable(&handle),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(&directory, None)),
         });
         merge(&mut made, reported);
@@ -1639,6 +1661,7 @@ impl Bridge {
         let project = open.project.clone();
         let answered_trust = open.answered_trust;
         let auto_vetting = open.auto_vetting;
+        let bypass_unreachable = open.bypass_unreachable;
         // A question the parent has not answered is the child's to answer, since the child carries
         // on the same session and is refused turns until it is.
         let questions = open.questions.clone();
@@ -1795,7 +1818,15 @@ impl Bridge {
         self.ask_about_trust(&child);
         // The parent's, not read again, for the reason auto-vetting is: a fork carries on the
         // session it was cut from.
-        let settings_rules = self.open_under_rules(&child, Some(inherited));
+        let settings_rules = self.open_under_rules(
+            &child,
+            Some(crate::rules::SettingsRules {
+                // What the parent's own reply said. Its rules may have been read again since, when
+                // its questions were settled.
+                bypass_unreachable,
+                ..inherited
+            }),
+        );
         if let Some(open) = self.open.get_mut(&child) {
             open.questions = questions.renumbered(&mut self.project_questions);
             open.refused_folders = refused_folders;
@@ -1831,6 +1862,7 @@ impl Bridge {
             "trust": { "known": known, "rules": if known { Value::from(rules) } else { Value::Null } },
             "autoVetting": auto_vetting,
             "permissionMode": self.permission_mode_of(&child),
+            "bypassReachable": self.bypass_reachable(&child),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(&project, None)),
             "settingsRules": settings_rules,
             "scratch": self.scratch_report(&child),
@@ -2217,16 +2249,110 @@ impl Bridge {
     ///
     /// Accepted while a turn runs, and the turn follows it from its next decision: it holds this
     /// session's own handle on the mode (MODE-8). A write already on screen keeps its question.
+    ///
+    /// Bypass is refused where the session cannot reach it (MODE-11).
     fn set_permission_mode(&mut self, request: &Request) -> Result<Value, Failure> {
         let handle = request.string("session")?;
-        let mode = wire::permission_mode(request.param("mode"))?;
+        let mode = match request.param("mode").as_str() {
+            Some("next") if !self.opening_in_ask => self.next_permission_mode(&handle)?,
+            _ => wire::permission_mode(request.param("mode"))?,
+        };
+        if mode == PermissionMode::Bypass {
+            self.refuse_unreachable_bypass(&handle)?;
+        }
         let open = self
             .open
             .get_mut(&handle)
             .ok_or_else(Failure::no_such_session)?;
+        let was = open.permission_mode.get();
         open.permission_mode
             .set_by(mode, bravebot_agent::ModeCause::Request);
-        Ok(json!({ "permissionMode": wire::permission_mode_name(mode) }))
+        // The mode's name cannot say that a read a check does not pass is refused with nobody
+        // asked (MODE-5).
+        let notice = (mode == PermissionMode::Bypass && was != mode && open.auto_vetting)
+            .then(bravebot_agent::report::vetting_in_bypass);
+        let mut reply = json!({
+            "permissionMode": wire::permission_mode_name(mode),
+            "bypassReachable": self.bypass_reachable(&handle),
+        });
+        if let Some(notice) = notice {
+            reply["notice"] = json!(notice);
+        }
+        Ok(reply)
+    }
+
+    /// The mode the key moves the session opened as `handle` to, from the ladder the terminal walks
+    /// (MODE-11). The settings are read again first, so a restriction written since the session
+    /// opened takes the key past bypass rather than to a refusal. No window's sandbox is `off`, so
+    /// accepting runs is never on its ladder (MODE-15).
+    fn next_permission_mode(&mut self, handle: &str) -> Result<PermissionMode, Failure> {
+        let open = self.open.get(handle).ok_or_else(Failure::no_such_session)?;
+        let mode = open.permission_mode.get();
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        self.hold_to_bypass_settings(handle, &settings, &bravebot_config::Managed::load());
+        Ok(mode.cycle(self.bypass_reachable(handle), false))
+    }
+
+    /// Refuse bypass to the session opened as `handle` where it may not enter it: on a bridge that
+    /// opens every session asking (ACP-7, HOST-2), and where a setting or locked mode forbids it
+    /// (PERM-17), which is read again here.
+    fn refuse_unreachable_bypass(&mut self, handle: &str) -> Result<(), Failure> {
+        let open = self.open.get(handle).ok_or_else(Failure::no_such_session)?;
+        if self.opening_in_ask {
+            return Err(Failure::bad_request(
+                "`mode` may not be `bypass` for this client",
+            ));
+        }
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        let managed = bravebot_config::Managed::load();
+        self.hold_to_bypass_settings(handle, &settings, &managed);
+        if self.bypass_reachable(handle) {
+            return Ok(());
+        }
+        // No file names the key now where one did and it was removed while the session was open.
+        Err(Failure::bad_request(
+            crate::rules::bypass_refusal(&settings, &managed).unwrap_or_else(|| {
+                "Bypass is refused: permissions.bypassUnreachable was set earlier, and it holds until this session is closed."
+                    .to_string()
+            }),
+        ))
+    }
+
+    /// Hold the session opened as `handle` to what `settings`, `managed` and locked mode say about
+    /// bypass now. A restriction found here is kept for the rest of the session, and one it already
+    /// has is never lifted (PERM-17). A session in bypass that may no longer be in it goes back to
+    /// asking. The window is told of that, and of a restriction found here in any mode, so it stops
+    /// offering bypass (MODE-11).
+    fn hold_to_bypass_settings(
+        &mut self,
+        handle: &str,
+        settings: &bravebot_config::Settings,
+        managed: &bravebot_config::Managed,
+    ) {
+        let Some(open) = self.open.get_mut(handle) else {
+            return;
+        };
+        let known = open.bypass_unreachable;
+        open.bypass_unreachable |= crate::rules::bypass_unreachable(settings, managed);
+        let dropped =
+            open.bypass_unreachable && open.permission_mode.get() == PermissionMode::Bypass;
+        if dropped {
+            open.permission_mode.set_by(
+                PermissionMode::Ask,
+                bravebot_agent::ModeCause::BypassUnreachable,
+            );
+        }
+        if !dropped && known == open.bypass_unreachable {
+            return;
+        }
+        self.emitter.send(Event::new(
+            "session.mode",
+            handle,
+            json!({
+                "permissionMode": wire::permission_mode_name(open.permission_mode.get()),
+                "bypassReachable": false,
+            }),
+        ));
     }
 
     /// Set, clear or read the session's spend limit: the desktop window's `/limit` (TURN-8).
@@ -2458,6 +2584,9 @@ impl Bridge {
         }
 
         let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
+        // Past every refusal of the turn, and before anything reads its mode (PERM-17).
+        self.hold_to_bypass_settings(&handle, &settings, &bravebot_config::Managed::load());
+        let open = ready_session(&self.open, &handle)?;
         // Read afresh for every turn, so a level or a mode picked between turns applies to the
         // next one.
         let RunSettings {
@@ -3279,9 +3408,12 @@ impl Bridge {
             sandbox,
             mcp_requested,
         } = RunSettings::read(&settings, open.sandbox);
+        let workspace = session_workspace(open, &settings)?;
+        // Past every refusal of the run, and before anything reads its mode (PERM-17).
+        self.hold_to_bypass_settings(&handle, &settings, &bravebot_config::Managed::load());
+        let open = ready_session(&self.open, &handle)?;
         // The session's own handle, as a turn holds it (MODE-8).
         let permission_mode = open.permission_mode.clone();
-        let workspace = session_workspace(open, &settings)?;
 
         let project = open.project.clone();
         let state = Arc::clone(&open.state);
@@ -5122,9 +5254,11 @@ impl Bridge {
     }
 }
 
-/// Hold `open` to the permission rules `rules`, and to whether they keep reads inside the workspace.
+/// Hold `open` to the permission rules `rules`, to whether they keep reads inside the workspace and
+/// to whether they put bypass out of reach.
 fn held_to(open: &mut Open, rules: crate::rules::SettingsRules) {
     open.reads_stay_in_workspace = rules.reads_stay_in_workspace;
+    open.bypass_unreachable = rules.bypass_unreachable;
     if let Ok(mut state) = open.state.lock() {
         state.answers.rules = rules;
     }
@@ -6095,6 +6229,7 @@ fn work(work: Work) {
         &session,
         &project,
         &mcp_requested,
+        &permission_mode,
         &mut confirmer,
         &cancel,
     );
@@ -6205,9 +6340,9 @@ fn work(work: Work) {
     // Where this turn begins, in the recounted conversation the record's boundaries are offsets into.
     let begins = state.conversation.recounted().len();
     // Wrapped here and not before the servers start. Their questions go through `servers::Asker`,
-    // which no mode a window can choose answers: only bypassing does (SERVERS-13), and a window
-    // cannot reach it. The screening value is the task's, so the confirmer and the tools that fill
-    // in a verdict read the same answer.
+    // which `Confining` does not answer: `start_mcp` reads the mode for them (SERVERS-13). The
+    // screening value is the task's, so the confirmer and the tools that fill in a verdict read the
+    // same answer.
     let mut confining = Confining::new(&mut confirmer, permission_mode.clone(), task.auto_vetting);
     open_rewind_point(&mut state, &workspace, &prompt);
     #[cfg(test)]
@@ -6546,17 +6681,30 @@ fn end_the_session(state: &Mutex<State>) {
 /// The one place the desktop starts them, so a turn and a plan run start them the same way and the
 /// second of the two finds them started. A start stopped part way leaves the session unstarted, and
 /// the next turn or run asks again. Returns `None` where no server is held.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "start_mcp's, with the state that holds the servers"
+)]
 pub(crate) fn session_servers(
     state: &mut State,
     emitter: &Emitter,
     session: &str,
     project: &Path,
     requested: &[(PathBuf, String)],
+    permission_mode: &LiveMode,
     confirmer: &mut BridgeConfirmer,
     cancel: &Cancel,
 ) -> Option<bravebot_agent::mcp::Session> {
     if matches!(state.mcp, Mcp::Unstarted)
-        && let Some(started) = start_mcp(emitter, session, project, requested, confirmer, cancel)
+        && let Some(started) = start_mcp(
+            emitter,
+            session,
+            project,
+            requested,
+            permission_mode,
+            confirmer,
+            cancel,
+        )
     {
         state.mcp = Mcp::Started(started);
     }
@@ -6578,11 +6726,15 @@ pub(crate) fn session_servers(
 /// the turn or run says nothing else while it waits, and `mcp.started` after, naming what started
 /// and saying why each other request did not. `None` where the turn or run was stopped part way,
 /// which starts nothing and leaves the servers to the next one, so a stop is not read as a no.
+///
+/// Bypassing answers the question about a server a person declared, as it does in the terminal
+/// (SERVERS-13). The mode is read once, as the servers start, and every other mode asks the window.
 fn start_mcp(
     emitter: &Emitter,
     session: &str,
     project: &Path,
     requested: &[(PathBuf, String)],
+    permission_mode: &LiveMode,
     confirmer: &mut BridgeConfirmer,
     cancel: &Cancel,
 ) -> Option<Option<bravebot_agent::mcp::Session>> {
@@ -6598,7 +6750,10 @@ fn start_mcp(
     let reached = bravebot_agent::servers::reach_requested(
         requested.to_vec(),
         project,
-        bravebot_agent::servers::Asking::Person,
+        match permission_mode.get() {
+            PermissionMode::Bypass => bravebot_agent::servers::Asking::Bypass,
+            _ => bravebot_agent::servers::Asking::Person,
+        },
         confirmer,
         bravebot_sandbox::Stream::Null,
     );
@@ -9204,6 +9359,10 @@ mod published_tests;
 #[cfg(test)]
 #[path = "project_questions_tests.rs"]
 mod project_questions_tests;
+
+#[cfg(test)]
+#[path = "server_questions_tests.rs"]
+mod server_questions_tests;
 
 #[cfg(test)]
 #[path = "memory_list_tests.rs"]

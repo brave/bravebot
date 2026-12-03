@@ -419,7 +419,7 @@ export interface RewindPoint {
 /**
  * What a bridge answer says about a session just opened, made or forked, beyond its transcript.
  *
- * The same eight fields in all three answers, so a window reads them one way (`settledBy`).
+ * The same fields in all three answers, so a window reads them one way (`settledBy`).
  */
 export interface SessionSettled extends ProjectQuestionsReport {
   /** The yes that was kept about this directory, where it and not `trust` settled the question (TRUST-23). */
@@ -438,6 +438,8 @@ export interface SessionSettled extends ProjectQuestionsReport {
   autoVetting: boolean
   /** Always `ask`: a mode is not read from the record (MODE-10), and a fork opens as any session does (MODE-11). */
   permissionMode: PermissionMode
+  /** Whether the session can reach bypass (MODE-11). Absent from an older bridge, which means it cannot. */
+  bypassReachable?: boolean
   /** What the settings give a session before its window has chosen: never `off` (SANDBOX-22). */
   sandboxMode: SandboxMode
   /** Absent from an older bridge, which read no rules. */
@@ -510,13 +512,22 @@ export interface OpenedSession extends SessionSettled {
 /**
  * How much a session's next turn asks before it acts, as `session.mode` names it.
  *
- * Four of the agent's five. Bypassing every check is reachable only through the command-line
- * flag, and the bridge refuses it from a window (MODE-11).
+ * Five of the agent's six. Accepting runs needs the sandbox mode `off`, so the bridge refuses it
+ * from a window. The bridge also refuses `bypass` where the session cannot reach it (MODE-11).
  */
-export type PermissionMode = 'ask' | 'acceptEdits' | 'plan' | 'auto'
+export type PermissionMode = 'ask' | 'acceptEdits' | 'plan' | 'auto' | 'bypass'
 
-/** The order the mode shortcut walks, ending back at the first. */
-export const PERMISSION_MODES: readonly PermissionMode[] = ['ask', 'acceptEdits', 'plan', 'auto']
+/** The order the approvals menu lists them. The shortcut's order is the bridge's: it asks `session.mode` for `next`. */
+export const PERMISSION_MODES: readonly PermissionMode[] = ['ask', 'acceptEdits', 'plan', 'auto', 'bypass']
+
+/** What `session.mode` answers. */
+export interface SessionModeAnswer {
+  permissionMode: PermissionMode
+  /** Whether the session can reach bypass. Absent from an older bridge, which means it cannot. */
+  bypassReachable?: boolean
+  /** A sentence for the transcript, sent when the session enters bypass with auto-vetting on (MODE-5). */
+  notice?: string
+}
 
 /**
  * What a program the agent runs is held to, as `session.sandbox` names it.
@@ -569,10 +580,6 @@ export interface SessionVariant {
   model: string
   offered: string[]
   variant: string | null
-}
-
-export function nextPermissionMode(mode: PermissionMode): PermissionMode {
-  return PERMISSION_MODES[(PERMISSION_MODES.indexOf(mode) + 1) % PERMISSION_MODES.length]!
 }
 
 /**
@@ -1421,8 +1428,12 @@ export interface EventMap {
   'trust.request': { directory: string; shownDirectory: string; keeping?: string | null; shownKeeping?: string | null; confinedLines?: string | null }
   /** `mode` is the permission mode the turn begins in. Older fixtures leave it out. */
   'turn.started': { turn: number; mode?: PermissionMode; sandbox?: SandboxMode }
-  /** The session's permission mode changed while a turn ran, for example when a plan was approved (MODE-14). */
-  'session.mode': { permissionMode: PermissionMode }
+  /**
+   * A running turn changed the session's permission mode, for example when a plan was approved
+   * (MODE-14), or a setting took bypass away (PERM-17). `bypassReachable` is sent only in the
+   * second case, and is false.
+   */
+  'session.mode': { permissionMode: PermissionMode; bypassReachable?: boolean }
   /** The planner has read the oldest line sent with `turn.interject`. `prompt` is the words it was given. */
   'turn.interjected': { prompt: string }
   /**

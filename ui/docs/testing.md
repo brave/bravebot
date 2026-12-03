@@ -97,8 +97,9 @@ matter:
 - `pnpm run drive:permission-mode`: the composer's permission mode, through the real app and
   bridge, against a model service the script serves itself, in a directory nobody trusted.
   Accepting edits writes with no card and still asks about a command, the control works while a
-  turn runs, plan mode writes nothing and asks nothing, and the Chat menu item walks the
-  modes. No paid inference.
+  turn runs, plan mode writes nothing and asks nothing, bypass writes and runs with no card, and
+  the Chat menu item walks the modes. Bypass is absent where `permissions.bypassUnreachable` is
+  set, and entering it with auto-vetting on adds a transcript line. No paid inference.
 - `pnpm run drive:sandbox-mode`: the composer's sandbox mode, through the real app and bridge,
   against a model service the script serves itself, in a directory nobody trusted. A session opens
   in workspace-write, the menu offers workspace-write, read-only and strict and no way to turn the sandbox off, and where
