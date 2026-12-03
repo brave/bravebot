@@ -1299,21 +1299,26 @@ fn a_later_settle_with_a_distrusted_file_refuses_what_an_earlier_one_vouched_for
 }
 
 /// CMD-17: the project a line's first word is looked up in follows the workspace root the way
-/// `/cd` moves it, through the same per-pass settle. Rejects an `is_for` that compares the trust
-/// map alone and keeps the first root's directory once the workspace has moved to a second root
-/// that vouches for nothing.
+/// `/cd` moves it, through the same per-pass settle. The map is kept the same object across both
+/// settles, and it already vouches for `prompts` by name under either root, so the only thing
+/// that can make the second settle answer differently is the directory, not the map. Rejects an
+/// `is_for` that compares the trust map alone and keeps the first root's directory once the
+/// workspace has moved to a second root with a prompt file of its own.
 #[test]
-fn a_later_settle_at_a_changed_root_stops_reading_the_first_roots_file() {
+fn a_later_settle_at_a_changed_root_reads_the_second_roots_file() {
     if !crate::test_profile::in_isolated_profile() {
         return;
     }
     let first = crate::test_profile::project("bravebot-app-prompt-files-root-first");
     let second = crate::test_profile::project("bravebot-app-prompt-files-root-second");
-    for root in [&first, &second] {
+    for (root, body) in [
+        (&first, "Ship it from first\n"),
+        (&second, "Ship it from second\n"),
+    ] {
         std::fs::create_dir_all(root).unwrap();
         let prompts = root.join("prompts");
         std::fs::create_dir_all(&prompts).unwrap();
-        std::fs::write(prompts.join("ship.md"), "Ship it\n").unwrap();
+        std::fs::write(prompts.join("ship.md"), body).unwrap();
     }
     let (mut workspace, mut session, mut stored, conversation, mut answers) =
         a_fresh_session_at(&first);
@@ -1327,7 +1332,6 @@ fn a_later_settle_at_a_changed_root_stops_reading_the_first_roots_file() {
     );
 
     workspace = Workspace::new(&second).unwrap();
-    answers.trust = TrustStore::new(&second);
     settled(
         &mut session,
         &workspace,
@@ -1336,9 +1340,11 @@ fn a_later_settle_at_a_changed_root_stops_reading_the_first_roots_file() {
         &answers,
     );
 
+    assert_eq!(enter_line(&mut session, "/ship"), Action::Redraw);
     assert_eq!(
-        enter_line(&mut session, "/ship it"),
-        Action::Submit("/ship it".to_string())
+        session.input(),
+        "Ship it from second",
+        "the file was read anyway"
     );
 }
 

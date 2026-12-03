@@ -105,11 +105,19 @@ impl Project {
             return false;
         }
         match std::fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.file_type().is_symlink() => std::fs::canonicalize(path)
-                .is_ok_and(|resolved| {
-                    self.trust.integrity_beneath(&resolved.to_string_lossy())
-                        == Some(Integrity::Trusted)
-                }),
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                let Ok(resolved) = std::fs::canonicalize(path) else {
+                    return false;
+                };
+                // A landing whose name is not text is refused before the map is asked: it takes
+                // `&str`, and a lossy rendering would let the map answer about a different path,
+                // one spelled with the replacement character, than the one the link leads to
+                // (PATH-001).
+                let Some(resolved) = resolved.to_str() else {
+                    return false;
+                };
+                self.trust.integrity_beneath(resolved) == Some(Integrity::Trusted)
+            }
             Ok(_) => true,
             Err(_) => false,
         }
@@ -686,6 +694,39 @@ mod tests {
         );
         clean(&home);
         clean(&outside);
+        clean(&root);
+    }
+
+    /// A link that resolves to a name that is not UTF-8 is refused outright, and not decided as
+    /// its lossy lookalike (PATH-001): the map takes `&str`, and a file really spelled with the
+    /// replacement character sits right beside it, trusted by the same blanket rule that would
+    /// otherwise make the lossy rendering of the link's real target answer as trusted too.
+    ///
+    /// macOS normalises a name to valid UTF-8 and refuses to create one that is not, so this
+    /// needs Linux to write the fixture at all.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_to_a_name_that_is_not_utf8_is_refused_and_not_matched_as_its_lookalike() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let home = scratch("prompt-files-link-utf8-home");
+        let (project, root) = project("prompt-files-link-utf8-project", &[], &[]);
+        let directory = root.join(DIRECTORY);
+        let invalid = directory.join(OsStr::from_bytes(b"real-\xff.md"));
+        std::fs::write(&invalid, "Ship it\n").unwrap();
+        std::fs::write(directory.join("real-\u{FFFD}.md"), "A different file\n").unwrap();
+        std::os::unix::fs::symlink(&invalid, directory.join("ship.md")).unwrap();
+
+        assert_eq!(
+            expand(&home, Some(&project), "/ship"),
+            Expansion::Refused {
+                name: "ship".to_string(),
+                path: directory.join("ship.md"),
+                why: Why::NotVouchedFor
+            }
+        );
+        clean(&home);
         clean(&root);
     }
 
