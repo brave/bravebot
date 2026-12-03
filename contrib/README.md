@@ -117,6 +117,27 @@ contrib/alien-wallpaper/install.sh --uninstall
 starts it. `--login` installs a LaunchAgent that starts it at login. `--snapshot FILE.png [--seconds N]
 [--size WxH]` on the binary renders one frame to a PNG. Nothing in CI builds this app.
 
+## linux-install-check.sh
+
+Installs the CLI from the published apt and dnf repositories in a clean container of each release the
+[install page](../docs/website/docs/install.md#debian-ubuntu-and-fedora-packages) names (`debian:12`,
+`debian:13`, `ubuntu:22.04`, `ubuntu:24.04`, `ubuntu:26.04` and the Fedora release the page names), on
+amd64 and arm64, and removes it. It reads the page's apt and dnf blocks and runs them as root, then
+checks the key's fingerprint, that `apt update` shows no `NO_PUBKEY`, `not signed` or `Architectures`
+warning, that `bravebot --version` runs and that the package removes. Each image and architecture
+prints `PASS`, `FAIL` or `SKIP`. With no `docker` or `podman`, or with no qemu binfmt for the other
+architecture, it skips and exits 0, and a cell that runs and fails exits 1.
+
+```sh
+make linux-install-check                      # or contrib/linux-install-check.sh
+make linux-install-check IMAGES="ubuntu:24.04"
+contrib/linux-install-check.sh --dry-run      # print the script each image runs, with no runtime
+```
+
+It needs a container runtime and the network, so no `check-*` target and no workflow runs it.
+`docs/development/releasing.md` describes it under
+[the apt and dnf repositories](../docs/development/releasing.md#the-apt-and-dnf-repositories).
+
 ## check-toolchain.py
 
 Answers whether clippy on this machine knows the lints CI will fail on.

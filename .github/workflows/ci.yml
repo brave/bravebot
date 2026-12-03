@@ -210,6 +210,7 @@ jobs:
         run: |
           command -v kde-open kde-open5 kde-open6 || true
           dpkg -s kde-cli-tools | grep -E '^(Package|Version):' || true
+          dpkg -l 'libkf6kio*' 'libkf6service*' 'libqt6core6*' | grep '^ii' || true
           dpkg -L kde-cli-tools | grep -E '/bin/' || true
           ls /etc/xdg/menus 2>&1 || true
           dbus-run-session -- cargo test -p bravebot-tui --lib kde_open_run_with_each_name --locked -- --nocapture
@@ -276,6 +277,55 @@ jobs:
           dpkg -s kde-cli-tools | grep -E '^(Package|Version):' || true
           ls -l "$(command -v kde-open5)" || true
           dbus-run-session -- cargo test -p bravebot-tui --lib kde_open_run_with_each_name --locked -- --nocapture
+
+  # The Homebrew `awscli` formula on Linux. The runner image carries Homebrew in /home/linuxbrew and
+  # leaves it off `PATH`, so this installs the formula with that `brew` and runs the `aws` it links
+  # through the test that plants a marker helper under each name (SANDBOX-30). The job does not put
+  # Homebrew on `PATH`: the test is given the absolute path of the `aws` in `BRAVEBOT_AWS_PROGRAM`.
+  # With BRAVEBOT_OBSERVE_AWS set the test fails when that `aws` is missing, when the baseline run
+  # starts no helper, and when a name that made `aws` run the planted helper is not one the AWS start
+  # removes. The names it observed are in the log as `aws observed:` lines.
+  awscli-linuxbrew-observation:
+    name: Run the Homebrew awscli on Linux with each name set to a marker helper
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust
+        # Pinned to a full commit SHA, which is the control this rule is really after.
+        # dtolnay/rust-toolchain publishes no semver release to name alongside it: its refs
+        # are branches (`stable`, `master`, `1.104.0`) plus a single `v1` tag.
+        # nosemgrep: brave-third-party-action-not-pinned-to-commit-sha
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+
+      - name: Cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install the Homebrew awscli formula
+        timeout-minutes: 20
+        env:
+          HOMEBREW_NO_ANALYTICS: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
+        run: |
+          brew=/home/linuxbrew/.linuxbrew/bin/brew
+          "$brew" --version
+          "$brew" install awscli
+          "$brew" list --versions awscli
+          aws="$("$brew" --prefix)/bin/aws"
+          ls -l "$aws"
+          head -c 200 "$(readlink -f "$aws")" | head -n 1 || true
+          echo "BRAVEBOT_AWS_PROGRAM=$aws" >> "$GITHUB_ENV"
+
+      - name: Run awscli with each name set to a marker helper
+        env:
+          BRAVEBOT_OBSERVE_AWS: "1"
+        run: cargo test -p bravebot-bedrock --lib aws_run_with_each_name --locked -- --nocapture
 
   # The macOS confinement backend is compiled on no other platform, so without this job the
   # whole Seatbelt half of crates/sandbox, and every test that pins it, is neither built, run,
