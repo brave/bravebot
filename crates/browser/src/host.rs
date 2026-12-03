@@ -10,6 +10,7 @@
 use crate::framing;
 use crate::lines::{self, Line, Partial};
 use crate::paths::{self, EXTENSION, LOCK, SECRET, SOCKET};
+use crate::rpc::{PARSE_ERROR, SERVER_ERROR, error};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
@@ -57,12 +58,6 @@ const REQUEST_LINE_LIMIT: usize = framing::TO_EXTENSION_LIMIT + 4096;
 
 /// How many random bytes the secret holds.
 const SECRET_BYTES: usize = 32;
-
-/// JSON-RPC's code for a request the server could not act on.
-const SERVER_ERROR: i64 = -32000;
-
-/// JSON-RPC's code for a line that is not JSON.
-const PARSE_ERROR: i64 = -32700;
 
 /// Serves the extension whose origin Brave passed until the extension's port closes.
 ///
@@ -346,7 +341,7 @@ impl Relay {
                     served
                 }
                 Ok(Line::TooLong) => {
-                    let served = write_line(&writer, &too_large(request_id.value()));
+                    let served = write_line(&writer, &too_large(&request_id.value()));
                     request_id = RequestId::default();
                     served
                 }
@@ -379,26 +374,23 @@ impl Relay {
     /// cannot be sent. An error is a line to the peer that could not be written.
     fn forward(&self, peer: u64, writer: &Mutex<UnixStream>, line: &[u8]) -> io::Result<()> {
         let Ok(mut request) = serde_json::from_slice::<Value>(line) else {
-            return write_line(writer, &error(Value::Null, PARSE_ERROR, "not JSON".into()));
+            return write_line(writer, &error(&Value::Null, PARSE_ERROR, "not JSON"));
         };
         if !request.is_object() {
-            return write_line(
-                writer,
-                &error(Value::Null, PARSE_ERROR, "not a request".into()),
-            );
+            return write_line(writer, &error(&Value::Null, PARSE_ERROR, "not a request"));
         }
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         // An id as long as a message may be is kept on neither road, the line read whole or drained,
         // so a peer cannot hold that much in the host until a reply comes.
         let kept = serde_json::to_vec(&id).is_ok_and(|id| id.len() < framing::TO_EXTENSION_LIMIT);
         if !kept {
-            return write_line(writer, &too_large(Value::Null));
+            return write_line(writer, &too_large(&Value::Null));
         }
         let sent = self.next_id.fetch_add(1, Ordering::Relaxed);
         request["id"] = json!(sent);
         let message = serde_json::to_vec(&request).unwrap_or_default();
         if message.len() > framing::TO_EXTENSION_LIMIT {
-            return write_line(writer, &too_large(id));
+            return write_line(writer, &too_large(&id));
         }
 
         locked(&self.pending).insert(
@@ -413,7 +405,7 @@ impl Relay {
             locked(&self.pending).remove(&sent);
             return write_line(
                 writer,
-                &error(id, SERVER_ERROR, "the extension is not connected".into()),
+                &error(&id, SERVER_ERROR, "the extension is not connected"),
             );
         }
         Ok(())
@@ -547,17 +539,12 @@ impl RequestId {
     }
 }
 
-/// A JSON-RPC error reply.
-fn error(id: Value, code: i64, message: String) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
-}
-
 /// The reply to a request too large to send to the extension.
-fn too_large(id: Value) -> Value {
+fn too_large(id: &Value) -> Value {
     error(
         id,
         SERVER_ERROR,
-        format!(
+        &format!(
             "the request is over native messaging's limit of {} bytes and was not sent",
             framing::TO_EXTENSION_LIMIT
         ),

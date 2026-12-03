@@ -13,6 +13,7 @@ governs:
   - crates/browser/src/paths.rs
   - crates/browser/src/profile.rs
   - crates/browser/src/relay.rs
+  - crates/browser/src/rpc.rs
   - crates/browser/src/server.rs
   - crates/browser/src/tools.rs
   - crates/browser/src/uploads.rs
