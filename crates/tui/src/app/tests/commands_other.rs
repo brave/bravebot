@@ -1204,7 +1204,7 @@ fn a_file_the_running_turn_has_just_distrusted_is_refused_mid_turn() {
     handle_key(&mut session, key(KeyCode::Enter));
     assert_eq!(session.status, Status::Working);
 
-    let root = directory.parent().expect("the project root").to_path_buf();
+    let root = directory.parent().unwrap().to_path_buf();
     let mut turn_trust = bravebot_core::trust::TrustStore::new(&root);
     turn_trust.trust(".");
     turn_trust.distrust("prompts/ship.md");
@@ -1242,14 +1242,14 @@ fn a_fresh_session_at(
 ) {
     use bravebot_session::sessions;
 
-    let workspace = Workspace::new(root).expect("a workspace");
+    let workspace = Workspace::new(root).unwrap();
     let trust = TrustStore::new(root);
     let programs = TrustedPrograms::new();
     let mut session = Session::new("none");
     // CMD-17 looks nowhere at all where no home prompt directory is adopted, so an empty one is
     // given here: a test using this fixture is about the workspace directory alone.
     let home_prompts = root.join("home-prompts");
-    std::fs::create_dir_all(&home_prompts).expect("create");
+    std::fs::create_dir_all(&home_prompts).unwrap();
     session.adopt_prompt_files(Some(home_prompts));
     let rules = starting_rules(&mut session, &root.join("state"), workspace.root());
     let answers = Answers::opening(trust, programs, rules);
@@ -1270,10 +1270,10 @@ fn a_later_settle_with_a_distrusted_file_refuses_what_an_earlier_one_vouched_for
         return;
     }
     let root = crate::test_profile::project("bravebot-app-prompt-files-resettle");
-    std::fs::create_dir_all(&root).expect("create");
+    std::fs::create_dir_all(&root).unwrap();
     let prompts = root.join("prompts");
-    std::fs::create_dir_all(&prompts).expect("create");
-    std::fs::write(prompts.join("ship.md"), "Ship it\n").expect("write");
+    std::fs::create_dir_all(&prompts).unwrap();
+    std::fs::write(prompts.join("ship.md"), "Ship it\n").unwrap();
     let (workspace, mut session, mut stored, conversation, mut answers) = a_fresh_session_at(&root);
     answers.trust.trust(".");
     settled(
@@ -1310,10 +1310,10 @@ fn a_later_settle_at_a_changed_root_stops_reading_the_first_roots_file() {
     let first = crate::test_profile::project("bravebot-app-prompt-files-root-first");
     let second = crate::test_profile::project("bravebot-app-prompt-files-root-second");
     for root in [&first, &second] {
-        std::fs::create_dir_all(root).expect("create");
+        std::fs::create_dir_all(root).unwrap();
         let prompts = root.join("prompts");
-        std::fs::create_dir_all(&prompts).expect("create");
-        std::fs::write(prompts.join("ship.md"), "Ship it\n").expect("write");
+        std::fs::create_dir_all(&prompts).unwrap();
+        std::fs::write(prompts.join("ship.md"), "Ship it\n").unwrap();
     }
     let (mut workspace, mut session, mut stored, conversation, mut answers) =
         a_fresh_session_at(&first);
@@ -1326,7 +1326,7 @@ fn a_later_settle_at_a_changed_root_stops_reading_the_first_roots_file() {
         &answers,
     );
 
-    workspace = Workspace::new(&second).expect("a workspace");
+    workspace = Workspace::new(&second).unwrap();
     answers.trust = TrustStore::new(&second);
     settled(
         &mut session,
