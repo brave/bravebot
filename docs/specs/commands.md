@@ -1392,14 +1392,28 @@ seen it. Mid-turn the same press expands and does not queue.
 
 A `name` is ASCII letters, digits, `-` and `_`, so it cannot leave the directory or name a hidden
 file. A word the command table claims is never a name, so no file shadows a command or changes
-`/init the project` from a prompt (CMD-2). A first word with no file is a prompt as typed. Only the
-person's own directory is read, never a workspace's. Shell mode does not look anything up, nor does a
-row the person moved to in the list.
+`/init the project` from a prompt (CMD-2). A first word with no file is a prompt as typed. A
+project's own `<workspace>/prompts/name.md` is read too, but only where the trust map vouches for
+the `prompts` directory, the vouch a skill directory needs ([SKILL-4](skills.md#SKILL-4)): where it
+does not, the workspace directory is not read and a line naming a file only there is a prompt as
+typed, exactly as if no file named it. Where a name is in both directories, the workspace's file is
+used, a project's own shadowing the person's the way a project's own skill shadows a global one of
+the same name. Shell mode does not look anything up, nor does a row the person moved to in the
+list.
+
+The map is asked again about the file the lookup settled on, at the press that expands the line, and
+the file is read only where the map vouches for it and everything under it. A turn that writes
+untrusted bytes to `<workspace>/prompts/ship.md` leaves the vouch for the directory standing, so the
+vouch that named the directory is not the answer for the file. A file the map no longer vouches for
+is refused by name and path and nothing is sent, and the person's own file of the same name is not
+read in its place: a name that answered to the project does not quietly answer to somewhere else.
 
 A file that is not a regular file, not UTF-8, over 64 KiB, empty after its front matter, or whose
 text would begin with a command word is not used: the line stays as typed, a note says why, and
-nothing is sent. The last refusal keeps CMD-1: no command is carried out from text read out of a
-file.
+nothing is sent. The note names the file that was read, so a refusal of a project's own file names
+the path under the workspace and not the person's directory, and such a file is refused rather than
+falling through to the person's file of the same name. The last refusal keeps CMD-1: no command is
+carried out from text read out of a file.
 
 The `agent` and `model` keys each name a form the file fills, and each form is only a line or a
 picker until the person acts on it. An `agent: name` key of one word makes the box
@@ -1442,10 +1456,15 @@ without that look. A prompt file's `model` key also leaves the file's text in th
 the choice, which a `/model <name>` line has no room for.
 
 **Why.** A prompt used often should be a word, and the file is the person's own, so it is as trusted
-as their typing. Putting the text in the box before it is sent keeps what reaches the planner a line
-the person saw. Refusing a body that opens with a command, and not looking the name up in a
-directory listing, keep CMD-1 and CMD-7 whole. The `model` name only moves a cursor, so no model is
-put in force by a file, and `!` commands and `@` includes are not read from a file.
+as their typing. A project's own file is read the same way a project's own skill is: only where the
+trust map vouches for the directory, so a file nobody vouched for cannot reach the box by its name
+alone. The question is asked of the file at the press and not of the vouch that named the directory,
+because a turn can write to a file in a directory a person vouched for, and a vouch recorded before
+that write does not cover what the write put there. Putting the text in the box before it is sent
+keeps what reaches the planner a line the person saw. Refusing a body that opens with a command, and
+not looking the name up in a directory listing, keep CMD-1 and CMD-7 whole. The `model` name only
+moves a cursor, so no model is put in force by a file, and `!` commands and `@` includes are not
+read from a file.
 
 `verified-by: bravebot_tui::app::tests::commands_other::a_prompt_file_expands_into_the_box_and_is_sent_by_the_next_enter`
 `verified-by: bravebot_tui::app::tests::commands_other::a_slash_word_with_no_file_is_sent_as_typed`
@@ -1472,6 +1491,19 @@ put in force by a file, and `!` commands and `@` includes are not read from a fi
 `verified-by: bravebot_tui::prompt_files::a_name_a_command_claims_is_never_a_file`
 `verified-by: bravebot_tui::prompt_files::a_body_that_opens_with_a_command_is_refused`
 `verified-by: bravebot_tui::prompt_files::a_file_that_cannot_be_used_is_refused_rather_than_ignored`
+`verified-by: bravebot_tui::prompt_files::a_vouched_workspace_directory_is_read`
+`verified-by: bravebot_tui::prompt_files::a_name_in_both_directories_is_the_workspace_file`
+`verified-by: bravebot_tui::prompt_files::with_no_workspace_directory_the_name_is_looked_up_at_home_alone`
+`verified-by: bravebot_tui::prompt_files::workspace_directory_is_none_where_the_trust_map_does_not_vouch_for_it`
+`verified-by: bravebot_tui::prompt_files::workspace_directory_is_the_prompts_directory_once_vouched_for`
+`verified-by: bravebot_tui::prompt_files::a_file_the_map_no_longer_vouches_for_is_refused`
+`verified-by: bravebot_tui::prompt_files::a_distrusted_file_does_not_fall_through_to_the_home_file`
+`verified-by: bravebot_tui::app::tests::commands_other::a_workspace_prompt_file_expands_into_the_box`
+`verified-by: bravebot_tui::app::tests::commands_other::a_name_in_both_directories_expands_the_workspace_file`
+`verified-by: bravebot_tui::app::tests::commands_other::a_name_only_in_an_unadopted_workspace_directory_is_sent_as_typed`
+`verified-by: bravebot_tui::app::tests::commands_other::a_workspace_prompt_file_that_cannot_be_used_names_the_workspace_path`
+`verified-by: bravebot_tui::app::tests::commands_other::an_unusable_workspace_file_does_not_fall_through_to_the_home_file`
+`verified-by: bravebot_tui::app::tests::commands_other::a_workspace_file_the_map_no_longer_vouches_for_is_refused`
 `verified-by: bravebot_tui::command_table::model_takes_exactly_the_word_session_and_nothing_else`
 `verified-by: bravebot_tui::app::tests::commands_other::model_session_asks_for_the_picker_in_the_this_session_scope`
 `verified-by: bravebot_tui::app::tests::commands_other::the_bare_model_command_opens_the_picker_and_marks_nothing`

@@ -586,6 +586,10 @@ pub struct Session {
     pub(crate) away: crate::away::Away,
     /// The person's own prompt-file directory (CMD-17), or `None` where nothing reads one.
     prompt_files: Option<std::path::PathBuf>,
+    /// A project's own prompt-file directory, where the trust map vouches for it, with the map in
+    /// force for the files in it (CMD-17), or `None` where it does not and the person's own
+    /// directory is read alone.
+    workspace_prompt_files: Option<crate::prompt_files::Project>,
     /// The model a prompt file named, until the loop opens the model picker on it (CMD-17).
     model_to_offer: Option<String>,
     /// What the info panel says this session is.
@@ -1470,6 +1474,7 @@ impl Session {
             caffeinate: Default::default(),
             away: Default::default(),
             prompt_files: None,
+            workspace_prompt_files: None,
             model_to_offer: None,
             identity: Identity::default(),
             repository: None,
@@ -2485,16 +2490,31 @@ impl Session {
         let Some(directory) = self.prompt_files.clone() else {
             return false;
         };
+        // `workspace_prompt_files` is the clone `settle_workspace_prompt_files` took on the pass
+        // before this one, which while a turn runs may be the pass before the turn started: the
+        // loop settles it between frames, and a running turn does not reach that point until it
+        // ends. The turn's own map, `turn_files`, is live for as long as the turn is, so asking it
+        // instead answers for a file the turn has just written untrusted bytes to, rather than for
+        // the file as the map read it before the turn began.
+        let project =
+            self.workspace_prompt_files
+                .clone()
+                .map(|project| match self.turn_files.as_ref() {
+                    Some(turn_files) => project.with_trust(turn_files.snapshot()),
+                    None => project,
+                });
         if self.completion != 0 {
             return false;
         }
         let line = self.unfolded(self.input.trim());
-        let (text, model) = match expand(&directory, &line) {
+        let (text, model) = match expand(&directory, project.as_ref(), &line) {
             Expansion::NotOne => return false,
             Expansion::Expanded(text) => (text, None),
             Expansion::ExpandedForModel { text, model } => (text, Some(model)),
-            Expansion::Refused { name, why } => {
-                let path = directory.join(format!("{name}.md")).display().to_string();
+            // `path` is the file the lookup settled on, so a note about a project's own file names
+            // it and not the person's file of the same name.
+            Expansion::Refused { name, path, why } => {
+                let path = path.display().to_string();
                 self.note(match why {
                     Why::Unreadable => t!(prompt_file_unreadable, name = name, path = path),
                     Why::TooLarge => t!(prompt_file_too_large, name = name, path = path),
@@ -2510,6 +2530,9 @@ impl Session {
                     }
                     Why::BeginsWithACommand => {
                         t!(prompt_file_begins_with_a_command, name = name, path = path)
+                    }
+                    Why::NotVouchedFor => {
+                        t!(prompt_file_not_vouched_for, name = name, path = path)
                     }
                 });
                 return true;
@@ -2529,7 +2552,15 @@ impl Session {
                 .next()
                 .unwrap_or_default()
                 .to_string();
-            let path = directory.join(format!("{name}.md")).display().to_string();
+            // The project's file where the text came from one, as the refusals above name it: a
+            // file there the map no longer vouches for was refused before the text was read, so
+            // one that is there is the file this line was answered from.
+            let file = format!("{name}.md");
+            let path = project
+                .and_then(|project| project.file_named(&file))
+                .unwrap_or_else(|| directory.join(&file))
+                .display()
+                .to_string();
             self.note(t!(
                 prompt_file_begins_with_a_command,
                 name = name,

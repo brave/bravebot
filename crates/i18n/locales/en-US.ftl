@@ -5538,6 +5538,11 @@ prompt-file-agent-and-model =
     /{ $name } is a prompt file that names both an agent and a model, and the box holds one form, so the line was not sent: { $path }
 prompt-file-begins-with-a-command =
     /{ $name } is a prompt file that begins with a command, which a file may not start, so the line was not sent: { $path }
+# A prompt file in a project's own prompts directory that the trust map no longer vouches for,
+# which is what a turn writing untrusted bytes to it leaves. Your own file of the same name is not
+# read in its place, so the note says the line was not sent rather than naming a second file.
+prompt-file-not-vouched-for =
+    /{ $name } is a prompt file of this project that nothing vouches for, so the line was not sent: { $path }
 paste-folded = { $lines ->
     [one] [Pasted text #{ $number } +{ $lines } line]
    *[other] [Pasted text #{ $number } +{ $lines } lines]

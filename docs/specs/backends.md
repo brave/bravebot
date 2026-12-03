@@ -3915,7 +3915,11 @@ the same model sent its thinking throughout: the longest gap was 6.0 seconds in 
 wrote 2,016 tokens in 24.1 seconds with the ask and 1,949 in 25.0 without, and without it opened the
 reply only after 11.5 seconds of silence, with an empty block where the thinking would have been. A
 round that sends back a tool call without the thinking before it is answered, so the thinking read
-past costs the next round nothing. Streamed only, because a whole reply arrives at once however it
+past costs the next round nothing. The field carries a `type` because the service requires one and
+refuses the field without it with `thinking.type: Field required`, which the concession path reads
+as a model that will not show its thinking and then remembers for thirty days. `enabled` is refused
+on these models in favour of `adaptive` with `output_config.effort`. Streamed only, because a whole
+reply arrives at once however it
 was thought.
 
 The ask names the type because a field naming only the display is refused by Claude Sonnet 5.5.
