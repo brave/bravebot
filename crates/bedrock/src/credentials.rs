@@ -1976,6 +1976,7 @@ mod tests {
                 ])
                 .unwrap(),
             )
+            // The environment was cleared above, so BRAVEBOT_HOME is not inherited.
             .env("HOME", &home)
             .env("AWS_EC2_METADATA_DISABLED", "true")
             .env("AWS_DEFAULT_REGION", "us-east-1")
@@ -2027,6 +2028,7 @@ mod tests {
                     tree.join(".aws/config"),
                     process("profile p", "planted-ran"),
                 );
+                // The environment was cleared above, so BRAVEBOT_HOME is not inherited.
                 command.env("HOME", tree).args(export);
             }
             Some("PAGER" | "MANPAGER") => {
