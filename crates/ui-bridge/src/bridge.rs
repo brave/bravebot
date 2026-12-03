@@ -646,6 +646,7 @@ impl Bridge {
             "manifest.reply" => self.reply_decision(request, Reply::Manifest),
             "exposure.reply" => self.reply_decision(request, Reply::Exposure),
             "host.reply" => self.reply_decision(request, Reply::Host),
+            "plugin-hook.reply" => self.reply_decision(request, Reply::PluginHook),
             "mcp-server.reply" => self.deliver(
                 request,
                 Reply::McpServer(wire::start_answer(
@@ -6036,19 +6037,47 @@ fn work(work: Work) {
         .publishing(published.exchange_slot())
         .watching_mode(permission_mode.clone());
 
+    // Whether this session's answerers can draw a line asked to run with no sandbox, which decides
+    // whether the planner is pointed at the `unconfined` argument (SANDBOX-29).
+    let asks_about_unconfined = answerers.draws_unconfined_runs();
+    let mut confirmer = BridgeConfirmer::new(
+        emitter.clone(),
+        &session,
+        pending,
+        answers,
+        Arc::clone(&state.question_ids),
+        cancel.clone(),
+    )
+    .answerable_by(answerers)
+    .remembering(Arc::clone(&state.question_answers))
+    .taking_interjections(interjections)
+    .watched_by(scope_watch)
+    .answered_locally_by(locally)
+    // A plugin's hook is asked about in a desktop session alone (HOOK-11). An editor is another
+    // front end, and the confirmer refuses a local host's session, whose answerers are named.
+    .asking_about_hooks(front_end == bravebot_agent::FrontEnd::Desktop);
+
     // The session begins with its first turn (HOOK-10), here on the worker so the request that
     // sent the turn is answered at once, and before anything else the turn does, so a hook that
     // starts something the turn uses has started it. Said as a running hook while it holds the
-    // turn (HOOK-9), and what goes wrong is carried by the notices of this turn's end.
+    // turn (HOOK-9), and what goes wrong is carried by the notices of this turn's end. Where the
+    // confirmer can ask about a plugin's hooks, the moments keep the session's answers about them,
+    // so a plugin's `session-started` hook is asked about here (HOOK-11). Elsewhere they read no
+    // plugin hook and fire only the person's own.
+    let account = state.account.clone();
     let session_began = state
         .moments
         .get_or_insert_with(|| {
-            bravebot_agent::hooks::SessionMoments::read(
+            let mut moments = bravebot_agent::hooks::SessionMoments::read(
                 bravebot_agent::home::directory().as_deref(),
                 &project,
-            )
+            );
+            if bravebot_agent::confirm::Confirmer::can_ask_about_a_hook(&confirmer) {
+                moments.keep_answers(account);
+            }
+            moments
         })
-        .started_watched(&mut |edge| match edge {
+        .started_asking_watched(&mut confirmer, &mut |edge| match edge {
             bravebot_agent::hooks::Watch::Starting { moment, program } => {
                 reporter.hook_started(moment, program.to_string())
             }
@@ -6068,22 +6097,6 @@ fn work(work: Work) {
         ));
     }
     let held_by_looking = state.looking.as_ref().map(crate::looking::Looking::handle);
-    // Whether this session's answerers can draw a line asked to run with no sandbox, which decides
-    // whether the planner is pointed at the `unconfined` argument (SANDBOX-29).
-    let asks_about_unconfined = answerers.draws_unconfined_runs();
-    let mut confirmer = BridgeConfirmer::new(
-        emitter.clone(),
-        &session,
-        pending,
-        answers,
-        Arc::clone(&state.question_ids),
-        cancel.clone(),
-    )
-    .answerable_by(answerers)
-    .remembering(Arc::clone(&state.question_answers))
-    .taking_interjections(interjections)
-    .watched_by(scope_watch)
-    .answered_locally_by(locally);
 
     // The session's MCP servers (SERVERS-9), started by its first turn or first plan run and held
     // until it closes. Here rather than when the session opened, so that the questions about them

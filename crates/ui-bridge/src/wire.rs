@@ -24,9 +24,9 @@
 
 use bravebot_agent::PermissionMode;
 use bravebot_agent::confirm::{
-    CallDecision, Decision, ExposureRequest, FetchRequest, HostRequest, Intent, ManifestRequest,
-    McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest, ServerRequest,
-    ToolListRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
+    CallDecision, Decision, ExposureRequest, FetchRequest, HookRequest, HostRequest, Intent,
+    ManifestRequest, McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest,
+    ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
 };
 use bravebot_agent::conversation::{Address, Composed, Said};
 use bravebot_agent::diff::Change;
@@ -1187,6 +1187,36 @@ pub fn host_request(id: u64, request: &HostRequest) -> Value {
     json!({
         "request": id,
         "hosts": request.hosts,
+    })
+}
+
+/// A hook a plugin carries, about to run for the first time in this session (HOOK-11).
+///
+/// `plugin` and each word of `argv` are the plugin's text, so a front end draws them as text behind
+/// a marker. They are display copies with each character that draws as nothing written out, and
+/// `hidden` and `hiddenNote` count those and say so (PROMPT-13). `argv` holds one entry for each
+/// word. `moment` is the driver's word. `records` says whether a yes is saved or lasts until the
+/// session ends.
+pub fn plugin_hook_request(id: u64, request: &HookRequest) -> Value {
+    use bravebot_agent::confirm::printable_spelled;
+    let argv: Vec<String> = request
+        .argv
+        .iter()
+        .map(|word| printable_spelled(word))
+        .collect();
+    json!({
+        "request": id,
+        "plugin": printable_spelled(&request.plugin),
+        "moment": request.moment,
+        "argv": argv,
+        "records": request.records,
+        "hidden": request.hidden(),
+        "hiddenNote": bravebot_approval::hook_hidden_note(&bravebot_approval::Hook {
+            plugin: &request.plugin,
+            moment: request.moment,
+            argv: &request.argv,
+            records: request.records,
+        }),
     })
 }
 

@@ -29,7 +29,7 @@ const SMALL = { width: 900, height: 560 }
 const WIDER = { width: 1000, height: 560 }
 
 // A window under another stops drawing frames, and the card measures nothing without them.
-const { app, page, errors } = await launchMocked({ profile, args: ['--disable-backgrounding-occluded-windows'] })
+const { app, page, errors } = await launchMocked({ profile, x11: true, args: ['--disable-backgrounding-occluded-windows'] })
 try {
   await app.evaluate(({ ipcMain, BrowserWindow }, { directory, id, info, models, opened }) => {
     const now = Math.floor(Date.now() / 1000)

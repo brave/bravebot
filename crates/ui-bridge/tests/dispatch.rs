@@ -424,6 +424,30 @@ fn a_host_answer_for_no_waiting_question_is_refused_as_an_answer_to_nothing() {
     );
 }
 
+/// `plugin-hook.reply` is a method the bridge routes, and with no hook question waiting it answers
+/// nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plugin_hook_answer_for_no_waiting_question_is_refused_as_an_answer_to_nothing() {
+    let (mut bridge, _) = harness();
+    let opened = call(
+        &mut bridge,
+        "session.new",
+        json!({ "directory": std::env::temp_dir().display().to_string() }),
+    )
+    .expect("opens");
+    let handle = opened["session"].as_str().expect("a handle").to_string();
+
+    assert_eq!(
+        call(
+            &mut bridge,
+            "plugin-hook.reply",
+            json!({ "session": &handle, "request": 1, "decision": "approve" })
+        ),
+        Err(ErrorCode::NoSuchRequest)
+    );
+}
+
 /// Cancelling something that is not running is not an error: a turn can finish between
 /// the key being pressed and the request arriving.
 #[test]

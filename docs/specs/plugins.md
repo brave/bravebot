@@ -412,6 +412,11 @@ the script changed.
 `verified-by: bravebot_agent::plugin_hooks::where_nobody_can_be_asked_no_plugin_hook_fires`
 `verified-by: bravebot_agent::plugin_hooks::a_script_edited_after_a_yes_stops_the_hook_and_names_the_plugin_once`
 `verified-by: bravebot_agent::plugin_hooks::a_tree_that_differs_is_not_asked_about`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_yes_in_the_window_runs_the_hook_and_saves_one_line_a_later_session_finds`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_no_in_the_window_runs_nothing_and_is_asked_again_in_a_new_session`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_changed_plugin_file_gives_the_window_one_notice_and_no_question`
+`verified-by: bravebot_ui_bridge::plugin_hooks::an_editor_over_acp_runs_no_plugin_hook_even_with_a_saved_yes`
+`verified-by: bravebot_ui_bridge::plugin_hooks::the_local_host_runs_no_plugin_hook_even_with_a_saved_yes`
 `verified-by: bravebot_approval::lib::the_hook_question_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
 `verified-by: bravebot_cli::plain::a_plugin_hook_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
 `verified-by: bravebot_tui::confirm::hook::the_question_writes_out_characters_that_draw_as_nothing_and_counts_them`
@@ -700,9 +705,6 @@ work lands, in the same commit as the code.
 
 - The desktop Plugins page has no open session, so it checks shadowing against the home sources
   alone. A project skill that would shadow a plugin skill is not marked there, and the sheet says so.
-- A plugin installed from the desktop keeps its hooks silent in desktop sessions, because the desktop
-  cannot approve a plugin hook ([HOOK-11](hooks.md#HOOK-11)). The sheet says so beside a plugin that
-  carries hooks.
 - A person installing a plugin sees a long listing. The listing is the protection, and a short one would
   be the plugin's own summary.
 - A plugin cannot ship a permission rule, so the readme of a plugin that wants a command allowed has to
@@ -736,9 +738,9 @@ work lands, in the same commit as the code.
   `.<name>.previous`, which the next update puts back before it begins. A failure after the withdrawal
   leaves the old plugin working and asking again for its hooks and servers.
 - A plugin hook that fires only on `session-ended` or `prompt-shown` fires only after an earlier yes,
-  a `file-changed` question waits while the person has a draft, and the desktop interface, an editor
-  over ACP and the local host cannot approve a plugin hook, so none runs there
-  ([HOOK-11](hooks.md#HOOK-11)).
+  a `file-changed` question waits while the person has a draft, and an editor over ACP and the local
+  host cannot approve a plugin hook, so none runs there. A desktop session fires no plugin hook on
+  `file-changed` ([HOOK-11](hooks.md#HOOK-11)).
 - A plugin's server is not moved when its host redirects ([SERVERS-27](mcp-servers.md#SERVERS-27)).
 - `bravebot doctor` says whether OpenShell can start the servers declared for it from `mcp.json` alone,
   so a server a plugin carries that declares the OpenShell backend is not reported there

@@ -543,6 +543,9 @@ A check is announced the same way, for the same reason.
 `verified-by: bravebot_tui::app::tests::loops_and_goals::a_hook_running_after_a_summary_is_named_and_its_trouble_said`
 `verified-by: bravebot_agent::hooks::a_session_start_hook_is_announced_once_however_often_it_is_asked`
 `verified-by: bravebot_ui_bridge::session_hooks::a_start_hook_holding_the_first_turn_is_announced_while_it_runs`
+`verified-by: bravebot_agent::plugin_hooks::a_watched_session_start_asks_before_it_announces_any_hook`
+`verified-by: bravebot_agent::plugin_hooks::a_no_at_a_watched_session_start_runs_and_announces_nothing_of_the_plugin`
+`verified-by: bravebot_agent::plugin_hooks::a_watched_session_start_with_no_answers_kept_announces_only_the_persons_own_hook`
 
 `prompt-shown` is the exception to the first sentence: it fires from the confirmer, which has no
 display to hand, and a running status drawn over the prompt it precedes would be gone before the
@@ -682,20 +685,21 @@ Installing a plugin approves none of its hooks. Before a hook of a plugin first 
 names the plugin, the moment and every word of the argv as it will run, drawn behind the margin
 untrusted text is drawn behind. Each character that draws as nothing (a bidirectional control, a
 zero-width character, a tag character) in the plugin's name or in a word is written out as
-`‹U+XXXX›`, in the terminal and in a session in lines alike, and a sentence above the rows says how
+`‹U+XXXX›`, in the terminal, in a session in lines and in the desktop window alike, and a sentence above the rows says how
 many were written out and that the hook starts with them as they are
 ([PROMPT-13](prompting.md#PROMPT-13)). An argv with none has no such sentence. The digest and the
 program that runs are over the words as the plugin wrote them. It is asked at the first moment the
-hook would fire, in a session a person is watching, and at most once in a session. A `y` is the
-only yes. It fires the hook and is
-recorded as one line in `~/.bravebot/hooks-approved`: a digest of the plugin's name, the moment, the
+hook would fire, in a session a person is watching, and at most once in a session. A `y` in the
+terminal or in lines, and on the desktop window's card **Allow and save**, or **Allow for this
+conversation** where a yes is not written down, is the only yes. It fires the hook and is recorded as one line in `~/.bravebot/hooks-approved`: a digest of the plugin's name, the moment, the
 expanded argv and the digest of the plugin's directory recorded at install, followed by the plugin's
-name. A later session that finds the line asks nothing. A no, and any other key, records nothing,
+name. A later session that finds the line, in the terminal or on the desktop, asks nothing. A no,
+any other key, and a question ended by stopping the turn or closing the session record nothing,
 the hook does not fire and the question is asked again in a later session. Where nobody can be
 asked, the hook does not fire. The person's own hooks in `hooks.json` are never asked about.
 
 No permission mode answers the question, bypassing included, and no rule or setting does: only a
-person's `y` approves a hook. An incognito session asks it and does not write the line, says so in
+person's yes approves a hook. An incognito session asks it and does not write the line, says so in
 the question, and keeps the yes until the session ends.
 
 The digest is the one the line above states: the plugin's name, the moment, the expanded argv and the
@@ -704,17 +708,20 @@ and argv share one yes, and the tree digest pins the set of hooks and every fiel
 
 | Moment | A plugin's hook |
 |---|---|
-| `turn-started`, `turn-finished`, `checkout-made`, `tool-finished`, `compacted` | asked at its first firing, then fires after a yes |
+| `turn-started`, `turn-finished`, `checkout-made`, `tool-finished`, `compacted` | asked at its first firing, then fires after a yes. A desktop session asks too |
 | `prompt-shown` | fires only where an earlier answer was yes. It fires while another question is on screen and puts none |
-| `session-started` | asked after the opening screen is drawn in the full-screen interface, and before the first prompt in a session in lines, then fires after a yes |
-| `session-ended` | fires only where an earlier answer was yes, in this session or recorded. It is never asked, since the interface is being left |
+| `session-started` | asked after the opening screen is drawn in the full-screen interface, and before the first prompt in a session in lines, then fires after a yes. A desktop session asks as its first turn begins, before the turn sends anything |
+| `session-ended` | fires only where an earlier answer was yes, in this session or recorded. It is never asked, since the interface is being left or the desktop session is being closed |
 | `file-changed` | in the full-screen interface alone, asked at the first change that would run the entry. An entry whose `path` is empty, absolute, holds `..` or has a drive prefix is not watched and says nothing; the person's own entries are not held to this. The question waits while the input box holds a draft or the Sessions screen is open, so a key typed for something else is not taken as the answer |
 
-A one-shot run, the desktop interface, an editor over ACP and the local host fire no hook of a plugin
-at any moment, since none of them can put the question. A session in lines asks about a plugin's
-hooks, but the `file-changed` entries it looks at are the person's own alone, so a plugin's
-`file-changed` entry fires in the full-screen interface only (HOOK-2). A session started with
-`--safe` reads none.
+A one-shot run, an editor over ACP and the local host fire no hook of a plugin at any moment, even
+with a yes recorded, since none of them can put the question. A desktop session puts it as a card in
+the conversation, during a turn. The bridge puts it only where its front end is the desktop and one
+client answers every question. The first condition leaves out an editor, and the second leaves out
+the local host. A phone is shown a placeholder for the card and cannot answer it. A session in lines
+and a desktop session ask about a plugin's hooks, but the `file-changed` entries they look at are the
+person's own alone, so a plugin's `file-changed` entry fires in the full-screen interface only
+(HOOK-2). A session started with `--safe` reads none.
 
 Before a hook of a plugin fires, the plugin's directory is hashed again and compared with the digest
 recorded at install, and that comes before the question and before any earlier yes is honoured. A
@@ -832,7 +839,20 @@ another moment.
 `verified-by: bravebot_cli::running::a_one_shot_run_fires_no_plugin_hook_even_one_the_person_said_yes_to`
 `verified-by: bravebot_tui::session_moments_tests::a_plugin_hook_at_the_start_is_asked_after_the_screen_is_up_and_runs_after_the_yes`
 `verified-by: bravebot_tui::session_moments_tests::a_plugin_question_is_put_only_with_an_empty_box_and_no_sessions_screen`
-`verified-by: by-construction (a session started with --safe reads no plugin hook because the reader of plugin hooks in crates/agent/src/plugin_hooks.rs returns none while the safe flag is engaged, and the desktop interface, ACP and the local host fire none because their confirmers take the default of the confirmer trait, which says nobody can be asked about a hook)`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_yes_in_the_window_runs_the_hook_and_saves_one_line_a_later_session_finds`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_no_in_the_window_runs_nothing_and_is_asked_again_in_a_new_session`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_changed_plugin_file_gives_the_window_one_notice_and_no_question`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_tool_finished_and_a_turn_finished_hook_each_ask_the_window_and_run_after_a_yes`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_prompt_shown_hook_runs_in_the_window_only_with_an_earlier_yes_and_never_asks`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_session_started_hook_asks_before_the_turn_sends_anything_and_is_announced_after_the_yes`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_no_or_a_stop_at_session_started_runs_nothing_and_is_asked_again_in_a_new_session`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_session_ended_hook_runs_in_a_desktop_session_only_with_an_earlier_yes_and_never_asks`
+`verified-by: bravebot_ui_bridge::plugin_hooks::an_editor_over_acp_runs_no_plugin_hook_even_with_a_saved_yes`
+`verified-by: bravebot_ui_bridge::plugin_hooks::the_local_host_runs_no_plugin_hook_even_with_a_saved_yes`
+`verified-by: bravebot_ui_bridge::answering_tests::a_plugin_hook_is_asked_about_only_by_a_session_that_asks_and_one_client_that_answers_all`
+`verified-by: bravebot_ui_bridge::refusal::a_plugin_hook_is_put_to_the_window_and_only_its_own_yes_approves_it`
+`verified-by: bravebot_ui_bridge::refusal::a_waiting_plugin_hook_is_refused_by_a_close_and_by_a_cancel`
+`verified-by: by-construction (a session started with --safe reads no plugin hook because the reader of plugin hooks in crates/agent/src/plugin_hooks.rs returns none while the safe flag is engaged)`
 
 ## The file
 
@@ -970,10 +990,12 @@ another moment.
   only with an empty input box and no Sessions screen open, so a key typed into a draft is never the
   answer. The run of that entry is delayed until the box is empty or the interface is left, and a
   question the interface leaves unanswered is a no that records nothing.
-- **The desktop interface, an editor over ACP and the local host cannot approve a plugin hook, so
-  none runs there.** Their confirmers cannot put the question (HOOK-11). A person who wants a
-  plugin's hooks in one of them answers in the full-screen interface or in lines first, which records
-  the yes for every later session that finds the plugin unchanged.
+- **An editor over ACP and the local host cannot approve a plugin hook, so none runs there.** Neither
+  puts the question, and a yes recorded elsewhere does not make one run (HOOK-11).
+- **A desktop session fires no `file-changed` hook of a plugin.** A file can change while no turn is
+  running, and the bridge can ask only while one is (HOOK-11).
+- **A plugin's `session-started` question in a desktop session holds the first turn until it is
+  answered.** Stopping the turn is a no, and the session does not ask about the hook again.
 - **The plugin hooks file's dropped entries are counted in the install listing and not shown.** The
   reader leaves out an entry it cannot use (HOOK-7), and the install prompt says how many it passed
   over and not what they said, since a dropped entry's text is not carried anywhere.

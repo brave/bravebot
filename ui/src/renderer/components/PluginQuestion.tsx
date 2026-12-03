@@ -385,7 +385,7 @@ function WhatYesDoes({ verb, hooks, homeSourcesOnly }: { verb: string; hooks: bo
       <p>
         A yes {verb} every part listed. It does not make a hook run or a server reachable: each asks you on its first use.
       </p>
-      {hooks && <p data-test="plugin-hooks-note">Plugin hooks run only in terminal sessions. Conversations in this app do not run them.</p>}
+      {hooks && <p data-test="plugin-hooks-note">A file-changed hook does not run in this app.</p>}
       {homeSourcesOnly && <p>Shadowing was checked against the skills and definitions in your home directory only, not those of a project.</p>}
     </div>
   )
