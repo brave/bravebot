@@ -103,6 +103,12 @@ export function sanitised(method: string, params: unknown): Record<string, unkno
     const { directories: _directories, ...rest } = held
     return rest
   }
+  // A chat's agent is read for a session and picked by name (ADDRESS-3), and nothing else crosses.
+  // Without `name` the bridge only reads, and a `null` one drops the pick, so a name the window did
+  // not send is left out.
+  if (method === 'session.agent') {
+    return held.name === undefined ? { session: held.session } : { session: held.session, name: held.name }
+  }
   // The folders are listed for a session and one is closed by the name the agent listed it under.
   if (method === 'session.folders.list') return { session: held.session }
   // A session's loops are listed by its handle, and nothing else crosses.

@@ -571,6 +571,30 @@ export interface SessionVariant {
   variant: string | null
 }
 
+/** Where the definition a chat stands under came from. */
+export type AgentSource = 'bot' | 'chosen' | 'recorded' | 'setting'
+
+/**
+ * `session.agent`'s params (ADDRESS-3). Without `name` the call only reads. `null` drops the pick,
+ * and a name picks the definition every turn of the chat is addressed to.
+ */
+export interface SessionAgentParams {
+  session: string
+  name?: string | null
+}
+
+/**
+ * `session.agent`'s answer: the name the chat stands under, or before its first turn the name that
+ * turn would be settled from; where the name came from; the names that can be picked; and whether a
+ * turn has settled the definition.
+ */
+export interface SessionAgent {
+  definition: string | null
+  source: AgentSource | null
+  offered: string[]
+  fixed: boolean
+}
+
 export function nextPermissionMode(mode: PermissionMode): PermissionMode {
   return PERMISSION_MODES[(PERMISSION_MODES.indexOf(mode) + 1) % PERMISSION_MODES.length]!
 }
@@ -1429,7 +1453,7 @@ export interface EventMap {
   /** The session's permission mode changed while a turn ran, for example when a plan was approved (MODE-14). */
   'session.mode': { permissionMode: PermissionMode }
   /** A turn settled the definition the session stands under (ADDRESS-3). `definition` and `source` are `null` where the one it named is gone. `notice` says which, in the bridge's words. */
-  'session.agent': { definition: string | null; source: 'bot' | 'chosen' | 'recorded' | 'setting' | null; notice: string }
+  'session.agent': { definition: string | null; source: AgentSource | null; notice: string }
   /** The planner has read the oldest line sent with `turn.interject`. `prompt` is the words it was given. */
   'turn.interjected': { prompt: string }
   /**

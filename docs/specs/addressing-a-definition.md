@@ -90,8 +90,8 @@ definition for one turn, as a `/agent` line does ([ADDRESS-2](#ADDRESS-2),
 [ADDRESS-3](#ADDRESS-3)). A session whose record names a definition works under it on the desktop as
 it does in the terminal ([ADDRESS-3](#ADDRESS-3)), and one whose record names none works under the
 `agent` setting's ([ADDRESS-13](#ADDRESS-13)). The bridge's `session.agent` picks a definition for a
-session before its first turn ([ADDRESS-3](#ADDRESS-3)). No control in the desktop window calls it
-yet.
+session before its first turn ([ADDRESS-3](#ADDRESS-3)). The main process lets the window
+call it, and no control in the window does yet.
 
 ## The comparison, and what it is worth
 
@@ -262,6 +262,9 @@ replaces the recorded name, as `--agent` on a resume does, and the record then c
 A pick dropped before the first turn leaves the recorded name in force. A pick that no turn was sent
 under is not recorded. Definitions whose name is not a slug are not listed to pick. The method is not
 offered to a client of the host or to a paired device ([HOST-3](local-host.md#HOST-3)).
+The main process forwards only `session` and `name` from a window's request. In a bot's
+conversation, and for a session it knows no folder for, it refuses a pick or a dropped pick before
+asking the bridge.
 
 [MEMORY-10](definition-memory.md#MEMORY-10) adds a second source: a
 turn in a desktop bot's conversation addresses that bot's definition. The name comes from the
@@ -313,6 +316,7 @@ starts.
 `verified-by: bravebot_ui_bridge::mentions_running_tests::an_agent_is_not_picked_or_cleared_while_a_turn_runs`
 `verified-by: bravebot_ui_bridge::mentions_running_tests::reading_the_sessions_agent_does_not_wait_for_a_turn_holding_the_session`
 `verified-by: bravebot_ui_bridge::allowlist::a_method_the_host_does_not_name_is_refused_whether_or_not_the_bridge_has_it`
+`verified-by: by-construction (the desktop's main process is not a crate this workspace compiles; ui/scripts/agent-picker.test.mjs holds refusedAgentPick to refusing a pick in a bot's chat and for a session with no known folder, and the request handler to calling it before forwarding; ui/scripts/sanitise.test.mjs holds session.agent to forwarding session and name alone; make check-ui runs both)`
 `verified-by: bravebot_ui_bridge::addressing::an_address_to_a_definition_that_is_no_bot_runs_under_it_for_one_turn`
 `verified-by: bravebot_ui_bridge::addressing::an_address_naming_nothing_resolved_sends_nothing_and_names_it`
 `verified-by: by-construction (the desktop's main process is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds sendAddressedTurn, given a fake request, to sending turn.send with address only for a name among the definition rows mentions.offer returned, to keeping a host bot's definition standing beside the pick, to sending nothing and returning no_such_definition, listing the definitions a bare @ offers, for a name absent from them or present only as a file row, to returning needs_a_task for an empty prompt and bad_request for a name that is not a slug; ui/scripts/sanitise.test.mjs holds address sent by a window on turn.send to being stripped; ui/scripts/addressing.test.mjs holds route to queueing a line with a definition picked while a turn runs; make check-ui runs both)`
