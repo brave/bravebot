@@ -371,7 +371,7 @@ check-reviewdog-full: check-reviewdog-selftest
 #
 # `install --frozen-lockfile --lockfile-only` fails when a lockfile does not satisfy its
 # package.json and fetches nothing. contrib/check-pnpm-lockfiles.py then holds each lockfile's
-# sources to the registry and the one git dependency its manifest names.
+# sources to the registry.
 #
 # The npm tests are the only thing in this tree that runs any of docs/specs/releases.md as
 # code: they call the origin the package script composes with an environment set against it,
