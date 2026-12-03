@@ -13,7 +13,9 @@ governs:
   - crates/session/src/store.rs
   - crates/update/src/lib.rs
   - crates/session/src/sessions.rs
+  - crates/session/src/jobs.rs
   - crates/session/src/retention.rs
+  - crates/browser/src/install.rs
   - crates/agent/src/findings.rs
   - crates/skus/src/store.rs
   - crates/skus/src/chatgpt/account.rs
@@ -137,23 +139,26 @@ the same mode, because what it holds is what the record holds.
 A file that is replaced by the writers named here is written to a temporary file beside it and
 renamed over it: the agent's helpers, the sign-ins and the credential files of the crate that holds
 them, the approval files the configuration crate rewrites when a plugin's answers are withdrawn, a
-plugin's record, and a session's record, whose temporary is named for the session. Three other
-writers are not covered by what follows and are listed under Known costs. The temporary file is
-created exclusively (`O_CREAT | O_EXCL`; `CREATE_NEW` on Windows, in the one open that also
+plugin's record, a session's record, whose temporary is named for the session, the roster entry of a
+background session (`state.json` in its directory under `jobs/`), and the update-check cache. The
+browser relay's installer stages its host manifest the same way in the browser's manifest
+directory, which is outside the state directory. One writer is not covered by what follows and is
+listed under Known costs. The temporary file is created exclusively (`O_CREAT | O_EXCL`; `CREATE_NEW` on Windows, in the one open that also
 grants the file to one account, so there is no interval between the creation and the grant in
 which the name could be replaced), so a name that is taken, a link included and one that leads to nothing, makes the attempt fail and
 is never written through. Its name has a component of 32 hexadecimal digits that a process which
 has only the process number and a guess at the count cannot name before the file is made. The
 agent's helper takes it from two hashes under keys the operating system supplied, over a counter,
-the clock and the process number, and the crate holding the sign-ins takes it from the operating
-system's random source. A taken name is replaced by another a bounded number of times, and then
+the clock and the process number, and the crate holding the sign-ins and the browser relay take it
+from the operating system's random source. A taken name is replaced by another a bounded number of times, and then
 the write fails. A temporary that a failed write or rename leaves is removed. A program a stage
 runs may be able to write into the directory, and a name made from the process number, a counter
 or a fixed word, which `/proc` or this specification shows, would let it plant a link there and
 have the write truncate any file this account can write. The crates that cannot call the agent's
 helper ([layering.md](layering.md)) each hold their own creation of the temporary, and each is
 pinned by its own tests below. The file replaced keeps the permissions it had where the writer
-says so (the `plugin` lines of `mcp-approved`), and is otherwise 0600 on Unix.
+says so (the `plugin` lines of `mcp-approved`), and is otherwise 0600 on Unix, except the browser's
+host manifest, which Brave has to read and which takes the mode the umask gives a new file.
 
 The file of a session's record has the name `<id>.<32 hexadecimal digits>.tmp` while it is being
 written. The removal of a session and the sweep of [STATE-4](#STATE-4) recognise that name, and the
@@ -188,6 +193,12 @@ one of the form `<id>.tmp` that an older build left, by reading the name alone.
 `verified-by: bravebot_session::sessions::a_save_is_not_written_through_a_link_at_the_old_temporary_name`
 `verified-by: bravebot_session::sessions::an_amendment_is_not_written_through_a_link_at_the_old_temporary_name`
 `verified-by: bravebot_session::sessions::a_stored_rename_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_session::jobs::an_entry_is_not_written_through_a_link_at_a_temporary_name`
+`verified-by: bravebot_update::lib::a_record_is_not_written_through_a_link_at_a_temporary_name`
+`verified-by: bravebot_browser::install::a_manifest_is_not_written_through_a_link_at_a_name_from_the_process_number`
+`verified-by: bravebot_browser::install::a_failed_replacement_leaves_no_staged_file`
+`verified-by: bravebot_browser::install::a_taken_staged_name_is_replaced_by_another_up_to_a_bound`
+`verified-by: bravebot_browser::install::a_staged_name_is_not_derived_from_the_process_number`
 `verified-by: bravebot_tui::state_directory::the_prompt_history_is_readable_only_by_its_owner`
 `verified-by: bravebot_tui::state_directory::a_rewritten_history_is_readable_only_by_its_owner`
 `verified-by: bravebot_tui::state_directory::a_recorded_choice_is_readable_only_by_its_owner`
@@ -510,13 +521,15 @@ age does not end them.
   inside a directory it cannot traverse. What the file modes add is a second answer for the case
   where the directory's own mode is wrong, which is the case a machine that has run an older build
   is in until the first write narrows it.
-- **Three writers keep a name an attacker can know, and are not covered by the exclusive temporary
-  of STATE-1.** `Roster::publish` in `crates/session/src/jobs.rs` writes `state.json.new` in a
-  session's directory under `jobs/` with the agent's `write_file`, which opens the name with
-  truncation, and renames it. The update check in `crates/update/src/lib.rs` writes the fixed name
-  `update-check.tmp` the same way and renames it over its cache file. Both follow a link a program a
-  stage runs plants at that name and truncate what it leads to, where a stage may write the
-  directory. The browser relay's installer in `crates/browser/src/install.rs` stages its host
-  manifest with `std::fs::write` at `.<file>.<process number>` in the browser's manifest directory,
-  which is outside the state directory, and renames it. Making these use the helper of STATE-1 is
-  not done by the change that made the others exclusive.
+- **One writer keeps a name an attacker can know, and is not covered by the exclusive temporary of
+  STATE-1.** `paths::write_private` in `crates/browser/src/paths.rs` stages the relay's secret and
+  extension id at `.<name>.<process number>` in the relay's own directory, which is created with mode
+  0700. It removes whatever stands at that name and then creates the file exclusively, so it never
+  writes through a link. A program that can write that directory can plant a name between the
+  removal and the creation and make the write fail. The directory is not under the state directory.
+- **A temporary left by a process that ends during a write is not swept.** The roster entry's
+  temporary in a directory under `jobs/`, the update-check cache's temporary in the state directory
+  and the browser installer's staged manifest have random names, so a later write does not replace
+  one, and the sweep of [STATE-4](#STATE-4) removes the three kinds of file it names and no other. A
+  write that fails while the process survives removes its temporary. Each leftover is a few hundred
+  bytes of a roster entry, a version stamp or the manifest.

@@ -6,7 +6,7 @@ description:
   separated by commas or spaces, or `all` for every open pull request by the user git is configured
   as. Given the link to an issue that has no pull request, implements the issue in a worktree of its
   own and opens the pull request. Works from the main clone or from any worktree, and is run by the
-  main clone's copy of the script. Triggers on:
+  copy of the script in the main clone. Triggers on:
   /pr-fix <pr or issue>, fix this PR, fix CI, address the review comments, implement this issue.'
 argument-hint: '[fast] <pr or issue numbers or URLs, or all>'
 allowed-tools: Bash(git *), Read, Edit, Write

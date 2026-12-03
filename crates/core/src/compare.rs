@@ -66,6 +66,26 @@ pub(crate) fn is_number(text: &str) -> bool {
     crate::remembered::is_number(text)
 }
 
+/// Whether a text is a number an id slot admits, as `remembered::is_id` says.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_id(text@),
+))]
+pub(crate) fn is_id(text: &str) -> bool {
+    crate::remembered::is_id(text)
+}
+
+/// Whether a text is a list of field names, as `remembered::is_field_list` says.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_field_list(text@),
+))]
+pub(crate) fn is_field_list(text: &str) -> bool {
+    crate::remembered::is_field_list(text)
+}
+
 /// Whether `seen` is `before`, then a number a slot admits, then `after`.
 ///
 /// The prefix and suffix are compared as bytes and the middle is handed to [`is_number`], so the

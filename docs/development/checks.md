@@ -92,11 +92,17 @@ reason, a mark that covers more than one start, and a mark in a production file,
 a file, that `START_MARKS_ALLOWED` in `agents/skills/security-audit/security-audit.py` does not
 list.
 
-`make check-security` also fails a lookup of a program by name (`find`, `find_on`, `find_in`, `resolve`) in a
-production file that `LOOKUPS_LISTED` in the same script does not count, and a `main` that does not
-call `keep_out_where_this_ran()` before it matches the command. A command that opens no
-session has read the record of earlier processes and recorded the directory it ran in, so a new
-lookup is read for what is recorded when it runs (SANDBOX-30).
+`make check-security` also fails a lookup of a program by name in a production file that
+`LOOKUPS_LISTED` in the same script does not count, and a walk of `PATH` (`split_paths`) in a file
+that `WALKS_LISTED` does not count. A lookup is `programs::find`, `find_on`, `find_in`,
+`find_in_with` or `resolve` under any prefix, a bare name imported from `programs`, written as a call
+or passed as a function value (`.map(programs::find)`). An import of `programs` that renames it or
+takes every name is an error, so a lookup cannot be written under another name. It fails a `main`
+that does not call `keep_out_where_this_ran()` before it matches the command, and a call in `main`
+before that record that `PRE_RECORD_CALLS` does not name. These checks read the merged tree, not a
+diff. A command that opens no session has read the record of earlier processes and recorded the
+directory it ran in, so a new lookup is read for what is recorded when it runs (SANDBOX-30). The
+second record, in the deep link path, is not read by order.
 
 Then run the tests the diff is under, scoped as tightly as the diff is: `cargo test -p bravebot-tui
 --lib` for the interface, `cargo test -p bravebot-agent --test workspace` for one test binary. A
@@ -254,7 +260,7 @@ home and a scratch project, so they need no credentials and no desktop session. 
 job runs it, and the classifier gives it to any change under `packages/agent-client/` or to the bridge crates. Only a change to the wire contract file there also runs the Rust jobs, since a Rust test reads it.
 Run it for a change to the session view or the client.
 
-`make check-mobile` runs `cargo check` of the crates the phone apps link (today `bravebot-view-wire` and `bravebot-session-client`) for `aarch64-linux-android`, `x86_64-linux-android`, `aarch64-apple-ios` and `aarch64-apple-ios-sim`, failing on any warning. It installs those targets' standard libraries with `rustup` and needs no Android or Apple SDK. The Mobile app CI job runs it for any change the classifier gives to the Rust jobs. Add a crate to `MOBILE_CRATES` in the Makefile when the phone first links it. The iOS targets check on Linux only while those crates are pure Rust: a crate whose build script needs Apple's SDK, for example through `cc` or bindgen, moves the Mobile app job to a macOS runner.
+`make check-mobile` runs `cargo check` of the crates the phone apps link for `aarch64-linux-android`, `x86_64-linux-android`, `aarch64-apple-ios` and `aarch64-apple-ios-sim`, failing on any warning, with `contrib/check-mobile.py` deciding what this machine can check. A pure Rust crate (today `bravebot-view-wire`) needs only each target's standard library, which the target installs with `rustup`, and is checked for every target on any machine. A crate whose build compiles C (today `bravebot-session-client`, whose `bravebot-listener` brings in `ring`) needs Apple's SDK for the iOS targets, which only macOS has, and the Android NDK's clang for the Android targets, found from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT` or `ANDROID_NDK_LATEST_HOME`; it is checked for the targets the machine has, and the script names the ones it left out, so `make check-all-local` passes on a machine with neither. `MOBILE_REQUIRED` names targets a run must check, and the run fails if it skipped one. The Mobile app CI job runs on macOS, which has both, with all four required, for any change the classifier gives to the Rust jobs. Add a crate to `MOBILE_PURE_CRATES` or `MOBILE_NATIVE_CRATES` in the Makefile when the phone first links it.
 
 `make check-scripts` checks that every required gate runs, that UI, installer and lockfile
 failures reach the caller, and that scanner failures cannot pass as empty scans. The installer

@@ -30,7 +30,7 @@
 
 use crate::allowlist::{self, Answer};
 use crate::bridge::Bridge;
-use crate::protocol::{ErrorCode, Event, Failure, Request, Unreadable, response};
+use crate::protocol::{ErrorCode, Event, Failure, Refusal, Request, Unreadable, response};
 use crate::turn::Kind;
 use crate::widening::{Grant, ScopeWatch, Widening};
 use crate::workers::Workers;
@@ -845,7 +845,8 @@ impl Served {
             return Err(Failure::new(
                 ErrorCode::NotAllowed,
                 "that session reaches more than this connection was approved for; the person approves it again on the host",
-            ));
+            )
+            .because(Refusal::PastCeiling));
         }
         Ok(())
     }
@@ -1580,9 +1581,16 @@ fn within_ceiling(held: Option<Scope>, standing: Seen) -> Result<(), Failure> {
         return Ok(());
     };
     let mut reasons = past(&ceiling, &Widening::TurnStarting(standing.scope)).unwrap_or_default();
+    let mut granted = Vec::new();
     for grant in standing.granted {
-        reasons.extend(past(&ceiling, &Widening::Granted(grant, None)).unwrap_or_default());
+        granted.extend(past(&ceiling, &Widening::Granted(grant, None)).unwrap_or_default());
     }
+    // A grant for one turn is the reason that outlasts an approval, so it is the one a client reads.
+    let reason = match granted.is_empty() {
+        true => Refusal::PastCeiling,
+        false => Refusal::OneTurnGrant,
+    };
+    reasons.extend(granted);
     match reasons.is_empty() {
         true => Ok(()),
         false => Err(Failure::new(
@@ -1591,7 +1599,8 @@ fn within_ceiling(held: Option<Scope>, standing: Seen) -> Result<(), Failure> {
                 "that session reaches more than this connection was approved for: {}",
                 reasons.join(", ")
             ),
-        )),
+        )
+        .because(reason)),
     }
 }
 
@@ -1652,7 +1661,8 @@ fn joins_past_a_grant(
         return Err(Failure::new(
             ErrorCode::NotAllowed,
             "that session reaches more than this connection was approved for: a grant for one turn was approved in it",
-        ));
+        )
+        .because(Refusal::OneTurnGrant));
     }
     Ok(())
 }
@@ -2753,6 +2763,7 @@ mod tests {
         // Nor does it join one past its ceiling that another connection opened.
         let refused = host.attach(1, &handle).unwrap_err();
         assert_eq!(refused.code, ErrorCode::NotAllowed);
+        assert_eq!(refused.reason, Some(Refusal::PastCeiling));
         assert!(
             refused
                 .message
@@ -2882,6 +2893,7 @@ mod tests {
 
         let refused = host.attach(1, &handle).unwrap_err();
         assert_eq!(refused.code, ErrorCode::NotAllowed);
+        assert_eq!(refused.reason, Some(Refusal::OneTurnGrant));
         assert!(
             refused
                 .message
@@ -2961,6 +2973,7 @@ mod tests {
         );
         let refused = joins_past_a_grant(&sink, &latest, "s1", 1).unwrap_err();
         assert_eq!(refused.code, ErrorCode::NotAllowed);
+        assert_eq!(refused.reason, Some(Refusal::OneTurnGrant));
         assert!(joins_past_a_grant(&sink, &latest, "s1", 2).is_ok());
         assert!(joins_past_a_grant(&sink, &latest, "s2", 1).is_ok());
     }

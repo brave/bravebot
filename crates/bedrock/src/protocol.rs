@@ -482,12 +482,10 @@ impl ConverseRequest {
 
     /// Ask for the model's thinking to be sent as it thinks, rather than kept back.
     ///
-    /// `type` is required: the field without one is refused with `thinking.type: Field required`.
-    /// `adaptive` leaves whether the model thinks to the model, which is its own default, and
-    /// `display` says how thinking is shown. `enabled` is refused on these models, which name
-    /// `adaptive` with `output_config.effort` in its place. Claude Opus 5.5 asked nothing sent an
-    /// empty thinking block after 11 seconds of silence, and asked this sent the thinking as it
-    /// went, the longest gap 7.6 seconds.
+    /// Asks for adaptive thinking, which leaves the model to decide how much to think, shown as it
+    /// goes. Claude Sonnet 5.5 refuses a field that says only how thinking is shown (400
+    /// `thinking.type: Field required`) and with this one sent its thinking, the first byte after
+    /// 2.8 seconds; asked nothing it sent nothing for 88 seconds. Claude Opus 5.5 takes either.
     pub fn with_thinking_shown(mut self) -> Self {
         self.passthrough().insert(
             "thinking".to_string(),
@@ -935,7 +933,7 @@ mod tests {
                 json!({
                     "output_config": { "effort": "max" },
                     "anthropic_beta": [ARGUMENTS_AS_WRITTEN],
-                    // How thinking is shown, and adaptive: whether the model thinks is its own.
+                    // The type as well as the display: Sonnet 5.5 refuses the display alone.
                     "thinking": { "type": "adaptive", "display": "summarized" },
                 }),
                 "set in the order {order:?}"

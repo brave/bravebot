@@ -132,7 +132,8 @@ init: hooks
 # in the worktree of a pull request git would run the hooks that pull request tracks, as
 # whoever runs git there. No branch tracks the copy. Run this again after .githooks changes.
 # A linked worktree installs nothing, since the copy would come from its branch. The directory
-# name is the one agents/pr_worktree.py reads (HOOKS_DIR).
+# name is the one agents/pr_worktree.py reads (HOOKS_DIR). agents/setup.py is copied beside the
+# hooks for post-checkout to run, where the checkout has one.
 .PHONY: hooks
 hooks:
 	@common="$$(cd "$$(git rev-parse --git-common-dir)" && pwd -P)" && \
@@ -140,6 +141,7 @@ hooks:
 		echo "hooks: nothing installed from a linked worktree, whose branch may track hooks nobody reviewed; run make hooks in the main checkout" >&2; \
 	else \
 		mkdir -p "$$common/bravebot-hooks" && cp -p .githooks/* "$$common/bravebot-hooks/" && \
+		{ [ ! -f agents/setup.py ] || cp -p agents/setup.py "$$common/bravebot-hooks/"; } && \
 		git config core.hooksPath "$$common/bravebot-hooks" && echo "hooks: $$common/bravebot-hooks"; \
 	fi
 
@@ -882,17 +884,21 @@ check-agent-client:
 	pnpm --dir packages/agent-client run check
 
 # The crates the phone apps link, checked for the phone targets: the Android device and emulator
-# ABIs and the iPhone and its simulator. `cargo check` needs each target's standard library and no
-# platform SDK, so this runs on Linux and macOS alike. It fails on a warning, so a crate the phone
-# links stays clean for those targets as well as the host's.
+# ABIs and the iPhone and its simulator, failing on a warning, so a crate the phone links stays clean
+# for those targets as well as the host's. A pure Rust crate needs only each target's standard
+# library, so it is checked for every target on any machine. A crate whose build compiles C, as
+# `ring` does for `bravebot-listener`, needs Apple's SDK for the iOS targets and the Android NDK's
+# clang for the Android ones, and is checked for the targets this machine has; the script names the
+# ones it left out. A CI runner sets MOBILE_REQUIRED to the targets it is there for, so one that lost
+# its SDK or NDK fails.
 MOBILE_TARGETS := aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
-MOBILE_CRATES := bravebot-view-wire bravebot-session-client
+MOBILE_PURE_CRATES := bravebot-view-wire
+MOBILE_NATIVE_CRATES := bravebot-session-client
 .PHONY: check-mobile
 check-mobile:
+	python3 contrib/check-mobile.py --selftest
 	rustup target add $(MOBILE_TARGETS)
-	for target in $(MOBILE_TARGETS); do \
-		RUSTFLAGS="-D warnings" cargo check --locked $(addprefix -p ,$(MOBILE_CRATES)) --target $$target || exit 1; \
-	done
+	python3 contrib/check-mobile.py $(MOBILE_TARGETS) --pure $(MOBILE_PURE_CRATES) --native $(MOBILE_NATIVE_CRATES)
 
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
 # steps below. Leo's build is cached in pnpm's store, which CI restores, so a warm install does

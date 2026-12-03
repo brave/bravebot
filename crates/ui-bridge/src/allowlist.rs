@@ -354,6 +354,7 @@ pub const DENIED: &[&str] = &[
     "caffeinate.confirm",
     // Read files or attach them to a turn.
     "mentions.offer",
+    "mentions.take",
     "mentions.named",
     "drops.classify",
     "pastes.check",

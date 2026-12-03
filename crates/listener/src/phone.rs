@@ -129,11 +129,24 @@ pub struct Connection {
 
 impl Phone {
     pub fn new() -> io::Result<Self> {
-        Ok(Self {
-            identity: Identity::generate("a-phone").map_err(io::Error::other)?,
+        Ok(Self::with_identity(
+            Identity::generate("a-phone").map_err(io::Error::other)?,
+        ))
+    }
+
+    /// A phone that shows `identity`'s certificate, which a test may have built with another
+    /// encoder, such as the one a phone app's core builds around a key its platform holds.
+    pub fn with_identity(identity: Identity) -> Self {
+        Self {
+            identity,
             sessions: Arc::new(ClientSessionMemoryCache::new(8)),
             configs: Mutex::new(HashMap::new()),
-        })
+        }
+    }
+
+    /// The certificate this phone shows when it connects.
+    pub fn certificate(&self) -> &[u8] {
+        self.identity.certificate()
     }
 
     /// The hash the host names this phone by.
@@ -328,6 +341,16 @@ impl Connection {
             .export_keying_material(&mut out, label, context)
             .map_err(io::Error::other)?;
         Ok(out)
+    }
+
+    /// The certificate the host showed on this connection, as a phone's TLS stack hands it on.
+    pub fn host_certificate(&self) -> Option<Vec<u8>> {
+        self.stream
+            .get_ref()
+            .conn
+            .peer_certificates()
+            .and_then(|certificates| certificates.first())
+            .map(|certificate| certificate.as_ref().to_vec())
     }
 
     /// Whether this connection's handshake was a full one and not a resumed session.

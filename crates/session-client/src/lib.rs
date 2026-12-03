@@ -30,6 +30,7 @@ compile_error!(
 mod client;
 mod error;
 mod framing;
+pub mod pairing;
 mod reply;
 #[cfg(any(test, feature = "scripted"))]
 pub mod scripted;
@@ -44,10 +45,10 @@ mod tests;
 pub use bravebot_view_wire::{Row, RowKind, Status};
 pub use client::{
     AskAnswer, CancelResult, Client, CloseOutcome, Deadlines, Decision, HeldSession, InstanceInfo,
-    MAX_PENDING, MAX_REQUEST, MessageStatus, Options, Refusal, SendResult, Session, TargetInfo,
-    Timer, Transport, WeakClient, Workspace, WorkspaceName,
+    Keepalive, MAX_PENDING, MAX_REQUEST, MessageStatus, Options, Pairing, Refusal, SendResult,
+    Session, TargetInfo, Timer, Transport, WeakClient, Workspace, WorkspaceName,
 };
-pub use error::{ClientError, Outcome};
+pub use error::{ClientError, JoinRefusal, Outcome};
 pub use framing::MAX_LINE;
 pub use view::{EndReason, ViewEnd, ViewState};
 pub use wire::{Pending, SessionViewCapability};

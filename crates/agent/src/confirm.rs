@@ -4577,7 +4577,7 @@ mod tests {
         let scope = RunDecision::approve_and_record_scope()
             .scope_to_record(&plan)
             .expect("a listed line is in a scope");
-        assert_eq!(scope.lines.len(), 15, "every line of the read group");
+        assert_eq!(scope.lines.len(), 14, "every line of the read group");
         assert_eq!(Some(&scope), scopes::offered_for(&plan).as_ref());
         assert_eq!(
             RunDecision::approve_and_record_scope().line_to_record(&plan),

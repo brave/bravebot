@@ -26,6 +26,17 @@ impl Outcome {
     }
 }
 
+/// Why the host refused a join of a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinRefusal {
+    /// The session reaches past what this phone was approved for, until the person approves it on
+    /// the host.
+    StoppedUntilApproved,
+    /// A grant for one turn was approved in the session, which keeps out a phone not already
+    /// approved for it while the grant holds.
+    ClosedWhileAGrantHolds,
+}
+
 /// A failed operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientError {
@@ -36,6 +47,14 @@ pub enum ClientError {
         code: String,
         message: String,
         outcome: Outcome,
+        /// Why, where the host's refusal says so in a word a client reads.
+        reason: Option<String>,
+    },
+    /// The host refused to let this connection join a session, for a reason the person can end
+    /// or wait out. Nothing is retried: the screen offers the person a Join again.
+    JoinRefused {
+        reason: JoinRefusal,
+        message: String,
     },
     /// The connection ended while the request waited, or before it was made. Nothing is retried.
     ConnectionLost { detail: String },
@@ -55,6 +74,8 @@ pub enum ClientError {
     /// The client refused an action without sending it, because what is on screen no longer
     /// matches what it would act on.
     StaleAction(String),
+    /// The platform's storage could not keep what the client asked it to.
+    Storage(String),
 }
 
 impl ClientError {
@@ -63,6 +84,7 @@ impl ClientError {
             code: code.to_owned(),
             message: message.into(),
             outcome: Outcome::Rejected,
+            reason: None,
         }
     }
 
@@ -70,12 +92,14 @@ impl ClientError {
     pub fn name(&self) -> &'static str {
         match self {
             ClientError::Rpc { .. } => "RpcError",
+            ClientError::JoinRefused { .. } => "JoinRefusedError",
             ClientError::ConnectionLost { .. } => "ConnectionLostError",
             ClientError::UnknownSend { .. } => "UnknownSendError",
             ClientError::Capability(_) => "CapabilityError",
             ClientError::Protocol(_) => "ProtocolError",
             ClientError::Unsupported(_) => "UnsupportedError",
             ClientError::StaleAction(_) => "StaleActionError",
+            ClientError::Storage(_) => "StorageError",
         }
     }
 
@@ -84,6 +108,7 @@ impl ClientError {
         match self {
             ClientError::Rpc { code, .. } | ClientError::UnknownSend { code, .. } => Some(code),
             ClientError::ConnectionLost { .. } => Some("agent_gone"),
+            ClientError::JoinRefused { .. } => Some("not_allowed"),
             _ => None,
         }
     }
@@ -92,6 +117,7 @@ impl ClientError {
     pub fn outcome(&self) -> Option<Outcome> {
         match self {
             ClientError::Rpc { outcome, .. } => Some(*outcome),
+            ClientError::JoinRefused { .. } => Some(Outcome::Rejected),
             ClientError::ConnectionLost { .. } | ClientError::UnknownSend { .. } => {
                 Some(Outcome::Unknown)
             }
@@ -104,6 +130,7 @@ impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ClientError::Rpc { code, message, .. } => write!(f, "{code}: {message}"),
+            ClientError::JoinRefused { message, .. } => write!(f, "not_allowed: {message}"),
             ClientError::ConnectionLost { detail } => write!(f, "the connection ended: {detail}"),
             ClientError::UnknownSend {
                 message_id,
@@ -119,6 +146,7 @@ impl fmt::Display for ClientError {
             | ClientError::Protocol(text)
             | ClientError::Unsupported(text)
             | ClientError::StaleAction(text) => f.write_str(text),
+            ClientError::Storage(text) => write!(f, "the pairing could not be kept: {text}"),
         }
     }
 }

@@ -1751,6 +1751,41 @@ fn a_servers_prompt_is_not_offered_in_front_of_text() {
     assert!(!session.is_completing(), "{:?}", session.offered());
 }
 
+/// A slash word that begins no skill's name still offers the skill whose description holds it,
+/// so a person who remembers what a skill is for and not what it is called can find it, and taking
+/// the row writes the skill's name over the word (CMD-9).
+#[test]
+fn a_word_from_a_skills_description_offers_the_skill() {
+    let held = || {
+        vec![crate::skills::Skill {
+            name: "peer-advisories".to_string(),
+            description: "Check other coding agents' advisories. Triggers on: the Claude Code CVE"
+                .to_string(),
+            argument_hint: None,
+            source: bravebot_agent::skills::Source::Workspace.into(),
+            person_only: false,
+        }]
+    };
+    let mut session = Session::new("none");
+    for c in "/cve".chars() {
+        handle_key(&mut session, key(KeyCode::Char(c)));
+        session.settle_skills(held);
+    }
+
+    assert_eq!(
+        session.highlighted_skill().map(|skill| skill.name),
+        Some("peer-advisories".to_string()),
+        "{:?}",
+        session.offered()
+    );
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw,
+        "Enter sent a word that names no skill"
+    );
+    assert_eq!(session.input(), "/peer-advisories ");
+}
+
 /// Enter on a half-typed skill name completes it, as it does a half-typed command. On a name
 /// typed in full it sends the line, though a command sharing the letters is listed above it.
 #[test]

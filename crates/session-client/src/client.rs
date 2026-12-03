@@ -24,12 +24,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::error::{ClientError, Outcome};
+use crate::error::{ClientError, JoinRefusal, Outcome};
 use crate::framing::LineFramer;
+use crate::pairing::{self, PairingRecord, PairingRequest, Storage};
 use crate::reply::{self, Answer, Reply};
 use crate::view::{self, EndReason, ViewState};
 use crate::wire::{
-    self, DECISION_KINDS, Event, Incoming, SESSION_VIEW_RESYNC, SESSION_VIEW_START,
+    self, DECISION_KINDS, Event, Fault, Incoming, SESSION_VIEW_RESYNC, SESSION_VIEW_START,
     SESSION_VIEW_VERSION, SessionViewCapability,
 };
 
@@ -97,6 +98,21 @@ pub struct Options {
     pub on_diagnostic: Option<Hook>,
     /// Called once when the connection ends, for whatever reason.
     pub on_closed: Option<Hook>,
+    /// How often the phone writes a blank line once it has sent a request, shorter than the host's
+    /// silence limit, so a phone watching a turn that streams is not taken for one that went quiet.
+    pub keepalive: Option<Keepalive>,
+}
+
+/// The shortest keepalive interval the client keeps to. A shorter one, such as zero from a setting
+/// nobody filled in, is raised to this, so the phone cannot flood the host with blank lines.
+pub const KEEPALIVE_FLOOR: Duration = Duration::from_millis(100);
+
+/// A blank line written every `every` once the client has sent a request, run by `timer` on the
+/// thread that reads the connection. A blank line reaches no service on the host.
+#[derive(Clone)]
+pub struct Keepalive {
+    pub every: Duration,
+    pub timer: Arc<dyn Timer>,
 }
 
 /// What the runtime says about itself. The state directory `agent.info` carries is dropped.
@@ -255,6 +271,10 @@ struct Effects {
     closed: Option<String>,
     diagnostics: Vec<String>,
     writes: Vec<Write>,
+    /// Blank lines to write, which show the host the phone is there and reach no service.
+    blanks: usize,
+    /// Calls to the platform, such as its storage, which run with the state let go of.
+    calls: Vec<Cancel>,
     wake: Vec<Waker>,
 }
 
@@ -337,6 +357,14 @@ struct State {
     capability: Capability,
     sends: u64,
     next_listener: u64,
+    /// Whether any line, a blank one included, has gone out on the connection.
+    wrote: bool,
+    /// Whether a request's line has been written, after which the keepalive may write.
+    requested: bool,
+    /// Whether a pairing waits for the host's answer, during which no other request goes out.
+    pairing: bool,
+    /// What stops the keepalive's next tick.
+    keepalive: Option<Cancel>,
 }
 
 struct Shared {
@@ -376,6 +404,12 @@ impl State {
             let error = ClientError::ConnectionLost {
                 detail: detail.clone(),
             };
+            effects.refusals.push((complete, error));
+            return;
+        }
+        // The host reads nothing but the pairing on a connection until it pairs it.
+        if self.pairing {
+            let error = ClientError::Unsupported("a pairing waits for the host's answer".into());
             effects.refusals.push((complete, error));
             return;
         }
@@ -431,6 +465,7 @@ impl State {
         }
         self.ended = Some(detail.to_owned());
         self.framer.reset();
+        effects.cancels.extend(self.keepalive.take());
         self.inbox.clear();
         let failed: Vec<Waiting> = self.waiting.drain().map(|(_, waiting)| waiting).collect();
         let mut failed: Vec<Completion> = failed
@@ -476,19 +511,26 @@ impl State {
                     return;
                 };
                 effects.cancels.extend(waiting.cancel);
-                let result = result.map_err(|(code, message)| {
-                    // `internal` is the bridge reporting its own fault, possibly after acting.
-                    let outcome = if code == "internal" {
-                        Outcome::Unknown
-                    } else {
-                        Outcome::Rejected
-                    };
-                    ClientError::Rpc {
-                        code,
-                        message,
-                        outcome,
-                    }
-                });
+                let result = result.map_err(
+                    |Fault {
+                         code,
+                         message,
+                         reason,
+                     }| {
+                        // `internal` is the bridge reporting its own fault, possibly after acting.
+                        let outcome = if code == "internal" {
+                            Outcome::Unknown
+                        } else {
+                            Outcome::Rejected
+                        };
+                        ClientError::Rpc {
+                            code,
+                            message,
+                            outcome,
+                            reason,
+                        }
+                    },
+                );
                 (waiting.complete)(self, result, effects);
             }
         }
@@ -496,6 +538,10 @@ impl State {
 
     fn route(&mut self, event: Event, effects: &mut Effects) {
         let Some(id) = event.session.clone() else {
+            // The host asks a phone it has written nothing to for a while to show it is there.
+            if event.event == "heartbeat" {
+                effects.blanks += 1;
+            }
             return;
         };
         if let Some(cell) = self.sessions.get(&id).cloned() {
@@ -900,6 +946,10 @@ impl Shared {
                 isolated(|| hook(&message));
             }
         }
+        // A call to the platform, such as keeping a pairing, settles what waits on it itself.
+        for call in effects.calls.drain(..) {
+            isolated(call);
+        }
         // After the listeners are told what queued the refused request, so the last view a
         // listener is told of is the one the refusal leaves.
         if !refusals.is_empty() {
@@ -917,13 +967,80 @@ impl Shared {
         for write in effects.writes.drain(..) {
             self.write(&write);
         }
+        for _ in 0..effects.blanks {
+            self.write_blank();
+        }
+    }
+
+    /// Write a blank line, unless the connection has ended. A blank line that cannot be written
+    /// is reported and fails nothing: it answers no request.
+    fn write_blank(self: &Arc<Self>) {
+        {
+            let mut state = lock(&self.state);
+            if state.ended.is_some() {
+                return;
+            }
+            state.wrote = true;
+        }
+        if let (Err(failure), Some(hook)) =
+            (self.transport.write_line("\n"), &self.options.on_diagnostic)
+        {
+            isolated(|| hook(&format!("a blank line could not be written: {failure}")));
+        }
+    }
+
+    /// Write a blank line once a request's line has gone out, and set the next tick, until the
+    /// connection ends.
+    fn tick(self: &Arc<Self>) {
+        let going = self.with(|state, effects| {
+            if state.ended.is_some() {
+                return false;
+            }
+            // Not before the first request's line has gone out, since the host reads a
+            // connection's first line as a request to pair. After it, at every tick, so the host
+            // never goes a tick without one.
+            if state.requested {
+                effects.blanks += 1;
+            }
+            true
+        });
+        if going {
+            self.schedule_tick();
+        }
+    }
+
+    /// Set the keepalive's next tick, unless the connection has ended or there is no keepalive.
+    fn schedule_tick(self: &Arc<Self>) {
+        let Some(keepalive) = self.options.keepalive.clone() else {
+            return;
+        };
+        let weak = Arc::downgrade(self);
+        let cancel = keepalive.timer.schedule(
+            keepalive.every.max(KEEPALIVE_FLOOR),
+            Box::new(move || {
+                if let Some(shared) = weak.upgrade() {
+                    shared.tick();
+                }
+            }),
+        );
+        let mut state = lock(&self.state);
+        if state.ended.is_some() {
+            drop(state);
+            cancel();
+        } else {
+            state.keepalive = Some(cancel);
+        }
     }
 
     fn write(self: &Arc<Self>, write: &Write) {
         // A request the connection's end has already failed is not written: its caller has been
         // told it may not have happened, and the host is not to act on it.
-        if !lock(&self.state).waiting.contains_key(&write.id) {
-            return;
+        {
+            let mut state = lock(&self.state);
+            if !state.waiting.contains_key(&write.id) {
+                return;
+            }
+            state.wrote = true;
         }
         if write.timed
             && let Some(deadlines) = &self.options.deadlines
@@ -953,7 +1070,11 @@ impl Shared {
                 }
             }
         }
-        if let Err(failure) = self.transport.write_line(&write.line) {
+        let written = self.transport.write_line(&write.line);
+        if written.is_ok() {
+            lock(&self.state).requested = true;
+        }
+        if let Err(failure) = written {
             let mut effects = Effects::default();
             {
                 let mut state = lock(&self.state);
@@ -965,6 +1086,7 @@ impl Shared {
                             code: "write_failed".into(),
                             message: failure,
                             outcome: Outcome::Unknown,
+                            reason: None,
                         }),
                         &mut effects,
                     );
@@ -1110,6 +1232,49 @@ impl Drop for Reading<'_> {
     }
 }
 
+/// A join the host refused for one of the two reasons a phone acts on, told apart by the word the
+/// host gives and not by its message, which is for a person. Any other failure is as it was.
+fn join_refusal(error: ClientError) -> ClientError {
+    let ClientError::Rpc {
+        code,
+        message,
+        reason: Some(reason),
+        ..
+    } = &error
+    else {
+        return error;
+    };
+    let reason = match (code.as_str(), reason.as_str()) {
+        ("not_allowed", "past_ceiling") => JoinRefusal::StoppedUntilApproved,
+        ("not_allowed", "one_turn_grant") => JoinRefusal::ClosedWhileAGrantHolds,
+        _ => return error,
+    };
+    ClientError::JoinRefused {
+        reason,
+        message: message.clone(),
+    }
+}
+
+/// A pairing asked for: the code the phone shows, and the record once the host has paired it.
+pub struct Pairing {
+    code: String,
+    reply: Reply<Result_<PairingRecord>>,
+}
+
+impl Pairing {
+    /// The six digits the phone shows for the person to type on the host.
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    /// The record kept once the host answered that the phone is paired. A pairing the host ends,
+    /// as it does for a wrong code, a window that ran out or one another phone took, fails with the
+    /// connection, and nothing is kept.
+    pub async fn paired(self) -> Result_<PairingRecord> {
+        self.reply.await
+    }
+}
+
 /// Run a callback the client does not own, and say whether it returned rather than panicked.
 fn isolated(callback: impl FnOnce()) -> bool {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback)).is_ok()
@@ -1156,14 +1321,18 @@ impl Client {
             capability: Capability::Unknown,
             sends: 0,
             next_listener: 0,
+            wrote: false,
+            requested: false,
+            pairing: false,
+            keepalive: None,
         };
-        Self {
-            shared: Arc::new(Shared {
-                state: Mutex::new(state),
-                transport,
-                options,
-            }),
-        }
+        let shared = Arc::new(Shared {
+            state: Mutex::new(state),
+            transport,
+            options,
+        });
+        shared.schedule_tick();
+        Self { shared }
     }
 
     /// Feed bytes read from the transport. Called from the thread that reads the connection, one
@@ -1327,12 +1496,14 @@ impl Client {
                 let joined = {
                     let mut session = lock(&owner);
                     session.attaching = false;
-                    result.and_then(|_| match (&session.refused, &session.current) {
-                        (Some(refused), _) => Err(protocol(refused.clone())),
-                        (None, None) => Err(protocol(
-                            "the snapshot did not arrive before the attach answer",
-                        )),
-                        (None, Some(_)) => Ok(()),
+                    result.map_err(join_refusal).and_then(|_| {
+                        match (&session.refused, &session.current) {
+                            (Some(refused), _) => Err(protocol(refused.clone())),
+                            (None, None) => Err(protocol(
+                                "the snapshot did not arrive before the attach answer",
+                            )),
+                            (None, Some(_)) => Ok(()),
+                        }
                     })
                 };
                 if joined.is_err() {
@@ -1464,6 +1635,66 @@ impl Client {
         });
         let cell = reply.await?;
         Ok(self.session(cell))
+    }
+
+    /// Ask to pair, as the first line of the connection: send the proof the host checks, made from
+    /// the invitation's secret, the value both ends took from this connection's TLS session and the
+    /// phone's key, and show the code the person types on the host. The record is kept through
+    /// `storage` once the host answers that the phone is paired, which is after the person typed the
+    /// code; the request has no deadline, since the host ends the pairing window itself.
+    pub fn begin_pairing(
+        &self,
+        request: &PairingRequest<'_>,
+        storage: Arc<dyn Storage>,
+    ) -> Result_<Pairing> {
+        let prepared = pairing::prepare(request)?;
+        let (answer, reply) = reply::channel();
+        let record = prepared.record;
+        self.shared.with(|state, effects| {
+            if let Some(detail) = &state.ended {
+                return Err(ClientError::ConnectionLost {
+                    detail: detail.clone(),
+                });
+            }
+            if state.wrote || state.next_id != 0 {
+                return Err(ClientError::Unsupported(
+                    "pairing is the first line of a connection".into(),
+                ));
+            }
+            let complete: Completion = Box::new(move |state, result, effects| {
+                state.pairing = false;
+                match result.and_then(|ok| match ok.get("paired") {
+                    Some(Value::Bool(true)) => Ok(()),
+                    _ => Err(protocol("pair.begin was answered with no pairing")),
+                }) {
+                    Err(error) => effects.wake.extend(answer.set(Err(error))),
+                    // Kept with the state let go of, since the storage is the platform's.
+                    Ok(()) => effects.calls.push(Box::new(move || {
+                        // A storage that panics fails the pairing rather than leave it waiting.
+                        let keep = std::panic::AssertUnwindSafe(|| storage.keep_pairing(&record));
+                        let kept = match std::panic::catch_unwind(keep) {
+                            Ok(kept) => kept.map_err(ClientError::Storage),
+                            Err(_) => Err(ClientError::Storage("the storage panicked".into())),
+                        }
+                        .map(|()| record);
+                        if let Some(waker) = answer.set(kept) {
+                            waker.wake();
+                        }
+                    })),
+                }
+            });
+            let options = RequestOptions {
+                untimed: true,
+                control: false,
+            };
+            state.issue(pairing::BEGIN, prepared.params, complete, options, effects);
+            state.pairing = true;
+            Ok(())
+        })?;
+        Ok(Pairing {
+            code: prepared.code,
+            reply,
+        })
     }
 
     /// Send any method. For tests: it is not confined to configured workspaces and answers nothing
@@ -1618,6 +1849,7 @@ impl Session {
                         code,
                         message,
                         outcome: Outcome::Unknown,
+                        ..
                     } => ClientError::UnknownSend {
                         message_id: message_id.clone(),
                         code,

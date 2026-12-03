@@ -72,7 +72,7 @@ records that. The check reads the file's name and mode and no other metadata.
 `scripts/open-in-app.test.mjs` holds this.
 Every call to `shell.openExternal`, `shell.openPath` and `shell.showItemInFolder` in `src/main` goes
 through `src/main/external-open.ts`, which deletes `BROWSER`, `GIO_LAUNCH_DESKTOP`, the four `XDG_`
-directories, `XDG_CACHE_HOME` and the GIO, Qt and KDE names of `OPENER_SELECTORS` (sixteen in all,
+directories, `XDG_CACHE_HOME`, `DBUS_SYSTEM_BUS_ADDRESS` and the GIO, GVfs, Qt and KDE names of `OPENER_SELECTORS` (eighteen in all,
 the names in the opener's table in [SANDBOX-30](../../docs/specs/sandboxing.md#SANDBOX-30); the
 terminal client's list in `crates/tui/src/opener.rs` has the same names and also `HOME`,
 `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the eleven Windows names of the `rundll32` start, which the
@@ -115,7 +115,7 @@ the account's passwd home. The opener through Electron under a GNOME session wit
 the bus has not been run.
 `scripts/external-open.test.mjs` holds this against a stub of `shell`, and
 `scripts/external-open-electron.test.mjs` holds it against Electron itself on Linux, where the
-launcher it starts is a script that records which of the sixteen names it was started with. The
+launcher it starts is a script that records which of the eighteen names it was started with. The
 Electron test has a case for `openExternal` and `openPath` and a case for `showItemInFolder`. Both
 passed on Linux, and were not skipped, in CI run 43104226342 (the `Front end` job,
 `make check-ui-build`, on `ubuntu-latest` with `xvfb`, `libgtk-3-0`, `libnss3` and
@@ -130,7 +130,7 @@ environment of the main process. With a portal or file manager running, as in a 
 sends the path over D-Bus and starts no `xdg-open`, so the deletion has nothing to do there.
 Both cases were also run on a Linux desktop (Ubuntu 25.10, Electron 44.9.3) and passed without
 skipping: with the missing socket, `showItemInFolder` on Electron's own `shell` started `xdg-open`
-once, with the argument `.` and all sixteen names set, and through `external-open.ts` it started it
+once, with the argument `.` and all sixteen names then in the list set, and through `external-open.ts` it started it
 once with none. The call against that desktop's own session bus, which has the file manager
 registered, was not run, since the file manager would open a window for the person running it.
 See [file access and retention](file-access-security.md) for the helper's guarantees
@@ -179,7 +179,9 @@ name, a directory and a binary file. A name that fails refuses the whole send wi
 message naming it, before a turn starts. There is no cap on the number of files or on a
 text file's size, matching the terminal. The completion list for a half-typed name
 (`mentions.offer`) is the terminal's list of one directory at a time, and returns names
-and kinds only. Bot briefings are also composed by the main process.
+and kinds only. `mentions.take` writes a picked row into the draft the window sent and answers
+the new draft and caret; it reads no file and applies no effect, so the pick it is given decides
+nothing beyond the text of the person's own draft. Bot briefings are also composed by the main process.
 Both lists are admitted as trusted context, so the only path a bot contributes is the
 briefing, whose every byte the main process wrote from what somebody typed. A bot's memory
 is neither named nor quoted in it: the briefing says where the memory is and the model reads

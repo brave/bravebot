@@ -437,6 +437,11 @@ working tree, **without starting git**.
 | `messages` | `log` only: print each commit's whole message beneath its line |
 | `since`, `until` | `log` only: whole days in UTC, written `YYYY-MM-DD`, both ends included |
 
+An argument given to a question that does not take it is refused by name: `count` or `skip` other
+than to `log`, `tags`, `search`, `branches` and `stashes`, and `messages`, `since` or `until` other
+than to `log`. A `skip` of 0 and a `messages` of false mean the same as leaving them out, so they are
+not refused.
+
 `log` prints one commit per line: the first ten characters of its id, the day it was authored, its
 author and its subject. With `messages`, the rest of each commit's message follows its line,
 indented. A log that stopped with commits left names the `skip` that lists the next page, and a page

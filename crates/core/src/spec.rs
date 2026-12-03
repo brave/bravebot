@@ -14,7 +14,9 @@ use crate::policy::{
     WriteFacts, WriteReason,
 };
 use crate::programs::Command;
-use crate::remembered::{Remembered, RememberedArg, RememberedLine, RememberedStep, Shape};
+use crate::remembered::{
+    OptionValue, Remembered, RememberedArg, RememberedLine, RememberedOption, RememberedStep, Shape,
+};
 use crate::scope::{Approvals, Confinement, Field, Reads, Scope, Writes};
 use std::path::PathBuf;
 use vstd::prelude::*;
@@ -458,6 +460,14 @@ pub open spec fn part_vouched(listed: Seq<Command>, part: ValuePart, directory: 
 /// to answer it.
 pub uninterp spec fn is_number(text: Seq<char>) -> bool;
 
+/// Whether a text is a number an id slot admits. Uninterpreted, and `compare::is_id` is assumed
+/// to answer it.
+pub uninterp spec fn is_id(text: Seq<char>) -> bool;
+
+/// Whether a text is a list of field names. Uninterpreted, and `compare::is_field_list` is assumed
+/// to answer it.
+pub uninterp spec fn is_field_list(text: Seq<char>) -> bool;
+
 /// Whether `seen` is `before`, a number a slot admits, and `after`, one after the next.
 pub open spec fn is_number_between(before: Seq<char>, after: Seq<char>, seen: Seq<char>) -> bool {
     seen.len() >= before.len() + after.len()
@@ -495,6 +505,7 @@ pub open spec fn arg_admits(held: RememberedArg, seen: Seq<char>) -> bool {
     match held {
         RememberedArg::Literal(text) => text@ == seen,
         RememberedArg::Number => is_number(seen),
+        RememberedArg::Id => is_id(seen),
         RememberedArg::NumberBetween { before, after } => is_number_between(before@, after@, seen),
     }
 }
@@ -502,6 +513,82 @@ pub open spec fn arg_admits(held: RememberedArg, seen: Seq<char>) -> bool {
 pub open spec fn args_admit(held: Seq<RememberedArg>, seen: Seq<String>) -> bool {
     held.len() == seen.len() && forall|i: int|
         0 <= i < held.len() ==> arg_admits(#[trigger] held[i], seen[i]@)
+}
+
+/// An option with a value takes the argument after its flag, and a flag alone takes none.
+pub open spec fn takes_value(value: OptionValue) -> bool {
+    !(value is Flag)
+}
+
+/// The value after a flag is the option's own kind of value: its text, a number, an id, or a list
+/// of field names. A flag alone admits no value.
+pub open spec fn value_admits(value: OptionValue, seen: Seq<char>) -> bool {
+    match value {
+        OptionValue::Flag => false,
+        OptionValue::Literal(text) => text@ == seen,
+        OptionValue::Number => is_number(seen),
+        OptionValue::Id => is_id(seen),
+        OptionValue::Fields => is_field_list(seen),
+        OptionValue::OneOf(texts) => one_of(texts@, seen),
+    }
+}
+
+/// `seen` is one of the texts.
+pub open spec fn one_of(texts: Seq<String>, seen: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < texts.len() && #[trigger] texts[i]@ == seen
+}
+
+/// How many arguments option `i` takes: its flag, and its value where it takes one.
+pub open spec fn option_width(held: Seq<RememberedOption>, i: int) -> int {
+    if takes_value(held[i].value) {
+        2
+    } else {
+        1
+    }
+}
+
+/// Option `i` is not yet used, and the argument at `from` is its flag followed, where it takes one,
+/// by a value it admits.
+pub open spec fn names_option(
+    held: Seq<RememberedOption>,
+    used: Seq<bool>,
+    seen: Seq<String>,
+    from: int,
+    i: int,
+) -> bool {
+    0 <= from < seen.len() && 0 <= i < held.len() && i < used.len() && !used[i]
+        && held[i].flag@ == seen[from]@
+        && (takes_value(held[i].value) ==> from + 1 < seen.len()
+            && value_admits(held[i].value, seen[from + 1]@))
+}
+
+/// Every option marked required is marked used.
+pub open spec fn every_required_used(held: Seq<RememberedOption>, used: Seq<bool>) -> bool {
+    forall|i: int| 0 <= i < held.len() ==> (#[trigger] held[i]).required ==> used[i]
+}
+
+/// The arguments from `from` on are options each held option names once at most, in any order,
+/// and every required one is used by the end (RUN-20). Each option is read as its flag followed by
+/// its value where it takes one, so no flag stands in for another and no value for a flag.
+pub open spec fn options_admit(
+    held: Seq<RememberedOption>,
+    used: Seq<bool>,
+    seen: Seq<String>,
+    from: int,
+) -> bool
+    decreases seen.len() - from,
+{
+    if from < 0 || from >= seen.len() {
+        every_required_used(held, used)
+    } else {
+        exists|i: int|
+            #[trigger] names_option(held, used, seen, from, i) && options_admit(
+                held,
+                used.update(i, true),
+                seen,
+                from + option_width(held, i),
+            )
+    }
 }
 
 /// A remembered step covers a step exactly where every field it holds is the step's, the
@@ -524,13 +611,22 @@ pub open spec fn remembered_step_matches(held: RememberedStep, step: Step) -> bo
         resolved: held_resolved,
         started_as: held_started_as,
         args: held_args,
+        options: held_options,
         environment: held_environment,
         routes: held_routes,
     } = held;
     expansions@.len() == 0 && held_program@ == program@ && same_path_buf(held_resolved, resolved)
         && same_path_buf(held_started_as, started_as)
         && same_environment(held_environment@, environment@)
-        && same_routes(held_routes@, routes@) && args_admit(held_args@, args@)
+        && same_routes(held_routes@, routes@)
+        && held_args@.len() <= args@.len()
+        && args_admit(held_args@, args@.subrange(0, held_args@.len() as int))
+        && options_admit(
+            held_options@,
+            Seq::new(held_options@.len(), |_i: int| false),
+            args@.subrange(held_args@.len() as int, args@.len() as int),
+            0,
+        )
 }
 
 pub open spec fn steps_match(held: Seq<RememberedStep>, seen: Seq<Step>) -> bool {

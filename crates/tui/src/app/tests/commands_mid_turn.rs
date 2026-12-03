@@ -1108,6 +1108,7 @@ fn a_status_report_reads_the_state_directory_of_its_profile_only() {
             resolved: std::path::PathBuf::from("/usr/bin/make"),
             started_as: std::path::PathBuf::from("/usr/bin/make"),
             args: vec![RememberedArg::Literal("check".to_string())],
+            options: Vec::new(),
             environment: Vec::new(),
             routes: Vec::new(),
         }]),

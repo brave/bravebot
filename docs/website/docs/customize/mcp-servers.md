@@ -154,6 +154,11 @@ The sandbox is made when a session starts the server, reaches only the hosts `--
 killed is deleted by the next one. `/status` shows the sandbox, its image and its hosts, and `bravebot
 doctor` checks that OpenShell 0.1.7 or later is installed and its gateway is connected.
 
+The sandbox's rules are passed to OpenShell as a file in bravebot's state directory, because
+OpenShell reads them only from a regular file. A session with no writable state directory, such as an
+incognito session, cannot start a server in an OpenShell sandbox, and the start is refused before
+anything runs.
+
 OpenShell decrypts the HTTPS a sandboxed program sends, through a certificate authority the sandbox
 trusts, which is how its rules see each request's host. A program that pins certificates fails to
 connect. On macOS with Docker Desktop, the gateway's `supervisor_network_mode` has to be `"bridge"`,
