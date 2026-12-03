@@ -8,9 +8,6 @@ npm lockfiles and cannot read pnpm's, so this holds the same rules for pnpm-lock
 
 - every registry package resolves by an sha512 integrity hash and nothing else, which leaves the
   registry as the only source (pnpm records no URL for it);
-- the only other source is a GitHub tarball of a repository in ALLOWED_GIT_REPOS at the commit
-  the project's own package.json names, so a bump of that dependency is a change to package.json
-  and the lockfile together and nothing else needs editing;
 - no entry resolves to a directory or a link, and no version is a file, link, workspace or URL
   reference, except that a project's own package.json may name a link to a package in this tree
   listed in ALLOWED_LINKS under the same name, and that link may then appear as that dependency's
@@ -36,21 +33,14 @@ LOCKFILES = (
     "packages/agent-client/pnpm-lock.yaml",
 )
 
-ALLOWED_GIT_REPOS = ("brave/leo",)
-
 # Packages in this tree a project may link to rather than install, by the name it depends on them
 # under and the specifier its manifest spells.
 ALLOWED_LINKS = {"@brave/agent-client": "link:../packages/agent-client"}
 
 INTEGRITY = re.compile(r"sha512-[A-Za-z0-9+/]{86}==")
 REGISTRY_RESOLUTION = re.compile(r"\{integrity: (" + INTEGRITY.pattern + r")\}")
-GIT_RESOLUTION = re.compile(
-    r"\{gitHosted: true, integrity: (" + INTEGRITY.pattern + r"), tarball: (\S+)\}"
-)
 SEMVER = r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?"
 REGISTRY_KEY = re.compile(r"^(?:@[^/@]+/)?[^/@]+@" + SEMVER + r"$")
-GIT_KEY = re.compile(r"^((?:@[^/@]+/)?[^/@]+)@(https://codeload\.github\.com/([^/]+/[^/]+)/tar\.gz/([0-9a-f]{40}))$")
-GIT_SPECIFIER = re.compile(r"^github:([^#/]+/[^#]+)#([0-9a-f]{40})$")
 FOREIGN_VERSION = re.compile(r"^(?:link|file|workspace|portal|http|https|git|git\+[a-z]+|github):")
 
 
@@ -85,17 +75,6 @@ def entries(lines):
     return found
 
 
-def allowed_git_sources(manifest):
-    """The GitHub tarball URLs the manifest's own git dependencies resolve to."""
-    urls = set()
-    names = {**manifest.get("dependencies", {}), **manifest.get("devDependencies", {})}
-    for specifier in names.values():
-        match = GIT_SPECIFIER.match(specifier)
-        if match and match.group(1) in ALLOWED_GIT_REPOS:
-            urls.add(f"https://codeload.github.com/{match.group(1)}/tar.gz/{match.group(2)}")
-    return urls
-
-
 def allowed_links(manifest):
     """The dependency names whose link the manifest spells as this tree allows."""
     names = {**manifest.get("dependencies", {}), **manifest.get("devDependencies", {})}
@@ -111,7 +90,6 @@ def lint(text, manifest):
     packages = entries(top.get("packages", []))
     if not packages:
         problems.append("no entries under packages:")
-    git_sources = allowed_git_sources(manifest)
     links = allowed_links(manifest)
     for key, body in packages.items():
         resolutions = [line.strip() for line in body if line.startswith("    resolution:")]
@@ -119,19 +97,11 @@ def lint(text, manifest):
             problems.append(f"{key}: expected one resolution line, found {len(resolutions)}")
             continue
         resolution = resolutions[0][len("resolution:"):].strip()
-        git_key = GIT_KEY.match(key)
-        if git_key:
-            url = git_key.group(2)
-            found = GIT_RESOLUTION.fullmatch(resolution)
-            if url not in git_sources:
-                problems.append(f"{key}: {url} is not the git source of a dependency in package.json")
-            elif not found or found.group(2) != url:
-                problems.append(f"{key}: resolution is not the gitHosted tarball {url} with an integrity")
-        elif REGISTRY_KEY.match(key):
+        if REGISTRY_KEY.match(key):
             if not REGISTRY_RESOLUTION.fullmatch(resolution):
                 problems.append(f"{key}: resolution is not an sha512 integrity alone: {resolution}")
         else:
-            problems.append(f"{key}: not a registry version or an allowed git source")
+            problems.append(f"{key}: not a registry version")
     dependency = None
     for line in top.get("importers", []):
         named = re.match(r"^      (\S.*):$", line)
@@ -139,13 +109,12 @@ def lint(text, manifest):
             dependency = named.group(1).strip("'\"")
         match = re.match(r"^\s+version: (\S+)$", line)
         if match and FOREIGN_VERSION.match(match.group(1)):
-            if links.get(dependency) != match.group(1) and not any(match.group(1).startswith(url) for url in git_sources):
+            if links.get(dependency) != match.group(1):
                 problems.append(f"importers: version {match.group(1)} is not a registry version")
     for line in top.get("snapshots", []):
         match = re.match(r"^      \S.*: (.+)$", line)
         if match and FOREIGN_VERSION.match(unquote(match.group(1))):
-            if not any(unquote(match.group(1)).startswith(url) for url in git_sources):
-                problems.append(f"snapshots: dependency on {match.group(1)} is not a registry version")
+            problems.append(f"snapshots: dependency on {match.group(1)} is not a registry version")
     return problems
 
 
@@ -171,10 +140,8 @@ def main(paths):
     return 1 if failed else 0
 
 
-SHA = "a" * 40
 INTEGRITY_A = "sha512-" + "A" * 86 + "=="
-LEO_URL = f"https://codeload.github.com/brave/leo/tar.gz/{SHA}"
-MANIFEST = {"dependencies": {"react": "^19.0.0", "@brave/leo": f"github:brave/leo#{SHA}"}}
+MANIFEST = {"dependencies": {"react": "^19.0.0", "react-dom": "^19.0.0"}}
 
 CLEAN = f"""lockfileVersion: '9.0'
 
@@ -182,25 +149,24 @@ importers:
 
   .:
     dependencies:
-      '@brave/leo':
-        specifier: github:brave/leo#{SHA}
-        version: {LEO_URL}(react@19.1.0)
       react:
         specifier: ^19.0.0
         version: 19.1.0
+      react-dom:
+        specifier: ^19.0.0
+        version: 19.1.0(react@19.1.0)
 
 packages:
 
-  '@brave/leo@{LEO_URL}':
-    resolution: {{gitHosted: true, integrity: {INTEGRITY_A}, tarball: {LEO_URL}}}
-    version: 0.0.1
+  react-dom@19.1.0:
+    resolution: {{integrity: {INTEGRITY_A}}}
 
   react@19.1.0:
     resolution: {{integrity: {INTEGRITY_A}}}
 
 snapshots:
 
-  '@brave/leo@{LEO_URL}(react@19.1.0)':
+  react-dom@19.1.0(react@19.1.0):
     dependencies:
       react: 19.1.0
 
@@ -249,23 +215,17 @@ def selftest():
         MANIFEST,
         "react@19.1.0",
     )
+    commit = "a" * 40
+    url = f"https://codeload.github.com/someone/lib/tar.gz/{commit}"
     expect(
-        "git source the manifest does not name",
-        CLEAN,
-        {"dependencies": {"react": "^19.0.0", "@brave/leo": "github:brave/leo#" + "b" * 40}},
-        "is not the git source",
-    )
-    expect(
-        "git source from a repository outside the allow-list",
-        CLEAN.replace("brave/leo", "someone/leo"),
-        {"dependencies": {"@brave/leo": f"github:someone/leo#{SHA}"}},
-        "is not the git source",
-    )
-    expect(
-        "git source whose tarball differs from its key",
-        CLEAN.replace(f"tarball: {LEO_URL}", "tarball: https://evil.example/leo.tgz"),
-        MANIFEST,
-        "gitHosted tarball",
+        "git package, even one the manifest names",
+        CLEAN.replace(
+            "packages:\n\n",
+            f"packages:\n\n  lib@{url}:\n"
+            f"    resolution: {{gitHosted: true, integrity: {INTEGRITY_A}, tarball: {url}}}\n\n",
+        ),
+        {"dependencies": {**MANIFEST["dependencies"], "lib": f"github:someone/lib#{commit}"}},
+        f"lib@{url}: not a registry version",
     )
     expect(
         "package keyed by a URL",
@@ -275,7 +235,7 @@ def selftest():
     )
     expect(
         "link version in an importer",
-        CLEAN.replace("version: 19.1.0\n\npackages", "version: link:../react\n\npackages"),
+        CLEAN.replace("version: 19.1.0\n      react-dom:", "version: link:../react\n      react-dom:"),
         MANIFEST,
         "importers: version link:../react",
     )
@@ -334,9 +294,13 @@ def selftest():
         (project / "pnpm-lock.yaml").write_text(CLEAN)
         if lint_file(project / "pnpm-lock.yaml"):
             failures.append("lint_file: a clean project reported problems")
-        (project / "package.json").write_text(json.dumps({"dependencies": {"react": "^19.0.0"}}))
+        (project / "pnpm-lock.yaml").write_text(linked)
         if not lint_file(project / "pnpm-lock.yaml"):
-            failures.append("lint_file: a lockfile with a git source the manifest dropped passed")
+            failures.append("lint_file: a link the manifest beside the lockfile does not name passed")
+        link = {"@brave/agent-client": ALLOWED_LINKS["@brave/agent-client"]}
+        (project / "package.json").write_text(json.dumps({"dependencies": {**MANIFEST["dependencies"], **link}}))
+        if lint_file(project / "pnpm-lock.yaml"):
+            failures.append("lint_file: a link the manifest beside the lockfile names reported problems")
 
     for failure in failures:
         print(f"FAIL {failure}")
