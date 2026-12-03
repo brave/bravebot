@@ -653,7 +653,15 @@ mod tests {
             filesystem: Default::default(),
             requested: requested
                 .into_iter()
-                .map(|request| ("gh".to_string(), request))
+                .map(|request| {
+                    (
+                        "gh".to_string(),
+                        bravebot_agent::confirm::Asked::new(
+                            request,
+                            bravebot_agent::confirm::LoopbackAdds::ListenAndConnect,
+                        ),
+                    )
+                })
                 .collect(),
             requested_reaches: Vec::new(),
             carried: Vec::new(),

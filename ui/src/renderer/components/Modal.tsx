@@ -96,6 +96,23 @@ const snugStyles = (): CSSStyleSheet => {
   return snugSheet
 }
 
+/**
+ * The body one small gap (16) under the head and the footer one standard gap (24) under the body,
+ * for a dialog as tall as the list it holds. Marked important for the reason `snug` is.
+ */
+let listSheet: CSSStyleSheet | null = null
+const listStyles = (): CSSStyleSheet => {
+  if (!listSheet) {
+    listSheet = new CSSStyleSheet()
+    listSheet.replaceSync(`
+      .leo-dialog header { padding-bottom: var(--leo-spacing-xl) !important; }
+      .leo-dialog .body { padding-bottom: 0 !important; }
+      .leo-dialog .actions { padding-top: var(--leo-spacing-2xl) !important; }
+    `)
+  }
+  return listSheet
+}
+
 /** The four widths a dialog comes in: 440, 560, 760 and 1080, each short of the window's edge. */
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 
@@ -118,6 +135,7 @@ export function Modal({
   size = 'md',
   compact = false,
   snug = false,
+  list = false,
   onClose,
   children,
   actions,
@@ -135,6 +153,8 @@ export function Modal({
   compact?: boolean
   /** The footer one standard gap (24) under the body, for a body that ends in a code box. */
   snug?: boolean
+  /** The body 16 under the head and the footer 24 under it, for a dialog sized to the list it holds. */
+  list?: boolean
   onClose?: () => void
   children: React.ReactNode
   /** Footer buttons, in Leo's actions slot: pinned under the body, which scrolls on its own. */
@@ -178,9 +198,10 @@ export function Modal({
     const extra = [frameStyles()]
     if (compact) extra.push(compactStyles())
     if (snug) extra.push(snugStyles())
+    if (list) extra.push(listStyles())
     const missing = extra.filter((sheet) => !shadow.adoptedStyleSheets.includes(sheet))
     if (missing.length) shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, ...missing]
-  }, [compact, snug])
+  }, [compact, snug, list])
 
   useLayoutEffect(() => {
     const root = host.current

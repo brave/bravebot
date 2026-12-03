@@ -30,7 +30,7 @@
 
 use crate::allowlist::{self, Answer};
 use crate::bridge::Bridge;
-use crate::protocol::{ErrorCode, Event, Failure, Request, Unreadable, response};
+use crate::protocol::{ErrorCode, Event, Failure, Refusal, Request, Unreadable, response};
 use crate::turn::Kind;
 use crate::widening::{Grant, ScopeWatch, Widening};
 use crate::workers::Workers;
@@ -38,7 +38,7 @@ use bravebot_core::scope::{Coverage, Scope};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -78,7 +78,9 @@ struct Attached {
     lines: mpsc::SyncSender<String>,
     /// The bytes of the lines in `lines` that the writer has not yet taken.
     waiting: Arc<AtomicUsize>,
-    /// The channel itself, shut when the host gives up on the client.
+    /// The channel itself, shut when the host gives up on the client so that the client sees the
+    /// end. The thread reading it does not wait for that: it looks at whether the connection is
+    /// still attached each [`ATTACHED_POLL`].
     channel: UnixStream,
 }
 
@@ -265,6 +267,12 @@ type Sessions = HashMap<String, Option<Arc<Workers>>>;
 /// as gone for output, so the host can go on reading and see it leave.
 const WRITE_PATIENCE: Duration = Duration::from_secs(5);
 
+/// The longest the thread reading a connection waits in one read before it looks at whether the
+/// connection is still attached. It bounds how long the host goes on serving a connection it gave
+/// up on, or whose end its read did not see, because it does not rely on a shutdown or a close
+/// waking the read.
+const ATTACHED_POLL: Duration = Duration::from_millis(250);
+
 /// How many lines may wait to be written to a client. A client this far behind is treated as gone
 /// for output, as one whose write waited too long is. It joins the session again to be told where it
 /// stands (HOST-11).
@@ -333,9 +341,9 @@ impl Host {
         &self.instance
     }
 
-    /// Serve the client the person named `name` until it closes its end or sends a line that is too
-    /// long, while other clients are served on other threads. The client may give only `answers`,
-    /// which the person chose for it.
+    /// Serve the client the person named `name` until it closes its end, sends a line that is too
+    /// long, or the host gives up on writing to it, while other clients are served on other threads.
+    /// The client may give only `answers`, which the person chose for it.
     ///
     /// Sessions the client was attached to stay open when this returns, with their work going on.
     pub fn serve(&self, channel: UnixStream, name: &str, answers: &[Answer]) -> io::Result<Ended> {
@@ -347,6 +355,10 @@ impl Host {
     /// until the person approves it again ([`Host::approve`]). No client the host starts is held to
     /// a ceiling. A paired device's connection is held to one too, and is served through
     /// [`Host::open_connection`], since the listener reads its lines.
+    ///
+    /// The read of the channel waits at most [`ATTACHED_POLL`] and then looks at whether the host
+    /// still writes to the connection, so the connection ends when the host gives up on it whether
+    /// or not the client sends or closes anything.
     pub fn serve_held_to(
         &self,
         channel: UnixStream,
@@ -354,13 +366,19 @@ impl Host {
         answers: &[Answer],
         ceiling: Option<Scope>,
     ) -> io::Result<Ended> {
+        channel.set_read_timeout(Some(ATTACHED_POLL))?;
         let connection = self.open_connection(&channel, name, answers, ceiling)?;
         // Read without the lock, so a client that sends nothing holds up no other.
         let mut reader = BufReader::new(channel);
+        // What has come of a line when a read waits out its poll, for the read that follows.
+        let mut partial = Vec::new();
         let ended = loop {
-            let line = match read_line(&mut reader) {
+            let line = match read_line(&mut reader, &mut partial) {
                 Ok(Next::Line(line)) => line,
-                // A write that failed shut the channel to end this read; say why.
+                // The poll passed with no more to read. A connection the host gave up on writing
+                // to is over whether or not the read was woken; say why.
+                Ok(Next::Waiting) if self.attached(connection) => continue,
+                Ok(Next::Waiting) => break Ended::Unwritable,
                 Ok(Next::End) | Err(_) if !self.attached(connection) => break Ended::Unwritable,
                 Ok(Next::End) | Err(_) => break Ended::Closed,
                 Ok(Next::Oversized) => break Ended::Oversized,
@@ -827,7 +845,8 @@ impl Served {
             return Err(Failure::new(
                 ErrorCode::NotAllowed,
                 "that session reaches more than this connection was approved for; the person approves it again on the host",
-            ));
+            )
+            .because(Refusal::PastCeiling));
         }
         Ok(())
     }
@@ -1562,9 +1581,16 @@ fn within_ceiling(held: Option<Scope>, standing: Seen) -> Result<(), Failure> {
         return Ok(());
     };
     let mut reasons = past(&ceiling, &Widening::TurnStarting(standing.scope)).unwrap_or_default();
+    let mut granted = Vec::new();
     for grant in standing.granted {
-        reasons.extend(past(&ceiling, &Widening::Granted(grant, None)).unwrap_or_default());
+        granted.extend(past(&ceiling, &Widening::Granted(grant, None)).unwrap_or_default());
     }
+    // A grant for one turn is the reason that outlasts an approval, so it is the one a client reads.
+    let reason = match granted.is_empty() {
+        true => Refusal::PastCeiling,
+        false => Refusal::OneTurnGrant,
+    };
+    reasons.extend(granted);
     match reasons.is_empty() {
         true => Ok(()),
         false => Err(Failure::new(
@@ -1573,7 +1599,8 @@ fn within_ceiling(held: Option<Scope>, standing: Seen) -> Result<(), Failure> {
                 "that session reaches more than this connection was approved for: {}",
                 reasons.join(", ")
             ),
-        )),
+        )
+        .because(reason)),
     }
 }
 
@@ -1634,7 +1661,8 @@ fn joins_past_a_grant(
         return Err(Failure::new(
             ErrorCode::NotAllowed,
             "that session reaches more than this connection was approved for: a grant for one turn was approved in it",
-        ));
+        )
+        .because(Refusal::OneTurnGrant));
     }
     Ok(())
 }
@@ -1758,9 +1786,11 @@ fn targets(owners: &Owners, dispatching: &AtomicU64, event: &Event) -> Vec<u64> 
     }
 }
 
-/// The client reads nothing or is gone. Shut the channel so that the thread reading it sees the
-/// end and the connection leaves its sessions: left attached, it would be taken to be there and a
-/// question would wait for an answer nobody can read. Every other connection is served on.
+/// The client reads nothing or is gone. Take it out of `output`, so that the thread reading its
+/// channel finds it no longer attached at its next poll ([`ATTACHED_POLL`]) and the connection
+/// leaves its sessions: left attached, it would be taken to be there and a question would wait for
+/// an answer nobody can read. Shut the channel too, so that the client sees the end; the read does
+/// not depend on it. Every other connection is served on.
 fn give_up_on(output: &mut HashMap<u64, Attached>, connection: u64) {
     if let Some(attached) = output.remove(&connection) {
         let _ = attached.channel.shutdown(std::net::Shutdown::Both);
@@ -1777,17 +1807,28 @@ fn new_instance() -> String {
     )
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum Next {
     Line(String),
+    /// The read waited as long as the channel's read timeout with nothing more to read. What has
+    /// come of the line is in the caller's buffer.
+    Waiting,
     End,
     Oversized,
 }
 
-/// One line without its newline, reading no more than [`MAX_LINE`] bytes of it.
-fn read_line(reader: &mut BufReader<UnixStream>) -> io::Result<Next> {
-    let mut line = Vec::new();
+/// One line without its newline, reading no more than [`MAX_LINE`] bytes of it. `line` holds the
+/// bytes of the line so far, so a read that waits out the channel's read timeout in the middle of
+/// a line loses none of it: the next call goes on from it.
+fn read_line(reader: &mut BufReader<UnixStream>, line: &mut Vec<u8>) -> io::Result<Next> {
     loop {
-        let available = reader.fill_buf()?;
+        let available = match reader.fill_buf() {
+            Ok(available) => available,
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                return Ok(Next::Waiting);
+            }
+            Err(error) => return Err(error),
+        };
         if available.is_empty() {
             // Whatever arrived without its end of line was cut off with the client, and is not run.
             return Ok(Next::End);
@@ -1801,7 +1842,9 @@ fn read_line(reader: &mut BufReader<UnixStream>) -> io::Result<Next> {
         reader.consume(take);
         if end.is_some() {
             line.pop();
-            return Ok(Next::Line(String::from_utf8_lossy(&line).into_owned()));
+            let text = String::from_utf8_lossy(line).into_owned();
+            line.clear();
+            return Ok(Next::Line(text));
         }
     }
 }
@@ -1809,6 +1852,7 @@ fn read_line(reader: &mut BufReader<UnixStream>) -> io::Result<Next> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bravebot_agent::confirm::WriteDecision;
     use bravebot_sandbox::inspection::Inspection;
     use std::io::Read;
     use std::sync::atomic::AtomicBool;
@@ -1976,15 +2020,18 @@ mod tests {
         (host_end, client_end, sink)
     }
 
-    /// Whether the host has shut `host_end`, so that the thread reading it sees the end.
+    /// Whether the host has shut `host_end`, as a courtesy so that the client sees the end. The
+    /// thread reading the channel does not depend on it: it looks at whether the connection is
+    /// still attached each poll.
     fn shut(host_end: &UnixStream) -> bool {
         let mut read = [0u8; 1];
         matches!((&*host_end).read(&mut read), Ok(0))
     }
 
-    /// A client that reads nothing is treated as gone when a write to it gives up. The thread
-    /// that reads the channel is told by the end of its input, so the connection is lost and a
-    /// question its session asks is refused, and not left waiting for an answer nobody can read.
+    /// A client that reads nothing is treated as gone when a write to it gives up. The connection
+    /// is taken out of the sink, so the thread that reads the channel finds it no longer attached
+    /// and the connection is lost, and a question its session asks is refused and not left waiting
+    /// for an answer nobody can read. The channel is also shut, so that the client sees the end.
     #[test]
     fn a_write_that_gives_up_ends_the_connection_the_host_is_reading() {
         let (host_end, _client_end, sink) = a_client_that_reads_nothing(Duration::from_millis(100));
@@ -2006,7 +2053,7 @@ mod tests {
 
     /// An event for a client that reads slowly is queued, so the turn that reported it goes on at
     /// once. A client so far behind that the queue is full is given up on at once, as one whose
-    /// write waited too long is.
+    /// write waited too long is: it leaves the sink and its channel is shut for the client to see.
     #[test]
     fn a_slow_client_holds_up_no_event_and_a_full_queue_ends_its_connection() {
         let (host_end, _client_end, sink) = a_client_that_reads_nothing(PATIENCE_LONGER_THAN_TEST);
@@ -2054,7 +2101,8 @@ mod tests {
     }
 
     /// Giving up on one connection leaves every other attached and its channel open, and an event
-    /// of no session goes to the connection whose request is being answered and to no other.
+    /// of no session goes to the connection whose request is being answered and to no other. The
+    /// connection given up on is out of the sink and its channel is shut for its client to see.
     #[test]
     fn a_connection_given_up_on_leaves_the_others_served() {
         let (host_end, _client_end, sink) = a_client_that_reads_nothing(PATIENCE_LONGER_THAN_TEST);
@@ -2102,6 +2150,127 @@ mod tests {
             .read_line(&mut line)
             .expect("the other connection is still written to");
         assert!(line.contains(r#""n":2"#), "{line}");
+    }
+
+    /// A connection the host stopped writing to ends even when nothing wakes the thread reading it:
+    /// the entry is taken out of the sink with no shutdown, as a shutdown that was missed leaves
+    /// it, and the client sends and closes nothing. A read that waits for the client instead of
+    /// looking at whether the connection is attached stays in it, and the connection never ends.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_connection_the_host_stopped_writing_to_ends_though_nothing_wakes_its_read() {
+        let host = Host::new(Setup {
+            workspaces: Vec::new(),
+            settings: None,
+            inspection: "refused",
+        });
+        let (host_end, client_end) = UnixStream::pair().unwrap();
+        client_end
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let serving = host.clone();
+        let (done, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            done.send(serving.serve(host_end, "test", &Answer::ALL))
+                .ok();
+        });
+        // The ready event is written once the connection is attached, so it is in the sink now.
+        let mut ready = String::new();
+        BufReader::new(&client_end)
+            .read_line(&mut ready)
+            .expect("the host says it is ready");
+        let connection = *host
+            .output
+            .lock()
+            .unwrap()
+            .keys()
+            .next()
+            .expect("the connection is attached");
+
+        assert!(host.output.lock().unwrap().remove(&connection).is_some());
+
+        let outcome = ended
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the host went on reading a connection it had given up on");
+        assert_eq!(outcome.unwrap(), Ended::Unwritable);
+        drop(client_end);
+    }
+
+    /// A read that waits out the channel's read timeout in the middle of a line keeps what came of
+    /// it, so the line that arrives whole after the wait is the one the client sent. A read that
+    /// starts the line again returns only the part sent after the wait.
+    #[test]
+    fn a_line_cut_by_a_wait_is_completed_by_the_next_read() {
+        let (host_end, mut client_end) = UnixStream::pair().unwrap();
+        host_end
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let mut reader = BufReader::new(host_end);
+        let mut partial = Vec::new();
+
+        client_end.write_all(b"{\"id\":").unwrap();
+        assert_eq!(read_line(&mut reader, &mut partial).unwrap(), Next::Waiting);
+        client_end.write_all(b"1}\n").unwrap();
+        assert_eq!(
+            read_line(&mut reader, &mut partial).unwrap(),
+            Next::Line("{\"id\":1}".to_string())
+        );
+        assert!(partial.is_empty(), "the next line starts after this one");
+
+        client_end.write_all(b"next\n").unwrap();
+        assert_eq!(
+            read_line(&mut reader, &mut partial).unwrap(),
+            Next::Line("next".to_string())
+        );
+    }
+
+    /// A read that waited out its poll sees the end the client makes after it: each read starts
+    /// again at the socket, so the end is found without anything waking a read that was asleep.
+    #[test]
+    fn a_read_that_waited_sees_the_end_the_client_makes_after() {
+        let (host_end, client_end) = UnixStream::pair().unwrap();
+        host_end
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let mut reader = BufReader::new(host_end);
+        let mut partial = Vec::new();
+
+        assert_eq!(read_line(&mut reader, &mut partial).unwrap(), Next::Waiting);
+        client_end.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(read_line(&mut reader, &mut partial).unwrap(), Next::End);
+    }
+
+    /// The end of a connection made by shutting another descriptor of its channel, as `quit` of
+    /// `bravebot-host` ends every client, is found by the thread reading it as the client closing.
+    /// The host's own attached check does not decide it: the connection is still attached.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_channel_shut_from_another_descriptor_ends_the_connection_as_closed() {
+        let host = Host::new(Setup {
+            workspaces: Vec::new(),
+            settings: None,
+            inspection: "refused",
+        });
+        let (host_end, client_end) = UnixStream::pair().unwrap();
+        client_end
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let kept = host_end.try_clone().unwrap();
+        let (done, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            done.send(host.serve(host_end, "test", &Answer::ALL)).ok();
+        });
+        let mut ready = String::new();
+        BufReader::new(&client_end)
+            .read_line(&mut ready)
+            .expect("the host says it is ready");
+
+        kept.shutdown(std::net::Shutdown::Both).unwrap();
+
+        let outcome = ended
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the host went on reading a channel that was shut");
+        assert_eq!(outcome.unwrap(), Ended::Closed);
     }
 
     /// An event of a session being opened goes to the connection opening it. The session's owner is
@@ -2161,7 +2330,8 @@ mod tests {
 
     /// A queue is bounded in bytes as well as lines. A line longer than the budget is queued while
     /// what waits is within it, so one long reply does not end a connection that is keeping up. Lines
-    /// waiting past the budget end it, long before the queue holds its count of lines.
+    /// waiting past the budget end it, long before the queue holds its count of lines. The channel
+    /// is shut then, for the client to see; the thread reading it does not wait for that.
     #[test]
     fn a_queue_past_its_byte_budget_ends_the_connection_and_one_long_line_alone_does_not() {
         let (host_end, _client_end, sink) = a_client_that_reads_nothing(PATIENCE_LONGER_THAN_TEST);
@@ -2593,6 +2763,7 @@ mod tests {
         // Nor does it join one past its ceiling that another connection opened.
         let refused = host.attach(1, &handle).unwrap_err();
         assert_eq!(refused.code, ErrorCode::NotAllowed);
+        assert_eq!(refused.reason, Some(Refusal::PastCeiling));
         assert!(
             refused
                 .message
@@ -2722,6 +2893,7 @@ mod tests {
 
         let refused = host.attach(1, &handle).unwrap_err();
         assert_eq!(refused.code, ErrorCode::NotAllowed);
+        assert_eq!(refused.reason, Some(Refusal::OneTurnGrant));
         assert!(
             refused
                 .message
@@ -2801,6 +2973,7 @@ mod tests {
         );
         let refused = joins_past_a_grant(&sink, &latest, "s1", 1).unwrap_err();
         assert_eq!(refused.code, ErrorCode::NotAllowed);
+        assert_eq!(refused.reason, Some(Refusal::OneTurnGrant));
         assert!(joins_past_a_grant(&sink, &latest, "s1", 2).is_ok());
         assert!(joins_past_a_grant(&sink, &latest, "s2", 1).is_ok());
     }
@@ -3240,7 +3413,10 @@ mod tests {
         host.dispatch(2, &Answer::ALL, &reply).unwrap();
         assert!(matches!(
             waiting.receiver.try_recv(),
-            Ok(Reply::Write(Decision::Approve))
+            Ok(Reply::Write(WriteDecision {
+                decision: Decision::Approve,
+                ..
+            }))
         ));
         host.responded();
     }
@@ -3273,7 +3449,10 @@ mod tests {
         host.lose(3);
         assert!(matches!(
             waiting.receiver.try_recv(),
-            Ok(Reply::Write(Decision::Reject))
+            Ok(Reply::Write(WriteDecision {
+                decision: Decision::Reject,
+                ..
+            }))
         ));
         assert!(waiting.pending.lock().unwrap().is_none());
         host.responded();

@@ -13,8 +13,9 @@ crossterm 0.29.0 from crates.io (MIT, `third_party/crossterm/LICENSE`), checksum
 
 Differences from the published crate:
 
-- `Cargo.toml` has no `[[example]]` targets and no `[dev-dependencies]`, and the `examples`,
-  `docs`, `.github` and changelog files are not copied.
+- `Cargo.toml` has no `[[example]]` targets and no `[dev-dependencies]`. These files of the
+  published crate are not copied: `.cargo_vcs_info.json`, `.github`, `.gitignore`, `.travis.yml`,
+  `CHANGELOG.md`, `Cargo.lock`, `Cargo.toml.orig`, `docs` and `examples`.
 - `src/terminal/sys/unix.rs`: `size()` returns the error of the window-size query, and `tput_value`
   and `tput_size`, which started `tput` by bare name, are removed (SANDBOX-30, #3802). A stray pair
   of parentheses that rustc warns about is dropped from `window_size()`.
@@ -25,6 +26,9 @@ Differences from the published crate:
   two seconds. On Windows the event reader shares the mouse buttons it last saw held with
   `push_input()`, so a mouse record handed back is read as the console reader would read it. This
   is what keeps keys typed while the terminal is asked about itself at startup (INPUT-52, #3846).
+  `src/event/source.rs`, `src/event/source/windows.rs` and `src/event/sys/windows/parse.rs` carry
+  those mouse buttons between the readers, and `src/terminal.rs` and `src/terminal/sys.rs` export
+  `supports_keyboard_enhancement_within()`.
 - `src/event/source/unix/mio.rs`: after a tty read that completes no event, the read loop asks the
   tty how many bytes are queued (`FIONREAD`) and leaves for the outer poll where there are none.
   The published loop reads again, and the tty is a blocking descriptor, so that read waits for the
@@ -39,6 +43,10 @@ Differences from the published crate:
 
 To update it, replace `src/` and `Cargo.toml` with those of the new release, apply the changes
 listed above and in the commits that touch `third_party/crossterm/src`, and run `make check-deps`.
+That target unpacks the published `.crate` whose checksum is recorded above, and fails on a file
+that differs from it or is not copied and that `published-differences.toml` does not list. It
+also fails when that list and the "Differences" section above name different files, so change the
+checksum, the version and both lists together.
 
 ## ratatui-image
 
@@ -47,8 +55,11 @@ ratatui-image 11.1.0 from crates.io (MIT, `third_party/ratatui-image/LICENSE`), 
 
 Differences from the published crate:
 
-- `Cargo.toml` has no `[[bin]]`, `[[example]]` or `[[bench]]` targets and no `[dev-dependencies]`,
-  and the `src/bin`, `examples`, `benches`, changelog and CI files are not copied.
+- `Cargo.toml` has no `[[bin]]`, `[[example]]` or `[[bench]]` targets and no `[dev-dependencies]`.
+  These files of the published crate are not copied: `.cargo_vcs_info.json`, `.envrc`, `.github`,
+  `.gitignore`, `CHANGELOG.md`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `Cargo.lock`,
+  `Cargo.toml.orig`, `Makefile.toml`, `README.tpl`, `benches`, `examples`, `flake.lock`,
+  `flake.nix`, `release-plz.toml`, `screenshot-tests.nix`, `showcase.gif` and `src/bin`.
 - `src/picker.rs`: `detect_tmux_and_outer_protocol_from_env()` no longer starts
   `tmux set -p allow-passthrough on`, which the published crate ran by bare name with the whole
   environment when `TERM` starts with `tmux` or `TERM_PROGRAM` is `tmux` (SANDBOX-30, #3853). The
@@ -63,5 +74,7 @@ Differences from the published crate:
 
 To update it, replace `src/` and `Cargo.toml` with those of the new release, apply the changes
 listed above, check that the crate's source starts no program (`grep -rn Command src build.rs`), and run
-`make check-deps`. A raise needs the dependency audit of
+`make check-deps`. That target compares the crate with the published `.crate` whose checksum is
+recorded above in the same way as for crossterm: the checksum, the version and the lists in
+`published-differences.toml` and in the section above change together. A raise needs the dependency audit of
 [DEP-001](../docs/best-practices/dependencies.md).

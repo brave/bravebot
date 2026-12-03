@@ -11,7 +11,7 @@
 //! Nothing a program printed, and no value the model supplied, reaches a row. The inputs are the
 //! compiled [`Step`], which a person read, and the session's own directories.
 
-use crate::confirm::{Carried, Confined, KeyChoice, Offered, Remembered};
+use crate::confirm::{Asked, Carried, Confined, KeyChoice, Offered, Remembered};
 use crate::exec::ExecError;
 use crate::reach::{ChosenKey, Grant, Reached};
 use crate::scratch::ScratchDirectory;
@@ -49,8 +49,8 @@ pub(crate) use statements::LOOPBACK_CONNECT_RULE;
 #[cfg(test)]
 pub use statements::stated_to_the_planner;
 use statements::{
-    REQUEST_PATH_LOADABLE_SENTENCE, commit_sentence, credential_locations_sentence, loopback_reach,
-    macos_git_sentence, requests_menu_sentence,
+    REQUEST_PATH_LOADABLE_SENTENCE, commit_sentence, credential_locations_sentence, loopback_adds,
+    loopback_reach, macos_git_sentence, requests_menu_sentence,
 };
 pub use statements::{
     RunStatement, change_notice_for, stated_in_the_description_for, stated_to_the_planner_for,
@@ -1504,9 +1504,10 @@ impl Confinement {
             requested: steps
                 .iter()
                 .flat_map(|step| {
+                    let adds = loopback_adds(self.prelude, self.egress(step));
                     self.requested_for(step)
                         .iter()
-                        .map(|request| (step.program.clone(), *request))
+                        .map(move |request| (step.program.clone(), Asked::new(*request, adds)))
                 })
                 .collect(),
             requested_reaches: steps
@@ -3689,7 +3690,7 @@ fn lookup(environment: &[(String, String)], name: &str, fold_case: bool) -> Opti
 
 /// The first of `directories` that is or lies inside a credential location, or on Windows holds
 /// one, and that location (SANDBOX-18). See [`Confinement::root_reaching_credentials`].
-fn reaching_credentials<'a>(
+pub(crate) fn reaching_credentials<'a>(
     prelude: Prelude,
     home: Option<&Path>,
     moved: Option<&Path>,

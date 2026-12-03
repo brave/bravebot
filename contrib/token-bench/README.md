@@ -32,8 +32,8 @@ Each tool reports usage differently, so `bench.py` reduces every turn to five nu
 
 The tools differ in ways that would skew the numbers if read raw. `bench.py` handles each one:
 
-- **bravebot** `--json`: `total` is prompt plus output, so `fresh` is what is left after output
-  and both cache figures.
+- **bravebot** `--json-stream`: `total` is prompt plus output, so `fresh` is what is left after output
+  and both cache figures. A request's `input` includes its cache read and written tokens.
 - **Claude Code** `--output-format json`: `input_tokens` is net of the cache. The usage is already
   summed over every request in the invocation.
 - **Codex** `exec --json`: `input_tokens` includes the cached part, and a resumed turn reports the
@@ -46,6 +46,7 @@ The tools differ in ways that would skew the numbers if read raw. `bench.py` han
   cache mark on the system prompt and the last message.
 
 The selftest runs the parsers on output captured from the real tools, with totals checked by hand.
+For bravebot the row also holds `requests_detail`, a list with one `{input, output, cache_read, cache_write, delegate_depth}` entry per model request, read from the `request` object of each `--json-stream` `usage` event.
 
 ## Score
 
@@ -153,7 +154,8 @@ so a check for a compaction would fail every run. Eight files of 150 lines at 12
 summaries before the last turn, and the last turn is answered by reading `big_1.txt` again, since the
 stand-in summary holds no key. This holds for the bench's stand-in endpoint only. Whether a real model,
 whose requests are larger and whose replies differ, compacts at this budget is not verified. If it does
-not, the last turn fails for that model, and the budget or the file count has to change.
+not, the last turn fails for that model, and the budget or the file count has to change. The
+12,000 token budget is an unmeasured choice that a real model may need changed.
 
 `large_output` has `large.log` of 2,600 lines with the `key:` line at line 2,400. A read returns 500
 lines and at most 100,000 characters (READ-2), so the line is past the first page, and only a tool that
@@ -193,6 +195,14 @@ declaring one stdio server, and a `settings.json` that requests it. The server i
 `--safe` and with permission checks off starts it without a question, so the tool schemas are in
 every request.
 
+Bravebot starts a stdio server confined, with permission checks off as well, and starts none it cannot
+confine (MCP-3, SERVERS-10 and SERVERS-13 in `docs/specs/mcp-servers.md`). The confinement gives no
+developer directory, so on macOS a server whose program is a `/usr/bin` shim such as `python3` does
+not start. `_setup_configured_home` therefore declares the real path of the interpreter that runs
+`bench.py` and lists the script under `reads`. That the stub server starts under this confinement is
+not verified, because no run of these scenarios has started it through bravebot. If it does not start,
+`configured_hello` fails, since the reply cannot name `ledger_probe`.
+
 A contestant takes part in these scenarios when it has `"configured": true`. It has to be bravebot
 and must not pass `--safe`, and it runs only these scenarios and none of the ones that run with `--safe`.
 `"baseline"` names the `--safe` contestant of the same model and route, and the report prints the
@@ -215,6 +225,13 @@ none. `bravebot-anthropic-configured` in the example file reads a settings file 
 ```json
 {"provider": {"anthropic": {"env": ["ANTHROPIC_API_KEY"]}}}
 ```
+
+The example config passes such a file with `--settings` together with `--safe`. CLI-22 says `--safe`
+keeps what the command line names, `--settings` included, and leaves sign-in, the model and the
+permission rules as they are without the flag. `--safe` calls `bravebot_core::safe::engage()`
+(`crates/cli/src/main.rs`), and `crates/config` does not read that flag. That `--safe` keeps the
+provider block of a `--settings` file is read from the spec and the code and is not verified by a run.
+No test passes a provider block through `--settings` with `--safe`.
 
 `skill_load` has two turns. The first asks the model to load a skill, and the second asks about a
 value that is only in the skill, so a model that did not load it cannot answer either. The columns of
@@ -497,6 +514,34 @@ The benchmark controls these, and each can change a result:
   lines: each delegate scenario is reported as larger than, smaller than or about the same as the
   `multi_turn` gap of the same pair. Compare the delegate figures across tools only after checking that
   each tool's totals include its sub-agents.
+- Prompt caching through OpenRouter, `multi_turn` with one repeat per route, bravebot `--safe`
+  (`bravebot-openrouter`, `bravebot-openrouter-gpt` and `bravebot-openrouter-gemini` in the example
+  config). The five turns are read as "cache hit", the share of prompt tokens read from the cache:
+
+  | Model | Cache hit | What each turn after the first shows |
+  |---|---|---|
+  | `anthropic/claude-haiku-5.5` | 81% | reads 31,338 tokens and writes 2,000 to 2,400 new ones |
+  | `anthropic/claude-sonnet-5.5` | 79% | the same reads and writes as Haiku |
+  | `openai/gpt-6.2-sol-pro` | 78% | reads about 45,500 of about 54,000 prompt tokens and writes 0 to 257 |
+  | `google/gemini-3.8-flash` | not measured | every request returns HTTP 404 |
+
+  The Claude runs read 31,338 prefix tokens on every turn after the first, so the breakpoints bravebot
+  sends are honoured through OpenRouter, and the next run's first turn read the prefix the earlier
+  run wrote. GPT reads most of each prompt without any figure for writes, as OpenAI caches by prefix.
+
+  Setting `options.setCacheKey` on the `openrouter` block gave 95% on Sonnet 5.5 and 49% on GPT.
+  The Sonnet figure is not an effect of the key: that run followed the run without the key on the
+  same prompt, and its first turn read the prefix the earlier run had written (62,855 read, 179
+  written). On GPT, turns 1 and 2 read 22,700 tokens and report the same number as written, and
+  turns 3 and 4 read 23,000 with 31,600 fresh. The cause is not known. One repeat is too few to say
+  that the key lowers the hit rate, so run `bravebot-openrouter-gpt` with and without the key at
+  five repeats before changing the default.
+
+  Gemini returns HTTP 404 on an account that requires zero data retention, because the body says
+  `0 endpoints out of 1 requested are available matching your guardrail restrictions and data
+  policy` with a `ZDR violation` reason for the one endpoint. `gemini-2.5-flash`, `gemini-2.5-pro`,
+  `gemini-3.6-flash` and `gemini-3.7-flash` fail the same way. Gemini's cache figures need a key whose
+  account allows the endpoint, under OpenRouter's privacy settings.
 - A route that needs an account (Brave's premium gateway) fails every scenario with HTTP 401 until
   the account is set up. The benchmark records that as a failed turn.
 - Brave names models by its own keys. Its roster lists Sonnet 5.5 as `claude-3-sonnet`, with access

@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inheritedEnv, launchWorld } from './drive-world.mjs'
-import { TRUST_APPROVE, approveTrust, readTrust, SHOTS_DIR } from './drive-support.mjs'
+import { TRUST_APPROVE, approveTrust, readTrust, SHOTS_DIR, trustQuestion } from './drive-support.mjs'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'bravebot-remembered-')))
 const home = join(root, 'home'), project = join(root, 'project '), profile = join(root, 'profile')
@@ -35,7 +35,6 @@ async function launch(drive, directory = project, viewport = undefined) {
   }
 }
 
-const trust = (page) => page.getByRole('dialog', { name: 'Project trust', exact: true })
 const banner = (page) => page.locator('.entries .session-banner', { hasText: 'You trusted this directory' })
 const openProject = (page) => page.getByRole('button', { name: 'Open project', exact: true }).click()
 
@@ -50,7 +49,7 @@ mkdirSync(far, { recursive: true })
 try {
   await launch(async (page) => {
     await openProject(page)
-    const asked = trust(page)
+    const asked = trustQuestion(page)
     const yes = asked.locator(TRUST_APPROVE)
     await yes.waitFor()
     const box = await asked.locator('.path').evaluate((path) => ({ scrolls: path.scrollHeight > path.clientHeight + 1, height: path.clientHeight }))
@@ -77,7 +76,7 @@ try {
   let record = null
   await launch(async (page) => {
     await openProject(page)
-    const asked = trust(page)
+    const asked = trustQuestion(page)
     const yes = asked.getByRole('button', { name: 'Trust and remember', exact: true })
     await yes.waitFor()
     assert.equal(await asked.locator(TRUST_APPROVE).innerText(), 'Trust and remember', 'the yes is the one that keeps')
@@ -105,7 +104,7 @@ try {
     const shown = banner(page)
     await shown.waitFor()
     assert.match(await shown.innerText(), /chats started here are not asked/)
-    assert.equal(await trust(page).count(), 0, 'a kept yes asks nothing')
+    assert.equal(await trustQuestion(page).count(), 0, 'a kept yes asks nothing')
     await page.screenshot({ path: `${shots}/remembered-3-not-asked.png` })
 
     await shown.getByRole('button', { name: 'Manage', exact: true }).click()
@@ -125,7 +124,7 @@ try {
     await page.getByRole('button', { name: 'Done', exact: true }).click()
 
     await page.getByRole('button', { name: 'New chat', exact: true }).click()
-    await trust(page).waitFor()
+    await trustQuestion(page).waitFor()
     await page.screenshot({ path: `${shots}/remembered-5-asked-again.png` })
   })
   console.log(`Kept trust verified across two launches. Screenshots in ${shots}/remembered-*.png`)

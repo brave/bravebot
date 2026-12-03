@@ -66,12 +66,12 @@ rules here are about a person being able to see what the agent did. What the use
 A wrapped reply shows its end as it lands. Scrolling back changes the view and holds it there,
 whatever the running turn adds to the transcript below it.
 
-`verified-by: bravebot_tui::render::the_end_of_a_wrapped_reply_is_visible_when_it_arrives`
-`verified-by: bravebot_tui::render::scrolling_back_changes_the_view`
-`verified-by: bravebot_tui::render::a_reply_arriving_does_not_drag_a_scrolled_back_view_to_the_tail`
-`verified-by: bravebot_tui::render::a_frame_of_a_held_view_counts_from_the_top_and_not_back_from_the_end`
-`verified-by: bravebot_tui::state::a_chunk_of_the_reply_leaves_a_view_scrolled_back_at_rest_where_it_was`
-`verified-by: bravebot_tui::state::nothing_a_running_turn_adds_moves_a_scrolled_back_view`
+`verified-by: bravebot_tui::render::tests::the_end_of_a_wrapped_reply_is_visible_when_it_arrives`
+`verified-by: bravebot_tui::render::tests::scrolling_back_changes_the_view`
+`verified-by: bravebot_tui::render::tests::a_reply_arriving_does_not_drag_a_scrolled_back_view_to_the_tail`
+`verified-by: bravebot_tui::render::tests::a_frame_of_a_held_view_counts_from_the_top_and_not_back_from_the_end`
+`verified-by: bravebot_tui::state::tests::a_chunk_of_the_reply_leaves_a_view_scrolled_back_at_rest_where_it_was`
+`verified-by: bravebot_tui::state::tests::nothing_a_running_turn_adds_moves_a_scrolled_back_view`
 
 
 <a id="VIEW-2"></a>
@@ -86,10 +86,10 @@ unfinished items and stays on its own turn; a following turn with no list does n
 `verified-by: bravebot_tui::sessions::reopening_keeps_failure_and_cancellation_in_export`
 `verified-by: bravebot_tui::sessions::reopening_keeps_task_ownership_and_recorded_measurements`
 
-`verified-by: bravebot_tui::state::a_resumed_turn_shows_the_trail_it_left`
-`verified-by: bravebot_tui::state::a_resumed_turn_shows_the_plan_it_worked_to`
-`verified-by: bravebot_tui::state::a_resumed_transcript_shows_the_calls_the_turn_made`
-`verified-by: bravebot_tui::state::a_resumed_session_carries_on_counting_what_it_has_spent`
+`verified-by: bravebot_tui::state::tests::a_resumed_turn_shows_the_trail_it_left`
+`verified-by: bravebot_tui::state::tests::a_resumed_turn_shows_the_plan_it_worked_to`
+`verified-by: bravebot_tui::state::tests::a_resumed_transcript_shows_the_calls_the_turn_made`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_carries_on_counting_what_it_has_spent`
 `verified-by: bravebot_agent::conversation::a_recounted_turn_says_what_it_did_and_not_only_what_it_said`
 `verified-by: bravebot_agent::conversation::every_call_in_a_round_is_recounted`
 `verified-by: bravebot_agent::conversation::what_a_call_returned_is_not_recounted`
@@ -137,8 +137,7 @@ puts a copy to the person ([VET-4](tools/vet-content.md#VET-4)). The second row 
 the run was offered: it gives both ways where `write_file` and `vet_content` are offered, the one
 that is offered where only one is, and says there is no way to open the picture where neither is. A
 turn addressed to a definition is offered the tools the definition names
-([ADDRESS-7](addressing-a-definition.md#ADDRESS-7)), and the command line can leave tools out. A
-delegate is never offered `vet_content` and nobody can ask it for anything, so the rows for a
+([ADDRESS-7](addressing-a-definition.md#ADDRESS-7)), and the command line can leave tools out. A delegate cannot call `vet_content`, which its list holds and a call to it refuses at dispatch ([DELEGATE-35](delegation.md#DELEGATE-35)), and nobody can ask it for anything, so the rows for a
 picture it holds say what its tools can do instead: that it can write the picture to a file the
 person opens where it is offered `write_file`, and that there is no way to open it where it is not.
 The rows come from
@@ -167,7 +166,7 @@ whether the run is a delegate and by whether its list of tools holds `write_file
 `verified-by: bravebot_tui::marking::a_neutralised_escape_is_still_visible`
 `verified-by: bravebot_tui::marking::a_tab_in_the_content_or_the_origin_is_drawn_as_a_glyph`
 `verified-by: bravebot_tui::marking::text_without_control_characters_is_drawn_as_it_is`
-`verified-by: bravebot_tui::render::quarantined_content_is_shown_and_marked_on_every_line`
+`verified-by: bravebot_tui::render::tests::quarantined_content_is_shown_and_marked_on_every_line`
 `verified-by: bravebot_tui::marking::a_wrapped_preview_line_is_marked_on_every_row_it_reaches`
 `verified-by: bravebot_tui::marking::wrapped_content_cannot_paint_a_bar_in_the_margin_column`
 `verified-by: bravebot_tui::marking::a_long_origin_keeps_the_heading_inside_the_block`
@@ -182,7 +181,7 @@ A quarantined preview is never drawn as a table. Everything untrusted goes throu
 control-character replacement of VIEW-3. Shell mode output is **not** drawn as quarantined,
 because it is trusted, and it still cannot draw its own escapes.
 
-`verified-by: bravebot_tui::render::a_quarantined_preview_is_never_drawn_as_a_table`
+`verified-by: bravebot_tui::render::tests::a_quarantined_preview_is_never_drawn_as_a_table`
 `verified-by: bravebot_tui::manifest_answer_tests::an_untrusted_answer_is_drawn_behind_the_bar_and_is_not_the_assistants_reply`
 `verified-by: bravebot_tui::shell_mode::output_is_not_drawn_as_quarantined`
 `verified-by: bravebot_tui::shell_mode::output_cannot_draw_its_own_escapes`
@@ -198,7 +197,7 @@ approves a question that was never on the screen.
 
 `verified-by: bravebot_tui::trust_prompt::a_tiny_terminal_still_renders`
 `verified-by: bravebot_tui::confirm::write::a_tiny_terminal_draws_the_write_keys_and_takes_no_yes`
-`verified-by: bravebot_tui::render::a_tiny_terminal_renders`
+`verified-by: bravebot_tui::render::tests::a_tiny_terminal_renders`
 
 <a id="VIEW-6"></a>
 ### VIEW-6: a reply is drawn as it arrives, and the round that ends replaces it
@@ -215,13 +214,13 @@ The words are untrusted model output released for a screen, on the same footing 
 in this file and through the same gate. Released once for the round rather than once per frame,
 because it is one release however many pieces it arrives in.
 
-`verified-by: bravebot_tui::render::a_reply_is_drawn_while_it_is_still_arriving`
-`verified-by: bravebot_tui::render::a_reply_looks_the_same_arriving_as_it_does_arrived`
-`verified-by: bravebot_tui::state::a_streamed_reply_grows_rather_than_being_replaced`
-`verified-by: bravebot_tui::state::the_finished_round_takes_over_from_the_reply_that_was_arriving`
-`verified-by: bravebot_tui::state::a_reply_that_was_arriving_is_taken_down_however_the_round_ends`
-`verified-by: bravebot_tui::state::a_round_starting_afresh_starts_from_an_empty_tail`
-`verified-by: bravebot_tui::state::a_delegates_round_leaves_the_reply_the_turn_is_writing`
+`verified-by: bravebot_tui::render::tests::a_reply_is_drawn_while_it_is_still_arriving`
+`verified-by: bravebot_tui::render::tests::a_reply_looks_the_same_arriving_as_it_does_arrived`
+`verified-by: bravebot_tui::state::tests::a_streamed_reply_grows_rather_than_being_replaced`
+`verified-by: bravebot_tui::state::tests::the_finished_round_takes_over_from_the_reply_that_was_arriving`
+`verified-by: bravebot_tui::state::tests::a_reply_that_was_arriving_is_taken_down_however_the_round_ends`
+`verified-by: bravebot_tui::state::tests::a_round_starting_afresh_starts_from_an_empty_tail`
+`verified-by: bravebot_tui::state::tests::a_delegates_round_leaves_the_reply_the_turn_is_writing`
 `verified-by: bravebot_agent::turn::the_reply_reaches_the_interface_while_it_is_being_written`
 `verified-by: bravebot_agent::turn::showing_a_reply_as_it_arrives_is_recorded_once_for_the_round`
 
@@ -242,9 +241,9 @@ the block its content is drawn in.
 Recording is unaffected. What is dropped here is a row on a screen, not a fact: where every result
 went is still in the audit trail, which is what the record is for.
 
-`verified-by: bravebot_tui::render::the_ordinary_landing_is_not_given_a_line_of_its_own`
-`verified-by: bravebot_tui::render::a_result_the_planner_may_not_read_still_says_so`
-`verified-by: bravebot_tui::render::a_block_states_its_reach_only_where_that_is_the_exception`
+`verified-by: bravebot_tui::render::tests::the_ordinary_landing_is_not_given_a_line_of_its_own`
+`verified-by: bravebot_tui::render::tests::a_result_the_planner_may_not_read_still_says_so`
+`verified-by: bravebot_tui::render::tests::a_block_states_its_reach_only_where_that_is_the_exception`
 `verified-by: bravebot_cli::progress::a_block_states_its_reach_only_where_that_is_the_exception`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so it is pinned instead by ui/scripts/marking.test.mjs, which renders the real transcript row through react-dom and asserts that a block of content kept from the planner draws no sentence about it, and that a block of content in no model's context draws that sentence in its heading and not under the content; make check-ui and the Front end CI job both run it)`
 
@@ -289,11 +288,11 @@ because a colour can be imitated by the content beside it, and nothing here weak
 tells a reader whether something is quarantined, and a note drawn in the wrong one would still be
 outside a block.
 
-`verified-by: bravebot_tui::render::a_system_note_is_not_drawn_in_the_ink_that_marks_untrusted_content`
+`verified-by: bravebot_tui::render::tests::a_system_note_is_not_drawn_in_the_ink_that_marks_untrusted_content`
 `verified-by: bravebot_tui::theme::the_note_ink_is_shared_with_no_other_ink_of_the_brave_palette`
 `verified-by: bravebot_tui::theme::the_brave_note_ink_is_not_orange_or_red_on_either_background`
 `verified-by: bravebot_tui::theme::the_brave_note_ink_has_a_deeper_shade_for_a_light_background`
-`verified-by: bravebot_tui::render::a_note_of_something_done_or_refused_is_not_drawn_in_the_ink_every_note_shares`
+`verified-by: bravebot_tui::render::tests::a_note_of_something_done_or_refused_is_not_drawn_in_the_ink_every_note_shares`
 `verified-by: bravebot_tui::app::tests::view::add_dir_draws_the_directory_it_added_apart_from_the_names_it_refused`
 `verified-by: bravebot_tui::app::tests::view::add_dir_close_draws_what_it_closed_apart_from_what_it_refused`
 `verified-by: bravebot_tui::app::tests::view::under_a_palette_without_colour_the_wording_tells_what_add_dir_did_from_what_it_refused`
@@ -335,8 +334,8 @@ scheme's own foreground in roughly nine schemes out of ten.
 `verified-by: bravebot_tui::theme::brave_keeps_named_slots_for_the_terminals_own_meanings`
 `verified-by: bravebot_tui::theme::an_aside_is_a_shade_picked_for_the_background_rather_than_a_slot`
 `verified-by: bravebot_tui::theme::an_accent_is_a_shade_picked_for_the_background_rather_than_a_slot`
-`verified-by: bravebot_tui::render::the_scroller_names_the_mode_in_a_shade_and_not_a_slot`
-`verified-by: bravebot_tui::render::shell_mode_is_marked_in_a_shade_and_not_a_slot`
+`verified-by: bravebot_tui::render::tests::the_scroller_names_the_mode_in_a_shade_and_not_a_slot`
+`verified-by: bravebot_tui::render::tests::shell_mode_is_marked_in_a_shade_and_not_a_slot`
 
 <a id="VIEW-10"></a>
 ### VIEW-10: a palette a person chose paints every role from that table
@@ -406,7 +405,7 @@ list cannot carry, which is why it is the one the row does.
 `verified-by: bravebot_tui::theme_prompt::the_picker_is_drawn_as_a_centred_panel`
 `verified-by: bravebot_tui::theme_prompt::the_panel_stays_inside_a_tiny_terminal`
 `verified-by: bravebot_tui::theme_prompt::the_session_stays_visible_around_a_list_sized_panel`
-`verified-by: bravebot_tui::render::moving_the_theme_cursor_repaints_the_session_behind_the_panel`
+`verified-by: bravebot_tui::render::tests::moving_the_theme_cursor_repaints_the_session_behind_the_panel`
 `verified-by: bravebot_tui::theme_prompt::the_list_shows_names_a_person_reads`
 
 <a id="VIEW-13"></a>
@@ -426,16 +425,16 @@ identical in scrollback, and the difference is most of the explanation. Both fig
 other two endings because they price an answer, and a turn abandoned part way produced none. What
 it did spend is counted against the session all the same.
 
-`verified-by: bravebot_tui::render::a_finished_turn_says_so_rather_than_leaving_an_empty_line`
-`verified-by: bravebot_tui::render::a_failed_turn_is_not_drawn_as_a_finished_one`
-`verified-by: bravebot_tui::render::a_session_that_has_not_run_a_turn_reports_nothing`
-`verified-by: bravebot_tui::state::a_completed_turn_is_reported_with_what_it_cost`
-`verified-by: bravebot_tui::state::a_failed_turn_is_reported_as_failed`
-`verified-by: bravebot_tui::state::a_completed_turn_is_reported_with_how_long_it_took`
-`verified-by: bravebot_tui::render::only_a_finished_turns_row_carries_its_cost_and_duration`
-`verified-by: bravebot_tui::state::starting_another_turn_forgets_the_last_one`
-`verified-by: bravebot_tui::state::a_session_that_has_not_run_a_turn_reports_none_finished`
-`verified-by: bravebot_tui::state::clearing_a_session_forgets_the_turn_that_finished`
+`verified-by: bravebot_tui::render::tests::a_finished_turn_says_so_rather_than_leaving_an_empty_line`
+`verified-by: bravebot_tui::render::tests::a_failed_turn_is_not_drawn_as_a_finished_one`
+`verified-by: bravebot_tui::render::tests::a_session_that_has_not_run_a_turn_reports_nothing`
+`verified-by: bravebot_tui::state::tests::a_completed_turn_is_reported_with_what_it_cost`
+`verified-by: bravebot_tui::state::tests::a_failed_turn_is_reported_as_failed`
+`verified-by: bravebot_tui::state::tests::a_completed_turn_is_reported_with_how_long_it_took`
+`verified-by: bravebot_tui::render::tests::only_a_finished_turns_row_carries_its_cost_and_duration`
+`verified-by: bravebot_tui::state::tests::starting_another_turn_forgets_the_last_one`
+`verified-by: bravebot_tui::state::tests::a_session_that_has_not_run_a_turn_reports_none_finished`
+`verified-by: bravebot_tui::state::tests::clearing_a_session_forgets_the_turn_that_finished`
 `verified-by: bravebot_tui::frame::a_failed_turn_reports_no_cost_and_no_duration`
 `verified-by: bravebot_tui::frame::a_cancelled_turn_reports_no_cost_and_no_duration`
 
@@ -600,17 +599,17 @@ that has observed untrusted content those are untrusted bytes and it may not bra
 `verified-by: bravebot_tui::reasoning::the_answer_is_drawn_as_soon_as_the_thought_closes`
 `verified-by: bravebot_tui::reasoning::a_part_written_opening_is_held_back`
 `verified-by: bravebot_tui::reasoning::text_that_cannot_become_a_tag_is_drawn_at_once`
-`verified-by: bravebot_tui::render::a_thought_the_model_wrote_into_the_reply_is_not_drawn`
-`verified-by: bravebot_tui::state::a_thought_arriving_is_not_drawn_at_the_tail`
-`verified-by: bravebot_tui::state::a_finished_reply_keeps_the_answer_and_not_the_thought`
-`verified-by: bravebot_tui::state::a_finished_reply_that_stopped_mid_thought_is_drawn_whole`
-`verified-by: bravebot_tui::state::a_round_that_thought_before_speaking_records_only_what_it_said`
-`verified-by: bravebot_tui::state::a_round_that_only_thought_leaves_no_entry`
-`verified-by: bravebot_tui::state::a_round_that_stopped_mid_thought_is_drawn_whole`
-`verified-by: bravebot_tui::state::a_resumed_reply_leaves_off_its_leading_reasoning_block`
-`verified-by: bravebot_tui::state::a_legacy_resumed_reply_leaves_off_its_leading_reasoning_block`
-`verified-by: bravebot_tui::state::a_resumed_reply_that_stopped_mid_thought_is_drawn_whole`
-`verified-by: bravebot_tui::state::a_legacy_resumed_reply_that_stopped_mid_thought_is_drawn_whole`
+`verified-by: bravebot_tui::render::tests::a_thought_the_model_wrote_into_the_reply_is_not_drawn`
+`verified-by: bravebot_tui::state::tests::a_thought_arriving_is_not_drawn_at_the_tail`
+`verified-by: bravebot_tui::state::tests::a_finished_reply_keeps_the_answer_and_not_the_thought`
+`verified-by: bravebot_tui::state::tests::a_finished_reply_that_stopped_mid_thought_is_drawn_whole`
+`verified-by: bravebot_tui::state::tests::a_round_that_thought_before_speaking_records_only_what_it_said`
+`verified-by: bravebot_tui::state::tests::a_round_that_only_thought_leaves_no_entry`
+`verified-by: bravebot_tui::state::tests::a_round_that_stopped_mid_thought_is_drawn_whole`
+`verified-by: bravebot_tui::state::tests::a_resumed_reply_leaves_off_its_leading_reasoning_block`
+`verified-by: bravebot_tui::state::tests::a_legacy_resumed_reply_leaves_off_its_leading_reasoning_block`
+`verified-by: bravebot_tui::state::tests::a_resumed_reply_that_stopped_mid_thought_is_drawn_whole`
+`verified-by: bravebot_tui::state::tests::a_legacy_resumed_reply_that_stopped_mid_thought_is_drawn_whole`
 
 
 <a id="VIEW-19"></a>
@@ -629,11 +628,11 @@ The spacing is the same fact from the other side. A session reporting three thin
 making one report, and a blank between each presents it as three separate turns. The run ends where
 the notes do, so the last of them is still held apart from whatever is said next.
 
-`verified-by: bravebot_tui::render::a_note_is_not_drawn_as_a_detail_of_the_line_above_it`
-`verified-by: bravebot_tui::render::a_run_of_notes_is_not_spaced_apart`
-`verified-by: bravebot_tui::render::a_note_starts_in_the_column_a_replys_text_starts_in`
-`verified-by: bravebot_tui::render::a_note_that_wraps_continues_under_the_column_its_first_row_starts_in`
-`verified-by: bravebot_tui::render::every_row_of_a_wrapped_note_carries_the_ink_of_its_tone`
+`verified-by: bravebot_tui::render::tests::a_note_is_not_drawn_as_a_detail_of_the_line_above_it`
+`verified-by: bravebot_tui::render::tests::a_run_of_notes_is_not_spaced_apart`
+`verified-by: bravebot_tui::render::tests::a_note_starts_in_the_column_a_replys_text_starts_in`
+`verified-by: bravebot_tui::render::tests::a_note_that_wraps_continues_under_the_column_its_first_row_starts_in`
+`verified-by: bravebot_tui::render::tests::every_row_of_a_wrapped_note_carries_the_ink_of_its_tone`
 
 
 <a id="VIEW-20"></a>
@@ -766,9 +765,9 @@ can measure this for itself: a front end sees a call begin and end and has no wa
 part of that was a model, so a surface the figure does not reach draws a call that was slow because
 a model was slow exactly as it draws a slow program.
 
-`verified-by: bravebot_tui::render::a_call_that_waited_on_a_model_says_how_long`
-`verified-by: bravebot_tui::render::a_call_that_asked_no_model_says_nothing_about_one`
-`verified-by: bravebot_tui::render::a_wait_under_a_second_is_left_off`
+`verified-by: bravebot_tui::render::tests::a_call_that_waited_on_a_model_says_how_long`
+`verified-by: bravebot_tui::render::tests::a_call_that_asked_no_model_says_nothing_about_one`
+`verified-by: bravebot_tui::render::tests::a_wait_under_a_second_is_left_off`
 `verified-by: bravebot_cli::progress::a_finished_call_prints_what_it_spent_at_a_model`
 `verified-by: bravebot_cli::progress::a_finished_call_that_asked_no_model_prints_nothing_about_one`
 `verified-by: bravebot_ui_bridge::reporting::what_a_call_spent_at_a_model_reaches_a_front_end`
@@ -821,15 +820,15 @@ what the planner was about to rely on without opening the file or the command's 
 `verified-by: bravebot_agent::turn::a_command_the_planner_read_is_glimpsed_from_its_end`
 `verified-by: bravebot_agent::turn::a_sentence_the_driver_wrote_about_a_call_is_not_glimpsed`
 `verified-by: bravebot_agent::turn::a_search_that_found_nothing_glimpses_no_sentence_of_the_drivers`
-`verified-by: bravebot_tui::render::what_the_planner_read_is_drawn_under_its_call`
-`verified-by: bravebot_tui::render::what_the_planner_read_is_not_drawn_as_quarantined`
-`verified-by: bravebot_tui::render::a_glimpse_from_the_end_says_what_came_before_it`
-`verified-by: bravebot_tui::render::a_glimpse_line_is_cut_to_one_row`
-`verified-by: bravebot_tui::render::a_line_of_escapes_is_cut_to_one_row_all_the_same`
-`verified-by: bravebot_tui::render::a_glimpse_cannot_draw_its_own_escapes`
-`verified-by: bravebot_tui::state::a_glimpse_goes_under_the_call_it_came_from`
-`verified-by: bravebot_tui::state::a_glimpse_does_not_bleed_into_an_earlier_turns_tool`
-`verified-by: bravebot_tui::state::a_delegates_glimpse_goes_under_the_delegates_call`
+`verified-by: bravebot_tui::render::tests::what_the_planner_read_is_drawn_under_its_call`
+`verified-by: bravebot_tui::render::tests::what_the_planner_read_is_not_drawn_as_quarantined`
+`verified-by: bravebot_tui::render::tests::a_glimpse_from_the_end_says_what_came_before_it`
+`verified-by: bravebot_tui::render::tests::a_glimpse_line_is_cut_to_one_row`
+`verified-by: bravebot_tui::render::tests::a_line_of_escapes_is_cut_to_one_row_all_the_same`
+`verified-by: bravebot_tui::render::tests::a_glimpse_cannot_draw_its_own_escapes`
+`verified-by: bravebot_tui::state::tests::a_glimpse_goes_under_the_call_it_came_from`
+`verified-by: bravebot_tui::state::tests::a_glimpse_does_not_bleed_into_an_earlier_turns_tool`
+`verified-by: bravebot_tui::state::tests::a_delegates_glimpse_goes_under_the_delegates_call`
 
 
 <a id="VIEW-25"></a>
@@ -869,10 +868,10 @@ server's tool that no offer holds is drawn from its name in the same way, so the
 different reasons was explained only as far as that one line went. The call's own reason is the
 one place left to say what each of them was for.
 
-`verified-by: bravebot_tui::render::a_call_is_headed_by_the_reason_it_was_made`
-`verified-by: bravebot_tui::render::the_call_comes_before_its_result`
-`verified-by: bravebot_tui::render::a_call_with_no_reason_draws_nothing_beside_it`
-`verified-by: bravebot_tui::render::a_recalled_call_is_shown_with_its_reason`
+`verified-by: bravebot_tui::render::tests::a_call_is_headed_by_the_reason_it_was_made`
+`verified-by: bravebot_tui::render::tests::the_call_comes_before_its_result`
+`verified-by: bravebot_tui::render::tests::a_call_with_no_reason_draws_nothing_beside_it`
+`verified-by: bravebot_tui::render::tests::a_recalled_call_is_shown_with_its_reason`
 `verified-by: bravebot_cli::progress::a_call_is_printed_with_the_reason_it_was_made`
 `verified-by: bravebot_ui_bridge::wire::a_call_carries_the_reason_it_was_made`
 `verified-by: bravebot_agent::conversation::every_call_in_a_round_is_recounted`
@@ -885,7 +884,7 @@ one place left to say what each of them was for.
 `verified-by: bravebot_agent::mcp::a_call_to_a_tool_no_server_offers_is_drawn_as_a_resumed_session_draws_it`
 `verified-by: bravebot_agent::tools::tests::activity::a_servers_call_is_drawn_with_the_arguments_it_is_sent`
 `verified-by: bravebot_agent::tools::tests::activity::a_stored_call_to_a_servers_tool_shows_what_it_sent_but_not_a_credential`
-`verified-by: bravebot_tui::render::a_resumed_call_to_a_servers_tool_shows_what_it_sent`
+`verified-by: bravebot_tui::render::tests::a_resumed_call_to_a_servers_tool_shows_what_it_sent`
 `verified-by: bravebot_ui_bridge::servers::a_call_to_a_servers_tool_reaches_the_window_with_what_it_sends`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so it is pinned instead by ui/scripts/ux-state.test.mjs, which renders the real transcript row through react-dom, live and replayed, and asserts that the reason reaches the markup after the call while the call runs and once it is over and that a call with none draws nothing for it; make check-ui and the Front end CI job both run it, and the governs list above holds the file to existing)`
 
@@ -910,9 +909,9 @@ taking shape ([VIEW-6](#VIEW-6)), and nothing else reads it: the turn does not b
 leaves the turn only as a word chosen from a fixed table by matching the name, as dispatch does. The
 word is what an interface is given, so no interface can draw the name as it was written.
 
-`verified-by: bravebot_tui::state::a_call_being_written_names_the_indicator`
-`verified-by: bravebot_tui::state::a_call_being_written_gives_the_word_back`
-`verified-by: bravebot_tui::state::a_delegates_call_being_written_is_not_the_turns`
+`verified-by: bravebot_tui::state::tests::a_call_being_written_names_the_indicator`
+`verified-by: bravebot_tui::state::tests::a_call_being_written_gives_the_word_back`
+`verified-by: bravebot_tui::state::tests::a_delegates_call_being_written_is_not_the_turns`
 `verified-by: bravebot_tui::remote_confirm::questions_and_reports_share_the_channel`
 `verified-by: bravebot_agent::turn::the_call_being_written_reaches_the_interface_before_it_runs`
 `verified-by: bravebot_agent::turn::a_call_named_by_an_attempt_thrown_away_is_taken_back`
@@ -932,9 +931,9 @@ Only the scroller's footer reported rows below.
 The count is read from the layout's row geometry and the sentence is the session's own, so the cue
 holds no bytes of what the rows contain and the rule is kept ([SCROLL-5](scroller.md#SCROLL-5)).
 
-`verified-by: bravebot_tui::render::a_held_view_says_how_many_rows_arrived_below_and_the_key_back`
-`verified-by: bravebot_tui::render::a_held_view_on_a_narrow_terminal_drops_the_cue_and_keeps_the_mode`
-`verified-by: bravebot_tui::render::the_held_cue_is_drawn_dim`
+`verified-by: bravebot_tui::render::tests::a_held_view_says_how_many_rows_arrived_below_and_the_key_back`
+`verified-by: bravebot_tui::render::tests::a_held_view_on_a_narrow_terminal_drops_the_cue_and_keeps_the_mode`
+`verified-by: bravebot_tui::render::tests::the_held_cue_is_drawn_dim`
 
 
 <a id="VIEW-28"></a>
@@ -988,7 +987,16 @@ as before.
 it and prints its text, `Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA`, at the top of the screen. That terminal
 draws no protocol the question could find, so leaving it out loses no picture.
 
+Where the terminal draws no graphics protocol and cannot draw 24-bit colour
+([`depth`](../../crates/tui/src/depth.rs): Apple's Terminal build 455 and earlier that does not set
+`COLORTERM` to `truecolor` or `24bit`), a picture pasted or dropped on the box has no thumbnail
+under it. The marker `[Image #1]` in the line is all that shows it. A thumbnail in half blocks
+there is a scatter of squares in the wrong colours. A terminal that draws a graphics protocol
+keeps its picture, and a terminal that draws 24-bit colour keeps its half blocks.
+
 `verified-by: bravebot_tui::preview::apple_terminal_is_not_sent_the_kitty_query_and_other_terminals_are`
+`verified-by: bravebot_tui::preview::half_blocks_are_not_drawn_where_the_terminal_cannot_draw_their_colours`
+`verified-by: bravebot_tui::preview::a_preview_for_a_terminal_that_cannot_draw_block_colours_makes_no_picture`
 `verified-by: bravebot_tui::lib::only_the_name_apple_terminal_sets_is_apple_terminal`
 
 
@@ -1048,10 +1056,10 @@ it was there, and the count gives the person the same for colour codes.
 `verified-by: bravebot_tui::shell_mode::output_without_colour_codes_says_nothing_about_them`
 `verified-by: bravebot_tui::shell_mode::running_output_cannot_draw_its_own_escapes`
 `verified-by: bravebot_tui::shell_mode::a_colour_code_split_between_two_pieces_is_counted_once_it_is_whole`
-`verified-by: bravebot_tui::render::a_glimpse_counts_its_colour_codes_and_does_not_draw_them`
-`verified-by: bravebot_tui::render::a_glimpse_line_is_measured_without_its_colour_codes`
-`verified-by: bravebot_tui::render::a_glimpse_from_the_end_counts_its_colour_codes_last`
-`verified-by: bravebot_tui::render::a_glimpse_without_colour_codes_says_nothing_about_them`
+`verified-by: bravebot_tui::render::tests::a_glimpse_counts_its_colour_codes_and_does_not_draw_them`
+`verified-by: bravebot_tui::render::tests::a_glimpse_line_is_measured_without_its_colour_codes`
+`verified-by: bravebot_tui::render::tests::a_glimpse_from_the_end_counts_its_colour_codes_last`
+`verified-by: bravebot_tui::render::tests::a_glimpse_without_colour_codes_says_nothing_about_them`
 `verified-by: bravebot_tui::confirm::vet::the_output_prompt_draws_a_colour_code_in_full`
 `verified-by: bravebot_approval::lib::a_colour_code_in_output_awaiting_a_yes_is_written_in_full`
 `verified-by: bravebot_cli::progress::colour_codes_in_a_block_are_counted_and_not_drawn`
@@ -1211,9 +1219,9 @@ bytes released for a screen through the gate that releases the reply taking shap
 footing. The driver carries it to the interface and does not branch on it; the side that draws decides
 what to show, and it decides only by the toggle and the byte count, never by what the text says.
 
-`verified-by: bravebot_tui::state::thinking_is_held_shown_on_request_and_ends_with_the_round`
-`verified-by: bravebot_tui::state::a_delegates_thinking_is_not_the_turns`
-`verified-by: bravebot_tui::render::the_models_thinking_is_drawn_only_when_asked_for_and_inert`
+`verified-by: bravebot_tui::state::tests::thinking_is_held_shown_on_request_and_ends_with_the_round`
+`verified-by: bravebot_tui::state::tests::a_delegates_thinking_is_not_the_turns`
+`verified-by: bravebot_tui::render::tests::the_models_thinking_is_drawn_only_when_asked_for_and_inert`
 `verified-by: bravebot_tui::app::tests::view::the_thinking_command_toggles_what_is_drawn_and_runs_mid_turn`
 `verified-by: bravebot_agent::turn::the_thinking_of_a_round_reaches_the_reporter_and_is_in_no_request_or_record`
 
@@ -1256,7 +1264,9 @@ and sends the whole list in an `agents` event each time a delegate starts, each 
 when a turn or plan run ends with one still working. The event carries `agents`, one entry for each
 agent in the order started, and the counts `started` and `working`. An entry holds `id`, the
 driver's own spelling of the delegate's number (`d1`, `d2.1`), `kind`, `task`, the words the planner
-gave it, and `state`, which is `working`, `finished` or `failed`. A finish is applied to the latest
+gave it, `state`, which is `working`, `finished` or `failed`, and `note`, the note the driver wrote
+when the agent ended, with the counts [GROUND-3](grounding.md#GROUND-3) gives, or null for an agent
+still working or one its turn's end marked `failed`. A finish and its note are applied to the latest
 agent with that number that is still working, so delegates ending in any order are each marked, and
 a number used again after its first agent ended is a second agent. The list is kept for the session,
 so it lasts across turns, and is not saved: a reopened session and a fork start with none.
@@ -1265,8 +1275,9 @@ An agent still working when a turn or plan run ends did not finish, because a de
 outlive the turn that started it, so the bridge marks it `failed` and sends the list before
 `turn.done`, `turn.error`, `manifest.done` or `manifest.error`.
 
-The event carries no line a delegate printed, no thought, no tool call, no note the driver wrote
-about how it ended and nothing it reported back, and the stop token is not sent. What a delegate
+The event carries no line a delegate printed, no thought, no tool call and nothing it reported back,
+and the stop token is not sent. The note is the driver's own sentence with its counts filled in
+([GROUND-6](grounding.md#GROUND-6)), not anything the delegate wrote. What a delegate
 said reaches no screen of the window and is written to no record
 ([WATCH-12](watching.md#WATCH-12)). A window that counts or lists agents does so from this event and
 from nothing a delegate wrote.
@@ -1276,10 +1287,12 @@ or how much. The terminal draws it from the same type, so the two clients do not
 copy of when an agent starts, ends or is counted. The `task` is the planner's own line, and the
 planner holds no untrusted content, so it is words the driver already carries to a screen. What a
 delegate that met untrusted content printed is not, and no event here can carry it because the
-payload is built from the agent's number, kind, task and state alone, and nothing branches on the
-task.
+payload is built from the agent's number, kind, task, state and the driver's note alone, and
+nothing branches on the task.
 
 `verified-by: bravebot_ui_bridge::reporting::a_delegate_crosses_in_the_agents_event_carrying_none_of_its_lines`
+`verified-by: bravebot_ui_bridge::reporting::a_finished_delegates_note_lands_on_its_own_agent`
+`verified-by: bravebot_ui_bridge::reporting::an_agent_cut_off_by_the_end_of_its_turn_has_no_note`
 `verified-by: bravebot_ui_bridge::reporting::a_delegate_finishing_before_an_earlier_one_marks_its_own_agent`
 `verified-by: bravebot_ui_bridge::reporting::a_delegate_number_used_again_is_a_second_agent`
 `verified-by: bravebot_ui_bridge::reporting::an_end_of_turn_or_run_leaves_no_agent_working`
@@ -1292,17 +1305,20 @@ The sidebar's foot has an Agents entry beside Settings. It shows the number of a
 conversation has started, and after it the number still working while any is. With none started it
 shows the label alone. Choosing it opens a list over the conversation, one row for each agent in the
 order started, holding the agent's kind, its number, what it was asked, and whether it is working,
-finished or did not finish. The list says so when there are none, and its Done control closes it and
+finished or did not finish. Once an agent has finished, its row shows under the task the note VIEW-35
+sends for it, the driver's note with the counts
+[GROUND-3](grounding.md#GROUND-3) asks for, as plain text that wraps in a narrow row rather than
+being cut. The list says so when there are none, and its Done control closes it and
 returns focus to the entry.
 
 The window draws the list and counts VIEW-35 sends and keeps no rule of its own for when an agent
-starts, ends or is counted, and counts none itself: its number, kind and task, and its state, are the bridge's. A new
+starts, ends or is counted, and counts none itself: its number, kind and task, its state and its note, are the bridge's. The window draws the note as sent and does not translate or parse it. A new
 conversation starts with none. Nothing a delegate printed is kept
 or drawn here, as the watching spec says.
 
 The accelerator that focuses the composer is not changed by this entry.
 
-`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/agents.test.mjs pins it: it folds the agents event through the window's own event reducer and asserts that the list it carries replaces the window's, that a number sent twice is two rows, that no turn.done, turn.error, manifest.done or manifest.error changes an agent, that the sidebar counts are the two the bridge sent, and that a new conversation starts with none; it renders the real Agents view and sidebar foot through react-dom and asserts the rows, the empty sentence, the Done control, the label alone for none started, the count, and the count of those working; make check-ui runs it)`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/agents.test.mjs pins it: it folds the agents event through the window's own event reducer and asserts that the list it carries replaces the window's, that a number sent twice is two rows, that each entry's note is held as sent, that no turn.done, turn.error, manifest.done or manifest.error changes an agent, that the sidebar counts are the two the bridge sent, and that a new conversation starts with none; it renders the real Agents view and sidebar foot through react-dom and asserts the rows, the note under a finished row's task and none on a working row, the empty sentence, the Done control, the label alone for none started, the count, and the count of those working; make check-ui runs it)`
 
 <a id="VIEW-37"></a>
 ### VIEW-37: a plan printed on request is drawn whole, behind a margin its text cannot draw
@@ -1345,7 +1361,7 @@ taken for the interface's own, as a forged margin would be.
 
 `verified-by: bravebot_tui::panel::the_whole_plan_is_printed_with_every_task_its_status_and_none_of_its_text_cut`
 `verified-by: bravebot_tui::panel::a_printed_plan_holds_at_every_width_from_one_column_up`
-`verified-by: bravebot_tui::render::a_waiting_task_is_drawn_with_its_own_mark_whether_or_not_a_turn_runs`
+`verified-by: bravebot_tui::render::tests::a_waiting_task_is_drawn_with_its_own_mark_whether_or_not_a_turn_runs`
 `verified-by: bravebot_tui::render::transcript::a_finished_entrys_waiting_task_keeps_its_own_mark_at_its_call_site`
 `verified-by: bravebot_tui::panel::a_printed_plan_is_drawn_on_the_screen_as_it_is_laid_out`
 `verified-by: bravebot_tui::panel::a_printed_task_cannot_draw_a_margin_a_mark_or_a_status_of_its_own`
@@ -1431,7 +1447,7 @@ the info panel is open and the widths differ.
 `verified-by: bravebot_tui::app::tests::scrollbar::a_pane_of_three_rows_has_a_bar_and_one_of_two_has_none`
 `verified-by: bravebot_tui::app::tests::scrollbar::a_transcript_that_fills_the_pane_exactly_has_no_bar_and_one_row_more_has_one`
 `verified-by: bravebot_tui::app::tests::scrollbar::the_opening_screen_has_no_bar_however_much_it_holds`
-`verified-by: bravebot_tui::render::a_transcript_that_fits_the_pane_costs_lines_of_no_more_than_the_pane_each_frame`
+`verified-by: bravebot_tui::render::tests::a_transcript_that_fits_the_pane_costs_lines_of_no_more_than_the_pane_each_frame`
 `verified-by: bravebot_tui::app::tests::scrollbar::opening_the_scroller_with_the_view_scrolled_back_beside_a_bar_leaves_the_same_words_at_the_top`
 `verified-by: bravebot_tui::app::tests::scrollbar::the_thumb_stands_for_the_rows_shown_and_gives_the_row_back`
 `verified-by: bravebot_tui::app::tests::scrollbar::a_selection_that_reaches_the_last_column_never_takes_the_thumb`
@@ -1440,7 +1456,7 @@ the info panel is open and the widths differ.
 `verified-by: bravebot_tui::app::tests::scrollbar::an_address_or_a_path_wrapped_beside_the_bar_is_one_link`
 `verified-by: bravebot_tui::app::tests::scrollbar::the_word_that_copies_a_block_is_left_of_the_bar_and_a_press_on_the_bar_copies_nothing`
 `verified-by: bravebot_tui::app::tests::scrollbar::a_selection_held_when_the_bar_first_appears_is_put_away_and_not_when_it_only_moves`
-`verified-by: bravebot_tui::render::drawing_the_visible_slice_matches_wrapping_the_whole_transcript`
+`verified-by: bravebot_tui::render::tests::drawing_the_visible_slice_matches_wrapping_the_whole_transcript`
 
 <a id="VIEW-40"></a>
 ### VIEW-40: a section of the model picker folds to its heading
@@ -1523,8 +1539,8 @@ since they are not in the session record.
 **Why.** Without them the scroll back holds `3 questions asked` and the planner's later reply, so a
 person reading what was decided has to read what the planner made of it.
 
-`verified-by: bravebot_tui::render::a_settled_ask_user_call_shows_each_question_and_its_answer_without_a_reply`
-`verified-by: bravebot_tui::render::a_series_nobody_could_be_asked_draws_no_rows`
+`verified-by: bravebot_tui::render::tests::a_settled_ask_user_call_shows_each_question_and_its_answer_without_a_reply`
+`verified-by: bravebot_tui::render::tests::a_series_nobody_could_be_asked_draws_no_rows`
 
 <a id="VIEW-43"></a>
 ### VIEW-43: a request waiting to be sent again says when
@@ -1559,7 +1575,7 @@ service wrote is read to make them, and the line is built from fixed words.
 
 `verified-by: bravebot_tui::indicator::a_wait_to_retry_counts_down_to_the_attempt_and_to_giving_up`
 `verified-by: bravebot_tui::indicator::a_wait_with_no_window_names_no_time_to_give_up_and_ends_with_the_pause`
-`verified-by: bravebot_tui::state::a_request_waiting_to_be_sent_again_says_when_and_gives_the_word_back`
+`verified-by: bravebot_tui::state::tests::a_request_waiting_to_be_sent_again_says_when_and_gives_the_word_back`
 `verified-by: bravebot_ui_bridge::reporting::a_request_waiting_to_be_sent_again_crosses_with_its_times`
 `verified-by: bravebot_aichat::call::a_retry_is_announced_with_its_pause_and_the_time_left_in_the_window`
 `verified-by: bravebot_aichat::call::a_retry_governed_by_a_count_names_no_time_to_give_up`
@@ -1616,7 +1632,7 @@ layout's row geometry, so the row holds no bytes of a reply, a result or a note.
 `verified-by: bravebot_tui::render::transcript::a_prompt_is_pinned_only_in_a_pane_with_room_and_where_the_shorter_view_has_one_too`
 `verified-by: bravebot_tui::render::transcript::the_prompt_pinned_is_the_latest_one_above_the_first_row_and_not_past_a_shell_command`
 `verified-by: bravebot_tui::render::transcript::a_prompt_on_one_row_joins_its_lines_and_is_cut_to_the_room`
-`verified-by: bravebot_tui::render::drawing_the_visible_slice_matches_wrapping_the_whole_transcript`
+`verified-by: bravebot_tui::render::tests::drawing_the_visible_slice_matches_wrapping_the_whole_transcript`
 
 <a id="VIEW-45"></a>
 ### VIEW-45: a view held off the tail has a button in the last row of the transcript's pane
@@ -1670,7 +1686,7 @@ what the rows contain and the rule is kept ([SCROLL-5](scroller.md#SCROLL-5)).
 `verified-by: bravebot_tui::app::tests::jump::no_button_is_drawn_in_the_view_of_what_a_command_printed_an_aside_or_the_opening_screen`
 `verified-by: bravebot_tui::app::tests::jump::the_hint_under_the_box_stays_while_the_button_is_drawn`
 `verified-by: bravebot_tui::app::tests::jump::a_copy_never_takes_the_words_of_the_button`
-`verified-by: bravebot_tui::render::drawing_the_visible_slice_matches_wrapping_the_whole_transcript`
+`verified-by: bravebot_tui::render::tests::drawing_the_visible_slice_matches_wrapping_the_whole_transcript`
 
 <a id="VIEW-46"></a>
 ### VIEW-46: the effort picker names its scope in the title and the footer, and Tab switches it

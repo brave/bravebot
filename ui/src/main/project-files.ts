@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { helperPaths } from './helpers'
+import { agentEnvironment } from './external-open'
 
 /** Main-process-only transport to the UI's descriptor-relative file helper. */
 function request(root: string, path: string, fields: Record<string, unknown>): Record<string, unknown> {
@@ -13,6 +14,7 @@ function request(root: string, path: string, fields: Record<string, unknown>): R
     input: JSON.stringify({ root: process.platform === 'darwin' ? root.replace(/^\/(tmp|var)(?=\/|$)/, '/private/$1') : root, path, ...fields }),
     encoding: 'utf8', timeout: 5000, maxBuffer: 2 * 1024 * 1024,
     windowsHide: true,
+    env: agentEnvironment(),
   })
   if (result.error || result.status !== 0) throw new Error('Secure file access unavailable. Rebuild or reinstall Brave Bot.')
   const response = JSON.parse(result.stdout)

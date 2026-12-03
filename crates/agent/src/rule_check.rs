@@ -253,6 +253,64 @@ mod tests {
         )
     }
 
+    /// CLI-30 and PERM-3: `permissions check` decides `Read D/.ENV` by the casefold flag of `D`, the
+    /// directory the name is looked up in, and not by the workspace's. Over the stand-in for the flag
+    /// of each directory, which the command cannot take, so the library function the command prints
+    /// runs on every host. Where `D` folds under a workspace that keeps, `D/.ENV` is denied by
+    /// `Read(D/.env)`; where `D` keeps under a workspace that folds, no rule matches. Rejects the
+    /// workspace's answer used for every directory.
+    #[test]
+    fn a_check_of_a_name_below_the_workspace_reads_the_flag_of_its_own_directory() {
+        use crate::testutil::directory_case::{ROOT_FOLDS_D_KEEPS, ROOT_KEEPS_D_FOLDS};
+        use bravebot_core::permissions::Anchors;
+        let settings = Settings::parse(r#"{"permissions": {"deny": ["Read(D/.env)"]}}"#);
+        let lists = settings.permissions();
+        for layout in [ROOT_KEEPS_D_FOLDS, ROOT_FOLDS_D_KEEPS] {
+            let anchors = Anchors::none().with_case_source(layout.source("/w"));
+            let (permissions, rejected) =
+                Permissions::parse(&lists.deny, &lists.ask, &lists.allow, &anchors);
+            assert!(rejected.is_empty(), "{}: {rejected:?}", layout.name);
+            let check = |name: &str| {
+                explain(
+                    &Call::read(&words(&["Read", name])).unwrap(),
+                    &permissions,
+                    &settings.rule_sources(),
+                    &[],
+                    &[],
+                    None,
+                    Path::new("/w"),
+                )
+                .decision
+            };
+            assert!(
+                matches!(
+                    check("D/.env"),
+                    Decision::Rule {
+                        ruling: Ruling::Deny,
+                        ..
+                    }
+                ),
+                "{}: the name the rule is written with",
+                layout.name
+            );
+            assert_eq!(
+                matches!(
+                    check("D/.ENV"),
+                    Decision::Rule {
+                        ruling: Ruling::Deny,
+                        ..
+                    }
+                ),
+                layout.d_folds,
+                "{}: D/.ENV and Read(D/.env)",
+                layout.name
+            );
+            if !layout.d_folds {
+                assert_eq!(check("D/.ENV"), Decision::NoRule, "{}", layout.name);
+            }
+        }
+    }
+
     /// CLI-30: each family takes the number of words it is matched on, and the URL a fetch names
     /// is reduced to its host.
     #[test]

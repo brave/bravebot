@@ -21,7 +21,7 @@ documented-by: docs/website/docs/using/sessions.md
 ## Scope
 
 What lets somebody running many sessions at once tell which terminal holds which: the terminal's
-title, the desktop app's window title ([PANEL-19](#PANEL-19)), and the info panel beside the transcript, which holds the session's name, its goal, the
+title, the desktop app's window title ([PANEL-19](#PANEL-19)), and the info panel beside the transcript, which holds the session's name, the directory it works out of, its goal, the
 issues and pull requests it is for and has met, the model and effort it runs on, its context and
 cache, its token total, the language servers and MCP servers it has started, and its plan, and the
 checklist `/sidebar` opens that turns each section on or off ([PANEL-17](#PANEL-17)), with the
@@ -231,9 +231,8 @@ and the hit rate, and the token total and the two cache rows are not drawn.
    GitHub allows in the owner and repository and only digits in the number, is drawn as
    `{owner}/{repo}#{n}`. Its cells are a terminal link (OSC 8) to the address, and a selection
    over them copies the shorthand. An address of any other shape is drawn as written. Below it the
-   directory, written from `~` as `/status` writes it, and the
    branch, as the resume list shows it: read when the session starts, resumes or moves to another
-   directory, so a checkout made during a turn shows from the next of those. Each is one row, cut
+   directory, so a checkout made during a turn shows from the next of those. It is one row, cut
    from the left with an ellipsis where it is longer, since the end is what tells two apart. Last
    comes the session's id, the one `--resume`, `--fork` and `/resume` take, drawn whole over two
    rows split after its last hyphen, since a lookup reads the whole id and a fragment finds
@@ -244,7 +243,14 @@ and the hit rate, and the token total and the two cache rows are not drawn.
    with no prompt sent has none. A new
    name reaches an open panel on the next frame, not at the next key. A click on a row of the name
    puts `/rename` and the name in the box ([MOUSE-30](mouse.md#MOUSE-30)).
-2. **Model.** The model the person chose, one row cut from the left with an ellipsis where it is
+2. **Worktree.** The directory the session runs in, written from `~` as `/status` writes it,
+   drawn whole over as many rows as it needs, with no ellipsis and no cut, since a person copies the path and a cut path is not the path. A row is
+   broken only where it is full, and a blank that would end a row begins the next one, so the rows
+   read back as the path. The rows are not a click target and not a link
+   ([MOUSE-30](mouse.md#MOUSE-30)), and a selection over them copies one path with no line break
+   between its rows ([MOUSE-5](mouse.md#MOUSE-5)). The section is left out while the session has no
+   directory. It is drawn after the Session section and before the Model section.
+3. **Model.** The model the person chose, one row cut from the left with an ellipsis where it is
    longer, and the effort level in force below it, as `effort high`. A model the configuration
    names is drawn by the name the `/model` picker gives its row, with the service after a tier's
    name, as `Sonnet (Bedrock)`, and not by the request name, which for a tier is an inference-profile
@@ -266,35 +272,35 @@ and the hit rate, and the token total and the two cache rows are not drawn.
    that names another model changes nothing here. The effort row is left out where the model reads
    none. Both come from the session's settings, so the section is left out while the person has
    chosen no model and no effort level is in force.
-3. **Sandbox.** The sandbox mode in force, as one row holding its name: `strict`, `read-only`,
+4. **Sandbox.** The sandbox mode in force, as one row holding its name: `strict`, `read-only`,
    `workspace-write` or `off` ([SANDBOX-22](sandboxing.md#SANDBOX-22)). The row is read from the
    session each frame, so `/sandbox`, the flag and a pick from the list `/sandbox` opens show at
    once, and `off` is drawn as the other modes are, since the row is the answer to which of them
    holds. It always has its row, so the section is always there. A click on the row opens the list
    a bare `/sandbox` opens ([MOUSE-11](mouse.md#MOUSE-11)). Only the fixed name of the mode is
    drawn, and nothing a model, tool or file returned reaches the row.
-4. **Goal.** The condition, while a goal stands ([GOAL-1](goal.md#GOAL-1)).
-5. **Pull requests.** A row for the session's own pull request link and one for each pull request
+5. **Goal.** The condition, while a goal stands ([GOAL-1](goal.md#GOAL-1)).
+6. **Pull requests.** A row for the session's own pull request link and one for each pull request
    the session met ([PANEL-12](#PANEL-12), [PANEL-16](#PANEL-16)). A row is `{owner}/{repo}#{n}`,
    cut from the left with an ellipsis where it is longer than the row, and its cells are a terminal
    link (OSC 8) to the item's address.
-6. **Issues.** The same for the session's own issue link and the issues it met. The two sections
+7. **Issues.** The same for the session's own issue link and the issues it met. The two sections
    are cut to the room the sections below them and the Plan's reserve leave, the pull requests
    having their room before the issues do. A section that does not fit whole keeps the rows that
    do and ends with a row `+{n} more` that counts the rest. A section with no room for a row is
    left out with its heading, so a heading is never drawn over nothing and a count is never drawn
    over no row.
-7. **Context.** PANEL-8. It always has a reading, so it is always there. Under the reading it
+8. **Context.** PANEL-8. It always has a reading, so it is always there. Under the reading it
    has the session's token total, as `/cost` opens with it, in tokens and not money, counting what
    the turn in flight has spent so far, the requests its delegates have completed included as
    they complete, and left out until a token has been spent.
-8. **Language servers.** PANEL-13.
-9. **MCP servers.** PANEL-14.
-10. **Files.** A `{n} files` row with the lines added and removed over every file the session wrote.
+9. **Language servers.** PANEL-13.
+10. **MCP servers.** PANEL-14.
+11. **Files.** A `{n} files` row with the lines added and removed over every file the session wrote.
    A click on that row opens the files state ([MOUSE-20](mouse.md#MOUSE-20)), as `/diff` does
    ([FILES-3](files-mode.md#FILES-3)). It is left out until a file has been written. The Plan takes
    the rows it leaves, as PANEL-13 says of the server sections.
-11. **Plan.** PANEL-10.
+12. **Plan.** PANEL-10.
 
 A section with nothing to show has no heading. A section the person turned off with `/sidebar`
 ([PANEL-17](#PANEL-17)) is left out the same way, with its heading, its rows and the blank row
@@ -311,7 +317,12 @@ whatever whoever made it chose.
 `verified-by: bravebot_tui::panel::the_shorthand_links_to_the_address_and_nothing_else_does`
 `verified-by: bravebot_tui::select::a_link_is_copied_as_the_text_it_shows`
 `verified-by: bravebot_tui::panel::control_characters_in_the_session_section_are_drawn_as_pictures`
-`verified-by: bravebot_tui::panel::a_long_directory_and_branch_keep_their_ends`
+`verified-by: bravebot_tui::panel::a_long_branch_keeps_its_end_and_a_long_directory_is_drawn_whole`
+`verified-by: bravebot_tui::panel::the_worktree_section_is_drawn_between_session_and_model_with_the_directory_whole`
+`verified-by: bravebot_tui::panel::a_path_split_over_rows_keeps_every_character_including_blanks`
+`verified-by: bravebot_tui::panel::the_worktree_path_is_not_a_click_target_and_not_a_link`
+`verified-by: bravebot_tui::panel::a_section_with_no_directory_has_no_worktree_heading`
+`verified-by: bravebot_tui::app::tests::mouse_selection::a_selection_over_the_wrapped_worktree_path_copies_one_path`
 `verified-by: bravebot_session::sessions::the_branch_is_read_when_a_session_starts_resumes_and_moves_and_not_between`
 `verified-by: bravebot_tui::panel::the_session_id_is_drawn_whole_over_two_rows`
 `verified-by: bravebot_tui::panel::the_id_row_follows_whether_the_session_has_a_record`
@@ -415,8 +426,8 @@ says the work is finished reads as work still going.
 
 `verified-by: bravebot_tui::panel::the_plan_stays_after_the_turn_and_clear_empties_it`
 `verified-by: bravebot_tui::panel::an_empty_report_after_one_with_rows_keeps_that_plan`
-`verified-by: bravebot_tui::state::a_failed_or_stopped_turn_after_an_empty_report_keeps_its_plan`
-`verified-by: bravebot_tui::state::a_rewind_or_an_unsent_prompt_leaves_no_plan_after_an_empty_report`
+`verified-by: bravebot_tui::state::tests::a_failed_or_stopped_turn_after_an_empty_report_keeps_its_plan`
+`verified-by: bravebot_tui::state::tests::a_rewind_or_an_unsent_prompt_leaves_no_plan_after_an_empty_report`
 `verified-by: bravebot_tui::panel::a_long_plan_shows_the_rows_still_to_do_before_the_finished_ones`
 `verified-by: bravebot_tui::panel::the_rows_shown_keep_the_order_of_the_plan`
 `verified-by: bravebot_tui::panel::the_task_in_progress_is_kept_when_there_are_more_rows_still_to_do_than_room`
@@ -448,8 +459,8 @@ typed ([SETLINK-1](tools/set-link.md#SETLINK-1)), or inferred from the planner's
 Pull requests and Issues sections, which are the items [PANEL-16](#PANEL-16) collects from the lines
 the person typed and from the planner's own tool-call arguments once the gate that reads them has said the
 context is trusted; the driver's own counters (the context
-reading, the cache figures and the token total), the chord in force, the directory and branch the
-session runs in, the session's id (made by the driver from the operating system's random source, so
+reading, the cache figures and the token total), the chord in force, the directory the session runs in (drawn whole in the Worktree section) and
+its branch, the session's id (made by the driver from the operating system's random source, so
 no reply, tool result or file supplies it), the programs of the language servers it started (PANEL-13), the aliases of its MCP
 servers (PANEL-14), the model the person chose and the effort level in force, or the paths of the files
 the session wrote with the counts the kernel made ([FILES-2](files-mode.md#FILES-2)). No row comes from a
@@ -581,7 +592,7 @@ was declined, with how its tools stand ([SERVERS-14](mcp-servers.md#SERVERS-14),
 
 `verified-by: bravebot_tui::panel::an_mcp_alias_is_drawn_pictured_and_cut_from_the_left`
 `verified-by: bravebot_tui::panel::a_server_whose_tools_were_declined_is_not_listed_and_the_section_goes_with_the_last`
-`verified-by: bravebot_tui::state::only_the_servers_whose_tools_were_declined_are_left_out_of_the_offered_ones`
+`verified-by: bravebot_tui::state::tests::only_the_servers_whose_tools_were_declined_are_left_out_of_the_offered_ones`
 `verified-by: bravebot_tui::panel::the_sections_come_in_order_and_an_empty_one_leaves_no_heading`
 
 <a id="PANEL-15"></a>
@@ -730,7 +741,7 @@ reads cannot decide anything.
 ### PANEL-17: `/sidebar` turns each section of the panel on or off, and the choice is kept
 
 `/sidebar` opens a bordered checklist over the transcript, titled `info panel`, with one row for each
-section of the panel in the order [PANEL-9](#PANEL-9) gives: Session, Model, Sandbox, Goal, Pull
+section of the panel in the order [PANEL-9](#PANEL-9) gives: Session, Worktree, Model, Sandbox, Goal, Pull
 requests, Issues, Context, Language servers, MCP servers, Files and Plan. A row reads `[x] Name` while its
 section is drawn and `[ ] Name` while it is turned off, and it is there whether or not the section
 has anything to show. Up and Down, and `j` and `k`, walk the list and stop at both ends. Space or
@@ -757,13 +768,14 @@ write `panel`, so with the panel closed a change shows when the panel is next op
 
 The choice is written to `~/.bravebot/sidebar` on each change, as the panel's state is
 ([PANEL-5](#PANEL-5)), so a crash or Ctrl-C while the checklist is open loses nothing. The file holds
-one section id on each line for each section turned off: `session`, `model`, `sandbox`, `goal`,
+one section id on each line for each section turned off: `session`, `worktree`, `model`, `sandbox`, `goal`,
 `pull-requests`, `issues`, `context`, `language-servers`, `mcp-servers`, `files` and `plan`. The
 ids are fixed words and are not the translated headings. The file is written empty when every
 section is on again. It is read once, at the start. No file, an empty file, one that cannot be read,
 one that is not a regular file (a pipe is not opened), one longer than 1024 bytes (the file the
-program writes is about 150) and one with a line that is not a section id each leave every section on, and a section the file
-does not name is on, so a section a later version adds is on with no migration. The ids are compared
+program writes is at most 105, with every id named) and one with a line that is not a section id each leave every section on, and a section the file
+does not name is on, so a section a later version adds is on with no migration: a file written before
+`worktree` existed leaves the Worktree section on. The ids are compared
 with the fixed list and never drawn ([PANEL-11](#PANEL-11)). The choice is the person's and is the
 same in every directory and session. It is not in the session record.
 
@@ -800,6 +812,9 @@ migration.
 `verified-by: bravebot_tui::panel::the_context_reading_and_the_hit_rate_stay_on_the_hint_line_while_the_context_section_is_off`
 `verified-by: bravebot_tui::persist::the_sections_turned_off_are_read_back_next_session_and_turning_them_on_replaces_them`
 `verified-by: bravebot_tui::persist::the_sandbox_section_turned_off_is_kept_by_its_id_and_an_older_file_leaves_it_on`
+`verified-by: bravebot_tui::persist::the_worktree_section_turned_off_is_kept_by_its_id_and_an_older_file_leaves_it_on`
+`verified-by: bravebot_tui::panel::the_worktree_section_turned_off_leaves_no_heading_rows_or_blank_row`
+`verified-by: bravebot_tui::panel::the_worktree_section_is_drawn_for_a_choice_written_before_it_existed`
 `verified-by: bravebot_tui::panel::the_sandbox_section_is_drawn_for_a_choice_written_before_it_existed`
 `verified-by: bravebot_tui::persist::a_sidebar_file_that_does_not_read_cleanly_leaves_every_section_on`
 `verified-by: bravebot_session::store::the_sidebar_file_is_its_trimmed_nonblank_lines_and_nothing_else`

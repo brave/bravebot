@@ -11505,7 +11505,7 @@ fn auth_login_google_says_where_to_get_the_cli_when_it_is_missing() {
         Some(&cwd),
         &environment,
         &["auth", "login", "google"],
-        "example-project-1\n",
+        "\nexample-project-1\n",
     );
 
     let (transcript, _) = said(&output);
@@ -11648,6 +11648,41 @@ fn auth_status_google_asks_the_cli_for_a_token_without_signing_in() {
     assert_eq!(code, Some(1), "{stdout}{stderr}");
     assert!(stdout.starts_with("google: unusable: "), "{stdout}");
     assert!(stdout.contains("gcloud"), "{stdout}");
+}
+
+/// SANDBOX-30 over the process: `auth status google` asks the installed Google Cloud CLI for a
+/// token, and not one in a `bin` of the checkout or of the directory it runs in. It opens no
+/// session, so nothing but the record `main` makes before the command is dispatched leaves those
+/// directories out.
+///
+/// Rejects a `main` that records the directory after the command is chosen: the planted `gcloud`
+/// is then found first and its marker is made.
+#[cfg(unix)]
+#[test]
+fn auth_status_google_starts_no_gcloud_from_the_checkout_it_runs_in() {
+    let scratch = Scratch::new("cli-running-auth-status-google-planted")
+        .with_settings(A_RECORDED_GOOGLE_BLOCK)
+        .with_file("gcloud-signed", "");
+    let planted = plant_and_install(&scratch, &[("gcloud", GCLOUD_THAT_SIGNS_IN)]);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", planted.path.as_str()));
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &planted.here,
+        &environment,
+        &["auth", "status", "google"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    planted.assert_none_started(&format!("{stdout}{stderr}"));
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.starts_with("google: signed in: "), "{stdout}");
+    assert_eq!(
+        gcloud_starts(&scratch),
+        ["auth application-default print-access-token"],
+        "the installed gcloud was not the one asked"
+    );
 }
 
 /// CLI-18: the list of ways shows the Google way as held where a project the CLI signs in is named
@@ -24529,7 +24564,7 @@ fn a_limited_delegate_asked_for_a_program(
 }
 
 /// CLI-26: a delegate is offered the tools the flags left, and a call of its own to one they took
-/// away is refused as an unknown name.
+/// away is refused by the driver as a tool its kind may not call (DELEGATE-35).
 #[cfg(unix)]
 #[test]
 fn a_delegate_is_limited_by_the_flags_the_run_was_given() {
@@ -24561,8 +24596,8 @@ fn a_delegate_is_limited_by_the_flags_the_run_was_given() {
         }
         let answered = answered.expect("the delegate's call was answered with a second request");
         assert!(
-            answered.contains("no such tool 'run'"),
-            "{flags:?}: the delegate's call to run was not refused as an unknown name: {answered}"
+            answered.contains("the checker delegate may not call run;"),
+            "{flags:?}: the delegate's call to run was not refused as one its kind may not call: {answered}"
         );
         assert!(!made, "{flags:?}: the delegate ran a program");
     }
@@ -24979,15 +25014,16 @@ fn a_one_shot_run_says_why_a_server_that_never_answered_its_handshake_was_left_o
 /// end-to-end half of `a_handshake_that_outlasts_its_time_though_each_request_answers_is_left_out_as_too_slow`
 /// in `bravebot-agent`: the note is built there and written by the one-shot start.
 ///
-/// The server answers `initialize` at once and each `tools/list` page after 1.6 seconds, every
-/// page naming a next one, so no request outlasts the declared bound of 2 seconds and the eight
-/// pages the client reads take longer than the handshake is given. The run is given up on after 11
-/// seconds. The controls are the model's request, made without the server's tool, so the run went
-/// on, and the run's length, which is far under what a start that never gives up would take. The
+/// The server answers `initialize` at once and each `tools/list` page after 3 seconds, every
+/// page naming a next one, so no request outlasts the declared bound of 5 seconds, with 2 seconds
+/// to spare for a loaded machine, and the eight pages the client reads take longer than the
+/// handshake is given. The handshake is given up on after 20 seconds. The controls are the model's
+/// request, made without the server's tool, so the run went on, and the run's length, which is far
+/// under what a start that never gives up would take. The
 /// exact give-up time (the factor and the five seconds) is pinned by the two `bravebot-agent` tests
-/// named above and in SERVERS-15. This test's lower bound of 10 seconds does not catch a slack of
-/// zero, which still gave a run of 11 seconds here, because the run also spends about 5 seconds
-/// outside the handshake; it is not tightened, since that part varies by machine.
+/// named above and in SERVERS-15. This test's lower bound of 19 seconds does not catch a slack of
+/// zero, which still gave a run of about 20 seconds here, because the run also spends about 5
+/// seconds outside the handshake; it is not tightened, since that part varies by machine.
 ///
 /// The wrong implementations this rejects are a start that never gives up on a handshake that keeps
 /// paging, one that leaves the server out and says nothing, and one that says it with the
@@ -25006,13 +25042,13 @@ fn a_one_shot_run_says_a_server_whose_handshake_never_ends_was_given_up_on_as_to
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"fake","version":"1"}}}\n' "$id" ;;
-    *'"tools/list"'*) sleep 1.6; printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[],"nextCursor":"more"}}\n' "$id" ;;
+    *'"tools/list"'*) sleep 3; printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[],"nextCursor":"more"}}\n' "$id" ;;
   esac
 done"#;
     let argv = vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()];
     let declared = serde_json::json!({"servers": {"weather": {
         "transport": "stdio", "argv": argv, "variables": ["PATH"],
-        "startup_timeout_secs": 2}}})
+        "startup_timeout_secs": 5}}})
     .to_string();
     let declaration = bravebot_config::mcp::Declarations::parse(&declared)
         .expect("the declarations read")
@@ -25052,15 +25088,15 @@ done"#;
         panic!("the run did not say once why weather was left out: {stderr:?}");
     };
     assert!(
-        note.contains(&t!(servers_too_slow, alias = "weather", seconds = 2).to_string()),
+        note.contains(&t!(servers_too_slow, alias = "weather", seconds = 5).to_string()),
         "the note is not the one for a handshake given up on, naming the bound: {note:?}"
     );
     assert!(
-        took >= Duration::from_secs(10),
+        took >= Duration::from_secs(19),
         "the start gave up on the handshake before its time was up: {took:?}\n{stderr}"
     );
     assert!(
-        took < Duration::from_secs(40),
+        took < Duration::from_secs(60),
         "the run waited on a handshake that never ended: {took:?}\n{stderr}"
     );
 }
@@ -26063,6 +26099,7 @@ fn a_sign_in_that_cannot_be_forgotten_draws_its_path_as_pictures() {
     for (service, file) in [
         ("chatgpt", "chatgpt-account.json"),
         ("xai", "xai-account.json"),
+        ("google", "google-account.json"),
     ] {
         let scratch = Scratch::new(&format!("cli-running-logout-{service}-\u{1b}[2Jescapes"))
             .with_state(&format!("{file}/inside"), "not a sign-in");
@@ -26543,6 +26580,70 @@ fn permissions_check_follows_the_casefold_flag_of_the_directory_and_not_of_its_p
                 other,
                 ["decision: no rule matches, so the ordinary gates decide"],
                 "{name}: .ENV is not a file here"
+            ),
+        }
+    }
+}
+
+/// PERM-3 and CLI-30 on real directories below the working directory: `permissions check` decides
+/// `Read D/.ENV` by the casefold flag of `D` and not of the working directory. Skipped where
+/// `chattr +F` cannot be set (ext4 or f2fs with casefold, an empty directory, the privilege). `D` is
+/// made inside the flagged workspace, so it inherits the flag, and the flag is cleared where the
+/// layout wants an ordinary `D`; a clear that fails is a skip. The fault this rejects: the working
+/// directory's answer used for `D/.ENV`, in either layout.
+#[cfg(target_os = "linux")]
+#[test]
+fn permissions_check_follows_the_casefold_flag_of_a_directory_below_the_working_directory() {
+    let set_flag = |directory: &Path, wanted: bool| {
+        Command::new("chattr")
+            .arg(if wanted { "+F" } else { "-F" })
+            .arg(directory)
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    for (name, workspace_folds, folds) in [
+        ("ordinary-workspace-casefold-child", false, true),
+        ("casefold-workspace-ordinary-child", true, false),
+    ] {
+        let scratch = Scratch::new(&format!("cli-running-permissions-check-child-{name}"))
+            .with_settings(r#"{"permissions": {"deny": ["Read(D/.env)"]}}"#);
+        let workspace = scratch.path.join("Workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        if workspace_folds && !set_flag(&workspace, true) {
+            eprintln!("skipped {name}: this filesystem cannot set the casefold flag");
+            continue;
+        }
+        let child = workspace.join("D");
+        std::fs::create_dir(&child).unwrap();
+        // The flag is set on an ordinary workspace's child, and cleared from a flagged one's.
+        if !set_flag(&child, folds) {
+            eprintln!("skipped {name}: this filesystem cannot set the casefold flag on D");
+            continue;
+        }
+        std::fs::write(child.join(".env"), "SECRET=1\n").unwrap();
+        assert_eq!(
+            child.join(".ENV").exists(),
+            folds,
+            "{name}: D did not fold as the layout says"
+        );
+        let denied = [
+            "decision: deny".to_string(),
+            "rule: Read(D/.env)".to_string(),
+            format!("file: {}", scratch.settings().display()),
+        ];
+        assert_eq!(
+            permissions_check(&scratch, &workspace, &["Read", "D/.env"]),
+            denied,
+            "{name}"
+        );
+        let other = permissions_check(&scratch, &workspace, &["Read", "D/.ENV"]);
+        match folds {
+            true => assert_eq!(other, denied, "{name}: D/.ENV opens the file D/.env names"),
+            false => assert_eq!(
+                other,
+                ["decision: no rule matches, so the ordinary gates decide"],
+                "{name}: D/.ENV is not a file here"
             ),
         }
     }
@@ -27666,6 +27767,63 @@ fn a_goal_run_sends_the_work_back_until_the_judge_says_met() {
         stderr.contains("the goal is met: the tests ran"),
         "{stderr}"
     );
+}
+
+/// CLI-35: every request the planner sends in a goal run holds the messages of the planner's
+/// request before it byte for byte and adds to them, across the rounds the judge sends back, so
+/// the cache entry a round writes is read by the next one. The first round lists a directory and
+/// the second does too, so the earlier requests end at a tool result as well as at an answer.
+///
+/// Rejects: a goal run that rewrites an earlier message when it sends the work back, such as
+/// rendering the condition or the date again, or replacing the earlier answer.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn each_planner_request_of_a_goal_run_extends_the_one_before_it() {
+    let gateway = a_gateway_for_a_goal(&["NOT MET\nred", "NOT MET\nred", "MET\ngreen"], 2);
+
+    let (output, requests) = a_goal_run("cli-running-goal-prefix", &gateway, &[]);
+
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    // The cache breakpoint sits on the last message of a request, so it moves between requests and
+    // turns that message's content into a block list. The comparison is of what a message says.
+    let as_said = |message: &serde_json::Value| {
+        let mut message = message.clone();
+        if let Some(blocks) = message["content"].as_array().cloned() {
+            let text: String = blocks
+                .iter()
+                .filter_map(|block| block["text"].as_str())
+                .collect();
+            message["content"] = serde_json::Value::String(text);
+        }
+        message.to_string()
+    };
+    let planner: Vec<serde_json::Value> = requests
+        .iter()
+        .filter(|body| !body.contains(THE_JUDGES_WORDS))
+        .map(|body| serde_json::from_str(body).expect("a JSON body"))
+        .collect();
+    assert!(
+        planner.len() >= 5,
+        "the run did not send three rounds with two listings: {stderr}"
+    );
+    for (at, pair) in planner.windows(2).enumerate() {
+        let earlier = pair[0]["messages"].as_array().expect("messages");
+        let later = pair[1]["messages"].as_array().expect("messages");
+        assert!(
+            later.len() > earlier.len(),
+            "planner request {} added nothing to the one before it",
+            at + 1
+        );
+        for (index, message) in earlier.iter().enumerate() {
+            assert_eq!(
+                as_said(message),
+                as_said(&later[index]),
+                "message {index} of planner request {at} was rewritten before request {} sent it",
+                at + 1
+            );
+        }
+    }
 }
 
 /// SCHED-6: the first round of a `--goal` run carries the person's line, and the goal sends the

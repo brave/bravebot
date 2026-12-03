@@ -17,12 +17,14 @@ use crate::emit::{Emitter, Listener};
 use crate::project_questions::Questions;
 use crate::protocol::{ErrorCode, Event, Failure, Request};
 use crate::running::{Mcp, Running, State};
+use crate::standing::{Asked, Settlement, StandingDefinition};
 use crate::turn::{BridgeConfirmer, BridgeReporter, BridgeSink, Kind, Reply};
 use crate::view::Acting;
 use crate::{store, wire};
 use bravebot_agent::confirm::Decision;
 use bravebot_agent::conversation::Address;
 use bravebot_agent::report::Reporter;
+use bravebot_agent::standing_definition::Unusable;
 use bravebot_agent::trusted;
 use bravebot_agent::turn::{self as agent_turn, Task, TurnError};
 use bravebot_agent::workspace::WorkspaceError;
@@ -30,6 +32,7 @@ use bravebot_agent::{Confining, LiveMode, PermissionMode, Workspace};
 use bravebot_aichat::AccountFailure;
 use bravebot_config::{Config, Settings};
 use bravebot_core::cancel::Cancel;
+use bravebot_core::delegate::Definitions;
 use bravebot_core::trust::TrustStore;
 use bravebot_net::Egress;
 use bravebot_sandbox::SandboxMode;
@@ -96,13 +99,15 @@ struct Open {
     /// value the session's rules hold, kept here so a request answered while a turn holds the
     /// session's state builds its workspace under the same answer.
     reads_stay_in_workspace: bool,
-    /// The definition this session's conversation belongs to, once a turn has said so
-    /// ([MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
+    /// The definition this session's turns are addressed to, once a turn has settled it, and where
+    /// its name came from ([ADDRESS-3](../../../docs/specs/addressing-a-definition.md#ADDRESS-3),
+    /// [MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
     ///
-    /// Set by a `turn.send` from the desktop's main process, which takes it from the bot's row.
-    /// It is read for a turn the bridge starts on its own, the fire of a watch a person armed,
+    /// Taken from a `turn.send` the desktop's main process named a bot's definition in, or settled
+    /// from a person's pick, the session's record or the `agent` setting by the first turn. It is
+    /// read for a turn the bridge starts on its own, such as a loop's tick or the fire of a watch,
     /// which has no request to carry one.
-    definition: Option<String>,
+    standing: StandingDefinition,
     /// What the next turn asks before it acts. Asking whenever a session opens, a resume or a fork
     /// included, since a mode is never read from a record (MODE-10), unless the person's own
     /// `permissions.startInAuto` opens it in auto (AUTO-1).
@@ -177,12 +182,13 @@ impl Open {
     ) -> Self {
         Self {
             project,
-            folders: state.directories.clone(),
+            folders: state.directory_paths(),
             // Measured against no budget until a turn starts, which reads it from the settings.
             reports: Arc::new(Mutex::new(crate::reports::Held::of(&state, 0))),
             spend_limit: state.spend_limit.clone(),
             tokens_at_turn: state.tokens,
             account: state.account.clone(),
+            standing: StandingDefinition::recorded(state.agent.clone()),
             state: Arc::new(Mutex::new(state)),
             answered_trust,
             keeping,
@@ -194,7 +200,6 @@ impl Open {
             auto_vetting,
             // Set with the rules, which are read once the session is minted.
             reads_stay_in_workspace: false,
-            definition: None,
             permission_mode: LiveMode::default(),
             sandbox: None,
             offered_definitions: Mutex::new(Vec::new()),
@@ -545,6 +550,7 @@ impl Bridge {
             "session.sandbox" => self.set_sandbox_mode(request),
             "session.limit" => self.session_limit(request),
             "session.variant" => self.session_variant(request),
+            "session.agent" => self.session_agent(request),
             "session.rewind" => self.rewind_session(request),
             "session.note" => self.note_session(request),
             "session.folders.list" | "session.folders.add" | "session.folders.close" => {
@@ -589,6 +595,15 @@ impl Bridge {
                     },
                 )
             }
+            "mentions.take" => {
+                self.open
+                    .get(&request.string("session")?)
+                    .ok_or_else(Failure::no_such_session)?;
+                let draft = request.string("draft")?;
+                let caret = request.number("caret")?;
+                Ok(crate::mentions::take(&draft, caret, request.param("pick"))
+                    .unwrap_or(Value::Null))
+            }
             "mentions.named" => {
                 let open = self
                     .open
@@ -602,6 +617,7 @@ impl Bridge {
             }
             "drops.classify" => crate::attached::classified(request),
             "pastes.check" => crate::attached::paste_check(request),
+            "pastes.scale" => crate::attached::paste_scale(request),
             "pastes.clean" => crate::attached::paste_clean(request),
             "turn.cancel" => self.cancel_turn(request),
             "turn.interject" => self.interject_turn(request),
@@ -636,6 +652,7 @@ impl Bridge {
             "manifest.reply" => self.reply_decision(request, Reply::Manifest),
             "exposure.reply" => self.reply_decision(request, Reply::Exposure),
             "host.reply" => self.reply_decision(request, Reply::Host),
+            "plugin-hook.reply" => self.reply_decision(request, Reply::PluginHook),
             "mcp-server.reply" => self.deliver(
                 request,
                 Reply::McpServer(wire::start_answer(
@@ -649,6 +666,7 @@ impl Bridge {
                 Reply::McpCall(wire::call_decision(
                     request.param("decision"),
                     request.param("remember"),
+                    request.param("note"),
                 )),
             ),
             "mcp-move.reply" => self.reply_decision(request, Reply::McpMove),
@@ -659,6 +677,7 @@ impl Bridge {
             "permissions.list" => self.permissions(request, false),
             "permissions.revoke" => self.permissions(request, true),
             "permissions.check" => self.permissions_check(request),
+            "memory.list" => self.list_memories(request),
             "settings.inspect" => Ok(crate::settings::report(
                 self.project_of(request),
                 self.settings.as_deref(),
@@ -678,11 +697,17 @@ impl Bridge {
             "connectors.remove" => crate::connectors::remove(request),
             "hooks.inspect" => crate::hooks::inspect(),
             "plugins.list" => crate::plugins::list(),
-            "plugins.enable" => crate::plugins::set_enabled(request, true),
-            "plugins.disable" => crate::plugins::set_enabled(request, false),
-            "plugins.remove" => crate::plugins::remove(request),
-            "plugins.add" => self.plugin_jobs.add(request, &self.emitter),
-            "plugins.update" => self.plugin_jobs.update(request, &self.emitter),
+            "plugins.enable" => crate::plugins::set_enabled(request, true, &self.accounts()),
+            "plugins.disable" => crate::plugins::set_enabled(request, false, &self.accounts()),
+            "plugins.remove" => crate::plugins::remove(request, &self.accounts()),
+            "plugins.add" => {
+                let sessions = self.accounts();
+                self.plugin_jobs.add(request, &self.emitter, sessions)
+            }
+            "plugins.update" => {
+                let sessions = self.accounts();
+                self.plugin_jobs.update(request, &self.emitter, sessions)
+            }
             "plugins.reply" => self.plugin_jobs.reply(request),
             "plugins.cancel" => self.plugin_jobs.cancel(request),
             "effort.get" => {
@@ -1203,11 +1228,17 @@ impl Bridge {
             .open
             .get(&handle)
             .ok_or_else(Failure::no_such_session)?;
-        let model = open.model.clone().or_else(|| {
-            crate::settings::config(Some(&open.project), self.settings.as_deref())
-                .ok()
-                .map(|config| config.default_model)
-        });
+        // The definition's own model is what its turns ask for, so it goes before the session's.
+        let model = open
+            .standing
+            .model()
+            .map(str::to_string)
+            .or_else(|| open.model.clone())
+            .or_else(|| {
+                crate::settings::config(Some(&open.project), self.settings.as_deref())
+                    .ok()
+                    .map(|config| config.default_model)
+            });
         let mut status = json!({
             "project": open.project.display().to_string(),
             "folders": open
@@ -1216,7 +1247,8 @@ impl Bridge {
                 .map(|folder| folder.display().to_string())
                 .collect::<Vec<_>>(),
             "model": model,
-            "definition": open.definition,
+            "definition": open.standing.name(),
+            "definitionSource": open.standing.source(),
             "permissionMode": wire::permission_mode_name(open.permission_mode.get()),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(&open.project, open.sandbox)),
         });
@@ -1262,7 +1294,7 @@ impl Bridge {
             .map(|state| {
                 (
                     state.answers.rules.json(),
-                    json!(folders::folders_json(&state.directories)),
+                    json!(folders::folders_json(&state.directory_paths())),
                 )
             })
             .unwrap_or((Value::Null, Value::Null));
@@ -1489,16 +1521,17 @@ impl Bridge {
                 .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?
                 .with_reads_kept_inside(reads_stay_inside);
             for path in strings(request, "directories")? {
-                let canonical = probe
+                probe
                     .add_directory(&path)
                     .map_err(|error| Failure::bad_request(error.to_string()))?;
-                additional.push(canonical);
             }
             // Counted for the settings layered from here on, which decide whether the file the
             // process was started on may grant where the sandbox cannot hold it back (#2599). Kept
             // for the life of the process, so a closed session leaves a root that only withholds.
-            for added in &additional {
-                bravebot_config::add_writable_directory(added.clone());
+            // Each is held as the directory the probe recorded when it opened it (SANDBOX-18).
+            for added in probe.added_session_directories() {
+                bravebot_config::add_writable_directory(added.path().to_path_buf());
+                additional.push(added);
             }
         }
 
@@ -1641,6 +1674,7 @@ impl Bridge {
             by_mode,
             work,
             written,
+            agent,
         ) = {
             let state = open
                 .state
@@ -1675,6 +1709,9 @@ impl Bridge {
                 // it as a resume does (OPEN-6).
                 state.work,
                 state.written.clone(),
+                // The name the parent's record carries, which the child settles for itself
+                // (ADDRESS-3). A bot's is not recorded, so a fork of its chat has none.
+                state.agent.clone(),
             )
         };
 
@@ -1752,6 +1789,7 @@ impl Bridge {
                     forked.answered_by_mode = by_mode;
                     forked.work = work;
                     forked.written = written;
+                    forked.agent = agent;
                     // Taken as the last turn's, as a resume takes it (OPEN-3, OPEN-6). The child
                     // keeps no checkouts.
                     if let Ok(workspace) = Workspace::new(&project) {
@@ -2270,6 +2308,54 @@ impl Bridge {
         crate::variant::apply(choice, word, &mut open.variant, &model, &offered)
     }
 
+    /// Read, pick or clear the definition the session's turns are to stand under, as `--agent` names
+    /// one in the terminal (ADDRESS-3).
+    ///
+    /// A read is answered while a turn runs. A picked name is checked here against the set a turn
+    /// starting now would resolve. The first turn matches it again, since the file can change
+    /// between the two (ADDRESS-5).
+    fn session_agent(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        let asked = Asked::of(request)?;
+        self.reap(&handle);
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        // A running turn holds the state, so nothing here waits for it.
+        let id = open
+            .state
+            .try_lock()
+            .ok()
+            .and_then(|state| state.handle.as_ref().map(|handle| handle.id().to_string()));
+        // The setting is not applied to a bot's chat, so it is not answered for one either.
+        let bots_chat = crate::bots::is_a_bots_chat(&open.project, id.as_deref());
+        let configured = settings.agent().filter(|_| !bots_chat);
+        let mut standing = open.standing.clone();
+        if asked != Asked::Read {
+            standing.may_pick(open.running.is_some(), bots_chat)?;
+        }
+        match asked {
+            Asked::Read => {}
+            Asked::Clear => standing.picked = None,
+            Asked::Pick(name) => {
+                let (_, config) = chosen_for_session(None, open, self.settings.as_deref())?;
+                refuse_unresolved(open, &settings, &config, &name)?;
+                standing.picked = Some(name);
+            }
+        }
+        let offered: Vec<String> = offered_definitions(open, self.settings.as_deref())
+            .into_iter()
+            .map(|row| row.path)
+            .collect();
+        let answer = standing.answer(configured, &offered);
+        if let Some(open) = self.open.get_mut(&handle) {
+            open.standing = standing;
+        }
+        Ok(answer)
+    }
+
     /// Choose the sandbox mode the session's next turn runs its programs under.
     ///
     /// `strict` or `workspace-write`: a window says a program is unconfined only on the card for one
@@ -2406,14 +2492,6 @@ impl Bridge {
         self.reap(&handle);
 
         let open = ready_session(&self.open, &handle)?;
-        // The name the session was given, kept so a turn with no request behind it is addressed
-        // too.
-        let standing = named.or_else(|| open.definition.clone());
-        // Whether the definition the turn is addressed to is the one the session stands under,
-        // which is recorded beside the prompt so a client can tell a bot's own turn from a turn it
-        // was summoned for (ADDRESS-12).
-        let addressing_standing = summoned.is_none() || summoned == standing;
-        let addressing = summoned.or_else(|| standing.clone());
 
         // The layers the configuration below comes from, read here rather than in the worker so
         // what they say is what stood when the turn was asked for. Three answers come off them:
@@ -2439,6 +2517,23 @@ impl Bridge {
         }
 
         let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
+        // The definition the session stands under, kept so a turn with no request behind it is
+        // addressed too. A bot's name wins over a picked one, the recorded one and the `agent`
+        // setting's (MEMORY-10). Settled here and not when the chat opened, because the set depends
+        // on the trust answer (ADDRESS-5).
+        let mut standing = open.standing.clone();
+        let settled = match named {
+            Some(name) => {
+                standing.stand_under_bot(name);
+                None
+            }
+            None => settle_standing(&mut standing, open, &settings, &config)?,
+        };
+        // Whether the definition the turn is addressed to is the one the session stands under,
+        // which is recorded beside the prompt so a client can tell a bot's own turn from a turn it
+        // was summoned for (ADDRESS-12).
+        let addressing_standing = summoned.is_none() || summoned.as_deref() == standing.name();
+        let addressing = summoned.or_else(|| standing.name().map(str::to_string));
         // Read afresh for every turn, so a level or a mode picked between turns applies to the
         // next one.
         let RunSettings {
@@ -2491,7 +2586,10 @@ impl Bridge {
         );
         let (turn_number, tokens_at_turn) = state
             .lock()
-            .map(|s| (s.turns + 1, s.tokens))
+            .map(|mut s| {
+                s.agent = standing.to_record();
+                (s.turns + 1, s.tokens)
+            })
             .unwrap_or((1, open.tokens_at_turn));
         // What the last turn published is dropped before anything says this one has started, so
         // a question asked beside this turn waits for this turn's first request.
@@ -2541,6 +2639,12 @@ impl Bridge {
             slot.turn_starting();
         }
 
+        // What the session was settled to stand under, said once, before the turn it settles.
+        if let Some(settled) = settled {
+            self.emitter
+                .send(Event::new("session.agent", &handle, settled));
+        }
+
         self.emitter.view_started(
             &handle,
             turn_number as u64,
@@ -2572,7 +2676,7 @@ impl Bridge {
         if let Some(open) = self.open.get_mut(&handle) {
             open.running = Some(running);
             open.model = model;
-            open.definition = standing;
+            open.standing = standing;
             open.tokens_at_turn = tokens_at_turn;
         }
         self.begun.insert(handle.clone());
@@ -2689,7 +2793,7 @@ impl Bridge {
             if tokens > 0
                 && let Ok(mut state) = state.lock()
             {
-                state.tokens += tokens;
+                state.tokens = state.tokens.saturating_add(tokens);
             }
             emitter.send(Event::new("enhance.done", &session, event));
         });
@@ -2736,21 +2840,25 @@ impl Bridge {
         let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
         let project = open.project.clone();
         let settings = crate::settings::layers(Some(&project), self.settings.as_deref());
-        let mut workspace =
-            turn_workspace(project.clone(), &settings, open.reads_stay_in_workspace)
-                .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        let workspace = turn_workspace(project.clone(), &settings, open.reads_stay_in_workspace)
+            .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
         let state = Arc::clone(&open.state);
         let (conversation, account, trust, turns) = {
             let mut state = state.lock().map_err(|_| {
                 Failure::new(ErrorCode::Internal, "the session's state is unavailable")
             })?;
             // The hooks run in the workspace a turn would have, with the folders opened beside it.
+            // Reopened as the directory it was, so a name replaced since is left out, as a turn
+            // leaves it out (SANDBOX-18).
             for directory in &state.directories {
                 #[expect(
                     clippy::let_underscore_must_use,
                     reason = "a folder that can no longer be opened is left out, as a turn leaves it"
                 )]
-                let _ = workspace.add_directory(&directory.display().to_string());
+                let _ = workspace.reopen_directory(
+                    &directory.path().display().to_string(),
+                    directory.identity(),
+                );
             }
             (
                 std::mem::take(&mut state.conversation),
@@ -2798,7 +2906,9 @@ impl Bridge {
                 state.conversation = conversation;
                 // Charged as the terminal charges it: the request was made and spent what it
                 // spent, whether or not a summary was adopted.
-                state.tokens += event.as_ref().map_or(0, |(_, tokens)| *tokens);
+                state.tokens = state
+                    .tokens
+                    .saturating_add(event.as_ref().map_or(0, |(_, tokens)| *tokens));
                 // The last undo point holds the conversation as it was before it was shortened and
                 // the spend before this request, so it is closed as the terminal closes it.
                 state.rewind.close();
@@ -2876,7 +2986,7 @@ impl Bridge {
             if tokens > 0
                 && let Ok(mut state) = state.lock()
             {
-                state.tokens += tokens;
+                state.tokens = state.tokens.saturating_add(tokens);
             }
             emitter.send(Event::new("handoff.done", &session, event));
         });
@@ -3711,7 +3821,10 @@ impl Bridge {
 
     /// Carry an answer back to the write that is waiting for it.
     fn reply_confirm(&mut self, request: &Request) -> Result<Value, Failure> {
-        let reply = Reply::Write(wire::decision(request.param("decision")));
+        let reply = Reply::Write(wire::write_decision(
+            request.param("decision"),
+            request.param("note"),
+        ));
         self.deliver(request, reply)
     }
 
@@ -3720,6 +3833,7 @@ impl Bridge {
         let reply = Reply::Run(wire::run_decision(
             request.param("decision"),
             request.param("remember"),
+            request.param("note"),
         ));
         self.deliver(request, reply)
     }
@@ -4015,7 +4129,7 @@ impl Bridge {
                 }
             };
         if let Ok(state) = open.state.lock() {
-            open.folders.clone_from(&state.directories);
+            open.folders.clone_from(&state.directory_paths());
         }
         let folders = folders::folders_json(&open.folders);
         open.questions = Questions::next_folder(rest, settings, &mut self.project_questions);
@@ -4029,6 +4143,54 @@ impl Bridge {
             "folders": folders,
             "folderQuestion": next,
         }))
+    }
+
+    /// Each definition's memory path and what the session's map says of it, and the definitions
+    /// left without a memory because the working directory is the home directory (MEMORY-12).
+    ///
+    /// The listing the terminal's `/memory` draws, from the same function, so the map is the
+    /// session's with the record applied and the definitions are resolved as a turn starting now
+    /// resolves them. No memory file is read.
+    ///
+    /// A turn holds the session's state for its length and dispatch is one thread, so the state is
+    /// taken without waiting. While a turn holds it the request is refused.
+    fn list_memories(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        self.reap(&handle);
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        let state = match open.state.try_lock() {
+            Ok(state) => state,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(Failure::new(
+                    ErrorCode::TurnInFlight,
+                    "Wait for the current turn to finish before listing memories.",
+                ));
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(Failure::new(
+                    ErrorCode::Internal,
+                    "Session state unavailable",
+                ));
+            }
+        };
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        let workspace = turn_workspace(
+            open.project.clone(),
+            &settings,
+            open.reads_stay_in_workspace,
+        )
+        .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        let (listed, left) = bravebot_agent::agents::memories_with_left(
+            &workspace,
+            bravebot_agent::home::directory().as_deref(),
+            &state.answers.trust,
+            state.answers.rules.permissions.clone(),
+            &mut bravebot_session::audit::Trail::default(),
+        );
+        Ok(crate::memories::listing(&listed, &left))
     }
 
     /// Inspect or reduce existing grants. No operation on this channel can add trust.
@@ -4488,7 +4650,7 @@ impl Bridge {
             let spent = done.as_ref().map_or(0, |assessed| assessed.usage.total());
             let tokens = match state.lock() {
                 Ok(mut state) => {
-                    state.tokens += spent;
+                    state.tokens = state.tokens.saturating_add(spent);
                     state.tokens
                 }
                 Err(_) => 0,
@@ -5005,6 +5167,16 @@ impl Bridge {
         })
     }
 
+    /// The account of every session open now, which holds what that session answered about
+    /// plugin hooks. A plugin belongs to the person, not to a session, so a change to one reaches
+    /// them all (PLUGIN-9).
+    fn accounts(&self) -> Vec<bravebot_agent::chatgpt::AccountSession> {
+        self.open
+            .values()
+            .map(|open| open.account.clone())
+            .collect()
+    }
+
     fn mint(&mut self, session: Open) -> String {
         self.next_handle += 1;
         let handle = format!("s{}", self.next_handle);
@@ -5440,16 +5612,9 @@ fn offered_definitions(open: &Open, settings: Option<&Path>) -> Vec<bravebot_men
             .unwrap_or_default();
     };
     let layered = crate::settings::layers(Some(&open.project), settings);
-    let Ok(workspace) = workspace_of(open, &layered, |_| None) else {
+    let Ok(resolved) = resolved_definitions(open, &layered, &state) else {
         return Vec::new();
     };
-    let resolved = bravebot_agent::agents::resolved(
-        &workspace,
-        bravebot_agent::home::directory().as_deref(),
-        state.answers.trust.clone(),
-        state.answers.rules.permissions.clone(),
-        &mut bravebot_session::audit::Trail::default(),
-    );
     drop(state);
     let rows: Vec<bravebot_mentions::Entry> = resolved
         .iter()
@@ -5462,6 +5627,79 @@ fn offered_definitions(open: &Open, settings: Option<&Path>) -> Vec<bravebot_men
         held.clone_from(&rows);
     }
     rows
+}
+
+/// The definitions a message from this session may be addressed to, resolved under the session's
+/// trust and permission rules. `state` is the session's, which the caller holds, so no lock is
+/// taken here.
+fn resolved_definitions(
+    open: &Open,
+    settings: &Settings,
+    state: &State,
+) -> Result<Definitions, Failure> {
+    let workspace = workspace_of(open, settings, |_| None)?;
+    Ok(bravebot_agent::agents::resolved(
+        &workspace,
+        bravebot_agent::home::directory().as_deref(),
+        state.answers.trust.clone(),
+        state.answers.rules.permissions.clone(),
+        &mut bravebot_session::audit::Trail::default(),
+    ))
+}
+
+/// Refuse `name` where it is not among the definitions a turn in `open` would resolve now. A
+/// definition whose model cannot be used is not refused here: the turn refuses it, so the person may
+/// fix the file first (ADDRESS-11).
+fn refuse_unresolved(
+    open: &Open,
+    settings: &Settings,
+    config: &Config,
+    name: &str,
+) -> Result<(), Failure> {
+    let state = open
+        .state
+        .lock()
+        .map_err(|_| Failure::new(ErrorCode::Internal, "session state is poisoned"))?;
+    let definitions = resolved_definitions(open, settings, &state)?;
+    match crate::standing::named_for_window(config, &definitions, name) {
+        Err(Unusable::Missing(why)) => Err(Failure::bad_request(why)),
+        Ok(_) | Err(Unusable::Refused(_)) => Ok(()),
+    }
+}
+
+/// Settle `standing` for `open` from the name a person picked, else the name its record carries,
+/// else the person's `agent` setting (ADDRESS-13), unless a turn has settled it already, and answer
+/// with what to tell the person. The set is resolved only where there is a name to match. A
+/// definition whose model cannot be used refuses the turn (ADDRESS-11), and so does a picked name
+/// that matches nothing.
+///
+/// The setting is not applied to a bot's chat. The first turn there can be a loop's tick, which
+/// names no definition, and the chat is the bot's whatever the setting says (MEMORY-10).
+fn settle_standing(
+    standing: &mut StandingDefinition,
+    open: &Open,
+    settings: &Settings,
+    config: &Config,
+) -> Result<Option<Value>, Failure> {
+    if standing.settled != Settlement::NotYet {
+        return Ok(None);
+    }
+    let mut configured = settings.agent();
+    let named = standing.picked.is_some() || standing.recorded.is_some() || configured.is_some();
+    let definitions = if named {
+        let state = open
+            .state
+            .lock()
+            .map_err(|_| Failure::new(ErrorCode::Internal, "session state is poisoned"))?;
+        let id = state.handle.as_ref().map(|handle| handle.id());
+        configured = configured.filter(|_| !crate::bots::is_a_bots_chat(&open.project, id));
+        resolved_definitions(open, settings, &state)?
+    } else {
+        Definitions::default()
+    };
+    standing.settle(configured, |name| {
+        crate::standing::named_for_window(config, &definitions, name)
+    })
 }
 
 /// `session_workspace` for a request answered while a turn may be running, which never waits for
@@ -5492,12 +5730,24 @@ fn workspace_of(
     Ok(workspace)
 }
 
-/// Reopen the directories a session added, in `workspace` and in the set the sandbox may write.
-/// One that can no longer be opened is left out.
-fn open_session_directories(workspace: &mut Workspace, directories: &[PathBuf]) {
+/// Reopen the directories a session added, in `workspace` and in the set the sandbox may write,
+/// each as the directory it was when the session opened it (SANDBOX-18). One whose name leads
+/// elsewhere now, or that can no longer be opened, is left out of both, so a directory nothing
+/// opened is never counted as one a stage may write.
+fn open_session_directories(
+    workspace: &mut Workspace,
+    directories: &[bravebot_agent::ScratchDirectory],
+) {
     for directory in directories {
-        let _ = workspace.add_directory(&directory.display().to_string());
-        bravebot_config::add_writable_directory(directory.clone());
+        if workspace
+            .reopen_directory(
+                &directory.path().display().to_string(),
+                directory.identity(),
+            )
+            .is_ok()
+        {
+            bravebot_config::add_writable_directory(directory.path().to_path_buf());
+        }
     }
 }
 
@@ -5517,7 +5767,7 @@ fn open_unasked(
         }
     }
     if let Ok(state) = open.state.lock() {
-        open.folders.clone_from(&state.directories);
+        open.folders.clone_from(&state.directory_paths());
     }
     opened_any
 }
@@ -5934,26 +6184,9 @@ fn work(work: Work) {
     let mut reporter = BridgeReporter::new(emitter.clone(), &session)
         .sharing(Arc::clone(&state.roster))
         .holding(Arc::clone(&reports))
-        .publishing(published.exchange_slot());
+        .publishing(published.exchange_slot())
+        .watching_mode(permission_mode.clone());
 
-    // The session begins with its first turn (HOOK-10), here on the worker so the request that
-    // sent the turn is answered at once, and before anything else the turn does, so a hook that
-    // starts something the turn uses has started it. Said as a running hook while it holds the
-    // turn (HOOK-9), and what goes wrong is carried by the notices of this turn's end.
-    let session_began = state
-        .moments
-        .get_or_insert_with(|| {
-            bravebot_agent::hooks::SessionMoments::read(
-                bravebot_agent::home::directory().as_deref(),
-                &project,
-            )
-        })
-        .started_watched(&mut |edge| match edge {
-            bravebot_agent::hooks::Watch::Starting { moment, program } => {
-                reporter.hook_started(moment, program.to_string())
-            }
-            bravebot_agent::hooks::Watch::Over => reporter.hook_finished(),
-        });
     // Whether this session's answerers can draw a line asked to run with no sandbox, which decides
     // whether the planner is pointed at the `unconfined` argument (SANDBOX-29).
     let asks_about_unconfined = answerers.draws_unconfined_runs();
@@ -5969,7 +6202,51 @@ fn work(work: Work) {
     .remembering(Arc::clone(&state.question_answers))
     .taking_interjections(interjections)
     .watched_by(scope_watch)
-    .answered_locally_by(locally);
+    .answered_locally_by(locally)
+    // A plugin's hook is asked about in a desktop session alone (HOOK-11). An editor is another
+    // front end, and the confirmer refuses a local host's session, whose answerers are named.
+    .asking_about_hooks(front_end == bravebot_agent::FrontEnd::Desktop);
+
+    // The session begins with its first turn (HOOK-10), here on the worker so the request that
+    // sent the turn is answered at once, and before anything else the turn does, so a hook that
+    // starts something the turn uses has started it. Said as a running hook while it holds the
+    // turn (HOOK-9), and what goes wrong is carried by the notices of this turn's end. Where the
+    // confirmer can ask about a plugin's hooks, the moments keep the session's answers about them,
+    // so a plugin's `session-started` hook is asked about here (HOOK-11). Elsewhere they read no
+    // plugin hook and fire only the person's own.
+    let account = state.account.clone();
+    let session_began = state
+        .moments
+        .get_or_insert_with(|| {
+            let mut moments = bravebot_agent::hooks::SessionMoments::read(
+                bravebot_agent::home::directory().as_deref(),
+                &project,
+            );
+            if bravebot_agent::confirm::Confirmer::can_ask_about_a_hook(&confirmer) {
+                moments.keep_answers(account);
+            }
+            moments
+        })
+        .started_asking_watched(&mut confirmer, &mut |edge| match edge {
+            bravebot_agent::hooks::Watch::Starting { moment, program } => {
+                reporter.hook_started(moment, program.to_string())
+            }
+            bravebot_agent::hooks::Watch::Over => reporter.hook_finished(),
+        });
+    // The session's `file-changed` entries are looked at from its first turn until it is closed
+    // (HOOK-2), read once, in the session's own directory, with no plugin entry. Trouble they
+    // report while no turn is running is held, and said in the notices of the next turn that ends
+    // (HOOK-7). The held sentences are read through a handle, and the collecting thread never
+    // takes the state, which a turn holds for as long as it runs.
+    if !state.looked {
+        state.looked = true;
+        state.looking = crate::looking::Looking::begin(bravebot_agent::hooks::FileChanged::read(
+            bravebot_agent::home::directory().as_deref(),
+            &project,
+            std::time::Instant::now(),
+        ));
+    }
+    let held_by_looking = state.looking.as_ref().map(crate::looking::Looking::handle);
 
     // The session's MCP servers (SERVERS-9), started by its first turn or first plan run and held
     // until it closes. Here rather than when the session opened, so that the questions about them
@@ -6226,13 +6503,14 @@ fn work(work: Work) {
                     std::time::Instant::now(),
                 );
             }
-            state.tokens += outcome.tokens;
+            state.tokens = state.tokens.saturating_add(outcome.tokens);
             state
                 .split
                 .add(bravebot_session::sessions::Split::of_outcome(&outcome));
             // Added to rather than set: a turn that compacted part way through has already put
             // that cost here under the same number, and the breakdown has to add up to the total.
-            *state.spend.entry(turn).or_insert(0) += outcome.tokens;
+            let spent = state.spend.entry(turn).or_insert(0);
+            *spent = spent.saturating_add(outcome.tokens);
             state.timing.entry(turn).or_default().add(outcome.timing);
             // Left as it was when a turn never reached a server, so a record keeps the last model
             // that actually answered rather than forgetting it to a turn that failed early.
@@ -6251,10 +6529,15 @@ fn work(work: Work) {
             let rules = rules_json(&state.answers.trust);
             // What the turn said, then each question it did not put because the person had
             // already answered it.
+            let looked_at = held_by_looking
+                .as_ref()
+                .map(crate::looking::take)
+                .unwrap_or_default();
             let notices = [
                 session_began.as_slice(),
                 outcome.notices.as_slice(),
                 confirmer.reused(),
+                looked_at.as_slice(),
             ]
             .concat();
 
@@ -6349,10 +6632,15 @@ fn work(work: Work) {
             let archived = save(&project, &mut state, turn, sink.trail());
             crate::reports::hold(&reports).turn_ended(&state, archived);
 
+            let looked_at = held_by_looking
+                .as_ref()
+                .map(crate::looking::take)
+                .unwrap_or_default();
             let notices = [
                 session_began.as_slice(),
                 reporter.notices(),
                 confirmer.reused(),
+                looked_at.as_slice(),
             ]
             .concat();
             let chosen = task.model.as_deref().unwrap_or(&config.default_model);
@@ -6406,6 +6694,10 @@ fn end_the_session(state: &Mutex<State>) {
     let mut state = state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The looks are asked to stop, and the thread that collects what the hooks said is waited for,
+    // before `session-ended` runs. A pass already under way may finish, and a hook already running
+    // ends at its bound (HOOK-7). What was held is not said.
+    state.looking = None;
     if let Some(moments) = state.moments.as_mut() {
         let _ = moments.ended();
     }
@@ -6725,6 +7017,9 @@ pub(crate) fn save(
     if let Some(service) = state.service {
         handle.set_service(service);
     }
+    // The definition the session stands under, so a resume in either front end follows it
+    // (ADDRESS-3).
+    handle.set_agent(state.agent.clone());
     // What every turn did and the files it wrote, so a resume in either front end can say what was
     // left open (OPEN-6).
     handle.set_work(state.work);
@@ -6745,6 +7040,10 @@ pub(crate) fn save(
     // asking for a second copy to read one number off it would double the cost of every turn.
     let snapshot = state.conversation.snapshot();
     let archived = snapshot.archive.len();
+    // The identity each folder had when it was opened, added or restored, which the record keeps
+    // beside the name (SANDBOX-18). Not read from the name now: a folder replaced by another
+    // directory while the window is open must not be recorded as the replacement.
+    let directories = &state.directories;
     handle.save(
         &first,
         Standing {
@@ -6761,7 +7060,7 @@ pub(crate) fn save(
             rewind: state.rewind.points(),
             trust: &state.answers.trust,
             programs: &state.answers.programs,
-            directories: &state.directories,
+            directories,
             // Every session this window writes is a turn session. `Standing` carries the
             // manifest so the picker can mark a run that may be read and not continued, and
             // marking one of ours would be a claim about a session nobody can resume.
@@ -6905,7 +7204,7 @@ fn keep_aside(
     }
     // Charged to the session as an aside is in the terminal: the request was made and spent what
     // it spent.
-    state.tokens += tokens;
+    state.tokens = state.tokens.saturating_add(tokens);
     if let Some(aside) = aside {
         state.asides.push(aside);
     }
@@ -7152,6 +7451,20 @@ pub(crate) mod test_profile;
 #[cfg(test)]
 mod coverage_tests {
     use super::*;
+
+    /// An aside charged to a session that already holds the largest count the gateway can state
+    /// leaves the count there, where an unchecked sum panics in a debug build and wraps to a small
+    /// count in a release one.
+    #[test]
+    fn an_aside_charged_at_the_largest_count_leaves_the_count_there() {
+        let directory = std::path::Path::new("/nonexistent-aside-charge");
+        let mut state = State::fresh(TrustStore::new(directory));
+        state.tokens = u64::MAX;
+
+        keep_aside(directory, &mut state, None, 7);
+
+        assert_eq!(state.tokens, u64::MAX);
+    }
 
     /// A command approval revoked after a turn stays revoked when that turn is undone, though the
     /// point the turn opened was taken while the approval held.
@@ -8373,7 +8686,7 @@ mod additional_directories_tests {
         let open = bridge.open.get(&handle).unwrap();
         let state = open.state.lock().unwrap();
         assert_eq!(
-            state.directories,
+            state.directory_paths(),
             vec![beside.path().canonicalize().unwrap()],
             "the directory session.new was given was not kept on the session"
         );
@@ -8438,12 +8751,16 @@ mod additional_directories_tests {
     fn reopening_the_directories_skips_one_that_is_gone_and_opens_the_rest() {
         let project = tempfile::tempdir().unwrap();
         let beside = tempfile::tempdir().unwrap();
-        let gone = project.path().join("deleted-since");
+        let gone_path = project.path().join("deleted-since");
+        std::fs::create_dir(&gone_path).unwrap();
+        let gone = bravebot_agent::ScratchDirectory::observed(gone_path.clone()).unwrap();
+        std::fs::remove_dir(&gone_path).unwrap();
         let beside_path = beside.path().canonicalize().unwrap();
+        let beside_held = bravebot_agent::ScratchDirectory::observed(beside_path.clone()).unwrap();
         let mut workspace =
             turn_workspace(project.path().to_path_buf(), &Settings::default(), false).unwrap();
 
-        open_session_directories(&mut workspace, &[gone, beside_path.clone()]);
+        open_session_directories(&mut workspace, &[gone, beside_held]);
 
         assert!(
             workspace.added_directories().contains(&beside_path),
@@ -9043,9 +9360,17 @@ mod link_tests;
 mod account_session_tests;
 
 #[cfg(test)]
+#[path = "plugin_answers_tests.rs"]
+mod plugin_answers_tests;
+
+#[cfg(test)]
 #[path = "published_tests.rs"]
 mod published_tests;
 
 #[cfg(test)]
 #[path = "project_questions_tests.rs"]
 mod project_questions_tests;
+
+#[cfg(test)]
+#[path = "memory_list_tests.rs"]
+mod memory_list_tests;

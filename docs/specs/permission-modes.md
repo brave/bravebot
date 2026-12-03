@@ -30,8 +30,9 @@ documented-by:
 
 ## Scope
 
-A standing answer to the questions a person is otherwise asked one at a time. Five modes: asking,
-accepting edits, planning, auto ([auto-mode.md](auto-mode.md)), and bypassing every check. One key
+A standing answer to the questions a person is otherwise asked one at a time. Six modes: asking,
+accepting edits, planning, auto ([auto-mode.md](auto-mode.md)), accepting runs, which is offered only
+where the sandbox mode is `off`, and bypassing every check. One key
 cycles them, and `/plan` sets planning. The mode in force is
 drawn under the input box for as long as it holds.
 
@@ -79,7 +80,7 @@ decision somebody made; this one is what holds when they have made none.
 
 `verified-by: bravebot_agent::permission_mode::the_default_mode_asks_about_everything`
 `verified-by: bravebot_agent::permission_mode::asking_puts_a_write_a_run_an_output_a_file_and_a_vouch_to_the_person`
-`verified-by: bravebot_tui::state::a_session_starts_by_asking_about_everything`
+`verified-by: bravebot_tui::state::tests::a_session_starts_by_asking_about_everything`
 `verified-by: bravebot_tui::app::tests::permissions::a_session_opens_asking_unless_the_line_or_the_persons_setting_says_auto`
 `verified-by: bravebot_cli::auto_start::the_flag_opens_a_session_in_auto_and_a_start_without_it_asks`
 `verified-by: bravebot_cli::running::a_one_shot_run_with_no_flag_and_no_setting_opens_asking`
@@ -419,10 +420,11 @@ the wrong mode everywhere else, and it is named `--dangerously-skip-permissions`
 ### MODE-5: bypassing is one rung of the ladder the key walks, and a flag opens the session on it, unless a layer made it unreachable
 
 The key walks asking, accepting edits, planning, auto and bypassing, in that order, and back to asking,
-in every session. `--dangerously-skip-permissions` does not put the mode on the ladder; it opens the
+in every session. Where the sandbox mode is `off` it stops on accepting runs between auto and
+bypassing ([MODE-15](#MODE-15)). `--dangerously-skip-permissions` does not put the mode on the ladder; it opens the
 session in it. Without the flag a session opens asking, unless `--auto` or `permissions.startInAuto`
 opened it in auto (MODE-1), and reaches bypass by pressing the key four times from asking and once
-from auto. Nothing is asked when it gets there: the line under the input box draws the mode in colour
+from auto, or one more of each where the sandbox mode is `off`. Nothing is asked when it gets there: the line under the input box draws the mode in colour
 ([INPUT-13](terminal-input.md#INPUT-13)), and that is the only notice, except where auto-vetting is
 on: the step that enters bypass then adds one line to the transcript, that a read a check does not
 pass is refused and not asked about ([CHECK-11](vetting.md#CHECK-11)). A session opened in bypass
@@ -452,7 +454,8 @@ and on a line that starts neither a one-shot run nor a session, such as `--plain
 `--handle-uri`. A bypass flag on the line wins over `permissions.startInAuto`, and `--auto` on the line
 wins over the setting set to `false`, so a session opens in the one mode the line asks for and the
 setting decides only where the line asks for none. `permissions.bypassUnreachable` has no bearing on
-`--auto`: it removes bypassing from the ladder, so the key from auto then goes to asking.
+`--auto`: it removes bypassing from the ladder, so the key from auto, or from accepting runs where it
+is on the ladder, then goes to asking.
 
 **Unless a layer made the mode unreachable.** Where a settings layer in force wrote
 `permissions.bypassUnreachable` ([PERM-17](permissions.md#PERM-17)), the mode is not on the ladder and
@@ -488,10 +491,10 @@ read and where the key is read, so the two cannot disagree about whether the mod
 `verified-by: bravebot_cli::running::the_skip_permissions_flag_is_refused_where_a_layer_made_bypass_unreachable`
 `verified-by: bravebot_tui::app::tests::permissions::the_key_reaches_bypass_without_the_flag`
 `verified-by: bravebot_tui::app::tests::permissions::the_key_cannot_reach_bypass_where_a_layer_made_it_unreachable`
-`verified-by: bravebot_tui::state::entering_bypass_with_auto_vetting_on_says_what_bypass_refuses`
-`verified-by: bravebot_tui::state::entering_bypass_with_auto_vetting_off_says_nothing_extra`
-`verified-by: bravebot_tui::state::leaving_bypass_and_other_steps_say_nothing_about_vetting`
-`verified-by: bravebot_tui::state::a_session_opened_in_bypass_with_auto_vetting_says_what_bypass_refuses`
+`verified-by: bravebot_tui::state::tests::entering_bypass_with_auto_vetting_on_says_what_bypass_refuses`
+`verified-by: bravebot_tui::state::tests::entering_bypass_with_auto_vetting_off_says_nothing_extra`
+`verified-by: bravebot_tui::state::tests::leaving_bypass_and_other_steps_say_nothing_about_vetting`
+`verified-by: bravebot_tui::state::tests::a_session_opened_in_bypass_with_auto_vetting_says_what_bypass_refuses`
 `verified-by: bravebot_cli::progress::bypass_with_auto_vetting_says_what_bypass_refuses_after_the_flags_line`
 `verified-by: bravebot_cli::progress::bypass_without_auto_vetting_or_without_the_flag_says_nothing_extra`
 `verified-by: bravebot_cli::running::a_one_shot_run_in_bypass_says_what_bypass_refuses_only_with_auto_vetting_on`
@@ -499,8 +502,8 @@ read and where the key is read, so the two cannot disagree about whether the mod
 `verified-by: bravebot_tui::app::tests::permissions::reading_the_rules_of_a_checkout_that_forbids_bypassing_takes_bypass_away`
 `verified-by: bravebot_tui::app::tests::permissions::the_flag_opens_the_session_in_bypass_and_can_be_cycled_out_of`
 `verified-by: bravebot_tui::status::named_mode_names_asking_where_the_session_began_in_bypass`
-`verified-by: bravebot_tui::render::the_hint_line_names_asking_after_a_session_leaves_bypass`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_about_the_ordinary_mode`
+`verified-by: bravebot_tui::render::tests::the_hint_line_names_asking_after_a_session_leaves_bypass`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_about_the_ordinary_mode`
 `verified-by: bravebot_cli::main::permissions_are_enforced_unless_the_flag_is_given`
 `verified-by: bravebot_cli::main::the_skip_permissions_flag_is_taken_out_wherever_it_appears`
 `verified-by: bravebot_cli::main::the_flag_leaves_every_other_way_of_starting_intact`
@@ -658,7 +661,7 @@ wrong direction for this to be wrong in. For the same reason the record says whe
 at any point of the sitting, and a resume without the flag restores neither the map nor the
 directories that sitting held, since the mode answered for them ([TRUST-6](trust-map.md#TRUST-6)).
 
-`verified-by: bravebot_tui::state::cycling_the_mode_changes_nothing_a_resume_would_read`
+`verified-by: bravebot_tui::state::tests::cycling_the_mode_changes_nothing_a_resume_would_read`
 `verified-by: bravebot_cli::auto_start::a_resumed_session_asks_unless_the_line_or_the_setting_says_auto`
 `verified-by: bravebot_session::sessions::a_resumed_session_asks_about_writes_whatever_the_record_says`
 `verified-by: bravebot_session::sessions::a_record_does_not_keep_a_permission_mode`
@@ -669,8 +672,9 @@ person can read back what the record does not keep.
 <a id="MODE-11"></a>
 ### MODE-11: the desktop offers asking, accepting edits, planning and auto, one mode per open session
 
-The desktop window offers four of the five modes: asking, accepting edits, planning and auto
-([AUTO-1](auto-mode.md#AUTO-1)). Bypassing is not among them and no request reaches it. The window
+The desktop window offers four of the six modes: asking, accepting edits, planning and auto
+([AUTO-1](auto-mode.md#AUTO-1)). Bypassing and accepting runs are not among them, and no request
+reaches either. The window
 has no command line for the flag in MODE-5 to be given on, so a request naming it is refused rather
 than read as another mode.
 
@@ -764,7 +768,9 @@ time: an answer to it is not remembered for the session as an answer to a planne
 plan mode is asked again.
 
 The mode applies to the rest of the turn as any change of mode does (MODE-8), so the planner starts
-the work in the same turn and the person types nothing.
+the work in the same turn and the person types nothing. A desktop window is told the mode the
+approval chose before the turn ends, and its mode control shows that mode and its mode key moves on
+from it.
 
 **Why.** Without it the planner cannot say a plan is finished, and the person has to press the mode
 key and type a request to carry it out. The routing field is the mode, picked from a list of fixed
@@ -787,12 +793,85 @@ invented (MODE-7), so no mode answers it for the person.
 `verified-by: bravebot_agent::plan_approval::no_answer_selects_bypassing_or_leaves_plan_mode_without_a_choice`
 `verified-by: bravebot_tui::ask::a_long_plan_leaves_every_choice_and_the_keys_on_screen`
 `verified-by: bravebot_tui::ask::page_keys_scroll_a_long_question_to_its_last_line_and_back`
+`verified-by: bravebot_ui_bridge::permission_mode::approving_a_plan_tells_the_window_the_mode_before_the_turn_ends`
+`verified-by: bravebot_ui_bridge::permission_mode::keeping_planning_tells_the_window_no_new_mode`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/plan-approval-mode.test.mjs holds the window's reducer to taking the mode a session.mode event or a turn.started carries as the session's mode, to keeping the mode it had when turn.started carries none, and the mode key's next mode to following from the mode the approval chose; make check-ui runs it)`
+
+<a id="MODE-15"></a>
+### MODE-15: accepting runs is offered under the sandbox mode `off`, and answers a write and the runs no profile holds
+
+The mode key reaches accepting runs only where the sandbox mode is `off`, on the rung after auto and
+before bypassing (MODE-5). Under every other sandbox mode the ladder does not have it. A move of the
+sandbox mode away from `off` takes a session that is in it back to asking, says so in the
+transcript, and the trail records the change `because the sandbox mode left off`
+([TRACE-12](trace.md#TRACE-12)); a turn running then follows it from its next question (MODE-8).
+
+In it a write is answered as in accepting edits (MODE-2), and a run's question is answered where the
+sandbox does not confine the line, which under `off` is every line. Three lines are put to the person
+as in asking:
+
+- a line a profile holds, which is none under `off` but is what is left where the sandbox mode moved
+  while a question was on the screen;
+- a line that hands the person's own data to a program, through a reference fed to it or a `<`
+  redirection ([RUN-6](tools/run.md#RUN-6)), since that asks in every mode but bypass;
+- a line whose `>` or `>>` lands on a protected path, since the file runs code later with the
+  person's rights (MODE-2, [PERM-9](permissions.md#PERM-9)).
+
+A line that asks to start with no sandbox is answered as any other line where the request is accepted
+and dropped, which under `off` is in a workspace the person trusted. In a workspace the person has not
+trusted the request is refused before any question is put ([SANDBOX-29](sandboxing.md#SANDBOX-29)).
+
+It answers the question a run asks and nothing a run leads to. A line approved this way vouches for
+no program, so what it prints is quarantined as an unproven line's is ([RUN-4](tools/run.md#RUN-4))
+and reading it is asked about, unless auto-vetting answers it ([RUN-22](tools/run.md#RUN-22)). A
+request to reach a path, a fetch, a web search, an offer to vouch for a file, the start of a server,
+the questions about a server's tools and calls, a plan, and the questions a session opens with are
+put to the person as in asking. A `deny` rule still refuses (MODE-6). An `ask` rule makes a line a
+question, and the mode answers it as it answers any other line, as bypassing does
+([permissions.md](permissions.md)). The trail credits the mode for each line it answered
+([TRACE-7](trace.md#TRACE-7)).
+
+It sits after auto and before bypassing on the ladder. Of the two it is the one that starts programs
+with nobody asked, and bypassing stays the last press, so a press past it is the only way into the
+mode that asks nothing. The key and a click on the mode reach it ([MOUSE-14](mouse.md#MOUSE-14)), the
+desktop window does not offer it (MODE-11), `/bg` refuses it ([BG-8](background-sessions.md#BG-8)),
+and no flag or setting opens a session in it. A resumed session opens asking (MODE-10).
+
+**Why.** Under the sandbox mode `off` no line is held by a profile, so neither the trust of the
+directory nor auto's classifier answers one ([RUN-5](tools/run.md#RUN-5),
+[AUTO-3](auto-mode.md#AUTO-3)), and a mode short of bypassing put every run to the person. Under a
+sandbox mode that confines, those two already answer the lines a person has least to add to, and a
+mode that answered a confined line on nobody's word would be a second auto with no classifier, so the
+mode is not offered there. The question a run asks under `off` is the one a person has least to add
+to: an approved line already writes and reads whatever their account can. What they can still
+protect is what reaches the planner. Bypassing shows the planner every file it asks for and every
+output, as vouched; this mode keeps both behind a reference, so an instruction in a file or an
+output cannot reach the planner unless a person or a check releases it.
+
+**Known cost.** A line approved this way can do anything the person's account can, with nobody
+asked first. The output is quarantined after the line has run, so it protects the planner and not the
+machine. Without auto-vetting, reading the output is still a prompt, so a session whose planner reads
+most of what it runs is asked about output in place of about runs.
+
+`verified-by: bravebot_agent::permission_mode::accepting_runs_is_the_rung_after_auto_only_where_the_sandbox_is_off`
+`verified-by: bravebot_tui::app::tests::permissions::shift_tab_reaches_accepting_runs_only_where_the_sandbox_is_off`
+`verified-by: bravebot_tui::app::tests::permissions::a_sandbox_mode_that_confines_takes_accepting_runs_back_to_asking`
+`verified-by: bravebot_tui::mode_trail_tests::leaving_accepting_runs_for_a_sandbox_that_confines_names_the_sandbox_in_the_trail`
+`verified-by: bravebot_agent::permission_mode::accepting_runs_answers_a_run_the_sandbox_does_not_confine_and_only_that`
+`verified-by: bravebot_agent::permission_mode::accepting_runs_puts_three_kinds_of_line_to_the_person`
+`verified-by: bravebot_agent::permission_mode::accepting_runs_answers_a_write_as_accepting_edits_does`
+`verified-by: bravebot_agent::permission_mode::accepting_runs_answers_no_question_but_a_run_and_a_write`
+`verified-by: bravebot_agent::turn::accepting_runs_starts_an_unconfined_line_unasked_and_keeps_its_output_quarantined`
+`verified-by: bravebot_session::jobs::each_refusal_of_a_hand_over_is_its_own_and_comes_in_one_order`
+`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_permission_mode_moves_as_the_key_does_into_auto_and_bypass`
 
 ## Known costs
 
-- **Bypassing is two key presses past planning, and auto is the one between.** The ladder ends at
-  bypassing, so a person leaving plan mode with the key passes through auto, and a press that is one
-  too many after that lands in the mode that asks about nothing. The line under the box names it in colour, and the next press returns to asking. A machine
+- **Bypassing is two key presses past planning, and auto is the one between, or three where the
+  sandbox mode is `off` and accepting runs is the second.** The ladder ends at bypassing, so a person
+  leaving plan mode with the key passes through auto, and through accepting runs where it is on the
+  ladder (MODE-15), and a press that is one too many after that lands in the mode that asks about
+  nothing. The line under the box names it in colour, and the next press returns to asking. A machine
   that should not allow this says so with `permissions.bypassUnreachable` (MODE-5).
 - **Accepting edits accepts a write to any path the workspace reaches.** The mode answers the write
   prompt, and the prompt is the only thing that would have shown the person the path. A rule in the

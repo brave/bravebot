@@ -33,9 +33,11 @@ fn production_code(source: &str) -> String {
 }
 
 /// The features that exist so a test can point a flow at a server of its own
-/// ([CHATGPT-2](../../../docs/specs/chatgpt-sign-in.md#CHATGPT-2)). A build with one reads a variable
-/// that names where a token goes, so no build that ships may have it.
-const TEST_SEAMS: [&str; 1] = ["test-hosts"];
+/// ([CHATGPT-2](../../../docs/specs/chatgpt-sign-in.md#CHATGPT-2)), or shorten how long the host keeps
+/// a quiet device ([LISTEN-9](../../../docs/specs/device-listener.md#LISTEN-9)). A build with one reads a
+/// variable that changes where a token goes or when a device is ended, so no build that ships may
+/// have it.
+const TEST_SEAMS: [&str; 2] = ["test-hosts", "test-limits"];
 
 /// What a Cargo file says about the test seams: the lines that name one anywhere but in a table of
 /// dev-dependencies or the seam's own declaration, `<seam> = []` under `[features]`, and the lines
@@ -243,11 +245,11 @@ fn a_test_seam_is_enabled_by_dev_dependencies_alone() {
             .map(|(path, _)| path.as_str())
             .collect();
         declaring.sort_unstable();
-        assert_eq!(
-            declaring,
-            ["crates/config/Cargo.toml", "crates/skus/Cargo.toml"],
-            "{seam}"
-        );
+        let expected: &[&str] = match seam {
+            "test-limits" => &["crates/listener/Cargo.toml"],
+            _ => &["crates/config/Cargo.toml", "crates/skus/Cargo.toml"],
+        };
+        assert_eq!(declaring, expected, "{seam}");
     }
 }
 
@@ -399,6 +401,11 @@ fn a_build_that_aborts_on_a_panic_or_asserts_nothing_refuses_the_seam() {
         refusal,
         seam_refusal(&read("crates/config/src/lib.rs")),
         "the two crates that hold the seam refuse it under different conditions"
+    );
+    assert_eq!(
+        refusal.replace("test-hosts", "test-limits"),
+        seam_refusal(&read("crates/listener/src/lib.rs")),
+        "the listener refuses its seam under other conditions than the test-hosts seam"
     );
 
     let cases: [(&str, &[&str], bool, bool); 7] = [
@@ -674,7 +681,7 @@ fn names_a_test_seam(text: &str) -> bool {
 
 /// What the variable that names a stand-in is called, in the form `squeezed` gives it, which is also
 /// the part of its name no other variable has. A command that sets it names the seam as a flag does.
-const SEAM_VARIABLE_WORDS: [&str; 2] = ["chatgpt-stand-in", "xai-stand-in"];
+const SEAM_VARIABLE_WORDS: [&str; 3] = ["chatgpt-stand-in", "xai-stand-in", "google-stand-in"];
 
 /// The logical lines of `text` that ask for every feature, which enables each seam for every crate
 /// the build selects: `--all-features`, cargo-deny's `all-features = true` and the spellings
@@ -824,7 +831,7 @@ fn custom_profiles(path: &str, text: &str) -> Vec<String> {
 /// The commands that may ask for every feature, each by the file, the text that names it, how many
 /// times that text occurs in the file, and why it ships nothing. A command added to a build or a
 /// release is not in this list and is refused, so a new use is added here by name, with the reason.
-const MAY_ASK_FOR_ALL_FEATURES: [(&str, &str, usize, &str); 13] = [
+const MAY_ASK_FOR_ALL_FEATURES: [(&str, &str, usize, &str); 14] = [
     (
         "Makefile",
         "cargo clippy --all-targets --all-features -- -D warnings",
@@ -903,6 +910,12 @@ const MAY_ASK_FOR_ALL_FEATURES: [(&str, &str, usize, &str); 13] = [
         1,
         "cargo-deny reads the dependency graph with every feature on and compiles nothing",
     ),
+    (
+        "contrib/check-patched-crates.py",
+        "\"cargo\", \"metadata\", \"--format-version\", \"1\", \"--locked\", \"--all-features\"",
+        1,
+        "cargo metadata reads the dependency graph with every feature on, as cargo-deny does, and compiles nothing",
+    ),
 ];
 
 /// A release is made by `make` targets that run `cargo build --release` and `cargo zigbuild
@@ -933,7 +946,6 @@ fn no_build_or_release_command_passes_a_seam_or_all_features_but_the_lint_runs_b
         "ui/scripts/build-bridge.sh",
         "ui/package.json",
         "ui/README.md",
-        "mobile/package.json",
         "npm/scripts/stage-platform-package.js",
         "extension/package.json",
         "packages/agent-client/package.json",
@@ -1417,7 +1429,7 @@ fn the_command_walk_reads_a_file_whatever_it_is_called_and_leaves_out_what_the_c
         "{} files were read, so this walk would pass by reading almost nothing",
         paths.len()
     );
-    for extension in ["css", "svg", "html", "ftl", "txt", "properties", "xml"] {
+    for extension in ["css", "svg", "html", "ftl", "txt"] {
         assert!(
             paths
                 .iter()
@@ -1680,7 +1692,9 @@ fn only_the_agent_names_the_host_the_account_is_sent_to_and_no_release_calls_the
             "Hosts::compiled_in",
             vec![
                 (chatgpt_agent.clone(), 1),
+                ("crates/agent/src/google.rs".to_string(), 1),
                 (xai_agent.clone(), 1),
+                ("crates/cli/src/auth.rs".to_string(), 1),
                 (chatgpt_command.clone(), 1),
                 ("crates/cli/src/xai.rs".to_string(), 1),
                 ("crates/ui-bridge/src/accounts.rs".to_string(), 2),
@@ -1689,7 +1703,11 @@ fn only_the_agent_names_the_host_the_account_is_sent_to_and_no_release_calls_the
         // The one renewer of the process for each account.
         (
             "Renewer::new(",
-            vec![(chatgpt_agent.clone(), 1), (xai_agent.clone(), 1)],
+            vec![
+                (chatgpt_agent.clone(), 1),
+                ("crates/agent/src/google.rs".to_string(), 1),
+                (xai_agent.clone(), 1),
+            ],
         ),
         // The account's own client and its listing, the two calls that send the access token.
         ("ResponsesClient::for_account(", vec![(backend.clone(), 1)]),
@@ -1958,6 +1976,7 @@ fn the_bodies_that_make_a_host_and_every_reader_of_the_stand_in_variable_and_the
         release_callers("Renewer::access_token"),
         [
             ("crates/agent/src/chatgpt.rs".to_string(), 1),
+            ("crates/agent/src/google.rs".to_string(), 1),
             ("crates/agent/src/xai.rs".to_string(), 1),
         ]
     );
@@ -2132,6 +2151,92 @@ fn the_xai_token_is_presented_through_one_client_given_the_provider_of_constants
         release_callers("xai_client("),
         [("crates/agent/src/backend.rs".to_string(), 2)],
         "the account's client is built outside the two dispatches of a request"
+    );
+}
+
+/// GOOGLE seam: the Google sign-in sends its tokens to two endpoints that are constants of the program,
+/// and no setting, model or workspace names either. The body of `Hosts::compiled_in` is compared to
+/// the text the clause is written about, so an environment read that is not behind the gate, or a host
+/// that is not one of the two constants, is a change to a text this test holds. The variable that names
+/// a stand-in is a literal in one gated constant and an identifier in two places, and in nothing else a
+/// release compiles. The functions of the sign-in that take the destinations are those the clause names.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_google_hosts_are_two_constants_and_the_variable_that_names_a_stand_in_is_read_in_one_gated_place()
+ {
+    let sources = release_sources();
+    let google: Vec<(String, String)> = sources
+        .iter()
+        .map(|(file, code)| (relative(file), code.clone()))
+        .filter(|(file, _)| file.starts_with("crates/skus/src/google/"))
+        .collect();
+    let module = google
+        .iter()
+        .find(|(file, _)| file == "crates/skus/src/google/mod.rs")
+        .map(|(_, code)| code.clone())
+        .expect("the Google module is a release source");
+
+    assert_eq!(
+        item_text(&module, "pub fn compiled_in()"),
+        format!(
+            "pub fn compiled_in() -> Self {{ {SEAM_GATE} if let Some(base) = \
+             std::env::var(GOOGLE_STAND_IN) .ok() .filter(|base| !base.is_empty()) \
+             {{ return Self::at(&base); }} \
+             Self {{ authorize: AUTHORIZE.to_string(), token: TOKEN.to_string(), }} }}"
+        ),
+        "google::Hosts::compiled_in is not the body the Google sign-in clause is written about"
+    );
+    let (_, authorize) = declared_under(&module, "const AUTHORIZE:");
+    assert_eq!(
+        authorize,
+        "const AUTHORIZE: &str = \"https://accounts.google.com/o/oauth2/v2/auth\";"
+    );
+    let (_, token) = declared_under(&module, "const TOKEN:");
+    assert_eq!(
+        token,
+        "const TOKEN: &str = \"https://oauth2.googleapis.com/token\";"
+    );
+    assert_eq!(
+        release_callers("BRAVEBOT_TEST_GOOGLE_STAND_IN"),
+        [("crates/skus/src/google/mod.rs".to_string(), 1)],
+        "a source a release compiles holds the name of the variable that names a stand-in"
+    );
+    let (above, _) = declared_under(&module, "pub const GOOGLE_STAND_IN:");
+    assert_eq!(above, SEAM_GATE, "GOOGLE_STAND_IN is not under the gate");
+    assert_eq!(
+        identifier_uses("GOOGLE_STAND_IN"),
+        [("crates/skus/src/google/mod.rs".to_string(), 2)]
+    );
+    // Every source of a release that names the module's destinations is one of two: the module itself
+    // and the agent's one renewer. The renewer's own `Hosts::at` is not compiled in a release.
+    assert_eq!(
+        release_callers("Hosts::at("),
+        [],
+        "a release compiles a call that builds a stand-in's hosts"
+    );
+
+    // The functions that take the destinations are the sign-in's own.
+    let mut taking: Vec<(String, String)> = google
+        .iter()
+        .flat_map(|(file, code)| {
+            functions_taking(code, "Hosts")
+                .into_iter()
+                .map(move |name| (file.clone(), name))
+        })
+        .collect();
+    taking.sort();
+    let own = |file: &str, name: &str| (format!("crates/skus/src/google/{file}"), name.to_string());
+    assert_eq!(
+        taking,
+        [
+            own("account.rs", "renew"),
+            own("authorize.rs", "url"),
+            own("exchange.rs", "exchange"),
+            own("exchange.rs", "refresh"),
+            own("mod.rs", "run"),
+            own("mod.rs", "sign_in"),
+        ],
+        "a function takes the Google sign-in's destinations that its clause does not name"
     );
 }
 

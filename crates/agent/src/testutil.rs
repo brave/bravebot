@@ -85,6 +85,11 @@ mod chatgpt_host;
 #[path = "../test-support/casefold_layouts.rs"]
 pub(crate) mod casefold_layouts;
 
+/// The casefold flag of each directory stood in for, with a casefold directory below an ordinary
+/// workspace and the reverse, which runs on every host.
+#[path = "../test-support/directory_case.rs"]
+pub(crate) mod directory_case;
+
 /// A temporary directory in no repository, shared with the terminal's tests.
 #[path = "../test-support/no_repository.rs"]
 pub(crate) mod no_repository;

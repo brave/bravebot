@@ -89,7 +89,7 @@ import { faultReporter } from './window-fault'
 import { editMemory, memoryHistory, snapshotMemory, removeMemoryHistory, tidyMemory } from './memory'
 import { forgetSummons, noteTurnEnded, summons } from './summons'
 import { Summoning, sendSummonedTurn, type Answer, type Services } from './summon-turn'
-import { sendAddressedTurn } from './addressing'
+import { refusedAgentPick, sendAddressedTurn } from './addressing'
 import { raiseMainWindow, takeSingleInstance } from './single-instance'
 
 /**
@@ -688,6 +688,9 @@ const ALLOWED = new Set([
   'session.sandbox',
   'session.limit',
   'session.variant',
+  // Reading or picking the agent every turn of a chat is addressed to (ADDRESS-3). The handler
+  // below refuses a pick in a bot's chat.
+  'session.agent',
   'session.rewind',
   'session.note',
   // The folders a chat has open beside its project, and closing one (TRUST-9). Opening one is not
@@ -728,6 +731,7 @@ const ALLOWED = new Set([
   'session.goal',
   'session.goal.continue',
   'mentions.offer',
+  'mentions.take',
   'mentions.named',
   'confirm.reply',
   'run.reply',
@@ -745,6 +749,7 @@ const ALLOWED = new Set([
   'mcp-call.reply',
   'mcp-move.reply',
   'host.reply',
+  'plugin-hook.reply',
   'ask.reply',
   'trust.reply',
   'rules.reply',
@@ -752,6 +757,8 @@ const ALLOWED = new Set([
   'permissions.list',
   'permissions.check',
   'permissions.revoke',
+  // Each definition's memory path and standing (MEMORY-12). No memory file is read.
+  'memory.list',
   'doctor',
   'changelog.read',
   'schedule.command',
@@ -881,6 +888,11 @@ if (primary) app.whenReady().then(() => {
       if (directory !== undefined && directory !== null && !mayOpenSessionIn(directory)) {
         return { error: { code: 'bad_request', message: 'that is not a folder this app offered' } }
       }
+    }
+    // A bot's chat runs under the bot's own definition, so no other is picked there (ADDRESS-3).
+    if (method === 'session.agent') {
+      const refused = await refusedAgentPick(summonServices(), params)
+      if (refused) return refused
     }
     // A bot's home is made when a conversation is started or reopened in it, not when the bots are listed.
     if (method === 'session.new' || method === 'session.open') {
@@ -1401,6 +1413,9 @@ if (primary) app.whenReady().then(() => {
     return stagePaste(session, await clipboardPng(), async (bytes) => {
       if (!bridge) throw new Error('the agent is not running')
       return bridge.request('pastes.check', { bytes })
+    }, async (data) => {
+      if (!bridge) throw new Error('the agent is not running')
+      return bridge.request('pastes.scale', { data })
     })
   })
   // Pasted text, with the characters that draw as nothing removed by the bridge (PASTE-10).

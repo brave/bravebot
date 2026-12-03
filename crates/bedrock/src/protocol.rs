@@ -482,12 +482,15 @@ impl ConverseRequest {
 
     /// Ask for the model's thinking to be sent as it thinks, rather than kept back.
     ///
-    /// Says how thinking is shown and never whether the model thinks, which stays the model's own
-    /// default: Claude Opus 5.5 asked nothing sent an empty thinking block after 11 seconds of
-    /// silence, and asked this sent the thinking as it went, the longest gap 7.6 seconds.
+    /// Asks for adaptive thinking, which leaves the model to decide how much to think, shown as it
+    /// goes. Claude Sonnet 5.5 refuses a field that says only how thinking is shown (400
+    /// `thinking.type: Field required`) and with this one sent its thinking, the first byte after
+    /// 2.8 seconds; asked nothing it sent nothing for 88 seconds. Claude Opus 5.5 takes either.
     pub fn with_thinking_shown(mut self) -> Self {
-        self.passthrough()
-            .insert("thinking".to_string(), json!({ "display": "summarized" }));
+        self.passthrough().insert(
+            "thinking".to_string(),
+            json!({ "type": "adaptive", "display": "summarized" }),
+        );
         self
     }
 
@@ -766,7 +769,13 @@ impl From<BedrockUsage> for bravebot_aichat::protocol::Usage {
             // net of the cache, so a round that hit it reports a fraction of the prompt it
             // actually sent, and a context gauge fed that figure would show a conversation
             // shrinking as it grew. What the three add up to is the prompt.
-            prompt_tokens: usage.input_tokens + read + written,
+            //
+            // Saturating, because the three are the service's figures and a sum that wrapped
+            // would report a tiny prompt to the gauge that decides when a conversation is cut.
+            prompt_tokens: usage
+                .input_tokens
+                .saturating_add(read)
+                .saturating_add(written),
             completion_tokens: usage.output_tokens,
             // Carried as well as added in. Summed alone they say what the round sent and nothing
             // about what it cost, and those differ by roughly ten times: a session where every
@@ -924,8 +933,8 @@ mod tests {
                 json!({
                     "output_config": { "effort": "max" },
                     "anthropic_beta": [ARGUMENTS_AS_WRITTEN],
-                    // How thinking is shown, and no type: whether the model thinks is its own.
-                    "thinking": { "display": "summarized" },
+                    // The type as well as the display: Sonnet 5.5 refuses the display alone.
+                    "thinking": { "type": "adaptive", "display": "summarized" },
                 }),
                 "set in the order {order:?}"
             );
@@ -1248,6 +1257,56 @@ mod tests {
             "a cached round read as a smaller prompt than it sent"
         );
         assert_eq!(usage.completion_tokens, 40);
+    }
+
+    /// The three figures are the service's, so a sum that wrapped would report a tiny prompt to
+    /// the gauge that decides when a conversation is cut, and one that panicked would end the
+    /// program over accounting.
+    #[test]
+    fn prompt_figures_stated_at_the_largest_number_saturate_when_summed() {
+        let largest = u64::MAX;
+        let from_input: bravebot_aichat::protocol::Usage = BedrockUsage {
+            input_tokens: largest,
+            output_tokens: 40,
+            cache_read_input_tokens: Some(900),
+            cache_write_input_tokens: Some(88),
+        }
+        .into();
+        assert_eq!(
+            from_input.prompt_tokens, largest,
+            "an input count at the largest number did not stay there"
+        );
+        let from_read: bravebot_aichat::protocol::Usage = BedrockUsage {
+            input_tokens: 12,
+            output_tokens: 40,
+            cache_read_input_tokens: Some(largest),
+            cache_write_input_tokens: Some(88),
+        }
+        .into();
+        assert_eq!(
+            from_read.prompt_tokens, largest,
+            "a cache read count at the largest number did not stay there"
+        );
+        let from_written: bravebot_aichat::protocol::Usage = BedrockUsage {
+            input_tokens: 12,
+            output_tokens: 40,
+            cache_read_input_tokens: Some(900),
+            cache_write_input_tokens: Some(largest),
+        }
+        .into();
+        assert_eq!(
+            from_written.prompt_tokens, largest,
+            "a cache write count at the largest number did not stay there"
+        );
+        assert_eq!(
+            (
+                from_written.cached.read_tokens,
+                from_written.cached.written_tokens
+            ),
+            (900, largest),
+            "the cache figures were changed on the way in"
+        );
+        assert_eq!(from_written.completion_tokens, 40);
     }
 
     /// A round served out of the cache and one that read the whole prompt cost about ten times

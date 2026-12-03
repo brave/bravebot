@@ -9,7 +9,7 @@ governs:
 guards:
   - symbol: Produced::problem
     sites:
-      - crates/agent/src/tools.rs: 258
+      - crates/agent/src/tools.rs: 259
       - crates/agent/src/tools/message.rs: 14
       - crates/agent/src/tools/link.rs: 6
       - crates/agent/src/tools/recall.rs: 29
@@ -327,7 +327,8 @@ notebook cell, and `edit_file` for a notebook, `write_file` names `spawn_process
 `vet_content` names `spawn_processor`, each only where the list holds it. The description of
 `spawn_agent` names `vet_content`, `ask_user`, `fetch_url` and `download_url`, as the tools a
 delegate cannot call, each only where the list holds it, and says nothing of them where it holds
-none, and names `spawn_processor`, for output a delegate cannot read either, only where the list
+none. A delegate's list is its parent's, so these four are listed to a delegate and a call to one is
+refused at dispatch. The description names `spawn_processor`, for output a delegate cannot read either, only where the list
 holds it ([AGENT-1](spawn-agent.md#AGENT-1)).
 
 `load_skill` names `search_skills`, in its description and in its `name` argument, and
@@ -395,28 +396,23 @@ and is refused for a reason it cannot act on, and then has a question to report 
 It was also told in its own prompt what it cannot do, so it holds both answers at once and the one in
 the tool list is the one that is true.
 
-Not every text is written this way yet. Some results and refusals still name `run`, `read_file`,
-`edit_file`, `read_output`, `job_output`, `search_skills`, `load_skill` or
-`read_git` without reading the list: the decoding note of a page read, the
-result of an approved `request_path`, the unconfined way out that a refused write names, the notice
-about `search_skills`, the
-planning, person-facing and environment prompts, the reminder of a kept skill after compaction, and
-the body of the built-in skill `watching`, which names `read_file`, `run` and `job_output` whatever
-the turn that loads it holds.
-A refusal of a checkout names `read_git` as the reader it would have used only where the caller
-gives no other name: `checkout_for_cause_as` and `checkout_in_temporary_directory_cause_as` let
-`spawn_agent` name the reader this turn's own list holds, `read_git` where it does and a name that
-turn can act on where it does not, and `offered` does the same for `apply_checkout` and
-`apply_kept_checkout`. A text of this kind is to be written from the list when it is found, and
-the test for it is the one the sites above have: a list without the tool, and a list with every
-tool as the control.
+Not every text is written this way yet. The body of the built-in skill `watching` names `read_file`,
+`run` and `job_output` whatever the turn that loads it holds. Some checkout notes of `spawn_agent` still name
+`apply_checkout` or `read_git` without reading the list. A refusal of a checkout names `read_git`
+as the reader it would have used only where the caller gives no other name:
+`checkout_for_cause_as` and `checkout_in_temporary_directory_cause_as` let `spawn_agent` name the
+reader this turn's own list holds, `read_git` where it does and a name that turn can act on where
+it does not, and `offered` does the same for `apply_checkout` and `apply_kept_checkout`. A text
+of this kind is to be written from the list when it is found, and the test for it is the one the
+sites above have: a list without the tool, and a list with every tool as the control.
 
 The checkout notes of `spawn_agent` name `lsp` only where the collecting turn's own list holds it,
-since a checkout's delegate is never offered `lsp` (its own list has it stripped unconditionally),
-but that is a fact about the delegate and not about the turn being told the note: a turn that is
+since a call to `lsp` from a checkout's delegate is refused (the tool is listed to it, as its
+parent's list holds it, but the driver refuses the call at dispatch), but that is a fact about the delegate and not about the turn being told the note: a turn that is
 itself a delegate collecting another delegate's checkouts must not be told, in its own words, to
-use a tool it does not have. The note a kept checkout gets names `apply_checkout` the same way,
-since `apply_checkout` is never offered to a delegate either (it is in `NEVER_DELEGATED`): where
+use a tool it may not call. The note a kept checkout gets names `apply_checkout` the same way,
+since a delegate may not call `apply_checkout` either (it is in `NEVER_DELEGATED`, so a call is
+refused at dispatch): where
 the collecting turn's list lacks it, the note says only where the files are, which stays true
 without naming a tool to fetch them with.
 
@@ -500,6 +496,16 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::turn::a_mode_change_to_off_names_request_path_only_where_the_turn_was_offered_it`
 `verified-by: bravebot_agent::turn::delegate_end::the_apply_checkout_clause_names_the_tool_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_checkout_notice_names_lsp_only_where_the_list_holds_it`
+`verified-by: bravebot_agent::lsp::outside_location_names_read_file_only_where_offered`
+`verified-by: bravebot_agent::tools::tests::reading_files::request_path_approval_names_only_offered_file_tools`
+`verified-by: bravebot_agent::tools::tests::confinement::a_refused_write_without_run_omits_unconfined_way_out`
+`verified-by: bravebot_agent::workspace::error::not_utf8_names_read_file_only_where_offered`
+`verified-by: bravebot_agent::preamble::skills_intro_names_load_and_search_only_where_offered`
+`verified-by: bravebot_agent::turn::skills_overview_notice_names_search_skills_only_where_offered`
+`verified-by: bravebot_agent::conversation::kept_skill_names_load_skill_only_where_offered`
+`verified-by: bravebot_agent::turn::prompts::planning_and_for_a_person_name_only_offered_tools`
+`verified-by: bravebot_agent::preamble::environment_and_missing_dependency_name_run_only_where_offered`
+`verified-by: bravebot_agent::turn::round_steps::nothing_run_nudge_names_spawn_agent_only_where_offered`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_skill_download_and_ask_user_descriptions_name_only_the_tools_the_list_holds`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::a_held_back_tool_names_no_tool_the_offered_list_lacks`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::watch_file_names_schedule_next_only_in_a_turn_offered_it`

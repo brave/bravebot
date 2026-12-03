@@ -230,7 +230,7 @@ commit, as a checkout made without changes does, and nothing the delegate does t
 The record also counts writes and commands, and whether a command came after the last write
 ([GROUND-1](grounding.md#GROUND-1)). The question is unchanged.
 
-In the terminal app the person's line is the open-loops line of [OPEN-3](open-loops.md#OPEN-3), which says the same across turns. The question to the planner is unchanged.
+In the terminal app and the desktop app the person's line is the open-loops line of [OPEN-3](open-loops.md#OPEN-3), which says the same across turns. The question to the planner is unchanged.
 
 `verified-by: bravebot_agent::turn::a_turn_that_writes_without_running_is_asked_about_it`
 `verified-by: bravebot_agent::turn::a_turn_that_wrote_and_ran_is_not_asked_about_it`
@@ -274,6 +274,10 @@ Known usage from the final planner attempt also updates the last measured prompt
 its reply is rejected. Costs retained from earlier completed retry attempts enter the cumulative
 total once, but do not replace the final prompt size or supply a measurement for an unfinished
 attempt.
+The turn's totals of tokens, budgeted tokens, output tokens and requests, and a delegate's figures
+added to them, stop at the largest number a count holds, since a gateway states the counts and a
+delegate's figures come from one. The output figure reported while a reply arrives stops there
+too. A sum that passes it neither wraps nor stops the program.
 Unknown usage adds nothing; no estimate is made for a failed or unfinished request. A later call
 cannot inherit a previous call's retained usage. These totals use the existing session storage
 and resume path.
@@ -299,6 +303,13 @@ Raw backend errors remain outside planner context and user-facing history.
 `verified-by: bravebot_agent::shared::a_nested_delegates_spend_reaches_the_turns_total`
 `verified-by: bravebot_agent::turn::the_token_total_moves_while_a_delegate_works_and_counts_it_once`
 `verified-by: bravebot_agent::turn::a_report_the_policy_refuses_ends_its_delegate_and_leaves_its_spend_in_the_total_once`
+`verified-by: bravebot_agent::outcome::add_usage_stated_at_the_largest_number_saturates_both_totals`
+`verified-by: bravebot_agent::outcome::add_unbudgeted_stated_at_the_largest_number_saturates_the_total`
+`verified-by: bravebot_agent::outcome::add_unbudgeted_stated_at_the_largest_number_saturates_the_output_tokens`
+`verified-by: bravebot_agent::outcome::add_spent_stated_at_the_largest_number_saturates_every_figure`
+`verified-by: bravebot_agent::turn::a_delegates_figures_stated_at_the_largest_number_saturate_in_the_turns_account`
+`verified-by: bravebot_agent::turn::a_live_output_figure_past_the_largest_number_is_reported_as_the_largest`
+`verified-by: bravebot_agent::manifest::a_planning_output_figure_past_the_largest_number_is_reported_as_the_largest`
 
 `verified-by: bravebot_agent::turn::planner_retry_costs_do_not_replace_the_last_prompt_measurement`
 `verified-by: bravebot_agent::turn::completed_empty_reply_keeps_reported_usage_on_failure`
@@ -1027,8 +1038,8 @@ whether the run was started where a question reaches nobody.
 **`vet_content` is named only where it is offered.** A turn offered `vet_content` is told to call it
 for a reference the task needs read, and to say a file needs vouching for only where it was refused.
 A turn not offered it, because a definition's `tools:` line or the command line left it out, is told
-nothing about it. A delegate is never offered it ([VET-2](tools/vet-content.md)) and is given none
-of this text.
+nothing about it. A delegate holds its parent's system message ([DELEGATE-35](delegation.md#DELEGATE-35)),
+so it holds this text where its parent does, and a call it makes to `vet_content` is refused at dispatch.
 
 **A run nobody answers is told what to write.** A one-shot run that is not reading lines
 ([ASK-7](tools/ask-user.md#ASK-7)) is told not to end its reply on a question, and to say in its

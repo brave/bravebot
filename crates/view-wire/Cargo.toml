@@ -1,0 +1,16 @@
+[package]
+name = "bravebot-view-wire"
+description = "The session view's shapes as they cross the wire, for the bridge that sends them and a client that reads them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+# A row's payload is the bridge's JSON, carried whole and never reshaped.
+serde_json = { workspace = true }

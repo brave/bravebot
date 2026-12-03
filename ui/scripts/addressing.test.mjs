@@ -24,10 +24,28 @@ const { sendAddressedTurn } = load(`export { sendAddressedTurn } from './src/mai
 const { Summoning } = load(`export { Summoning } from './src/main/summon-turn'`)
 const staging = load(`export * from './src/renderer/staging'`)
 const { route } = load(`export { route } from './src/renderer/interjecting'`)
+const { apply } = load(`export { apply } from './src/renderer/apply'`)
 
 const SESSION = '11111111-1111-4111-8111-111111111111'
 const definitionRow = (path, description = null) => ({ path, shownPath: path, written: path, directory: false, kind: 'definition', description, marker: `[@${path}]` })
 const fileRow = (path) => ({ path, shownPath: path, written: path, directory: false, kind: 'file', description: null, marker: null })
+
+test("a session.agent event adds the bridge's notice to the transcript as a note", () => {
+  for (const [definition, source, notice] of [
+    ['lantern', 'recorded', 'Every turn runs under lantern. Type @ and a name to use another agent for one turn.'],
+    [null, null, 'The agent lantern no longer exists, so this chat runs without an agent.'],
+  ]) {
+    const earlier = { kind: 'user', id: 'u-1', text: 'look again' }
+    let live = { handle: SESSION, entries: [earlier], turns: {}, running: true }
+    apply({ event: 'session.agent', session: SESSION, data: { definition, source, notice } }, (update) => { live = update(live) }, () => {}, () => {})
+    assert.equal(live.entries.length, 2)
+    assert.equal(live.entries[0], earlier)
+    assert.equal(live.entries[1].kind, 'narration')
+    assert.equal(live.entries[1].text, notice)
+    assert.equal(live.entries[1].agent, definition === null ? 'gone' : 'standing', 'a loss is drawn as a warning')
+    assert.equal(live.running, true)
+  }
+})
 
 /** Services with a fake agent that offers `rows` and records every request. */
 function services({ rows = [definitionRow('lantern', 'Lights the way'), definitionRow('reviewer')], owner, hostBot } = {}) {
@@ -147,55 +165,78 @@ const empty = { made: 0, staged: [] }
 /** The words `bravebot_mentions` reads as `@` names: whitespace-separated words that start with `@`. */
 const atWords = (line) => line.split(/\s+/).filter((word) => word.startsWith('@'))
 
-test('picking a definition replaces the half-typed word with a marker that is not an @ word', () => {
-  const picked = staging.stageDefinition(empty, lantern, 'ask @lan', '@lan')
-  assert.equal(picked.draft, 'ask [@lantern] ')
-  assert.equal(picked.caret, picked.draft.length)
+// The draft and caret a pick leaves are the bridge's (`mentions.take`, tested in Rust). These tests
+// give `stageDefinition` and `stageSummon` an answer and check that it is applied as given and that
+// the staged items follow it.
+test('picking a definition applies the draft and caret the bridge answered, and stages it', () => {
+  const answered = { draft: 'ask [@lantern] ', caret: 4 }
+  const picked = staging.stageDefinition(empty, lantern, answered)
+  // Rejects: a caret taken from the end of the draft instead of the one the bridge gave.
+  assert.equal(picked.draft, answered.draft)
+  assert.equal(picked.caret, 4)
   assert.deepEqual(atWords(picked.draft), [])
   assert.deepEqual(picked.staging.staged, [{ marker: '[@lantern]', via: 'address', definition: lantern }])
   assert.deepEqual(staging.addressOf(staging.named(picked.staging, picked.draft)), lantern)
   assert.equal(staging.summonOf(staging.named(picked.staging, picked.draft)), null)
-  assert.equal(staging.stageDefinition(empty, lantern, 'no name here', '@lan'), null)
-  assert.equal(staging.stageDefinition(empty, lantern, 'ask lan', 'lan'), null)
 })
 
-test('a second definition pick replaces the first, marker and all', () => {
-  const first = staging.stageDefinition(empty, lantern, 'ask @lan', '@lan')
-  const second = staging.stageDefinition(first.staging, reviewerDefinition, `${first.draft}or @rev`, '@rev')
+test('a second definition pick replaces the first from the staging, and takes the draft as answered', () => {
+  const first = staging.stageDefinition(empty, lantern, { draft: 'ask [@lantern] ', caret: 15 })
+  const second = staging.stageDefinition(first.staging, reviewerDefinition, { draft: 'ask or [@reviewer] ', caret: 19 })
   assert.equal(second.draft, 'ask or [@reviewer] ')
+  assert.equal(second.caret, 19)
   assert.deepEqual(second.staging.staged.map((item) => item.definition.name), ['reviewer'])
   assert.deepEqual(staging.addressOf(staging.named(second.staging, second.draft)), reviewerDefinition)
 })
 
 test('a bot pick replaces a definition pick, and a definition pick replaces a bot pick', () => {
-  const addressed = staging.stageDefinition(empty, lantern, 'ask @lan', '@lan')
-  const summoned = staging.stageSummon(addressed.staging, ada, `${addressed.draft}or @ad`, '@ad')
+  const addressed = staging.stageDefinition(empty, lantern, { draft: 'ask [@lantern] ', caret: 15 })
+  const summoned = staging.stageSummon(addressed.staging, ada, { draft: 'ask or [@Ada] ', caret: 14 })
   assert.equal(summoned.draft, 'ask or [@Ada] ')
+  assert.equal(summoned.caret, 14)
   assert.deepEqual(summoned.staging.staged.map((item) => item.via), ['summon'])
   assert.equal(staging.addressOf(staging.named(summoned.staging, summoned.draft)), null)
   assert.deepEqual(staging.summonOf(staging.named(summoned.staging, summoned.draft)), ada)
 
-  const back = staging.stageDefinition(summoned.staging, lantern, `${summoned.draft}then @lan`, '@lan')
+  const back = staging.stageDefinition(summoned.staging, lantern, { draft: 'ask or then [@lantern] ', caret: 23 })
   assert.equal(back.draft, 'ask or then [@lantern] ')
   assert.deepEqual(back.staging.staged.map((item) => item.via), ['address'])
   assert.equal(staging.summonOf(staging.named(back.staging, back.draft)), null)
 })
 
+// What a pick tells the bridge about the earlier pick (`mentions.take` removes its marker from the
+// draft wherever it is). Rejects: sending no earlier marker, so an older pick stays in the draft.
+test('the earlier pick’s marker is the staged bot or definition, and nothing else staged', () => {
+  assert.equal(staging.earlierMarker([]), null)
+  const pasted = staging.stageText(empty, 'one\ntwo\nthree\nfour', 'see ', 4)
+  assert.equal(staging.earlierMarker(pasted.staging.staged), null, 'a folded paste is not an earlier pick')
+  const first = staging.stageDefinition(pasted.staging, lantern, { draft: 'x [@lantern] ', caret: 13 })
+  assert.equal(staging.earlierMarker(first.staging.staged), '[@lantern]')
+  const bot = staging.stageSummon(first.staging, ada, { draft: 'x [@Ada] ', caret: 9 })
+  assert.equal(staging.earlierMarker(bot.staging.staged), '[@Ada]', 'the bot pick replaced the definition pick')
+})
+
+test('a bot’s marker is the one a summon stages', () => {
+  assert.equal(staging.summonedMarker(ada), '[@Ada]')
+  const bot = staging.stageSummon(empty, ada, { draft: '[@Ada] ', caret: 7 })
+  assert.deepEqual(bot.staging.staged.map((item) => item.marker), [staging.summonedMarker(ada)])
+})
+
 test('a pick leaves drops, pastes and folded text staged', () => {
   const pasted = staging.stageText(empty, 'one\ntwo\nthree\nfour', 'see ', 4)
-  const picked = staging.stageDefinition(pasted.staging, lantern, `${pasted.draft}@lan`, '@lan')
+  const picked = staging.stageDefinition(pasted.staging, lantern, { draft: `${pasted.draft}[@lantern] `, caret: pasted.draft.length + 11 })
   assert.deepEqual(picked.staging.staged.map((item) => item.via), ['text', 'address'])
   assert.equal(picked.staging.made, pasted.staging.made)
 })
 
 test('a line with a definition picked waits for the running turn to end', () => {
-  const picked = staging.stageDefinition(empty, lantern, 'ask @lan', '@lan')
+  const picked = staging.stageDefinition(empty, lantern, { draft: 'ask [@lantern] ', caret: 15 })
   assert.equal(route({}, staging.named(picked.staging, picked.draft)), 'queue')
   assert.equal(route({}, []), 'interject')
 })
 
 test('addressOf is null once the marker is deleted from the draft', () => {
-  const picked = staging.stageDefinition(empty, lantern, 'ask @lan', '@lan')
+  const picked = staging.stageDefinition(empty, lantern, { draft: 'ask [@lantern] ', caret: 15 })
   const deleted = staging.withoutMarker(picked.draft, '[@lantern]')
   assert.equal(deleted, 'ask ')
   assert.equal(staging.addressOf(staging.named(picked.staging, deleted)), null)
@@ -215,7 +256,7 @@ test('a live addressed prompt labels its first reply with the definition and no 
     { kind: 'user', id: 'p2', text: 'next', prompt: 1 },
     { kind: 'assistant', id: 'a3', text: 'own' },
   ]
-  assert.deepEqual([...transcript.addressedReplies(entries)], [['a1', 'lantern']])
+  assert.deepEqual([...transcript.addressedReplies(entries, false)], [['a1', 'lantern']])
   assert.deepEqual([...transcript.summonedReplies(entries)], [])
 })
 
@@ -234,7 +275,7 @@ test('a watch after an addressed prompt that got no reply is a turn of its own',
     { kind: 'watch', id: 'w1', text: 'File watch 1: a.txt' },
     { kind: 'assistant', id: 'a1', text: 'own' },
   ]
-  assert.deepEqual([...transcript.addressedReplies(entries)], [])
+  assert.deepEqual([...transcript.addressedReplies(entries, false)], [])
 })
 
 test('a reopened prompt the driver recorded as addressed for one turn is labelled with the definition', () => {
@@ -245,16 +286,61 @@ test('a reopened prompt the driver recorded as addressed for one turn is labelle
     { kind: 'assistant', text: 'planner' },
   ])
   assert.equal(entries[0].addressed, 'lantern')
-  assert.deepEqual([...transcript.addressedReplies(entries)], [[entries[1].id, 'lantern']])
+  assert.deepEqual([...transcript.addressedReplies(entries, false)], [[entries[1].id, 'lantern']])
 })
 
-test('a reopened prompt under a standing definition carries no label', () => {
+test('a reopened reply from a standing definition is labelled in a project chat and not in a bot’s', () => {
   const entries = transcript.fromSaid([
-    { kind: 'user', text: 'hi', prompt: 0, address: { definition: 'ada', standing: true } },
-    { kind: 'assistant', text: 'own' },
+    { kind: 'user', text: 'hi', prompt: 0, address: { definition: 'lantern', standing: true } },
+    { kind: 'assistant', text: 'lit' },
+    { kind: 'user', text: 'once', prompt: 1, address: { definition: 'reviewer', standing: false } },
+    { kind: 'assistant', text: 'looked' },
+    { kind: 'user', text: 'unaddressed', prompt: 2 },
+    { kind: 'assistant', text: 'planner' },
+    { kind: 'user', text: 'again', prompt: 3, address: { definition: 'lantern', standing: true } },
+    { kind: 'watch', number: 1, path: 'a.txt' },
+    { kind: 'assistant', text: 'a turn of its own' },
   ])
+  // The message itself is drawn as typed: nothing was picked for it.
   assert.equal(entries[0].addressed, undefined)
-  assert.deepEqual([...transcript.addressedReplies(entries)], [])
+  const [, lit, , looked] = entries
+  assert.deepEqual(Object.fromEntries(transcript.addressedReplies(entries, false)), { [lit.id]: 'lantern', [looked.id]: 'reviewer' })
+  assert.deepEqual([...transcript.addressedReplies(entries, true)], [[looked.id, 'reviewer']])
+})
+
+test('a live reply from a standing definition is labelled in a project chat and not in a bot’s', () => {
+  const done = (turn, reply, address) => ({ event: 'turn.done', session: SESSION, data: { turn, reply, address, archived: 0, notices: [] } })
+  // The second has no prompt of its own, as a loop's tick has none.
+  let live = { handle: SESSION, summary: {}, entries: [transcript.userSaid('look')], turns: {}, running: true, archived: 0, bot: null }
+  for (const message of [
+    done(1, 'lit', { definition: 'lantern', standing: true }),
+    done(2, 'ticked', { definition: 'lantern', standing: true }),
+    done(3, 'answered for one turn', { definition: 'reviewer', standing: false }),
+    done(4, 'planner', null),
+  ]) apply(message, (update) => { live = update(live) }, () => {}, () => {})
+  const replies = live.entries.filter((entry) => entry.kind === 'assistant')
+  assert.equal(replies.length, 4)
+  assert.deepEqual([...transcript.addressedReplies(live.entries, false)], [[replies[0].id, 'lantern'], [replies[1].id, 'lantern']])
+  assert.deepEqual([...transcript.addressedReplies(live.entries, true)], [])
+})
+
+test('a standing reply after an addressed prompt that got none is labelled with the standing definition', () => {
+  const entries = [
+    transcript.userSaid('look', undefined, undefined, 'reviewer'),
+    { kind: 'error', id: 'x1', text: 'failed' },
+    { kind: 'loop-tick', id: 't1', number: 1, head: 'Loop 1, tick 1', line: 'look', text: 'look' },
+    { kind: 'assistant', id: 'a1', text: 'ticked', standing: 'lantern' },
+  ]
+  assert.deepEqual([...transcript.addressedReplies(entries, false)], [['a1', 'lantern']])
+})
+
+test('a reply that answers a summon keeps its bot’s label where the bot’s definition also stands', () => {
+  const reopened = transcript.fromSaid([
+    { kind: 'user', text: '[@Reviewer] look', prompt: 0, address: { definition: 'reviewer', standing: true } },
+    { kind: 'assistant', text: 'looked' },
+  ])
+  const entries = transcript.summonedAt(reopened, new Map([[0, 'reviewer']]))
+  assert.deepEqual([...transcript.addressedReplies(entries, false)], [])
 })
 
 test('a reopened prompt a summon record claims keeps its bot’s label and not the definition', () => {
@@ -264,5 +350,5 @@ test('a reopened prompt a summon record claims keeps its bot’s label and not t
   ])
   const entries = transcript.summonedAt(reopened, new Map([[0, 'reviewer']]))
   assert.deepEqual([...transcript.summonedReplies(entries)], [[entries[1].id, 'reviewer']])
-  assert.deepEqual([...transcript.addressedReplies(entries)], [])
+  assert.deepEqual([...transcript.addressedReplies(entries, false)], [])
 })

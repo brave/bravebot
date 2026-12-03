@@ -262,9 +262,17 @@ specifier written from a drive letter without the `//`: `Read(D:\added\**)` is t
 The drive letter is read in upper case on both sides, since that host never tells `d:` from `D:`:
 `Read(//D:/added/**)` covers `d:\added\secret`. Nothing else in a name is folded.
 
+A name on this machine's own administrative share opens the file the drive path names, so it is
+spelled as that drive path too: `\\localhost\D$\added\secret`, `\\?\UNC\localhost\D$\added\secret`
+and `\\127.0.0.1\D$\added\secret` are `/D:/added/secret`, and `Read(//D:/added/**)` covers them. The
+host is `localhost` in any case, with or without a trailing dot, or an address in `127.0.0.0/8`, and the share is a drive letter and `$`. The `UNC` of `\\?\UNC\` and of `\\.\UNC\` is read in any case. A share on
+any other host, another share of this one, and a name for this machine that the rules cannot know,
+such as its host name, its own address on a network interface or an `ipv6-literal.net` name for `::1`, are not respelled (see the Known costs of [trust-map.md](trust-map.md)).
+
 Two things are left as they arrive. A command specifier is matched against argv, where a backslash
 is an argument's own byte because there is no shell (PERM-1). And a name carrying a root there is no
-`/`-spelling for stays one opaque name: a share, a device path, a name from the current drive's root
+`/`-spelling for stays one opaque name: a share on another host or one of this machine's that is not a
+drive, a device path, a name from the current drive's root
 such as `\x`, and one such as `C:x` that is relative to wherever the process last was on that drive.
 Respelling decides how a name is spelled and not which of the two namespaces it is in. Such a name
 reads as relative here, so cutting it into segments would match it against the patterns written
@@ -280,25 +288,37 @@ the rules miss it the other way round: `Read(//D:/added/**)` refuses nothing, an
 `allow` grants `D:\added\a.md`, which is not in the project.
 
 Whether two spellings that differ only in case are one file is a fact about the volume the workspace
-is on (the trust map asks it the same way, [trust-map.md](trust-map.md)), so the caller asks the volume and hands the answer to
-the rules, which ask nothing. The answer is about the names looked up inside the workspace
-directory, and a filesystem that folds per directory can answer differently for the workspace and
-for its parent, so the workspace's own casefold flag decides where the filesystem reports one. Where the volume folds case, both the pattern and the path have their
-letter case folded segment by segment before they are matched, so `Read(.env)` covers `.ENV`, which
+is on (the trust map asks it the same way, [trust-map.md](trust-map.md)), and on a filesystem that
+folds per directory it is a fact about each directory, so the caller asks about the directory a name
+is looked up in and hands the answer to
+the rules, which ask nothing. The answer is about the names looked up inside one directory, and a
+filesystem that folds per directory can answer differently for the workspace, for its parent and
+for a directory below it. Each segment of a path is therefore matched under the answer for the
+directory that segment is looked up in, which is the path up to that segment, and a rule's segment
+is compared with it under that answer. The caller is asked only where a rule's segment and the
+path's segment differ by case alone. Where the filesystem reports a casefold flag, the flag of that
+directory decides. Where the directory's own answer is that it folds, both the pattern segment and
+the path segment have their letter case folded before they are matched, so `Read(.env)` covers `.ENV`, which
 opens the same file. A rule that restricts, in the `deny` or `ask` list, takes each letter to upper
 case and then to lower case, so `ſrc` meets the `src` APFS opens it as, though `ſ` is its own lower
 case, and `Read(claß.md)` covers `class.md`. An `allow` rule is matched with a letter whose upper or
 lower case is more than one character left as written, so `Edit(claß.md)` covers `claß.md`,
 `CLAß.md` and `claẞ.md` and does not cover `class.md`. NTFS holds `claß.md` and `class.md` apart,
-and a grant must not reach a file that may not be the one approved. The copy of a rule for a
+and a grant must not reach a file that may not be the one approved. The fold a grant is matched in
+also joins `ſ`, `ı` and the Kelvin sign with `s`, `i` and `k`, which NTFS holds apart, so on NTFS an
+`allow` rule for `src/a.md` also covers `ſrc/a.md`. The trust map records that as a Known cost
+([TRUST-2](trust-map.md#TRUST-2)). The copy of a rule for a
 checkout ([CHECKOUT-9](checkouts.md#CHECKOUT-9)) follows the same split: a `deny` or `ask` rule
 written with `class` is copied under a checkout of `claß`, and an `allow` rule for `class` is not.
 A `deny` or `ask` rule written under one Unicode form of a directory is likewise copied under a
 checkout of it spelled in the other form, and an `allow` rule is not.
 Where a `deny` or `ask` rule and an `allow` rule are copied to one path under the checkout, the
 lists decide as they do under the working directory: the `deny` or `ask` rule wins.
-Where the volume keeps the spellings apart, the match is byte-exact and a rule about `Docs` decides
-nothing about `docs`, in either polarity. Where the caller could not tell, the lists differ, since
+Where the directory keeps the spellings apart, the match for that segment is byte-exact and a rule
+about `Docs` decides nothing about `docs` in it, in either polarity. A workspace that keeps case with
+a directory below it that folds matches `Read(D/.env)` against `D/.ENV`, and a workspace that folds
+with a directory below it that keeps case does not. Where the caller could not tell for a directory,
+the lists differ, since
 the answer widens what a rule reaches and a wrong answer costs different things in each. A rule in
 `deny` or `ask` is read as on a volume that folds: byte for byte it would leave open a file that a
 folding volume opens under the other spelling, which the person wrote the rule to keep from the
@@ -354,6 +374,25 @@ one of its files succeeds shows the person a protection that is not there.
 `verified-by: bravebot_agent::workspace::a_workspace_that_folds_inside_a_parent_that_does_not_folds_case`
 `verified-by: bravebot_agent::tools::tests::confinement::a_path_rule_follows_the_casefold_flag_of_the_workspace_and_not_of_its_parent`
 `verified-by: bravebot_cli::running::permissions_check_follows_the_casefold_flag_of_the_directory_and_not_of_its_parent`
+`verified-by: bravebot_core::permissions::a_segment_in_a_child_that_folds_matches_under_a_root_that_keeps`
+`verified-by: bravebot_core::permissions::a_segment_in_a_child_that_keeps_does_not_match_under_a_root_that_folds`
+`verified-by: bravebot_core::permissions::an_unknown_answer_matches_a_segment_for_deny_and_ask_and_not_for_allow`
+`verified-by: bravebot_core::permissions::equal_bytes_match_and_other_differences_do_not_ask`
+`verified-by: bravebot_core::permissions::a_wildcard_segment_folds_under_the_answer_for_its_directory`
+`verified-by: bravebot_core::permissions::a_deny_or_ask_rule_covers_another_case_in_a_directory_that_folds_under_a_root_that_keeps`
+`verified-by: bravebot_core::permissions::a_deny_rule_does_not_cover_another_case_in_a_directory_that_keeps_under_a_root_that_folds`
+`verified-by: bravebot_core::permissions::an_allow_rule_grants_another_case_only_in_a_directory_that_folds`
+`verified-by: bravebot_core::permissions::an_unknown_answer_for_a_directory_folds_a_deny_rule_and_not_an_allow_rule`
+`verified-by: bravebot_core::permissions::a_fixed_source_matches_as_the_bools_say`
+`verified-by: bravebot_core::permissions::a_landing_in_another_case_is_followed_only_where_its_directory_keeps_case`
+`verified-by: bravebot_core::permissions::a_rule_on_an_ancestor_in_another_case_covers_the_workspace_where_its_directory_folds`
+`verified-by: bravebot_core::permissions::a_rule_is_copied_for_a_checkout_in_another_case_where_its_directory_folds`
+`verified-by: bravebot_agent::permissions::a_root_is_read_by_the_answer_for_the_directory_each_name_is_in`
+`verified-by: bravebot_agent::workspace::named_settings::a_named_settings_file_is_matched_by_the_answer_for_each_directory`
+`verified-by: bravebot_agent::rule_check::a_check_of_a_name_below_the_workspace_reads_the_flag_of_its_own_directory`
+`verified-by: bravebot_agent::tools::tests::confinement::a_path_rule_below_the_workspace_follows_the_casefold_flag_of_its_own_directory`
+`verified-by: bravebot_agent::tools::tests::confinement::a_path_rule_follows_the_casefold_flag_of_a_real_directory_below_the_workspace`
+`verified-by: bravebot_cli::running::permissions_check_follows_the_casefold_flag_of_a_directory_below_the_working_directory`
 `verified-by: bravebot_core::permissions::a_name_holding_a_backslash_is_one_segment_where_a_slash_is_the_only_separator`
 `verified-by: bravebot_core::permissions::a_pattern_written_with_the_hosts_own_separator_is_the_same_rule`
 `verified-by: bravebot_core::permissions::a_command_rule_keeps_a_backslash_where_a_path_rule_would_not`
@@ -362,7 +401,10 @@ one of its files succeeds shows the person a protection that is not there.
 `verified-by: bravebot_core::permissions::a_rule_anchored_at_a_home_on_a_drive_covers_the_file_it_names`
 `verified-by: bravebot_core::permissions::a_rule_written_from_a_drive_letter_is_about_the_full_path_it_names`
 `verified-by: bravebot_core::permissions::a_drive_letter_names_one_drive_whichever_case_it_is_written_in`
+`verified-by: bravebot_core::permissions::a_rule_about_a_file_on_a_drive_covers_it_through_this_machines_own_share`
 `verified-by: bravebot_core::spelling::a_name_rooted_at_a_drive_letter_is_keyed_from_slash_where_a_backslash_separates`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_keyed_as_the_drive_path_it_names`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_below_a_verbatim_root_it_lands_in`
 `verified-by: bravebot_core::spelling::a_name_with_no_slash_spelling_is_not_keyed_as_a_full_path`
 `verified-by: bravebot_core::spelling::a_name_below_a_root_is_respelled_where_a_backslash_separates`
 `verified-by: bravebot_core::spelling::a_name_holding_a_backslash_is_left_alone_where_a_slash_is_the_only_separator`
@@ -670,7 +712,8 @@ workspace covers the workspace under its relative names too: with a session open
 `Read(~/**)`, `Read(~/)` and `Read(~/proj/)` refuse `secrets/canary.txt` as they refuse the full
 path of the file, and `Read(~/*/secrets/**)` refuses `secrets/canary.txt` and not a `secrets`
 nested under another directory. An ancestor's name is compared as written and in the canonical form
-of [PERM-7](#PERM-7)'s other names, and in the case the volume folds. Where the volume could not be
+of [PERM-7](#PERM-7)'s other names, and in the case each directory of it folds, asked for the directory
+the name is looked up in ([PERM-3](#PERM-3)). Where a directory could not be
 asked, a `deny` or `ask` rule's ancestor is compared folded, as the rule itself is read
 ([PERM-3](#PERM-3)), so `Read(//Volumes/**)` refuses `secrets/.env` in a workspace opened at
 `/Volumes/BravePoc`, and an `allow` rule is still compared byte for byte. A rule about a place that is
@@ -1788,8 +1831,9 @@ against them whole. A wrapper added to the table is a decision about both questi
   the place a rule names is followed, not the nested copies a restricting pattern floats to
   ([PERM-4](#PERM-4)): with `vendor/secrets` a link to `vault`, `Read(secrets/**)` covers
   `vendor/secrets/key` and not `vault/key`, since finding every copy is a walk of the tree. And
-  the place is looked up in the spelling the rule is stored in, folded where the volume folds case,
-  so a link behind a name the volume does not open in its folded spelling is not followed.
+  the place is looked up in the spelling the rule is stored in, folded where the directory each name is
+  looked up in folds case, so a link behind a name that directory does not open in its folded spelling
+  is not followed.
 - **A hard link, or a second path to an open tree, reaches a denied file through the files the
   program looks for itself.** The instructions file and the files it points at, a skill, a
   definition, a style, a file named with `@`, `--file` or a drop, and an `lsp` location are judged

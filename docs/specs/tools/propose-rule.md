@@ -51,8 +51,9 @@ The line is `- <text> (<date>) why: <reason>`, with the text and the reason each
 <a id="RULE-3"></a>
 ### RULE-3: only the turn a person is watching can propose, and a session that writes nothing proposes nothing
 
-A delegate is offered no `propose_rule`, and a call from one is answered as an unknown name is. A session that writes nothing under the state directory answers that it wrote nothing, before anyone is asked. Where nobody can be asked, as in a one-shot run, the question gets no answer and nothing is written ([PROMPT-9](../prompting.md#PROMPT-9)). No permission mode answers it.
+A delegate's tool list is its parent's ([AGENT-1](spawn-agent.md#AGENT-1)), so `propose_rule` is listed to it. A call to `propose_rule` from a delegate is refused by the driver at dispatch, before anyone is asked, with an error that names the tool and says the kind may not call it. Nothing is written, and nothing is recorded. A session that writes nothing under the state directory answers that it wrote nothing, before anyone is asked. Where nobody can be asked, as in a one-shot run, the question gets no answer and nothing is written ([PROMPT-9](../prompting.md#PROMPT-9)). No permission mode answers it.
 
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
 `verified-by: bravebot_agent::tools::tests::questions::a_delegate_cannot_propose_a_rule`
 `verified-by: bravebot_agent::tools::tests::questions::an_incognito_session_proposes_no_rule`
 `verified-by: bravebot_agent::tools::tests::questions::a_one_shot_run_refuses_a_rule`

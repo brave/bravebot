@@ -14,10 +14,6 @@
     "./node": {
       "types": "./dist/src/node/index.d.ts",
       "default": "./dist/src/node/index.js"
-    },
-    "./dev-relay": {
-      "types": "./dist/src/dev-relay/index.d.ts",
-      "default": "./dist/src/dev-relay/index.js"
     }
   },
   "scripts": {

@@ -304,7 +304,11 @@ planner on their account.
 
 What an installed GitHub CLI is for is said on the same terms, and to the turn a person is watching
 rather than in this block: the commands that read a pull request or an issue, with fetching the URL
-named as the fallback for a CLI nobody has logged in with. A delegate reads this block word for word
+named as the fallback for a CLI nobody has logged in with. It also names the forms a scope of
+[RUN-20](tools/run.md#RUN-20) covers, since a person can approve a repository's reads with one key
+only for lines written that way: `--repo` on every line but `gh api`, `--json` with no `--jq` and no
+`--template`, a number as an argument of its own, and the review threads read by the one query the
+table holds, written out from the table's own text. A delegate reads this block word for word
 and is offered neither road, no `fetch_url` at all and no `run` without the capability for it
 ([DELEGATE-4](delegation.md#DELEGATE-4)), so an imperative choosing between them is stated where
 those tools are.
@@ -377,6 +381,11 @@ Naming the commands is what makes the fact worth its line, and naming GitHub rat
 in general is what makes it decide anything: a preference that holds for every service is a line on
 every turn that settles no case.
 
+The forms a scope covers are named because a model left to itself writes `--jq` into most `gh`
+lines, and a line with it is in no scope, so it is asked about every time however the person
+answered before. The sentence widens nothing: what a scope covers is the table's, and a line the
+planner writes another way is asked about as it was.
+
 The fact is still stated to a delegate, because whether a program is installed is true of the machine
 whoever is asking, and a delegate that may run one can use it. What is withheld there is only the
 sentence choosing between two tools, one of which a delegate never has: a delegate told to fall back
@@ -426,6 +435,7 @@ it is the planner's.
 `verified-by: bravebot_agent::preamble::whether_the_github_cli_is_installed_is_said_either_way`
 `verified-by: bravebot_agent::preamble::a_github_url_is_sent_to_the_cli_only_where_the_probe_found_one`
 `verified-by: bravebot_agent::preamble::an_installed_github_cli_still_names_fetch_url_as_the_fallback`
+`verified-by: bravebot_agent::preamble::the_github_guidance_names_the_forms_a_scope_covers`
 `verified-by: bravebot_agent::preamble::the_road_a_github_url_takes_is_not_in_the_block_a_delegate_reads`
 `verified-by: bravebot_agent::turn::the_road_for_a_github_url_goes_out_with_the_fact_it_rests_on`
 `verified-by: bravebot_agent::preamble::whether_the_jenkins_cli_is_installed_is_said_either_way_and_apart_from_the_github_cli`
@@ -453,7 +463,9 @@ well as the one a person's turn does.
 
 `--system-prompt` replaces the opening of the system prompt, which is the paragraph saying what kind
 of assistant this is, and leaves the rest of the prompt as it is: the instructions for reading a
-tool's output, the facts of INSTR-9, the mode, the goal and every source above.
+tool's output, the facts of INSTR-9, the mode, the goal and every source above. A delegate shares its
+parent's system message ([DELEGATE-35](delegation.md#DELEGATE-35)), so the replaced opening and the
+appended words both reach it in that message.
 
 Both are held by the running process and resolved into each turn's system prompt like every other
 source, so INSTR-5 holds for them: they are not put in the stored conversation, and a session
@@ -474,7 +486,7 @@ opening is replaceable because what follows it is what the other clauses rely on
 `verified-by: bravebot_agent::turn::appended_words_come_after_the_projects_instructions`
 `verified-by: bravebot_agent::turn::a_replaced_opening_takes_the_place_of_the_opening_alone`
 `verified-by: bravebot_agent::turn::system_prompt_words_reach_every_turn_and_are_not_stored`
-`verified-by: bravebot_agent::turn::a_delegate_reads_the_appended_words_and_not_the_replaced_opening`
+`verified-by: bravebot_agent::turn::a_delegate_is_sent_the_parents_replaced_opening_and_appended_words`
 
 <a id="INSTR-11"></a>
 ### INSTR-11: an `@path` import in the project's instructions is replaced by the file's text
@@ -559,8 +571,9 @@ A style's words stand in for the opening of the system prompt, as `--system-prom
 ([CLI-19](cli.md#CLI-19), [INSTR-10](#INSTR-10)), and for nothing after it. Where both are present
 the words of `--system-prompt` are used and the style's are not, because a person who typed the flag
 for this run has given the more specific instruction. Every turn of the session carries the style
-in force when it begins, `/loop` ticks and `/goal` rounds included. A delegate is not given one,
-and nothing else reads it: not the aside, the summariser, the goal judge, the classifier that vets
+in force when it begins, `/loop` ticks and `/goal` rounds included. A delegate shares its parent's
+system message ([DELEGATE-35](delegation.md#DELEGATE-35)), so it carries the parent's style words
+there. Nothing else reads it: not the aside, the summariser, the goal judge, the classifier that vets
 a slot, a processor or the planner of a manifest run. A pick made under `--system-prompt` is held and
 the person is told it does not show.
 
@@ -596,7 +609,7 @@ change of the file.
 `verified-by: bravebot_agent::styles::a_deny_rule_over_a_project_style_neither_offers_nor_resolves_it`
 `verified-by: bravebot_agent::turn::a_project_style_opens_the_prompt_only_where_the_trust_map_vouches`
 `verified-by: bravebot_tui::app::tests::instructions::a_project_style_is_listed_and_picked_by_name_only_where_one_was_vouched_for`
-`verified-by: bravebot_tui::state::the_project_styles_are_read_once_per_style_line_and_held_after_it`
+`verified-by: bravebot_tui::state::tests::the_project_styles_are_read_once_per_style_line_and_held_after_it`
 `verified-by: bravebot_agent::turn::a_style_from_a_file_opens_the_prompt_and_yields_to_system_prompt`
 `verified-by: bravebot_agent::turn::a_turn_records_the_output_style_that_opened_it`
 `verified-by: bravebot_tui::app::tests::instructions::every_turn_the_terminal_starts_carries_the_style_in_force_ticks_and_goal_rounds_included`
@@ -609,7 +622,7 @@ change of the file.
 `verified-by: bravebot_tui::app::tests::instructions::a_prompt_containing_the_style_command_or_a_longer_word_is_still_a_prompt`
 `verified-by: bravebot_tui::app::tests::instructions::a_style_picked_under_a_replaced_opening_says_it_does_not_show`
 `verified-by: bravebot_tui::app::tests::instructions::a_style_named_to_the_command_reaches_the_next_turn_and_only_a_known_name_does`
-`verified-by: bravebot_agent::turn::a_delegate_carries_no_style_the_parent_has`
+`verified-by: bravebot_agent::turn::a_delegate_is_sent_the_parents_style_and_records_none_of_its_own`
 `verified-by: bravebot_agent::turn::with_a_style_in_force_a_write_is_still_put_to_the_person`
 `verified-by: bravebot_agent::turn::with_a_style_in_force_plan_mode_still_refuses_a_write`
 `verified-by: bravebot_agent::turn::a_style_in_force_is_not_sent_to_the_classifier_that_vets_a_run`
@@ -709,6 +722,13 @@ the root adds nothing. The text of the files they name is read on the first turn
 session as on any other, through the trust map. A fork carries the names with the conversation it
 copies ([SESSION-3](sessions.md#SESSION-3)). [INSTR-16](#INSTR-16) reads the files of the same
 record.
+
+A delegate carries a nested `AGENTS.md` only as its parent's system message held it at the start of
+the round that spawned it ([DELEGATE-35](delegation.md#DELEGATE-35)): the delegate's system message is
+the parent's, so a file the parent read earlier in the session is in it where the parent's turn
+began after the read, and a file read in the round that spawned the delegate is in neither. The
+delegate's own reads add nothing to its system message either. The spelling rule above holds for a
+delegate as for its parent.
 
 **Why.** A package in a monorepo has conventions the project's root file cannot state without
 every turn carrying every package's. Reading downward only into directories the planner chose, and
@@ -1024,7 +1044,9 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   The date is in the system prompt and changes once a day, so the first request of each new day
   writes the system prompt again, and with it the conversation. On the Anthropic wire the tool
   schemas have a mark of their own in front of the system prompt and stay cached. The date stays in
-  the prompt: it is one line, and the cost is one write a day.
+  the prompt: it is one line, and the cost is one write a day. A delegate's system message holds
+  the same date line as its parent's ([DELEGATE-35](delegation.md#DELEGATE-35)), so a request
+  after midnight UTC writes again for the parent and for each delegate.
 - **The first request of each new process writes the end of its conversation to the prompt cache.**
   The conversation's cache mark goes on the last user message, which in a new process is or follows
   the message that names the session's directory. The system prompt and the tool schemas are read

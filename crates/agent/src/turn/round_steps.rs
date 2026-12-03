@@ -537,7 +537,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
         let mut asking = crate::confirm::Timed::new(confirmer);
         let held = crate::spend_limit::hold(
             &task.spend_limit,
-            task.spent_before + state.account.tokens,
+            task.spent_before.saturating_add(state.account.tokens),
             state.steps,
             policy,
             &mut asking,
@@ -647,10 +647,16 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
     state.account.add_request(completion.usage);
     state.account.context_tokens = completion.context_tokens;
     conversation.measured(state.account.context_tokens);
-    reporter.spent(crate::outcome::Spent {
-        timing: state.spent.finish(&state.account),
-        ..state.account
-    });
+    reporter.request_spent(
+        crate::report::Request {
+            usage: completion.usage,
+            from: None,
+        },
+        crate::outcome::Spent {
+            timing: state.spent.finish(&state.account),
+            ..state.account
+        },
+    );
 
     // A reply the ceiling stopped part way through a call, after text. The text is
     // the planner's and goes into the conversation as any answer does; the call was
@@ -773,7 +779,8 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
         // a reply the ceiling stopped, which is the turn's answer as it stands.
         if completion.cut_off.is_none()
             && !cancel.is_cancelled()
-            && let Some((open, waiting)) = open_tasks_to_ask_about(policy, conversation, state)
+            && let Some((open, waiting)) =
+                open_tasks_to_ask_about(policy, conversation, state, task)
         {
             narrate_between_calls(policy, reporter, &completion.content);
             record_answer(policy, conversation, &completion.content)?;
@@ -870,6 +877,22 @@ impl Reminded {
     }
 }
 
+/// What a turn whose files changed and nothing has been run is told, naming `spawn_agent` only
+/// where offered (TOOL-6).
+fn nothing_run_nudge(spawn_agent_offered: bool) -> String {
+    let checker = if spawn_agent_offered {
+        " Where the log is long and what you want from it is which test failed, hand it to a \
+         checker with spawn_agent instead."
+    } else {
+        ""
+    };
+    format!(
+        "{TOOL_BUDGET_SPENT} Files have changed this turn and nothing has been run. A change \
+         that has not been built is a guess about whether it builds, so find how this project \
+         builds and tests, and run that.{checker} If there is nothing here to build, carry on."
+    )
+}
+
 /// The three reminders put to the planner after a round's results and any interjection.
 #[expect(
     clippy::too_many_arguments,
@@ -955,12 +978,8 @@ pub(super) fn nudges<S: Sink>(
     {
         reminded.nothing_run = true;
         conversation.push_composed_from(
-            Message::user(format!(
-                "{TOOL_BUDGET_SPENT} Files have changed this turn and nothing has been run. \
-     A change that has not been built is a guess about whether it builds, so find \
-     how this project builds and tests, and run that. Where the log is long and \
-     what you want from it is which test failed, hand it to a checker with \
-     spawn_agent instead. If there is nothing here to build, carry on."
+            Message::user(nothing_run_nudge(
+                tools::Beside::on(offered).holds(tools::Named::SpawnAgent),
             )),
             Composed::Notice,
             Provenance::Driver,
@@ -986,6 +1005,7 @@ pub(super) fn nudges<S: Sink>(
     if may_call_tools
         && !reminded.list_reminded
         && steps >= reminded.list_round + ROUNDS_BEFORE_LIST_REMINDER
+        && task.delegate.is_none()
         && offered
             .iter()
             .any(|tool| tool.function.name == "todo_write")
@@ -1062,8 +1082,10 @@ pub(super) fn open_tasks_to_ask_about<S: Sink>(
     policy: &mut Policy<'_, S>,
     conversation: &Conversation,
     state: &State,
+    task: &Task,
 ) -> Option<(usize, usize)> {
     if state.reminded.open_tasks
+        || task.delegate.is_some()
         || !state
             .offered
             .iter()
@@ -1328,6 +1350,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     premium_key: Option<&'scope dyn crate::shared::Spends>,
     turn_model: &Option<String>,
     effort: Option<Effort>,
+    inherited: &super::Inherited,
 ) where
     S: Sink + ?Sized + Send,
     C: Confirmer + ?Sized + Send,
@@ -1362,6 +1385,9 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         // The turn's own switch, which only its caller sets, so a delegate holds back what the
         // turn that started it holds back (TOOL-8).
         seeded.every_tool_in_full = task.every_tool_in_full;
+        // The tool list and system prompt the turn's own next request sends, so this delegate's
+        // request begins with the same bytes (DELEGATE-35). Copied from the turn's lists.
+        seeded.inherited = Some(inherited.clone());
         let vouched = seeded.vouched.clone();
         let checkout = seeded
             .workspace
@@ -2261,6 +2287,7 @@ pub(super) fn tools_for_a_call<'a>(
     messages: &'a [Message],
     typed: &'a [String],
     arrival: &crate::interjections::Arrival,
+    delegate_may_delegate: bool,
 ) -> tools::Tools<'a> {
     let Inputs {
         config,
@@ -2333,6 +2360,12 @@ pub(super) fn tools_for_a_call<'a>(
             .map(|(owner, repo)| (owner.as_str(), repo.as_str())),
         found: Vec::new(),
         confined_to: task.confined_to(plan.addressed.as_ref()),
+        delegate: task.delegate.as_ref().map(|spec| tools::DelegateCall {
+            capabilities: spec.capabilities(),
+            may_delegate: delegate_may_delegate,
+            in_checkout: workspace.checkout().is_some(),
+            kind: spec.kind().as_str(),
+        }),
         offered: Some(&state.offered),
         servers: state.servers.as_deref_mut(),
         mcp: state.mcp.as_ref().map(|(offer, _)| offer),
@@ -2381,6 +2414,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     inputs: Inputs<'scope>,
     plan: &Plan<'scope>,
     state: &mut State<'_>,
+    system: &crate::request_view::Prompt,
     reporter: &mut P,
     delegates: &mut Vec<Working<'scope>>,
     confirming: &'scope crate::shared::Lent<'_, C>,
@@ -2469,6 +2503,23 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         .hook_notices
         .extend(say_prompt_notices(prompt_notices, reporter));
 
+    // What the turn's next request sends as its system prompt: what it carries now, with the rules
+    // the files touched so far bring in, which `before_a_request` appends before that request goes
+    // out (INSTR-16). Taken on a copy of the held rules, so the turn still tells the person of each
+    // rule when it adds it.
+    let mut next_system = system.clone();
+    if !output.delegate.is_empty() {
+        let mut held = state.held_rules.clone();
+        for loaded in held.take_for(workspace) {
+            for (provenance, text) in crate::preamble::rule_pieces(&loaded) {
+                next_system.push(provenance, text);
+            }
+        }
+    }
+    let inherited = super::Inherited {
+        tools: state.offered.clone(),
+        system: next_system.without_trusted("kept facts"),
+    };
     start_delegates(
         scope,
         std::mem::take(&mut output.delegate),
@@ -2486,6 +2537,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         plan.premium_key,
         &state.turn_model,
         state.effort,
+        &inherited,
     );
     state.spent.stalled += stalled;
     // Blocked at the file-authority boundary, which is neither the call's work nor a person's
@@ -2738,5 +2790,17 @@ mod tests {
         assert_eq!(excerpt_budget(16_000, 2_000), 4_000);
         assert_eq!(excerpt_budget(16_000, 12_000), 2_000);
         assert_eq!(excerpt_budget(16_000, 20_000), 0);
+    }
+
+    #[test]
+    fn nothing_run_nudge_names_spawn_agent_only_where_offered() {
+        let with_agent = nothing_run_nudge(true);
+        let without_agent = nothing_run_nudge(false);
+        assert!(with_agent.contains("spawn_agent"), "{with_agent}");
+        assert!(!without_agent.contains("spawn_agent"), "{without_agent}");
+        assert!(
+            without_agent.contains("find how this project builds and tests"),
+            "{without_agent}"
+        );
     }
 }

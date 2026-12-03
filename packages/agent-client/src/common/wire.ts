@@ -1,9 +1,10 @@
 /**
  * The wire contract of `bravebot-rpc` that this client depends on.
  *
- * The shapes mirror `crates/ui-bridge/src/view.rs`. `test-fixtures/wire-contract.json` is written
- * from the Rust types by a Rust test, and `tests/wire.test.ts` compares these constants and the
- * decoders against it, so a variant added in Rust fails a test here rather than going unnoticed.
+ * The shapes mirror `crates/view-wire/src/lib.rs`. `test-fixtures/wire-contract.json` is written
+ * from the Rust types by a test in `crates/ui-bridge/src/view.rs`, and `tests/wire.test.ts`
+ * compares these constants and the decoders against it, so a variant added in Rust fails a test
+ * here rather than going unnoticed.
  */
 
 import { ProtocolError } from './errors.js'
@@ -32,8 +33,6 @@ export type RowKind = (typeof ROW_KINDS)[number]
 
 /** Approval kinds the runtime marks supported. Mirrors `Pending::supported` in Rust. */
 export const SUPPORTED_APPROVALS = ['confirm', 'run', 'fetch', 'ask'] as const
-/** Kept for `mobile/src/__tests__/support/builders.ts`, which types an approval row's kind with it. */
-export type SupportedApproval = (typeof SUPPORTED_APPROVALS)[number]
 
 /** One transcript row. `data` is the bridge's payload for the event, labels included, untouched. */
 export interface Row {

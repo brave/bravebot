@@ -301,7 +301,7 @@ mod tests {
         assert!(!loops.stop(two), "a loop ended twice");
         let three = loops.start(Running::begin(request("5m c")));
         assert_eq!((one, two, three), (1, 2, 3));
-        assert_eq!(loops.next_number(), 4);
+        assert_eq!(loops.start(Running::begin(request("5m d"))), 4);
     }
 
     /// The one place in the command where a reserved word could eat a line somebody meant to have

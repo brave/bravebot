@@ -118,7 +118,11 @@ fn as_sse(reply: &str) -> String {
     if !content.is_empty() {
         frame(json!({"choices": [{"delta": {"content": content}}]}));
     }
-    frame(json!({"choices": [{"finish_reason": "stop"}]}));
+    let mut final_frame = json!({"choices": [{"finish_reason": "stop"}]});
+    if let Some(usage) = parsed.get("usage") {
+        final_frame["usage"] = usage.clone();
+    }
+    frame(final_frame);
     frames.push_str("data: [DONE]\n\n");
     frames
 }
@@ -153,6 +157,17 @@ fn processor_reply(document: &str) -> String {
 /// The first planning call's answer: the goal in plain words.
 fn shape(text: &str) -> String {
     says(text)
+}
+
+/// One assistant reply carrying exactly this text and a usage report of this many completion
+/// tokens.
+fn says_with_output_tokens(content: &str, completion: u64) -> String {
+    json!({
+        "model": "test-model",
+        "usage": {"prompt_tokens": 1, "completion_tokens": completion},
+        "choices": [{"message": {"role": "assistant", "content": content}}]
+    })
+    .to_string()
 }
 
 /// The second planning call's answer: the manifest itself.
@@ -949,6 +964,44 @@ fn injected_text_in_a_file_cannot_add_a_step() {
     );
 }
 
+/// A planning call that follows one whose usage stated the largest number reports the largest
+/// number as its live output figure, and nothing overflows.
+#[test]
+fn a_planning_output_figure_past_the_largest_number_is_reported_as_the_largest() {
+    let scratch = Scratch::new("planning-figure-saturates");
+    std::fs::write(scratch.path.join("a.md"), "first file").unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (endpoint, _received) = serve(vec![
+        says_with_output_tokens("1. Read a file. 2. Say what it holds.", u64::MAX),
+        says_with_output_tokens(
+            &json!({"steps": [
+                {"capability": "FILE_READ", "args": {"path": "a.md", "out_slot": "one"}},
+                {"capability": "ANSWER", "args": {"from_slot": "one"}},
+            ]})
+            .to_string(),
+            3,
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let _outcome = manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("read the file and say what it holds"),
+        skipping_permissions!(),
+        &mut reporter,
+        &mut sink,
+        TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+
+    assert_eq!(reporter.written.last().copied(), Some(u64::MAX));
+}
+
 /// The driver starts exactly the steps the plan holds, once each and in the plan's order, and no
 /// other. `Outcome::steps` is the plan's length, so it cannot tell a skipped, repeated, reordered
 /// or appended step from a faithful run: the order and the count are read from what the driver
@@ -1414,6 +1467,52 @@ fn a_write_step_carries_its_counts_and_the_file_it_landed_on() {
     assert_eq!(counted.len(), 1, "{:?}", reporter.finished);
     assert_eq!((counted[0].added, counted[0].removed), (1, 1));
     assert!(counted[0].landed.ends_with("in.md"), "{:?}", counted[0]);
+}
+
+/// Issue 3477: a write step of a manifest that changed a file carries the whole old and new text
+/// of the file, as a `write_file` call of a turn does. The regression it rejects is a step that
+/// finishes with counts and no texts, which leaves the editor no diff to draw.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_write_step_carries_the_old_and_new_text_of_the_file() {
+    let scratch = Scratch::new("write-step-texts");
+    std::fs::write(scratch.path.join("in.md"), "raw text").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve(vec![
+        any_shape(),
+        plan(json!([
+            {"capability": "FILE_READ", "args": {"path": "in.md", "out_slot": "raw"}},
+            {"capability": "TRANSFORM", "args": {"reads": ["raw"], "instruction": "shout", "out_slot": "loud"}},
+            {"capability": "FILE_WRITE", "args": {"path": "in.md", "from_slot": "loud"}},
+        ])),
+        processor_reply("RAW TEXT"),
+    ]);
+    let config = config_for(&endpoint);
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("shout in.md"),
+        skipping_permissions!(),
+        &mut reporter,
+        &mut sink,
+        TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("the run");
+
+    let texted: Vec<_> = reporter
+        .finished
+        .iter()
+        .filter_map(|call| call.texts.as_ref())
+        .collect();
+    assert_eq!(texted.len(), 1, "{:?}", reporter.finished);
+    assert_eq!(texted[0].old.as_deref(), Some("raw text"));
+    assert_eq!(texted[0].new, "RAW TEXT");
 }
 
 /// MANIFEST-10, PROMPT-1: the line a step shows while it runs spells the file it names as the

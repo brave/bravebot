@@ -14,6 +14,9 @@ workspace = true
 # The phone's side of a connection, which the host's tests use. This crate's own tests have it
 # without the feature.
 testing = []
+# A shorter silence for a paired device, read from a variable, for the host's tests. Refused in a
+# build without debug assertions.
+test-limits = []
 
 # The command-line phone, which needs the test phone.
 [[example]]

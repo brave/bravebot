@@ -1684,6 +1684,18 @@ mod tests {
         assert!(!withheld("DYLD_LIBRARY_PATH", &genuine, &session));
         assert!(withheld("DYLD_FRAMEWORK_PATH", &planted, &session));
         assert!(!withheld("DYLD_FRAMEWORK_PATH", &genuine, &session));
+        assert!(withheld("DYLD_VERSIONED_LIBRARY_PATH", &planted, &session));
+        assert!(!withheld("DYLD_VERSIONED_LIBRARY_PATH", &genuine, &session));
+        assert!(withheld(
+            "DYLD_VERSIONED_FRAMEWORK_PATH",
+            &planted,
+            &session
+        ));
+        assert!(!withheld(
+            "DYLD_VERSIONED_FRAMEWORK_PATH",
+            &genuine,
+            &session
+        ));
         assert!(withheld("PYTHONEXECUTABLE", &planted, &session));
         assert!(!withheld("PYTHONEXECUTABLE", &genuine, &session));
     }

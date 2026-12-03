@@ -405,19 +405,42 @@ START_SELECTORS = re.compile(r"\bCodeSelectors::(Kept|Checked)\b")
 START_CALL_LINES = 12
 # Every lookup of a program by name outside the tests. A command that opens no session (`auth`,
 # `schedule`, `doctor`) records one directory, the one `main` was run in, before it chooses a command
-# (SANDBOX-30). A lookup is `programs::find`, `find_on` or `find_in` under any prefix, `Resolved::find`
-# or `Resolved::find_on`, `programs::resolve` under any prefix (which is `find` keeping only the
-# resolved path), or a bare `find_on(`, `find_in(` or `resolve(` in a file that imports that name from
-# `programs`. Each bare name is gated by its own import, so a file importing `find_in` does not make its
-# own `resolve(` a lookup.
-LOOKUP_QUALIFIED = re.compile(r"\b(?:programs::(?:find(?:_on|_in)?|resolve)|Resolved::find(?:_on|_in)?)\(")
-LOOKUP_BARE = re.compile(r"(?<![\w:.])(?<!fn )find_(?:on|in)\(")
-LOOKUP_IMPORT = re.compile(r"\buse\b[^;]*\bprograms::(?:find_(?:on|in)\b|\{[^}]*\bfind_(?:on|in)\b)")
-LOOKUP_BARE_RESOLVE = re.compile(r"(?<![\w:.])(?<!fn )resolve\(")
-LOOKUP_IMPORT_RESOLVE = re.compile(r"\buse\b[^;]*\bprograms::(?:resolve\b|\{[^}]*\bresolve\b)")
+# (SANDBOX-30). A lookup is written one of two ways, and a call counts the same as a use as a value
+# (`.map(programs::find)`). Qualified: `programs::find`, `find_on`, `find_in`, `find_in_with` or
+# `resolve` under any prefix (`resolve` is `find` keeping only the resolved path), or `Resolved::find`
+# or `Resolved::find_on`. Bare: `find`, `find_on`, `find_in`, `find_in_with` or `resolve` in a file that
+# imports that name from `programs`. Each bare name is gated by its own import, so a file importing
+# `find_in` does not make its own `resolve` a lookup. A `use` line is never a lookup. An import of
+# `programs` that renames it or takes every name (`as`, `*`) is an error, since a lookup written
+# through the new name is not matched.
+LOOKUP_NAMES = ("find", "find_on", "find_in", "find_in_with", "resolve")
+LOOKUP_QUALIFIED = re.compile(r"\b(?:programs::(?:find\w*|resolve)|Resolved::find\w*)\b")
+LOOKUP_BARE = {name: re.compile(rf"(?<![\w:.])(?<!fn ){name}\b") for name in LOOKUP_NAMES}
+LOOKUP_IMPORT = {
+    name: re.compile(rf"\buse\b[^;]*\bprograms::(?:{name}\b|\{{[^}}]*\b{name}\b)") for name in LOOKUP_NAMES
+}
+LOOKUP_ALIAS = re.compile(r"\buse\b[^;]*\bprograms\b[^;]*(?:\bas\b|\*)")
+USE_STATEMENT = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\b")
+# A private walk of a `PATH`-shaped list, which finds a program without `programs::find`.
+WALK = re.compile(r"\bsplit_paths\(")
 RECORD_IN = Path("crates/cli/src/main.rs")
 RECORD_CALL = re.compile(r"(?<!fn )(?<![\w:])keep_out_where_this_ran\(\)")
 RECORD_BEFORE = re.compile(r"\bmatch\s+args\.first\(\)")
+RECORD_MAIN = re.compile(r"^\s*(?:pub\s+)?fn\s+main\s*\(")
+# A call written as `name(`, `path::name(` or `name!(`. A method call (`.name(`) is not read: it needs a
+# value, and the calls that make one are read.
+RECORD_CALLED = re.compile(r"(?<![\w.])([A-Za-z_][\w]*(?:::[A-Za-z_]\w*)*)!?\(")
+# Words that look like a call before a parenthesis and are not.
+RECORD_SYNTAX = {"if", "while", "match", "for", "let", "Some", "Ok", "Err", "None", "return", "fn"}
+# The calls `fn main` of `RECORD_IN` makes before `keep_out_where_this_ran()`, each with why it looks no
+# program up. They are matched by their last path segment. A call not named here is an error, so a helper
+# added ahead of the record is read by a reviewer.
+PRE_RECORD_CALLS = {
+    "refuse_same_user_inspection": "marks the process non-dumpable; starts nothing",
+    "eprintln": "writes one line to standard error",
+    "disable_core_dumps": "sets the core size limit to zero; starts nothing",
+    "withhold_inherited_descriptors": "marks open descriptors close-on-exec; starts nothing",
+}
 # The production files that look a program up by name, with how many lookups each holds and why.
 # A command with no session records the directory it ran in (`record_findings`), and a session
 # records the directories it opens, so each lookup here is read for which of the two it runs after.
@@ -448,7 +471,16 @@ LOOKUPS_LISTED = {
     "crates/cli/src/push_identity.rs": (1, "`doctor --push-identity`, which has no session"),
     "crates/sandbox/src/openshell.rs": (1, "`openshell`, for a session"),
     "crates/schedule/src/schedule.rs": (1, "the programs `schedule` registers, which has no session"),
-    "crates/tui/src/caffeinate.rs": (1, "the sleep inhibitor, in a session"),
+    "crates/tui/src/caffeinate.rs": (
+        2,
+        "the sleep inhibitor, in a session: `programs::find` handed as a value to the function that reads "
+        "the inhibitor's arguments on Linux, and the call that looks the inhibitor up to start it",
+    ),
+    "crates/tui/src/clipboard.rs": (
+        5,
+        "the clipboard tools, in a session: `programs::find` passed as a value to `pipe_into`, `image`, "
+        "`has_image`, `files` and `run_bytes`",
+    ),
     "crates/tui/src/editor.rs": (
         2,
         "the editor, in a session: a bare name through `programs::find`, and a name written as a path "
@@ -458,6 +490,44 @@ LOOKUPS_LISTED = {
 }
 SELECTOR_CLAUSES = ("SANDBOX-30",)
 SELECTOR_DOCS = ("docs/specs/sandboxing.md", "docs/best-practices/paths.md")
+# The production files that walk a `PATH`-shaped list themselves (`split_paths(`), outside `programs.rs`,
+# with how many walks each holds and what each does. A walk counts when its answer can decide which
+# program a start runs or whether one is started (SANDBOX-30, "Nothing found is not installed"), so each
+# is read for the directories it leaves out: either it finds no program to start, or it leaves out every
+# directory a stage may write through the record (`outside_stage_writable`). A caller that hands `PATH`
+# to `programs::find_on` is already counted in `LOOKUPS_LISTED` and holds no walk.
+WALKS_LISTED = {
+    "crates/agent/src/confine.rs": (
+        1,
+        "this process's own `PATH`, to choose the read rows of a step; it finds no program and starts none",
+    ),
+    "crates/agent/src/programs.rs": (
+        1,
+        "the planner-side `find_in`, which the preamble's `gh` and `jk` probes read (counted in "
+        "`LOOKUPS_LISTED` through `programs::resolve`); it starts nothing",
+    ),
+    "crates/agent/src/servers.rs": (
+        1,
+        "the `PATH` a server's declaration names, kept to absolute entries, for `resolve` in this file: it "
+        "chooses the program a server starts, and leaves out every directory a stage may write through "
+        "`outside_stage_writable`, which reads the record; the entries are also what the sandbox records as "
+        "searched for that server. It runs when a declaration is planned, in a session or by `mcp`, after "
+        "`main` recorded",
+    ),
+    "crates/browser/src/profile.rs": (
+        1,
+        "`find_brave`, in the `bravebot-browser` binary, which builds a shell line for the person to run "
+        "and starts nothing in this process",
+    ),
+    "crates/cli/src/doctor.rs": (
+        1,
+        "`direnv_available`, which reads file metadata on `PATH` \"without executing a tool\"",
+    ),
+    "crates/sandbox/src/scope.rs": (
+        1,
+        "splits the value of a scope variable that names files; it finds no program",
+    ),
+}
 
 # What a checkout's own files can reach, which is the settings layers and the clauses that say which
 # layers answer for which name.
@@ -1255,29 +1325,56 @@ def start_allowance_findings(sources, marked):
             )
 
 
+def use_lines(lines):
+    """The numbers of the lines that are part of a `use` statement, which names a lookup without making one."""
+    inside, open_use = set(), False
+    for number, raw in enumerate(mechanics.strip_comments(lines), start=1):
+        if open_use or USE_STATEMENT.match(raw):
+            inside.add(number)
+            open_use = ";" not in raw
+    return inside
+
+
 def program_lookups(sources):
     """Every lookup of a program by name outside the tests, with the function it is in.
 
-    A lookup is `programs::find`, `find_on` or `find_in` under any prefix, `programs::resolve` under
-    any prefix, `Resolved::find` or `Resolved::find_on`, or a bare `find_on(`, `find_in(` or
-    `resolve(` in a file that imports that name from `programs`. The definitions in `programs.rs`
-    are not lookups.
+    A lookup is `programs::find`, `find_on`, `find_in`, `find_in_with` or `resolve` under any prefix,
+    `Resolved::find` or `Resolved::find_on`, or the bare name of one of those in a file that imports
+    that name from `programs`, written as a call or as a value (`.map(programs::find)`). A `use` line
+    is not a lookup. The definitions in `programs.rs` are not lookups.
     """
     found = []
     for path, lines in sources.items():
         if is_test_path(path) or path == PROGRAMS_FILE:
             continue
-        stripped = mechanics.strip_comments(lines)
-        text = "\n".join(stripped)
-        imports = bool(LOOKUP_IMPORT.search(text))
-        imports_resolve = bool(LOOKUP_IMPORT_RESOLVE.search(text))
+        text = "\n".join(mechanics.strip_comments(lines))
+        bare = [LOOKUP_BARE[name] for name in LOOKUP_NAMES if LOOKUP_IMPORT[name].search(text)]
+        imports = use_lines(lines)
         for number, raw in code_lines(lines):
-            if (
-                LOOKUP_QUALIFIED.search(raw)
-                or (imports and LOOKUP_BARE.search(raw))
-                or (imports_resolve and LOOKUP_BARE_RESOLVE.search(raw))
-            ):
+            if number in imports:
+                continue
+            if LOOKUP_QUALIFIED.search(raw) or any(pattern.search(raw) for pattern in bare):
                 found.append(site_at(path, lines, number, raw))
+    return found
+
+
+def program_import_aliases(sources):
+    """Every `use` outside the tests that renames a name from `programs` or imports all of it.
+
+    The statement is read whole, so a `use` that wraps over lines is read the same as one that does not.
+    """
+    found = []
+    for path, lines in sources.items():
+        if is_test_path(path) or path == PROGRAMS_FILE:
+            continue
+        kept = dict(code_lines(lines))
+        statement = []
+        for number in sorted(use_lines(lines) & set(kept)):
+            statement.append(kept[number])
+            if ";" in kept[number]:
+                if LOOKUP_ALIAS.search(" ".join(statement)):
+                    found.append(site_at(path, lines, number, kept[number]))
+                statement = []
     return found
 
 
@@ -1325,27 +1422,116 @@ def lookup_findings(sources):
                 "`agents/skills/security-audit/security-audit.py`",
                 gain="a lookup added to a file the list still admits, unread",
             )
+    for site in program_import_aliases(sources):
+        yield finding(
+            ERROR,
+            "program-lookup-alias",
+            "an import of `programs` that renames it or takes every name hides a lookup written "
+            "through the new name from the count",
+            f"`{site['path']}:{site['line']}` imports `programs` with `as` or `*`: {site['text']}",
+            "sandbox",
+            "high",
+            evidence=[f"{site['path']}:{site['line']}"],
+            fix="import each name from `programs` by its own name, so the lookups of the file are "
+            "counted ([SANDBOX-30](docs/specs/sandboxing.md#SANDBOX-30))",
+            gain="a lookup the count cannot see",
+        )
+
+
+def private_walks(sources):
+    """Every walk of a `PATH`-shaped list outside the tests and outside `programs.rs`."""
+    return [
+        site_at(path, lines, number, raw)
+        for path, lines in sources.items()
+        if not is_test_path(path) and path != PROGRAMS_FILE
+        for number, raw in code_lines(lines)
+        if WALK.search(raw)
+    ]
+
+
+def walk_findings(sources):
+    """A private walk of `PATH` in a file `WALKS_LISTED` does not name, or beyond its count, is an error.
+
+    A walk counts when its answer can decide which program a start runs or whether one is started, so
+    the code that finds a program without `programs::find` is read for which directories were
+    recorded when it runs, as a lookup is (SANDBOX-30).
+    """
+    held = {}
+    for site in private_walks(sources):
+        held[site["path"]] = held.get(site["path"], 0) + 1
+    for path, count in sorted(held.items()):
+        expected = WALKS_LISTED.get(path)
+        if expected is None or count != expected[0]:
+            yield finding(
+                ERROR,
+                "program-walk-unlisted",
+                "a walk of `PATH` that `WALKS_LISTED` does not count is a place nobody read for "
+                "whether its answer chooses a program",
+                f"`{path}` holds {count} walk{'s' if count != 1 else ''} and "
+                + ("is not in `WALKS_LISTED`" if expected is None else f"`WALKS_LISTED` counts {expected[0]}"),
+                "sandbox",
+                "high",
+                evidence=[path],
+                fix="read whether the walk chooses a program or decides that one is started: if it does, "
+                "use `programs::find` or list the file in `LOOKUPS_LISTED`; if not, add the file or "
+                "change its count in `WALKS_LISTED` in "
+                "`agents/skills/security-audit/security-audit.py` and say why in the pull request "
+                "([SANDBOX-30](docs/specs/sandboxing.md#SANDBOX-30))",
+                gain="a program found in a checkout's `bin` by a walk nobody read",
+            )
+    for path in sorted(set(WALKS_LISTED) - set(held)):
+        if Path(path) in sources:
+            yield finding(
+                ERROR,
+                "program-walk-allowance-unused",
+                "a file listed as holding a walk holds none, so the list admits one nobody wrote",
+                f"`{path}` is in `WALKS_LISTED` for {WALKS_LISTED[path][1]} and holds none",
+                "sandbox",
+                "medium",
+                evidence=[path],
+                fix="remove the file from `WALKS_LISTED` in "
+                "`agents/skills/security-audit/security-audit.py`",
+                gain="a walk added to a file the list still admits, unread",
+            )
 
 
 def record_findings(sources):
-    """`main` records the directory it was run in before it chooses a command.
+    """`main` records the directory it was run in before it looks anything up or chooses a command.
 
     Every command that looks a program up and opens no session (`auth`, `schedule`, `doctor`)
-    relies on that one call.
+    relies on that one call. Three things are read, in `fn main` of `RECORD_IN`: the call is there,
+    it is before `match args.first()`, and every call written before it is one of
+    `PRE_RECORD_CALLS`, none of which looks a program up. A helper `main` calls first, or a lookup
+    written there, is an error until a reviewer adds it to the list with the reason it is safe.
+
+    The second call, in the deep link path after the process moved to the directory the link names,
+    is not read by this check.
     """
     lines = sources.get(RECORD_IN)
     if lines is None:
         return
-    code = [raw for _, raw in code_lines(lines)]
-    recorded = next((i for i, raw in enumerate(code) if RECORD_CALL.search(raw)), None)
-    choosing = next((i for i, raw in enumerate(code) if RECORD_BEFORE.search(raw)), None)
+    code = list(code_lines(lines))
+    opened = next((n for n, raw in code if RECORD_MAIN.search(raw)), None)
+    after, depth, begun = [], 0, False
+    for n, raw in code:
+        if opened is None or n < opened:
+            continue
+        text = STRING_LITERAL.sub('""', raw)
+        if n > opened:
+            after.append((n, raw))
+        depth += text.count("{") - text.count("}")
+        begun = begun or "{" in text
+        if begun and depth <= 0:
+            break
+    recorded = next((n for n, raw in after if RECORD_CALL.search(raw)), None)
+    choosing = next((n for n, raw in after if RECORD_BEFORE.search(raw)), None)
     if recorded is None or choosing is None or recorded > choosing:
         yield finding(
             ERROR,
             "program-lookup-record-missing",
             "a command that opens no session looks a program up without the directory it was run "
             "in having been recorded",
-            f"`{RECORD_IN}` does not call `keep_out_where_this_ran()` before it "
+            f"`fn main` in `{RECORD_IN}` does not call `keep_out_where_this_ran()` before it "
             "matches the command",
             "sandbox",
             "high",
@@ -1354,12 +1540,40 @@ def record_findings(sources):
             "([SANDBOX-30](docs/specs/sandboxing.md#SANDBOX-30))",
             gain="a program found in the checkout a command was run in",
         )
+        return
+    for number, raw in after:
+        if number >= recorded:
+            break
+        text = STRING_LITERAL.sub('""', raw)
+        called = [
+            name
+            for name in RECORD_CALLED.findall(text)
+            if name.rsplit("::", 1)[-1] not in PRE_RECORD_CALLS and name not in RECORD_SYNTAX
+        ]
+        if "programs::" in text or called:
+            yield finding(
+                ERROR,
+                "program-lookup-before-record",
+                "a call that runs before `main` records the directory it was run in can look a "
+                "program up without that directory excluded",
+                f"`{RECORD_IN}:{number}` calls {', '.join(f'`{name}`' for name in called) or 'into `programs`'} "
+                "before `keep_out_where_this_ran()`",
+                "sandbox",
+                "high",
+                evidence=[f"{RECORD_IN}:{number}"],
+                fix="move the call after `keep_out_where_this_ran()` in `main`, or add its name to "
+                "`PRE_RECORD_CALLS` in `agents/skills/security-audit/security-audit.py` with the "
+                "reason it looks no program up ([SANDBOX-30](docs/specs/sandboxing.md#SANDBOX-30))",
+                gain="a program found in the checkout a command was run in",
+            )
 
 
 def check_program_lookups_follow_the_record(sources):
-    """A lookup of a program is in a file whose count is listed, and `main` records first."""
+    """A lookup of a program is in a file whose count is listed, nothing that can look one up runs
+    before `main` records, and a walk of `PATH` is in a file whose count is listed."""
     yield from record_findings(sources)
     yield from lookup_findings(sources)
+    yield from walk_findings(sources)
 
 
 def paragraphs(lines):

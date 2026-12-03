@@ -1286,9 +1286,9 @@ the job names the driver minted.
 `verified-by: bravebot_agent::exec::a_background_pipeline_with_missing_resolutions_does_not_start`
 `verified-by: bravebot_agent::turn::a_job_a_session_keeps_is_running_in_the_next_turn_and_ends_with_the_session`
 `verified-by: bravebot_agent::turn::a_delegate_handed_the_sessions_jobs_ends_what_it_starts_with_its_own_turn`
-`verified-by: bravebot_tui::state::a_kept_job_is_still_running_and_listed_in_the_next_turn`
-`verified-by: bravebot_tui::state::a_kept_jobs_session_lists_only_what_is_still_running_in_the_next_turn`
-`verified-by: bravebot_tui::state::clearing_the_session_empties_the_job_list_and_goes_on_keeping_jobs`
+`verified-by: bravebot_tui::state::tests::a_kept_job_is_still_running_and_listed_in_the_next_turn`
+`verified-by: bravebot_tui::state::tests::a_kept_jobs_session_lists_only_what_is_still_running_in_the_next_turn`
+`verified-by: bravebot_tui::state::tests::clearing_the_session_empties_the_job_list_and_goes_on_keeping_jobs`
 `verified-by: bravebot_tui::kept_jobs_tests::clearing_the_session_ends_the_program_a_kept_job_was_running`
 `verified-by: bravebot_tui::kept_jobs_tests::the_clear_command_ends_the_program_a_kept_job_was_running`
 `verified-by: bravebot_agent::turn::a_job_whose_finish_is_told_is_not_named_as_running_in_the_open_loops`
@@ -1911,8 +1911,8 @@ differ every time is not helped at all, which
 
 Neither `a` nor `r` covers more than one argument list, and no key derives a wider grant from the
 lines a person has already answered. One answer is the exception, and only for a line a table in the
-source lists: `s`, which records the scope the line is in, a named group of lines each with a single
-number left free.
+source lists: `s`, which records the scope the line is in, a named group of lines each with its
+number and the options its entry lists left free.
 
 **Why.** Bounding a family means knowing which argument positions carry a value and which name
 something to run, and nothing available at a prompt can tell those apart. A wrapper puts what runs
@@ -1940,25 +1940,76 @@ about a program, and nothing here can make it. Where the line repeats, nothing i
 and [RUN-19](#RUN-19)'s key is the whole of the answer. The lines that vary are the only ones left,
 and they are the person's because only the person can decide them.
 
-**The one exception: a table of scopes, each a group of sub-commands with a typed slot.** The reason
-above is that nothing at a prompt can tell a value from a program, and it stops holding for a program
-whose argument positions somebody has audited ahead of time. The table is written by hand, one entry
-at a time, never built from the lines a person answered or from anything a program printed, and it is
-a proof in the sense of [command-line.md](command-line.md) rather than something a keypress mints. An
-entry names a program, two words after it, and the position of one slot. The first slot type is a
-decimal integer. A scope is a named group of entries, and the sentences the prompt puts to the person
-for it are written with it. The first scope reads pull requests and issues, and its entries are `gh pr view`, `gh pr diff`, `gh pr checks` and `gh issue view`, each as
-`gh <word> <word> <number> --repo OWNER/REPO`, with the repository the one the line on the screen named.
+**The one exception: a table of scopes, each a group of lines of one shape.** The reason above is
+that nothing at a prompt can tell a value from a program, and it stops holding for a program whose
+argument positions somebody has audited ahead of time. The table is written by hand, one entry at a
+time, never built from the lines a person answered or from anything a program printed, and it is a
+proof in the sense of [command-line.md](command-line.md) rather than something a keypress mints. An
+entry is a program, a fixed list of arguments, and a list of options. Each argument is a word that
+must be equal, a decimal integer, the number of a run, or a decimal integer written between two fixed
+texts inside one argument. Each option is a flag spelled in full and what follows it: nothing, the
+repository, a decimal integer, the number of a run, a list of field names, one of a few fixed
+words, or a name the planner writes. A scope is a named group of entries bound to one repository, and the sentences the prompt puts
+to the person for it are written with it. There are three, all for `gh`, and the repository is the one
+the line on the screen named:
 
-A line is in a scope only when its arguments are exactly that shape for one of the scope's entries:
-the two words, an argument made of decimal digits alone, `--repo`, and an `OWNER/REPO` made of
-letters, digits, `-`, `_` and `.`, neither part empty or starting with `-` or `.`. Nothing else is
-listed. A flag the entry does not name (`--web`, `--json`, `--watch`), the short or `=` spelling of
-`--repo`, a host in the repository, a missing `--repo`, a second number, an environment assignment, a
-redirection, and any pipeline, join or group make the line one the table does not list, and it is
-asked about and recorded exactly as RUN-19 says. Each of the four sub-commands was checked against
-`gh`'s own option list: with the repository fixed and no other flag present, the number selects which
-object is read, and the command reads it. A line gets the same scope whichever entry it matched.
+| Scope | Entries, and the options each takes |
+|---|---|
+| read pull requests and issues | `gh pr view` and `gh issue view`, each with a number, taking `--json` and `--comments`; `gh pr diff` with a number; `gh pr checks` with a number, taking `--json`; `gh pr list`, taking `--json`, `--limit`, a `--state` of `open`, `closed`, `merged` or `all`, and a `--label` and an `--author` name; `gh issue list`, taking `--json`, `--limit`, a `--state` of `open`, `closed` or `all`, and a `--label` and an `--author` name; `gh pr status`, taking `--json`; `gh api` with one of `repos/OWNER/REPO/pulls/<n>`, `.../pulls/<n>/files`, `.../pulls/<n>/comments`, `.../pulls/<n>/reviews`, `.../issues/<n>` and `.../issues/<n>/comments`; and `gh api graphql -f <the review threads query> -f url=https://github.com/OWNER/REPO/pull/<n>` |
+| read runs and releases | `gh run list`, taking `--json`, `--limit`, a `--branch` name and a `--status` of one of the fifteen words `gh` 2.98 lists; `gh release list` and `gh label list`, each taking `--json` and `--limit`; `gh run view` with the number of a run, taking `--json`, `--log-failed` and `--job` with the number of a job |
+| close and reopen pull requests and issues | `gh pr close`, `gh pr reopen`, `gh issue close` and `gh issue reopen`, each with a number |
+
+Every entry but a `gh api` one takes `--repo OWNER/REPO` and has to carry it. A `gh api` entry names
+its repository as the literal `repos/OWNER/REPO/` its endpoint begins with, or as the address of the
+pull request its query reads. `{owner}`, `{repo}` and `{branch}` are not a repository: `gh` fills them
+by reading the checkout's git configuration, which is content nobody vouched for, so a line holding
+one is in no scope. A `gh api` entry takes no option, so a line with `-X`, `-F`, `--input` or any
+other option is in no scope. Every `gh api` entry with an endpoint is a `GET`.
+
+The review threads query is one fixed text, written in the table and matched character for
+character: the review threads of a pull request, each with whether it is resolved or outdated, its
+file and line, and its comments' ids, authors and text. It names no mutation and no subscription. It
+is sent with `-f`, which sends text as text, and its one variable is the address of a pull request on
+the scope's repository, spelled `https://github.com/OWNER/REPO/pull/<n>` and nothing else. `-f` makes
+the request a `POST`, which is how GitHub takes any query, and the query reads. The query comes
+first and the address second, in that order and nothing after them, so no second `-f` can add a
+variable or a second query.
+
+A line is in a scope only when its arguments are one entry's: first the entry's arguments, in the
+entry's order, then nothing but the entry's options, in any order, each at most once, with `--repo`
+among them where the entry carries it. Each word is equal, each number is decimal digits alone and
+small enough to be the number of a pull request or an issue, each number of a run or a job is
+decimal digits alone and fits in 64 bits, each list of field names is letters joined by commas with
+no comma first, last or doubled, each fixed word is one of the entry's, and the repository is spelled
+as below and is the same wherever the line names it. An `OWNER/REPO` is made of letters, digits, `-`,
+`_` and `.`, neither part empty or starting with `-` or `.`. A number inside an endpoint is the text
+between the entry's two fixed texts, so `pulls/1/2/comments`, `pulls/x/comments`,
+`pulls/1/comments?per_page=100` and a leading `/` are in no scope. An option an entry does not list
+(`--web`, `--jq`, `--template`, `--log`, `--watch`, `--paginate`, `--delete-branch`, `--comment`,
+`--reason`), the short or `=` spelling of any option (`-R`, `-L`, `-q`, `--json=number`), an option
+given twice, an option with no value or a value of another kind, a host in the repository, a missing
+repository, a second number, an environment assignment, a redirection, and any pipeline, join or
+group make the line one the table does not list, and it is asked about and recorded exactly as
+RUN-19 says. Each entry and each option was checked against the option list of `gh` 2.98: a read
+entry reads the object its number selects, or lists the objects of its kind, and writes nothing;
+`--json` names the fields `gh` prints and `--limit` and `--state` the objects it lists; a close or
+reopen entry changes that one object's state and writes no text. `--jq` and `--template` are in no
+scope because each evaluates an expression the planner writes, and `gh`'s expressions read the
+environment, so the output of a line carrying one can hold a credential from it. `--search` is in
+no scope because `gh` sends its text inside a group it closes with `)`, and a `)` in the text ends
+that group early, so `x ) OR ( repo:other/repo` reads another repository's objects.
+
+A name is ASCII letters, digits, `-`, `_`, `.` and `/`, at most 100 of them, not starting with `-`.
+`gh` puts a `--label` or an `--author` name inside quotation marks in a search it ties to the
+repository, and sends a `--branch` name as one parameter of a request for the repository's runs. No
+character a name may hold closes a quotation mark or a group, or starts a qualifier, so a name
+reaches no other repository. A name is still the planner's own words sent to GitHub, so a line that
+gives one is covered only while the planner's context holds nothing private, as a search's query is
+([WEBSEARCH-2](web-search.md#WEBSEARCH-2)) and a host kept for fetching is
+([FETCH-3](fetch-url.md#FETCH-3)). Once the context is private the line is asked about whatever the
+record holds. A line of the same scope that gives no name is covered in either context. Commenting,
+reviewing, editing, creating, merging, deleting and approving are in no scope, so each is asked about
+every time. A line gets the same scope whichever entry of it the line matched.
 
 `s` is offered next to `r` only for such a line. It is labelled and described in words, with no
 argument list, no slot and no rule syntax on the screen:
@@ -1967,35 +2018,43 @@ argument list, no slot and no rule syntax on the screen:
   y run it    a always this session    r remember it    s read pull requests and issues in brave/bravebot    n don't    ctrl-c stop the turn
 ```
 
-Under the keys' explanations the prompt names the scope, `Read pull requests and issues in
-brave/bravebot`, and says what it covers (viewing a pull request or an issue and reading a pull
-request's diff and checks, each with any number) and what stays fixed (another repository, another
-flag, and anything that writes are still asked about). It says the answer is saved as one entry in
+Under the keys' explanations the prompt names the scope, such as `Read pull requests and issues in
+brave/bravebot`, and says in words what it covers and what stays fixed. For the read scopes: viewing
+and listing what the table names, with any number and the options it lists in any order; and another
+repository, any other option and anything that writes are still asked about. For the close and reopen scope: closing and reopening a
+pull request or an issue, with any number; and commenting, reviewing, editing, merging, another
+repository and any other option are still asked about. It says the answer is saved as one entry in
 the same file as `r`'s, and that deleting that line takes all of it back.
 
 Answering `s` approves this run and saves the scope as one entry in the record RUN-19 describes. The
 entry holds the scope's name, the repository, and the ordinary lines the scope expands to: one for each
-entry of the group, with the number free, the repository literal and the binary the line on the screen
+entry of the group, with its slots free, the repository literal and the binary the line on the screen
 resolved to. What covers a later line is those lines and not the name, so a table that gains an entry
 in a later build widens no answer already given, and a person who wants to read or edit the lines can.
-A later line is covered when it is one of them: every field but the number is equal, including the
-binary and the path that started it, and that argument is nothing but decimal digits.
-`gh pr view 1082 --repo other/repo` is asked about after a record made for `brave/bravebot`, and so are
-`gh pr view abc`, `gh pr view 1082 --web`, `gh pr merge 1082 --repo brave/bravebot` and `gh issue list
---repo brave/bravebot`. A prompt for a program the table does not list is unchanged: no key, no row, no
+A later line is covered when it is one of them: every field but a slot is equal, including the binary
+and the path that started it, each slot holds what its type admits, and what follows its arguments is
+the line's options, each at most once, in any order, with every one it has to carry. An entry `r`
+records holds no options, so it covers its own arguments and nothing after them. `gh pr view 1082
+--repo other/repo` is asked about after a record made for `brave/bravebot`, and so are `gh pr view
+abc`, `gh pr view 1082 --web`, `gh pr view 1082 --json body --jq .body`, `gh pr merge 1082 --repo
+brave/bravebot` and `gh api repos/{owner}/{repo}/pulls/1082`. A prompt for a program the table does not list is unchanged: no key, no row, no
 sentence. `/status` lists the entry as one item, named in the same words, and not as its lines.
 
-An entry is held as a list of arguments, each a literal or a slot, and is written with a slot as an
-object where a literal is a string. A build that knows no slots fails to read such an entry as a list
+An entry is held as a list of arguments, each a literal or a slot, and a list of options, and is
+written with a slot as an object where a literal is a string. The options are written beside the
+arguments only where there are any, so a line `r` records is written as an earlier build wrote it, and
+a build that does not know the field refuses an entry holding it. A build that knows no slots fails to read such an entry as a list
 of strings and skips it, and a build that finds a slot kind it does not know does the same, so an entry
 this build cannot read covers nothing, as RUN-19 already says of every entry it cannot read. A scope is
 written as one entry of its own, with its lines inside it. A build that does not know scope entries, or
 that finds a group name it does not know, skips it, and so does a build that cannot read one of its
 lines: the other lines of that scope cover nothing either, since a scope covering some of what the
 person answered for would be read back as the whole of it. The same holds for an entry with no lines
-and for one holding a line that is not a sub-command of its group, with the number free, on its
+and for one holding a line that is not an entry of its group, with its slots free, on its
 repository: the name the report gives is always what the lines cover. A group saved when the table
-held fewer sub-commands is read as it was saved. A line an earlier build recorded with a
+held fewer sub-commands is read as it was saved, and so is a group saved before entries had options,
+whose lines hold `--repo` and the repository as their last two arguments: it covers the lines it
+covered when it was answered for, and not those lines with an option added. A line an earlier build recorded with a
 slot is still read, and is listed as the line it is. The refusals RUN-19 makes are made again for `s`,
 where the prompt is drawn and where a keypress is acted on: a line that writes, reads a redirected
 file, runs outside the workspace root or carries an assignment cannot be recorded by either key. The
@@ -2003,12 +2062,12 @@ table is consulted again at that second place, so a front end that sends `s` for
 not list records nothing, and one that sends both keys records the exact line.
 
 What `s` grants is the asking only, as `r` does. A covered line's output keeps the label RUN-4 gives
-it. What it adds to `r` is lines nobody read: other numbers of the same sub-command and the other
-sub-commands of the scope, on the same repository. The repository is read from the argument list the
-planner wrote, which is the planner's own and public, so nothing a program printed decides what is
-covered. Slots other than a decimal integer, a sub-command that writes, a second repository for the
-same entry, another scope, and an entry for a program the table does not list are each a change to the
-table and to this clause, and a scope for any repository is not offered.
+it. What it adds to `r` is lines nobody read: other values of the same slots, the other entries of the
+scope, on the same repository. The repository is read from the argument list the planner wrote, which is the planner's
+own and public, so nothing a program printed decides what is covered. A slot type, an entry or an
+option the table does not list, a second repository for the same entry, another scope, and an entry
+for a program the table does not list are each a change to the table and to this clause, and a scope
+for any repository is not offered.
 
 **What the prompt says instead.** Where the line being asked about is one whose arguments will differ
 next time, the prompt says that a pattern is written in a settings file rather than answered at a
@@ -2088,9 +2147,23 @@ the alternative of withholding it from the case it exists for.
 `verified-by: bravebot_core::remembered::the_slot_admits_a_decimal_integer_and_no_other_argument`
 `verified-by: bravebot_core::remembered::an_exact_entry_for_a_listed_line_does_not_free_its_number`
 `verified-by: bravebot_core::remembered::a_line_the_table_does_not_list_is_in_no_scope`
+`verified-by: bravebot_core::remembered::an_option_or_a_query_the_table_does_not_list_is_in_no_scope`
 `verified-by: bravebot_core::remembered::a_scope_is_bound_to_the_binary_it_was_recorded_for`
 `verified-by: bravebot_core::remembered::a_scope_is_one_answer_however_many_lines_it_holds`
 `verified-by: bravebot_core::remembered::a_scope_draws_each_line_with_its_number_free`
+`verified-by: bravebot_core::remembered::each_group_is_offered_from_its_lines_and_covers_only_them`
+`verified-by: bravebot_core::remembered::a_number_inside_an_endpoint_admits_digits_and_nothing_else`
+`verified-by: bravebot_core::remembered::a_read_back_endpoint_must_be_the_tables_on_the_scopes_repository`
+`verified-by: bravebot_core::remembered::a_listed_option_is_covered_in_any_order_and_with_any_value_of_its_kind`
+`verified-by: bravebot_core::remembered::a_listed_line_is_offered_its_scope_whatever_order_its_options_are_in`
+`verified-by: bravebot_core::remembered::a_run_is_viewed_by_its_number_with_the_options_its_entry_lists`
+`verified-by: bravebot_core::remembered::the_review_threads_query_is_its_fixed_text_with_an_address_on_the_repository`
+`verified-by: bravebot_core::remembered::a_scope_recorded_before_options_existed_reads_back_as_it_was_answered`
+`verified-by: bravebot_core::remembered::a_read_back_option_must_be_the_tables_on_the_scopes_repository`
+`verified-by: bravebot_core::remembered::a_name_is_letters_digits_and_a_few_marks_and_nothing_a_query_reads_as_syntax`
+`verified-by: bravebot_core::remembered::a_line_that_takes_a_name_is_covered_only_while_the_context_is_public`
+`verified-by: bravebot_core::policy::a_scope_line_that_names_a_label_is_answered_only_while_the_context_is_public`
+`verified-by: bravebot_agent::remembered::a_scopes_options_are_written_and_read_back_and_an_earlier_record_still_reads`
 `verified-by: bravebot_core::policy::a_scope_remembered_past_the_session_is_not_asked_about_for_another_number`
 `verified-by: bravebot_agent::remembered::a_scope_is_read_back_covering_the_group_with_any_number`
 `verified-by: bravebot_agent::remembered::deleting_the_one_line_of_a_scope_takes_the_whole_group_back`
@@ -2554,11 +2627,11 @@ whenever it guessed wrong.
 `verified-by: bravebot_agent::tools::tests::arguments::a_foreground_line_with_a_redirection_in_a_substitution_is_not_offered_to_be_moved`
 `verified-by: bravebot_core::cancel::a_handoff_requested_on_one_thread_is_seen_on_another`
 `verified-by: bravebot_core::policy::moving_a_command_to_the_background_is_recorded_in_the_audit_trail`
-`verified-by: bravebot_tui::state::a_press_moves_the_turns_command_once`
-`verified-by: bravebot_tui::state::a_press_after_a_command_ends_does_not_reach_the_next_one`
-`verified-by: bravebot_tui::state::a_turn_ending_takes_the_offer_with_it`
-`verified-by: bravebot_tui::state::a_delegate_offers_nothing_to_move`
-`verified-by: bravebot_tui::state::a_delegates_call_ending_leaves_the_turns_command_movable`
+`verified-by: bravebot_tui::state::tests::a_press_moves_the_turns_command_once`
+`verified-by: bravebot_tui::state::tests::a_press_after_a_command_ends_does_not_reach_the_next_one`
+`verified-by: bravebot_tui::state::tests::a_turn_ending_takes_the_offer_with_it`
+`verified-by: bravebot_tui::state::tests::a_delegate_offers_nothing_to_move`
+`verified-by: bravebot_tui::state::tests::a_delegates_call_ending_leaves_the_turns_command_movable`
 
 <a id="RUN-26"></a>
 ### RUN-26: the person is told when a job starts, how it ended, and when the turn stops it
@@ -2608,7 +2681,7 @@ with nothing going.
 `verified-by: bravebot_tui::status::the_report_says_which_delegate_a_job_belongs_to`
 `verified-by: bravebot_tui::status::a_session_with_no_job_says_nothing_about_jobs`
 `verified-by: bravebot_tui::status::a_job_line_keeps_its_spacing_and_is_cut_by_the_columns_it_takes`
-`verified-by: bravebot_tui::state::a_job_printing_status_shaped_lines_changes_no_row_mark_or_count`
+`verified-by: bravebot_tui::state::tests::a_job_printing_status_shaped_lines_changes_no_row_mark_or_count`
 
 <a id="RUN-27"></a>
 ### RUN-27: a person may stop one job, and the planner is told it was the person
@@ -2683,16 +2756,16 @@ the wrong target, could only stop the whole turn and lose the rest of its work.
 `verified-by: bravebot_tui::jobs_command::stop_and_a_name_stops_the_turns_own_job`
 `verified-by: bravebot_tui::jobs_command::a_delegates_number_after_the_name_stops_that_delegates_job`
 `verified-by: bravebot_tui::jobs_command::anything_else_is_answered_by_saying_what_the_command_takes`
-`verified-by: bravebot_tui::state::jobs_lists_each_job_by_the_name_a_stop_takes_and_where_it_is`
-`verified-by: bravebot_tui::state::a_stop_sets_the_jobs_token_and_the_row_waits_for_the_driver`
-`verified-by: bravebot_tui::state::a_stop_reaches_the_job_of_the_delegate_it_names_and_no_other`
-`verified-by: bravebot_tui::state::a_stop_of_a_job_that_is_not_running_says_so_and_sets_nothing`
+`verified-by: bravebot_tui::state::tests::jobs_lists_each_job_by_the_name_a_stop_takes_and_where_it_is`
+`verified-by: bravebot_tui::state::tests::a_stop_sets_the_jobs_token_and_the_row_waits_for_the_driver`
+`verified-by: bravebot_tui::state::tests::a_stop_reaches_the_job_of_the_delegate_it_names_and_no_other`
+`verified-by: bravebot_tui::state::tests::a_stop_of_a_job_that_is_not_running_says_so_and_sets_nothing`
 `verified-by: bravebot_tui::app::tests::remainder::jobs_stop_typed_mid_turn_sets_the_token_of_the_job_it_names`
 `verified-by: bravebot_agent::turn::a_stop_asked_for_between_turns_ends_the_job_and_the_next_turn_says_who_stopped_it`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_between_turns_ends_the_program_and_the_row`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_during_a_turn_leaves_the_stop_to_the_turn`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_pending_when_the_turn_ends_is_carried_out_then`
-`verified-by: bravebot_tui::state::a_second_stop_with_no_turn_in_flight_is_not_refused`
+`verified-by: bravebot_tui::state::tests::a_second_stop_with_no_turn_in_flight_is_not_refused`
 
 <a id="RUN-28"></a>
 ### RUN-28: an entry in a person's list may be a pattern over variable names

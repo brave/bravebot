@@ -10,7 +10,9 @@ const STATE: Record<AgentEntry['state'], string> = {
 
 /**
  * The agents this conversation has started, each with its kind, what it was asked and where it
- * stands (VIEW-36). What an agent printed is not here: the window is never sent it.
+ * stands (VIEW-36). A finished agent's row adds the driver's note with its counts of commands and
+ * writes (GROUND-3), drawn as sent. What an agent printed or reported is not here: the window is
+ * never sent it.
  */
 export function Agents({ agents, onClose }: { agents: readonly AgentEntry[]; onClose: () => void }): React.JSX.Element {
   return <Modal title="Agents" size="md" onClose={onClose} className="agents-view"
@@ -23,6 +25,7 @@ export function Agents({ agents, onClose }: { agents: readonly AgentEntry[]; onC
         <div className="grant-text">
           <strong className="grant-path">{agent.kind} <span className="agent-id">{agent.id}</span></strong>
           <span className="grant-meta">{agent.task}</span>
+          {agent.note !== null && <span className="grant-meta agent-note" data-test="agent-note">{agent.note}</span>}
         </div>
         <span className="agent-state" data-state={agent.state}>{STATE[agent.state]}</span>
       </li>)}</ul>}

@@ -109,7 +109,7 @@ pub struct Facts<'a> {
     pub checkouts: &'a [bravebot_agent::workspace::SessionCheckout],
     pub model: Option<&'a str>,
     /// The definition every turn is addressed to, where `--agent` named one (CLI-17).
-    pub agent: Option<&'a crate::state::Addressed>,
+    pub agent: Option<&'a bravebot_agent::standing_definition::Addressed>,
     /// Whether the `agent` setting chose it (ADDRESS-13).
     pub agent_by_setting: bool,
     /// How hard the model is asked to think, or `None` where nothing is asked and the service
@@ -282,6 +282,7 @@ pub fn named_mode(
         PermissionMode::Plan => Some(t!(mode_plan)),
         PermissionMode::Bypass => Some(t!(mode_bypass)),
         PermissionMode::Auto => Some(t!(mode_auto)),
+        PermissionMode::AcceptRuns => Some(t!(mode_accept_runs)),
     }
 }
 
@@ -941,7 +942,7 @@ fn running_lines(facts: &Facts<'_>) -> Vec<Line> {
             status_goal_usage,
             note = note,
             elapsed = crate::indicator::format_elapsed(goal.elapsed(std::time::Instant::now())),
-            tokens = tokens(goal.spent(facts.tokens + facts.tokens_in_flight))
+            tokens = tokens(goal.spent(facts.tokens.saturating_add(facts.tokens_in_flight)))
         );
         lines.push(Line::new(t!(status_goal), goal.condition()).with_note(note));
     }
@@ -1393,14 +1394,7 @@ fn abbreviate_against(path: &Path, home: Option<&std::ffi::OsStr>) -> String {
 
 /// Tokens, in the units a person reads them in.
 pub(crate) fn tokens(count: u64) -> String {
-    if count < 1_000 {
-        return t!(count_tokens, count = count);
-    }
-    // The one fraction the interface shows, so the one place a language that does not write a
-    // point between a whole number and its fraction has anything to say about it.
-    let thousands =
-        format!("{:.1}", count as f64 / 1_000.0).replace('.', t!(number_decimal_separator));
-    t!(count_tokens_thousands, thousands = thousands)
+    bravebot_i18n::figures::format_tokens(count)
 }
 
 /// The aliases of the servers `session` holds that only a manifest run calls.
@@ -2154,11 +2148,11 @@ mod tests {
 
         assert_eq!(agent_line(&report(&facts(&config, &trust))), None);
 
-        let naming_no_model = crate::state::Addressed {
+        let naming_no_model = bravebot_agent::standing_definition::Addressed {
             name: "rule-reviewer".to_string(),
             model: None,
         };
-        let naming_a_model = crate::state::Addressed {
+        let naming_a_model = bravebot_agent::standing_definition::Addressed {
             name: "rule-reviewer".to_string(),
             model: Some("the-definitions-model".to_string()),
         };
@@ -2529,6 +2523,7 @@ mod tests {
                             args: vec![bravebot_core::remembered::RememberedArg::Literal(format!(
                                 "check{nth}"
                             ))],
+                            options: Vec::new(),
                             environment: Vec::new(),
                             routes: Vec::new(),
                         },

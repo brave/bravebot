@@ -115,10 +115,10 @@ impl Running {
 /// `run` is also [`Running`], which the refusals read; the two always agree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Beside {
-    held: u16,
+    held: u32,
     /// The tools of [`Named`] the turn holds back for `load_tool` (TOOL-8), which a result names
     /// together with `load_tool` where the situation it is for arises. Never also in `held`.
-    loadable: u16,
+    loadable: u32,
 }
 
 /// A tool that planner-facing text names only where the turn's list holds it. [`Beside`] holds a
@@ -136,13 +136,19 @@ pub enum Named {
     VetContent,
     RequestPath,
     Search,
+    ListFiles,
     SpawnAgent,
     Lsp,
     ApplyCheckout,
+    SearchSkills,
+    LoadSkill,
+    FetchUrl,
+    AskUser,
+    TodoWrite,
 }
 
 impl Named {
-    const ALL: [Named; 14] = [
+    const ALL: [Named; 20] = [
         Named::Run,
         Named::ReadOutput,
         Named::ReadFile,
@@ -154,9 +160,15 @@ impl Named {
         Named::VetContent,
         Named::RequestPath,
         Named::Search,
+        Named::ListFiles,
         Named::SpawnAgent,
         Named::Lsp,
         Named::ApplyCheckout,
+        Named::SearchSkills,
+        Named::LoadSkill,
+        Named::FetchUrl,
+        Named::AskUser,
+        Named::TodoWrite,
     ];
 
     /// The name the tool is offered under. `run` is read as [`Running::on`] reads it, so it has
@@ -174,14 +186,20 @@ impl Named {
             Named::VetContent => Some("vet_content"),
             Named::RequestPath => Some("request_path"),
             Named::Search => Some("search"),
+            Named::ListFiles => Some("list_files"),
             Named::SpawnAgent => Some("spawn_agent"),
             Named::Lsp => Some("lsp"),
             Named::ApplyCheckout => Some("apply_checkout"),
+            Named::SearchSkills => Some("search_skills"),
+            Named::LoadSkill => Some("load_skill"),
+            Named::FetchUrl => Some("fetch_url"),
+            Named::AskUser => Some("ask_user"),
+            Named::TodoWrite => Some("todo_write"),
         }
     }
 
-    const fn bit(self) -> u16 {
-        1 << self as u16
+    const fn bit(self) -> u32 {
+        1 << self as u32
     }
 }
 
@@ -304,7 +322,7 @@ pub(super) fn checkouts_share_refs(running: Running) -> String {
 /// The description of `spawn_processor`, naming only the tools `beside` says are on the list.
 ///
 /// The table writes it for a list that holds every tool, and [`state_what_is_beside`] writes it
-/// again for the one a turn settled on, since a delegate is never offered `vet_content` and a
+/// again for the one a turn settled on, since a delegate cannot call `vet_content` and a
 /// reader holds no `write_file`. A sentence that sends a run to a tool it has not got costs it a
 /// round on a refusal it cannot act on.
 fn spawn_processor_description(beside: &dyn Fn(&str) -> bool) -> String {
@@ -354,7 +372,7 @@ fn spawn_processor_description(beside: &dyn Fn(&str) -> bool) -> String {
     )
 }
 
-/// What `spawn_agent` says about the tools a delegate is never offered, naming each of `vet_content`,
+/// What `spawn_agent` says about the tools a delegate cannot call, naming each of `vet_content`,
 /// `ask_user`, `fetch_url` and `download_url` only where `beside` says it is on the list. It starts
 /// with a space, to sit after the sentence before it, and is empty where the list holds none of
 /// them, as a delegate's own list does.
@@ -1392,7 +1410,8 @@ fn table(
             "read_git",
             format!(
                 "Read git history from .git without starting git: log, show (a commit, or \
-             <rev>:<path>), diff, status (--short), tags, or search (git grep -n). Only where all \
+             <rev>:<path>), diff, status (--short), tags, search (git grep -n), branches (git \
+             branch -a -v), resolve (git rev-parse) or stashes (git stash list). Only where all \
              of .git is trusted (and the working tree, for status) and .git is a directory: the \
              .git file of a linked worktree or a submodule is declined except at the root of \
              your checkout; {git_elsewhere}. git configuration is not \
@@ -1403,7 +1422,10 @@ fn table(
                 "properties": {
                     "query": {
                         "type": "string",
-                        "enum": ["log", "show", "diff", "status", "tags", "search"]
+                        "enum": [
+                            "log", "show", "diff", "status", "tags", "search", "branches",
+                            "resolve", "stashes"
+                        ]
                     },
                     "repository": {
                         "type": "string",
@@ -1412,8 +1434,8 @@ fn table(
                     "revision": {
                         "type": "string",
                         "description": "log: one, A..B or A...B. diff: A..B, \
-                                        \"A B\" or A...B. tags: those it reaches. Default \
-                                        HEAD."
+                                        \"A B\" or A...B. tags: those it reaches. resolve: \
+                                        the one to name. Default HEAD."
                     },
                     "path": {
                         "type": "string",
@@ -2081,6 +2103,48 @@ fn ask_why(tool: &mut Tool) {
     }
 }
 
+/// Tools a delegate cannot call, beyond
+/// [`NEVER_DELEGATED`](bravebot_core::delegate::NEVER_DELEGATED): they act on the person's session,
+/// not on the sub-task.
+const NOT_FOR_A_DELEGATE: [&str; 3] = ["advisor", "message_session", "propose_plan"];
+
+/// Whether a delegate holding `capabilities` may call the tool `name`.
+///
+/// The one rule behind both the list a delegate is shown ([`for_delegate`]) and the refusal the
+/// driver makes at dispatch when a delegate names a tool its kind lacks. Every input is fixed by
+/// the driver: the held capabilities, the definition's tools line, where the delegate sits
+/// (`may_delegate`) and whether it works in a checkout (`in_checkout`). No path, argument or
+/// result is read.
+///
+/// The capability is the gate, and the definition's list is a confinement inside it that only
+/// removes a name. A language server is not called from a checkout.
+pub fn delegate_may_call(
+    name: &str,
+    capabilities: &bravebot_core::capability::CapabilitySet,
+    confined_to: Option<&[String]>,
+    may_delegate: bool,
+    in_checkout: bool,
+) -> bool {
+    use bravebot_core::delegate::{NEVER_DELEGATED, gating_capability};
+
+    if NEVER_DELEGATED.contains(&name)
+        || NOT_FOR_A_DELEGATE.contains(&name)
+        || !bravebot_core::tool_set::allows(name)
+    {
+        return false;
+    }
+    if name == "spawn_agent" && !may_delegate {
+        return false;
+    }
+    if name == "lsp" && in_checkout {
+        return false;
+    }
+    if !gating_capability(name).is_some_and(|needs| capabilities.contains(&needs)) {
+        return false;
+    }
+    confined_to.is_none_or(|named| named.iter().any(|tool| tool == name))
+}
+
 /// The tools a delegate of one kind is offered.
 ///
 /// Filtered from the one table rather than written again, so a schema improved for the planner is
@@ -2130,22 +2194,8 @@ pub fn for_delegate(
     delegating: Option<&bravebot_core::delegate::Definitions>,
     deadlines: crate::exec::Deadlines,
 ) -> Vec<Tool> {
-    use bravebot_core::delegate::{NEVER_DELEGATED, gating_capability};
-
     let offers = |name: &str| {
-        if NEVER_DELEGATED.contains(&name) || !bravebot_core::tool_set::allows(name) {
-            return false;
-        }
-        if name == "spawn_agent" && delegating.is_none() {
-            return false;
-        }
-        if !gating_capability(name).is_some_and(|needs| capabilities.contains(&needs)) {
-            return false;
-        }
-        // Applied after the capability rather than instead of it. A definition subtracts from
-        // what its kind reaches and never adds, so a name here that the gate above dropped is a
-        // name this delegate loaded without.
-        confined_to.is_none_or(|named| named.iter().any(|tool| tool == name))
+        delegate_may_call(name, capabilities, confined_to, delegating.is_some(), false)
     };
 
     // Asked before the table is written as well as of each name in it, because a description that
@@ -2251,7 +2301,7 @@ pub fn offer_advisor(tools: &mut Vec<Tool>) {
 ///
 /// Built here rather than in the table because only plan mode has a plan to approve, and a
 /// description naming a tool that is not on the list sends the planner to a name that is not
-/// there. A delegate is built from the table and so is never offered it.
+/// there. A delegate cannot call it, whatever its list holds.
 pub fn offer_propose_plan(tools: &mut Vec<Tool>) {
     let mut propose = Tool::function(
         "propose_plan",
@@ -2279,7 +2329,7 @@ pub fn offer_propose_plan(tools: &mut Vec<Tool>) {
 
 /// Add `remember` to a planner's list (RECALL-5).
 ///
-/// Built here rather than in the table because a delegate is never offered it, and a description
+/// Built here rather than in the table because a delegate cannot call it, and a description
 /// naming a tool that is not on the list sends the planner to a name that is not there. It takes
 /// literal text and no reference to a data slot, so nothing quarantined can be kept (RECALL-8).
 pub fn offer_remember(tools: &mut Vec<Tool>) {
@@ -2321,7 +2371,7 @@ pub fn offer_remember(tools: &mut Vec<Tool>) {
 
 /// Add `propose_rule` to a planner's list (RECALL-3).
 ///
-/// Built here rather than in the table because a delegate is never offered it. It takes literal
+/// Built here rather than in the table because a delegate cannot call it. It takes literal
 /// text and no reference to a data slot, so nothing quarantined can become a rule, and nothing is
 /// written until the person says yes.
 pub fn offer_propose_rule(tools: &mut Vec<Tool>) {
@@ -2356,7 +2406,7 @@ pub fn offer_propose_rule(tools: &mut Vec<Tool>) {
 
 /// Add `set_link` to a planner's list (SETLINK-1), beside `propose_rule`.
 ///
-/// Built here rather than in the table because a delegate is never offered it. The one field that
+/// Built here rather than in the table because a delegate cannot call it. The one field that
 /// decides anything is the address, and it is recorded only where it is a word of a line the
 /// person typed, so the planner cannot choose a link the person did not write.
 pub fn offer_set_link(tools: &mut Vec<Tool>) {
@@ -2499,7 +2549,7 @@ fn web_search_schema() -> serde_json::Value {
 
 /// Add `recall` to a planner's list (RECALL-10), beside `remember`.
 ///
-/// Built here rather than in the table for the reason `remember` is: a delegate is never offered
+/// Built here rather than in the table for the reason `remember` is: a delegate cannot call
 /// it, and a description naming a tool that is not on the list sends the planner to a name that is
 /// not there.
 pub fn offer_recall(tools: &mut Vec<Tool>) {

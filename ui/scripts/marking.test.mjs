@@ -300,6 +300,12 @@ const CARDS = {
     // address, so what a program chose to ask for cannot hold markup or a control character.
     why: 'host names and addresses a program asked for, each checked to be one before it was put to a person',
   },
+  // HOOK-11: the plugin wrote its name and every word of the hook.
+  'plugin-hook': {
+    entry: () => t.askedPluginHook({ request: 1, plugin: FORGED_CHROME, moment: 'turn-started', argv: ['sh', FORGED_CHROME], records: true, hidden: 0, hiddenNote: null }),
+    marks: 'class="plugin-hook-name"',
+    alsoMarks: ['class="plugin-hook-argv"', 'class="confirm untrusted plugin-hook"'],
+  },
   'mcp-started': {
     entry: () => t.mcpStarted({ servers: [FORGED_CHROME], confined: false, notes: [FORGED_CHROME] }),
     marks: null,

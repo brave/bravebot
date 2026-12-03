@@ -1080,8 +1080,11 @@ definition for that session in place of the recorded one, and is refused as a fr
 when it matches nothing. A recorded name that matches nothing now does not end the run: it is said,
 with the definition named and that the narrowing is gone, and the session or run goes on as the
 planner's and stops recording the name. A recorded name whose model needs a sign-in is refused, since
-going on would substitute the planner's model. It is refused with `--mode manifest` because a manifest run plans every step before any runs and none of the steps is
-addressed, while a definition is addressed one turn at a time.
+going on would substitute the planner's model. A session resumed on the desktop keeps the recorded
+name and works under it in the same way.
+
+`--agent` is refused with `--mode manifest` because a manifest run plans every step before any runs
+and none of the steps is addressed, while a definition is addressed one turn at a time.
 
 `--model` outranks the definition for the reason in CLI-9: it names the model for this one
 invocation, so a person who gives both flags has said which model this run should use. `/model` in
@@ -1134,15 +1137,18 @@ each by a number and by the word that names it:
   Vertex AI, or for a gateway a provider block names.
 - `chatgpt` signs in to a ChatGPT Plus or Pro account in a browser ([CHATGPT-1](chatgpt-sign-in.md#CHATGPT-1)).
 - `xai` signs in to an xAI SuperGrok subscription with a code entered on any device ([XAI-7](xai-sign-in.md#XAI-7)).
-- `google` signs in to Gemini on Vertex AI with the Google Cloud CLI in a browser, asks for a project where
+- `google` signs in to Gemini on Vertex AI in a browser with an OAuth client the person types at the prompt,
+  or with the Google Cloud CLI where it is installed and no sign-in of bravebot's own is held. The client is
+  asked for only where no CLI is installed, or where a sign-in is held and its client is offered. It asks for a
+  project where
   no block or variable configures the service and records it, and keeps no key ([BACKEND-74](backends.md#BACKEND-74)).
 
 A way that already holds a sign-in says so on its line. For Brave it is that a key is stored. For
 Bedrock it is shown where every account named has a usable session. For a gateway it is the ids keys are stored for, whether or not a block
 names them. For ChatGPT it is that a
 sign-in is stored, and for xAI what `auth status xai` says of it: when the access token expires, and that each
-token is sent to one host alone ([XAI-9](xai-sign-in.md#XAI-9)). For Google it is that the Google Cloud CLI
-gives an access token now, and only where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` names a project
+token is sent to one host alone ([XAI-9](xai-sign-in.md#XAI-9)). For Google it is that a sign-in of bravebot's own is held, or else that the Google Cloud CLI
+gives an access token now, and the CLI only where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` names a project
 that a session signs in with the CLI. The CLI is asked for a token and never for a login or a browser, the
 list waits for it at most five seconds, and it is not started where no such project is configured. The
 credential itself is never printed.
@@ -1666,8 +1672,9 @@ prints one line per sign-in: `brave`, `bedrock` for the default AWS profile or `
   is. For ChatGPT it is the instant the access token expires, and a token past it is still signed in, since
   the next request replaces it ([CHATGPT-11](chatgpt-sign-in.md#CHATGPT-11)). For xAI it is the same instant, and
   that the access token is sent to `api.x.ai` alone and the refresh token to `auth.x.ai` alone
-  ([XAI-9](xai-sign-in.md#XAI-9)). For Google it is that the Google Cloud CLI gives an access token, asked
-  for with `gcloud auth application-default print-access-token`, and never the token or the account.
+  ([XAI-9](xai-sign-in.md#XAI-9)). For Google it is that a sign-in of bravebot's own is held and its file can be read, with the instant
+  the access token expires, or else that the Google Cloud CLI gives an access token, asked
+  for with `gcloud auth application-default print-access-token`, and never the token, the client or the account.
 - **not signed in**, with the way to sign in: no premium key is stored, or this machine has nowhere
   to keep one, the AWS session has lapsed, a gateway has no key, or the Google Cloud CLI gives no token
   (`bravebot auth login google`) or no `google-vertex` block or `GOOGLE_CLOUD_PROJECT` names a project it signs in.
@@ -1709,7 +1716,10 @@ configuration status.
 
 It is allowed in an incognito session, since it writes nothing.
 
-The Google line asks the Google Cloud CLI for a token and never for a login, so it starts no browser, and it
+Where a Google sign-in file is held, whether or not it can be read, `auth status google` lists the row for that
+sign-in alone and does not ask the CLI or list its row, since a turn never uses the CLI then
+([BACKEND-65](backends.md#BACKEND-65)); it exits 0 where that sign-in is usable. Where none is held it lists a
+row saying so, then the CLI row as described next. The Google line asks the Google Cloud CLI for a token and never for a login, so it starts no browser, and it
 asks only where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` names a project with no key that resolves,
 the state in which a turn asks the CLI too ([BACKEND-65](backends.md#BACKEND-65)); with none, no program
 is started. A CLI that does not answer is reported as unusable after the wait. The `gateway google-vertex` line
@@ -1749,6 +1759,8 @@ particular sign-in worked.
 `verified-by: bravebot_cli::auth::the_verdict_asks_all_of_a_named_way_and_any_of_the_rest`
 `verified-by: bravebot_cli::auth::a_lapsed_aws_session_is_not_signed_in_and_a_missing_cli_is_unusable`
 `verified-by: bravebot_cli::running::auth_status_google_asks_the_cli_for_a_token_without_signing_in`
+`verified-by: bravebot_cli::google_sign_in::status_reports_the_held_sign_in_and_logout_removes_it`
+`verified-by: bravebot_agent::accounts::a_held_google_sign_in_is_listed_without_the_cli_row`
 `verified-by: bravebot_cli::auth::a_google_line_is_a_fixed_sentence_naming_the_remedy_and_nothing_the_cli_wrote`
 `verified-by: bravebot_agent::accounts::the_google_cloud_sign_in_stands_as_the_cli_answers_and_only_where_a_turn_asks_it`
 `verified-by: bravebot_agent::accounts::a_google_cloud_cli_that_never_answers_is_reported_as_timed_out_and_one_that_does_as_it_did`
@@ -1768,7 +1780,12 @@ line, to stdout as each of these happens, in the order they happen:
   gives them for each entry of `refusals`;
 - the run's cumulative token usage changes, which is when a model request finishes: `event` is
   `usage`, with `tokens` holding the counts CLI-12 gives under that name. A report that leaves the
-  counts as they were is not an event.
+  counts as they were is not an event. The event of a finished model request also holds `request`,
+  an object of that request's own `input` (the prompt it sent, the cache read and written figures
+  included), `output`, `cache_read` and `cache_written`, and `delegate_depth` where a delegate made
+  the request (1 for one the turn spawned); `tokens` stays the cumulative counts. A request that
+  leaves the cumulative counts unchanged, such as all-zero usage from a backend that reports none,
+  produces no usage event, so the requests the stream holds are the ones that moved the totals.
 
 The last line is the result object of CLI-12, byte for byte what `--json` writes for the same run.
 A run given `--input-format lines` runs several turns and writes one result object for each, after
@@ -1793,6 +1810,8 @@ A separate flag rather than a change to `--json`, because a caller written again
 would otherwise receive several lines it never expected.
 
 `verified-by: bravebot_cli::running::a_stream_writes_each_event_as_it_happens_and_ends_on_the_result_object`
+`verified-by: bravebot_cli::progress::each_request_usage_event_carries_that_requests_own_figures_and_not_the_cumulative_ones`
+`verified-by: bravebot_agent::turn::each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figures`
 `verified-by: bravebot_cli::running::a_streamed_run_that_stops_before_the_turn_writes_only_the_result_object`
 `verified-by: bravebot_cli::json::an_event_carries_the_fields_the_result_object_carries_for_the_same_thing`
 `verified-by: bravebot_cli::json::a_refusal_is_streamed_when_the_gate_takes_it`
@@ -1892,7 +1911,9 @@ removed. The names are those of the tools a turn is offered, and `advisor`.
 The flags only remove. A tool the settings, a definition or a delegate's kind already removed is not
 offered, whatever the flag names. A call to a tool taken away is answered as a name nobody offered
 is, whoever asks and whatever permission mode is in force, so `--dangerously-skip-permissions` does
-not bring one back. The description of `read_git` does not send the planner to `run` where it is gone. `--tools`
+not bring one back. A delegate is sent its parent's tool list, which the flags already limited, and a
+call of its own to a tool taken away is refused by name as one its kind may not call
+([DELEGATE-35](delegation.md#DELEGATE-35)). The description of `read_git` does not send the planner to `run` where it is gone. `--tools`
 offers no tool of an MCP server, and no question about a server's tool list is put to the person.
 
 Both are taken out of the arguments before anything dispatches on them. `--tools` is refused, with
@@ -2416,6 +2437,7 @@ that broke, and from one that found nothing to connect to.
   turn of a run without the flag.
 
 `verified-by: bravebot_cli::running::a_goal_run_sends_the_work_back_until_the_judge_says_met`
+`verified-by: bravebot_cli::running::each_planner_request_of_a_goal_run_extends_the_one_before_it`
 `verified-by: bravebot_cli::running::a_goal_met_the_first_time_sends_nothing_back`
 `verified-by: bravebot_cli::running::a_goal_never_met_stops_after_ten_rounds_on_its_own_status`
 `verified-by: bravebot_cli::running::a_goal_the_judge_cannot_settle_ends_the_run_without_sending_the_work_back`

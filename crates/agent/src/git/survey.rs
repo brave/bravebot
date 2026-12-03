@@ -14,7 +14,8 @@ use super::{Declined, Query};
 /// covers what the ref store and the object finder read: `HEAD`, the configuration, `packed-refs`,
 /// `shallow`, the pseudo refs at the top (`FETCH_HEAD`, `ORIG_HEAD`) a revision may name, every
 /// file under `refs` a ref name can reach, and the loose objects and paired packs under `objects`.
-/// A status reads the `index`, `info/exclude` and `info/attributes` as well. A name is matched as a
+/// A status reads the `index`, `info/exclude` and `info/attributes` as well, and a list of stashes
+/// `logs/refs/stash`. A name is matched as a
 /// file system that ignores case would open it, and listed as the reader spells it.
 pub fn survey(git_dir: &Path, query: Query, deadline: Instant) -> Result<Vec<PathBuf>, Declined> {
     let meta = match std::fs::symlink_metadata(git_dir) {
@@ -102,6 +103,24 @@ pub fn survey(git_dir: &Path, query: Query, deadline: Instant) -> Result<Vec<Pat
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(Declined::Unreadable),
+        }
+    }
+
+    // The stash's reflog is the one file under `logs` a read opens, and only a list of stashes
+    // opens it (GIT-18). Named exactly, and refused where any part of the path is a link, so a
+    // stage cannot point the reader at another file through it.
+    if query == Query::Stashes {
+        let mut at = git_dir.to_path_buf();
+        for part in ["logs", "refs", "stash"] {
+            at.push(part);
+            match std::fs::symlink_metadata(&at) {
+                Ok(meta) if meta.file_type().is_symlink() => return Err(Declined::Linked),
+                Ok(meta) if part == "stash" && meta.is_file() => files.push(at.clone()),
+                Ok(meta) if part != "stash" && meta.is_dir() => continue,
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(_) => return Err(Declined::Unreadable),
+            }
         }
     }
 

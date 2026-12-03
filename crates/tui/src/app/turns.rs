@@ -1460,7 +1460,7 @@ pub(super) fn the_turn_task(
     file_authority: &bravebot_core::file_authority::FileAuthority,
     prompt: &str,
     wrote: Wrote,
-    addressed: Option<&crate::state::Addressed>,
+    addressed: Option<&bravebot_agent::standing_definition::Addressed>,
 ) -> TurnTask {
     // Whether a wait this turn asks for would become a later look at this line, which decides
     // whether it is offered a way to ask for one. Read here for the reason `arming` is: only the
@@ -1832,7 +1832,7 @@ pub(super) struct Occupied {
 pub(super) struct Line<'a> {
     pub(super) text: &'a str,
     // The definition a person's `/agent` line addressed, which `text` does not carry.
-    pub(super) addressed: Option<&'a crate::state::Addressed>,
+    pub(super) addressed: Option<&'a bravebot_agent::standing_definition::Addressed>,
     // Whether the turn was offered a later look at this line before it ran ([`will_look_again`]).
     pub(super) offered_a_later_look: bool,
 }
@@ -1843,7 +1843,10 @@ impl Line<'_> {
     ///
     /// Only the task where the name is the session's standing definition, because Enter on the task
     /// already addresses it, and a line naming it again would look like a second definition.
-    pub(super) fn as_typed(&self, standing: Option<&crate::state::Addressed>) -> String {
+    pub(super) fn as_typed(
+        &self,
+        standing: Option<&bravebot_agent::standing_definition::Addressed>,
+    ) -> String {
         match self.addressed {
             Some(addressed) if standing.is_none_or(|standing| standing.name != addressed.name) => {
                 format!("{AGENT_COMMAND} {} {}", addressed.name, self.text)

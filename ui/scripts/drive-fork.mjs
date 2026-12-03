@@ -15,7 +15,7 @@
 // with the click added, because here the item is the thing being tested.
 import { mkdirSync, existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { checker, launchLive, COMPOSER_INPUT, ASSISTANT_BUBBLE, SHOTS_DIR } from './drive-support.mjs'
+import { checker, launchLive, COMPOSER_INPUT, ASSISTANT_BUBBLE, SHOTS_DIR, USER_BUBBLE } from './drive-support.mjs'
 
 const OUT = SHOTS_DIR
 mkdirSync(OUT, { recursive: true })
@@ -94,10 +94,10 @@ const popped = () => app.evaluate(() => globalThis.__pops.at(-1) ?? [])
 
 await page.locator('.session').filter({ hasText: parent.title }).first().click()
 await page.waitForTimeout(1200)
-check(await page.locator('.bubble.user').first().isVisible(), 'the session opens with its prompts')
+check(await page.locator(USER_BUBBLE).first().isVisible(), 'the session opens with its prompts')
 
 // --- what a right-click offers -----------------------------------------------------------
-await page.locator('.bubble.user').first().click({ button: 'right' })
+await page.locator(USER_BUBBLE).first().click({ button: 'right' })
 await page.waitForTimeout(350)
 let ids = (await popped()).map((i) => i.id)
 check(
@@ -158,24 +158,22 @@ writeFileSync(
 // computed style directly.
 const forkOpacity = (nth) =>
   page.evaluate(
-    (index) =>
-      getComputedStyle(
-        document.querySelectorAll('.bubble.user')[index]?.querySelector('.fork-here'),
-      ).opacity,
-    nth,
+    ({ index, selector }) =>
+      getComputedStyle(document.querySelectorAll(selector)[index]?.querySelector('.fork-here')).opacity,
+    { index: nth, selector: USER_BUBBLE },
   )
 
-check((await page.locator('.bubble.user .fork-here').count()) > 0, 'every prompt carries a fork')
+check((await page.locator(`${USER_BUBBLE} .fork-here`).count()) > 0, 'every prompt carries a fork')
 check(
   (await page.locator(`${ASSISTANT_BUBBLE} .fork-here`).count()) === 0,
   'and nothing else does — a reply is not a place a fork can be cut',
 )
 check(Number(await forkOpacity(0)) === 0, 'it stays out of the way until the row is under the pointer')
-await page.locator('.bubble.user').first().hover()
+await page.locator(USER_BUBBLE).first().hover()
 await page.waitForTimeout(250)
 check(Number(await forkOpacity(0)) === 1, 'and appears when it is')
 check(
-  (await page.locator('.bubble.user .fork-here').first().getAttribute('aria-label')) ===
+  (await page.locator(`${USER_BUBBLE} .fork-here`).first().getAttribute('aria-label')) ===
     'Fork from here',
   'and says what it is to a reader who cannot see it',
 )
@@ -189,8 +187,8 @@ await page.screenshot({ path: `${OUT}/19-fork-hover.png` })
 // The button sits outside the bubble it belongs to, which is only safe because it is a DOM
 // child of it: hover follows the tree, not the geometry, so reaching for it does not dismiss
 // it. Clicking it here is what holds that.
-await page.locator('.bubble.user').nth(1).hover()
-await page.locator('.bubble.user').nth(1).locator('.fork-here').click()
+await page.locator(USER_BUBBLE).nth(1).hover()
+await page.locator(USER_BUBBLE).nth(1).locator('.fork-here').click()
 await page.waitForTimeout(1200)
 
 check(
@@ -203,7 +201,7 @@ check(
   'and names the session it came out of',
 )
 check(
-  (await page.locator('.bubble.user').count()) === 1,
+  (await page.locator(USER_BUBBLE).count()) === 1,
   'the fork holds what was said before that prompt and nothing after it',
 )
 await page.screenshot({ path: `${OUT}/17-fork.png` })
@@ -259,7 +257,7 @@ await page.locator('.fork-banner .link').click()
 // Under the mark's own lifetime, so the assertions below — and the shot — see it up.
 await page.waitForTimeout(900)
 check(
-  (await page.locator('.bubble.user').count()) === prompts.length,
+  (await page.locator(USER_BUBBLE).count()) === prompts.length,
   'the banner opens the session it came from, whole',
 )
 check(
@@ -270,7 +268,7 @@ await page.screenshot({ path: `${OUT}/18-fork-parent.png` })
 // The bubble's own text and not everything inside it: the fork it offers on hover lives in
 // there too, and `textContent` would carry that glyph along with the prompt.
 const landedOn = await page
-  .locator('.entry-hit.focused .bubble.user')
+  .locator(`.entry-hit.focused ${USER_BUBBLE}`)
   .evaluate((el) => el.firstChild?.textContent ?? '')
 check(
   landedOn.trim() === prompts[1].text.trim(),

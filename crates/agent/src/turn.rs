@@ -47,9 +47,13 @@ mod task;
 
 pub use hooked::Hooked;
 pub(crate) use hooked::trouble_sentences;
-use hooked::{fire_checkout_made, fire_hooks, say_prompt_notices, say_stopped_plugins};
+use hooked::{
+    fire_checkout_made, fire_hooks, fire_turn_moment, say_prompt_notices, say_stopped_plugins,
+};
+#[cfg(test)]
 pub(crate) use prompts::PLANNING;
-use prompts::{FOR_A_PERSON, KEPT_FACTS, KEPT_FACTS_END, OPENING};
+pub(crate) use prompts::planning;
+use prompts::{KEPT_FACTS, KEPT_FACTS_END, OPENING, for_a_person};
 pub use result::*;
 pub use task::*;
 
@@ -261,20 +265,20 @@ const EXPANDED_LINES: usize = 500;
 ///
 /// Far enough back to cover what somebody opens a run to ask about, and bounded because a program
 /// can print without end and these are held in memory for a person who may never look.
-const KEPT_LINES: usize = 2000;
+pub(crate) const KEPT_LINES: usize = 2000;
 
 /// How wide a kept line may be before it is cut.
 ///
 /// Wider than a preview, since this is the view somebody opened to read the thing, and still
 /// bounded: a program printing one line of a million characters must not become a million-cell
 /// row.
-const KEPT_WIDTH: usize = 400;
+pub(crate) const KEPT_WIDTH: usize = 400;
 
 /// The first `cap` lines of `content`, or the last, each cut to `width`, released for a screen.
 ///
 /// One release for the whole shaping, so the trail records that content was released once rather
 /// than leaving it implicit in a loop.
-fn released_lines<S: Sink>(
+pub(crate) fn released_lines<S: Sink>(
     policy: &mut Policy<'_, S>,
     tool: &str,
     content: &Labelled<String>,
@@ -619,6 +623,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             found: Vec::new(),
             delegated: false,
             confined_to: None,
+            delegate: None,
             offered: None,
             servers: None,
             mcp: None,
@@ -989,6 +994,25 @@ fn adopt_and_say<R: Reporter + ?Sized>(
             .model
             .clone()
             .map(|written| (skill.to_string(), written));
+    }
+}
+
+/// Notice naming unlisted skills, suggesting `search_skills` only where it is offered (TOOL-6).
+fn skills_overview_notice(others: &[&str], search_skills_offered: bool) -> String {
+    let count = tools::tally(others.len(), "skill", "skills");
+    let is_are = if others.len() == 1 { "is" } else { "are" };
+    if search_skills_offered {
+        format!(
+            "{count}, of your own or the project's, {is_are} not listed above: {}. Call \
+             search_skills with a word or phrase if one of these, or something else, might \
+             apply to this task.",
+            others.join(", ")
+        )
+    } else {
+        format!(
+            "{count}, of your own or the project's, {is_are} not listed above: {}.",
+            others.join(", ")
+        )
     }
 }
 
@@ -1813,8 +1837,10 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 // The whole of what the delegate cost is the turn's spend. Only what its own budget
                 // counted is added to what this run's budget counts (DELEGATE-29).
                 account.add_unbudgeted(delegated.usage);
-                account.budgeted_tokens += delegated.budgeted_tokens;
-                account.requests += delegated.requests;
+                account.budgeted_tokens = account
+                    .budgeted_tokens
+                    .saturating_add(delegated.budgeted_tokens);
+                account.requests = account.requests.saturating_add(delegated.requests);
 
                 let kind = delegated.kind;
                 let rounds = ran.map_or(0, |(_, rounds)| rounds);
@@ -2306,6 +2332,7 @@ fn reads_that_run_together(
     repeats: &crate::repeated_call::Repeats,
     confined_to: Option<&[String]>,
     offered: Option<&[bravebot_aichat::protocol::Tool]>,
+    delegate: Option<tools::DelegateCall<'_>>,
     hooks: &bravebot_config::hooks::Hooks,
     plugin_hooks: &crate::plugin_hooks::PluginHooks,
 ) -> usize {
@@ -2314,7 +2341,7 @@ fn reads_that_run_together(
     for call in calls {
         // A `job_output` wait that the hold lets through (TURN-9) is never a read-ahead call, so
         // the loop has already stopped at it before `is_held` is asked, and the two agree.
-        if !tools::can_read_ahead(call, confined_to, offered)
+        if !tools::can_read_ahead(call, confined_to, offered, delegate)
             || hooks
                 .firing(
                     bravebot_config::hooks::Moment::ToolFinished,
@@ -2457,26 +2484,19 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
             }
         })));
     }
-    let began = match own {
-        true => fire_hooks(
-            &plugin_hooks.joined_with(
-                &hooks,
-                bravebot_config::hooks::Moment::TurnStarted,
-                None,
-                hook_answers,
-                &mut *confirmer,
-            ),
-            bravebot_config::hooks::Moment::TurnStarted,
-            None,
-            workspace,
-            reporter,
-            Some(cancel),
-        ),
-        false => Vec::new(),
-    };
-    // A plugin whose directory no longer matches its record, found while the hooks above were
-    // considered, is named once in a session (PLUGIN-7).
-    let began = [began, say_stopped_plugins(hook_answers, reporter)].concat();
+    // A plugin whose directory no longer matches its record, found while the hooks were
+    // considered, is named after them and once in a session (PLUGIN-7).
+    let began = fire_turn_moment(
+        own,
+        bravebot_config::hooks::Moment::TurnStarted,
+        &hooks,
+        &plugin_hooks,
+        hook_answers,
+        confirmer,
+        workspace,
+        reporter,
+        Some(cancel),
+    );
 
     // The driver has written a checkout for this delegate and nothing has run in it: the moment a
     // person's setup command is for (HOOK-2). A delegate that shares its parent's checkout is not
@@ -2548,26 +2568,19 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
         fired.extend(say_prompt_notices(&prompt_notices, reporter));
     }
 
-    let ended = match own {
-        true => fire_hooks(
-            &plugin_hooks.joined_with(
-                &hooks,
-                bravebot_config::hooks::Moment::TurnFinished,
-                None,
-                hook_answers,
-                &mut *confirmer,
-            ),
-            bravebot_config::hooks::Moment::TurnFinished,
-            None,
-            workspace,
-            reporter,
-            // Fired after a cancel by design, so the cancel that ended the turn does not reach it
-            // and it runs to its bound (HOOK-2, HOOK-7).
-            None,
-        ),
-        false => Vec::new(),
-    };
-    let ended = [ended, say_stopped_plugins(hook_answers, reporter)].concat();
+    let ended = fire_turn_moment(
+        own,
+        bravebot_config::hooks::Moment::TurnFinished,
+        &hooks,
+        &plugin_hooks,
+        hook_answers,
+        confirmer,
+        workspace,
+        reporter,
+        // Fired after a cancel by design, so the cancel that ended the turn does not reach it
+        // and it runs to its bound (HOOK-2, HOOK-7).
+        None,
+    );
 
     // The rounds' sentences alone, for the caller that asked: the two ends of the turn never fire
     // for a delegate, so what its calls fired and what its checkout's setup said are the whole of
@@ -3159,6 +3172,7 @@ where
     // Built once and put in front of every round of this turn. Nothing here is stored in the
     // conversation, so a session running many turns holds one copy of AGENTS.md rather than one
     // per turn.
+    conversation.set_load_skill_offered(beside_skills.holds(tools::Named::LoadSkill));
     let mut preamble = crate::preamble::compose_in(
         policy,
         sources,
@@ -3172,6 +3186,7 @@ where
         task.working_towards.as_deref(),
         &task.attribution,
         task.system_prompts.appending.as_deref(),
+        beside_skills,
     );
     if let Some(rooted) = rooted {
         policy.exchange_file_authority(rooted);
@@ -3215,6 +3230,9 @@ where
             return Err(TurnError::Precommit(denial.to_string()));
         }
     };
+    // What a delegate sharing its parent's list may call of it, so each decision below about what
+    // the run holds is made from its own kind and not from the parent's list.
+    let reach = reachable_by_delegate(task, &delegates, workspace, &offered);
 
     // Every built-in outside the fixed core list is held back and offered by name under
     // `load_tool` (TOOL-8). Decided here, before anything is written from the list, so the
@@ -3252,7 +3270,7 @@ where
             .then(|| "propose_plan".to_string()),
     )
     .collect();
-    let mut deferred = match task.every_tool_in_full {
+    let mut deferred = match task.every_tool_in_full || task.inherited.is_some() {
         true => tools::Deferred::default(),
         false => tools::Deferred::split(&mut offered, &named_in_full),
     };
@@ -3263,19 +3281,24 @@ where
     // mode is read once, so the description and the record of what the planner has been told are of
     // the same one; a mode chosen later in the turn is told to the planner as it is chosen
     // (SANDBOX-22).
+    // A delegate that inherited its parent's list sends it as it was, so none of the sections below
+    // is written into it again (DELEGATE-35).
+    let sections = task.inherited.is_none();
     let sandbox_at_start = task.sandbox.get();
-    tools::state_confinement(
-        &mut offered,
-        task.confine_runs,
-        sandbox_at_start,
-        tools::requests_are_accepted(
+    if sections {
+        tools::state_confinement(
+            &mut offered,
             task.confine_runs,
             sandbox_at_start,
-            tools::workspace_is_trusted(policy, workspace),
-        ) && task.permission_mode.answers_requests(),
-        task.permission_mode.nobody_to_ask(),
-    );
-    tools::state_withheld_variables(&mut offered);
+            tools::requests_are_accepted(
+                task.confine_runs,
+                sandbox_at_start,
+                tools::workspace_is_trusted(policy, workspace),
+            ) && task.permission_mode.answers_requests(),
+            task.permission_mode.nobody_to_ask(),
+        );
+        tools::state_withheld_variables(&mut offered);
+    }
 
     // Who answers a read of what a run printed: nobody in a bypass with no screening, a check's
     // word wherever screening is asked for, and a person elsewhere. The first two hold only in a
@@ -3283,31 +3306,32 @@ where
     // `read` to make a round early, and making one would widen what it was confined to, and it
     // has no tool to be pointed at. The mode is read once for each answer and asked again
     // wherever it is used, since the person can leave bypassing while the turn runs.
-    let offers_read_output = offered
-        .iter()
-        .any(|tool| tool.function.name == "read_output");
+    let offers_read_output = offered_names(held_tools(&reach, &offered), "read_output");
     // The same for `vet_content`: it decides whether `fetch_url` and a server's tools are offered
     // a `read` argument, and who answers one.
-    let offers_vet_content = offered_names(&offered, "vet_content");
+    let offers_vet_content = offered_names(held_tools(&reach, &offered), "vet_content");
 
     // A reference sends its holder to `vet_content`, `spawn_processor`, `write_file` and
     // `read_output` only where the list holds them, and so do the descriptions of the tools that
-    // name others. A delegate is never offered the first and a reader the third, and a
+    // name others. A delegate cannot call the first and a reader the third, and a
     // definition's tools line or the command line can leave any of them out of a turn's.
-    let processors = crate::delegate::Processors::of(offered_names(&offered, "spawn_processor"));
+    let processors = crate::delegate::Processors::of(offered_names(
+        held_tools(&reach, &offered),
+        "spawn_processor",
+    ));
     if !offers_vet_content {
         policy.without_vetting();
     }
-    if !offered_names(&offered, "spawn_processor") {
+    if !offered_names(held_tools(&reach, &offered), "spawn_processor") {
         policy.without_spawning();
     }
-    if !offered_names(&offered, "write_file") {
+    if !offered_names(held_tools(&reach, &offered), "write_file") {
         policy.without_writing();
     }
-    if !offered_names(&offered, "run") {
+    if !offered_names(held_tools(&reach, &offered), "run") {
         policy.without_running();
     }
-    if !offered_names(&offered, "read_file") {
+    if !offered_names(held_tools(&reach, &offered), "read_file") {
         policy.without_reading_files();
     }
     if task.permission_mode.nobody_to_ask() {
@@ -3322,19 +3346,25 @@ where
     if !offers_read_output {
         policy.without_reading();
     }
-    tools::state_what_is_beside(&mut offered);
+    if sections {
+        tools::state_what_is_beside(&mut offered);
+    }
     deferred.state_what_is_beside(&offered);
-    tools::state_what_is_held(&mut offered, &deferred.names());
+    if sections {
+        tools::state_what_is_held(&mut offered, &deferred.names());
+    }
     // `run` sends a request to watch something to the built-in skill `watching` (RUN-18); a turn
     // whose catalogue lacks it, or holds a skill of the person's or the project's under that name in
     // its place, or that is offered no `load_skill`, is told the paragraph instead. Decided from
     // where the catalogue's entry came from, which discovery set, and never from its text.
-    tools::state_watching_route(
-        &mut offered,
-        catalogue
-            .get(crate::skills::WATCHING_SKILL)
-            .is_some_and(|skill| skill.source == crate::skills::Source::BuiltIn),
-    );
+    if sections {
+        tools::state_watching_route(
+            &mut offered,
+            catalogue
+                .get(crate::skills::WATCHING_SKILL)
+                .is_some_and(|skill| skill.source == crate::skills::Source::BuiltIn),
+        );
+    }
 
     let setup::ModelForTheTurn {
         pinned_by,
@@ -3376,9 +3406,16 @@ where
         &kept_facts,
         offers_vet_content,
         processors,
+        tools::Beside::on(&offered),
         memory,
     );
     let system_text = system.text();
+    let delegate_memory = task
+        .delegate
+        .as_ref()
+        .filter(|_| task.inherited.is_some())
+        .map(|spec| memory(spec.keeps_memory(), spec.definition()))
+        .unwrap_or_default();
 
     // Read context files. Paths come from precommitted routing, so a path is trusted by
     // construction and the read gate can only pass for files the user named.
@@ -3404,7 +3441,7 @@ where
             crate::memory::vouch_for_named(policy, workspace, &path);
         }
         let contents = workspace
-            .read(policy, &Labelled::trusted(path.clone()))
+            .read_mentioned_text(policy, &Labelled::trusted(path.clone()))
             .map_err(|cause| TurnError::of_a_named_read(&path, cause))?;
         admit_context_file(policy, conversation, &path, &contents)?;
     }
@@ -3496,6 +3533,61 @@ where
                 );
             }
         }
+    }
+
+    // A delegate that shares its parent's system prompt and tool list is told its kind, its
+    // limits and the tools it cannot call in a message of the driver's, ahead of its task. A
+    // message of its own, so the task's words keep the label they are pushed with. The names are
+    // found from the inputs the dispatch refusal uses, including whether a call to `load_tool`
+    // loads anything, which depends on the delegate's own server offer. That offer is settled
+    // here for a delegate, which asks nobody anything to do it, and the rounds use it as it is.
+    let delegate_servers = task.delegate.as_ref().map(|_| {
+        setup::settle_servers(
+            inputs,
+            addressed.as_ref(),
+            policy,
+            confirmer,
+            reporter,
+            &mut None,
+            &mut notices,
+            offers_vet_content,
+        )
+    });
+    if let (Some(spec), Some(_)) = (&task.delegate, &task.inherited) {
+        let may_delegate = setup::delegate_may_delegate(spec, &delegates);
+        let in_checkout = workspace.checkout().is_some();
+        let own_offer = delegate_servers
+            .as_ref()
+            .and_then(|settled| settled.as_ref())
+            .map(|(offer, _)| offer);
+        let cannot_call: Vec<String> = offered
+            .iter()
+            .map(|tool| tool.function.name.clone())
+            .filter(|name| {
+                !tools::loads_a_tool(name, Some(&deferred), own_offer)
+                    && !tools::delegate_may_call(
+                        name,
+                        spec.capabilities(),
+                        spec.tools(),
+                        may_delegate,
+                        in_checkout,
+                    )
+            })
+            .collect();
+        conversation.push_composed_from(
+            Message::user(crate::delegate::brief_for(
+                spec.capabilities(),
+                spec.prompt(),
+                &delegate_memory,
+                may_delegate,
+                processors,
+                spec.budget().is_some(),
+                &cannot_call,
+            )),
+            Composed::Written,
+            Provenance::Driver,
+        );
+        conversation.brief_given();
     }
 
     // The prompt and what came with it are one message, because that is what the user did: they
@@ -3707,14 +3799,10 @@ where
     if !conversation.skills_overview_said() {
         let others = catalogue.other_skill_names();
         if !others.is_empty() {
-            let count = tools::tally(others.len(), "skill", "skills");
-            let is_are = if others.len() == 1 { "is" } else { "are" };
             conversation.push_composed(
-                Message::user(format!(
-                    "{count}, of your own or the project's, {is_are} not listed above: {}. \
-                     Call search_skills with a word or phrase if one of these, or something \
-                     else, might apply to this task.",
-                    others.join(", ")
+                Message::user(skills_overview_notice(
+                    &others,
+                    beside_skills.holds(tools::Named::SearchSkills),
                 )),
                 Composed::Notice,
             );
@@ -3748,23 +3836,29 @@ where
     let mut subscription = premium_key.map(crate::shared::Spending::new);
 
     // The lists of the servers this session reached, settled for this turn (SERVERS-8).
+    // A delegate's was settled before its brief, which needed to know whether it is deferred.
     //
     // The questions this puts to the person are waiting on them, so they are timed and charged
     // to the stalled figure the way a plan run charges the same wait (MANIFEST-15). A run holding
     // no server puts none and adds nothing. A delegate holding a server is offered a list already
     // settled, so it puts none either, and its figure is the usage alone.
-    let mut waiting = crate::confirm::Timed::new(confirmer);
-    let mcp = setup::settle_servers(
-        inputs,
-        addressed.as_ref(),
-        policy,
-        &mut waiting,
-        reporter,
-        &mut subscription,
-        &mut notices,
-        offers_vet_content,
-    );
-    let settled_wait = waiting.waited();
+    let (mcp, settled_wait) = match delegate_servers {
+        Some(settled) => (settled, std::time::Duration::ZERO),
+        None => {
+            let mut waiting = crate::confirm::Timed::new(confirmer);
+            let mcp = setup::settle_servers(
+                inputs,
+                addressed.as_ref(),
+                policy,
+                &mut waiting,
+                reporter,
+                &mut subscription,
+                &mut notices,
+                offers_vet_content,
+            );
+            (mcp, waiting.waited())
+        }
+    };
     // What checking the servers' lists spent is this turn's, since this turn is what asked.
     let mut account = crate::outcome::Spent {
         context_tokens: conversation.last_request_tokens(),
@@ -3788,7 +3882,7 @@ where
             ..account
         });
     }
-    if let Some((offer, _)) = &mcp {
+    if let Some((offer, _)) = mcp.as_ref().filter(|_| sections) {
         offered.extend(offer.functions());
     }
     // One loader for the built-ins held back and the server tools offered by name (TOOL-8,
@@ -3799,7 +3893,7 @@ where
         .filter(|(offer, _)| offer.is_deferred())
         .map(|(offer, _)| offer.unloaded())
         .unwrap_or_default();
-    if deferred.holds_any() || !servers_unloaded.is_empty() {
+    if sections && (deferred.holds_any() || !servers_unloaded.is_empty()) {
         tools::offer_tool_loader(&mut offered, &deferred.names(), &servers_unloaded);
     }
 
@@ -3810,16 +3904,16 @@ where
     // `--tools` offers in full what it names, so the answer is the same after a load. A server's
     // tool loaded later is never one of these. The mode can change while the turn runs, and is
     // read where the nudge is decided.
-    let may_write = tools::offer_writes(&offered);
-    let may_run = tools::offer_runs(&offered);
+    let may_write = tools::offer_writes(held_tools(&reach, &offered));
+    let may_run = tools::offer_runs(held_tools(&reach, &offered));
     // The same question in the form the refusals read it in: a tool that will not answer may say
     // to use `run` only where this turn has one to use.
-    let running = tools::Running::on(&offered);
+    let running = tools::Running::on(held_tools(&reach, &offered));
     // Which of the tools that results and refusals name this turn's list holds, so none of that
     // text names one the list lacks (TOOL-6). What the turn holds back for `load_tool` is named
     // only beside `load_tool`, in a result whose situation is the held tool's (TOOL-8). Kept on
     // the rounds' state, since a load moves a tool from the second set to the first.
-    let beside = tools::Beside::on(&offered).with_loadable(&deferred.names());
+    let beside = tools::Beside::on(held_tools(&reach, &offered)).with_loadable(&deferred.names());
     // The pipelines this turn leaves running. Held here so they end here: dropping this kills
     // whatever is still going, which is what keeps a background job from outliving the turn that
     // started it and becoming an effect nobody is watching.
@@ -4075,23 +4169,71 @@ fn offered_names(offered: &[bravebot_aichat::protocol::Tool], name: &str) -> boo
     offered.iter().any(|tool| tool.function.name == name)
 }
 
+/// The tools of a delegate that shares its parent's list which its own kind may call, found from
+/// the same fixed inputs the dispatch refusal uses ([`tools::delegate_may_call`]), or `None` for
+/// any other turn, whose list is what it can call.
+fn reachable_by_delegate(
+    task: &Task,
+    delegates: &bravebot_core::delegate::Definitions,
+    workspace: &Workspace,
+    offered: &[bravebot_aichat::protocol::Tool],
+) -> Option<Vec<bravebot_aichat::protocol::Tool>> {
+    let spec = task.delegate.as_ref()?;
+    task.inherited.as_ref()?;
+    let may_delegate = setup::delegate_may_delegate(spec, delegates);
+    let in_checkout = workspace.checkout().is_some();
+    Some(
+        offered
+            .iter()
+            .filter(|tool| {
+                tools::delegate_may_call(
+                    &tool.function.name,
+                    spec.capabilities(),
+                    spec.tools(),
+                    may_delegate,
+                    in_checkout,
+                )
+            })
+            .cloned()
+            .collect(),
+    )
+}
+
+/// What a decision about the tools a run holds reads: the list a delegate may call where it shares
+/// its parent's list, and the offered list otherwise.
+fn held_tools<'a>(
+    reach: &'a Option<Vec<bravebot_aichat::protocol::Tool>>,
+    offered: &'a [bravebot_aichat::protocol::Tool],
+) -> &'a [bravebot_aichat::protocol::Tool] {
+    reach.as_deref().unwrap_or(offered)
+}
+
 /// Who holds a picture this run has just been handed, for the rows its person is shown about it.
 ///
 /// Decided from whether the run is a delegate and from the tools it was offered, which are the
 /// driver's own, and from nothing the picture holds. The rows can say only what those tools can do
-/// about looking at the picture: a delegate is never offered `vet_content`, and a turn addressed to
+/// about looking at the picture: a delegate cannot call `vet_content`, and a turn addressed to
 /// a definition or limited by the command line may be offered neither it nor `write_file`.
 fn holder_of_a_picture(
     task: &Task,
     offered: &[bravebot_aichat::protocol::Tool],
 ) -> crate::report::Holder {
     let writes = offered_names(offered, "write_file");
-    match task.delegate {
+    match &task.delegate {
         None => crate::report::Holder::Session {
             vets: offered_names(offered, "vet_content"),
             writes,
         },
-        Some(_) => crate::report::Holder::Delegate { writes },
+        Some(spec) => crate::report::Holder::Delegate {
+            writes: writes
+                && tools::delegate_may_call(
+                    "write_file",
+                    spec.capabilities(),
+                    spec.tools(),
+                    false,
+                    false,
+                ),
+        },
     }
 }
 
@@ -4257,7 +4399,7 @@ where
                 // Prose is being read as it arrives, until the model starts a call: the sentence
                 // before a call is over by then, and what the person is waiting on is the call.
                 cuttable.note(progress.prose && progress.calling.is_none());
-                reporter.output_tokens(written_before + round_shown);
+                reporter.output_tokens(written_before.saturating_add(round_shown));
                 // Straight through to the screen. Sent whether or not there is anything in it:
                 // asking would be a question about untrusted text, and the interface is the side
                 // allowed to ask that one.
@@ -4287,7 +4429,7 @@ where
         // is news either way, and nothing is said unless one was (CHATGPT-7).
         crate::chatgpt::say_an_unsaved_renewal(reporter);
         crate::xai::say_an_unsaved_renewal(reporter);
-        state.shown_before = written_before + round_shown;
+        state.shown_before = written_before.saturating_add(round_shown);
         // Retries included, because a round that had to reconnect really did keep the turn waiting
         // that long. The count is what the turn spent, not what the endpoint would have taken had
         // the connection held.
@@ -4464,11 +4606,21 @@ where
             // is read at once. The calls before it have finished and the ones after it have
             // not started, so this is the only place the run can be told apart from the rest.
             if index >= examined {
+                let may_delegate = task
+                    .delegate
+                    .as_ref()
+                    .is_some_and(|spec| setup::delegate_may_delegate(spec, policy.delegates()));
                 let reads = reads_that_run_together(
                     &completion.calls[index..],
                     &state.repeats,
                     task.confined_to(addressed.as_ref()),
                     Some(&state.offered),
+                    task.delegate.as_ref().map(|spec| tools::DelegateCall {
+                        capabilities: spec.capabilities(),
+                        may_delegate,
+                        in_checkout: workspace.checkout().is_some(),
+                        kind: spec.kind().as_str(),
+                    }),
                     hooks,
                     plugin_hooks,
                 );
@@ -4553,6 +4705,10 @@ where
                 false => Vec::new(),
             };
             let (quarantine, reads) = conversation.for_a_tool();
+            let delegate_may_delegate = task
+                .delegate
+                .as_ref()
+                .is_some_and(|spec| setup::delegate_may_delegate(spec, policy.delegates()));
             // Used only while the context is what it was when the read ran. A call after one
             // whose result the planner was shown runs under the context that result left, and
             // the read was taken under the one before it.
@@ -4575,6 +4731,7 @@ where
                         &request.messages,
                         &typed,
                         &arrival,
+                        delegate_may_delegate,
                     ),
                     &mut asking,
                     reporter,
@@ -4602,6 +4759,10 @@ where
                 inputs,
                 plan,
                 state,
+                match &grown {
+                    Some((system, _)) => system,
+                    None => &plan.system,
+                },
                 reporter,
                 delegates,
                 confirming,
@@ -5198,14 +5359,20 @@ where
                 // a model's context, and a screen is not a context. It is their directory,
                 // and a line saying "12 lines, quarantined" does not tell them what ran.
                 if let Some(command) = &output.printed_by {
-                    let (lines, total) = released_lines(
-                        policy,
-                        &output.tool,
-                        &output.text,
-                        KEPT_LINES,
-                        KEPT_WIDTH,
-                        false,
-                    );
+                    // Released once, by dispatch, for the finished call; the same lines are
+                    // reported here. A result that did not come through dispatch's release is
+                    // released now.
+                    let (lines, total) = match output.printed.clone() {
+                        Some(printed) => (printed.lines, printed.total),
+                        None => released_lines(
+                            policy,
+                            &output.tool,
+                            &output.text,
+                            KEPT_LINES,
+                            KEPT_WIDTH,
+                            false,
+                        ),
+                    };
                     reporter.printed(crate::report::Printed {
                         command: command.line.clone(),
                         lines,
@@ -7539,6 +7706,50 @@ mod tests {
     /// requests than were made (#3841).
     #[test]
     fn a_delegate_taken_back_at_the_start_of_a_round_is_counted_once() {
+        // The planner's two requests, made before the round that takes the delegate back.
+        let mut account = crate::outcome::Spent {
+            requests: 2,
+            ..Default::default()
+        };
+        let collected = take_back_an_ended_delegate(
+            &mut account,
+            bravebot_aichat::protocol::Usage {
+                prompt_tokens: 1200,
+                completion_tokens: 30,
+                cached: bravebot_aichat::protocol::Cached {
+                    read_tokens: 1100,
+                    stated: true,
+                    ..Default::default()
+                },
+            },
+            1230,
+            1,
+        );
+
+        assert_eq!(collected, 1, "the ended delegate was not collected once");
+        assert_eq!(
+            account.requests, 3,
+            "the planner's two requests and the delegate's one were not all counted"
+        );
+        assert_eq!(
+            account.cached.read_tokens, 1100,
+            "what the delegate read out of the cache was not counted"
+        );
+        assert_eq!(
+            account.output_tokens, 30,
+            "what the delegate wrote was not counted"
+        );
+    }
+
+    /// Take back, at the start of a round, a delegate whose thread has already ended with a reply
+    /// stating `usage`, `budgeted_tokens` and `requests`, adding it to `account`. Returns how many
+    /// delegates were collected.
+    fn take_back_an_ended_delegate(
+        account: &mut crate::outcome::Spent,
+        usage: bravebot_aichat::protocol::Usage,
+        budgeted_tokens: u64,
+        requests: u64,
+    ) -> usize {
         type Joined = (
             crate::delegate::Ended,
             crate::outcome::Spent,
@@ -7560,12 +7771,7 @@ mod tests {
         let mut conversation = Conversation::new();
         let mut reporter = crate::report::RecordingReporter::default();
         let report = policy.label_piped_input("REPORTED BACK".to_string());
-        // The planner's two requests, made before the round that takes the delegate back.
-        let mut account = crate::outcome::Spent {
-            requests: 2,
-            ..Default::default()
-        };
-        let collected = std::thread::scope(|scope| {
+        std::thread::scope(|scope| {
             let handed = seeded.clone();
             let answered = scope.spawn(move || -> Joined {
                 (
@@ -7573,17 +7779,9 @@ mod tests {
                         delegated: Ok(crate::delegate::Delegated {
                             report,
                             kind: "one-round".to_string(),
-                            usage: bravebot_aichat::protocol::Usage {
-                                prompt_tokens: 1200,
-                                completion_tokens: 30,
-                                cached: bravebot_aichat::protocol::Cached {
-                                    read_tokens: 1100,
-                                    stated: true,
-                                    ..Default::default()
-                                },
-                            },
-                            budgeted_tokens: 1230,
-                            requests: 1,
+                            usage,
+                            budgeted_tokens,
+                            requests,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -7618,7 +7816,7 @@ mod tests {
                 &mut policy,
                 &mut conversation,
                 &mut reporter,
-                &mut account,
+                &mut *account,
                 false,
                 &mut crate::timing::DelegateWait::default(),
                 &mut Elapsed::default(),
@@ -7633,21 +7831,32 @@ mod tests {
                 "a delegate whose thread had ended was left uncollected"
             );
             collected
-        });
+        })
+    }
+
+    /// A delegate's own counts of what its budget counted and of its requests are added to the
+    /// turn's, and a figure at the largest number stops there rather than panicking or wrapping to
+    /// a small one.
+    ///
+    /// Rejects: the unchecked `+=` of a delegate's budgeted tokens or requests, which panics a
+    /// debug build and leaves a wrapped figure in a release one.
+    #[test]
+    fn a_delegates_figures_stated_at_the_largest_number_saturate_in_the_turns_account() {
+        let mut account = crate::outcome::Spent {
+            budgeted_tokens: 1,
+            requests: 2,
+            ..Default::default()
+        };
+        let collected = take_back_an_ended_delegate(
+            &mut account,
+            bravebot_aichat::protocol::Usage::default(),
+            u64::MAX,
+            u64::MAX,
+        );
 
         assert_eq!(collected, 1, "the ended delegate was not collected once");
-        assert_eq!(
-            account.requests, 3,
-            "the planner's two requests and the delegate's one were not all counted"
-        );
-        assert_eq!(
-            account.cached.read_tokens, 1100,
-            "what the delegate read out of the cache was not counted"
-        );
-        assert_eq!(
-            account.output_tokens, 30,
-            "what the delegate wrote was not counted"
-        );
+        assert_eq!(account.budgeted_tokens, u64::MAX);
+        assert_eq!(account.requests, u64::MAX);
     }
 
     /// RUN-26. Every finish found between rounds is reported, and a stop the person asked for is
@@ -10468,12 +10677,12 @@ mod tests {
         }
     }
 
-    /// OPEN-4, TURN-4: a caller that tells the planner of the open loops without showing them puts
-    /// the message in the turn's first request, and a turn that writes and runs nothing still ends
-    /// by saying none of it was built. `with_open_loops`, which shows them, takes that line away.
+    /// OPEN-4, TURN-4: a caller that shows the open loops through `with_open_loops` has the message
+    /// in the turn's first request, and a turn that writes and runs nothing does not also end by
+    /// saying none of it was built.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn telling_the_open_loops_opens_the_turn_and_keeps_the_unbuilt_changes_line() {
+    fn showing_the_open_loops_opens_the_turn_and_drops_the_unbuilt_changes_line() {
         use ceiling::*;
         const SAID: &str = "Open from earlier in this session: changes not built since the last write. \
                             Yours to act on if they still matter.";
@@ -10484,37 +10693,24 @@ mod tests {
                 ..Default::default()
             })
         };
-        let replies = || {
-            vec![
-                said(
-                    "",
-                    &[("write_file", r#"{"path":"out.txt","contents":"one\n"}"#)],
-                    None,
-                ),
-                said("done", &[], None),
-            ]
-        };
+        let replies = vec![
+            said(
+                "",
+                &[("write_file", r#"{"path":"out.txt","contents":"one\n"}"#)],
+                None,
+            ),
+            said("done", &[], None),
+        ];
 
-        let telling = Task::new("write it").telling_open_loops(unbuilt());
+        let showing = Task::new("write it").with_open_loops(unbuilt());
         let (outcome, reporter, bodies, scratch, _) =
-            traced_with("open-loops-told-not-shown", &telling, replies());
+            traced_with("open-loops-told-and-shown", &showing, replies);
         outcome.expect("the turn ends");
         assert_eq!(
             std::fs::read_to_string(scratch.join("out.txt")).unwrap(),
             "one\n",
             "the write did not land, so nothing here was tested"
         );
-        assert_eq!(bodies[0].matches(SAID).count(), 1, "{}", bodies[0]);
-        assert!(
-            reporter.narration.iter().any(|line| line.contains(UNBUILT)),
-            "{:?}",
-            reporter.narration
-        );
-
-        let showing = Task::new("write it").with_open_loops(unbuilt());
-        let (outcome, reporter, bodies, _, _) =
-            traced_with("open-loops-told-and-shown", &showing, replies());
-        outcome.expect("the turn ends");
         assert_eq!(bodies[0].matches(SAID).count(), 1, "{}", bodies[0]);
         assert!(
             !reporter.narration.iter().any(|line| line.contains(UNBUILT)),
@@ -12203,6 +12399,7 @@ mod tests {
                     &repeats,
                     None,
                     None,
+                    None,
                     hooks,
                     &crate::plugin_hooks::PluginHooks::default(),
                 )
@@ -12242,6 +12439,7 @@ mod tests {
                     &repeats,
                     None,
                     None,
+                    None,
                     &none,
                     &crate::plugin_hooks::PluginHooks::default(),
                 ),
@@ -12254,6 +12452,7 @@ mod tests {
                 reads_that_run_together(
                     &same(3),
                     &after_two,
+                    None,
                     None,
                     None,
                     &none,
@@ -12279,6 +12478,7 @@ mod tests {
                     &calls(&["list_files", "search"]),
                     &repeats,
                     confined_to,
+                    None,
                     None,
                     &none,
                     &crate::plugin_hooks::PluginHooks::default(),
@@ -12502,5 +12702,15 @@ mod tests {
             assert!(injected.is_empty());
             assert_eq!(policy.context_confidentiality(), Confidentiality::Public);
         }
+    }
+
+    #[test]
+    fn skills_overview_notice_names_search_skills_only_where_offered() {
+        let others = ["alpha", "beta"];
+        let with_tool = skills_overview_notice(&others, true);
+        let without_tool = skills_overview_notice(&others, false);
+        assert!(with_tool.contains("search_skills"), "{with_tool}");
+        assert!(!without_tool.contains("search_skills"), "{without_tool}");
+        assert!(without_tool.contains("alpha, beta"), "{without_tool}");
     }
 }

@@ -92,3 +92,25 @@ export async function sendAddressedTurn(
     return { error: services.failure(error) }
   }
 }
+
+/**
+ * Why a window's `session.agent` request is refused before it is forwarded, or null where it is not
+ * (ADDRESS-3).
+ *
+ * A request with no `name` only reads and is never refused here. One with a name, or with a `null`
+ * name that drops the pick, is refused in a bot's chat, and for a session this process knows no
+ * folder for, because it cannot tell whose chat that is. The bridge refuses a bot's chat too.
+ */
+export async function refusedAgentPick(
+  services: Pick<Services, 'folderOf' | 'ownerOf'>,
+  params: unknown,
+): Promise<{ error: { code: string; message: string } } | null> {
+  const { session, name } = (params ?? {}) as { session?: unknown; name?: unknown }
+  if (name === undefined) return null
+  const folder = typeof session === 'string' ? services.folderOf(session) : undefined
+  if (typeof session !== 'string' || folder === undefined) {
+    return { error: { code: 'bad_request', message: 'that session is not open' } }
+  }
+  if ((await services.ownerOf(session, folder)) === undefined) return null
+  return { error: { code: 'bad_request', message: 'A bot’s chat runs under the bot’s own agent.' } }
+}

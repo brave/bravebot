@@ -331,7 +331,7 @@ the summariser does not. Without the argument they find out what was dropped on 
 `verified-by: bravebot_agent::turn::the_trail_records_that_a_focus_was_given_and_never_its_words`
 `verified-by: bravebot_tui::app::tests::commands_words::the_compact_command_carries_its_focus_verbatim`
 `verified-by: bravebot_tui::app::tests::commands_words::a_word_longer_than_compact_is_still_a_prompt`
-`verified-by: bravebot_tui::render::the_compact_command_offers_a_focus_after_its_word`
+`verified-by: bravebot_tui::render::tests::the_compact_command_offers_a_focus_after_its_word`
 
 <a id="COMPACT-14"></a>
 ### COMPACT-14: a request refused as written is answered with one compaction and sent again
@@ -568,6 +568,14 @@ byte for byte as the kernel gave it to the delegate: no trimming, no truncation,
 no cap on its size. The task is the whole of what the delegate was told ([AGENT-2](tools/spawn-agent.md#AGENT-2)),
 and the delegate has no tool that brings it back. A task in the part that is kept is sent as it was
 and is not repeated. The copy is carried through later compactions and is in the request once.
+
+The task message is the delegate's first user message. It holds the delegate's kind, its
+definition body, its memory ([MEMORY-4](definition-memory.md#MEMORY-4)), its budget and the driver
+limits, with the list of tools it cannot call ([AGENT-1](tools/spawn-agent.md#AGENT-1)). None of
+these is in its system message, which is its parent's, so the copy carries them back with the task.
+
+`verified-by: bravebot_agent::turn::a_delegates_kind_body_and_limits_come_after_the_shared_part`
+`verified-by: bravebot_agent::turn::a_delegates_requests_after_a_compaction_still_hold_its_kind_body_and_limits`
 
 The task is the text the kernel gave the delegate, so it comes back at the label of the context it
 came from, and only while the summary is adopted ([COMPACT-1](#COMPACT-1)). The driver records

@@ -63,7 +63,7 @@ Usage:
 | `bravebot auth logout gateway [id]` | forget a gateway key `auth login gateway` stored |
 | `bravebot auth logout chatgpt` | forget the ChatGPT sign-in `auth login chatgpt` stored |
 | `bravebot auth logout xai` | forget the xAI sign-in `auth login xai` stored |
-| `bravebot auth logout google` | remove the `google-vertex` block `auth login google` recorded, and offer to end the Google Cloud CLI's sign-in |
+| `bravebot auth logout google` | remove the stored Google sign-in and the OAuth client kept with it, remove the `google-vertex` block `auth login google` recorded, and offer to end the Google Cloud CLI's sign-in |
 | `bravebot auth status [brave\|bedrock\|gateway [id]\|chatgpt\|xai\|google]` | say whether a sign-in is usable, exiting 0 only if it is ([below](#auth)) |
 | `bravebot import-providers` | import a model service Claude Code or opencode configured, asking first |
 | `bravebot --bg "<prompt>"` | start a session that runs in the background and keeps going after the terminal closes ([Sessions](../using/sessions.md#sessions-in-the-background)) |
@@ -1087,7 +1087,7 @@ which to run. It needs a terminal for that. A script names the way instead:
 | `gateway [id]` | asks for a key for `openrouter`, `openai`, `anthropic`, `google-vertex` (Gemini on Google Vertex AI) or a gateway a provider block names, with nothing shown as it is typed, and keeps it in `~/.bravebot/gateway-keys.json`. For one of those that no block names it then adds `"provider": {"<id>": {}}` to `~/.bravebot/settings.json`. `google-vertex` first asks for a Google Cloud project and, with one, a location; no project is express mode and the entry then states `options.project` and `options.location` (`global` where none was typed) ([Signing in](../customize/signing-in.md#gemini-on-google-vertex-ai)) |
 | `chatgpt` | prints an address on `auth.openai.com` and opens it in a browser, waits five minutes for the browser to return to a port on `127.0.0.1`, and keeps the sign-in in `chatgpt-account.json` ([ChatGPT](../customize/providers/chatgpt.md)) |
 | `xai` | asks `auth.x.ai` for a code, prints an address and the code on standard error, waits for them to be used on any device, and keeps the sign-in in `xai-account.json` ([Signing in](../customize/signing-in.md#xai)) |
-| `google` | asks for a Google Cloud project, runs `gcloud auth application-default login` and shows each line it writes, then adds `"provider": {"google-vertex": {"options": {"project": "<project>", "location": "global"}}}` to `~/.bravebot/settings.json` and stores no key ([Signing in](../customize/signing-in.md#google)) |
+| `google` | asks for an OAuth client id of your own where `gcloud` is not installed, and refuses nothing typed there. Where `gcloud` is installed and no sign-in is stored it asks no client id and signs in with the Google Cloud CLI. Where a sign-in is stored it names the client it was made under and asks for an id to use instead, and nothing typed signs in again under the stored client. With a client id it asks for the client secret (nothing shown as it is typed, and nothing typed means none) and a Google Cloud project, no location, prints an address on `accounts.google.com`, opens it in a browser, waits five minutes for the browser to return to a port on `127.0.0.1`, and keeps the sign-in and the client in `google-account.json`. With the Google Cloud CLI it asks for a Google Cloud project, runs `gcloud auth application-default login` and shows each line it writes. Both add `"provider": {"google-vertex": {"options": {"project": "<project>", "location": "global"}}}` to `~/.bravebot/settings.json` and store no key ([Signing in](../customize/signing-in.md#google)) |
 
 `brave` and `google` need a terminal, and are refused with status 2 where standard input or standard error is not one.
 `gateway` needs a terminal even with the id named, since the key is typed rather than given as an
@@ -1102,7 +1102,8 @@ until it is revoked. `auth logout gateway [id]` forgets a stored key, and the id
 leaves the settings as they are. For `google-vertex` it names the host of the entry in settings, or
 `aiplatform.googleapis.com` where none names it. `auth logout chatgpt` forgets the stored ChatGPT
 sign-in and ends nothing at OpenAI, and `auth logout xai` forgets the stored xAI sign-in and ends nothing at
-xAI. `auth logout google` removes the `google-vertex` block `auth login google` wrote, only where it still
+xAI. `auth logout google` removes the stored Google sign-in and the OAuth client kept with it, which ends nothing at
+Google: the access is removed on your Google account's permissions page. It then removes the `google-vertex` block `auth login google` wrote, only where it still
 holds exactly that, and leaves the Google Cloud CLI's sign-in in place unless a yes is typed at the terminal
 to `gcloud auth application-default revoke --quiet`. In an incognito session the `brave`, `import`, `gateway`,
 `chatgpt`, `xai` and `google` ways are refused, and
@@ -1118,7 +1119,7 @@ bedrock: not signed in: the AWS session has lapsed: run `bravebot auth login bed
 gateway openrouter: signed in: stored by bravebot auth login gateway (never printed)
 chatgpt: signed in: the access token expires 2026-10-22T21:05:27Z
 xai: signed in: the access token expires 2026-10-22T21:05:27Z and is sent to api.x.ai alone, and the refresh token is sent to auth.x.ai alone
-google: signed in: the Google Cloud CLI gives an access token, which a session sends to the Vertex AI host of the project google-vertex names and to no other host
+google: signed in: signed in to Google with bravebot's own sign-in; the access token expires 2026-10-22T21:05:27Z
 ```
 
 A line says signed in, not signed in (signing in fixes it), or unusable (it does not: an unreadable
@@ -1127,7 +1128,7 @@ what to run. For Brave it says a premium key is stored and is sent to Brave's pr
 that none is stored and to run `bravebot auth login brave`, or that the file cannot be read, naming it. For ChatGPT it says when the access token expires, and a token past that time is still
 signed in, since the next request replaces it. For xAI it says when the access token expires, and that a token
 past that time is still signed in, that the access token is sent to `api.x.ai` alone, and that the refresh token is
-sent to `auth.x.ai` alone. For Google it says the Google Cloud CLI gives an access token, asked for without a
+sent to `auth.x.ai` alone. For Google it says, where a sign-in made with an OAuth client of your own is stored, that it is signed in with bravebot's own sign-in and when the access token expires, and lists only that row (the example above shows that case). Where none is stored it says the Google Cloud CLI gives an access token, asked for without a
 sign-in or a browser, or that it gives none and to run `bravebot auth login google`, or that no block or
 `GOOGLE_CLOUD_PROJECT` names a project it signs in, or that `gcloud` is missing or did not answer within twenty seconds.
 Only counts and fixed sentences are printed, never a credential. For Bedrock the reason
@@ -1365,7 +1366,10 @@ has spent `--max-tokens` tokens (no limit where it is not given). Each takes a w
 does for a [one-shot run](#--max-rounds-n-and---max-tokens-n). A stopped run is reported as stopped
 and has no score. Under each
 case line the report counts, for each arm, the runs, how many searched for skills, how many loaded
-the skill, and how many stopped, failed or were refused a call.
+the skill, and how many stopped, failed or were refused a call. It also counts the runs with a
+rubric verdict withheld by the gate, and the runs with no rubric verdict because the request to the
+judge was denied or failed. A run in either count has no score. A run where the gate withheld a
+verdict is counted only as withheld.
 
 A name that matches no skill, including one only in a project you have not vouched for, a skill only
 you can load, a skill with no accepted case and a case file that is not valid are refused with status

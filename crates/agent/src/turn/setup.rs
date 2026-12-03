@@ -14,7 +14,7 @@ use bravebot_i18n::t;
 
 use super::prompts::reading_a_reference;
 use super::{
-    FOR_A_PERSON, Inputs, LaterLook, OPENING, PLANNING, ReadOutputIs, Task, TurnError, held,
+    Inputs, LaterLook, OPENING, ReadOutputIs, Task, TurnError, for_a_person, held, planning,
 };
 use crate::confirm::Confirmer;
 use crate::report::Reporter;
@@ -133,27 +133,15 @@ pub(super) fn offered_tools<S: Sink>(
             false => tools::Running::Withheld,
         };
         let reached_before = policy.delegates_reached_from(delegates);
-        let mut offered =
-            tools::for_planner(scheduling, arming, &reached_before, task.deadlines, running);
-        if advisor.is_some() {
-            tools::offer_advisor(&mut offered);
-        }
-        tools::offer_remember(&mut offered);
-        tools::offer_propose_rule(&mut offered);
-        if tools::keeps_links(task.keeps_links) {
-            tools::offer_set_link(&mut offered);
-        }
-        tools::offer_recall(&mut offered);
-        if offers_web_search {
-            tools::offer_web_search(&mut offered);
-        }
-        if task.courier.is_some() {
-            tools::offer_message_session(&mut offered);
-        }
-        if task.permission_mode.get() == crate::PermissionMode::Plan {
-            tools::offer_propose_plan(&mut offered);
-        }
-        offered.retain(|tool| bravebot_core::tool_set::allows(&tool.function.name));
+        let mut offered = planner_table(
+            task,
+            advisor.is_some(),
+            offers_web_search,
+            scheduling,
+            arming,
+            &reached_before,
+            running,
+        );
         let names: Vec<&str> = offered
             .iter()
             .map(|tool| tool.function.name.as_str())
@@ -176,31 +164,23 @@ pub(super) fn offered_tools<S: Sink>(
                     true => tools::Running::Withheld,
                     false => running,
                 };
-                offered = tools::for_planner(scheduling, arming, &reached, task.deadlines, running);
-                if advisor.is_some() {
-                    tools::offer_advisor(&mut offered);
-                }
-                tools::offer_remember(&mut offered);
-                tools::offer_propose_rule(&mut offered);
-                if tools::keeps_links(task.keeps_links) {
-                    tools::offer_set_link(&mut offered);
-                }
-                tools::offer_recall(&mut offered);
-                if offers_web_search {
-                    tools::offer_web_search(&mut offered);
-                }
-                if task.courier.is_some() {
-                    tools::offer_message_session(&mut offered);
-                }
-                if task.permission_mode.get() == crate::PermissionMode::Plan {
-                    tools::offer_propose_plan(&mut offered);
-                }
-                offered.retain(|tool| bravebot_core::tool_set::allows(&tool.function.name));
+                offered = planner_table(
+                    task,
+                    advisor.is_some(),
+                    offers_web_search,
+                    scheduling,
+                    arming,
+                    &reached,
+                    running,
+                );
             }
             offered.retain(|tool| addressed.tools().contains(&tool.function.name));
         }
         return Ok((addressed, offered));
     };
+    if let Some(inherited) = &task.inherited {
+        return Ok((None, inherited.tools.clone()));
+    }
     let mut offered = tools::for_delegate(
         spec.capabilities(),
         spec.tools(),
@@ -213,11 +193,46 @@ pub(super) fn offered_tools<S: Sink>(
     Ok((None, offered))
 }
 
+/// The planner's list: what `for_planner` offers, then each tool the turn adds, then what the
+/// command line took away. Written once so the table `offered_tools` builds first and the one it
+/// builds again for a narrowed definition cannot differ in what they offer.
+fn planner_table(
+    task: &Task,
+    advisor: bool,
+    offers_web_search: bool,
+    scheduling: tools::Scheduling,
+    arming: crate::watch::Arming,
+    reached: &Definitions,
+    running: tools::Running,
+) -> Vec<Tool> {
+    let mut offered = tools::for_planner(scheduling, arming, reached, task.deadlines, running);
+    if advisor {
+        tools::offer_advisor(&mut offered);
+    }
+    tools::offer_remember(&mut offered);
+    tools::offer_propose_rule(&mut offered);
+    if tools::keeps_links(task.keeps_links) {
+        tools::offer_set_link(&mut offered);
+    }
+    tools::offer_recall(&mut offered);
+    if offers_web_search {
+        tools::offer_web_search(&mut offered);
+    }
+    if task.courier.is_some() {
+        tools::offer_message_session(&mut offered);
+    }
+    if task.permission_mode.get() == crate::PermissionMode::Plan {
+        tools::offer_propose_plan(&mut offered);
+    }
+    offered.retain(|tool| bravebot_core::tool_set::allows(&tool.function.name));
+    offered
+}
+
 /// Whether a delegate is offered `spawn_agent` and told it may delegate: it sits above the bottom
 /// of the tree, its definition did not leave the tool out, and the set its `spawns:` line left
 /// holds a delegate to start. A line whose every name resolved to nothing leaves none, and the
 /// tool's `kind` would then be an empty enumeration (DELEGATE-30).
-fn delegate_may_delegate(
+pub(super) fn delegate_may_delegate(
     spec: &bravebot_core::delegate::DelegateSpec,
     delegates: &Definitions,
 ) -> bool {
@@ -421,21 +436,26 @@ pub(super) fn system_prompt(
     kept_facts: &str,
     vetting_offered: bool,
     processors: crate::delegate::Processors,
+    beside: crate::tools::Beside,
     memory: impl Fn(bool, &str) -> String,
 ) -> Prompt {
     let mode = started_in.instruction().unwrap_or_default();
+    if let (Some(_), Some(inherited)) = (&task.delegate, &task.inherited) {
+        return inherited.system.clone();
+    }
     let mut system = Prompt::default();
     match &task.delegate {
         Some(spec) => {
             system.push(
                 Provenance::Driver,
-                crate::delegate::prompt_for(
+                crate::delegate::prompt_for_beside(
                     spec.capabilities(),
                     spec.prompt(),
                     &memory(spec.keeps_memory(), spec.definition()),
                     delegate_may_delegate(spec, delegates),
                     processors,
                     spec.budget().is_some(),
+                    beside,
                 ),
             );
             // A checkout's commit and path are said with the task, in the first user message, and
@@ -471,8 +491,8 @@ pub(super) fn system_prompt(
                 (None, Some(style)) => system.push(Provenance::Driver, style.words.as_ref()),
                 (None, None) => system.push(Provenance::Driver, OPENING),
             }
-            system.push(Provenance::Driver, PLANNING);
-            system.push(Provenance::Driver, FOR_A_PERSON);
+            system.push(Provenance::Driver, planning(beside));
+            system.push(Provenance::Driver, for_a_person(beside));
             let reading =
                 reading_a_reference(vetting_offered, task.auto_vetting, task.nobody_answers);
             if !reading.is_empty() {

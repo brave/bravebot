@@ -1066,3 +1066,93 @@ fn a_delegates_descriptions_do_not_name_schedule_next() {
         read.function.description
     );
 }
+
+/// DELEGATE-35. The names a delegate is told it cannot call are found from [`delegate_may_call`]
+/// over the planner's list, and the names dispatch refuses are found by calling each one. For a
+/// reader, a checker and a worker, with and without the way to delegate and in a checkout, the two
+/// sets are equal, so the brief and the refusal cannot drift. Rejects a second copy of the rule
+/// in either place.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_names_a_delegate_is_told_it_cannot_call_are_the_names_dispatch_refuses() {
+    use super::arguments::{Scratch, told, with_tools};
+    use bravebot_core::capability::CapabilitySet;
+    use bravebot_core::delegate::Kind;
+    use bravebot_core::event::RecordingSink;
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let planner = for_planner(
+        Scheduling::ArrangingALook,
+        Arming::Allowed { free: 1 },
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let names: Vec<String> = planner
+        .iter()
+        .map(|tool| tool.function.name.clone())
+        .collect();
+    assert!(
+        names.len() > 20,
+        "the planner's list is too short to say anything: {names:?}"
+    );
+    let scratch = Scratch::new("delegate-refusal-agrees");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    for kind in ["reader", "checker", "worker"] {
+        let held: &'static CapabilitySet = Box::leak(Box::new(
+            Kind::from_name(kind).expect("a kind").capabilities(),
+        ));
+        for (may_delegate, in_checkout) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let cannot_call: std::collections::BTreeSet<&str> = names
+                .iter()
+                .map(String::as_str)
+                .filter(|name| !delegate_may_call(name, held, None, may_delegate, in_checkout))
+                .collect();
+            let mut refused = std::collections::BTreeSet::new();
+            for name in &names {
+                let call: ToolCall = serde_json::from_value(serde_json::json!({
+                    "id": "a",
+                    "function": { "name": name, "arguments": "{}" }
+                }))
+                .expect("a call");
+                let mut routing = Routing::new();
+                routing.insert_trusted("task", "look");
+                let mut sink = RecordingSink::new();
+                let mut policy =
+                    Policy::begin(routing, ReleasePlan::new(), held.clone(), &mut sink)
+                        .expect("policy");
+                let output = with_tools(&workspace, |tools| {
+                    tools.delegated = true;
+                    tools.delegate = Some(DelegateCall {
+                        capabilities: held,
+                        may_delegate,
+                        in_checkout,
+                        kind,
+                    });
+                    dispatch(
+                        &mut policy,
+                        tools,
+                        &mut crate::confirm::ApproveWrites,
+                        &mut crate::report::IgnoreReports,
+                        &call,
+                    )
+                });
+                let said = told(&mut policy, &output.text);
+                let writing_refused = matches!(name.as_str(), "write_file" | "edit_file")
+                    && said.contains("this kind of delegate writes nothing");
+                if said.contains(&format!("the {kind} delegate may not call {name};"))
+                    || writing_refused
+                {
+                    refused.insert(name.as_str());
+                }
+            }
+            assert_eq!(
+                cannot_call, refused,
+                "{kind}, may_delegate {may_delegate}, in a checkout {in_checkout}: the brief and dispatch disagree"
+            );
+        }
+    }
+}

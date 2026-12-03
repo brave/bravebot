@@ -146,6 +146,7 @@ fn with_tools_offered<R>(
         cache: None,
         delegated: false,
         confined_to: None,
+        delegate: None,
         offered,
         servers: None,
         mcp: None,
@@ -3016,12 +3017,13 @@ fn a_query_off_the_list_names_run_only_where_the_turn_holds_one() {
 
     assert_eq!(
         refused(Running::Offered),
-        "error: read_git answers log, show, diff, status, tags and search, not blame. Use \
-                 run to ask git for anything else."
+        "error: read_git answers log, show, diff, status, tags, search, branches, resolve and \
+                 stashes, not blame. Use run to ask git for anything else."
     );
     assert_eq!(
         refused(Running::Withheld),
-        "error: read_git answers log, show, diff, status, tags and search, not blame."
+        "error: read_git answers log, show, diff, status, tags, search, branches, resolve and \
+                 stashes, not blame."
     );
 }
 
@@ -3053,16 +3055,54 @@ fn an_argument_a_query_does_not_take_is_refused_by_name() {
     };
 
     for (query, argument, value, takers) in [
-        ("show", "count", json!(5), "log, tags and search"),
-        ("diff", "count", json!(5), "log, tags and search"),
-        ("status", "count", json!(5), "log, tags and search"),
-        ("show", "skip", json!(3), "log, tags and search"),
-        ("diff", "skip", json!(3), "log, tags and search"),
-        ("status", "skip", json!(3), "log, tags and search"),
+        (
+            "show",
+            "count",
+            json!(5),
+            "log, tags, search, branches and stashes",
+        ),
+        (
+            "diff",
+            "count",
+            json!(5),
+            "log, tags, search, branches and stashes",
+        ),
+        (
+            "status",
+            "count",
+            json!(5),
+            "log, tags, search, branches and stashes",
+        ),
+        (
+            "show",
+            "skip",
+            json!(3),
+            "log, tags, search, branches and stashes",
+        ),
+        (
+            "diff",
+            "skip",
+            json!(3),
+            "log, tags, search, branches and stashes",
+        ),
+        (
+            "status",
+            "skip",
+            json!(3),
+            "log, tags, search, branches and stashes",
+        ),
         ("show", "messages", json!(true), "log"),
         ("diff", "messages", json!(true), "log"),
         ("tags", "messages", json!(true), "log"),
         ("search", "messages", json!(true), "log"),
+        ("branches", "messages", json!(true), "log"),
+        ("stashes", "since", json!("2026-01-01"), "log"),
+        (
+            "resolve",
+            "count",
+            json!(5),
+            "log, tags, search, branches and stashes",
+        ),
         ("show", "since", json!("2026-01-01"), "log"),
         ("diff", "since", json!("2026-01-01"), "log"),
         ("tags", "since", json!("2026-01-01"), "log"),

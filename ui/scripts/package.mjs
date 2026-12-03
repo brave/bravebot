@@ -111,7 +111,7 @@ const PREBUILT_TARGET = {
 }
 
 // Which platform the bundle is for, in Electron's names: the host's unless `--platform=` says
-// otherwise. Only a Windows bundle is ever built anywhere else, and `main` is where that is
+// otherwise. Only a Linux bundle has to be built on its own platform, and `main` is where that is
 // enforced; this is the one place that reads the argument, because the executables' names depend
 // on it too.
 function bundlePlatform(argv) {
@@ -168,15 +168,17 @@ export function fusedBinary(bundle, platform) {
 
 // Setting a fuse rewrites the binary Electron reads them from, which invalidates the ad-hoc
 // signature Electron ships it with, and an arm64 Mac kills a process whose pages no longer match
-// their signature. The packager has just done the same for the asar digest and restores the
-// signature the same way, so the bundle is left as launchable as it found it.
+// their signature. On a Mac the packager has just done the same for the asar digest and restores
+// the signature the same way, so the bundle is left as launchable as it found it. Only `codesign`
+// restores it, so a bundle packaged anywhere else is left for the job that signs it, and the
+// packager leaves its digest out there.
 function fuse(bundle, platform) {
   const framework = join(bundle, 'Brave Bot.app', 'Contents', 'Frameworks', 'Electron Framework.framework')
   const binary = fusedBinary(bundle, platform)
   const bytes = readFileSync(binary)
   setFuses(bytes, RELEASE_FUSES)
   writeFileSync(binary, bytes)
-  if (platform !== 'darwin') return
+  if (platform !== 'darwin' || process.platform !== 'darwin') return
   const signed = spawnSync('codesign', [
     '--sign', '-', '--force', '--deep', '--preserve-metadata=entitlements,requirements,flags,runtime', framework,
   ], { stdio: 'inherit' })
@@ -191,13 +193,14 @@ async function main() {
     console.error(`--platform is darwin, linux or win32, Electron's names for them, not ${platform}`)
     process.exit(1)
   }
-  // A Windows bundle is the one that does not need its own platform to build: everything
-  // platform-specific about it is the icon and the version resource written into `Brave Bot.exe`,
-  // and `@electron/packager` writes both with resedit, which is JavaScript. So the release job
-  // builds it on the host it already has rather than on the Windows node it signs on, and Wine is
-  // never involved. The other two do need their own: the fuse step restores a macOS signature
-  // with `codesign`, and nothing here has ever built a Linux bundle anywhere else.
-  if (platform !== process.platform && platform !== 'win32') {
+  // A Windows bundle does not need its own platform to build: everything platform-specific about it
+  // is the icon and the version resource written into `Brave Bot.exe`, and `@electron/packager`
+  // writes both with resedit, which is JavaScript. A Mac bundle does not either, once its icon is
+  // compiled ahead of time: the packager edits plists and renames files, and the fuses are byte
+  // writes. So a release can build both away from the machine that signs them, and only the
+  // signature the Mac bundle is left without waits for a Mac. Nothing here has ever built a Linux
+  // bundle anywhere but on Linux.
+  if (platform === 'linux' && process.platform !== 'linux') {
     console.error(`a ${platform} bundle is built on ${platform}, and this is ${process.platform}`)
     process.exit(1)
   }
@@ -251,11 +254,13 @@ async function main() {
     // Electron's own line, which names GitHub as the owner of a signed Brave product. No year,
     // because nothing here would move one on and a stale one is a worse claim than none.
     appCopyright: 'Copyright (c) Brave Software, Inc. All rights reserved.',
-    // On macOS the packager also compiles the Icon Composer `build/icon.icon` beside the `.icns`
-    // into `Assets.car`, which macOS 26 and later show instead. Compiling it needs `actool` from
-    // Xcode 26 or later on macOS 26 or later, and the packager fails without them. Linux takes
-    // neither: the packager writes no icon there, and a desktop entry is the installer's business.
+    // macOS 26 and later show the bundle's `Assets.car`, named by `CFBundleIconName`, and earlier
+    // releases the `.icns`. `Assets.car` is compiled ahead of time and checked in, because
+    // compiling it needs `actool` from Xcode 26 on macOS 26, and the Mac bundles are built on Linux
+    // too. Linux takes neither: the packager writes no icon there, and a desktop entry is the
+    // installer's business.
     icon: platform === 'win32' ? 'build/icon.ico' : 'build/icon.icns',
+    extendInfo: platform === 'darwin' ? { CFBundleIconName: 'Icon' } : undefined,
     // What the properties dialog, Task Manager's description column and an installer reading the
     // file back all show. Without it every one of them says "Electron", because the resource is
     // the one Electron's own build left in the executable.
@@ -271,7 +276,7 @@ async function main() {
     overwrite: true,
     prune: true,
     asar: true,
-    extraResource: [profile.agent, profile.files],
+    extraResource: [profile.agent, profile.files, ...(platform === 'darwin' ? ['build/Assets.car'] : [])],
     // What not to carry. `target` is the Rust build directory and is gigabytes of object
     // files; `src` and `crates` are sources whose output is already in `out/`. Leaving any of
     // them in would ship the whole workshop with the furniture.
@@ -296,7 +301,8 @@ async function main() {
   // bundle and a release one overwrite each other in `dist/` and look identical afterwards.
   for (const path of paths) {
     if (profile.fused) fuse(path, platform)
-    console.log(`packaged: ${path} (${profile.name} executables, ${profile.fused ? 'fused' : 'not fused'})`)
+    const unsigned = platform === 'darwin' && process.platform !== 'darwin' ? ', unsigned until it is signed on a Mac' : ''
+    console.log(`packaged: ${path} (${profile.name} executables, ${profile.fused ? 'fused' : 'not fused'}${unsigned})`)
   }
 }
 

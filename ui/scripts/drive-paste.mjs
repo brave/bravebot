@@ -1,5 +1,5 @@
 // Pasting a picture into the desktop composer (docs/specs/pasting.md, PASTE-2, PASTE-3, PASTE-6,
-// PASTE-7 and PASTE-9), and folding a long text paste behind a marker (PASTE-1).
+// PASTE-7, PASTE-9 and PASTE-11), scaling one over the cap through the bridge, and folding a long text paste behind a marker (PASTE-1).
 //
 // The real app and the real bridge, against a model service this script serves itself, so nothing
 // is paid for. The picture is put on the operating system's clipboard by the main process
@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { COMPOSER_NAME, COMPOSER_SEND, approveTrust, SHOTS_DIR, copyImage, dragFiles, menuPaste, picture } from './drive-support.mjs'
+import { COMPOSER_NAME, COMPOSER_SEND, approveTrust, SHOTS_DIR, copyImage, dragFiles, menuPaste, picture, trustQuestion } from './drive-support.mjs'
 
 // Each answer waits a moment, so a message can be queued behind a turn that is still running.
 const { service, rounds: requests } = await startModelService(async () => {
@@ -170,7 +170,8 @@ try {
   assert.equal(await composer.inputValue(), 'Compare [Image #1] [Image #2] ', 'an untrusted paste event stages nothing')
   assert.equal(await pastedChips.count(), 1)
 
-  // ---- a picture over 10 MiB is refused with the bridge's note, its size and the limit ----------
+  // ---- a picture still over 10 MiB once scaled is refused with the bridge's note, its size and the
+  // limit. Its 2000 pixels are under 2048, so scaling leaves it as large. -------------------------
   await copyImage(app, await picture(app, 2000, null, true))
   await composer.focus()
   await menuPaste(app)
@@ -231,7 +232,7 @@ try {
   ;({ app, page, errors } = await launchWorld({ profile, env, viewport }))
   await app.evaluate(async ({ clipboard }) => { globalThis.keptClipboard = await clipboard.read().catch(() => []) })
   await page.locator('.session-row .session').filter({ hasText: 'Compare [Image #1]' }).first().click()
-  const again = page.getByRole('dialog', { name: 'Project trust', exact: true })
+  const again = trustQuestion(page)
   if (await again.isVisible().catch(() => false)) {
     await approveTrust(again)
     await again.waitFor({ state: 'hidden' })
@@ -423,7 +424,90 @@ try {
   await reopened.fill('')
   assert.deepEqual(errors, [])
 
-  console.log(`PASS: a trusted paste stages a marker and a chip numbered with drops, a forged paste does nothing, an oversized one is refused with the bridge's note, the send carries the picture as PNG data, and a long text paste folds to a marker, opens whole from its chip or with Alt-V on its marker without changing the draft, and sends its words. Screenshots in ${output}/paste-*.png`)
+  // ---- a picture over 10 MiB that scales under it is staged and sent at 2048 pixels (PASTE-6) ---
+  // Eight coloured blocks, four across and two down, each with low-entropy noise from a fixed
+  // generator on top, as the bridge's own tests use. The noise puts it over the cap as PNG and
+  // under it once its longest side is 2048; the blocks make its thumbnail recognisable. The bridge
+  // scales it; this process never decodes it.
+  const oversized = await app.evaluate(({ nativeImage }, [width, height]) => {
+    // Each channel stays at or under 0xc0, so adding noise up to 0x3f cannot overflow.
+    const blocks = [
+      [0xc0, 0x40, 0x30], [0xc0, 0x90, 0x10], [0x30, 0xa0, 0x50], [0x20, 0x70, 0xc0],
+      [0x80, 0x40, 0xb0], [0x10, 0xa0, 0xa0], [0xc0, 0xc0, 0xc0], [0xc0, 0x60, 0x90],
+    ]
+    // nativeImage bitmaps are BGRA.
+    const pixels = Buffer.alloc(width * height * 4)
+    let state = 0x2545f491
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x
+        const [r, g, b] = blocks[Math.floor(y * 2 / height) * 4 + Math.floor(x * 4 / width)]
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+        pixels[i * 4] = b + ((state >>> 4) & 0x3f)
+        pixels[i * 4 + 1] = g + ((state >>> 12) & 0x3f)
+        pixels[i * 4 + 2] = r + ((state >>> 20) & 0x3f)
+        pixels[i * 4 + 3] = 0xff
+      }
+    }
+    return nativeImage.createFromBitmap(pixels, { width, height }).toPNG().toString('base64')
+  }, [5120, 2880])
+  const LIMIT = 10 * 1024 * 1024
+  assert.ok(Buffer.from(oversized, 'base64').length > LIMIT, 'the copied picture is over the cap as PNG')
+  // One counter numbers pictures and folded text: the wrapping fold above took the number after
+  // `pictured`, so this paste takes the one after that.
+  const lastMarker = Number(/\[Image #(\d+)\]/.exec(pictured)[1]) + 1
+  // This window was opened again above, so the chips are looked for in it.
+  const scaledChips = page.locator('[data-test="pasted-chip"]')
+  await copyImage(app, oversized)
+  await reopened.focus()
+  await menuPaste(app)
+  await scaledChips.first().waitFor({ timeout: 60000 })
+  assert.equal(await reopened.inputValue(), `[Image #${lastMarker + 1}] `, 'the scaled paste takes the next marker')
+  assert.match(await scaledChips.first().innerText(), new RegExp(`Pasted image[\\s\\S]*\\[Image #${lastMarker + 1}\\]`))
+  assert.equal(await page.locator('[data-test="pasted-chip"] img.attachment-thumb').count(), 1, 'the scaled picture has a thumbnail')
+  assert.equal(await page.locator('[data-test="status-toast"]').filter({ hasText: 'Too large to paste' }).count(), 0, 'and is not refused')
+  // The thumbnail shows the blocks: its top-left corner is red and its bottom-right is pink, not black.
+  const corners = await page.locator('[data-test="pasted-chip"] img.attachment-thumb').evaluate(async (img) => {
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const context = canvas.getContext('2d')
+    context.drawImage(img, 0, 0)
+    const at = (x, y) => [...context.getImageData(x, y, 1, 1).data.subarray(0, 3)]
+    return { topLeft: at(2, 2), bottomRight: at(canvas.width - 3, canvas.height - 3) }
+  })
+  const [red, pink] = [corners.topLeft, corners.bottomRight]
+  assert.ok(red[0] > 0xb0 && red[1] < 0x90 && red[2] < 0x80, `the thumbnail's top-left block is red (${red})`)
+  assert.ok(pink[0] > 0xb0 && pink[1] < 0xb0 && pink[2] > 0x80, `the thumbnail's bottom-right block is pink (${pink})`)
+  await page.screenshot({ path: join(output, 'paste-scaled-light.png') })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: join(output, 'paste-scaled-dark.png') })
+  await page.emulateMedia({ colorScheme: 'light' })
+  const scaledBefore = requests.length
+  await reopened.press('End')
+  await reopened.pressSequentially('Look at this')
+  await page.locator(COMPOSER_SEND).click()
+  await page.locator('.composer .stop').waitFor({ state: 'visible' })
+  assert.equal(await scaledChips.count(), 0, 'sending clears the scaled paste')
+  await page.locator('.composer .stop').waitFor({ state: 'hidden', timeout: 60000 })
+  const scaledSent = requests.slice(scaledBefore).map((body) => userPart(body, 'Look at this')).find(Boolean)
+  assert.ok(scaledSent, 'the prompt with the scaled picture reached the model')
+  const scaledUrls = urls(scaledSent)
+  assert.equal(scaledUrls.length, 1, 'with the one picture')
+  // The bridge passes turn.send's bytes to the model as they came, so this is what turn.send carried.
+  const prefix = 'data:image/png;base64,'
+  assert.ok(scaledUrls[0].startsWith(prefix), 'as PNG')
+  const scaledBytes = Buffer.from(scaledUrls[0].slice(prefix.length), 'base64')
+  assert.ok(scaledBytes.length <= LIMIT, `within the cap (${scaledBytes.length} bytes)`)
+  const scaledSize = await app.evaluate(({ nativeImage }, data) => nativeImage.createFromBuffer(Buffer.from(data, 'base64')).getSize(),
+    scaledBytes.toString('base64'))
+  assert.equal(Math.max(scaledSize.width, scaledSize.height), 2048, `its longest side is 2048 (${scaledSize.width}x${scaledSize.height})`)
+  assert.deepEqual(scaledSize, { width: 2048, height: 1152 }, 'and its shape is kept')
+  assert.deepEqual(errors, [])
+
+  console.log(`PASS: a trusted paste stages a marker and a chip numbered with drops, a forged paste does nothing, a picture still over 10 MiB once scaled is refused with the bridge's note, one over 10 MiB that scales under it is scaled by the bridge to 2048 pixels, staged and sent as PNG within the cap, the send carries the picture as PNG data, and a long text paste folds to a marker, opens whole from its chip or with Alt-V on its marker without changing the draft, and sends its words. Screenshots in ${output}/paste-*.png`)
 } catch (error) {
   if (page) await page.screenshot({ path: join(output, 'paste-failure.png') }).catch(() => undefined)
   throw error

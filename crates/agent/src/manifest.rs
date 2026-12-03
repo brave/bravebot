@@ -1359,7 +1359,7 @@ fn ask<S: Sink, R: Reporter>(
         }
         accounting.answered_by = Some(client.kind());
         client.complete_streaming(policy, &request, |progress| {
-            reporter.output_tokens(written_before + progress.output_tokens);
+            reporter.output_tokens(written_before.saturating_add(progress.output_tokens));
         })
     };
     let took = asked_at.elapsed();
@@ -1621,6 +1621,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
                     activity
                         .with_changes(done.changes)
                         .with_written(done.written)
+                        .with_texts(done.texts)
                         .done(done.note),
                 );
             }
@@ -1713,6 +1714,8 @@ struct Done {
     changes: Vec<crate::diff::Change>,
     /// What the kernel counted for the diff behind `changes`, where the step wrote a file.
     written: Option<crate::report::Written>,
+    /// The whole old and new text, where `written` is set.
+    texts: Option<crate::report::WrittenText>,
     /// What this step answered the user with, where it was the one that answered.
     answer: Option<Answered>,
 }
@@ -2522,14 +2525,15 @@ fn write<S: Sink, C: Confirmer>(
     // The pre-image and the version it was read at, taken together, exactly as a turn's write
     // takes them: prior bytes a sibling effect left untrusted cannot answer for a credential in
     // this body, and the approval minted below is spent only on the version shown here.
-    let (existing, pre_image, other_encoding, replaces, approved_at) =
-        policy.capture_files(|policy, capture| {
+    let (existing, pre_image, other_encoding, old_was_text, replaces, approved_at) = policy
+        .capture_files(|policy, capture| {
             let key = workspace.trust_key(&path);
             let peeks = workspace.peek_labelled_for_write(policy, &path);
             (
                 peeks.0,
                 peeks.1,
                 peeks.2,
+                peeks.3,
                 workspace.names_a_file(&path),
                 capture.stamp_of(&key),
             )
@@ -2596,6 +2600,7 @@ fn write<S: Sink, C: Confirmer>(
         "write_file",
         intent,
         &replaced,
+        &old_was_text,
         &body,
         replaced_age,
         &landed,
@@ -2674,12 +2679,14 @@ fn write<S: Sink, C: Confirmer>(
         note,
         changes,
         written,
+        texts,
         ..
     } = reviewed;
     Ok(Done {
         note: crate::tools::carried_note(note, &scanned),
         changes,
         written,
+        texts,
         ..Done::default()
     })
 }

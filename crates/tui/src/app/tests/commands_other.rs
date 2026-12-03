@@ -1244,7 +1244,7 @@ fn a_prompt_file_naming_a_model_opens_no_picker_under_a_definition_that_names_on
         "prompt-files-model-definition",
         &[("audit.md", "---\nmodel: some-model\n---\nAudit\n")],
     );
-    session.work_under(crate::state::Addressed {
+    session.work_under(bravebot_agent::standing_definition::Addressed {
         model: Some("the-definitions-model".to_string()),
         ..standing()
     });
@@ -1293,7 +1293,7 @@ fn a_prompt_file_naming_a_model_under_a_definition_that_names_one_is_said_while_
         "prompt-files-model-definition-working",
         &[("audit.md", "---\nmodel: some-model\n---\nAudit\n")],
     );
-    session.work_under(crate::state::Addressed {
+    session.work_under(bravebot_agent::standing_definition::Addressed {
         model: Some("the-definitions-model".to_string()),
         ..standing()
     });
@@ -1384,7 +1384,7 @@ fn model_session_under_a_definition_naming_a_model_is_refused_as_model_is() {
         let config = a_config_needing_no_sign_in();
         let mut session = Session::new("none");
         session.choose_model("the-sessions-model", &config);
-        session.work_under(crate::state::Addressed {
+        session.work_under(bravebot_agent::standing_definition::Addressed {
             model: Some("the-definitions-model".to_string()),
             ..standing()
         });
@@ -1524,6 +1524,117 @@ fn a_skill_is_completed_mid_sentence_and_sent_as_a_prompt() {
         handle_key(&mut session, key(KeyCode::Enter)),
         Action::Submit("this is /release-notes".to_string())
     );
+}
+
+/// A slash word written in front of text already in the box is offered as it is at the end of a
+/// line, from the text before the caret, and taking one leaves the text after it as it was (CMD-9).
+#[test]
+fn a_slash_word_written_before_an_argument_is_offered_and_completed() {
+    // The argument after a space, and the word written directly against it.
+    for (argument, completed) in [
+        (" fix the parser", "/release-notes fix the parser"),
+        ("fix the parser", "/release-notes fix the parser"),
+    ] {
+        let mut session = Session::new("none");
+        type_with_skills(&mut session, argument);
+        handle_key(&mut session, key(KeyCode::Home));
+        type_with_skills(&mut session, "/rele");
+
+        assert_eq!(
+            session.highlighted_skill().map(|skill| skill.name),
+            Some("release-notes".to_string()),
+            "nothing was offered in front of {argument:?}"
+        );
+        assert_eq!(handle_key(&mut session, key(KeyCode::Tab)), Action::Redraw);
+        assert_eq!(session.input(), completed);
+        assert_eq!(session.caret(), "/release-notes ".len());
+    }
+}
+
+/// A command is offered the same way, and taking it keeps the argument written after it.
+#[test]
+fn a_command_written_before_an_argument_is_completed_in_front_of_it() {
+    let mut session = Session::new("none");
+    type_with_skills(&mut session, " high");
+    handle_key(&mut session, key(KeyCode::Home));
+    type_with_skills(&mut session, "/effor");
+
+    assert_eq!(
+        session.highlighted_completion().map(|command| command.name),
+        Some("/effort")
+    );
+    assert_eq!(handle_key(&mut session, key(KeyCode::Tab)), Action::Redraw);
+    assert_eq!(session.input(), "/effort high");
+    assert_eq!(session.caret(), "/effort ".len());
+}
+
+/// The list is about the word before the caret and not about the last word of the line: with the
+/// caret in the sentence after a slash word that is complete or past a space, nothing is offered
+/// for what was typed first.
+#[test]
+fn nothing_is_offered_where_the_caret_is_not_after_a_slash_word() {
+    let mut session = Session::new("none");
+    type_with_skills(&mut session, "/rev fix the parser");
+    assert!(!session.is_completing(), "the caret is after the sentence");
+
+    handle_key(&mut session, key(KeyCode::Home));
+    for _ in 0.."/rev".len() {
+        handle_key(&mut session, key(KeyCode::Right));
+    }
+    assert!(session.is_completing(), "the caret is after the half word");
+
+    handle_key(&mut session, key(KeyCode::Right));
+    assert!(!session.is_completing(), "a space is before the caret");
+}
+
+/// A prompt of a server is taken with a stub for each argument, which text after the caret would be
+/// read as the values of, so it is not offered in front of text (CMD-26).
+#[test]
+fn a_servers_prompt_is_not_offered_in_front_of_text() {
+    let mut session = Session::new("none");
+    type_with_prompts(&mut session, "/mcp__");
+    assert!(session.is_completing(), "the control offers nothing");
+
+    let mut session = Session::new("none");
+    type_with_prompts(&mut session, " fix the parser");
+    handle_key(&mut session, key(KeyCode::Home));
+    type_with_prompts(&mut session, "/mcp__");
+    assert!(!session.is_completing(), "{:?}", session.offered());
+}
+
+/// A slash word that begins no skill's name still offers the skill whose description holds it,
+/// so a person who remembers what a skill is for and not what it is called can find it, and taking
+/// the row writes the skill's name over the word (CMD-9).
+#[test]
+fn a_word_from_a_skills_description_offers_the_skill() {
+    let held = || {
+        vec![crate::skills::Skill {
+            name: "peer-advisories".to_string(),
+            description: "Check other coding agents' advisories. Triggers on: the Claude Code CVE"
+                .to_string(),
+            argument_hint: None,
+            source: bravebot_agent::skills::Source::Workspace.into(),
+            person_only: false,
+        }]
+    };
+    let mut session = Session::new("none");
+    for c in "/cve".chars() {
+        handle_key(&mut session, key(KeyCode::Char(c)));
+        session.settle_skills(held);
+    }
+
+    assert_eq!(
+        session.highlighted_skill().map(|skill| skill.name),
+        Some("peer-advisories".to_string()),
+        "{:?}",
+        session.offered()
+    );
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw,
+        "Enter sent a word that names no skill"
+    );
+    assert_eq!(session.input(), "/peer-advisories ");
 }
 
 /// Enter on a half-typed skill name completes it, as it does a half-typed command. On a name

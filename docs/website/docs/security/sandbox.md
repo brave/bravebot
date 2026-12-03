@@ -127,10 +127,12 @@ directory that can be written, and under the temporary directory otherwise. The 
 stage's connections to it relays only to the proxy's own listener. The system removes the runtime
 directory when your last login session ends and nothing lingers, and a session that outlives it has no
 socket for its proxies: a stage held to a list then reaches nothing, and the proxy is not made again.
-On Windows a stage is refused while a list is set, naming this setting. On macOS a `run` that asks for `loopback` is then given the right to
-listen, and a step with network access still connects to the proxy's port alone. A step with no
-network access is not held to the proxy, so `loopback` lets it connect to a port of this machine as
-it does without a list. On Linux the request changes nothing. A list that is set, even an empty one,
+On Windows a stage is refused while a list is set, naming this setting. On macOS a `run` that asks for
+`loopback` is then given the right to listen, and a step with network access still connects to the
+proxy's port alone. A step with no network access is not held to the proxy, so `loopback` lets it
+connect to a port of this machine as it does without a list. The approval prompt says listening
+alone for a step with network access and listening and connecting for one without. On Linux the
+request changes nothing, and the prompt says so. A list that is set, even an empty one,
 is a list, and an empty `allowedHosts` refuses every host. See [the sandbox](security.md) for what the list
 can and cannot hold back.
 

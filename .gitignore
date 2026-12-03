@@ -19,6 +19,9 @@
 /fuzz/corpus/
 /fuzz/coverage/
 
+# The build output of UniFFI's generator, a workspace of its own.
+/uniffi-bindgen/target/
+
 # Build output
 /dist/
 

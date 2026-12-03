@@ -14,7 +14,7 @@ import { allowedMethods } from './allow-list.mjs'
 const require = createRequire(import.meta.url)
 
 const FAKES = {
-  electron: 'export const app = { isPackaged: false, getAppPath: () => "/app" }',
+  electron: 'export const app = { isPackaged: false, getAppPath: () => "/app" }; export const shell = {}',
   'node:child_process': 'export const spawn = (...args) => globalThis.__fakeSpawn(...args)',
   'node:fs': 'export const existsSync = () => true',
 }

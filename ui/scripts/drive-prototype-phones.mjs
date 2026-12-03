@@ -27,7 +27,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { askedPlan, listening, makeWorld, startModelService } from './drive-world.mjs'
-import { SHOTS_DIR } from './drive-support.mjs'
+import { SHOTS_DIR, trustQuestion } from './drive-support.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const ui = join(here, '..')
@@ -155,7 +155,7 @@ try {
   // then shows a box for the phone, unticked.
   await page.locator('[data-test="prototype"]').waitFor()
   await page.locator('[data-test="prototype-new"]').click()
-  const dialog = page.getByRole('dialog', { name: 'Project trust', exact: true })
+  const dialog = trustQuestion(page)
   await dialog.waitFor()
   const handle = await page.locator('[data-test="prototype-held"] .prototype-id').first().innerText()
   phone.stdin.write(`${JSON.stringify({ id: 5, method: 'session.attach', params: { session: handle } })}\n`)

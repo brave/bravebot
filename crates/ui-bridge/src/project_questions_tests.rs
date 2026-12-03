@@ -621,7 +621,7 @@ fn holds(bridge: &Bridge, session: &str, directory: &Path) -> (Vec<PathBuf>, boo
         .is_trusted(&bravebot_agent::workspace::key_of(
             &directory.join("notes.md"),
         ));
-    (state.directories.clone(), vouched)
+    (state.directory_paths(), vouched)
 }
 
 /// TRUST-9: each directory a settings file names is its own question, put after the trust

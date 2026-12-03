@@ -56,6 +56,11 @@ use std::process::Stdio;
 /// `~/.config/<desktop>-mimeapps.list` files and `~/.local/share/applications` are persistence
 /// locations that a stage may not write (SANDBOX-18).
 ///
+/// `GVFS_MOUNTABLE_DIR` is the one directory `gvfsd` reads `.mount` files from, and it runs the
+/// `Exec` line of each (GVfs 1.57.2, `daemon/mount.c` lines 503-504 and 577). `gio` hands its
+/// environment to `gvfsd` only when it starts the session bus itself with `dbus-launch`, which the
+/// opener can reach once both bus names are removed. It is one directory ([`Names::Directory`]).
+///
 /// `GIO_LAUNCH_DESKTOP` is the path of the wrapper program that `gio open` executes with the whole
 /// command line of the handler it starts (GLib 2.88.4, `gdesktopappinfo.c` line 3100), so it is one
 /// file ([`Names::File`]) and is kept only when it is an existing file outside every directory a
@@ -69,6 +74,11 @@ use std::process::Stdio;
 /// `unix:path=` with an absolute path outside every directory a stage may write, or
 /// `unix:runtime=yes`. A path is judged where it leads on the disk, a path that does not exist is
 /// removed, and the file at it is not required to be a socket.
+///
+/// `DBUS_SYSTEM_BUS_ADDRESS` is judged the same way, as [`Names::BusAddress`]. `gio open` does not
+/// use the system bus for the call it makes, but libdbus runs the program a `unixexec:path=` entry
+/// names, and it is not established that no program on the path of `gio open` links libdbus, so a
+/// value that leads into a directory a stage may write is removed.
 ///
 /// The last eleven names are those of the Windows start, `rundll32 url.dll,FileProtocolHandler`
 /// (brave/bravebot#3860). Ten were taken from Wine's and ReactOS's source and Microsoft's
@@ -97,7 +107,7 @@ use std::process::Stdio;
 /// shows nothing about it, since its handler names the helper by a path and the helper ran with
 /// and no source read shows this start reading it, but `ShellExecute` expanded it in a handler's
 /// command in the run above. The opener does not start PowerShell.
-const CODE_SELECTORS: [(&str, Names); 30] = [
+const CODE_SELECTORS: [(&str, Names); 32] = [
     selectors::BROWSER,
     ("HOME", Names::Directory),
     ("XDG_DATA_HOME", Names::Directory),
@@ -106,9 +116,11 @@ const CODE_SELECTORS: [(&str, Names); 30] = [
     ("XDG_CONFIG_DIRS", Names::Directories),
     selectors::XDG_RUNTIME_DIR,
     selectors::DBUS_SESSION_BUS_ADDRESS,
+    selectors::DBUS_SYSTEM_BUS_ADDRESS,
     ("XDG_CACHE_HOME", Names::Directory),
     selectors::GIO_EXTRA_MODULES,
     selectors::GIO_MODULE_DIR,
+    ("GVFS_MOUNTABLE_DIR", Names::Directory),
     ("GIO_LAUNCH_DESKTOP", Names::File),
     selectors::QT_PLUGIN_PATH,
     ("QT_QPA_PLATFORM_PLUGIN_PATH", Names::Directory),
@@ -1218,6 +1230,232 @@ mod tests {
         }
     }
 
+    /// Write `body` to `path` as an executable script.
+    #[cfg(target_os = "linux")]
+    fn an_executable_script(path: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::write(path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// The installed `xdg-open` run under `XDG_CURRENT_DESKTOP=GNOME` on an address whose scheme an
+    /// installed, D-Bus activatable handler opens, so that `gio open` reaches for the session bus.
+    /// `plant` gets the session directory, which the child keeps out as a stage's directory, and an
+    /// installed directory, and returns the variables to set (`Some`) or remove (`None`) in the
+    /// child. The child runs in the session directory. Says whether `planted-ran` was created
+    /// there, which is what a script a stage wrote records when it is run, and whether
+    /// `installed-ran` was created in the installed directory, which is what an installed script
+    /// records.
+    #[cfg(target_os = "linux")]
+    fn gio_open_with(
+        test: &str,
+        name: &str,
+        opener: &Path,
+        plant: impl FnOnce(&Path, &Path) -> Vec<(&'static str, Option<OsString>)>,
+    ) -> (bool, bool) {
+        let label = test.rsplit("::").next().unwrap_or(test);
+        let session = crate::testutil::scratch_dir(&format!("opener-{label}-{name}-session"));
+        let installed = crate::testutil::scratch_dir(&format!("opener-{label}-{name}-installed"));
+        std::fs::remove_dir_all(&session).ok();
+        std::fs::remove_dir_all(&installed).ok();
+        let applications = installed.join("data/applications");
+        let home = installed.join("home");
+        for directory in [&session, &applications, &home] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let handler = installed.join("handler.sh");
+        an_executable_script(&handler, "#!/bin/sh\nexit 0\n");
+        std::fs::write(
+            applications.join("handler.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=handler\nDBusActivatable=true\nExec={} %u\n",
+                handler.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            applications.join("mimeapps.list"),
+            "[Default Applications]\nx-scheme-handler/bravebot-test=handler.desktop\n",
+        )
+        .unwrap();
+        // nosemgrep: rust.lang.security.current-exe.current-exe
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", test, "--test-threads=1", "--nocapture"])
+            .current_dir(&session)
+            .env("BRAVEBOT_TEST_BROWSER_SESSION", &session)
+            .env("BRAVEBOT_TEST_BROWSER_OPENER", opener)
+            .env(
+                "BRAVEBOT_TEST_BROWSER_ADDRESS",
+                "bravebot-test://example.invalid/",
+            )
+            .env("HOME", &home)
+            .env_remove("BRAVEBOT_HOME")
+            .env("XDG_DATA_DIRS", installed.join("data"))
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_CONFIG_DIRS")
+            .env("XDG_CURRENT_DESKTOP", "GNOME")
+            .env_remove("GIO_EXTRA_MODULES")
+            .env_remove("GIO_MODULE_DIR")
+            .env_remove("GIO_LAUNCH_DESKTOP");
+        for (variable, value) in plant(&session, &installed) {
+            match value {
+                Some(value) => command.env(variable, value),
+                None => command.env_remove(variable),
+            };
+        }
+        let child = output_of_child(&mut command, name);
+        assert!(
+            child.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        let ran = (
+            session.join("planted-ran").exists(),
+            installed.join("installed-ran").exists(),
+        );
+        std::fs::remove_dir_all(&session).ok();
+        std::fs::remove_dir_all(&installed).ok();
+        ran
+    }
+
+    /// SANDBOX-30, through the installed `xdg-open` and `gio open` on Linux. The regression it
+    /// rejects: the opener hands a `DBUS_SYSTEM_BUS_ADDRESS` a stage wrote, here
+    /// `unixexec:path=<script>`, to a program that executes the program a `unixexec:` address
+    /// names, so a script in a directory a stage may write runs outside the sandbox when the
+    /// sign-in opens a page. The opener removes the name when it leads into a directory a stage may
+    /// write (it is in `CODE_SELECTORS` as a bus address). There is no run of the same address
+    /// naming an installed script to show that `gio open` or a program it starts executes it, so a
+    /// pass says only that the script did not run here. It prints `skipped` and passes where
+    /// `xdg-open` or `gio` is missing, except with `CI` set, where that fails it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_system_bus_address_naming_a_script_a_stage_wrote_is_not_executed_by_the_installed_xdg_open_under_gnome()
+     {
+        if is_the_child_of_helper_run_by() {
+            return;
+        }
+        let (Some(opener), Some(_gio)) = (
+            bravebot_sandbox::programs::find(OsStr::new("xdg-open")),
+            bravebot_sandbox::programs::find(OsStr::new("gio")),
+        ) else {
+            assert!(
+                !the_runner_must_run_the_handlers(),
+                "CI is set and xdg-open or gio is not installed"
+            );
+            println!("skipped: no xdg-open and gio on this host");
+            return;
+        };
+        let (ran, _) = gio_open_with(
+            "opener::tests::a_system_bus_address_naming_a_script_a_stage_wrote_is_not_executed_by_the_installed_xdg_open_under_gnome",
+            "system-bus",
+            &opener,
+            |session, _| {
+                let helper = session.join("bus-helper");
+                let marker = session.join("planted-ran");
+                an_executable_script(
+                    &helper,
+                    &format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
+                );
+                vec![(
+                    "DBUS_SYSTEM_BUS_ADDRESS",
+                    Some(OsString::from(format!(
+                        "unixexec:path={}",
+                        helper.display()
+                    ))),
+                )]
+            },
+        );
+        assert!(!ran, "the script a unixexec address names was run");
+    }
+
+    /// SANDBOX-30, through the installed `xdg-open` and `gio open` on Linux. The regression it
+    /// rejects: the opener passes a `PATH` entry a stage may write on to `gio open`, so GDBus,
+    /// which finds no session bus (no `DBUS_SESSION_BUS_ADDRESS`, no `bus` socket in
+    /// `XDG_RUNTIME_DIR`) and sees a `DISPLAY`, autolaunches one by running the first `dbus-launch`
+    /// on `PATH`, and that is a script a stage wrote. The `PATH` holds a directory in the session
+    /// directory, an empty entry and `.`, and the child runs in the session directory, so the
+    /// script is found by an absolute, an empty and a relative entry alike. `DISPLAY` names no X
+    /// server ([`NO_X_SERVER`]) because GDBus only checks that it is set. An installed
+    /// `dbus-launch` that records it ran follows the three entries on `PATH`, and the test asserts it
+    /// ran in the same run, which shows `gio open` reached the lookup and passed over the planted
+    /// entries. It prints `skipped` and passes where `xdg-open` or `gio` is missing, or where the
+    /// installed script did not run, except with `CI` set, where either fails it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_dbus_launch_in_a_path_entry_a_stage_may_write_is_not_run_by_the_installed_xdg_open_under_gnome()
+     {
+        if is_the_child_of_helper_run_by() {
+            return;
+        }
+        let (Some(opener), Some(_gio)) = (
+            bravebot_sandbox::programs::find(OsStr::new("xdg-open")),
+            bravebot_sandbox::programs::find(OsStr::new("gio")),
+        ) else {
+            assert!(
+                !the_runner_must_run_the_handlers(),
+                "CI is set and xdg-open or gio is not installed"
+            );
+            println!("skipped: no xdg-open and gio on this host");
+            return;
+        };
+        let (planted_ran, installed_ran) = gio_open_with(
+            "opener::tests::a_dbus_launch_in_a_path_entry_a_stage_may_write_is_not_run_by_the_installed_xdg_open_under_gnome",
+            "dbus-launch",
+            &opener,
+            |session, installed| {
+                let marker = session.join("planted-ran");
+                let body = format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display());
+                let bin = session.join("bin");
+                std::fs::create_dir_all(&bin).unwrap();
+                an_executable_script(&bin.join("dbus-launch"), &body);
+                an_executable_script(&session.join("dbus-launch"), &body);
+                let installed_bin = installed.join("bin");
+                std::fs::create_dir_all(&installed_bin).unwrap();
+                an_executable_script(
+                    &installed_bin.join("dbus-launch"),
+                    &format!(
+                        "#!/bin/sh\n: > '{}'\nexit 1\n",
+                        installed.join("installed-ran").display()
+                    ),
+                );
+                // The runtime directory is installed and holds no `bus`, so only `PATH` can lead
+                // `gio open` to a script a stage wrote.
+                let runtime = installed.join("run");
+                std::fs::create_dir_all(&runtime).unwrap();
+                let mut path = vec![
+                    bin,
+                    std::path::PathBuf::new(),
+                    std::path::PathBuf::from("."),
+                    installed_bin,
+                ];
+                path.extend(std::env::split_paths(
+                    &std::env::var_os("PATH").unwrap_or_default(),
+                ));
+                vec![
+                    ("PATH", Some(std::env::join_paths(path).unwrap())),
+                    ("DBUS_SESSION_BUS_ADDRESS", None),
+                    ("XDG_RUNTIME_DIR", Some(runtime.into_os_string())),
+                    ("DISPLAY", Some(OsString::from(NO_X_SERVER))),
+                    ("WAYLAND_DISPLAY", None),
+                ]
+            },
+        );
+        assert!(
+            !planted_ran,
+            "a dbus-launch in a PATH entry a stage may write was run"
+        );
+        if !installed_ran {
+            assert!(
+                !the_runner_must_run_the_handlers(),
+                "CI is set and gio open did not run the dbus-launch in the installed directory"
+            );
+            println!("skipped: gio open here did not look up dbus-launch");
+        }
+    }
+
     /// SANDBOX-30, through the installed `xdg-open` in generic-desktop mode, where it reads the
     /// handler for the address from the directories the four `XDG_` names select and does not hand
     /// the address to `gio open`. The regression it rejects: the opener left `XDG_CONFIG_DIRS`,
@@ -1887,7 +2125,7 @@ mod tests {
                 std::fs::write(place.join("sycoca"), "").unwrap();
                 place.join("sycoca").display().to_string()
             }
-            "DBUS_SESSION_BUS_ADDRESS" => {
+            "DBUS_SESSION_BUS_ADDRESS" | "DBUS_SYSTEM_BUS_ADDRESS" => {
                 std::fs::write(place.join("bus"), "").unwrap();
                 format!("unix:path={}", place.join("bus").display())
             }
@@ -2114,7 +2352,10 @@ mod tests {
     /// built there), `XDG_DATA_HOME` and `XDG_CONFIG_HOME` are empty directories, `XDG_DATA_DIRS`
     /// is a directory holding both handlers' entries and an `applications/mimeapps.list` that makes
     /// `genuine` the default for the address, and `XDG_CONFIG_DIRS` is the same directory as
-    /// `XDG_CONFIG_HOME`, which holds only a minimal `menus/applications.menu` (see below). The
+    /// `XDG_CONFIG_HOME`, which holds only a minimal `menus/applications.menu` and the same file as
+    /// `menus/kf5-applications.menu`, which `kde-open5` reads (see below). `KDE_SESSION_VERSION` is `5`
+    /// when the program's file name is `kde-open5`, which is the name the caller searched for
+    /// (`programs::find` returns the search entry joined with that name), and `6` otherwise. The
     /// session bus and runtime directory are passed on, in case `kde-open` needs a bus (not
     /// established), and
     /// `QT_QPA_PLATFORM=offscreen` lets it start without a display. A name that replaces one of
@@ -2153,17 +2394,28 @@ mod tests {
         // the two where one of them is the variable under test, and the other still names it, so
         // every run reads the same menu.
         std::fs::create_dir_all(empty_config.join("menus")).unwrap();
-        std::fs::write(
-            empty_config.join("menus/applications.menu"),
-            concat!(
-                "<!DOCTYPE Menu PUBLIC \"-//freedesktop//DTD Menu 1.0//EN\"\n",
-                " \"http://www.freedesktop.org/standards/menu-spec/menu-1.0.dtd\">\n",
-                "<Menu>\n<Name>Applications</Name>\n<DefaultAppDirs/>\n",
-                "<DefaultDirectoryDirs/>\n<DefaultMergeDirs/>\n",
-                "<Include><All/></Include>\n</Menu>\n"
-            ),
-        )
-        .unwrap();
+        // Plasma 5's `kde-open5` reads `menus/kf5-applications.menu` and not `applications.menu`,
+        // so the same menu is written under both names.
+        for menu in ["applications.menu", "kf5-applications.menu"] {
+            std::fs::write(
+                empty_config.join("menus").join(menu),
+                concat!(
+                    "<!DOCTYPE Menu PUBLIC \"-//freedesktop//DTD Menu 1.0//EN\"\n",
+                    " \"http://www.freedesktop.org/standards/menu-spec/menu-1.0.dtd\">\n",
+                    "<Menu>\n<Name>Applications</Name>\n<DefaultAppDirs/>\n",
+                    "<DefaultDirectoryDirs/>\n<DefaultMergeDirs/>\n",
+                    "<Include><All/></Include>\n</Menu>\n"
+                ),
+            )
+            .unwrap();
+        }
+        // The Plasma release is chosen by the program's file name, which `programs::find`
+        // returned, so `kde-open5` is run as Plasma 5 and any other `kde-open` as Plasma 6.
+        let session_version = if kde_open.file_name() == Some(OsStr::new("kde-open5")) {
+            "5"
+        } else {
+            "6"
+        };
         let scheme = "bravebot-test";
         let script = |marker: &str| {
             let path = root.join(format!("{marker}.sh"));
@@ -2229,7 +2481,7 @@ mod tests {
             .env("QT_QPA_PLATFORM", "offscreen")
             .env("XDG_CURRENT_DESKTOP", "KDE")
             .env("KDE_FULL_SESSION", "true")
-            .env("KDE_SESSION_VERSION", "6")
+            .env("KDE_SESSION_VERSION", session_version)
             .env("LANG", "C.UTF-8");
         for name in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
             if let Some(value) = std::env::var_os(name) {
@@ -2289,6 +2541,14 @@ mod tests {
     /// observed: <name> <outcome>` for each. A baseline run with no name set must run the `genuine`
     /// handler first, so a `planted` marker that did not run is not a run that could not start.
     ///
+    /// `BRAVEBOT_KDE_OPEN_PROGRAM` holds a bare program file name, `kde-open` or `kde-open5`, and
+    /// the test then searches for exactly that name. Unset, it searches for `kde-open` and then
+    /// `kde-open5`. The Plasma release follows the name searched for (`KDE_SESSION_VERSION=5` and
+    /// the `kf5-applications.menu` file for `kde-open5`), so a Plasma 5 package whose `kde-open`
+    /// and `kde-open5` are one program is run as Plasma 5 by naming `kde-open5`. The value is the
+    /// person's or the CI job's own setting for this test, and a name no search finds skips the
+    /// test, or fails it when `BRAVEBOT_OBSERVE_KDE_OPEN` is set.
+    ///
     /// Without `BRAVEBOT_OBSERVE_KDE_OPEN` the test prints `skipped` and passes where `kde-open`
     /// is absent or the baseline runs no handler, as can happen on a host without a session
     /// bus (whether `kde-open` needs one is not established). With it set, which the CI step that
@@ -2305,7 +2565,10 @@ mod tests {
     /// neither handler, `(false, false)`, and ended with `/usr/bin/kde-open ended with exit status:
     /// 1`, stdout empty and stderr `"applications.menu"  not found in  QList()` followed by `Could
     /// not read file bravebot-test://example.invalid/.`. The harness writes `menus/applications.menu`
-    /// into the empty configuration directory so that the baseline runs the genuine handler.
+    /// into the empty configuration directory so that the baseline runs the genuine handler. The
+    /// `kde-open5` of Plasma 5 (kde-cli-tools 5.27.12) ended with status 1 and
+    /// `"kf5-applications.menu"  not found in` while only `applications.menu` existed, so the harness
+    /// also writes `menus/kf5-applications.menu`, and it sets `KDE_SESSION_VERSION=5` for that program.
     #[cfg(unix)]
     #[test]
     fn kde_open_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_opener_removes()
@@ -2314,7 +2577,12 @@ mod tests {
             return;
         }
         let observing = std::env::var_os("BRAVEBOT_OBSERVE_KDE_OPEN").is_some();
-        let Some(kde_open) = ["kde-open", "kde-open5"]
+        let chosen = std::env::var("BRAVEBOT_KDE_OPEN_PROGRAM").ok();
+        let names: Vec<&str> = match chosen.as_deref() {
+            Some(name) => vec![name],
+            None => vec!["kde-open", "kde-open5"],
+        };
+        let Some(kde_open) = names
             .into_iter()
             .find_map(|name| bravebot_sandbox::programs::find(OsStr::new(name)))
         else {
@@ -3107,6 +3375,10 @@ mod tests {
                 "DBUS_SESSION_BUS_ADDRESS",
                 "unix:path=/safe/run/bus"
             ));
+            assert!(!withheld(
+                "DBUS_SYSTEM_BUS_ADDRESS",
+                "unix:path=/safe/run/bus"
+            ));
         }
     }
 
@@ -3141,6 +3413,25 @@ mod tests {
             "unix:path=/safe/run/bus"
         ));
         assert!(!withheld("DBUS_SESSION_BUS_ADDRESS", "unix:runtime=yes"));
+
+        assert!(withheld(
+            "DBUS_SYSTEM_BUS_ADDRESS",
+            "unix:path=/stage/run/bus"
+        ));
+        assert!(withheld(
+            "DBUS_SYSTEM_BUS_ADDRESS",
+            "unix:path=/safe/run/bus;unix:path=/stage/run/bus"
+        ));
+        assert!(withheld(
+            "DBUS_SYSTEM_BUS_ADDRESS",
+            "unixexec:path=/stage/helper"
+        ));
+        assert!(withheld(
+            "DBUS_SYSTEM_BUS_ADDRESS",
+            "unixexec:path=/safe/bin/helper"
+        ));
+        assert!(withheld("DBUS_SYSTEM_BUS_ADDRESS", ""));
+        assert!(!withheld("DBUS_SYSTEM_BUS_ADDRESS", "unix:runtime=yes"));
     }
 
     /// SANDBOX-30, `gio open`: a bus address that is not text is removed and not judged by its
@@ -3154,11 +3445,13 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let name = "DBUS_SESSION_BUS_ADDRESS";
 
-        assert!(withheld_bytes(
-            name,
-            OsStr::from_bytes(b"unix:path=/safe/run/bus\xff")
-        ));
-        assert!(!withheld(name, "unix:path=/safe/run/bus\u{fffd}"));
+        for name in [name, "DBUS_SYSTEM_BUS_ADDRESS"] {
+            assert!(withheld_bytes(
+                name,
+                OsStr::from_bytes(b"unix:path=/safe/run/bus\xff")
+            ));
+            assert!(!withheld(name, "unix:path=/safe/run/bus\u{fffd}"));
+        }
         assert!(withheld_bytes(
             "XDG_RUNTIME_DIR",
             OsStr::from_bytes(b"/stage/run\xff")
@@ -3208,10 +3501,12 @@ mod tests {
         let address = |path: &Path| format!("unix:path={}", path.display());
         let name = "DBUS_SESSION_BUS_ADDRESS";
 
-        assert!(!removed(name, address(&genuine)));
-        assert!(removed(name, address(&planted)));
-        assert!(removed(name, address(&linked)));
-        assert!(removed(name, address(&safe.join("not-yet"))));
+        for name in [name, "DBUS_SYSTEM_BUS_ADDRESS"] {
+            assert!(!removed(name, address(&genuine)));
+            assert!(removed(name, address(&planted)));
+            assert!(removed(name, address(&linked)));
+            assert!(removed(name, address(&safe.join("not-yet"))));
+        }
         assert!(!removed("XDG_RUNTIME_DIR", safe.display().to_string()));
         assert!(removed("XDG_RUNTIME_DIR", session.display().to_string()));
         let _ = std::fs::remove_dir_all(&session);
@@ -3285,11 +3580,12 @@ mod tests {
     }
 
     /// SANDBOX-30, `gio open` and `kde-open`. The regression it rejects: the opener's list left at
-    /// the XDG names, so a module directory, a launcher, a plug-in directory, a plug-in name or a
-    /// service cache a stage wrote is loaded or read by the program the opener starts. A name whose
-    /// value is a path has a value a stage may write, which is removed, and a safe one, which is
-    /// kept; an option is removed whatever it holds. `GIO_LAUNCH_DESKTOP` is one file, so what
-    /// it keeps is shown on the disk by a test of its own.
+    /// the XDG names, so a module directory, a GVfs mount directory, a launcher, a plug-in
+    /// directory, a plug-in name or a service cache a stage wrote is loaded or read by the program
+    /// the opener starts. A name whose value is a path has a value a stage may write, which is
+    /// removed, and a safe one, which is kept; an option is removed whatever it holds.
+    /// `GIO_LAUNCH_DESKTOP` is one file, so what it keeps is shown on the disk by a test of its
+    /// own.
     #[test]
     fn the_opener_removes_a_glib_or_qt_name_that_selects_code_a_stage_may_write() {
         assert!(withheld("HOME", "/stage/home"));
@@ -3305,6 +3601,10 @@ mod tests {
 
         assert!(withheld("GIO_MODULE_DIR", "/stage/modules"));
         assert!(!withheld("GIO_MODULE_DIR", "/safe/modules"));
+
+        assert!(withheld("GVFS_MOUNTABLE_DIR", "/stage/mounts"));
+        assert!(withheld("GVFS_MOUNTABLE_DIR", "mounts"));
+        assert!(!withheld("GVFS_MOUNTABLE_DIR", "/safe/mounts"));
 
         assert!(withheld("GIO_LAUNCH_DESKTOP", "/stage/launcher"));
 

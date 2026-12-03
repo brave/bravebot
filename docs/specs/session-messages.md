@@ -330,22 +330,23 @@ content.
 `verified-by: bravebot_agent::turn::a_resumed_transcript_shows_what_the_planner_was_given_of_each_message`
 `verified-by: bravebot_agent::turn::a_resumed_transcript_draws_a_delivered_message_as_a_message_and_not_as_the_call`
 `verified-by: bravebot_agent::turn::a_resumed_transcript_draws_a_declined_message_as_the_call_only`
-`verified-by: bravebot_tui::state::a_replayed_session_message_is_drawn_as_a_message_and_not_as_a_prompt`
+`verified-by: bravebot_tui::state::tests::a_replayed_session_message_is_drawn_as_a_message_and_not_as_a_prompt`
 `verified-by: bravebot_tui::render::transcript::a_message_between_sessions_is_drawn_under_its_heading_with_the_words_quoted`
 `verified-by: bravebot_ui_bridge::wire::a_message_between_sessions_crosses_as_its_own_kind_without_the_frame`
 
 <a id="MSG-12"></a>
-### MSG-12: a delegate and a processor are offered no `message_session`
+### MSG-12: a delegate and a processor may not send a `message_session`
 
-Only a session's own planner is offered the tool. A delegate is not, and a call to it by name anyway is
-answered as any other unknown name is. A processor, which has no tools, is not.
+Only a session's own planner may call the tool. A delegate is sent it in its parent's list, and a
+call to it by name is refused at dispatch ([DELEGATE-35](delegation.md#DELEGATE-35)). A processor,
+which has no tools, has none to call.
 
 **Why.** A delegate's task came from a planner, so a prompt about a message it wants to send asks a
 person to arbitrate something they never set up. What a delegate has to say goes in its report, and its
 parent decides whether to say it to another session.
 
 `verified-by: bravebot_agent::tools::tests::session_messages::a_call_to_message_session_nobody_was_offered_is_answered_as_an_unknown_name`
-`verified-by: bravebot_agent::turn::a_delegate_is_offered_no_message_session_and_its_call_is_an_unknown_name`
+`verified-by: bravebot_agent::turn::a_delegate_is_sent_message_session_and_its_call_is_refused_at_dispatch`
 
 ## What this changes in other specs
 

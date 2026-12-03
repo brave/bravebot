@@ -192,28 +192,12 @@ impl<'a> OllamaChatClient<'a> {
     fn build(&self, request: &ChatRequest, streaming: bool) -> Result<Request, ChatError> {
         let mut body = serde_json::to_value(self.contents_for(request, streaming))
             .map_err(|error| ChatError::Encode(error.to_string()))?;
-        if let (Some(object), Some(options)) = (
-            body.as_object_mut(),
-            self.provider
-                .model(&self.model)
-                .and_then(|model| model.request_options(request.variant.as_deref())),
-        ) {
-            for (key, value) in &options {
-                if protocol::TOOL_KEYS.contains(&key.as_str()) {
-                    continue;
-                }
-                match (object.get_mut(key), value) {
-                    (Some(Value::Object(built)), Value::Object(added)) => {
-                        for (name, setting) in added {
-                            built.entry(name.clone()).or_insert_with(|| setting.clone());
-                        }
-                    }
-                    (Some(_), _) => {}
-                    (None, _) => {
-                        object.insert(key.clone(), value.clone());
-                    }
-                }
-            }
+        if let Some(options) = self
+            .provider
+            .model(&self.model)
+            .and_then(|model| model.request_options(request.variant.as_deref()))
+        {
+            crate::merge_options_one_level_down(&mut body, &options, &protocol::TOOL_KEYS);
         }
         let body =
             serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))?;

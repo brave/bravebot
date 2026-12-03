@@ -637,7 +637,7 @@ mod tests {
     use std::time::Duration;
 
     /// TOOL-6. A kept checkout's note names `apply_checkout` only where the collecting turn's own
-    /// list holds it, since the tool is never offered to a delegate and a sentence may not name a
+    /// list holds it, since a delegate cannot call the tool and a sentence may not name a
     /// tool the turn reading it does not have. Where the list lacks it, the clause says only
     /// where the files are, which is still true and still useful without naming a tool to fetch
     /// them with.

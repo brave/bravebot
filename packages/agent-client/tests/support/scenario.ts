@@ -77,6 +77,7 @@ export async function runScenario(scenario: Scenario, chunking: Chunking): Promi
     { workspaces: ['work', 'one', 'two'].map((id) => ({ id, name: id[0]!.toUpperCase() + id.slice(1), directory: `/${id}` })) },
   )
   const ids = new Map<string, number>()
+  const sentParams = new Map<string, Record<string, unknown>>()
   const messageIds = new Set<string>()
   const running = new Map<string, Promise<unknown>>()
   const sessions = new Map<string, AgentSession>()
@@ -96,11 +97,15 @@ export async function runScenario(scenario: Scenario, chunking: Chunking): Promi
   type Args = Record<string, any>
   const calls: Record<string, (args: Args, target: () => AgentSession) => Promise<unknown>> = {
     describe: () => client.describe(),
+    instance: () => client.instance(),
     createSession: (args) => client.createSession({ workspace: args.workspace }),
+    attach: (args) => client.attach(args.session),
     raw: (args) => rawRequest(client, args.method, args.params),
-    answerTrust: (args, target) => target().answerTrust(args.trusted),
+    answerTrust: (args, target) => target().answerTrust(args.trusted, args.devices),
     send: (args, target) => target().send(args.text),
-    decide: (args, target) => target().decide(args.request, args.decision),
+    resend: (args, target) => target().resend(args.messageId, args.text),
+    messageStatus: (args, target) => target().messageStatus(args.messageId),
+    decide: (args, target) => target().decide(args.request, args.decision, args.devices),
     answer: (args, target) => target().answer(args.request, args.answers),
     cancel: (args, target) => target().cancel(args.target),
     close: (_args, target) => target().close(),
@@ -131,6 +136,7 @@ export async function runScenario(scenario: Scenario, chunking: Chunking): Promi
         }
         assert.deepEqual(request.params, expected, `${where}: params of ${request.method}`)
         ids.set(String(step.expectRequest), request.id)
+        sentParams.set(String(step.expectRequest), request.params as Record<string, unknown>)
       } else if ('expectWorkspaces' in step) {
         assert.deepEqual(client.workspaces(), step.expectWorkspaces, `${where}: workspaces`)
       } else if ('expectNoRequest' in step) {
@@ -141,6 +147,9 @@ export async function runScenario(scenario: Scenario, chunking: Chunking): Promi
           typeof line === 'string' ? line : JSON.stringify(resolve(line, ids)),
         )
         for (const chunk of split(lines.join('\n') + '\n', chunking)) client.receive(chunk)
+        // What the client does once an answer has settled, such as ending a view whose resync was
+        // answered before its snapshot, runs after the read that settled it.
+        await new Promise((done) => setImmediate(done))
       } else if ('await' in step) {
         const operation = running.get(String(step.await))
         assert.ok(operation, `${where}: nothing started as ${String(step.await)}`)
@@ -152,10 +161,14 @@ export async function runScenario(scenario: Scenario, chunking: Chunking): Promi
         }
         if ('error' in step) {
           if (!('error' in outcome)) assert.fail(`${where}: expected ${JSON.stringify(step.error)}, the call succeeded`)
-          const expected = step.error as { name: string; code?: string; outcome?: string }
+          const expected = step.error as { name: string; code?: string; outcome?: string; messageIdOf?: string }
           assert.equal(outcome.error.name, expected.name, `${where}: ${outcome.error.message}`)
           if (expected.code) assert.equal((outcome.error as { code?: string }).code, expected.code)
           if (expected.outcome) assert.equal((outcome.error as { outcome?: string }).outcome, expected.outcome, `${where}: outcome`)
+          if (expected.messageIdOf) {
+            assert.ok(sentParams.has(expected.messageIdOf), `${where}: no request is bound to ${expected.messageIdOf}`)
+            assert.equal((outcome.error as { messageId?: string }).messageId, sentParams.get(expected.messageIdOf)?.messageId, `${where}: the id it names`)
+          }
         } else {
           if ('error' in outcome) assert.fail(`${where}: the call failed: ${outcome.error.message}`)
           if (step.bindSession) sessions.set(String(step.bindSession), outcome.value as AgentSession)
@@ -167,6 +180,8 @@ export async function runScenario(scenario: Scenario, chunking: Chunking): Promi
         const { expectView, ...expected } = step
         const mismatch = subsetMismatch(session(expectView).view, expected)
         assert.equal(mismatch, null, `${where}: view of ${String(expectView)}`)
+      } else if ('expectDevices' in step) {
+        assert.deepEqual(session(step.expectDevices).devices, step.value, `${where}: devices`)
       } else if ('expectStartupTrust' in step) {
         assert.deepEqual(session(step.expectStartupTrust).startupTrust, step.value, `${where}: startup trust`)
       } else if ('closeTransport' in step) {

@@ -234,11 +234,13 @@ Compose from these before inventing a new pattern.
   with tabular figures on the condition's left edge.
 - **Goal notice** (`.goal-notice`, `activity.css`): what `/goal` answered and each verdict, as a
   caption notice whose 16px icon sits on the first line and whose single line is the working row's
-  height, so a verdict takes the check's place. `flag` by default, `check-circle-filled` in
-  `--status-success` with secondary ink for MET, `warning-triangle-outline` or `pause-circle` in
-  `--status-warning` for a goal that ended unmet, stalled or is paused. Each whole command it names
-  is one code span at the sentence's size. A check is the working row's phase, with no token count
-  and no row of its own.
+  height, so a verdict takes the check's place. Each further line is a block of its own,
+  `--leo-spacing-s` under the one before. Where a goal was met, ended unmet or stalled, the verdict
+  is in secondary ink and the lines under it (the figures, the last reason) in tertiary. `flag` by
+  default, `check-circle-filled` in `--status-success` for MET, `warning-triangle-outline` or
+  `pause-circle` in `--status-warning` for a goal that ended unmet, stalled or is paused. Each whole
+  command it names is one code span at the sentence's size. A check is the working row's phase, with
+  no token count and no row of its own.
 - **Driver's turn row** (`.watch-turn`, `activity.css`): a turn the app started rather than the
   person (a watch firing, a goal carrying the work on) is a caption meta line with an icon, a
   strong head and "Automatic turn · …", never a `.bubble.user`. A goal's row has a turn's space
@@ -260,6 +262,18 @@ Compose from these before inventing a new pattern.
 - **Model picker** (`ModelPicker.tsx`, `models.css`): search and Refresh across the top, then a rail
   of service marks as `IconButton`s, the list, and a second column of choices, with a footnote on
   `--surface-app`. It sizes itself to the room beside its trigger and scrolls only its lists.
+- **Agent control** (`AgentPicker.tsx`, `composer.css`): in a project chat's composer toolbar, a
+  `ButtonMenu` with a `robot` icon whose first row is Default, with the default under it and a
+  hairline divider below. Once a turn runs it is the icon and the name in `--type-meta-strong` and
+  tertiary ink, with no caret and no hover, and a tooltip saying it was set at the first turn. A
+  refused pick is an error toast.
+- **Agent note** (`.agent-note`, `activity.css`): which agent a chat runs under, as a narration with a
+  `robot` icon on the reading column's left edge and 12px below it. Where the agent is gone it is
+  upright, in secondary ink, with `warning-triangle-outline` in `--status-warning`. The icon of every
+  narration sits on its first line.
+- **Agent's refusal** (`ErrorCard.tsx`): a turn the chat's agent refused is an error card with the
+  bridge's sentence as its body, "Choose another agent" and, for a model, "Open settings". It has no
+  Technical details, because the sentence is all there is.
 - **Modal**: `Modal` with a `size`, the standard head and the footer actions described above.
 - **Small window** (`small-window-page.tsx`, `small-window.css`): the main process's sign-in and key
   windows. A head with the service's mark at `--icon-hero` and the title in `--type-heading`, the

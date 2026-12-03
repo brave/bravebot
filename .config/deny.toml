@@ -11,8 +11,12 @@
 # makes: DEP-001 in docs/best-practices/dependencies.md. This file is the half of that rule
 # a tool can decide. `make check-deps` first runs contrib/check-deny-reasons.py, which fails an
 # `ignore`, `skip`, `skip-tree` or `deny` entry that has no `reason`, and a licence exception that
-# has no comment. It then runs cargo-deny over the root graph and over the fuzz package's, which
-# is a workspace of its own.
+# has no comment. It then runs cargo-deny over the root graph, over the fuzz package's and over
+# UniFFI's generator's under uniffi-bindgen/, each a workspace of its own. Between the first two it
+# runs contrib/check-patched-crates.py, which runs the advisories check over the root graph with
+# each `[patch.crates-io]` crate read as the crates.io crate it copies, with this file as the
+# policy, and compares each such crate with the published .crate recorded in
+# third_party/README.md.
 
 [graph]
 # The feature set clippy is run under here, and the widest one anything ships with. A
@@ -42,6 +46,15 @@ ignore = [
     { id = "RUSTSEC-2026-0580", reason = "heapless 0.8.0 is built but never called: faster-hex uses it only without its `alloc` feature, which gix-hash turns on" },
     { id = "RUSTSEC-2026-0581", reason = "heapless 0.8.0 is built but never called: faster-hex uses it only without its `alloc` feature, which gix-hash turns on" },
     { id = "RUSTSEC-2026-0582", reason = "heapless 0.8.0 is built but never called: faster-hex uses it only without its `alloc` feature, which gix-hash turns on" },
+    # basic-toml is archived and has no maintained release. askama_derive reads its own settings
+    # with it, and askama is the template engine of UniFFI's generator, bravebot-uniffi-bindgen
+    # under uniffi-bindgen/, a workspace of its own that a developer or CI runs to write the phone
+    # apps' Kotlin and Swift code. No build of the root workspace compiles it, so no app or binary
+    # that ships does. Remove this when an askama release drops basic-toml. An ignore applies to
+    # every graph `make check-deps` reads, and the root and fuzz runs warn that this advisory was
+    # not encountered: if that warning stops, basic-toml has reached one of them, and this reason
+    # is no longer true there.
+    { id = "RUSTSEC-2026-0374", reason = "basic-toml is unmaintained; it is in UniFFI's generator alone, a build tool that writes code and ships in no app or binary" },
 ]
 # cargo-deny's default scope for an unsound advisory is Scope::Workspace: a diagnostic fires
 # only where a direct dependent of the flagged crate is a workspace member. Most crates in
@@ -64,6 +77,11 @@ yanked = "deny"
 # Every entry is a licence some crate in the graph offers no permissive alternative to.
 allow = [
     "Apache-2.0",
+    # The LLVM exception waives Apache-2.0's conditions for code compiled from it, so this is at
+    # least as permissive as Apache-2.0 and is allowed wherever a crate has it. The crate that offers
+    # nothing else is target-lexicon, in UniFFI's generator under uniffi-bindgen/, which no build of
+    # the root workspace compiles.
+    "Apache-2.0 WITH LLVM-exception",
     "BSD-3-Clause",         # subtle
     "CDLA-Permissive-2.0",  # webpki-roots
     "ISC",                  # untrusted and rustls-webpki, plus ring, which is Apache-2.0 AND ISC
@@ -129,7 +147,7 @@ skip = [
     { crate = "rand:0.8", reason = "the version ratatui-image asks for; quantette, under icy_sixel, is on 0.10" },
     { crate = "rand_core:0.6", reason = "goes with rand 0.8; rand 0.10 is on 0.10" },
     { crate = "rustix:0.38", reason = "ratatui-image pins it for the terminal query; the rest of the workspace is on 1" },
-    { crate = "syn:2", reason = "proc macros only, so nothing of either version is in the binary; ratatui's macro crates are on 2 and serde_derive is on 3" },
+    { crate = "syn:2", reason = "proc macros only in the root graph, so nothing of either version is in a binary that ships; ratatui's macro crates are on 2 and serde_derive is on 3. UniFFI's generator, a build tool, also links 2 through uniffi_parse_rs" },
     { crate = "thiserror:1", reason = "ratatui-image is on 1 while icy_sixel and the rest of the workspace are on 2" },
     { crate = "thiserror-impl:1", reason = "the derive half of thiserror 1; proc macro only, so nothing of it is in the binary" },
     { crate = "windows-sys:0.52", reason = "compiled for the Windows targets only; ring 0.17 pins it while rustix and mio are on 0.61" },

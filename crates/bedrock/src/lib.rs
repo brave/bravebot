@@ -1229,7 +1229,9 @@ impl Reply {
         if self.counted {
             self.usage.completion_tokens
         } else {
-            self.usage.completion_tokens + self.argument_pieces
+            self.usage
+                .completion_tokens
+                .saturating_add(self.argument_pieces)
         }
     }
 
@@ -1262,7 +1264,8 @@ impl Reply {
                         // A tally until the service reports its own, so a reply in flight can show
                         // something rather than zero.
                         if !self.counted {
-                            self.usage.completion_tokens += 1;
+                            self.usage.completion_tokens =
+                                self.usage.completion_tokens.saturating_add(1);
                         }
                     }
                     protocol::Delta::ToolUse { tool_use } => {
@@ -1272,7 +1275,7 @@ impl Reply {
                             // a long file is written as one, so a tally of text alone stands still for
                             // all of it.
                             if !self.counted && !tool_use.input.is_empty() {
-                                self.argument_pieces += 1;
+                                self.argument_pieces = self.argument_pieces.saturating_add(1);
                             }
                         }
                     }
@@ -1956,6 +1959,34 @@ mod tests {
             .expect_err("no model configured");
         assert!(matches!(error, BedrockError::NoModel));
         assert!(error.to_string().contains("ANTHROPIC_DEFAULT_OPUS_MODEL"));
+    }
+
+    /// The tally of pieces is a count of what arrived, but a figure held at the largest number is
+    /// still added to without a panic in a debug build or a wrap to a small figure in a release one.
+    #[test]
+    fn live_output_figure_at_the_largest_number_saturates() {
+        let mut reply = Reply::default();
+        reply.usage.completion_tokens = u64::MAX;
+        reply.argument_pieces = u64::MAX;
+        assert_eq!(reply.output_so_far(), u64::MAX);
+
+        reply.absorb(StreamEvent::ContentBlockDelta {
+            index: 0,
+            delta: protocol::Delta::Text { text: "a".into() },
+        });
+        assert_eq!(reply.usage.completion_tokens, u64::MAX);
+
+        reply
+            .calls
+            .push((1, "id".into(), "tool".into(), String::new()));
+        reply.absorb(StreamEvent::ContentBlockDelta {
+            index: 1,
+            delta: protocol::Delta::ToolUse {
+                tool_use: protocol::ToolUseDelta { input: "{".into() },
+            },
+        });
+        assert_eq!(reply.argument_pieces, u64::MAX);
+        assert_eq!(reply.output_so_far(), u64::MAX);
     }
 
     /// The reply is assembled from the events of one stream, and text arriving in pieces is one
@@ -2993,8 +3024,8 @@ mod tests {
         for request in [&offering, &bare] {
             assert_eq!(
                 body(&client, request, true).pointer("/additionalModelRequestFields/thinking"),
-                Some(&json!({ "display": "summarized" })),
-                "a stream went without the ask"
+                Some(&json!({ "type": "adaptive", "display": "summarized" })),
+                "a stream went without the ask, or with one Sonnet 5.5 refuses"
             );
             assert!(
                 body(&client, request, false)
@@ -3448,9 +3479,11 @@ mod tests {
         );
     }
 
-    /// Measured on Bedrock: Claude Sonnet 5 refuses the ask to show thinking, 400 "thinking.type:
-    /// Field required", and reads the level. The two are refused with one status, so giving the
-    /// level up first would cost it the level, and the request would still be refused.
+    /// Measured on Bedrock: Claude Sonnet 5 refuses a `thinking` field that carries only the display,
+    /// 400 "thinking.type: Field required", and reads the level. Claude
+    /// Haiku 4.5 refuses the adaptive ask, 400 "adaptive thinking is not supported on this model".
+    /// The ask and the level are refused with one status, so giving the level up first would cost
+    /// a model that reads it the level, and the request would still be refused.
     #[test]
     fn the_ask_to_show_thinking_is_given_up_before_the_level() {
         let model = "a-model-that-refuses-the-display-only";

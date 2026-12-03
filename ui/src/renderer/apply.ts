@@ -52,6 +52,8 @@ export function apply(
       case 'turn.started':
         return { ...old, running: true, phase: null, checking: null, hook: null, composing: null, thinking: '', tokens: 0,
           sandboxMode: message.data.sandbox ?? old.sandboxMode,
+          // Each turn says the mode it begins in, so a window that missed a change is corrected here.
+          permissionMode: message.data.mode ?? old.permissionMode,
           // Nothing reports the word again until the session is opened or rewound, so the one
           // read before this turn is no longer current and is not shown.
           context: null,
@@ -59,6 +61,14 @@ export function apply(
           // nothing reports it again, so it is no longer shown.
           openLoops: null,
           entries: t.beginTurn(old.entries, message.data.turn) }
+      // A running turn changed the mode, as approving a plan does (MODE-14). The mode control and
+      // the mode shortcut work from this value.
+      case 'session.mode':
+        return { ...old, permissionMode: message.data.permissionMode ?? old.permissionMode }
+      // Which definition every turn of the session runs under, or that the one it named is gone
+      // (ADDRESS-3). For the person to read, and no part of the conversation.
+      case 'session.agent':
+        return { ...old, entries: [...old.entries, t.agentNoted(message.data.notice, message.data.definition)] }
       case 'turn.interjected':
         return taken(old)
       case 'audit':
@@ -129,6 +139,8 @@ export function apply(
         return { ...old, entries: [...old.entries, t.askedMcpMove(message.data)] }
       case 'host.request':
         return { ...old, entries: [...old.entries, t.askedHost(message.data)] }
+      case 'plugin-hook.request':
+        return { ...old, entries: [...old.entries, t.askedPluginHook(message.data)] }
       // A server has up to a minute to answer its handshake, and the turn says nothing else
       // while it waits, so the wait is named where the phase is.
       case 'mcp.starting':
@@ -171,7 +183,7 @@ export function apply(
           hook: null,
           composing: null,
           thinking: '',
-          entries: [...t.number(old.entries, old.awaitingOrdinal ?? '', message.data.prompt), t.replied(message.data.reply, message.data.turn), ...saidOpen(message.data.openLoops, message.data.turn)],
+          entries: [...t.number(old.entries, old.awaitingOrdinal ?? '', message.data.prompt), t.replied(message.data.reply, message.data.turn, message.data.address), ...saidOpen(message.data.openLoops, message.data.turn)],
           awaitingOrdinal: null,
           archived: message.data.archived,
           rewind: message.data.rewind ?? [],

@@ -12,6 +12,14 @@
 
 #![forbid(unsafe_code)]
 
+// The `test-limits` feature shortens how long a quiet device is kept, for the host's tests. It is
+// refused where debug assertions are off or a panic aborts, as in a release build, so a release
+// holds no code that reads its variable.
+#[cfg(all(feature = "test-limits", any(not(debug_assertions), panic = "abort")))]
+compile_error!(
+    "the test-limits feature is for tests: it is refused where debug assertions are off or a panic aborts, as in a release build"
+);
+
 mod der;
 pub mod identity;
 pub mod invitation;

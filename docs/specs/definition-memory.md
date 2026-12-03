@@ -24,6 +24,8 @@ governs:
   - crates/core/src/delegate.rs
   - crates/core/src/policy.rs
   - crates/ui-bridge/src/bridge.rs
+  - crates/ui-bridge/src/standing.rs
+  - crates/ui-bridge/src/bots.rs
   - ui/src/shared/bots.ts
   - ui/src/main/bots.ts
   - ui/src/main/memory.ts
@@ -245,15 +247,19 @@ memory that is a hard link to a distrusted file is withheld. The run is told, in
 | trusted, and nothing is there | its path, and that nothing is kept yet |
 | trusted, and a file is there | its path, and that its notes are there to read |
 
-That sentence goes after the definition's body and before what the run cannot do
-([DELEGATE-5](delegation.md#DELEGATE-5)), alike for a run a person addressed and for a delegate a
-planner spawned, since each is a run under the definition. What the memory holds reaches the run
+That sentence goes in the run's first user message, after the definition's body and before what the
+run cannot do ([DELEGATE-5](delegation.md#DELEGATE-5)), alike for a run a person addressed and for a
+delegate a planner spawned, since each is a run under the definition. It is not in a delegate's
+system message, which is its parent's ([AGENT-1](tools/spawn-agent.md#AGENT-1)). What the memory
+holds reaches the run
 only through a read the run makes, on the map's terms, as any file's does. Nothing puts its bytes in
 the prompt or the conversation, and nothing keeps a copy of them under another path.
 
 In the desktop front end, which nothing yet builds this for, the history of earlier versions is
 retired, and restoring one with it. Its panel still shows the file to the person, and a change they
-save there is written as a program they run writes a file.
+save there is written as a program they run writes a file. Where a conversation is open in the
+folder, the panel asks that session's listing ([MEMORY-12](#MEMORY-12)) first, and a memory the map
+withholds is neither shown nor offered for editing.
 
 **Why the path and not the bytes.** A delegate's prompt holds the driver's words and its
 definition's body, and no word a planner wrote ([DELEGATE-5](delegation.md#DELEGATE-5)). A memory
@@ -551,6 +557,12 @@ for ([MEMORY-14](#MEMORY-14)), and a turn a person addresses to a definition pic
 `@` list ([ADDRESS-3](addressing-a-definition.md#ADDRESS-3)). A row whose definition no longer resolves, because the file was removed
 or no longer loads, runs nothing and says so, naming the definition.
 
+The bot's name wins over the `agent` setting's
+([ADDRESS-13](addressing-a-definition.md#ADDRESS-13)) and is not written into the session's record.
+The setting is not applied in a bot's conversation, which is one in a bot's home folder or one a
+bot's row lists. So a `/loop` tick that is the first turn after such a conversation is opened, which
+names no definition, does not take the setting's: it runs as the session's own.
+
 A reply is drawn in the bot's window under the name the bot is shown under, which comes from that
 row, as the definition's name does.
 
@@ -612,6 +624,9 @@ this clause.
 `verified-by: bravebot_ui_bridge::addressing::a_definition_that_no_longer_resolves_runs_nothing_and_is_named`
 `verified-by: bravebot_ui_bridge::addressing::a_definition_that_is_no_slug_is_refused_before_a_turn_starts`
 `verified-by: bravebot_ui_bridge::addressing::the_turn_a_watch_fires_in_a_bots_conversation_is_addressed`
+`verified-by: bravebot_ui_bridge::addressing::status_names_a_bots_definition_and_not_one_summoned_for_a_turn`
+`verified-by: bravebot_ui_bridge::addressing::a_bots_definition_wins_over_the_agent_setting_and_is_not_recorded`
+`verified-by: bravebot_ui_bridge::addressing::a_first_tick_in_a_bots_chat_does_not_take_the_agent_setting`
 `verified-by: bravebot_ui_bridge::definitions::an_edit_rewrites_the_file_made_for_the_bot`
 `verified-by: bravebot_ui_bridge::definitions::an_edit_the_agent_refuses_or_cannot_find_is_a_bad_request`
 `verified-by: bravebot_agent::agents::editing_a_bot_rewrites_its_definition_file_and_keeps_a_hand_added_tools_line`
@@ -836,15 +851,29 @@ listed on a page of their own, reached from the conversation's header.
 that table gives the path. A withheld memory says the map does not trust the path, and says a write
 left it untrusted where the record [MEMORY-5](#MEMORY-5) keeps names it. Where no definition keeps a
 memory, it says so. Where a session left definitions without one because its working directory is
-the home directory or inside it ([MEMORY-2](#MEMORY-2)), it names them in one note. The notice of
-MEMORY-2 does not point at this command, since only the terminal client has it. The word takes no
-argument, so `/memory` followed by words is a prompt ([CMD-2](commands.md#CMD-2)).
+the home directory or inside it ([MEMORY-2](#MEMORY-2)), it names them in one note. The word takes
+no argument, so `/memory` followed by words is a prompt ([CMD-2](commands.md#CMD-2)).
+
+The desktop lists the same thing from a conversation's More menu: "Memories…" opens a window that
+asks the bridge's `memory.list` for the session and draws one row for each definition, with its
+name, path and standing, and one note naming the definitions left without a memory. `memory.list`
+calls the function `/memory` calls, with the session's map and rules, so the two clients cannot list
+a memory differently. The notice of MEMORY-2 points at neither, since the terminal reaches the
+listing by a command and the desktop by a menu item.
+
+A bot's memory panel asks the same listing. When a conversation is open in the folder the panel
+shows, the panel calls `memory.list` for that session and finds the bot's definition by name. If
+the standing is withheld, the panel says so, with the record's reason where the record names the
+path, and shows the path in place of the file's text. Where the record names the path, it also says
+that naming the file with `@` trusts it again, as [MEMORY-5](#MEMORY-5) says. It does not read the file and does not offer
+to edit it. With no conversation open in that folder, no session can be asked, and the panel shows
+the file as [MEMORY-4](#MEMORY-4) says.
 
 The set is resolved afresh, as a turn starting now resolves it, and the map is the one that turn
 works from: the session's, with every path the record names distrusted. The standing is the one a
 run is told, from the same function, so the listing and the run cannot disagree about a path.
 
-The command draws paths and standings and nothing a file holds. It decides nothing with a byte of
+The command and the window draw paths and standings and nothing a file holds. It decides nothing with a byte of
 the file, since the map is asked by the path alone and the filesystem only what kind of thing is
 there, and a memory the map does not trust is listed as withheld whether or not a file is there. It
 caches no copy ([MEMORY-4](#MEMORY-4)) and does not open the file for the person: reading a
@@ -863,6 +892,14 @@ definitions keep one, where it is, or that it is withheld.
 `verified-by: bravebot_agent::agents::the_definitions_left_without_a_memory_in_the_home_directory_are_named_on_request`
 `verified-by: bravebot_tui::app::tests::instructions::the_memory_listing_names_the_definitions_left_without_one_in_one_note`
 `verified-by: bravebot_tui::app::tests::instructions::the_memory_command_names_the_definitions_left_without_a_memory_in_the_home_directory`
+`verified-by: bravebot_ui_bridge::memories::each_standing_is_listed_with_its_path`
+`verified-by: bravebot_ui_bridge::memories::nothing_listed_is_two_empty_lists`
+`verified-by: bravebot_ui_bridge::memory_list_tests::a_trusted_memory_is_empty_and_then_kept`
+`verified-by: bravebot_ui_bridge::memory_list_tests::a_distrusted_memory_is_withheld_with_a_file_on_disk`
+`verified-by: bravebot_ui_bridge::memory_list_tests::a_recorded_memory_is_withheld_and_said_to_be_recorded`
+`verified-by: bravebot_ui_bridge::memory_list_tests::a_definition_in_the_home_directory_is_left_without_a_memory`
+`verified-by: bravebot_ui_bridge::memory_list_tests::a_listing_while_a_turn_holds_the_state_is_refused`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/memory-listing.test.mjs reads a memory.list answer, holds a malformed or older answer to no listing, holds each standing to its sentence, with the record named only where the path is withheld, holds the definitions left without a memory to one note, and holds a bot's panel to its own definition's entry, and make check-ui runs it)`
 
 ## Open questions
 

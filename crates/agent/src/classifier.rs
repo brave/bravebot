@@ -176,7 +176,7 @@ pub fn consult<S: Sink>(
     let Ok(completion) = client.complete_streaming(policy, &request, |_| {}) else {
         return answered(policy, &model, question, Classified::NotAllowed, 0);
     };
-    let cost = completion.usage.prompt_tokens + completion.usage.completion_tokens;
+    let cost = completion.usage.total();
 
     // Relabelled from the context the way a round's own words are: what comes back from the
     // client carries the label the network gave it, and the kernel is the only thing that knows
@@ -237,16 +237,24 @@ mod tests {
 
     /// A reply to the classifier that is `word`, as a transport labels it.
     fn replying(word: &str) -> Result<Completion, BackendError> {
+        replying_costing(
+            word,
+            Usage {
+                prompt_tokens: 100,
+                completion_tokens: 10,
+                ..Usage::default()
+            },
+        )
+    }
+
+    /// A reply to the classifier that is `word` and states `usage`.
+    fn replying_costing(word: &str, usage: Usage) -> Result<Completion, BackendError> {
         Ok(Completion {
             content: Labelled::new(word.to_string(), Label::untrusted_public()),
             model: "test-model".into(),
             calls: Vec::new(),
             context_tokens: 100,
-            usage: Usage {
-                prompt_tokens: 100,
-                completion_tokens: 10,
-                ..Usage::default()
-            },
+            usage,
             cut_off: None,
         })
     }
@@ -255,6 +263,16 @@ mod tests {
     /// model answering `reply`. The backend is scripted, so what it was sent is read back with
     /// [`scripted::asked`].
     fn consulted_from(met: Integrity, held: Confidentiality, reply: &str) -> Classified {
+        consulted_with(met, held, replying(reply)).0
+    }
+
+    /// Put a run to the classifier as [`consulted_from`] does, with the model giving `reply`, and
+    /// give back the word with what the trail says of the call.
+    fn consulted_with(
+        met: Integrity,
+        held: Confidentiality,
+        reply: Result<Completion, BackendError>,
+    ) -> (Classified, Vec<String>) {
         let config = bravebot_config::Config::from_lookup(|key| match key {
             "SERVICES_KEY_AICHAT" => Some("test-key".into()),
             "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
@@ -276,14 +294,28 @@ mod tests {
         .expect("a policy")
         .resuming(met)
         .holding(held);
-        scripted::script(vec![replying(reply)]);
+        scripted::script(vec![reply]);
         let typed = vec!["build it".to_string()];
-        consult(
+        let word = consult(
             &mut policy,
             &mut chat,
             &Classifying { typed: &typed },
             &a_run(),
-        )
+        );
+        drop(policy);
+        let trail = sink
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                bravebot_core::event::Event::GatePassed { gate, detail }
+                    if *gate == "auto_mode" =>
+                {
+                    Some(detail.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        (word, trail)
     }
 
     fn a_run() -> Question<'static> {
@@ -406,6 +438,34 @@ mod tests {
             );
         }
         scripted::clear();
+    }
+
+    /// AUTO-8: what the call cost is a sum of two counts the gateway states, and the trail says it
+    /// as the largest number a count holds where they pass it, rather than a panic or a small
+    /// wrapped figure.
+    ///
+    /// Rejects: an unchecked sum of the prompt and completion counts in `consult`.
+    #[test]
+    fn a_cost_stated_at_the_largest_number_is_recorded_as_that_number() {
+        let (word, trail) = consulted_with(
+            Integrity::Trusted,
+            Confidentiality::Public,
+            replying_costing(
+                "allow",
+                Usage {
+                    prompt_tokens: u64::MAX,
+                    completion_tokens: 10,
+                    ..Usage::default()
+                },
+            ),
+        );
+        scripted::clear();
+        assert_eq!(word, Classified::Allowed);
+        assert_eq!(trail.len(), 1, "{trail:?}");
+        assert!(
+            trail[0].ends_with(&format!("costing {} tokens", u64::MAX)),
+            "{trail:?}"
+        );
     }
 
     /// AUTO-5: the two kinds of question name only what the classifier needs, and the trail's name

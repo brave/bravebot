@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inheritedEnv, launchWorld, listening } from './drive-world.mjs'
-import { COMPOSER_NAME, approveTrust, trustQuestion } from './drive-support.mjs'
+import { COMPOSER_NAME, USER_BUBBLE, approveTrust, trustQuestion } from './drive-support.mjs'
 
 const shots = process.env.REWIND_SHOTS ?? join(tmpdir(), 'bravebot-rewind')
 mkdirSync(shots, { recursive: true })
@@ -78,7 +78,7 @@ try {
 
   await page.getByRole('button', { name: 'Open project', exact: true }).click()
   await approveTrust(trustQuestion(page))
-  await page.getByRole('dialog', { name: 'Project trust', exact: true }).waitFor({ state: 'hidden' })
+  await trustQuestion(page).waitFor({ state: 'hidden' })
 
   /** One turn that writes `colour` into notes.txt, after `first` if given, approving whatever it asks. */
   const writeTurn = async (colour, first = []) => {
@@ -105,7 +105,7 @@ try {
     await page.getByText(`Back to before turn ${turn}`, { exact: true }).waitFor()
     assert.equal(readFileSync(notes, 'utf8'), original, 'the file is back on disk')
     assert.equal(await page.getByText(`Made it ${colour}.`, { exact: true }).count(), 0, 'the reply is gone')
-    assert.equal(await page.locator('.bubble.user').filter({ hasText: prompt }).count(), 0, 'the prompt is gone from the transcript')
+    assert.equal(await page.locator(USER_BUBBLE).filter({ hasText: prompt }).count(), 0, 'the prompt is gone from the transcript')
     assert.equal(await composer.inputValue(), prompt, 'the prompt is back in the composer')
     assert.equal(await page.locator('[data-test="turn-undo"]').count(), 0, 'nothing left to undo')
     assert.equal((await menuItem('turn.rewind')).enabled, false, 'the menu item greys with no points')
@@ -138,7 +138,7 @@ try {
 
   // 2. The prompt's right-click.
   turn = await writeTurn('red')
-  const bubble = page.locator('.bubble.user').filter({ hasText: prompt }).last()
+  const bubble = page.locator(USER_BUBBLE).filter({ hasText: prompt }).last()
   await app.evaluate(() => { globalThis.__choose = 'context.entry.rewind' })
   await bubble.click({ button: 'right' })
   const offered = await app.evaluate(() => globalThis.__pops.at(-1))
@@ -157,7 +157,7 @@ try {
   await until(async () => steps.length === 0, 'held model request')
   assert.equal(await undo.locator('button').isDisabled(), true, 'Undo turn greys while a turn runs')
   assert.equal((await menuItem('turn.rewind')).enabled, false, 'the menu item greys while a turn runs')
-  await page.locator('.bubble.user').filter({ hasText: prompt }).last().click({ button: 'right' })
+  await page.locator(USER_BUBBLE).filter({ hasText: prompt }).last().click({ button: 'right' })
   const running = (await app.evaluate(() => globalThis.__pops.at(-1))).find(i => i.label === 'Rewind to Before This…')
   assert.equal(running.enabled, false, 'the right-click item greys while a turn runs')
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
@@ -168,7 +168,7 @@ try {
   await composer.fill('')
   // The cancelled turn wrote nothing; going back past it to before the write takes two steps.
   await app.evaluate(() => { globalThis.__choose = 'context.entry.rewind' })
-  await page.locator('.bubble.user').filter({ hasText: prompt }).last().click({ button: 'right' })
+  await page.locator(USER_BUBBLE).filter({ hasText: prompt }).last().click({ button: 'right' })
   const two = page.getByRole('dialog', { name: 'Rewind 2 turns', exact: true })
   await two.waitFor()
   await two.getByText('notes.txt', { exact: true }).waitFor()

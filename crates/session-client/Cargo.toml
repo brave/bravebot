@@ -1,0 +1,25 @@
+[package]
+name = "bravebot-session-client"
+description = "The client of a bridge or host session in Rust: framing, request correlation and the session view, over a transport the platform supplies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The scripted transport, which plays a recorded session with no host. A test build of an app turns
+# it on; a release build cannot, because the crate refuses to compile with it outside a debug build.
+scripted = []
+
+[dependencies]
+# The host's own functions for the key hash, the certificate's encoding, the invitation, the
+# pairing proof and the confirmation code, so the phone computes each as the host checks it.
+bravebot-listener = { path = "../listener" }
+bravebot-view-wire = { path = "../view-wire" }
+serde = { workspace = true }
+# A row's payload is the bridge's JSON, carried whole and never read.
+serde_json = { workspace = true }

@@ -2520,13 +2520,7 @@ pub fn withdraw_plugin(directory: &Path, plugin: &str) -> std::io::Result<()> {
         return Ok(());
     }
     let permissions = std::fs::metadata(&path)?.permissions();
-    let temporary = directory.join(format!(".{APPROVALS_FILE}.plugin.tmp"));
-    std::fs::write(&temporary, kept)
-        .and_then(|()| std::fs::set_permissions(&temporary, permissions))
-        .and_then(|()| std::fs::rename(&temporary, &path))
-        .inspect_err(|_| {
-            std::fs::remove_file(&temporary).ok();
-        })
+    crate::replace::replace(&path, &kept, Some(permissions))
 }
 
 /// Whether `line` is one [`Approvals::parse`] reads as an approval of a server of `plugin`.
@@ -4797,6 +4791,71 @@ mod tests {
         let nothing = root.join("nowhere");
         withdraw_plugin(&nothing, "demo").unwrap();
         assert!(!approvals_file(&nothing).exists(), "no file means no write");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// STATE-1: a link planted at the fixed name the withdrawal's temporary used to have, whether
+    /// it leads to a file or to nothing, is not written through, the withdrawal still succeeds, and
+    /// the file keeps the permissions it had. No temporary is left beside it.
+    ///
+    /// Rejects: a temporary opened with create and truncate, `create_new` under the old fixed name
+    /// (which fails every withdrawal while the link stands), a replacement that takes the mode of
+    /// the temporary and not of the file it replaces, and a temporary left behind.
+    #[cfg(unix)]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_plugins_withdrawal_writes_through_no_link_at_the_old_temporary_name() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-scratch/config-mcp-withdraw-planted");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let ours = weather().plugin_digest("demo", "/s/demo", "aa");
+        let victim = root.join("victim");
+        let absent = root.join("absent");
+        let old_name = root.join(format!(".{APPROVALS_FILE}.plugin.tmp"));
+
+        for target in [&victim, &absent] {
+            std::fs::write(&victim, "keep").unwrap();
+            std::fs::write(
+                approvals_file(&root),
+                format!("plugin {ours} demo weather\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(
+                approvals_file(&root),
+                std::fs::Permissions::from_mode(0o640),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(target, &old_name).unwrap();
+
+            withdraw_plugin(&root, "demo").unwrap();
+
+            assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+            assert!(!absent.exists(), "a link to nothing was followed");
+            assert_eq!(std::fs::read_to_string(approvals_file(&root)).unwrap(), "");
+            let mode = std::fs::metadata(approvals_file(&root))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o640, "the old file's mode was not kept");
+            let mut left: Vec<_> = std::fs::read_dir(&root)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            left.sort();
+            let mut wanted = vec![
+                APPROVALS_FILE.to_string(),
+                format!(".{APPROVALS_FILE}.plugin.tmp"),
+                "victim".to_string(),
+            ];
+            wanted.sort();
+            assert_eq!(left, wanted, "a temporary was left behind");
+            std::fs::remove_file(&old_name).unwrap();
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }

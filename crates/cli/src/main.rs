@@ -80,6 +80,7 @@ use crate::workspace::{
     scratch_for_this_run, session_workspace, trusting_the_added_directories, unattended_trust,
 };
 use bravebot_agent::Mode;
+use bravebot_agent::standing_definition;
 use bravebot_agent::turn::{self, SystemPrompts, Task};
 use bravebot_config::{Config, Managed};
 use bravebot_core::cancel::Cancel;
@@ -1520,10 +1521,10 @@ fn settle_the_definition(
     as_json: bool,
 ) -> Result<(Option<String>, Option<String>), ExitCode> {
     let (agent, under) =
-        match bravebot_tui::app::settle_definition(agent, recorded, configured, |name| {
+        match standing_definition::settle_definition(agent, recorded, configured, |name| {
             definition_for_a_run(config, workspace, permissions, name, model_named)
         }) {
-            Ok(bravebot_tui::app::Settled::Under {
+            Ok(standing_definition::Settled::Under {
                 name,
                 found,
                 by_setting,
@@ -1533,7 +1534,7 @@ fn settle_the_definition(
                 }
                 (Some(name), found)
             }
-            Ok(bravebot_tui::app::Settled::SettingGone { name, why }) => {
+            Ok(standing_definition::Settled::SettingGone { name, why }) => {
                 eprintln!(
                     "{}",
                     t!(
@@ -1544,7 +1545,7 @@ fn settle_the_definition(
                 eprintln!("{}", progress::printable_lines(&why));
                 (None, None)
             }
-            Ok(bravebot_tui::app::Settled::Gone { name, why }) => {
+            Ok(standing_definition::Settled::Gone { name, why }) => {
                 eprintln!(
                     "{}",
                     t!(
@@ -1555,7 +1556,7 @@ fn settle_the_definition(
                 eprintln!("{}", progress::printable_lines(&why));
                 (None, None)
             }
-            Ok(bravebot_tui::app::Settled::Nothing) => (None, None),
+            Ok(standing_definition::Settled::Nothing) => (None, None),
             Err(refused) => {
                 return Err(stopped_before_the_turn(as_json, Ending::Argument, refused));
             }

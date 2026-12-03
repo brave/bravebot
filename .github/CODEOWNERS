@@ -10,11 +10,15 @@
 # enforces.
 /Cargo.toml @bbondy
 /crates/*/Cargo.toml @bbondy
+/uniffi-bindgen/Cargo.toml @bbondy
+/fuzz/Cargo.toml @bbondy
 /package.json @bbondy
 /ui/package.json @bbondy
 
 # Lockfiles: they pin what is actually installed and built.
 /Cargo.lock @bbondy
+/uniffi-bindgen/Cargo.lock @bbondy
+/fuzz/Cargo.lock @bbondy
 /ui/pnpm-lock.yaml @bbondy
 /docs/website/pnpm-lock.yaml @bbondy
 /packages/agent-client/pnpm-lock.yaml @bbondy
@@ -22,23 +26,6 @@
 # pnpm-workspace.yaml lists the dependencies trusted to run a script on install.
 /ui/pnpm-workspace.yaml @bbondy
 /docs/website/pnpm-workspace.yaml @bbondy
-
-# The mobile app is Chris's. Its manifest, lockfile, workspace file and build entry points are
-# owned for the same reasons as the other packages': what it depends on, and what its builds run.
-/mobile/package.json @chrislacy
-/mobile/pnpm-lock.yaml @chrislacy
-/mobile/pnpm-workspace.yaml @chrislacy
-/mobile/metro.config.js @chrislacy
-/mobile/babel.config.js @chrislacy
-/mobile/android/build.gradle @chrislacy
-/mobile/android/app/build.gradle @chrislacy
-/mobile/android/settings.gradle @chrislacy
-/mobile/android/gradle.properties @chrislacy
-/mobile/android/gradle/wrapper/ @chrislacy
-/mobile/android/gradlew @chrislacy
-/mobile/android/gradlew.bat @chrislacy
-/mobile/ios/Podfile @chrislacy
-/mobile/ios/Bravebot.xcodeproj/ @chrislacy
 
 # .config/deny.toml is where the dependency rule's mechanical half is granted an exception: an
 # ignored advisory, an allowed licence, a duplicate version nobody has to account for again.

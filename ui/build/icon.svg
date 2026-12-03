@@ -1,5 +1,5 @@
 <svg width="576" height="576" viewBox="0 0 576 576" fill="none" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">
-<!-- 8 by 9 cells of 64 units. icon.ico and icons/ are rendered from this file, and icon.icns from icon.icon, the same figure as Icon Composer layers: docs/development.md says how. -->
+<!-- 8 by 9 cells of 64 units. icon.ico and icons/ are rendered from this file, and icon.icns from icon-composer/icon.icon, the same figure as Icon Composer layers: docs/development.md says how. -->
 <g clip-path="url(#clip0_317_3315)">
 <path d="M288 0H224V64H288V0Z" fill="#FF4E00"/>
 <path d="M160 64H96V128H160V64Z" fill="#F64800"/>

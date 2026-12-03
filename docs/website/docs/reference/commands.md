@@ -595,6 +595,10 @@ rest of the line is sent unchanged, as a prompt, when the delay is up and the se
 takes the place of a loop, so `/loop stop`, Ctrl-C, `/clear` and leaving end it, `/loop` says what is
 pending, and it is not kept in the session record.
 
+The desktop window takes `/after` and `/loop` in its composer. There the loop row on the composer
+counts down to the next tick, each tick is a row in the transcript, Stop ends every loop, and
+closing the chat ends them too. A new chat leaves the loops of the one before it running.
+
 ## `/loop [interval] <prompt>`
 
 Sends a prompt again and again until you stop it, says what is repeating, or ends one. A session
@@ -915,14 +919,14 @@ model.
 ## `/panel`
 
 Shows or hides the info panel on the right of the screen, as Ctrl-X does. The panel holds the
-session's name, directory and branch, the goal, how full the context is with the cache figures, and
+session's name, branch and id, the directory it works out of, the goal, how full the context is with the cache figures, and
 the plan. It needs a terminal at least 100 columns wide, and says so on a narrower one. Whether it is
 open is kept for the next session. [Telling sessions apart](../using/sessions.md#telling-sessions-apart)
 has the rest. [`/sidebar`](#sidebar) chooses which sections it draws.
 
 ## `/sidebar`
 
-Opens a checklist titled `info panel` with a row for each section of the info panel: Session, Model,
+Opens a checklist titled `info panel` with a row for each section of the info panel: Session, Worktree, Model,
 Sandbox, Goal, Pull requests, Issues, Context, Language servers, MCP servers, Files and Plan. A row reads
 `[x]` while the panel draws the section and `[ ]` while it is turned off. Up and Down, or `j` and
 `k`, move the cursor, Space or Enter turns the row under it on or off, and a click on a row does the
@@ -930,7 +934,7 @@ same in one press. The panel follows each change as it is made. Escape closes th
 what you changed. It works at the prompt and while a turn runs, and the turn is not touched.
 
 The choice is kept in `~/.bravebot/sidebar` and applies to every session. A section the file does not
-name is on, so a section added later is on. A file with a line that is not a section's name leaves
+name is on, so a section added later is on: a file written before Worktree existed leaves it on. A file with a line that is not a section's name leaves
 every section on. With every section off, the panel is still drawn with its last row, the one that
 names the key that hides it. While Context is off, the context reading and the cache hit rate stay on
 the hint line under the box, as they do where the panel is not drawn. `/sidebar` does not open the
