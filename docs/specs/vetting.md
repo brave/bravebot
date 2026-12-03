@@ -446,9 +446,10 @@ with the mode on a read a check does not pass is refused and never asked about
 asking. One more line says so, with the same wording on every surface: in the terminal when the key
 steps from another mode into bypass, and at the top of a session that opened in bypass with
 `--dangerously-skip-permissions`; in the plain client and on the other command-line path, after
-the notice that permissions are skipped ([CLI-15](cli.md#CLI-15)). It is not said on the other steps
-of the key, on leaving bypass, or with the mode off, and the desktop window has no line because it
-cannot enter bypass. The condition is the mode and the setting, which are the person's own choices.
+the notice that permissions are skipped ([CLI-15](cli.md#CLI-15)); and in the desktop window when a
+person moves the session into bypass from another mode, where the bridge's reply carries the line
+([MODE-11](permission-modes.md#MODE-11)). It is not said on the other steps of the key, on leaving
+bypass, or with the mode off. The condition is the mode and the setting, which are the person's own choices.
 
 **The settings key is read from the home layer and no other.** A project `.bravebot/settings.json`
 naming it, a machine-local one, and a file the command line named are each reported by `doctor` and
@@ -458,6 +459,7 @@ planner, so a line in a checkout could turn the asking off for whoever opened it
 does not know, and a value that is not a boolean, are no answer at all rather than a guess.
 
 `verified-by: bravebot_core::vetting::nothing_is_auto_vetted_until_somebody_asks_for_it`
+`verified-by: bravebot_ui_bridge::permission_mode::entering_bypass_with_auto_vetting_on_carries_a_notice`
 `verified-by: bravebot_core::vetting::each_of_the_three_routes_turns_it_on_by_itself`
 `verified-by: bravebot_core::vetting::a_recorded_choice_outranks_the_settings_key`
 `verified-by: bravebot_core::vetting::the_flag_outranks_a_recorded_choice`
