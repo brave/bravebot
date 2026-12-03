@@ -110520,9 +110520,9 @@ fn a_download_from_another_spelling_of_a_denied_host_is_refused_without_asking()
 }
 
 /// FETCH-4, DOWNLOAD-2, #2984: a redirect onto a host nobody approved is put to the person as
-/// `fetch_url` puts it (FETCH-4), and a no leaves the hop refused and nothing saved. Before the
-/// fix, `download_url` refused this hop without asking anybody, so the only way to tell the two
-/// apart is to check that the person actually saw the question.
+/// `fetch_url` puts it (FETCH-4), and a no leaves the hop refused and nothing saved. A download
+/// that refused the hop without asking would also save nothing, so the test checks that the
+/// person saw the question.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_download_redirected_to_another_host_saves_nothing() {
@@ -110618,7 +110618,7 @@ fn a_download_redirected_to_another_host_is_saved_on_a_yes() {
         &config,
         &egress,
         &workspace,
-        &Task::new("save it"),
+        &Task::new("save it").offering_every_tool_in_full(),
         &mut confirmer,
         &mut RecordingSink::new(),
         trusting_the_workspace(),
