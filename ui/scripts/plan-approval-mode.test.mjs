@@ -1,10 +1,11 @@
 // MODE-14: approving a plan ends plan mode for the mode the person picked. The bridge tells the
 // window with a `session.mode` event, and each `turn.started` carries the mode the turn begins in.
-// The window's reducer applies both to `permissionMode`, which the mode control draws and the mode
-// shortcut moves on from. MODE-11: the shortcut reaches bypass only where the bridge says it can.
+// The window's reducer applies both to `permissionMode`, which the mode control draws. MODE-11: the
+// mode shortcut asks the bridge for the next mode, and the bridge owns the order.
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { buildSync } from 'esbuild'
 import { createRequire } from 'node:module'
 
@@ -18,7 +19,7 @@ function load(path) {
 }
 
 const { apply, modeAnswered } = load('src/renderer/apply.ts')
-const { nextPermissionMode } = load('src/shared/protocol.ts')
+const { nothingSaid, narrated } = load('src/renderer/transcript.ts')
 
 function session(permissionMode, bypassReachable = false) {
   const state = {
@@ -36,13 +37,6 @@ test('a session.mode event sent after a plan is approved replaces plan mode', ()
   assert.equal(s.live.permissionMode, 'acceptEdits')
 })
 
-test('the mode shortcut moves on from the mode the approval chose, not from plan', () => {
-  const s = session('plan')
-  s.send('session.mode', { permissionMode: 'acceptEdits' })
-  assert.equal(nextPermissionMode(s.live.permissionMode, false), nextPermissionMode('acceptEdits', false))
-  assert.notEqual(nextPermissionMode(s.live.permissionMode, false), nextPermissionMode('plan', false))
-})
-
 test("turn.started's mode sets the session's mode", () => {
   const s = session('plan')
   s.send('turn.started', { turn: 2, mode: 'ask' })
@@ -55,13 +49,28 @@ test('a turn.started without a mode keeps the mode the window had', () => {
   assert.equal(s.live.permissionMode, 'acceptEdits')
 })
 
-test('the mode shortcut goes from auto to bypass only where bypass can be reached, and from bypass always to ask', () => {
-  assert.equal(nextPermissionMode('auto', true), 'bypass')
-  assert.equal(nextPermissionMode('auto', false), 'ask')
-  for (const reachable of [true, false]) {
-    assert.equal(nextPermissionMode('bypass', reachable), 'ask')
-    assert.deepEqual(['ask', 'acceptEdits', 'plan'].map((mode) => nextPermissionMode(mode, reachable)), ['acceptEdits', 'plan', 'auto'])
-  }
+const app = readFileSync('src/renderer/App.tsx', 'utf8')
+
+test('the mode shortcut asks the bridge for the next mode and works out none of its own', () => {
+  assert.match(app, /cycleMode: \(\) => \{ void chooseMode\('next'\) \},/)
+})
+
+test('a session that holds only mode notices has nothing said in it, and the window asks that in each place', () => {
+  const { live } = session('auto', true)
+  const entered = modeAnswered(live, { permissionMode: 'bypass', bypassReachable: true, notice: 'A refused read is not asked about.' })
+  assert.equal(nothingSaid(live.entries), true)
+  assert.equal(nothingSaid(entered.entries), true)
+  assert.equal(nothingSaid([...entered.entries, narrated('said')]), false)
+  assert.match(app, /if \(!current \|\| !t\.nothingSaid\(current\.entries\) \|\| current\.running\) return/, 'moving the chat to another folder')
+  assert.match(app, /const fresh = !!live && t\.nothingSaid\(live\.entries\) && !live\.running/, 'offering the folders')
+  assert.match(readFileSync('src/renderer/components/Transcript.tsx', 'utf8'), /const fresh = t\.nothingSaid\(live\.entries\) &&/, 'drawing the greeting')
+})
+
+test('a session.mode event that only takes bypass out of reach keeps the mode', () => {
+  const s = session('auto', true)
+  s.send('session.mode', { permissionMode: 'auto', bypassReachable: false })
+  assert.equal(s.live.permissionMode, 'auto')
+  assert.equal(s.live.bypassReachable, false)
 })
 
 test('a session.mode event that takes bypass away puts the session in ask and bypass out of reach', () => {

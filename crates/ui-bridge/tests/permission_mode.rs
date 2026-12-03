@@ -805,6 +805,11 @@ fn a_key_found_when_bypass_is_asked_for_holds_after_it_is_removed() {
         front.mode(&session, "bypass")["error"]["code"],
         "bad_request"
     );
+    let told = front.until(|message| message["event"] == "session.mode");
+    assert_eq!(
+        told["data"],
+        json!({"permissionMode": "ask", "bypassReachable": false})
+    );
     std::fs::remove_file(&file).expect("the layer is removed");
 
     let refused = front.mode(&session, "bypass");
@@ -816,6 +821,38 @@ fn a_key_found_when_bypass_is_asked_for_holds_after_it_is_removed() {
         "{refused}"
     );
     assert_eq!(front.ask(&session), "ask");
+}
+
+/// MODE-11, PERM-17: `next` walks the terminal's ladder, reaches bypass from auto, and leaves it for
+/// asking. A key written while the session is in auto takes the next press to asking with no
+/// refusal, and the window is told bypass is out of reach. The faults it rejects are a ladder that
+/// differs from the agent's, and a press that is refused each time and never leaves auto.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_next_mode_walks_the_ladder_and_skips_bypass_where_it_is_out_of_reach() {
+    let scratch = Scratch::new("bridge-mode-next");
+    let (endpoint, _rounds) = a_planner(|_, _| None);
+    let mut front = FrontEnd::start(&scratch, &endpoint);
+    let (session, _) = front.session(&scratch, true);
+    for mode in ["acceptEdits", "plan", "auto", "bypass", "ask"] {
+        assert_eq!(front.mode(&session, "next")["ok"], chosen(mode));
+    }
+
+    front.mode(&session, "auto");
+    std::fs::write(
+        scratch.home().join(".bravebot/settings.json"),
+        BYPASS_UNREACHABLE,
+    )
+    .expect("a home layer");
+    assert_eq!(
+        front.mode(&session, "next")["ok"],
+        json!({"permissionMode": "ask", "bypassReachable": false})
+    );
+    let told = front.until(|message| message["event"] == "session.mode");
+    assert_eq!(
+        told["data"],
+        json!({"permissionMode": "auto", "bypassReachable": false})
+    );
 }
 
 /// Every event the bridge sends from here on, up to the first one named `last`.
