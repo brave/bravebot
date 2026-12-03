@@ -1710,7 +1710,10 @@ fn a_plugin_hook_is_put_to_the_window_and_only_its_own_yes_approves_it() {
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
         Reply::Vet(Decision::Approve),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::for_the_session()),
         Reply::Server(Decision::Approve),
         Reply::Manifest(Decision::Approve),
         Reply::Exposure(Decision::Approve),
