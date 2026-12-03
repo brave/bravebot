@@ -24,9 +24,9 @@
 
 use bravebot_agent::PermissionMode;
 use bravebot_agent::confirm::{
-    CallDecision, Decision, ExposureRequest, FetchRequest, HostRequest, Intent, ManifestRequest,
-    McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest, ServerRequest,
-    ToolListRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
+    CallDecision, Decision, ExposureRequest, FetchRequest, HookRequest, HostRequest, Intent,
+    ManifestRequest, McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest,
+    ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
 };
 use bravebot_agent::conversation::{Address, Composed, Said};
 use bravebot_agent::diff::Change;
@@ -933,6 +933,8 @@ pub fn fetch_request(id: u64, request: &FetchRequest) -> Value {
         "url": request.url,
         "host": request.host,
         "redirectedFrom": request.redirected_from,
+        // Whether the card may offer to keep the host for the session (FETCH-3).
+        "maySession": request.may_keep_host,
         "ambient": request
             .ambient_authority()
             .iter()
@@ -1001,6 +1003,20 @@ pub fn call_decision(
         }
         Decision::Approve => noted(CallDecision::approve(), note_value, CallDecision::with_note),
         Decision::Reject => noted(CallDecision::reject(), note_value, CallDecision::with_note),
+    }
+}
+
+/// A fetch answer: a yes, a no, and a yes that keeps the host for the session where `remember` is
+/// the boolean `true` (FETCH-3). Anything else in `remember` keeps nothing.
+pub fn fetch_decision(
+    decision_value: &Value,
+    remember_value: &Value,
+) -> bravebot_agent::confirm::FetchDecision {
+    match decision(decision_value) {
+        Decision::Approve if remember_value.as_bool() == Some(true) => {
+            bravebot_agent::confirm::FetchDecision::for_the_session()
+        }
+        answer => bravebot_agent::confirm::FetchDecision::once(answer),
     }
 }
 
@@ -1187,6 +1203,36 @@ pub fn host_request(id: u64, request: &HostRequest) -> Value {
     json!({
         "request": id,
         "hosts": request.hosts,
+    })
+}
+
+/// A hook a plugin carries, about to run for the first time in this session (HOOK-11).
+///
+/// `plugin` and each word of `argv` are the plugin's text, so a front end draws them as text behind
+/// a marker. They are display copies with each character that draws as nothing written out, and
+/// `hidden` and `hiddenNote` count those and say so (PROMPT-13). `argv` holds one entry for each
+/// word. `moment` is the driver's word. `records` says whether a yes is saved or lasts until the
+/// session ends.
+pub fn plugin_hook_request(id: u64, request: &HookRequest) -> Value {
+    use bravebot_agent::confirm::printable_spelled;
+    let argv: Vec<String> = request
+        .argv
+        .iter()
+        .map(|word| printable_spelled(word))
+        .collect();
+    json!({
+        "request": id,
+        "plugin": printable_spelled(&request.plugin),
+        "moment": request.moment,
+        "argv": argv,
+        "records": request.records,
+        "hidden": request.hidden(),
+        "hiddenNote": bravebot_approval::hook_hidden_note(&bravebot_approval::Hook {
+            plugin: &request.plugin,
+            moment: request.moment,
+            argv: &request.argv,
+            records: request.records,
+        }),
     })
 }
 

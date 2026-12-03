@@ -82,7 +82,7 @@ help:
 	@echo "  make check-ui              Build the desktop UI, run the tests pinning what it marks, drive it"
 	@echo "  make check-extension       Test the two Brave extensions against a fake browser and a fake debugger"
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
-	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets"
+	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
 	@echo "  make check-all             All local checks, including Linux, UI and the security scan"
 	@echo "  make locales               What each translation has, and what it is missing"
 	@echo "  make check-linux           The same checks on Linux, current stable toolchain"
@@ -112,6 +112,7 @@ help:
 	@echo "  make app-release-linux                      Its .deb and .rpm for both Linux architectures, unsigned"
 	@echo "  make app-release-windows                    Its Windows installers for both architectures, unsigned"
 	@echo "  make cli-packages-linux                     The CLI's .deb and .rpm for both Linux architectures, unsigned"
+	@echo "  make linux-install-check [IMAGES=\"debian:12 ...\"]  Install the CLI from the published apt and dnf repositories in a container of each release on the install page, on amd64 and arm64; needs Docker or Podman and the network, skips what it cannot run, and is no part of any check"
 	@echo
 	@echo "  make clean          Remove build output"
 
@@ -198,6 +199,7 @@ check:
 	@python3 contrib/check-toolchain.py
 	@python3 contrib/check-fuzz-lints.py --selftest
 	@python3 contrib/check-fuzz-lints.py
+	@python3 contrib/check-fuzz-lints.py --fuzz uniffi-bindgen/Cargo.toml
 	@python3 contrib/check-verus-contracts.py --selftest
 	@python3 contrib/check-verus-contracts.py
 
@@ -415,6 +417,14 @@ check-npm:
 # is for a crate only the fuzz graph has, so the second run fails on an exception that matches
 # nothing and the first does not report it. An exception for a crate only the root graph has would
 # need the flags the other way round.
+#
+# UniFFI's generator under uniffi-bindgen/ is a workspace of its own too, and the third run reads its
+# graph with the same policy. The licence exception is not about its graph, so it does not report
+# it. One skip entry, syn:2, matches its graph as well as the root's: the generator links syn 2
+# through uniffi_parse_rs, UniFFI's own macros and scroll_derive use syn 2 too, and the other macros
+# it uses are on syn 3. The run reports neither an unmatched skip nor an unnecessary one, so
+# removing that entry for the root's sake would fail it. The basic-toml advisory the policy
+# ignores is in its graph alone.
 CARGO_DENY_VERSION = 0.20.2
 CARGO_DENY_ROOT = $(HOME)/.cache/bravebot-deny
 .PHONY: check-deps
@@ -430,6 +440,8 @@ check-deps:
 	python3 contrib/check-patched-crates.py --deny "$(CARGO_DENY_ROOT)/bin/cargo-deny"
 	"$(CARGO_DENY_ROOT)/bin/cargo-deny" --manifest-path fuzz/Cargo.toml --config .config/deny.toml --locked check \
 		--allow unmatched-skip --allow unnecessary-skip --deny license-exception-not-encountered
+	"$(CARGO_DENY_ROOT)/bin/cargo-deny" --manifest-path uniffi-bindgen/Cargo.toml --config .config/deny.toml --locked check \
+		--allow unmatched-skip --allow unnecessary-skip --allow license-exception-not-encountered
 
 # The fuzz targets in fuzz/, which is a package of its own with its own workspace and lockfile, so
 # nothing above compiles libFuzzer's C++.
@@ -513,15 +525,18 @@ fuzz-cmin: fuzz-prerequisites fuzz-named-target
 	$(FUZZ_ENV) cargo +$(FUZZ_TOOLCHAIN) fuzz cmin -a $(TARGET) fuzz/corpus/$(TARGET) -- -max_len=$(call fuzz_max_len,$(TARGET))
 
 # Formatting, clippy and the unit tests of the code the targets share, a build of every target, a
-# Whether fuzz/Cargo.toml's [lints.clippy] table still matches the root workspace's
-# [workspace.lints.clippy]. The fuzz crate cannot inherit it with `[lints] workspace = true`: it
-# declares its own `[workspace]` so the root workspace never compiles libFuzzer, and a package in
-# a workspace of its own has no outer table to inherit from. Run by `check` and by `check-fuzz`,
-# and first in both, since it answers at once and needs no toolchain.
+# Whether the [lints.clippy] tables of fuzz/Cargo.toml and uniffi-bindgen/Cargo.toml still match the
+# root workspace's [workspace.lints.clippy]. Neither package can inherit it with `[lints] workspace
+# = true`: each declares its own `[workspace]`, so the root workspace never compiles libFuzzer or
+# UniFFI's generator, and a package in a workspace of its own has no outer table to inherit from.
+# Run by `check` and by `check-fuzz`, and first in both, since it answers at once and needs no
+# toolchain. `check-mobile` runs the generator's comparison too, since CI runs that target on a
+# change to the generator.
 .PHONY: check-fuzz-lints
 check-fuzz-lints:
 	@python3 contrib/check-fuzz-lints.py --selftest
 	@python3 contrib/check-fuzz-lints.py
+	@python3 contrib/check-fuzz-lints.py --fuzz uniffi-bindgen/Cargo.toml
 
 # Formatting, clippy and the unit tests of the code the targets share, a build of every target, a
 # replay of the seeds and the reproducers of fixed crashes with -runs=0, and then each target for
@@ -891,6 +906,11 @@ check-agent-client:
 # clang for the Android ones, and is checked for the targets this machine has; the script names the
 # ones it left out. A CI runner sets MOBILE_REQUIRED to the targets it is there for, so one that lost
 # its SDK or NDK fails.
+#
+# The gate also checks UniFFI's generator, the build tool that writes the phone apps' Kotlin and
+# Swift code. It is a workspace of its own under uniffi-bindgen/, which no build of the root
+# workspace compiles, so its copy of the clippy lint table is compared with the root's, and it is
+# formatted, linted with warnings failing and run here instead.
 MOBILE_TARGETS := aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
 MOBILE_PURE_CRATES := bravebot-view-wire
 MOBILE_NATIVE_CRATES := bravebot-session-client
@@ -899,6 +919,10 @@ check-mobile:
 	python3 contrib/check-mobile.py --selftest
 	rustup target add $(MOBILE_TARGETS)
 	python3 contrib/check-mobile.py $(MOBILE_TARGETS) --pure $(MOBILE_PURE_CRATES) --native $(MOBILE_NATIVE_CRATES)
+	python3 contrib/check-fuzz-lints.py --fuzz uniffi-bindgen/Cargo.toml
+	cargo fmt --manifest-path uniffi-bindgen/Cargo.toml -- --check
+	cargo clippy --manifest-path uniffi-bindgen/Cargo.toml --locked -- -D warnings
+	cargo run --quiet --manifest-path uniffi-bindgen/Cargo.toml --locked -- --help > /dev/null
 
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
 # steps below. Leo's build is cached in pnpm's store, which CI restores, so a warm install does
@@ -1409,6 +1433,16 @@ cli-packages-linux-rpm:
 		mv -f "$$stage/out-$$arch.rpm" dist/bravebot-linux-$$arch.rpm; \
 		echo "wrote dist/bravebot-linux-$$arch.rpm"; \
 	done
+
+# Installs the CLI from the published apt and dnf repositories in a clean container of each release
+# the install page names, on each architecture, and removes it. It reads the install page's two
+# blocks, needs a container runtime and the network, reports what the host cannot run as skipped,
+# and is run by a person: no check-* target and no workflow depends on it. IMAGES limits it to the
+# images named, for example `make linux-install-check IMAGES="ubuntu:24.04"`. The script says what
+# it does; docs/development/releasing.md describes it under "The apt and dnf repositories".
+.PHONY: linux-install-check
+linux-install-check:
+	@contrib/linux-install-check.sh $(IMAGES)
 
 # Symbols are kept during the build because Rust's own strip can corrupt some targets
 # under zigbuild, so they are removed here instead.

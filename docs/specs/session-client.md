@@ -13,6 +13,8 @@ governs:
   - crates/session-client/src/error.rs
   - crates/session-client/src/scripted.rs
   - crates/session-client/src/pairing.rs
+  - crates/session-client/src/link.rs
+  - crates/session-client/src/link_tests.rs
   - contrib/check-mobile.py
   - crates/ui-bridge/tests/session_client.rs
   - crates/session-client/recordings/one-turn.json
@@ -26,9 +28,9 @@ documented-by: none (internal: no phone app links the client yet, and nothing a 
 
 The client of a bridge session or of the local host, in Rust, that the phone apps link: reading and writing the newline-delimited JSON the bridge speaks, matching each answer to its request, applying the session view the bridge computes ([session-view.md](session-view.md)), joining a session the host holds ([local-host.md](local-host.md)), and a message id on every send with its lookup. It does what the TypeScript client in `packages/agent-client` does, and both play the same scenarios in `packages/agent-client/test-fixtures/scenarios`. This crate is to be the one implementation of those rules: [item 6 of the mobile plan](../design/mobile/implementation-plan.md#6-move-the-desktop-and-the-host-test-client-onto-the-rust-client) makes the TypeScript client an adapter that calls it, and until then the second copy is a known cost below.
 
-The phone's side of a connection to the host is here too: checking the host's key against the pin, the phone's certificate, reading an invitation and pairing, answering the host's heartbeat and writing a blank line at each tick of a keepalive, and telling apart why the host refused a join. Each is computed with the functions the host checks the same thing with, from `bravebot-listener`.
+The phone's side of a connection to the host is here too: checking the host's key against the pin, the phone's certificate, reading an invitation and pairing, answering the host's heartbeat and writing a blank line at each tick of a keepalive, and telling apart why the host refused a join. Each is computed with the functions the host checks the same thing with, from `bravebot-listener`. So is the paired phone's connection over the life of the app, the link: when it connects, what it does when a connection ends, joining again the sessions it held, and keeping a send through a restart of the app.
 
-Not here: when to connect and how an ended connection is told apart, holding a connection only in the foreground, and keeping a send across a restart of the app. Those are the rest of the first item of the [mobile plan](../design/mobile/implementation-plan.md#1-write-the-phones-client-in-rust), with the bindings the platforms call it through.
+Not here: the bindings the platforms call the client through, which are the rest of the first item of the [mobile plan](../design/mobile/implementation-plan.md#1-write-the-phones-client-in-rust), and the screens, which decide when to offer the person a Join again, a retry or a discard.
 
 ## Clauses
 
@@ -163,6 +165,7 @@ The scripted transport plays a recording through the real client: it answers eac
 The platform's TLS stack hands the client the certificate the host showed, and the client compares the hash of its key, made with the function the host names its own key by, with the pin the phone kept. It answers that the key matches, that it is another key, or that the certificate holds no key it reads, and the platform ends the handshake on either of the last two. The comparison is the client's alone, so it is written once for both platforms.
 
 `verified-by: bravebot_session_client::pairing::the_pin_check_tells_the_pinned_key_from_another_and_from_an_unreadable_certificate`
+`verified-by: bravebot_ui_bridge::session_client::a_restarted_host_is_refused_before_the_handshake_and_with_a_new_key_is_not_the_paired_host`
 
 <a id="CLIENT-12"></a>
 ### CLIENT-12: the phone's certificate is the host's encoding around a key the platform holds
@@ -177,7 +180,7 @@ The phone's key is held by its platform, which signs with it and never gives it 
 <a id="CLIENT-13"></a>
 ### CLIENT-13: the phone pairs with the host's own proof and code, and keeps the pairing only once the host pairs it
 
-The client reads an invitation from the link the host shows, which names the host's key, its addresses and the secret, and never writes the secret out. To pair, the platform connects to one of the invitation's addresses with the host's key pinned, and gives the client the value both ends take from the connection's TLS session, the certificate the host showed on it, which the client refuses unless it holds the invitation's key, and the certificate the phone showed on it, from which the client takes the phone's key hash, refusing a certificate that holds no key the host reads. A pairing on a connection that has ended fails as the connection's loss. While a pairing waits for the host's answer, every other request is refused without sending, since the host reads nothing but the pairing on a connection until it pairs it. The storage keeps the new pairing in place of any other, so the app asks the person before it pairs a phone that already has one, which decision 21 of the plan's decisions requires. The client sends `pair.begin` as the connection's first line, refused without sending if any line, a blank one included, went out before it, with the proof the host checks and a label of at most 64 bytes, and shows at once the six-digit code the host's own function gives, for the person to type on the host. The request has no deadline, since the host ends the pairing window itself. Only when the host answers that the phone is paired does the client keep the pairing, through the platform's storage: the address, the host's key hash as the pin, the label and the platform's name for the phone's key, never the key. A pairing the host ends, an answer in another shape, and a record the storage cannot keep, or a storage that panics, each fail, and nothing is kept.
+The client reads an invitation from the link the host shows, which names the host's key, its addresses and the secret, and never writes the secret out. To pair, the platform connects to one of the invitation's addresses with the host's key pinned, and gives the client the value both ends take from the connection's TLS session, the certificate the host showed on it, which the client refuses unless it holds the invitation's key, and the certificate the phone showed on it, from which the client takes the phone's key hash, refusing a certificate that holds no key the host reads. A pairing on a connection that has ended fails as the connection's loss. While a pairing waits for the host's answer, every other request is refused without sending, since the host reads nothing but the pairing on a connection until it pairs it. The storage keeps the new pairing in place of any other, so the app asks the person before it pairs a phone that already has one, which decision 21 of the plan's decisions requires. A new pairing also drops every kept send ([CLIENT-19](#CLIENT-19)), which no host after it can settle; a send that cannot be dropped, or a storage that panics while it drops them, does not fail the pairing. The client sends `pair.begin` as the connection's first line, refused without sending if any line, a blank one included, went out before it, with the proof the host checks and a label of at most 64 bytes, and shows at once the six-digit code the host's own function gives, for the person to type on the host. The request has no deadline, since the host ends the pairing window itself. Only when the host answers that the phone is paired does the client keep the pairing, through the platform's storage: the address, the host's key hash as the pin, the label and the platform's name for the phone's key, never the key. A pairing the host ends, an answer in another shape, and a record the storage cannot keep, or a storage that panics, each fail, and nothing is kept.
 
 `verified-by: bravebot_session_client::pairing::an_invitation_is_read_from_the_hosts_link_and_hides_its_secret`
 `verified-by: bravebot_session_client::pairing::pairing_sends_the_hosts_proof_and_shows_the_hosts_code`
@@ -186,6 +189,8 @@ The client reads an invitation from the link the host shows, which names the hos
 `verified-by: bravebot_session_client::tests::pairing_is_refused_after_any_line_and_a_keepalive_does_not_get_in_first`
 `verified-by: bravebot_session_client::tests::a_storage_that_panics_fails_the_pairing`
 `verified-by: bravebot_session_client::tests::a_tick_while_the_pairing_line_is_written_writes_nothing_ahead_of_it`
+`verified-by: bravebot_session_client::tests::a_new_pairing_drops_the_sends_kept_for_the_host_before_it`
+`verified-by: bravebot_session_client::tests::a_storage_that_panics_while_dropping_kept_sends_does_not_fail_the_pairing`
 `verified-by: bravebot_ui_bridge::session_client::the_client_pairs_with_the_host_and_is_served_with_the_certificate_its_core_built`
 
 <a id="CLIENT-14"></a>
@@ -207,6 +212,81 @@ A join the host refuses with `not_allowed` and a reason is told apart by that re
 `verified-by: bravebot_session_client::tests::a_refused_join_says_which_of_the_two_reasons_holds`
 `verified-by: bravebot_session_client::wire::a_refusal_keeps_the_reason_it_gives`
 `verified-by: bravebot_ui_bridge::session_client::a_join_refused_as_stopped_succeeds_once_the_person_approves_it`
+`verified-by: bravebot_ui_bridge::session_client::a_join_after_a_fetch_approved_for_a_turn_is_refused_as_closed_while_the_grant_holds`
+
+<a id="CLIENT-16"></a>
+### CLIENT-16: the link holds a connection only while the app is in the foreground, and makes one attempt at a time
+
+A link is made for the pairing the platform's storage keeps, and connects only once the platform says the app is in the foreground. With no pairing kept, or one the storage cannot read, it says the phone is not paired and makes no attempt. The platform opens each connection through its connector: it makes the connection and the TLS handshake, asks the link whether the host's certificate holds the pinned key ([CLIENT-11](#CLIENT-11)) and ends the handshake where it does not, and then tells the link the connection is open, with its transport, or that the attempt failed. An attempt the platform drops without saying is taken as failed. When the platform says the app left the foreground, the link closes the connection, so the host refuses a question that no other client can answer rather than leave it waiting ([decision 8](../design/mobile/decisions-and-tradeoffs.md#8-foreground-approvals)), and cancels a wait for the next attempt. When the app returns, the link connects again to the kept address with the kept pin. The link makes one attempt at a time: one asked for while another is in flight is answered by that one, and a connection that opens after the app left the foreground is closed and not kept, so an attempt of the link's own that a newer one replaced ([LISTEN-1](device-listener.md#LISTEN-1)) is never taken for a refusal. The platform's close may be asked for from any thread, the one that reads the connection included, and for a connection that has already ended, so it asks for the close without waiting for its read loop and does nothing on a connection already closed. A link that is dropped closes the connection it held, also while it waits on the host for what it does once the connection is served. The app is told of the link's states one at a time, in the order the link took them. The link starts no thread: its waits are run by the platform's timer, and what it does once a connection is served runs on whichever thread settles the requests it makes, the one that reads the host's answers or the platform's timer when a deadline passes.
+
+`verified-by: bravebot_session_client::link_tests::leaving_the_foreground_closes_the_connection_and_stops_trying_and_returning_connects`
+`verified-by: bravebot_session_client::link_tests::one_attempt_is_made_at_a_time`
+`verified-by: bravebot_session_client::link_tests::the_app_is_told_of_states_in_the_order_the_link_took_them`
+`verified-by: bravebot_session_client::link_tests::with_no_pairing_the_link_makes_no_attempt`
+`verified-by: bravebot_session_client::link_tests::a_dropped_link_closes_its_connection`
+`verified-by: bravebot_session_client::link_tests::a_link_dropped_while_it_waits_on_the_host_closes_its_connection`
+`verified-by: bravebot_ui_bridge::session_client::a_question_only_the_phone_can_answer_is_refused_when_the_app_leaves_the_foreground`
+
+<a id="CLIENT-17"></a>
+### CLIENT-17: an ended connection is told apart by when it ended, and only some are tried again
+
+The host gives no reason when it closes a connection, so the link tells the cases apart by when the connection ended, as [decision 21](../design/mobile/decisions-and-tradeoffs.md#21-the-phones-core-reads-bytes-from-the-platforms-connection-and-sends-each-screen-its-changes) says. It learns that the host served a connection from the host's `agent.ready`, which the host sends a device it serves as soon as it connects and never sends a revoked one ([LISTEN-6](device-listener.md#LISTEN-6), [LISTEN-7](device-listener.md#LISTEN-7)).
+
+- An attempt that fails before its handshake completes, which is what the host's limits give and what a host with no device paired and no pairing window open gives, is tried again after a wait. The wait doubles with each failure in a row, up to a cap. Once the waits through failures in a row add up to more than a bound, the link says the host may have restarted or revoked this phone, and keeps trying on the wait.
+- A connection on which the host served the phone and said which run it is ([CLIENT-18](#CLIENT-18)), and that then ended, is tried again after the first wait, and ends the run of failures. A served connection the link ends because the host did not say which run it is counts as a failure in a row, and so does a connection the client ended itself, because a request's deadline passed or the host sent a line too long to read, before the link had taken up its sessions and kept sends ([CLIENT-18](#CLIENT-18)), whether or not the host had served it or said which run it is, so the wait keeps growing; one the client ends after that starts a new run at the first wait; the link closes the transport of such a connection, which the client's own end leaves open.
+- A host whose key is not the pinned one, as a host that restarted with a new key or a program holding its port shows, and a connection closed after its handshake and before `agent.ready`, as the host closes a revoked device, are not tried again on the link's own. The link tries once more when the person asks or the app returns to the foreground.
+
+A connection the link closed because the app left the foreground is none of these. Failures in a row are counted across the app leaving the foreground and coming back, since the host may still be refusing, and only a connection the host serves ends the run; a return to the foreground tries at once, whatever wait was set. Nothing the link infers deletes the pairing record.
+
+`verified-by: bravebot_session_client::link_tests::a_refusal_before_the_handshake_is_tried_again_on_a_growing_wait_and_said_past_the_bound`
+`verified-by: bravebot_session_client::link_tests::a_host_whose_key_is_not_the_pin_is_tried_again_only_when_asked_or_on_return`
+`verified-by: bravebot_session_client::link_tests::a_host_that_keeps_failing_to_say_its_run_is_tried_on_the_growing_wait`
+`verified-by: bravebot_session_client::link_tests::a_connection_the_client_ends_itself_is_closed_and_tried_again`
+`verified-by: bravebot_session_client::link_tests::a_rejoin_that_times_out_keeps_the_wait_growing`
+`verified-by: bravebot_session_client::link_tests::a_request_that_times_out_after_the_link_took_up_the_connection_waits_the_first_wait`
+`verified-by: bravebot_session_client::link_tests::a_connection_closed_before_the_host_served_it_is_not_tried_again_and_the_pairing_is_kept`
+`verified-by: bravebot_session_client::link_tests::a_close_for_the_background_reported_after_the_app_returned_is_the_links_own`
+`verified-by: bravebot_ui_bridge::session_client::a_revoked_phone_is_closed_after_its_handshake_and_not_tried_again_and_keeps_its_pairing`
+`verified-by: bravebot_ui_bridge::session_client::the_only_phone_revoked_is_refused_before_the_handshake_retried_and_said_past_the_bound`
+`verified-by: bravebot_ui_bridge::session_client::a_restarted_host_is_refused_before_the_handshake_and_with_a_new_key_is_not_the_paired_host`
+`verified-by: bravebot_ui_bridge::session_client::a_connection_the_hosts_limits_close_before_the_handshake_is_tried_again`
+`verified-by: bravebot_ui_bridge::session_client::a_served_connection_the_host_ends_is_tried_again_and_its_session_joined_again`
+
+<a id="CLIENT-18"></a>
+### CLIENT-18: once a connection is served, the sessions the last one held are joined again
+
+When the host serves a connection, the link asks it for `instance.info`; an answer that fails or is in another shape ends the connection, which is tried again on the growing wait ([CLIENT-17](#CLIENT-17)). With the host's run, the link joins each session the last connection held with a view, and the session of each kept send to the same run of the host ([CLIENT-19](#CLIENT-19)), from the snapshot the host sends ([CLIENT-7](#CLIENT-7)). A session the connection already holds, or that the app is joining itself, is left to it, and nothing is told of it; the kept sends of a session the app is joining are left to it too, and the app looks them up once its join is done, through the link, which looks up only the sends it left to the app on that connection, each once, given a session of that connection, and tells each outcome as it tells its own. A join the app makes of a session the link is joining is refused by the client as already held, and the app takes the session from the link's `Joined`. A session the host no longer holds, whether `instance.info` leaves it out or the join is answered `no_such_session`, is said to be gone. A join the host refuses is told to the app with its reason ([CLIENT-15](#CLIENT-15)), and a join that fails another way is told to the app with its error; neither is tried again on the link's own. A session leaves the list to join once it is joined, refused or found gone, so a join is never tried twice; one the connection's end cut off is tried on the next connection. A session whose join failed is not joined again for a kept send either, until a connection holds it again, as after the person joins it. The kept sends are read when the host serves the connection, before anything is asked of it, so a send made on that connection is never taken for one kept before it.
+
+`verified-by: bravebot_session_client::link_tests::the_sessions_the_last_connection_held_are_joined_again_on_the_next`
+`verified-by: bravebot_session_client::link_tests::a_session_closed_before_its_join_is_gone_and_not_refused`
+`verified-by: bravebot_session_client::link_tests::a_refused_join_is_not_tried_again_on_the_next_connection`
+`verified-by: bravebot_session_client::link_tests::a_session_the_app_joins_itself_is_not_told_as_a_failed_join`
+`verified-by: bravebot_session_client::link_tests::a_kept_send_in_a_session_the_app_joins_itself_is_looked_up_once_the_app_asks`
+`verified-by: bravebot_session_client::link_tests::a_session_of_an_earlier_connection_looks_up_none_of_the_sends_left_to_the_app`
+`verified-by: bravebot_session_client::link_tests::a_connection_whose_host_run_cannot_be_learned_is_ended_and_tried_again`
+`verified-by: bravebot_ui_bridge::session_client::a_served_connection_the_host_ends_is_tried_again_and_its_session_joined_again`
+`verified-by: bravebot_ui_bridge::session_client::a_join_after_a_fetch_approved_for_a_turn_is_refused_as_closed_while_the_grant_holds`
+
+<a id="CLIENT-19"></a>
+### CLIENT-19: a send is kept before its line is written, and settled after a restart only against the same run and session
+
+A send through the link is kept through the platform's storage before its line is written ([decision 7](../design/mobile/decisions-and-tradeoffs.md#7-retain-narrow-send-id-recovery)): its message id, the text, the run of the host the connection serves and the session. A storage that cannot keep it, or panics, fails the send, and nothing is written. A send the session would refuse, such as one while the view waits for a snapshot, is refused before anything is kept. The record is dropped once the host accepts or refuses the send, or the client refuses it before its line is written, and kept where its outcome is unknown, as after the connection ended before the answer or the app was killed, or where the host's answer could not be read. Once a connection is served, each kept send is settled like this:
+
+- A kept send to another run of the host is dropped and told to the app as unknown, since nothing can be learned of it.
+- A kept send whose session the link could not join stays kept and unknown, with no lookup, since the host answers a lookup only for a session the connection is attached to ([HOST-7](local-host.md#HOST-7)).
+- Each other kept send is looked up with `turn.lookup` ([CLIENT-8](#CLIENT-8)). A send the host accepted or refused has its record dropped. One it did not receive keeps its record and may be sent again once under its message id, after which the record is dropped once the host answers; a resend the client refuses before writing it, as on a connection that has ended or past the client's limits on a request's size and on requests waiting, keeps the record; so does a refusal with one of the codes the client gives those refusals, from whichever end it came. A lookup that fails leaves it kept and unknown.
+
+The link never sends a kept send again on its own. A kept send stays until it is settled, the host's run changes, the person discards it, or a new pairing drops it ([CLIENT-13](#CLIENT-13)).
+
+`verified-by: bravebot_session_client::link_tests::a_send_is_kept_before_its_line_is_written_and_dropped_once_answered`
+`verified-by: bravebot_session_client::link_tests::a_send_refused_before_its_line_is_written_is_not_kept`
+`verified-by: bravebot_session_client::link_tests::a_send_cut_off_is_looked_up_after_a_restart_and_not_sent_again`
+`verified-by: bravebot_session_client::link_tests::a_kept_send_for_another_run_of_the_host_is_dropped_as_unknown`
+`verified-by: bravebot_session_client::link_tests::a_kept_send_whose_session_cannot_be_joined_stays_unknown_and_is_not_sent_again`
+`verified-by: bravebot_session_client::link_tests::a_kept_send_the_host_did_not_receive_may_be_sent_again_once`
+`verified-by: bravebot_session_client::link_tests::a_resend_refused_before_it_is_written_keeps_the_send`
+`verified-by: bravebot_session_client::link_tests::a_resend_past_the_waiting_limit_keeps_the_send`
+`verified-by: bravebot_ui_bridge::session_client::a_send_kept_across_a_restart_of_the_app_is_looked_up_and_found_accepted`
 
 ## Known costs
 

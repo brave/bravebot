@@ -38,6 +38,16 @@ use crate::wire::{
 pub const MAX_PENDING: usize = 256;
 /// The longest request the client writes, in bytes.
 pub const MAX_REQUEST: usize = 8 * 1024 * 1024;
+
+/// The codes of the refusals the client makes itself, before it writes a request's line: one whose
+/// parameters cannot be written, one too long, and one past the limit on waiting requests. They
+/// are the codes the TypeScript client gives the same refusals.
+const UNWRITABLE: &str = "bad_request";
+const TOO_LONG: &str = "frame_limit";
+const TOO_MANY_WAITING: &str = "request_limit";
+/// Those codes. The host may answer `bad_request` too, so an error with one of them may have
+/// come from either.
+pub(crate) const REFUSED_BEFORE_WRITING: [&str; 3] = [UNWRITABLE, TOO_LONG, TOO_MANY_WAITING];
 const MAX_EARLY_PER_SESSION: usize = 256;
 const MAX_EARLY_SESSIONS: usize = 64;
 
@@ -53,6 +63,18 @@ const MAX_EARLY_SESSIONS: usize = 64;
 /// where the read thread's last read ended.
 pub trait Transport: Send + Sync {
     fn write_line(&self, line: &str) -> Result<(), String>;
+
+    /// Close the connection, as when the app leaves the foreground. The platform's read loop then
+    /// ends and passes the end to `transport_closed`, as it does for an end it did not ask for.
+    /// Every transport says what it does, so one that would leave a connection open in the
+    /// background cannot be written by leaving this out.
+    ///
+    /// It may be called from any thread, including the one that reads the connection, from
+    /// inside `receive`, `transport_closed` or a deadline's `fire`, and for a connection that has
+    /// already ended, which the link closes whenever one ends. So it only asks for the close: it
+    /// does not wait for the read loop to end, and it does nothing harmful on a connection that is
+    /// already closed.
+    fn close(&self);
 }
 
 /// Runs `fire` after `after`, unless the returned function is called first. `fire` is run on the
@@ -98,6 +120,9 @@ pub struct Options {
     pub on_diagnostic: Option<Hook>,
     /// Called once when the connection ends, for whatever reason.
     pub on_closed: Option<Hook>,
+    /// Called once when the host sends `agent.ready`, which it sends a device it serves as soon as
+    /// it connects.
+    pub on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
     /// How often the phone writes a blank line once it has sent a request, shorter than the host's
     /// silence limit, so a phone watching a turn that streams is not taken for one that went quiet.
     pub keepalive: Option<Keepalive>,
@@ -275,6 +300,8 @@ struct Effects {
     blanks: usize,
     /// Calls to the platform, such as its storage, which run with the state let go of.
     calls: Vec<Cancel>,
+    /// Whether the host's `agent.ready` was read, for the hook that is told so.
+    ready: bool,
     wake: Vec<Waker>,
 }
 
@@ -333,12 +360,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What a read leaves to be applied: a line, or the end of the connection after the lines before it.
 enum Inbound {
     Line(Vec<u8>),
-    End(String),
+    /// The end, and whether the client made it, as it does for a line too long to read, rather
+    /// than the transport.
+    End(String, bool),
     /// A request's deadline passed. Applied in turn, it ends the connection only if the lines
     /// before it did not answer the request.
     Expired(u64, String),
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact of the connection's progress, set and read on its own"
+)]
 struct State {
     framer: LineFramer,
     /// Lines read and not yet applied, in the order they arrived.
@@ -365,6 +398,13 @@ struct State {
     pairing: bool,
     /// What stops the keepalive's next tick.
     keepalive: Option<Cancel>,
+    /// Whether the host has sent `agent.ready`, which it sends a device it serves as soon as it
+    /// connects and never sends one it closes, such as a revoked one.
+    ready: bool,
+    /// The sessions held with a view when the connection ended.
+    held_at_end: Vec<String>,
+    /// Whether the client ended the connection itself, rather than the transport.
+    ended_itself: bool,
 }
 
 struct Shared {
@@ -419,7 +459,7 @@ impl State {
         request.insert("method".into(), json!(method));
         request.insert("params".into(), params);
         let Ok(line) = serde_json::to_string(&request) else {
-            let error = ClientError::rejected("bad_request", "the parameters cannot be written");
+            let error = ClientError::rejected(UNWRITABLE, "the parameters cannot be written");
             effects.refusals.push((complete, error));
             return;
         };
@@ -427,12 +467,12 @@ impl State {
         // The size is checked before the waiting limit, as the TypeScript client checks them.
         let refused = if line.len() > MAX_REQUEST {
             Some(ClientError::rejected(
-                "frame_limit",
+                TOO_LONG,
                 format!("a request may be at most {MAX_REQUEST} bytes"),
             ))
         } else if !options.control && self.waiting.len() >= MAX_PENDING {
             Some(ClientError::rejected(
-                "request_limit",
+                TOO_MANY_WAITING,
                 format!("at most {MAX_PENDING} requests may wait for an answer"),
             ))
         } else {
@@ -458,6 +498,15 @@ impl State {
         });
     }
 
+    /// End the connection, saying whether the client ended it itself, as for a request whose
+    /// deadline passed, rather than the transport.
+    fn end(&mut self, detail: &str, itself: bool, effects: &mut Effects) {
+        if self.ended.is_none() {
+            self.ended_itself = itself;
+        }
+        self.close(detail, effects);
+    }
+
     /// End the connection: views end, waiting requests fail, and nothing is retried.
     fn close(&mut self, detail: &str, effects: &mut Effects) {
         if self.ended.is_some() {
@@ -476,6 +525,12 @@ impl State {
             })
             .collect();
         self.early.clear();
+        self.held_at_end = self
+            .sessions
+            .iter()
+            .filter(|(_, cell)| lock(cell).current.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
         for cell in std::mem::take(&mut self.sessions).into_values() {
             let mut session = lock(&cell);
             session.end(EndReason::ConnectionLost, detail, self, &cell, effects);
@@ -541,6 +596,10 @@ impl State {
             // The host asks a phone it has written nothing to for a while to show it is there.
             if event.event == "heartbeat" {
                 effects.blanks += 1;
+            }
+            if event.event == "agent.ready" && !self.ready {
+                self.ready = true;
+                effects.ready = true;
             }
             return;
         };
@@ -935,6 +994,11 @@ impl Shared {
         for cell in effects.notify.drain(..) {
             deliver(&cell, &mut failed);
         }
+        if let (true, Some(hook)) = (std::mem::take(&mut effects.ready), &self.options.on_ready)
+            && !isolated(|| hook())
+        {
+            failed.push("the ready hook panicked".to_owned());
+        }
         if let (Some(detail), Some(hook)) = (effects.closed.take(), &self.options.on_closed)
             && !isolated(|| hook(&detail))
         {
@@ -1107,7 +1171,7 @@ impl Shared {
                 .any(|next| matches!(next, Inbound::Line(_)));
             if !answer_may_wait {
                 if state.waiting.contains_key(&id) {
-                    state.close(detail, effects);
+                    state.end(detail, true, effects);
                 }
             } else {
                 state
@@ -1144,13 +1208,13 @@ impl Shared {
                         state.deliver(&line, effects);
                         true
                     }
-                    Some(Inbound::End(detail)) => {
-                        state.close(&detail, effects);
+                    Some(Inbound::End(detail, itself)) => {
+                        state.end(&detail, itself, effects);
                         true
                     }
                     Some(Inbound::Expired(id, detail)) => {
                         if state.waiting.contains_key(&id) {
-                            state.close(&detail, effects);
+                            state.end(&detail, true, effects);
                         }
                         true
                     }
@@ -1325,6 +1389,9 @@ impl Client {
             requested: false,
             pairing: false,
             keepalive: None,
+            ready: false,
+            held_at_end: Vec::new(),
+            ended_itself: false,
         };
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
@@ -1347,7 +1414,7 @@ impl Client {
                 Ok(lines) => state.inbox.extend(lines.into_iter().map(Inbound::Line)),
                 Err(too_long) => {
                     let detail = format!("a message exceeded {} bytes without ending", too_long.0);
-                    state.inbox.push_back(Inbound::End(detail));
+                    state.inbox.push_back(Inbound::End(detail, true));
                 }
             }
         });
@@ -1366,7 +1433,9 @@ impl Client {
             if mine && state.inbox.is_empty() {
                 state.close(detail, effects);
             } else {
-                state.inbox.push_back(Inbound::End(detail.to_owned()));
+                state
+                    .inbox
+                    .push_back(Inbound::End(detail.to_owned(), false));
             }
         });
         self.shared.apply();
@@ -1375,6 +1444,41 @@ impl Client {
     /// Whether the connection has ended.
     pub fn closed(&self) -> bool {
         lock(&self.shared.state).ended.is_some()
+    }
+
+    /// Whether the host has sent `agent.ready` on this connection, which it sends a device it
+    /// serves as soon as it connects. A connection that ends without it was closed before the host
+    /// served it, as a revoked device's is.
+    pub fn ready(&self) -> bool {
+        lock(&self.shared.state).ready
+    }
+
+    /// Whether `session` is one of this client's, and not of another connection's client.
+    pub(crate) fn owns(&self, session: &Session) -> bool {
+        Arc::ptr_eq(&self.shared, &session.shared)
+    }
+
+    /// Whether this client holds session `id`, or has a join or a new session of it under way.
+    pub(crate) fn holds(&self, id: &str) -> bool {
+        lock(&self.shared.state).sessions.contains_key(id)
+    }
+
+    /// The sessions this client held with a view when its connection ended, so they can be joined
+    /// again on the next.
+    pub fn held_when_ended(&self) -> Vec<String> {
+        lock(&self.shared.state).held_at_end.clone()
+    }
+
+    /// Whether the client ended the connection itself, as for a request whose deadline passed or a
+    /// line too long to read, rather than the transport. The transport may still be open.
+    pub fn ended_itself(&self) -> bool {
+        lock(&self.shared.state).ended_itself
+    }
+
+    /// Ask the transport to close the connection. The end reaches the client as any end does,
+    /// through `transport_closed` from the thread that reads.
+    pub fn disconnect(&self) {
+        self.shared.transport.close();
     }
 
     /// Describe the runtime. Fails with `Capability` if it lacks session view version 1. A refusal
@@ -1677,6 +1781,24 @@ impl Client {
                             Err(_) => Err(ClientError::Storage("the storage panicked".into())),
                         }
                         .map(|()| record);
+                        // A new pairing drops the sends kept for the host before it. A send left
+                        // behind cannot be settled with the new host, whose run differs, so a
+                        // storage that cannot drop one, or panics, does not fail the pairing.
+                        if kept.is_ok() {
+                            #[expect(
+                                clippy::let_underscore_must_use,
+                                reason = "a send the storage cannot drop, or a storage that panics, does not fail the pairing"
+                            )]
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                for send in storage.kept_sends().unwrap_or_default() {
+                                    #[expect(
+                                        clippy::let_underscore_must_use,
+                                        reason = "a send left behind cannot be settled with the new host"
+                                    )]
+                                    let _ = storage.forget_send(&send.message_id);
+                                }
+                            }));
+                        }
                         if let Some(waker) = answer.set(kept) {
                             waker.wake();
                         }
@@ -1818,6 +1940,26 @@ impl Session {
     pub async fn send(&self, text: &str) -> Result_<SendResult> {
         let id = lock(&self.shared.state).new_message_id();
         self.submit(text, id, false).await
+    }
+
+    /// As [`Session::send`], first handing the new message id to `keep`, with the client's state
+    /// let go of, so the platform stores the send before its line is written. A `keep` that fails,
+    /// or panics, fails the send with `Storage`, and nothing is written.
+    pub async fn send_kept(
+        &self,
+        text: &str,
+        keep: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result_<SendResult> {
+        // A send the session would refuse is refused before anything is kept.
+        lock(&self.cell).live("send")?;
+        let id = lock(&self.shared.state).new_message_id();
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| keep(&id))) {
+            Ok(Ok(())) => self.submit(text, id, false).await,
+            Ok(Err(failure)) => Err(ClientError::Storage(format!(
+                "the send could not be kept: {failure}"
+            ))),
+            Err(_) => Err(ClientError::Storage("keeping the send panicked".into())),
+        }
     }
 
     /// Send `text` again under `message_id`. Refused with `StaleAction`, and nothing is sent,

@@ -29,11 +29,21 @@ use std::time::Duration;
 /// How long a test waits on a read or a write before it calls the connection stuck.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// Accepts the host whose key hashes to `pin` and no other.
-#[derive(Debug)]
+/// Whether the host's certificate is the one the phone accepts.
+type HostCheck = Arc<dyn Fn(&[u8]) -> bool + Send + Sync>;
+
+/// Accepts the host whose key hashes to `pin` and no other, or the host `check` accepts.
 struct Pinned {
     pin: KeyHash,
+    /// A check that decides in place of the pin, as a phone app's core decides it.
+    check: Option<HostCheck>,
     algorithms: WebPkiSupportedAlgorithms,
+}
+
+impl std::fmt::Debug for Pinned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pinned({})", hex(&self.pin))
+    }
 }
 
 impl ServerCertVerifier for Pinned {
@@ -45,7 +55,11 @@ impl ServerCertVerifier for Pinned {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        if public_key_hash(end_entity.as_ref()) == Some(self.pin) {
+        let accepted = match &self.check {
+            Some(check) => check(end_entity.as_ref()),
+            None => public_key_hash(end_entity.as_ref()) == Some(self.pin),
+        };
+        if accepted {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(Error::InvalidCertificate(
@@ -187,6 +201,7 @@ impl Phone {
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(Pinned {
                 pin,
+                check: None,
                 algorithms: crypto.signature_verification_algorithms,
             }));
         let mut config = if certificate {
@@ -207,6 +222,29 @@ impl Phone {
         Ok(config)
     }
 
+    /// As [`Phone::connect`], with `check` deciding whether the host's certificate is accepted, as a
+    /// phone app's core decides it, in place of the pin.
+    pub fn connect_checked(&self, address: SocketAddr, check: HostCheck) -> io::Result<Connection> {
+        let crypto = Arc::new(provider::default_provider());
+        let config = ClientConfig::builder_with_provider(Arc::clone(&crypto))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(io::Error::other)?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(Pinned {
+                pin: [0; 32],
+                check: Some(check),
+                algorithms: crypto.signature_verification_algorithms,
+            }))
+            .with_client_auth_cert(
+                vec![CertificateDer::from(self.identity.certificate().to_vec())],
+                PrivateKeyDer::from(PrivatePkcs8KeyDer::from(
+                    self.identity.private_key().to_vec(),
+                )),
+            )
+            .map_err(io::Error::other)?;
+        self.handshake(address, Arc::new(config))
+    }
+
     fn connect_as(
         &self,
         address: SocketAddr,
@@ -214,6 +252,10 @@ impl Phone {
         certificate: bool,
     ) -> io::Result<Connection> {
         let config = self.config(pin, certificate)?;
+        self.handshake(address, config)
+    }
+
+    fn handshake(&self, address: SocketAddr, config: Arc<ClientConfig>) -> io::Result<Connection> {
         let mut tcp = TcpStream::connect_timeout(&address, PATIENCE)?;
         tcp.set_read_timeout(Some(PATIENCE))?;
         tcp.set_write_timeout(Some(PATIENCE))?;
@@ -231,6 +273,11 @@ impl Phone {
 }
 
 impl Connection {
+    /// The connection's socket, to shut down from another thread while one reads it.
+    pub fn socket(&self) -> io::Result<TcpStream> {
+        self.stream.get_ref().sock.tcp.try_clone()
+    }
+
     /// Send one line.
     pub fn send(&mut self, line: &str) -> io::Result<()> {
         let stream = self.stream.get_mut();
@@ -312,18 +359,24 @@ impl Connection {
     }
 
     /// As [`Connection::receive`], waiting `patience` and not the usual time.
+    /// A socket that was shut down refuses a timeout on some systems, macOS among them; it is read
+    /// anyway, and the read finds the end of the stream.
     pub fn receive_within(&mut self, patience: Duration) -> io::Result<Option<String>> {
-        self.stream
-            .get_ref()
-            .sock
-            .tcp
-            .set_read_timeout(Some(patience))?;
+        let tcp = &self.stream.get_ref().sock.tcp;
+        let timed = tcp.set_read_timeout(Some(patience)).is_ok();
         let heard = self.receive();
-        self.stream
-            .get_ref()
-            .sock
-            .tcp
-            .set_read_timeout(Some(PATIENCE))?;
+        if timed {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a socket that closed during the read refuses the timeout, and its next read finds the end"
+            )]
+            let _ = self
+                .stream
+                .get_ref()
+                .sock
+                .tcp
+                .set_read_timeout(Some(PATIENCE));
+        }
         heard
     }
 

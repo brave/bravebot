@@ -123,6 +123,10 @@ pub struct State {
     /// model. `None` until a turn here has reached one; a resumed record's word is kept by its
     /// handle.
     pub service: Option<bravebot_agent::BackendKind>,
+    /// The definition the session's record names, written with each save (ADDRESS-3). Loaded on
+    /// resume, carried into a fork from the parent, and cleared once the name no longer resolves
+    /// or a bot's turn takes the session. A bot's definition is never held here.
+    pub agent: Option<String>,
     pub todos: BTreeMap<usize, Vec<Row>>,
     /// What every turn of the session did, summed: the writes and commands an open loop is worked
     /// out from (OPEN-1). Seeded from the record on resume, carried into a fork from the parent,
@@ -331,6 +335,7 @@ impl State {
             timing: BTreeMap::new(),
             model: None,
             service: None,
+            agent: None,
             todos: BTreeMap::new(),
             work: Default::default(),
             written: Vec::new(),
@@ -373,10 +378,7 @@ impl State {
         record: &bravebot_session::sessions::Record,
         trust: TrustStore,
     ) -> Result<Self, bravebot_session::sessions::Held> {
-        let mut handle = Handle::resuming(project, record, crate::FRONT, crate::agent_build())?;
-        // The desktop addresses no definition, so the turns it writes are not the definition's and
-        // the record must not go on saying they were.
-        handle.set_agent(None);
+        let handle = Handle::resuming(project, record, crate::FRONT, crate::agent_build())?;
         let mut state = Self {
             // None where the record's sitting had bypass on: `Record::trust_map` took the rules
             // back, and a directory with no rule would be reachable and vouched for by nothing.
@@ -393,6 +395,7 @@ impl State {
             spend: record.spend.clone(),
             timing: record.timing.clone(),
             model: record.model.clone(),
+            agent: record.agent.clone(),
             todos: record.todo_rows(),
             work: record.work,
             written: record

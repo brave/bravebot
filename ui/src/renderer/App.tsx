@@ -577,6 +577,22 @@ export function App(): React.JSX.Element {
   }, [refresh])
 
   /**
+   * Let go of every handle in `held`: the one on screen the way `closeSession` does, and each one
+   * opened earlier and still running behind it by telling the agent, dropping it from the open
+   * sessions and drawing them again.
+   */
+  const closeHandles = useCallback(async (held: Live[]) => {
+    for (const item of held) {
+      if (item.handle === handleRef.current) await closeSession()
+      else {
+        await call('session.close', { session: item.handle }).catch(() => undefined)
+        openedLives.current.delete(item.handle)
+        refreshLives((n) => n + 1)
+      }
+    }
+  }, [closeSession])
+
+  /**
    * Put a bot away, or bring it back.
    *
    * Defined down here rather than beside `saveBot` because of the one case that needs more than
@@ -605,18 +621,12 @@ export function App(): React.JSX.Element {
   const deleteConversation = useCallback(async (summary: SessionSummary) => {
     try {
       const held = [...openedLives.current.values()].filter((item) => item.summary.id === summary.id && item.summary.directory === summary.directory)
-      for (const item of held) {
-        if (item.handle === handleRef.current) await closeSession()
-        else {
-          await call('session.close', { session: item.handle }).catch(() => undefined)
-          openedLives.current.delete(item.handle)
-        }
-      }
+      await closeHandles(held)
       await call('session.delete', { directory: summary.directory, id: summary.id })
       dropConversation(conversationKey(summary.directory, summary.id))
       await Promise.all([refresh(), readForks(), readBots(), readSummons()])
     } catch (error) { setProblem(String(error)) }
-  }, [closeSession, refresh, readForks, readBots, readSummons])
+  }, [closeHandles, refresh, readForks, readBots, readSummons])
 
   /**
    * The project whose group menu asked to delete all its chats, to import some or to show what
@@ -648,13 +658,7 @@ export function App(): React.JSX.Element {
     try {
       const chosen = new Set(ids)
       const held = [...openedLives.current.values()].filter((item) => item.summary.directory === directory && item.summary.id !== null && chosen.has(item.summary.id))
-      for (const item of held) {
-        if (item.handle === handleRef.current) await closeSession()
-        else {
-          await call('session.close', { session: item.handle }).catch(() => undefined)
-          openedLives.current.delete(item.handle)
-        }
-      }
+      await closeHandles(held)
       const answer = await call<Purged>('session.purge', { directory, ids })
       for (const id of answer.deleted) dropConversation(conversationKey(directory, id))
       const report = purgeReport(answer)
@@ -662,7 +666,7 @@ export function App(): React.JSX.Element {
       else showToast(report.done, projectLabel(directory))
       await Promise.all([refresh(), readForks(), readBots()])
     } catch (error) { setProblem(String(error)) }
-  }, [closeSession, refresh, readForks, readBots])
+  }, [closeHandles, refresh, readForks, readBots])
 
   const about = useCallback(async () => {
     try {
@@ -858,16 +862,9 @@ export function App(): React.JSX.Element {
   const closeNamed = useCallback(
     async (id: string) => {
       const held = [...openedLives.current.values()].filter((item) => (item.summary.id ?? item.draftId) === id)
-      for (const item of held) {
-        if (item.handle === handleRef.current) await closeSession()
-        else {
-          await call('session.close', { session: item.handle }).catch(() => undefined)
-          openedLives.current.delete(item.handle)
-          refreshLives((n) => n + 1)
-        }
-      }
+      await closeHandles(held)
     },
-    [closeSession],
+    [closeHandles],
   )
 
   const copyProjectPath = useCallback(
@@ -1359,6 +1356,7 @@ export function App(): React.JSX.Element {
         onDismissRefusal={() => setLive((old) => old ? { ...old, sendRefused: null } : old)}
         onNew={create}
         bot={openBotRecord}
+        botChat={!!live?.bot}
         doing={openDoing}
         live={live}
         pending={pending}

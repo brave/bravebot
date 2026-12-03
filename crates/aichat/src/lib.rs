@@ -818,18 +818,12 @@ impl<'a> AichatClient<'a> {
                     );
                 }
             }
-            if let (Some(object), Some(options)) = (
-                body.as_object_mut(),
-                gateway
-                    .provider
-                    .model(&gateway.model)
-                    .and_then(|model| model.request_options(request.variant.as_deref())),
-            ) {
-                for (key, value) in &options {
-                    if !protocol::TOOL_KEYS.contains(&key.as_str()) {
-                        object.entry(key.clone()).or_insert_with(|| value.clone());
-                    }
-                }
+            if let Some(options) = gateway
+                .provider
+                .model(&gateway.model)
+                .and_then(|model| model.request_options(request.variant.as_deref()))
+            {
+                merge_options(&mut body, &options, &protocol::TOOL_KEYS);
             }
             let mut http = Request::post(gateway.provider.chat_completions_url(), encode(&body)?)
                 .with_client_certificate()
@@ -1319,6 +1313,61 @@ const BEFORE_WRITING: Duration = Duration::from_secs(120);
 pub fn reply_bound(ceiling: u64) -> Duration {
     (BEFORE_WRITING + Duration::from_secs(ceiling.div_ceil(SLOWEST_WRITING)))
         .max(bravebot_net::Timeouts::default().reply)
+}
+
+/// Merge a model's request options into `body` at the top level.
+///
+/// Each option whose key is not in `owned` and which the body does not already hold is inserted. A
+/// key the body holds keeps its value. A body that is not an object is left as it is. Only the
+/// option keys and whether the body holds a key are read; no message content is.
+pub(crate) fn merge_options(
+    body: &mut serde_json::Value,
+    options: &serde_json::Map<String, serde_json::Value>,
+    owned: &[&str],
+) {
+    let Some(object) = body.as_object_mut() else {
+        return;
+    };
+    for (key, value) in options {
+        if !owned.contains(&key.as_str()) {
+            object.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+}
+
+/// Merge a model's request options into `body`, one level down for an object both hold.
+///
+/// Each option whose key is not in `owned` is inserted where the body lacks the key. Where the body
+/// and the option both hold an object at the key, each entry of the option's object that the body's
+/// object lacks is added to it. Any other key the body holds keeps its value. A body that is not an
+/// object is left as it is. Only the option keys and whether the body holds an object at a key are
+/// read; no message content is.
+pub(crate) fn merge_options_one_level_down(
+    body: &mut serde_json::Value,
+    options: &serde_json::Map<String, serde_json::Value>,
+    owned: &[&str],
+) {
+    use serde_json::Value;
+
+    let Some(object) = body.as_object_mut() else {
+        return;
+    };
+    for (key, value) in options {
+        if owned.contains(&key.as_str()) {
+            continue;
+        }
+        match (object.get_mut(key), value) {
+            (Some(Value::Object(built)), Value::Object(added)) => {
+                for (name, setting) in added {
+                    built.entry(name.clone()).or_insert_with(|| setting.clone());
+                }
+            }
+            (Some(_), _) => {}
+            (None, _) => {
+                object.insert(key.clone(), value.clone());
+            }
+        }
+    }
 }
 
 /// A model request to `url` carrying `body`, addressed, authenticated and bounded.

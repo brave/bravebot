@@ -58,12 +58,22 @@ test('the request handler makes a bot home again for session.new and session.ope
 
 const GATE_ARGUMENT = '(params as { directory?: unknown } | null)?.directory'
 
+// The text of the bravebot:request handler from its opening line up to `at`. A forward in this
+// stretch would reach the bridge before the check at `at` runs, so a test that the first forward
+// after the check exists is not enough on its own: none may come before it either.
+function beforeGate(index, at) {
+  const opening = index.indexOf("ipcMain.handle('bravebot:request'")
+  assert.ok(opening >= 0 && opening < at, 'the gate is inside the bravebot:request handler')
+  return index.slice(opening, at)
+}
+
 test('the request handler refuses session.new, session.open, session.delete, session.purge and session.import before forwarding them', () => {
   const index = readFileSync('src/main/index.ts', 'utf8')
   const gate = /method === 'session\.new' \|\| method === 'session\.open' \|\| method === 'session\.delete' \|\| method === 'session\.purge' \|\| method === 'session\.import'\) \{\s*if \(!mayOpenSessionIn\(([^\n]*)\)\) \{\s*return \{ error/.exec(index)
   assert.ok(gate, 'an unoffered folder is answered with an error, unconditionally')
   assert.equal(gate[1], GATE_ARGUMENT, 'and what it checks is the directory the window named, not the whole of its params')
   assert.ok(index.indexOf('bridge.request(method', gate.index) > gate.index, 'and the check comes before the request is forwarded')
+  assert.doesNotMatch(beforeGate(index, gate.index), /bridge\??\.request\(/, 'and nothing above the check forwards a request')
 })
 
 // Every method the window may send, placed by whether the bridge reads a directory from it. A method
@@ -82,13 +92,13 @@ const NO_GATE = {
   'session.stats': 'reads records and opens no session; a directory it names is held to mayOpenSessionIn by a check of its own, since it may name none',
 }
 const TAKES_NO_DIRECTORY = [
-  'agent.info', 'session.fork', 'session.close', 'session.mode', 'session.sandbox', 'session.limit', 'session.variant', 'session.rewind',
+  'agent.info', 'session.fork', 'session.close', 'session.mode', 'session.sandbox', 'session.limit', 'session.variant', 'session.agent', 'session.rewind',
   'session.note', 'session.folders.list',
   'session.report.cost', 'session.report.context', 'session.report.request', 'session.report.status',
   'turn.send', 'turn.cancel', 'turn.interject', 'session.enhance', 'session.enhance.cancel', 'session.compact', 'session.compact.cancel', 'session.handoff', 'session.handoff.cancel', 'session.background', 'session.btw', 'session.recap', 'session.aside.cancel', 'session.goal', 'session.goal.continue', 'mentions.offer', 'mentions.take', 'mentions.named', 'confirm.reply', 'run.reply',
   'output.reply', 'vouch.reply', 'vet.reply', 'fetch.reply', 'server.reply', 'manifest.run',
   'manifest.reply', 'exposure.reply', 'mcp-server.reply', 'mcp-tools.reply', 'mcp-call.reply',
-  'mcp-move.reply', 'host.reply', 'ask.reply', 'trust.reply', 'rules.reply',
+  'mcp-move.reply', 'host.reply', 'plugin-hook.reply', 'ask.reply', 'trust.reply', 'rules.reply',
   // Opens the folder the bridge resolved from the checkout's settings and put in its question; the
   // window names only the question it answers.
   'folder.reply',
@@ -123,6 +133,7 @@ test('the request handler refuses a session.stats directory the app did not offe
   assert.ok(gate, 'a named folder the app did not offer is answered with an error')
   assert.equal(gate[1], GATE_ARGUMENT, 'and what it checks is the directory the window named')
   assert.ok(index.indexOf('bridge.request(method', gate.index) > gate.index, 'and the check comes before the request is forwarded')
+  assert.doesNotMatch(beforeGate(index, gate.index), /bridge\??\.request\(/, 'and nothing above the check forwards a request')
 })
 test('the request handler forwards a session list through the sanitiser, which drops a directory', () => {
   const index = readFileSync('src/main/index.ts', 'utf8')

@@ -2385,10 +2385,10 @@ run-remember-every-session =
 # l'enregistrement. Le nom sous la première ligne est la portée en mots, et les deux lignes suivantes
 # disent ce qu'elle couvre et ce qui reste fixe.
 run-remember-scope-explained = s : ne plus rien demander pour cela, dans ce répertoire, à partir de maintenant :
-run-remember-scope-read-covers = elle couvre l'affichage et la liste des pull requests et des issues, la lecture du diff, des vérifications, des fichiers, des revues, des commentaires et des fils de revue d'une pull request et des commentaires d'une issue, avec n'importe quel numéro, et les options --json, --limit, --state et --comments dans n'importe quel ordre
-run-remember-scope-runs-covers = elle couvre la liste des exécutions de workflow, des versions et des étiquettes du dépôt, et l'affichage d'une exécution et du journal de ses étapes en échec, avec les options --json et --limit dans n'importe quel ordre
+run-remember-scope-read-covers = elle couvre l'affichage et la liste des pull requests et des issues, la lecture du diff, des vérifications, des fichiers, des revues, des commentaires et des fils de revue d'une pull request et des commentaires d'une issue, avec n'importe quel numéro, et les options --json, --limit, --state, --comments, --label et --author dans n'importe quel ordre ; un nom donné à --label ou --author n'est plus couvert dès que le modèle a lu quoi que ce soit de privé
+run-remember-scope-runs-covers = elle couvre la liste des exécutions de workflow, des versions et des étiquettes du dépôt, et l'affichage d'une exécution et du journal de ses étapes en échec, avec les options --json, --limit, --status et --branch dans n'importe quel ordre ; un nom donné à --branch n'est plus couvert dès que le modèle a lu quoi que ce soit de privé
 run-remember-scope-triage-covers = elle couvre la fermeture et la réouverture d'une pull request ou d'une issue, avec n'importe quel numéro
-run-remember-scope-read-fixed = tout le reste est toujours demandé : un autre dépôt, toute autre option comme --jq ou --web, et tout ce qui écrit
+run-remember-scope-read-fixed = tout le reste est toujours demandé : un autre dépôt, toute autre option comme --jq, --search ou --web, et tout ce qui écrit
 run-remember-scope-triage-fixed = tout le reste est toujours demandé : un autre dépôt, toute autre option, les commentaires, les revues, les modifications et les fusions
 run-remember-scope-one-entry = elle est enregistrée comme une seule entrée dans le même fichier, et supprimer cette ligne reprend tout
 run-pattern-varies =
@@ -2511,6 +2511,11 @@ fetch-explained =
     ce qu'il contient.
 fetch-yes = le récupérer
 fetch-no = ne pas le récupérer
+# La touche d'une question de récupération qui garde aussi son hôte pour le reste de la session.
+fetch-session-key = tout ce site pour cette session
+# Au-dessus des touches, ce que cette touche fait en plus de cette récupération.
+fetch-session-explained = s : récupérer ceci, et tout autre contenu de { $host }, sans demander pour le reste de cette session
+fetch-session-unseen = les pages suivantes sont récupérées sans être montrées, et la question revient dès que le modèle a lu quoi que ce soit de privé
 
 
 ## Démarrer un serveur de langage
@@ -3378,6 +3383,8 @@ session-directory-withdrawn = { $directory } fermé, et n'est plus approuvé ; r
 session-directory-not-closed = impossible de fermer { $directory } : { $problem }
 session-cd-needs-a-path = /cd demande un répertoire, comme /cd ~/projets/autre
 session-directory-changed = travail désormais dans { $directory }, et approuvé pour cette session
+# Dit quand la personne a gardé un hôte pour les récupérations du reste de la session.
+session-fetch-host-kept = récupération depuis { $host } sans demander pour le reste de cette session, jusqu'à ce que le modèle lise quoi que ce soit de privé
 # Le mode où se trouvait la personne, retiré par une couche de réglages du répertoire où elle est allée.
 session-bypass-made-unreachable = permissions.bypassUnreachable est défini ici : le contournement est désactivé et la session demande de nouveau
 # Dit quand /sandbox a quitté off alors que la session acceptait les exécutions, qui ne répond qu'aux lignes que le bac à sable ne confine pas.
@@ -3930,6 +3937,8 @@ desktop-goal-none =
     avec le code 0, et /goal clear le retire.
 desktop-goal-active = Objectif : { $condition }
 desktop-goal-last-check = La dernière vérification a dit : { $reason }
+desktop-goal-usage =
+    Il a duré { $elapsed } et la discussion a dépensé { $tokens } depuis qu'il a été fixé.
 desktop-goal-never-checked = Rien n'a encore été jugé par rapport à lui.
 desktop-goal-not-met = L'objectif n'est pas encore atteint : { $reason }
 desktop-goal-not-met-unsaid =
@@ -3951,6 +3960,26 @@ desktop-goal-stalled =
     Il reste défini, et votre prochain message sera jugé par rapport à lui.
 desktop-goal-failed = L'objectif n'a pas pu être vérifié ({ $problem }), il est donc retiré.
 desktop-goal-ended-unexpectedly = La vérification de l'objectif s'est terminée de façon inattendue.
+
+
+## Ce que la fenêtre dit de l'agent d'une conversation (ADDRESS-3, ADDRESS-13)
+
+desktop-agent-standing =
+    Chaque tour utilise { $agent }. Tapez @ et un nom pour utiliser un autre agent pendant un tour.
+desktop-agent-by-setting =
+    Chaque tour utilise { $agent }, choisi par le réglage agent. Tapez @ et un nom pour utiliser un autre agent pendant un tour, ou choisissez-en un dans la zone de message avant le premier tour d'une nouvelle conversation.
+desktop-agent-gone = L'agent { $agent } n'existe plus, donc cette conversation se poursuit sans agent.
+desktop-agent-setting-gone =
+    L'agent { $agent }, désigné par le réglage agent, n'existe pas, donc cette conversation se poursuit sans agent.
+desktop-agent-missing = L'agent { $agent } n'existe plus. Choisissez un autre agent.
+desktop-agent-model-not-allowed =
+    { $agent } utilise { $model }, que les réglages gérés de cet ordinateur n'autorisent pas. Choisissez un autre agent.
+desktop-agent-model-retrieves =
+    { $agent } utilise { $model }, qui cherche sur le web avant de répondre et n'est donc pas demandé. Choisissez un autre agent.
+desktop-agent-model-unconfigured =
+    { $agent } utilise { $model }, et aucun fournisseur nommé { $id } n'est configuré. Choisissez un autre agent ou ajoutez le fournisseur dans les réglages.
+desktop-agent-model-needs-sign-in =
+    { $agent } utilise { $model }, qui exige une connexion. Choisissez un autre agent ou connectez-vous depuis les réglages.
 
 
 ## Être averti quand un fichier change

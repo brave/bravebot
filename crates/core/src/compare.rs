@@ -76,6 +76,16 @@ pub(crate) fn is_id(text: &str) -> bool {
     crate::remembered::is_id(text)
 }
 
+/// Whether a text is a name an option admits, as `remembered::is_name` says.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_name(text@),
+))]
+pub(crate) fn is_name(text: &str) -> bool {
+    crate::remembered::is_name(text)
+}
+
 /// Whether a text is a list of field names, as `remembered::is_field_list` says.
 #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>

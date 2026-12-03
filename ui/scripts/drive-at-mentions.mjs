@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { ASSISTANT_BUBBLE, BOT_GREETING, BOT_OPEN_BUTTON, COMPOSER_NAME, approveTrust, SHOTS_DIR } from './drive-support.mjs'
+import { ASSISTANT_BUBBLE, BOT_GREETING, BOT_OPEN_BUTTON, COMPOSER_NAME, approveTrust, SHOTS_DIR, USER_BUBBLE, trustQuestion } from './drive-support.mjs'
 
 // While set, the next reply waits until the test resolves it, so a turn stays running.
 let held = null
@@ -37,7 +37,7 @@ let app, page, errors
 try {
   ;({ app, page, errors } = await launchWorld({ profile, env, viewport: { width: 1400, height: 900 } }))
   await openProject(page, app, project)
-  const trust = page.getByRole('dialog', { name: 'Project trust', exact: true })
+  const trust = trustQuestion(page)
 
   const field = page.getByRole('textbox', { name: COMPOSER_NAME })
   const list = page.locator('[data-test="mention-list"]')
@@ -186,7 +186,7 @@ try {
   await page.screenshot({ path: join(output, 'at-mentions-refused.png') })
   assert.equal(rounds.length, 1, 'the model was sent nothing')
   assert.equal(await value(), 'Read @../outside.txt', 'the message is back in the box to fix')
-  assert.equal(await page.locator('.bubble.user').count(), 1, 'no bubble for a message that did not go')
+  assert.equal(await page.locator(USER_BUBBLE).count(), 1, 'no bubble for a message that did not go')
   assert.ok(!JSON.stringify(rounds).includes('A secret outside the project'))
   // The bridge refuses the name itself, so a window that skipped the check sends nothing either.
   const bypass = await page.evaluate(async (directory) => {

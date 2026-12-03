@@ -63,13 +63,16 @@ before it installs anything. The package puts the binary at `/usr/bin/bravebot` 
 2.30 or newer.
 
 The packages are meant for the releases that have glibc 2.30 or newer and that their vendor still
-supports: Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, and a Fedora release that still receives
-updates. Both repositories carry amd64 and arm64 (x86_64 and aarch64 for dnf). The served files
-and the package requirements were read from the repositories, and the steps below have not yet
-been run on each of these releases ([#3466](https://github.com/brave/bravebot/issues/3466)).
+supports: Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, and Fedora 44. Both repositories carry
+amd64 and arm64 (x86_64 and aarch64 for dnf). The served files and the package requirements were
+read from the repositories, and the steps below have not yet been run on each of these releases
+([#3466](https://github.com/brave/bravebot/issues/3466)). `contrib/linux-install-check.sh` in the
+source tree runs them in a container of each release on each architecture. It has not been run.
 
 A minimal image, such as a container, has none of `curl`, `gpg` and `ca-certificates` for apt, and
 no `sudo`. Install them first (`apt install curl gpg ca-certificates` as root) and leave `sudo` out.
+A minimal Fedora image has no `sudo` either, and the dnf steps need `curl`: install it first with
+`dnf install curl` if the image lacks it.
 
 For apt, fetch the key to the place the source names, check its fingerprint, then add the source:
 
@@ -81,6 +84,7 @@ sudo curl -fsSL -o /etc/apt/sources.list.d/bravebot.sources \
   https://bravebot-apt-release.s3.brave.com/bravebot.sources
 sudo apt update
 sudo apt install bravebot
+bravebot --version
 ```
 
 The fingerprint `gpg` prints has to be the one above.
@@ -90,12 +94,14 @@ For dnf:
 ```sh
 sudo curl -fsSL -o /etc/yum.repos.d/bravebot.repo \
   https://bravebot-rpm-release.s3.brave.com/bravebot.repo
+sudo dnf makecache
 sudo dnf install bravebot
+bravebot --version
 ```
 
-The first install asks whether to import the key, and shows its fingerprint. Accept only the one
-above. The repository file sets `gpgcheck=1`, so dnf checks the signature on each package against
-that key.
+The first time dnf needs the key, at `dnf makecache` or at the install, it asks whether to import
+the key and shows its fingerprint. Accept only the one above. The repository file sets
+`gpgcheck=1`, so dnf checks the signature on each package against that key.
 
 A package installed this way is updated with `sudo apt update && sudo apt upgrade bravebot` or
 `sudo dnf upgrade bravebot`. The startup notice gives the same line for a copy one of them

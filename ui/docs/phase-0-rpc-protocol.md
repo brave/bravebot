@@ -1134,15 +1134,15 @@ See §8. Returns `{}`. An unknown or already-answered `request` errors
 
 `run.reply`, `output.reply`, `vouch.reply`, `fetch.reply`, `server.reply`,
 `manifest.reply`, `exposure.reply`, `mcp-server.reply`, `mcp-tools.reply`, `mcp-call.reply`,
-`mcp-move.reply`, `host.reply` and `ask.reply` all require `session` and `request`, and
+`mcp-move.reply`, `host.reply`, `plugin-hook.reply` and `ask.reply` all require `session` and `request`, and
 must match the pending question's kind as well as its ID. `run.reply` accepts `decision` and `remember`; only an approval with literal
 `remember: true` records a command grant. Output, vouch, fetch, server, manifest and
 exposure replies accept `decision`. A fetch reply has no `remember`: an approval covers the one URL it was given
 for. A server reply has none either: an approval lasts as long as the session does.
 `mcp-server.reply` and `mcp-call.reply` accept `decision` and `remember`, read as a run's are:
 `remember: true` with an approval is the third answer, every future server in this project for
-the first and no more questions about this tool in this project for the second. `mcp-tools.reply`
-and `mcp-move.reply` accept `decision`.
+the first and no more questions about this tool in this project for the second. `mcp-tools.reply`,
+`mcp-move.reply` and `plugin-hook.reply` accept `decision`.
 `ask.reply` accepts an `answers` array, whose entries contain `typed` text or `chosen`
 indices; unreadable entries decline. Choices are fitted to the question before use. The entries
 answer the `prompts` of the request by position. A question the person answered earlier in the
@@ -1400,6 +1400,8 @@ unknown `session` is `no_such_session`.
 | `no_home` | `~/.bravebot` could not be located or created |
 | `state_unusable` | a file in `~/.bravebot` exists and cannot be used, or another program holds its lock; `message` names the file |
 | `config` | `Config::from_env` failed; `message` carries the detail |
+| `agent_missing` | `turn.send` was refused because the agent picked for the chat no longer exists; `message` is the sentence to show (ADDRESS-3) |
+| `agent_model_unusable` | `turn.send` was refused because the model of the chat's agent cannot be used; `message` is the sentence to show (ADDRESS-11) |
 | `internal` | a bug; `message` is for a report, not for a user |
 
 ---
@@ -1413,6 +1415,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `agent.ready` | `{ build, version, home, configured, defaultModel }` | startup, no `session` |
 | `turn.started` | `{ turn, mode }` | `turn.send` accepted |
 | `session.mode` | `{ permissionMode }` | a running turn changed the session's mode, for example when a plan was approved (MODE-14) |
+| `session.agent` | `{ definition, source, notice }` | a session that a person's pick, the record or the `agent` setting names a definition for took its first turn here, and the name was found, or the record's or setting's is gone (ADDRESS-3, ADDRESS-13). `source` is `chosen`, `recorded` or `setting`; `definition` and `source` are `null` where it is gone. `notice` is the text to show |
 | `turn.interjected` | `{ prompt }` | the planner was given the oldest line sent with `turn.interject` |
 | `enhance.done` | `{ status, text?, removed?, limit?, message? }` | what a `session.enhance` came back with: `ready` (`text`, and `removed` characters that draw as nothing taken out), `untrusted`, `unusable` (empty or past `limit` characters), `stopped`, or `failed` (`message`) |
 | `aside.done` | `{ status, question, recap, answer?, kept?, message? }` | what a `session.btw` or `session.recap` came back with: `answered` (`answer`, and `kept`, whether the record keeps it), `stopped`, or `failed` (`message`). `question` is the row's label: the person's question, or `/recap` for a recap |
@@ -1453,6 +1456,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `mcp-call.request` | `{ request, alias, tool, name, arguments, description, mayStand, askedForPrivateArguments, also }` | call a server's tool (SERVERS-7) |
 | `mcp-move.request` | `{ request, alias, declared, destination, authority, mayRecord }` | a remote server's reply pointed elsewhere (SERVERS-11) |
 | `host.request` | `{ request, hosts }` | let programs reach hosts `sandbox.network.allowedHosts` does not list (SANDBOX-24) |
+| `plugin-hook.request` | `{ request, plugin, moment, argv, records, hidden, hiddenNote }` | run a hook a plugin carries (HOOK-11) |
 | `ask.request` | `{ request, prompts }` | user questions |
 | `trust.request` | `{ directory, shownDirectory, keeping, shownKeeping, confinedLines }` | initial project trust; `keeping` as §9 |
 | `rules.request` | `{ request, rules, grantedBefore, keeping, shownKeeping }` | grant the checkout's proposed `allow` rules, §9.1 |
@@ -2179,6 +2183,15 @@ Still open:
   bypass mode, as in the terminal.
 - An approval covers the file for the session, as the agent keeps it. It is not written to the
   record, so a reopened or new session asks again.
+- `plugin-hook.request` asks whether a plugin's hook may run, before it first does
+  ([HOOK-11](../../docs/specs/hooks.md#HOOK-11)). A desktop session sends it during a
+  turn. An editor's session and the local host's never do. `plugin` is the plugin's name and `argv` is the command, one string for each word. A
+  client does not join the words. The name and the words are the plugin's text, drawn as plain text
+  in a marked container. Characters that draw as nothing arrive written out in them; `hidden` counts
+  those and `hiddenNote` is the sentence saying so, or null where there are none. `moment` is the
+  application's own word. `records` is true where a yes is saved in `~/.bravebot/hooks-approved`,
+  and false where it lasts until the session ends. `plugin-hook.reply` carries the session, request
+  and explicit decision, and none of the words. A phone is shown a placeholder and cannot answer.
 - A session's first turn or first plan run, whichever comes first, starts the MCP servers its
   settings request, after the trust question, and sends `mcp.starting` and then `mcp.started`.
   The questions it puts while it does are `mcp-server.request` and `mcp-move.request`, through
@@ -2261,6 +2274,15 @@ Still open:
   under now: the settings and the pin, and `workspace-write` where neither names a mode or the
   settings say `off`. A choice is not written to the record and a resume or fork does not take it.
 - `turn.started` and `manifest.started` also carry `sandbox`, the mode the turn or run started in.
+- `session.agent` takes `session` and, to pick the definition every turn of the session is addressed
+  to, `name`; a `null` `name` drops the pick (ADDRESS-3). It answers
+  `{ definition, source, offered, fixed }`. `definition` is the name the session stands under, or
+  before its first turn the name that turn would be settled from, and `source` is `chosen`,
+  `recorded`, `setting` or `bot`; both are `null` where there is none. `offered` holds the names that
+  can be picked from the `@` list. `fixed` is true once a turn has settled the definition. A read is
+  answered while a turn runs. A pick, or a `null`, is `turn_in_flight` while a turn runs, and
+  `bad_request` once `fixed` and in a bot's chat. A name that matches no definition is `bad_request`
+  and changes nothing.
 
 ## Shared session view, version 1
 

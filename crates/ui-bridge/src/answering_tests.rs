@@ -21,7 +21,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Every kind of question. A kind added to `Kind` must be added here, or the loss of every client
 /// that could answer it is not tested for it.
-const KINDS: [Kind; 15] = [
+const KINDS: [Kind; 16] = [
     Kind::Write,
     Kind::Run,
     Kind::Output,
@@ -36,6 +36,7 @@ const KINDS: [Kind; 15] = [
     Kind::McpCall,
     Kind::McpMove,
     Kind::Host,
+    Kind::PluginHook,
     Kind::Ask,
 ];
 
@@ -718,6 +719,62 @@ fn a_host_client_answering_runs_is_not_asked_about_an_unconfined_run() {
     );
 }
 
+/// HOOK-11: a plugin's hook is asked about only where the session asks about hooks and one client
+/// answers everything. An editor over ACP is such a client with the flag off, and a host client may
+/// have the flag without being one, so a check that drops either half fails here.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plugin_hook_is_asked_about_only_by_a_session_that_asks_and_one_client_that_answers_all() {
+    let hosted = Answerers::default();
+    hosted.only(&KINDS).unwrap();
+    for (asks, answerers, put) in [
+        (true, Answerers::default(), true),
+        (false, Answerers::default(), false),
+        (true, hosted.clone(), false),
+        (true, Answerers::none(), false),
+        (false, hosted, false),
+    ] {
+        let mut turn = a_turn(&answerers);
+        let mut confirmer = turn
+            .confirmer
+            .take()
+            .expect("the confirmer is free")
+            .asking_about_hooks(asks);
+        assert_eq!(confirmer.can_ask_about_a_hook(), put);
+        let request = HookRequest {
+            plugin: "formatter".into(),
+            moment: "turn-started",
+            argv: vec!["/bin/true".into()],
+            records: true,
+        };
+        if put {
+            turn.confirmer = Some(confirmer);
+            let decision = turn.answered(
+                "plugin-hook.request",
+                Reply::PluginHook(Decision::Approve),
+                move |c| c.confirm_hook(&request),
+            );
+            assert_eq!(decision, Decision::Approve);
+            continue;
+        }
+        let (done, decided) = mpsc::channel();
+        std::thread::spawn(move || {
+            done.send(confirmer.confirm_hook(&request)).ok();
+        });
+        let decision = decided
+            .recv_timeout(PATIENCE)
+            .expect("the hook question was left waiting");
+        assert_eq!(decision, Decision::Reject);
+        assert!(turn.nothing_was_published(), "the hook question was shown");
+        assert!(turn.waiting().is_none());
+        assert_eq!(
+            turn.ids.load(Ordering::SeqCst),
+            0,
+            "a question number was used for a question never asked"
+        );
+    }
+}
+
 /// What a scope watch was told, in order, answering `kinds` each time.
 fn a_watch(
     kinds: Option<Vec<Kind>>,
@@ -746,6 +803,7 @@ fn an_approved_fetch_tells_the_scope_watch_before_the_yes_is_acted_on() {
         host: "example.com".into(),
         redirected_from: None,
         classified: Default::default(),
+        may_keep_host: false,
     };
     for (answer, grants) in [(Decision::Approve, true), (Decision::Reject, false)] {
         let answerers = Answerers::default();
@@ -767,7 +825,10 @@ fn an_approved_fetch_tells_the_scope_watch_before_the_yes_is_acted_on() {
             told.lock().unwrap().is_empty(),
             "told before the person answered"
         );
-        assert!(turn.running.answer(request, Reply::Fetch(answer)));
+        assert!(turn.running.answer(
+            request,
+            Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(answer))
+        ));
         let decision = decided
             .recv_timeout(PATIENCE)
             .expect("the fetch was left waiting");
@@ -784,6 +845,72 @@ fn an_approved_fetch_tells_the_scope_watch_before_the_yes_is_acted_on() {
         let narrowed = grants;
         assert_eq!(answerers.can_answer(Kind::Fetch), !narrowed, "{answer:?}");
         assert!(answerers.can_answer(Kind::Run));
+    }
+}
+
+/// FETCH-3: a window's yes sent with `remember: true` reaches the agent as the answer that keeps
+/// the host for the session, and one without it keeps nothing. A question the agent says may not
+/// keep its host (a redirect, a search, a download's host) tells the card not to offer it, and a
+/// keep a window sends for one anyway is read as the one-time yes.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_window_answer_for_the_session_keeps_the_host_and_a_redirect_answer_keeps_nothing() {
+    use bravebot_agent::confirm::FetchDecision;
+    let approve = serde_json::json!("approve");
+    assert_eq!(
+        crate::wire::fetch_decision(&approve, &serde_json::json!(true)),
+        FetchDecision::for_the_session()
+    );
+    for remember in [
+        serde_json::json!(false),
+        serde_json::Value::Null,
+        serde_json::json!("true"),
+    ] {
+        assert_eq!(
+            crate::wire::fetch_decision(&approve, &remember),
+            FetchDecision::once(Decision::Approve),
+            "{remember}"
+        );
+    }
+    assert_eq!(
+        crate::wire::fetch_decision(&serde_json::json!("reject"), &serde_json::json!(true)),
+        FetchDecision::once(Decision::Reject),
+        "a refusal kept the host"
+    );
+
+    for may_keep_host in [true, false] {
+        let answerers = Answerers::default();
+        let mut turn = a_turn(&answerers);
+        let mut confirmer = turn.confirmer.take().expect("the confirmer is free");
+        // No redirect either way, so the flag is the whole of what decides.
+        let request = bravebot_agent::confirm::FetchRequest {
+            url: "https://docs.example.com/start".into(),
+            host: "docs.example.com".into(),
+            redirected_from: None,
+            classified: Default::default(),
+            may_keep_host,
+        };
+        let (done, decided) = mpsc::channel();
+        std::thread::spawn(move || {
+            done.send(confirmer.confirm_fetch_for_the_session(&request))
+                .ok();
+        });
+        let shown = turn.the_question_shown_as("fetch.request");
+        assert_eq!(
+            shown["maySession"],
+            serde_json::json!(may_keep_host),
+            "{shown}"
+        );
+        let id = shown["request"].as_u64().expect("a number");
+        assert!(
+            turn.running
+                .answer(id, Reply::Fetch(FetchDecision::for_the_session()))
+        );
+        let decision = decided
+            .recv_timeout(PATIENCE)
+            .expect("the fetch was left waiting");
+        assert_eq!(decision.decision, Decision::Approve);
+        assert_eq!(decision.keep_host, may_keep_host, "{may_keep_host}");
     }
 }
 
@@ -997,6 +1124,7 @@ fn a_redirected_fetch_is_refused_unasked_where_only_a_device_could_answer_it() {
             host: "elsewhere.example".into(),
             redirected_from: redirected.clone(),
             classified: Default::default(),
+            may_keep_host: false,
         };
         let (done, decided) = mpsc::channel();
         std::thread::spawn(move || {
@@ -1005,10 +1133,12 @@ fn a_redirected_fetch_is_refused_unasked_where_only_a_device_could_answer_it() {
         if asked {
             let shown = turn.the_question_shown_as("fetch.request");
             let request = shown["request"].as_u64().expect("a number");
-            assert!(
-                turn.running
-                    .answer(request, Reply::Fetch(Decision::Approve))
-            );
+            assert!(turn.running.answer(
+                request,
+                Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+                    Decision::Approve
+                ))
+            ));
             assert_eq!(
                 decided
                     .recv_timeout(PATIENCE)

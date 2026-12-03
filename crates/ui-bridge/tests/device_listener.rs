@@ -22,7 +22,7 @@ use bravebot_listener::phone::{Connection, Phone};
 use bravebot_listener::server::HEARTBEAT;
 use serde_json::{Value, json};
 use std::ffi::OsStr;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -649,93 +649,6 @@ fn a_command_line_phone_pairs_with_the_real_host_and_is_answered() {
     host.says("by-hand control");
 }
 
-// ---------------------------------------------------------------- a model service
-
-fn receive_request(stream: &std::net::TcpStream) -> Option<(String, Vec<u8>)> {
-    let mut reader = BufReader::new(stream.try_clone().ok()?);
-    let mut start = String::new();
-    if reader.read_line(&mut start).unwrap_or(0) == 0 {
-        return None;
-    }
-    let mut length = 0usize;
-    loop {
-        let mut header = String::new();
-        if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
-            break;
-        }
-        if let Some((name, value)) = header.split_once(':')
-            && name.trim().eq_ignore_ascii_case("content-length")
-        {
-            length = value.trim().parse().unwrap_or(0);
-        }
-    }
-    let mut body = vec![0u8; length];
-    reader.read_exact(&mut body).ok()?;
-    Some((start, body))
-}
-
-fn respond(mut stream: std::net::TcpStream, kind: &str, payload: &str) {
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
-        payload.len()
-    );
-    stream.write_all(response.as_bytes()).ok();
-    stream.flush().ok();
-}
-
-/// A model service that writes `path` on the first round of a turn and ends the turn on the next.
-fn a_model_that_writes(path: &std::path::Path) -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    let arguments = json!({"path": path, "contents": "written by the model"}).to_string();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let arguments = arguments.clone();
-            std::thread::spawn(move || {
-                let Some((start, body)) = receive_request(&stream) else {
-                    return;
-                };
-                if start.starts_with("GET") {
-                    let models = json!([{"key": "stub-model", "display_name": "Stub",
-                        "capabilities": ["tools"],
-                        "options": {"access": "basic_and_premium",
-                                    "long_conversation_warning_character_limit": 400_000}}]);
-                    return respond(stream, "application/json", &models.to_string());
-                }
-                let request: Value = serde_json::from_slice(&body).unwrap();
-                let results = request["messages"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .rev()
-                    .take_while(|message| message["role"] != "user")
-                    .filter(|message| message["role"] == "tool")
-                    .count();
-                let (delta, finish) = if results == 0 {
-                    (
-                        json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "write_file",
-                            "type": "function",
-                            "function": {"name": "write_file", "arguments": arguments}}]}),
-                        "tool_calls",
-                    )
-                } else {
-                    (json!({"role": "assistant", "content": "done"}), "stop")
-                };
-                let chunk = json!({"id": "c1", "object": "chat.completion.chunk",
-                    "model": "stub-model",
-                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
-                    "usage": {"prompt_tokens": 10, "completion_tokens": 1}});
-                respond(
-                    stream,
-                    "text/event-stream",
-                    &format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-                );
-            });
-        }
-    });
-    endpoint
-}
-
 /// A host listening on loopback with the model service at `endpoint`, whose one client may give no
 /// answer, so a question waits on a phone, and whose workspace is declined at startup.
 fn serving_host(scratch: &Scratch, kept: &Kept, endpoint: &str) -> Host {
@@ -813,7 +726,7 @@ fn a_control_phone_runs_a_turn_and_answers_its_question_and_a_read_phone_watches
     let scratch = Scratch::new();
     let kept = Kept::default();
     let written = scratch.path("project").join("notes.md");
-    let endpoint = a_model_that_writes(std::path::Path::new("notes.md"));
+    let endpoint = support::a_model_that_writes(std::path::Path::new("notes.md"));
     let mut host = serving_host(&scratch, &kept, &endpoint);
     let _client = host.client();
     host.says("listening on");
@@ -950,7 +863,7 @@ fn revoking_the_only_phone_that_can_answer_refuses_the_question_waiting() {
     let scratch = Scratch::new();
     let kept = Kept::default();
     let written = scratch.path("project").join("notes.md");
-    let endpoint = a_model_that_writes(std::path::Path::new("notes.md"));
+    let endpoint = support::a_model_that_writes(std::path::Path::new("notes.md"));
     let mut host = serving_host(&scratch, &kept, &endpoint);
     let _client = host.client();
     host.says("listening on");

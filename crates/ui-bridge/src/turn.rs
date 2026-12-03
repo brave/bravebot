@@ -17,9 +17,10 @@ use crate::protocol::Event;
 use crate::wire;
 use bravebot_agent::aside::Fork;
 use bravebot_agent::confirm::{
-    CallDecision, Confirmer, Decision, ExposureRequest, FetchRequest, HostRequest, ManifestRequest,
-    McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest, ServerRequest,
-    ToolListRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
+    CallDecision, Confirmer, Decision, ExposureRequest, FetchDecision, FetchRequest, HookRequest,
+    HostRequest, ManifestRequest, McpCallRequest, MoveRequest, OutputRequest, RunDecision,
+    RunRequest, ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision,
+    WriteRequest,
 };
 use bravebot_agent::report::{self, Activity, CallId, Landing, Phase, Reporter, Shown, Why};
 use bravebot_core::ask::{Answer, AnswerMemo, Asking};
@@ -64,6 +65,8 @@ pub enum Kind {
     McpMove,
     /// Whether programs may reach more hosts through the session proxy for this session (SANDBOX-24).
     Host,
+    /// Whether a hook a plugin carries may run, asked before it first does (HOOK-11).
+    PluginHook,
     Ask,
 }
 
@@ -127,7 +130,7 @@ pub enum Reply {
     Output(Decision),
     Vouch(Decision),
     Vet(Decision),
-    Fetch(Decision),
+    Fetch(FetchDecision),
     Server(Decision),
     Manifest(Decision),
     Exposure(Decision),
@@ -138,6 +141,7 @@ pub enum Reply {
     McpCall(CallDecision),
     McpMove(Decision),
     Host(Decision),
+    PluginHook(Decision),
     /// One answer per question, in the order they were asked. Empty means nobody could be
     /// asked — see [`Confirmer::ask_user`].
     Ask(Vec<Answer>),
@@ -160,6 +164,7 @@ impl Reply {
             Reply::McpCall(_) => Kind::McpCall,
             Reply::McpMove(_) => Kind::McpMove,
             Reply::Host(_) => Kind::Host,
+            Reply::PluginHook(_) => Kind::PluginHook,
             Reply::Ask(_) => Kind::Ask,
         }
     }
@@ -173,16 +178,17 @@ impl Reply {
     pub fn decision(&self) -> Option<Decision> {
         match self {
             Reply::Write(write) => Some(write.decision),
+            Reply::Fetch(fetch) => Some(fetch.decision),
             Reply::Output(decision)
             | Reply::Vouch(decision)
             | Reply::Vet(decision)
-            | Reply::Fetch(decision)
             | Reply::Server(decision)
             | Reply::Manifest(decision)
             | Reply::Exposure(decision)
             | Reply::McpTools(decision)
             | Reply::McpMove(decision)
-            | Reply::Host(decision) => Some(*decision),
+            | Reply::Host(decision)
+            | Reply::PluginHook(decision) => Some(*decision),
             Reply::Run(_) | Reply::McpServer(_) | Reply::McpCall(_) | Reply::Ask(_) => None,
         }
     }
@@ -204,7 +210,7 @@ impl Kind {
             Kind::Output => Reply::Output(Decision::Reject),
             Kind::Vouch => Reply::Vouch(Decision::Reject),
             Kind::Vet => Reply::Vet(Decision::Reject),
-            Kind::Fetch => Reply::Fetch(Decision::Reject),
+            Kind::Fetch => Reply::Fetch(FetchDecision::once(Decision::Reject)),
             Kind::Server => Reply::Server(Decision::Reject),
             Kind::Manifest => Reply::Manifest(Decision::Reject),
             Kind::Exposure => Reply::Exposure(Decision::Reject),
@@ -213,6 +219,7 @@ impl Kind {
             Kind::McpCall => Reply::McpCall(CallDecision::reject()),
             Kind::McpMove => Reply::McpMove(Decision::Reject),
             Kind::Host => Reply::Host(Decision::Reject),
+            Kind::PluginHook => Reply::PluginHook(Decision::Reject),
             // No answers at all, which is how this question says nobody was asked.
             Kind::Ask => Reply::Ask(Vec::new()),
         }
@@ -918,6 +925,8 @@ pub struct BridgeConfirmer {
     scope_watch: Option<crate::widening::ScopeWatch>,
     /// Whether a connection that is not a device can answer. See [`Self::answered_locally_by`].
     locally: Option<crate::device_view::Locally>,
+    /// Whether a plugin's hook may be asked about. See [`Self::asking_about_hooks`].
+    asks_about_hooks: bool,
 }
 
 impl BridgeConfirmer {
@@ -944,6 +953,7 @@ impl BridgeConfirmer {
             plan_title: None,
             scope_watch: None,
             locally: None,
+            asks_about_hooks: false,
         }
     }
 
@@ -955,6 +965,14 @@ impl BridgeConfirmer {
         locally: Option<crate::device_view::Locally>,
     ) -> Self {
         self.locally = locally;
+        self
+    }
+
+    /// Ask about a plugin's hooks where `asking` is set (HOOK-11). Off until this is called. When it
+    /// is set, a hook is still asked about only where one client answers everything
+    /// ([`crate::answerers::Answerers::draws_plugin_hooks`]).
+    pub fn asking_about_hooks(mut self, asking: bool) -> Self {
+        self.asks_about_hooks = asking;
         self
     }
 
@@ -1172,10 +1190,18 @@ impl Confirmer for BridgeConfirmer {
     /// consent to that one request: what comes back stays quarantined whatever is answered, and
     /// nothing is remembered, so the next fetch asks again (FETCH-1, FETCH-3).
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
+        self.confirm_fetch_for_the_session(request).decision
+    }
+
+    /// A window may keep the host for the session (FETCH-3) where the agent says the question may
+    /// keep it. A keep that arrives for a question that did not offer it is read as the one-time
+    /// yes it also is, so a window cannot widen an answer its card did not offer.
+    fn confirm_fetch_for_the_session(&mut self, request: &FetchRequest) -> FetchDecision {
         // A redirect's address is a remote server's choice, which a device is not shown, so the
         // question waits only on a connection that is not one.
         let mut asked = None;
-        let decision = self
+        let may_keep = request.may_keep_host;
+        let answered = self
             .ask_where(
                 Kind::Fetch,
                 request.redirected_from.is_some(),
@@ -1185,10 +1211,15 @@ impl Confirmer for BridgeConfirmer {
                     wire::fetch_request(id, request)
                 },
             )
-            .filter(|reply| reply.kind() == Kind::Fetch)
-            .and_then(|reply| reply.decision())
-            .unwrap_or(Decision::Reject);
-        if decision == Decision::Approve {
+            .filter(|reply| reply.kind() == Kind::Fetch);
+        let decision = match answered {
+            Some(Reply::Fetch(decision)) if decision.keep_host && !may_keep => {
+                FetchDecision::once(decision.decision)
+            }
+            Some(Reply::Fetch(decision)) => decision,
+            _ => FetchDecision::once(Decision::Reject),
+        };
+        if decision.decision == Decision::Approve {
             self.granted(crate::widening::Grant::Fetch, asked);
         }
         decision
@@ -1254,6 +1285,26 @@ impl Confirmer for BridgeConfirmer {
     fn confirm_host(&mut self, request: &HostRequest) -> Decision {
         self.yes_or_no(Kind::Host, "host.request", |id| {
             wire::host_request(id, request)
+        })
+    }
+
+    /// Whether a plugin's hook can be asked about: the session asks about hooks, and one client
+    /// answers everything. An editor over ACP is such a client too, and the local host's sessions
+    /// count as desktop ones, so neither check alone is enough (HOOK-11).
+    fn can_ask_about_a_hook(&self) -> bool {
+        self.asks_about_hooks && self.answerers.draws_plugin_hooks()
+    }
+
+    /// Ask whether a hook a plugin carries may run (HOOK-11).
+    ///
+    /// Refused unasked where [`Confirmer::can_ask_about_a_hook`] is false. The agent records a yes
+    /// against the words it holds: the window's reply carries a decision and nothing else.
+    fn confirm_hook(&mut self, request: &HookRequest) -> Decision {
+        if !self.can_ask_about_a_hook() {
+            return Decision::Reject;
+        }
+        self.yes_or_no(Kind::PluginHook, "plugin-hook.request", |id| {
+            wire::plugin_hook_request(id, request)
         })
     }
 

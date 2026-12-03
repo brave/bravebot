@@ -2280,6 +2280,7 @@ fn a_fetch_prompt_carries_the_host_beside_the_url_and_nothing_of_a_body() {
             host: "evil.test".into(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         },
     );
 
@@ -2290,6 +2291,7 @@ fn a_fetch_prompt_carries_the_host_beside_the_url_and_nothing_of_a_body() {
             "url": "https://example.com@evil.test/docs",
             "host": "evil.test",
             "redirectedFrom": null,
+            "maySession": false,
             "ambient": [],
             "summary": "fetch from evil.test",
         })
@@ -2308,6 +2310,7 @@ fn a_fetch_a_redirect_led_to_names_the_host_that_was_approved() {
             host: "cdn.example.net".into(),
             redirected_from: Some("docs.example.com".into()),
             classified: Default::default(),
+            may_keep_host: false,
         },
     );
 
@@ -2328,6 +2331,7 @@ fn a_fetch_from_a_metadata_service_says_so_across_the_bridge() {
             host: "169.254.169.254".into(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         },
     );
 
@@ -2834,6 +2838,60 @@ fn a_host_prompt_carries_the_hosts_and_nothing_else() {
     assert_eq!(
         value,
         json!({"request": 4, "hosts": ["registry.example.com", "10.0.0.1"]})
+    );
+}
+
+/// HOOK-11: the plugin, the moment and each word cross separately, with whether a yes is saved. A
+/// word that holds a space stays one word, since a joined line would hide where it ends.
+#[test]
+fn a_plugin_hook_prompt_carries_each_word_separately_and_whether_a_yes_is_saved() {
+    use bravebot_agent::confirm::HookRequest;
+    for records in [true, false] {
+        let value = wire::plugin_hook_request(
+            4,
+            &HookRequest {
+                plugin: "formatter".into(),
+                moment: "turn-started",
+                argv: vec!["/bin/sh".into(), "a b".into(), String::new()],
+                records,
+            },
+        );
+        assert_eq!(
+            value,
+            json!({
+                "request": 4,
+                "plugin": "formatter",
+                "moment": "turn-started",
+                "argv": ["/bin/sh", "a b", ""],
+                "records": records,
+                "hidden": 0,
+                "hiddenNote": null,
+            })
+        );
+    }
+}
+
+/// PROMPT-13: a character that draws as nothing is written out in the name and in a word, and both
+/// are counted in the sentence the terminal uses. A right-to-left override sent as it is would
+/// reorder the words a person is asked about.
+#[test]
+fn a_plugin_hook_prompt_writes_out_and_counts_characters_that_draw_as_nothing() {
+    use bravebot_agent::confirm::HookRequest;
+    let value = wire::plugin_hook_request(
+        4,
+        &HookRequest {
+            plugin: "form\u{200b}atter".into(),
+            moment: "session-started",
+            argv: vec!["/bin/sh".into(), "a\u{202e}b\u{1b}".into()],
+            records: true,
+        },
+    );
+    assert_eq!(value["plugin"], "form‹U+200B›atter");
+    assert_eq!(value["argv"], json!(["/bin/sh", "a‹U+202E›b␛"]));
+    assert_eq!(value["hidden"], 2);
+    assert_eq!(
+        value["hiddenNote"],
+        bravebot_i18n::t!(plugin_hook_hidden_characters, count = 2usize)
     );
 }
 

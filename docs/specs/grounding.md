@@ -154,7 +154,7 @@ A turn hands back its record however it ended, beside its outcome and decisions.
 `verified-by: bravebot_tui::goals::the_record_adds_every_turn_the_goal_drives`
 `verified-by: bravebot_tui::goals::a_turn_running_when_the_goal_was_set_is_not_counted`
 `verified-by: bravebot_tui::goals::a_turn_while_the_goal_is_paused_is_counted`
-`verified-by: bravebot_tui::state::a_new_goal_starts_a_new_record`
+`verified-by: bravebot_tui::state::tests::a_new_goal_starts_a_new_record`
 `verified-by: bravebot_cli::running::a_goal_runs_judge_is_given_the_record_of_what_ran`
 
 <a id="GROUND-5"></a>

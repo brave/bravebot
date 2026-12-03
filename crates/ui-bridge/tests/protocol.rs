@@ -122,6 +122,8 @@ fn every_error_code_has_a_distinct_wire_name() {
         ErrorCode::NoHome,
         ErrorCode::StateUnusable,
         ErrorCode::Config,
+        ErrorCode::AgentMissing,
+        ErrorCode::AgentModelUnusable,
         ErrorCode::Internal,
     ];
     let mut names: Vec<&str> = codes.iter().map(|c| c.as_str()).collect();

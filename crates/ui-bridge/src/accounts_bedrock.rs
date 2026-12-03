@@ -7,9 +7,9 @@
 //! ended, in a sentence chosen from the value of the failure alone, so nothing the CLI wrote is
 //! repeated to it.
 
-use super::{Running, SignIns};
+use super::{Running, SignIns, release};
 use crate::emit::Emitter;
-use crate::protocol::{ErrorCode, Event, Failure, Request};
+use crate::protocol::{Event, Failure, Request};
 use bravebot_agent::accounts::{self, BedrockRecorded, BedrockSwitch};
 use bravebot_agent::backend::{AwsStop, AwsStopped, Backend, CredentialError};
 use bravebot_agent::home;
@@ -139,18 +139,7 @@ impl SignIns {
                 ));
             }
         };
-        if let Some(path) = selected {
-            crate::settings::validate(path)?;
-        }
-        let mut running = self
-            .running
-            .lock()
-            .map_err(|_| Failure::new(ErrorCode::Internal, "the sign-in state is unavailable"))?;
-        if running.is_some() {
-            return Err(Failure::bad_request("a sign-in is already running"));
-        }
-        self.next += 1;
-        let attempt = self.next.to_string();
+        let (mut running, attempt) = self.claim(selected)?;
         let layers = crate::settings::layers(project, selected);
         let managed = Managed::load();
         let planned = plan(
@@ -178,13 +167,7 @@ impl SignIns {
         let number = attempt.clone();
         std::thread::spawn(move || {
             let (outcome, sentence) = run(&number, &planned, &aws, &emitter);
-            if let Ok(mut running) = slot.lock()
-                && running
-                    .as_ref()
-                    .is_some_and(|running| running.attempt == number)
-            {
-                *running = None;
-            }
+            release(&slot, &number);
             emitter.send(ended(
                 &number,
                 planned.profile.as_deref(),

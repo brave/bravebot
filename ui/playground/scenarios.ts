@@ -6,7 +6,7 @@
 import type { EventMap, TodoRow } from '../src/shared/protocol'
 import {
   ALL_ENTRIES_REPLY, ASK, EXPOSURE, FAILURES, FETCH, FETCH_TRICKY, HOST, MANIFEST, MCP_CALL, MCP_MOVE, MCP_SERVER, MCP_SERVER_REMOTE, MCP_TOOLS,
-  NO_MODEL, OUTPUT, OUTPUT_UNSAFE, PLAN_DECLINED, PLAN_FAILED, PLAN_STOPPED, QUARANTINE, RUN_ONE, RUN_PIPE, RUN_UNCONFINED, SERVER, SERVER_DECLARED, TODOS, VET,
+  NO_MODEL, OUTPUT, OUTPUT_UNSAFE, PLAN_DECLINED, PLAN_FAILED, PLAN_STOPPED, PLUGIN_HOOK, PLUGIN_HOOK_HIDDEN, QUARANTINE, RUN_ONE, RUN_PIPE, RUN_UNCONFINED, SERVER, SERVER_DECLARED, TODOS, VET,
   VET_PICTURE, VOUCH, WRITE_CREATE, WRITE_EDIT, WRITE_OVERWRITE, WRITE_UNTRUSTED, tool,
 } from './fixtures'
 import type { Described, Kind, Scenario, Script, Want } from './script'
@@ -234,6 +234,8 @@ const CARDS: CardCase[] = [
   { id: 'mcp-call', title: 'MCP call', detail: 'One call with its arguments.', card: card('mcp-call.request', 'mcp-call', withId(MCP_CALL)), want: 'always' },
   { id: 'mcp-move', title: 'MCP server moved', detail: 'A reply pointed somewhere else.', card: card('mcp-move.request', 'mcp-move', withId(MCP_MOVE)), want: 'reject' },
   { id: 'host', title: 'Network hosts', detail: 'Hosts a confined program asked for.', card: card('host.request', 'host', withId(HOST)) },
+  { id: 'plugin-hook', title: 'Plugin hook', detail: 'A hook about to run for the first time; a yes is saved.', card: card('plugin-hook.request', 'plugin-hook', withId(PLUGIN_HOOK)) },
+  { id: 'plugin-hook-hidden', title: 'Plugin hook: hidden characters', detail: 'Characters that draw as nothing, long words, and a yes that is not saved.', card: card('plugin-hook.request', 'plugin-hook', withId(PLUGIN_HOOK_HIDDEN)), want: 'reject' },
   { id: 'ask', title: 'Questions from the agent', detail: 'One at a time: pick one, pick several, answer in words.', card: card('ask.request', 'ask', withId(ASK)) },
 ]
 

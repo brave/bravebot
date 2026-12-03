@@ -17,6 +17,7 @@
 use bravebot_agent::goal::{Asked, Running, Settled};
 use bravebot_agent::repeat::Loops;
 use bravebot_core::cancel::Cancel;
+use bravebot_i18n::figures::{format_elapsed, format_tokens};
 use bravebot_i18n::t;
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -156,7 +157,7 @@ impl GoalSlot {
             (running.elapsed(now).as_secs(), running.spent(tokens))
         });
         let settled = bravebot_agent::goal::settle(&mut self.running, judged, self.calls);
-        let said = said(&settled)?;
+        let said = said(&settled, elapsed, spent)?;
         if let Settled::CarryOn { prompt, .. } = &settled {
             self.carry_on = Some(prompt.clone());
         }
@@ -165,12 +166,19 @@ impl GoalSlot {
             (_, Some(running)) => (running.rounds(), running.left()),
             (_, None) => (0, 0),
         };
+        // `printable` draws a line break as a symbol, so each line is cleaned before the join.
+        let line = said
+            .lines
+            .iter()
+            .map(|line| bravebot_agent::confirm::printable(line))
+            .collect::<Vec<_>>()
+            .join("\n");
         Some(json!({
             "verdict": said.verdict,
             "outcome": said.outcome,
             "next": said.next,
             "reason": said.reason.map(|reason| bravebot_agent::confirm::printable(&reason)),
-            "line": bravebot_agent::confirm::printable(&said.line),
+            "line": line,
             "rounds": rounds,
             "left": left,
             "elapsedSeconds": elapsed,
@@ -204,21 +212,40 @@ struct Said {
     /// What the goal does next: send the work back, end, or stay set and stop sending it.
     next: &'static str,
     reason: Option<String>,
-    /// The bridge's sentence for the notice row.
-    line: String,
+    /// The bridge's sentences for the notice row, one to a line.
+    lines: Vec<String>,
+}
+
+/// The line that says how long a goal was set and what was spent since (GOAL-13).
+fn usage_line(elapsed: u64, spent: u64) -> String {
+    t!(
+        desktop_goal_usage,
+        elapsed = format_elapsed(elapsed),
+        tokens = format_tokens(spent)
+    )
+}
+
+/// The line that says the last check's `reason`, or `None` where the judge gave none.
+fn last_check_line(reason: &str) -> Option<String> {
+    (!reason.is_empty()).then(|| t!(desktop_goal_last_check, reason = reason).to_string())
 }
 
 /// The words for `settled`, or `None` for a verdict that is not reported.
-fn said(settled: &Settled) -> Option<Said> {
+///
+/// A goal that is met, cannot be met or gives up also says how many seconds it was set (`elapsed`)
+/// and how many tokens were spent since (`spent`), as GOAL-13 has it. A goal that
+/// gives up or stalls also says the last reason, where the judge gave one (GOAL-9, GOAL-20).
+fn said(settled: &Settled, elapsed: u64, spent: u64) -> Option<Said> {
     let with = |reason: &str, said: String, unsaid: String| {
         if reason.is_empty() { unsaid } else { said }
     };
-    let said = |verdict, outcome, next, reason: Option<&String>, line| Said {
+    let usage = || usage_line(elapsed, spent);
+    let said = |verdict, outcome, next, reason: Option<&String>, lines| Said {
         verdict,
         outcome,
         next,
         reason: reason.cloned(),
-        line,
+        lines,
     };
     Some(match settled {
         Settled::Ignored => return None,
@@ -227,64 +254,78 @@ fn said(settled: &Settled) -> Option<Said> {
             "carry-on",
             "carry-on",
             Some(reason),
-            with(
+            vec![with(
                 reason,
                 t!(desktop_goal_not_met, reason = reason).to_string(),
                 t!(desktop_goal_not_met_unsaid).to_string(),
-            ),
+            )],
         ),
         Settled::Met { reason } => said(
             "met",
             "met",
             "ended",
             Some(reason),
-            with(
-                reason,
-                t!(desktop_goal_met, reason = reason).to_string(),
-                t!(desktop_goal_met_unsaid).to_string(),
-            ),
+            vec![
+                with(
+                    reason,
+                    t!(desktop_goal_met, reason = reason).to_string(),
+                    t!(desktop_goal_met_unsaid).to_string(),
+                ),
+                usage(),
+            ],
         ),
         Settled::Impossible { reason } => said(
             "impossible",
             "impossible",
             "ended",
             Some(reason),
-            t!(desktop_goal_impossible, reason = reason).to_string(),
+            vec![
+                t!(desktop_goal_impossible, reason = reason).to_string(),
+                usage(),
+            ],
         ),
         Settled::Unreadable => said(
             "unreadable",
             "unreadable",
             "ended",
             None,
-            t!(desktop_goal_unreadable).to_string(),
+            vec![t!(desktop_goal_unreadable).to_string()],
         ),
         Settled::Quarantined => said(
             "quarantined",
             "quarantined",
             "ended",
             None,
-            t!(desktop_goal_quarantined).to_string(),
+            vec![t!(desktop_goal_quarantined).to_string()],
         ),
         Settled::Failed { problem } => said(
             "failed",
             "failed",
             "ended",
             None,
-            t!(desktop_goal_failed, problem = problem).to_string(),
+            vec![t!(desktop_goal_failed, problem = problem).to_string()],
         ),
         Settled::Spent { rounds, reason } => said(
             "not-met",
             "spent",
             "ended",
             Some(reason),
-            t!(desktop_goal_spent, rounds = *rounds).to_string(),
+            [
+                t!(desktop_goal_spent, rounds = *rounds).to_string(),
+                usage(),
+            ]
+            .into_iter()
+            .chain(last_check_line(reason))
+            .collect(),
         ),
         Settled::Stalled { reason } => said(
             "not-met",
             "stalled",
             "stalled",
             Some(reason),
-            t!(desktop_goal_stalled).to_string(),
+            std::iter::once(t!(desktop_goal_stalled).to_string())
+                .chain(last_check_line(reason))
+                .collect(),
         ),
     })
 }

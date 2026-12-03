@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checker, COMPOSER_INPUT, COMPOSER_SEND, COMPOSER_IDLE } from './drive-support.mjs'
+import { checker, settleAnimations, COMPOSER_INPUT, COMPOSER_SEND, COMPOSER_IDLE } from './drive-support.mjs'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
 
 const shots = process.env.LANGUAGE_SHOTS ?? join(tmpdir(), 'bravebot-language')
@@ -26,16 +26,8 @@ Object.assign(world.env, { LANG: 'en_US.UTF-8' })
 const saved = join(world.home, '.bravebot/language')
 
 let current
-// A control that has just been enabled fades into its colours, and a capture taken mid-fade shows
-// it looking disabled: wait out every finite animation first.
 const shot = async (name) => {
-  await current.page.evaluate(async () => {
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    const roots = [document, ...[...document.querySelectorAll('*')].flatMap((element) => element.shadowRoot ? [element.shadowRoot] : [])]
-    await Promise.all(roots.flatMap((root) => root.getAnimations())
-      .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime))
-      .map((animation) => animation.finished.catch(() => {})))
-  })
+  await settleAnimations(current.page)
   await current.page.screenshot({ path: join(shots, `${name}.png`) })
 }
 const head = (page) => page.evaluate(() => ({

@@ -339,3 +339,48 @@ fn every_way_a_sign_in_stops_has_a_sentence_of_its_own_words() {
         );
     }
 }
+
+fn held(attempt: &str) -> Running {
+    Running {
+        attempt: attempt.into(),
+        stop: Arc::new(AtomicBool::new(false)),
+        aws: None,
+    }
+}
+
+/// One sign-in runs at a time across every way. The regressions it rejects: a claim that succeeds
+/// while a sign-in holds the slot, a refusal that still uses up an attempt number, a release that
+/// frees a slot another attempt holds (the earlier attempt's thread ending would then let a second
+/// sign-in start beside the running one), and a release that leaves the slot held by its own attempt.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_second_sign_in_is_refused_until_the_running_one_releases_its_own_attempt() {
+    let mut sign_ins = SignIns::default();
+    let first = {
+        let (mut running, attempt) = sign_ins.claim(None).expect("a free slot is claimed");
+        assert_eq!(attempt, "1");
+        *running = Some(held(&attempt));
+        attempt
+    };
+    let refused = sign_ins
+        .claim(None)
+        .err()
+        .expect("a held slot is not claimed");
+    assert_eq!(refused.code, ErrorCode::BadRequest);
+    assert_eq!(refused.message, "a sign-in is already running");
+
+    release(&sign_ins.running, "another attempt");
+    assert!(
+        sign_ins.claim(None).is_err(),
+        "another attempt's release leaves the slot held"
+    );
+
+    release(&sign_ins.running, &first);
+    let (_running, second) = sign_ins
+        .claim(None)
+        .expect("the slot is free once its attempt releases it");
+    assert_eq!(
+        second, "2",
+        "a refused claim uses no number, and each claim takes the next"
+    );
+}

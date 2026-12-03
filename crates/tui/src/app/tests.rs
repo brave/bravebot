@@ -187,6 +187,7 @@ fn fetch_question() -> crate::remote_confirm::ToMain {
         host: "example.test".into(),
         redirected_from: None,
         classified: Default::default(),
+        may_keep_host: false,
     })
 }
 
@@ -1220,8 +1221,8 @@ fn addressing(session: &mut Session, argument: &str, model: Option<&str>) -> Act
 
 /// The definition a session started under `--agent` works under, as the command line leaves
 /// it on the session.
-fn standing() -> crate::state::Addressed {
-    crate::state::Addressed {
+fn standing() -> bravebot_agent::standing_definition::Addressed {
+    bravebot_agent::standing_definition::Addressed {
         name: "rule-reviewer".to_string(),
         model: None,
     }

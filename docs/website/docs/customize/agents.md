@@ -48,6 +48,11 @@ lowercase letters, digits and single hyphens, each with its description. Picking
 one message to it, as `/agent <name> <task>` does in the terminal. The next message goes to the
 chat's planner again.
 
+The agent control in the desktop's message box picks one of the same definitions for every turn of a
+project chat, as `bravebot --agent <name>` does. Pick it before the first turn; after that it cannot
+be changed. **Default** uses the agent saved with the chat, else the one your `agent` setting names,
+else none.
+
 The bot's details panel has a **Servers** choice for which of your [MCP servers](mcp-servers.md) the
 bot may use. **Every connected server** removes the `mcpServers` line from the definition. **Only
 these** writes a line naming the servers you tick, and a line with none ticked selects none. It

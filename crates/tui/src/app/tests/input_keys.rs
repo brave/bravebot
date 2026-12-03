@@ -17,7 +17,9 @@ fn a_withdrawn_question_is_declined_in_the_shape_of_its_own_kind() {
     );
     assert_eq!(
         refusal(&fetch_question()),
-        Some(Reply::Fetch(Decision::Reject))
+        Some(Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Reject
+        )))
     );
     assert_eq!(
         refusal(&ToMain::Ask(bravebot_core::ask::Asking::default())),
@@ -51,7 +53,7 @@ fn an_answer_stops_the_work_then_notes_then_replies() {
             seen_by_the_note = Some((cancel.is_cancelled(), answer_rx.try_recv().is_err()));
             session.note("noted");
         },
-        Reply::Fetch,
+        Reply::Vouch,
     );
 
     assert_eq!(
@@ -59,7 +61,7 @@ fn an_answer_stops_the_work_then_notes_then_replies() {
         Some((true, true)),
         "the note ran before the stop was set or after the reply was sent"
     );
-    assert_eq!(answer_rx.try_recv(), Ok(Reply::Fetch(Decision::Reject)));
+    assert_eq!(answer_rx.try_recv(), Ok(Reply::Vouch(Decision::Reject)));
     assert!(
         answer_rx.try_recv().is_err(),
         "more than one reply was sent"
@@ -81,10 +83,10 @@ fn an_answer_that_does_not_interrupt_leaves_the_work_running() {
         cancel: &cancel,
         answer_tx: &answer_tx,
     }
-    .reply(&mut session, Answer::Approve, |_, _| {}, Reply::Fetch);
+    .reply(&mut session, Answer::Approve, |_, _| {}, Reply::Vouch);
 
     assert!(!cancel.is_cancelled(), "an approval stopped the turn");
-    assert_eq!(answer_rx.try_recv(), Ok(Reply::Fetch(Decision::Approve)));
+    assert_eq!(answer_rx.try_recv(), Ok(Reply::Vouch(Decision::Approve)));
 }
 
 /// `plainly` is `reply` with nothing to say on the transcript: a stopping answer still stops the
@@ -105,13 +107,13 @@ fn a_plain_answer_stops_the_work_notes_nothing_and_replies_once() {
         answer_tx: &answer_tx,
     };
 
-    replying.plainly(&mut session, Answer::Approve, Reply::Fetch);
+    replying.plainly(&mut session, Answer::Approve, Reply::Vouch);
     assert!(!cancel.is_cancelled(), "an approval stopped the turn");
-    assert_eq!(answer_rx.try_recv(), Ok(Reply::Fetch(Decision::Approve)));
+    assert_eq!(answer_rx.try_recv(), Ok(Reply::Vouch(Decision::Approve)));
 
-    replying.plainly(&mut session, Answer::Interrupt, Reply::Fetch);
+    replying.plainly(&mut session, Answer::Interrupt, Reply::Vouch);
     assert!(cancel.is_cancelled(), "an interrupt did not stop the turn");
-    assert_eq!(answer_rx.try_recv(), Ok(Reply::Fetch(Decision::Reject)));
+    assert_eq!(answer_rx.try_recv(), Ok(Reply::Vouch(Decision::Reject)));
     assert!(
         answer_rx.try_recv().is_err(),
         "more than one reply per answer"
@@ -140,7 +142,7 @@ fn an_answer_for_a_worker_that_has_gone_is_applied_and_not_sent() {
         &mut session,
         Answer::Interrupt,
         |_, _| noted = true,
-        Reply::Fetch,
+        Reply::Vouch,
     );
 
     assert!(cancel.is_cancelled());

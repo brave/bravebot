@@ -56,6 +56,15 @@ test('a window’s turn reaches the agent with the message id it gave', () => {
   assert.equal(forwarded.messageId, 'm-1')
 })
 
+// ADDRESS-3: a chat's agent is picked by name, and without a `name` the bridge only reads.
+test('a session.agent request forwards the session and the name and nothing else', () => {
+  const extra = { definition: 'ada', address: 'lantern', source: 'bot', fixed: false, directory: '/etc', files: ['x'] }
+
+  assert.deepEqual(sanitised('session.agent', { session: 's1', name: 'lantern', ...extra }), { session: 's1', name: 'lantern' })
+  assert.deepEqual(sanitised('session.agent', { session: 's1', name: null, ...extra }), { session: 's1', name: null }, 'null drops the pick')
+  assert.deepEqual(Object.keys(sanitised('session.agent', { session: 's1', ...extra })), ['session'], 'a read carries no name at all')
+})
+
 test('a window naming a path where an attachment id goes sends nothing', () => {
   assert.throws(() => sanitised('turn.send', { session: 's1', prompt: 'look', attachments: ['/Users/me/Pictures/private.png'] }))
 })

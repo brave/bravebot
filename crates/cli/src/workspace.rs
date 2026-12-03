@@ -2,6 +2,7 @@
 
 use crate::exit::{Ending, fail};
 use bravebot_agent::Workspace;
+use bravebot_agent::standing_definition;
 use bravebot_config::{Config, Managed};
 use bravebot_core::event::RecordingSink;
 use bravebot_i18n::t;
@@ -324,7 +325,7 @@ pub(crate) fn definition_for_a_run(
     permissions: &bravebot_core::permissions::Permissions,
     name: &str,
     model_named: bool,
-) -> Result<Option<String>, bravebot_tui::app::Unusable> {
+) -> Result<Option<String>, standing_definition::Unusable> {
     let trust = bravebot_agent::workspace::trust_store(workspace.root());
     let definitions = bravebot_agent::agents::resolved(
         workspace,
@@ -335,7 +336,7 @@ pub(crate) fn definition_for_a_run(
     );
     if definitions.get(name).is_none() {
         let names = definitions.names().join(", ");
-        return Err(bravebot_tui::app::Unusable::Missing(
+        return Err(standing_definition::Unusable::Missing(
             match bravebot_agent::agents::not_vouched_for(workspace, &trust) {
                 0 => t!(cli_agent_no_such_definition, name = name, names = names),
                 count => t!(
@@ -352,7 +353,8 @@ pub(crate) fn definition_for_a_run(
     if model_named {
         return Ok(None);
     }
-    bravebot_tui::app::definition_named(config, &definitions, name).map(|addressed| addressed.model)
+    standing_definition::definition_named(config, &definitions, name)
+        .map(|addressed| addressed.model)
 }
 
 /// What to call the confinement that was achieved.

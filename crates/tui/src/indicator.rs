@@ -187,22 +187,9 @@ const STANDING_ON: &str = "●";
 /// The light while it is off.
 const STANDING_OFF: &str = "○";
 
-/// Format a duration the way someone waiting reads it.
-///
-/// Seconds alone up to a minute, then minutes and seconds. No hours: a turn that ran that long
-/// has gone wrong, and `73m 04s` says so more plainly than `1h 13m`.
+/// Format a duration the way someone waiting reads it, in whole seconds.
 pub fn format_elapsed(elapsed: Duration) -> String {
-    let total = elapsed.as_secs();
-    if total < 60 {
-        return t!(elapsed_seconds, seconds = total);
-    }
-    // Zero-padded here rather than in the catalog, since the padding is what keeps the line from
-    // twitching as the seconds roll over and is not something a translation gets a say in.
-    t!(
-        elapsed_minutes,
-        minutes = total / 60,
-        seconds = format!("{:02}", total % 60)
-    )
+    bravebot_i18n::figures::format_elapsed(elapsed.as_secs())
 }
 
 /// What to call a request that is waiting to be sent again, as of `now`, or `None` once the pause

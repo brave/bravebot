@@ -1017,8 +1017,8 @@ stays until a person deletes it and runs `git worktree prune`.
 `verified-by: bravebot_agent::workspace::a_kept_checkout_is_removed_by_its_number`
 `verified-by: bravebot_agent::git::removing_a_checkout_takes_its_directory_and_its_entry_alone`
 `verified-by: bravebot_agent::git::removing_a_checkout_leaves_everything_where_worktrees_is_a_link`
-`verified-by: bravebot_tui::state::the_checkouts_report_names_what_was_done_in_each`
-`verified-by: bravebot_tui::state::the_checkouts_report_says_what_each_takes_and_whether_it_is_pushed`
+`verified-by: bravebot_tui::state::tests::the_checkouts_report_names_what_was_done_in_each`
+`verified-by: bravebot_tui::state::tests::the_checkouts_report_says_what_each_takes_and_whether_it_is_pushed`
 `verified-by: bravebot_agent::git::a_checkout_is_measured_with_each_file_once_and_no_link_followed`
 `verified-by: bravebot_agent::git::a_size_measuring_did_not_finish_is_a_lower_bound`
 `verified-by: bravebot_agent::git::two_sizes_together_are_whole_only_where_both_are`
@@ -1098,7 +1098,7 @@ Unix names none: the sweep removes them, and one it leaves is held by a running 
 `verified-by: bravebot_agent::git::the_unlisted_checkouts_are_the_numbered_directories_no_record_lists`
 `verified-by: bravebot_agent::workspace::a_checkout_the_session_keeps_is_not_named_as_one_no_record_lists`
 `verified-by: bravebot_tui::sessions::the_checkouts_no_record_lists_are_named_and_nothing_is_named_where_a_record_is_unreadable`
-`verified-by: bravebot_tui::state::a_checkout_no_record_lists_is_named_with_its_path`
+`verified-by: bravebot_tui::state::tests::a_checkout_no_record_lists_is_named_with_its_path`
 `verified-by: bravebot_tui::sessions::the_checkouts_the_records_list_are_every_id_and_none_where_one_cannot_be_read`
 `verified-by: bravebot_tui::sessions::the_opening_sweep_removes_nothing_where_a_record_cannot_be_read`
 `verified-by: bravebot_tui::sessions::the_opening_sweep_leaves_a_checkout_a_record_lists_and_removes_the_other`

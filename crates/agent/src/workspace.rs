@@ -458,6 +458,10 @@ pub struct Workspace {
     /// The hosts the person let programs reach for this session beyond `allowedHosts`, and the
     /// ones they declined (SANDBOX-24). Held here and nowhere else, for the reason `path_reach` is.
     host_grants: Arc<Mutex<HostGrants>>,
+    /// The hosts the person kept for fetching at the fetch prompt, for the rest of the session
+    /// (FETCH-3). Shared by a clone, as the host grants are, so a delegate is answered from the
+    /// session that spawned it.
+    fetch_hosts: Arc<Mutex<std::collections::BTreeSet<String>>>,
     /// The directories the person's own settings named, in alias order (REFER-3).
     ///
     /// Each is also in `added`, which is what makes it reachable, so a reference is exactly as
@@ -647,6 +651,7 @@ impl Workspace {
             path_reach: Arc::default(),
             call_reach: bypass::CallReach::default(),
             host_grants: Arc::default(),
+            fetch_hosts: Arc::default(),
             references: Vec::new(),
             reference_problems: Vec::new(),
             shared_skills: Vec::new(),
@@ -965,12 +970,29 @@ impl Workspace {
         self.forget_reach_and_hosts();
     }
 
-    /// The paths programs were let reach and the hosts answered, which `/branch` also ends since no
-    /// record holds them. A clone shares them, which is why a session handed on by `/resume` has to
-    /// be cleared of them as well.
+    /// The paths programs were let reach, the hosts answered and the hosts kept for fetching, which
+    /// `/branch` also ends since no record holds them. A clone shares them, which is why a session
+    /// handed on by `/resume` has to be cleared of them as well.
     pub fn forget_reach_and_hosts(&self) {
         locked(&self.path_reach).clear();
         *locked(&self.host_grants) = HostGrants::default();
+        locked(&self.fetch_hosts).clear();
+    }
+
+    /// Keep `host` for fetching for the rest of the session (FETCH-3). The name the parser read out
+    /// of a URL the person was shown.
+    pub fn keep_fetch_host(&self, host: &str) {
+        locked(&self.fetch_hosts).insert(host.to_owned());
+    }
+
+    /// Whether the person kept `host` for fetching this session.
+    pub fn fetch_host_kept(&self, host: &str) -> bool {
+        locked(&self.fetch_hosts).contains(host)
+    }
+
+    /// The hosts kept for fetching, in name order.
+    pub fn kept_fetch_hosts(&self) -> Vec<String> {
+        locked(&self.fetch_hosts).iter().cloned().collect()
     }
 
     /// Whether a `deny` rule covers reading `named`, under that name or the one it lands on
@@ -5995,6 +6017,43 @@ mod tests {
             Workspace::new(root).expect("workspace")
         };
         assert!(second.path_reach().is_empty());
+    }
+
+    #[test]
+    fn a_session_keeps_its_fetch_hosts_across_cd_and_forgets_them_when_it_ends() {
+        // FETCH-3: `/clear` and a resume end the session's kept hosts, on every clone a session
+        // was handed, and `/cd` leaves them, since the key is a host name and not a directory.
+        let root = crate::testutil::scratch_dir("fetch-hosts-forgotten");
+        let elsewhere = crate::testutil::scratch_dir("fetch-hosts-forgotten-elsewhere");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let mut workspace = Workspace::new(&root).unwrap();
+        let handed_on = workspace.clone();
+
+        workspace.keep_fetch_host("docs.example.com");
+        assert!(handed_on.fetch_host_kept("docs.example.com"));
+        assert!(!handed_on.fetch_host_kept("example.com"));
+        assert_eq!(handed_on.kept_fetch_hosts(), vec!["docs.example.com"]);
+        workspace.end_session();
+        assert!(
+            !handed_on.fetch_host_kept("docs.example.com"),
+            "the next session kept a host for fetching"
+        );
+
+        workspace.keep_fetch_host("docs.example.com");
+        workspace
+            .change_root(&elsewhere.display().to_string())
+            .unwrap();
+        assert!(
+            workspace.fetch_host_kept("docs.example.com"),
+            "a host kept for fetching was forgotten after `/cd`"
+        );
+
+        workspace.forget_reach_and_hosts();
+        assert!(
+            workspace.kept_fetch_hosts().is_empty(),
+            "a branch kept a host for fetching"
+        );
     }
 
     /// SANDBOX-24 and SANDBOX-28: the reach and the host answers belong to the session that was

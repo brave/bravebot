@@ -3073,10 +3073,10 @@ run-remember-every-session = every session started in this directory reads it, n
 # Said only for a line the program's table lists, under the record's own rows. The name under the
 # first row is the scope in words, and the two rows after it say what it covers and what stays fixed.
 run-remember-scope-explained = s: stop asking about this, in this directory, from now on:
-run-remember-scope-read-covers = it covers viewing and listing pull requests and issues, reading a pull request's diff, checks, files, reviews, comments and review threads and an issue's comments, each with any number, and the options --json, --limit, --state and --comments in any order
-run-remember-scope-runs-covers = it covers listing the repository's workflow runs, releases and labels, and viewing a run and its failed steps' log, with the options --json and --limit in any order
+run-remember-scope-read-covers = it covers viewing and listing pull requests and issues, reading a pull request's diff, checks, files, reviews, comments and review threads and an issue's comments, each with any number, and the options --json, --limit, --state, --comments, --label and --author in any order; a --label or --author name stops being covered once the model has read anything private
+run-remember-scope-runs-covers = it covers listing the repository's workflow runs, releases and labels, and viewing a run and its failed steps' log, with the options --json, --limit, --status and --branch in any order; a --branch name stops being covered once the model has read anything private
 run-remember-scope-triage-covers = it covers closing and reopening a pull request or an issue, with any number
-run-remember-scope-read-fixed = everything else is still asked about: another repository, any other option such as --jq or --web, and anything that writes
+run-remember-scope-read-fixed = everything else is still asked about: another repository, any other option such as --jq, --search or --web, and anything that writes
 run-remember-scope-triage-fixed = everything else is still asked about: another repository, any other option, commenting, reviewing, editing and merging
 run-remember-scope-one-entry = it is saved as one entry in the same file, and deleting that line takes all of it back
 # Said where the person has already answered a prompt for this binary under other arguments, which
@@ -3220,6 +3220,11 @@ fetch-explained =
     processor or write it to a file, and cannot read it or be told what it says.
 fetch-yes = fetch it
 fetch-no = don't
+# The key at a fetch question that also keeps its host for the rest of the session.
+fetch-session-key = all of this site this session
+# Above the keys, what that key does besides this fetch.
+fetch-session-explained = s: fetch this, and anything else from { $host }, without asking for the rest of this session
+fetch-session-unseen = later pages are fetched without being shown, and it asks again once the model has read anything private
 
 
 ## Starting a language server
@@ -4525,6 +4530,8 @@ session-directory-withdrawn = closed { $directory }, and no longer trusting it; 
 session-directory-not-closed = could not close { $directory }: { $problem }
 session-cd-needs-a-path = /cd needs a directory, as in /cd ~/projects/other
 session-directory-changed = now working in { $directory }, and trusting it for this session
+# Said when the person kept a host for fetching for the rest of the session.
+session-fetch-host-kept = fetching from { $host } without asking for the rest of this session, until the model reads anything private
 # The mode the person was in, taken away by a settings layer of the directory they moved into.
 session-bypass-made-unreachable = permissions.bypassUnreachable is set here, so bypassing is off and the session is asking again
 # Said when /sandbox moved away from off while the session was accepting runs, which answers only
@@ -5251,6 +5258,7 @@ desktop-goal-none =
     takes it off again.
 desktop-goal-active = Working towards: { $condition }
 desktop-goal-last-check = The last check said: { $reason }
+desktop-goal-usage = It ran for { $elapsed } and the chat spent { $tokens } since it was set.
 desktop-goal-never-checked = Nothing has been judged against it yet.
 desktop-goal-not-met = The goal is not met yet: { $reason }
 desktop-goal-not-met-unsaid = The goal is not met yet, and the check did not say what is missing.
@@ -5271,6 +5279,28 @@ desktop-goal-stalled =
     It is still set, and your next message is judged against it.
 desktop-goal-failed = The goal could not be checked ({ $problem }), so it is cleared.
 desktop-goal-ended-unexpectedly = The goal check ended unexpectedly.
+
+
+## What the desktop window says of the agent a chat runs under (ADDRESS-3, ADDRESS-13)
+
+# The notes shown once, when a chat's first turn settles its agent. $agent is a definition's name.
+desktop-agent-standing =
+    Every turn runs under { $agent }. Type @ and a name to use another agent for one turn.
+desktop-agent-by-setting =
+    Every turn runs under { $agent }, chosen by the agent setting. Type @ and a name to use another agent for one turn, or pick one in the message box before a new chat's first turn.
+desktop-agent-gone = The agent { $agent } no longer exists, so this chat runs without an agent.
+desktop-agent-setting-gone =
+    The agent { $agent }, named by the agent setting, does not exist, so this chat runs without an agent.
+# Why a pick or a turn was refused. Nothing was sent.
+desktop-agent-missing = The agent { $agent } no longer exists. Pick another agent.
+desktop-agent-model-not-allowed =
+    { $agent } uses { $model }, which this computer's managed settings do not allow. Pick another agent.
+desktop-agent-model-retrieves =
+    { $agent } uses { $model }, which searches the web before it replies, so it is not requested. Pick another agent.
+desktop-agent-model-unconfigured =
+    { $agent } uses { $model }, and no provider named { $id } is set up. Pick another agent or add the provider in Settings.
+desktop-agent-model-needs-sign-in =
+    { $agent } uses { $model }, which needs a sign-in. Pick another agent or sign in from Settings.
 
 
 ## Being told when a file changes

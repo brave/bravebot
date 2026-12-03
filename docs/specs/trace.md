@@ -342,8 +342,8 @@ written a second time at the end. The sink writes the gate names, labels, paths 
 event carries and branches on none of them, and a failed write to stderr is dropped.
 
 `verified-by: bravebot_tui::app::tests::remainder::ctrl_t_toggles_the_trail`
-`verified-by: bravebot_tui::render::the_trail_is_hidden_by_default`
-`verified-by: bravebot_tui::render::a_blocked_gate_is_shown_in_the_trail`
+`verified-by: bravebot_tui::render::tests::the_trail_is_hidden_by_default`
+`verified-by: bravebot_tui::render::tests::a_blocked_gate_is_shown_in_the_trail`
 `verified-by: bravebot_cli::main::the_trail_renders_a_line_for_every_event`
 `verified-by: bravebot_cli::running::a_one_shot_run_that_failed_prints_its_trail_under_trace`
 `verified-by: bravebot_cli::running::a_traced_run_writes_its_decisions_to_stderr_while_it_is_still_going`
@@ -529,15 +529,15 @@ label is a claim about authority, so it comes from where the text was composed.
 `verified-by: bravebot_agent::turn::the_view_of_the_request_does_not_call_a_dropped_file_typed`
 `verified-by: bravebot_agent::turn::the_view_of_the_request_does_not_call_released_output_trusted`
 `verified-by: bravebot_agent::turn::the_view_of_the_request_is_the_parents_when_a_delegate_ran_and_labels_its_report`
-`verified-by: bravebot_tui::state::clearing_the_conversation_forgets_the_request_it_sent`
+`verified-by: bravebot_tui::state::tests::clearing_the_conversation_forgets_the_request_it_sent`
 `verified-by: bravebot_agent::conversation::a_message_is_labelled_by_what_was_recorded_and_never_guessed_at`
 `verified-by: bravebot_agent::request_view::pieces_that_are_not_the_prompt_sent_are_not_trusted_to_describe_it`
 `verified-by: bravebot_agent::request_view::the_instruction_files_are_the_trusted_files_the_system_prompt_was_built_from`
 `verified-by: bravebot_agent::request_view::a_prompt_with_no_instruction_file_names_none`
-`verified-by: bravebot_tui::render::the_request_view_draws_each_span_under_its_provenance`
-`verified-by: bravebot_tui::render::the_request_view_names_the_instruction_files_loaded_with_their_lengths`
-`verified-by: bravebot_tui::render::the_request_view_says_so_when_no_instruction_file_loaded`
-`verified-by: bravebot_tui::state::the_request_view_opens_on_the_last_request_and_closing_restores_the_transcript`
+`verified-by: bravebot_tui::render::tests::the_request_view_draws_each_span_under_its_provenance`
+`verified-by: bravebot_tui::render::tests::the_request_view_names_the_instruction_files_loaded_with_their_lengths`
+`verified-by: bravebot_tui::render::tests::the_request_view_says_so_when_no_instruction_file_loaded`
+`verified-by: bravebot_tui::state::tests::the_request_view_opens_on_the_last_request_and_closing_restores_the_transcript`
 `verified-by: bravebot_tui::app::tests::remainder::the_key_that_writes_the_transcript_out_does_nothing_in_the_request_view`
 `verified-by: bravebot_ui_bridge::reports_tests::the_request_report_names_the_instruction_files_and_labels_each_span`
 `verified-by: bravebot_ui_bridge::reports_tests::the_request_report_pictures_the_control_characters_in_a_span`

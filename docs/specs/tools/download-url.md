@@ -70,7 +70,12 @@ existing file is shown as an overwrite. Nothing is sent before it is answered, a
 destination the workspace does not reach is refused first, before the host is asked about, since no
 answer to either question makes it reachable ([TRUST-10](../trust-map.md#TRUST-10)).
 
+A host kept for the session at a fetch prompt ([FETCH-3](fetch-url.md#FETCH-3)) does not answer the
+host question, and the host question offers no answer that keeps one. A download writes a file the
+person names, which a yes to reading pages from the host did not agree to.
+
 `verified-by: bravebot_agent::turn::a_download_asks_about_the_host_and_then_shows_url_and_path`
+`verified-by: bravebot_agent::turn::a_host_kept_for_fetching_does_not_answer_a_downloads_host`
 `verified-by: bravebot_agent::turn::a_download_over_an_existing_file_is_put_as_an_overwrite`
 `verified-by: bravebot_agent::turn::a_declined_destination_sends_no_request_and_leaves_the_file`
 `verified-by: bravebot_agent::turn::a_download_to_a_file_outside_the_workspace_is_refused_before_the_person_is_asked`
@@ -104,7 +109,7 @@ and given to the planner it is the one channel [FETCH-6](fetch-url.md#FETCH-6) c
 `verified-by: bravebot_agent::turn::a_downloaded_file_is_untrusted_and_nothing_of_it_reaches_the_planner`
 `verified-by: bravebot_agent::tools::tests::content_types::a_content_type_is_shown_without_anything_a_terminal_would_obey`
 `verified-by: bravebot_agent::turn::a_download_tells_the_planner_its_status_and_size_and_the_person_a_cleaned_content_type`
-`verified-by: bravebot_tui::render::a_finished_download_draws_its_status_size_and_content_type`
+`verified-by: bravebot_tui::render::tests::a_finished_download_draws_its_status_size_and_content_type`
 `verified-by: bravebot_cli::progress::a_finished_download_prints_its_status_size_and_content_type`
 `verified-by: bravebot_ui_bridge::acp::a_finished_download_sends_the_editor_its_status_and_none_of_its_note`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/ux-state.test.mjs renders the real transcript row through react-dom and asserts that a finished download's note is in the markup; make check-ui runs it)`

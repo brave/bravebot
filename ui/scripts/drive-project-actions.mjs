@@ -14,9 +14,8 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { createInterface } from 'node:readline'
-import { launchWorld, makeWorld, startModelService } from './drive-world.mjs'
+import { join } from 'node:path'
+import { bridge, launchWorld, makeWorld, startModelService } from './drive-world.mjs'
 
 const output = process.env.PROJECT_ACTIONS_OUTPUT || mkdtempSync(join(tmpdir(), 'bravebot-project-actions-'))
 mkdirSync(output, { recursive: true })
@@ -25,46 +24,6 @@ const world = makeWorld('bravebot-project-actions-world-', { service, project: f
 const alpha = join(world.root, 'alpha')
 const beta = join(world.root, 'beta')
 const MARKUP = '<img src=x onerror="window.injected=1"> **bold**'
-
-/** The bridge on the world's HOME, for seeding the store before the app starts. */
-function bridge() {
-  const child = spawn(resolve('../target/debug/bravebot-rpc'), [], { env: world.env, stdio: ['pipe', 'pipe', 'ignore'] })
-  const pending = new Map()
-  const events = []
-  const waiters = []
-  let asked = 0
-  createInterface({ input: child.stdout }).on('line', (line) => {
-    const message = JSON.parse(line)
-    if (message.id !== undefined) pending.get(message.id)?.(message)
-    else {
-      events.push(message)
-      for (const waiter of [...waiters]) waiter()
-    }
-  })
-  const call = (method, params) => new Promise((done, failed) => {
-    const id = ++asked
-    const timer = setTimeout(() => failed(new Error(`${method} was never answered`)), 30000)
-    pending.set(id, (message) => {
-      clearTimeout(timer)
-      if (message.error) failed(new Error(`${method}: ${message.error.code} ${message.error.message}`))
-      else done(message.ok)
-    })
-    child.stdin.write(`${JSON.stringify({ id, method, params })}\n`)
-  })
-  const event = (wanted) => new Promise((done, failed) => {
-    const timer = setTimeout(() => failed(new Error('the turn never ended')), 30000)
-    const look = () => {
-      const at = events.findIndex(wanted)
-      if (at < 0) return
-      waiters.splice(waiters.indexOf(look), 1)
-      clearTimeout(timer)
-      done(events.splice(at, 1)[0])
-    }
-    waiters.push(look)
-    look()
-  })
-  return { call, event, close: () => child.kill() }
-}
 
 /** One answered turn in a new session of `directory`; the session's id. */
 async function takeTurn(rpc, directory, prompt) {
@@ -99,7 +58,7 @@ function recordOf(id) {
   return null
 }
 
-const rpc = bridge()
+const rpc = bridge(world.env)
 const doomed = await takeTurn(rpc, alpha, 'first alpha question')
 const stuck = await takeTurn(rpc, alpha, 'stuck alpha question')
 const busy = await takeTurn(rpc, alpha, 'background alpha question')
@@ -107,7 +66,7 @@ const theirs = await takeTurn(rpc, beta, 'the beta question')
 claudeSession(alpha, '4b0c5a6e-1111-2222-3333-000000000001', 'fix the parser')
 claudeSession(alpha, '4b0c5a6e-1111-2222-3333-000000000002', MARKUP)
 await rpc.call('session.import', { directory: alpha, ids: ['4b0c5a6e-1111-2222-3333-000000000001'] })
-rpc.close()
+await rpc.close()
 
 // Deleting the stuck record fails at its trail, which is a directory with something in it.
 const trail = `${recordOf(stuck)}.audit.jsonl`
