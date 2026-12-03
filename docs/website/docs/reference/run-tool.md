@@ -361,7 +361,11 @@ A line runs unasked only where all of these hold:
 - no word in the line's own arguments names a file your trust map holds as untrusted, for example the
   fetched text copied over a trusted file by `cp fetched.md AGENTS.md`. The part of a word after its
   first `=` is read as a word too, so `--reference=fetched.md` and `dd if=fetched.md of=AGENTS.md` are
-  looked at as the paths they name. A word that climbs out of the directory with `..`, one the trust map
+  looked at as the paths they name. For a word that starts with a single `-` and is longer than two
+  characters, each suffix from the third character on is read as a word too, so `patch -ifetched.diff
+  AGENTS.md` and `tar -xffetched.tar` are looked at as the paths `fetched.diff` and `fetched.tar` (and
+  `ffetched.tar`). A word that starts with `--` has no suffixes. A word that climbs out of the
+  directory with `..`, one the trust map
   says nothing about (a path outside the directory with no rule) and one whose names could not all be
   found count as untrusted, and a directory word counts as untrusted when any path under it is. A glob
   is checked under every name it matched. A line the audited table proves read-only, such as
