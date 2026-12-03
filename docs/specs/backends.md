@@ -43,6 +43,7 @@ governs:
   - crates/bedrock/src/lib.rs
   - crates/agent/src/bedrock_refusals.rs
   - crates/aichat/src/lib.rs
+  - crates/aichat/src/protocol.rs
   - crates/aichat/src/call.rs
   - crates/aichat/src/anthropic.rs
   - crates/aichat/src/anthropic/protocol.rs
@@ -595,11 +596,12 @@ a window the roster reports. A value that is not a whole number above zero state
 `verified-by: bravebot_tui::app::tests::backends_models::a_gateway_model_with_no_stated_window_still_carries_one`
 
 <a id="BACKEND-15"></a>
-### BACKEND-15: what a gateway block adds to a request is carried, never interpreted
+### BACKEND-15: what a gateway block adds to a request reaches the body as written, except the keys listed here
 
-A configured model may carry a block of options that reaches the request body as it stands. Nothing
+A configured model may carry a block of options that reaches the request body as written. Nothing
 here parses it, knows what any of its fields mean, or validates them, and it cannot replace what the
-turn itself put in the request.
+turn itself put in the request. The program reads only the key names this clause lists and, for
+`plugins`, the `id` of each entry.
 
 It also cannot supply the fields that say which tools a request offers, whether or not the turn set
 them. A request built with no tools (a processor, a check, a classifier, a compaction summary, an
@@ -609,15 +611,32 @@ and skips those keys in `options` and in a chosen variant ([BACKEND-66](#BACKEND
 
 | Protocol | Keys no option supplies |
 |---|---|
-| Chat-completions | `tools`, `tool_choice`, `functions`, `function_call`, `parallel_tool_calls` |
+| Chat-completions | `tools`, `tool_choice`, `functions`, `function_call`, `parallel_tool_calls`, `web_search_options`, and the entries of `plugins` that name the web plugin |
 | Anthropic Messages | `tools`, `tool_choice`, `mcp_servers` |
 | Google generateContent | `tools`, `toolConfig`, `tool_config` |
 | Ollama chat | `tools`, `tool_choice` |
 | Responses | the fields [BACKEND-61](#BACKEND-61) lists as the request's own |
 
-A key outside the list reaches the body as before, and a key in it is dropped without a note.
+The two chat-completions names after the tool keys switch on the service's own web retrieval. A
+service that retrieves adds pages to the model's context, and the reply is labelled from the context
+this process built ([LABEL-8](labels.md#LABEL-8)), so no option supplies them. `web_search_options`
+is held whole. `plugins` is merged without its web entries, which are an object whose `id` is `web`,
+in any letter case, and the bare string `web`: its other entries reach the body, a `plugins` value
+that is not a list is held whole, and a list with no entry left adds no key. Which key names to hold
+is decided from the names in this clause and the shape of what the person wrote, and no byte of a
+reply or a page enters it. The two names were not checked against any provider's documentation, so no
+date of a reading is claimed for them, and a gateway's other switches are not held
+([Known costs in labels.md](labels.md#known-costs)).
+
+A key outside the list reaches the body as written, and a key in it is dropped without a note.
 `Model::request_options` in the config crate returns what the person wrote and reserves nothing,
-since only a client knows the names its wire uses. Bedrock merges no options and has no such list.
+since only a client knows the names its wire uses. The two retrieval names are held for the
+chat-completions client only. The Anthropic, Google and Ollama clients hold back the tool keys in the
+table. The Responses client holds back
+the fields [BACKEND-61](#BACKEND-61) lists as the request's own, which are `tools` and `tool_choice`
+among others and do not include `plugins` or `web_search_options`, so either key set in a model's
+options on the Responses route reaches the body as written. That is a known cost
+([Known costs in labels.md](labels.md#known-costs)). Bedrock merges no options and has no such list.
 
 **Why.** A gateway's routing controls are its own invention, so a schema enumerating them is one that
 has to change when the gateway adds a field, and supporting the shape of gateways generally is what
@@ -630,6 +649,10 @@ itself (`web_fetch`, `web_search`, `code_execution`, `googleSearch`, `urlContext
 connected server), and a processor, a check or a compaction reads text nobody has read, whose request
 is specified to carry no tool list ([PROC-1](processors.md#PROC-1), [CHECK-1](vetting.md#CHECK-1),
 [COMPACT-2](compaction.md#COMPACT-2)). A list in a model's options would give that request one.
+The retrieval switches are held back for a different reason: a service that searches puts pages into
+the context of a request that offers no tool, and the reply is then labelled as if the context held
+only what this process built. A person who put one of them in options loses the search, and the
+request otherwise goes as written.
 The list is wider than the fields a body needs: `functions`, `function_call`, `parallel_tool_calls`,
 `mcp_servers` and `tool_config` name or qualify a tool list in the same way, so a request that
 refuses `tools` and accepts them would offer tools by another name. `container` is not held, since it
@@ -640,10 +663,12 @@ never reached it.
 `verified-by: bravebot_aichat::lib::model_options_are_merged_into_the_request_body`
 `verified-by: bravebot_aichat::lib::model_options_cannot_overwrite_what_the_turn_built`
 `verified-by: bravebot_aichat::lib::options_and_a_variant_cannot_supply_the_keys_naming_a_requests_tools`
+`verified-by: bravebot_aichat::lib::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_anthropic_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_google_express_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_ollama_tool_keys`
 `verified-by: bravebot_agent::turn::a_processors_request_through_a_gateway_carries_no_tool_list_its_models_options_state`
+`verified-by: bravebot_agent::turn::the_planners_and_the_summarisers_requests_through_a_gateway_carry_no_retrieval_switch`
 `verified-by: bravebot_agent::manifest::the_planning_requests_through_a_gateway_carry_no_tool_list_the_models_options_state`
 `verified-by: bravebot_aichat::lib::a_model_with_no_options_adds_nothing_to_the_body`
 `verified-by: bravebot_config::provider::model_options_are_carried_without_being_interpreted`
@@ -652,10 +677,11 @@ never reached it.
 ### BACKEND-66: a model's variants are named option sets a person picks, merged as its options are
 
 A configured model may carry `variants`, a map of a name to an object. A variant the person picked is
-merged into the request body as the model's `options` are ([BACKEND-15](#BACKEND-15)): carried whole,
-never interpreted, and unable to replace a field the turn itself built, which includes the level
+merged into the request body as the model's `options` are ([BACKEND-15](#BACKEND-15)): carried as
+written, and unable to replace a field the turn itself built, which includes the level
 `/effort` chose ([BACKEND-20](#BACKEND-20)) and the model and the messages, or to supply a field that
-names the request's tools, which BACKEND-15 lists for each protocol. Where a variant and the
+names the request's tools or, for a chat-completions gateway, switches on the service's own web
+retrieval, which BACKEND-15 lists. Where a variant and the
 model's `options` set one field the variant's wins, and a request that names no variant carries the
 options alone, so a model with variants sends the body it sent before it had them. A variant with
 `"disabled": true`, or whose body is not an object, is not listed and cannot be picked.
@@ -691,6 +717,7 @@ a file from deciding what was asked, and keeping the choice a person's is what k
 `verified-by: bravebot_aichat::lib::a_chosen_variant_reaches_the_body_and_none_chosen_adds_nothing`
 `verified-by: bravebot_aichat::lib::a_variant_cannot_overwrite_what_the_turn_built`
 `verified-by: bravebot_aichat::lib::options_and_a_variant_cannot_supply_the_keys_naming_a_requests_tools`
+`verified-by: bravebot_aichat::lib::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_anthropic_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_google_express_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_ollama_tool_keys`
@@ -1086,7 +1113,9 @@ completions protocol, whatever its host, the ids `gpt-5-search-api`, `gpt-4o-sea
 `gpt-4o-mini-search-preview` are left out of its listing, and a block that names one in `models` does not make it
 requestable: the id is refused by every route that would request it ([LABEL-8](labels.md#LABEL-8),
 [BACKEND-48](#BACKEND-48)). An entry reached in the Responses protocol keeps them. The list is
-`RETRIEVING_MODELS` in `crates/config/src/provider.rs`.
+`RETRIEVING_MODELS` in `crates/config/src/provider.rs`. The list holds ids only. The request keys that
+switch a service's search on are a separate list in the chat-completions client, and a model's
+options cannot supply them ([BACKEND-15](#BACKEND-15)).
 
 **What is known of the exchange with OpenAI's own API.** [BACKEND-22](#BACKEND-22),
 [BACKEND-31](#BACKEND-31) and [BACKEND-32](#BACKEND-32) add what bears on the effort level, on usage and on cache marks.

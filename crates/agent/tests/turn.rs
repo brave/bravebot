@@ -35004,10 +35004,11 @@ const OPTION_TOOL_KEYS: [&str; 5] = [
 /// [`OPTION_TOOL_KEYS`] and a tool the service would run, and whose endpoint is `endpoint`. A
 /// request sent to `gw/a-model` goes through the gateway client, which merges those options into
 /// the body, where `config_for`'s endpoint merges none.
-fn with_a_gateway_whose_model_states_tools(mut config: Config, endpoint: &str) -> Config {
-    let root = serde_json::json!({"provider": {"gw": {
-        "options": {"baseURL": endpoint, "apiKey": "SYNTHETIC_TOKEN"},
-        "models": {"a-model": {"options": {
+fn with_a_gateway_whose_model_states_tools(config: Config, endpoint: &str) -> Config {
+    with_a_gateway_whose_model_has_options(
+        config,
+        endpoint,
+        &serde_json::json!({
             "tools": [{"type": "function", "function": {
                 "name": "OPTION-SUPPLIED-TOOL",
                 "parameters": {"type": "object"}
@@ -35017,7 +35018,21 @@ fn with_a_gateway_whose_model_states_tools(mut config: Config, endpoint: &str) -
             "function_call": "auto",
             "parallel_tool_calls": true,
             "top_k": 7
-        }}}
+        }),
+    )
+}
+
+/// `config` with a provider `gw` whose model `a-model` carries `options` and whose endpoint is
+/// `endpoint`. A request sent to `gw/a-model` goes through the gateway client, which merges those
+/// options into the body.
+fn with_a_gateway_whose_model_has_options(
+    mut config: Config,
+    endpoint: &str,
+    options: &serde_json::Value,
+) -> Config {
+    let root = serde_json::json!({"provider": {"gw": {
+        "options": {"baseURL": endpoint, "apiKey": "SYNTHETIC_TOKEN"},
+        "models": {"a-model": {"options": options}}
     }}});
     config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
     config
@@ -35215,6 +35230,68 @@ fn the_summarisers_request_through_a_gateway_carries_no_tool_list_its_models_opt
             && !planning.to_string().contains("OPTION-SUPPLIED"),
         "the planner's tools were lost or replaced by the option's: {planning}"
     );
+}
+
+/// LABEL-8 and BACKEND-15 at the requests that go out through a gateway: a model whose `options`
+/// state the service's own web retrieval sends neither the planner's request nor the summariser's
+/// with it, and the plugin that retrieves nothing and the option that names no retrieval still
+/// arrive. Both requests are built by the same gateway client the advisor, the goal check and the
+/// processors use. The regression it rejects is a gateway client that merges every option key the
+/// body lacks, which would let the service put pages in the context of a reply that is labelled
+/// from the context built here.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_planners_and_the_summarisers_requests_through_a_gateway_carry_no_retrieval_switch() {
+    let scratch = Scratch::new("compact-gateway-retrieval");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("a summary"), reply_with("done")]);
+    let config = with_a_gateway_whose_model_has_options(
+        config_with_budget(&endpoint, 1_000),
+        &endpoint,
+        &serde_json::json!({
+            "plugins": [{"id": "web"}, {"id": "file-parser"}],
+            "web_search_options": {"search_context_size": "low"},
+            "top_k": 7
+        }),
+    );
+    let mut conversation = a_long_conversation();
+
+    take_a_turn(
+        &config,
+        &workspace,
+        &mut conversation,
+        bravebot_core::trust::TrustStore::new("/work"),
+        Task::new("finish it").with_model(Some("gw/a-model".to_string())),
+    )
+    .expect("turn runs");
+
+    let summarising: serde_json::Value =
+        serde_json::from_str(&received.recv().expect("the summariser's request"))
+            .expect("a JSON request");
+    assert!(
+        summarising.to_string().contains(A_SUMMARY_ASKING),
+        "the first request was not the summariser's: {summarising}"
+    );
+    let planning: serde_json::Value =
+        serde_json::from_str(&received.recv().expect("the planner's request"))
+            .expect("a JSON request");
+    for (who, request) in [("the summariser", &summarising), ("the planner", &planning)] {
+        assert!(
+            request.get("web_search_options").is_none(),
+            "{who}'s request carried web_search_options: {request}"
+        );
+        assert_eq!(
+            request["plugins"],
+            serde_json::json!([{"id": "file-parser"}]),
+            "{who}'s request carried a web plugin or lost the other one: {request}"
+        );
+        assert_eq!(
+            request["top_k"],
+            serde_json::json!(7),
+            "{who}'s request lost an option that names no retrieval: {request}"
+        );
+    }
 }
 
 /// A turn nobody asked a level of must send the request it always sent, so adding the field
