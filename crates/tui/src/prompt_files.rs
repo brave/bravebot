@@ -61,6 +61,20 @@ impl Project {
         self.directory == workspace.root().join(DIRECTORY) && &self.trust == trust
     }
 
+    /// This directory, with `trust` in force instead of the map it was built with.
+    ///
+    /// For the press that expands a line while a turn runs: the settled clone is from before the
+    /// turn began, but a turn may have written untrusted bytes to a file in this directory since,
+    /// and the pass that would notice is `settle_between_frames`, which a running turn does not
+    /// reach. The caller asks the turn's own map instead of waiting for the next settle.
+    #[must_use]
+    pub fn with_trust(&self, trust: TrustStore) -> Self {
+        Self {
+            directory: self.directory.clone(),
+            trust,
+        }
+    }
+
     /// Where `file` sits in this directory, and `None` where no file of that name is there, which
     /// is when the person's own directory answers the name instead.
     pub fn file_named(&self, file: &str) -> Option<PathBuf> {
@@ -71,14 +85,34 @@ impl Project {
     }
 
     /// Whether the trust map vouches for `file` in this directory, by the weakest rule bearing on
-    /// it, which is how a file beside a project's skill is judged (SKILL-4).
+    /// it, which is how a file beside a project's skill is judged (SKILL-4). `path` is where
+    /// `file_named` found it.
     ///
     /// Asked at the press that expands a line, and not once for the directory: a turn that writes
     /// untrusted bytes to `prompts/<name>.md` records a rule about that file and leaves the rule
     /// about the directory as it was, so a directory vouched for at startup can hold a file nobody
     /// vouches for now.
-    fn vouches_for(&self, file: &str) -> bool {
-        self.trust.integrity_beneath(&format!("{DIRECTORY}/{file}")) == Some(Integrity::Trusted)
+    ///
+    /// A link is a path the lookup would otherwise never compare: `path` is asked about under its
+    /// own name, but a link there is content that decides where the read actually lands, the same
+    /// as a host or a path read out of a decision, and is followed only after the map has been
+    /// asked about where it leads. Where `path` is a link, the map is asked again about the
+    /// resolved path, so a link under a vouched name cannot answer for bytes the map distrusts or
+    /// that sit outside the directory entirely.
+    fn vouches_for(&self, file: &str, path: &Path) -> bool {
+        if self.trust.integrity_beneath(&format!("{DIRECTORY}/{file}")) != Some(Integrity::Trusted)
+        {
+            return false;
+        }
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.file_type().is_symlink() => std::fs::canonicalize(path)
+                .is_ok_and(|resolved| {
+                    self.trust.integrity_beneath(&resolved.to_string_lossy())
+                        == Some(Integrity::Trusted)
+                }),
+            Ok(_) => true,
+            Err(_) => false,
+        }
     }
 }
 
@@ -141,7 +175,7 @@ pub fn expand(directory: &Path, project: Option<&Project>, line: &str) -> Expans
     let path = match project.and_then(|project| project.file_named(&file)) {
         // Asked of the map in force at this press rather than of the vouch that named the
         // directory, so a file a turn has written to since is refused and not read.
-        Some(path) if project.is_some_and(|project| project.vouches_for(&file)) => path,
+        Some(path) if project.is_some_and(|project| project.vouches_for(&file, &path)) => path,
         Some(path) => return refused(name, path, Why::NotVouchedFor),
         None => directory.join(&file),
     };
@@ -595,6 +629,64 @@ mod tests {
             }
         );
         clean(&directory);
+    }
+
+    /// A link inside the project's own directory is content, the same as a host or a path read
+    /// out of a decision, and is compared only once resolved: a link under a name the map vouches
+    /// for does not answer for a file the map distrusts.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_project_directory_to_a_distrusted_file_is_refused() {
+        let home = scratch("prompt-files-link-distrusted-home");
+        let (project, root) = project(
+            "prompt-files-link-distrusted-project",
+            &[("real.md", "Ship it\n")],
+            &["prompts/real.md"],
+        );
+        std::os::unix::fs::symlink(
+            root.join(DIRECTORY).join("real.md"),
+            root.join(DIRECTORY).join("ship.md"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            expand(&home, Some(&project), "/ship"),
+            Expansion::Refused {
+                name: "ship".to_string(),
+                path: root.join(DIRECTORY).join("ship.md"),
+                why: Why::NotVouchedFor
+            }
+        );
+        clean(&home);
+        clean(&root);
+    }
+
+    /// A link under a name the map vouches for does not answer for a file outside the project
+    /// that nobody has vouched for at all, such as one a turn fetched into a scratch directory.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_project_directory_to_a_file_outside_it_is_refused() {
+        let home = scratch("prompt-files-link-outside-home");
+        let outside = scratch("prompt-files-link-outside-target");
+        std::fs::write(outside.join("real.md"), "Ship it\n").unwrap();
+        let (project, root) = project("prompt-files-link-outside-project", &[], &[]);
+        std::os::unix::fs::symlink(
+            outside.join("real.md"),
+            root.join(DIRECTORY).join("ship.md"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            expand(&home, Some(&project), "/ship"),
+            Expansion::Refused {
+                name: "ship".to_string(),
+                path: root.join(DIRECTORY).join("ship.md"),
+                why: Why::NotVouchedFor
+            }
+        );
+        clean(&home);
+        clean(&outside);
+        clean(&root);
     }
 
     /// A file that exists and cannot be used is said so, and is not the same as no file.

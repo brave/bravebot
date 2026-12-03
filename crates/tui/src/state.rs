@@ -2501,7 +2501,19 @@ impl Session {
         let Some(directory) = self.prompt_files.clone() else {
             return false;
         };
-        let project = self.workspace_prompt_files.clone();
+        // `workspace_prompt_files` is the clone `settle_workspace_prompt_files` took on the pass
+        // before this one, which while a turn runs may be the pass before the turn started: the
+        // loop settles it between frames, and a running turn does not reach that point until it
+        // ends. The turn's own map, `turn_files`, is live for as long as the turn is, so asking it
+        // instead answers for a file the turn has just written untrusted bytes to, rather than for
+        // the file as the map read it before the turn began.
+        let project =
+            self.workspace_prompt_files
+                .clone()
+                .map(|project| match self.turn_files.as_ref() {
+                    Some(turn_files) => project.with_trust(turn_files.snapshot()),
+                    None => project,
+                });
         if self.completion != 0 {
             return false;
         }
