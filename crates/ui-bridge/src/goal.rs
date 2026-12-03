@@ -216,6 +216,20 @@ struct Said {
     lines: Vec<String>,
 }
 
+/// The line that says how long a goal was set and what was spent since (GOAL-13).
+fn usage_line(elapsed: u64, spent: u64) -> String {
+    t!(
+        desktop_goal_usage,
+        elapsed = format_elapsed(elapsed),
+        tokens = format_tokens(spent)
+    )
+}
+
+/// The line that says the last check's `reason`, or `None` where the judge gave none.
+fn last_check_line(reason: &str) -> Option<String> {
+    (!reason.is_empty()).then(|| t!(desktop_goal_last_check, reason = reason).to_string())
+}
+
 /// The words for `settled`, or `None` for a verdict that is not reported.
 ///
 /// A goal that is met, cannot be met or gives up also says how many seconds it was set (`elapsed`)
@@ -225,16 +239,7 @@ fn said(settled: &Settled, elapsed: u64, spent: u64) -> Option<Said> {
     let with = |reason: &str, said: String, unsaid: String| {
         if reason.is_empty() { unsaid } else { said }
     };
-    let usage = || {
-        t!(
-            desktop_goal_usage,
-            elapsed = format_elapsed(elapsed),
-            tokens = format_tokens(spent)
-        )
-    };
-    let last_check = |reason: &str| {
-        (!reason.is_empty()).then(|| t!(desktop_goal_last_check, reason = reason).to_string())
-    };
+    let usage = || usage_line(elapsed, spent);
     let said = |verdict, outcome, next, reason: Option<&String>, lines| Said {
         verdict,
         outcome,
@@ -310,7 +315,7 @@ fn said(settled: &Settled, elapsed: u64, spent: u64) -> Option<Said> {
                 usage(),
             ]
             .into_iter()
-            .chain(last_check(reason))
+            .chain(last_check_line(reason))
             .collect(),
         ),
         Settled::Stalled { reason } => said(
@@ -319,7 +324,7 @@ fn said(settled: &Settled, elapsed: u64, spent: u64) -> Option<Said> {
             "stalled",
             Some(reason),
             std::iter::once(t!(desktop_goal_stalled).to_string())
-                .chain(last_check(reason))
+                .chain(last_check_line(reason))
                 .collect(),
         ),
     })
