@@ -109,12 +109,29 @@ pub struct PairingRecord {
     pub key_alias: String,
 }
 
+/// A send kept before its line was written, so its outcome can be looked up after the app
+/// restarts: the message id it went out under, the text the person typed, the run of the host and
+/// the session it was sent in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptSend {
+    pub message_id: String,
+    pub text: String,
+    pub instance: String,
+    pub session: String,
+}
+
 /// The platform's protected storage for what a paired phone keeps.
 pub trait Storage: Send + Sync {
     /// Keep `record` as the phone's pairing, in place of any other.
     fn keep_pairing(&self, record: &PairingRecord) -> Result<(), String>;
     /// The pairing kept, if one is.
     fn pairing(&self) -> Result<Option<PairingRecord>, String>;
+    /// Keep `send`, beside any other kept send, in place of one with its message id.
+    fn keep_send(&self, send: &KeptSend) -> Result<(), String>;
+    /// Drop the kept send with `message_id`, if there is one.
+    fn forget_send(&self, message_id: &str) -> Result<(), String>;
+    /// Every kept send.
+    fn kept_sends(&self) -> Result<Vec<KeptSend>, String>;
 }
 
 /// What the phone sends to pair, and what it keeps once paired.

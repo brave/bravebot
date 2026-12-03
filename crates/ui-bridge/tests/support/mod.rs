@@ -556,3 +556,99 @@ impl Client {
             .unwrap_or_else(|| panic!("the host does not list {session}: {info}"))
     }
 }
+
+/// One HTTP request read from `stream`: its first line and its body.
+pub fn receive_request(stream: &std::net::TcpStream) -> Option<(String, Vec<u8>)> {
+    let mut reader = BufReader::new(stream.try_clone().ok()?);
+    let mut start = String::new();
+    if reader.read_line(&mut start).unwrap_or(0) == 0 {
+        return None;
+    }
+    let mut length = 0usize;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':')
+            && name.trim().eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap_or(0);
+        }
+    }
+    let mut body = vec![0u8; length];
+    reader.read_exact(&mut body).ok()?;
+    Some((start, body))
+}
+
+/// Answer an HTTP request with `payload` of type `kind`.
+pub fn respond(mut stream: std::net::TcpStream, kind: &str, payload: &str) {
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
+    );
+    stream.write_all(response.as_bytes()).ok();
+    stream.flush().ok();
+}
+
+/// A model service that writes `path` on the first round of a turn and ends the turn on the next.
+pub fn a_model_that_writes(path: &std::path::Path) -> String {
+    a_model_that_calls(
+        "write_file",
+        &json!({"path": path, "contents": "written by the model"}),
+    )
+}
+
+/// A model service that calls the tool `tool` with `arguments` on the first round of a turn and
+/// ends the turn on the next, at the address it returns.
+pub fn a_model_that_calls(tool: &'static str, arguments: &Value) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let arguments = arguments.to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let arguments = arguments.clone();
+            std::thread::spawn(move || {
+                let Some((start, body)) = receive_request(&stream) else {
+                    return;
+                };
+                if start.starts_with("GET") {
+                    let models = json!([{"key": "stub-model", "display_name": "Stub",
+                        "capabilities": ["tools"],
+                        "options": {"access": "basic_and_premium",
+                                    "long_conversation_warning_character_limit": 400_000}}]);
+                    return respond(stream, "application/json", &models.to_string());
+                }
+                let request: Value = serde_json::from_slice(&body).unwrap();
+                let results = request["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .rev()
+                    .take_while(|message| message["role"] != "user")
+                    .filter(|message| message["role"] == "tool")
+                    .count();
+                let (delta, finish) = if results == 0 {
+                    (
+                        json!({"role": "assistant", "tool_calls": [{"index": 0, "id": tool,
+                            "type": "function",
+                            "function": {"name": tool, "arguments": arguments}}]}),
+                        "tool_calls",
+                    )
+                } else {
+                    (json!({"role": "assistant", "content": "done"}), "stop")
+                };
+                let chunk = json!({"id": "c1", "object": "chat.completion.chunk",
+                    "model": "stub-model",
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 1}});
+                respond(
+                    stream,
+                    "text/event-stream",
+                    &format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+                );
+            });
+        }
+    });
+    endpoint
+}

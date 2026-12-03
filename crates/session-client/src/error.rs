@@ -146,7 +146,7 @@ impl fmt::Display for ClientError {
             | ClientError::Protocol(text)
             | ClientError::Unsupported(text)
             | ClientError::StaleAction(text) => f.write_str(text),
-            ClientError::Storage(text) => write!(f, "the pairing could not be kept: {text}"),
+            ClientError::Storage(text) => write!(f, "the phone's storage failed: {text}"),
         }
     }
 }

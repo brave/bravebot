@@ -81,6 +81,9 @@ pub(crate) struct Recorder {
 }
 
 impl Transport for Recorder {
+    /// A recorder holds no connection to close.
+    fn close(&self) {}
+
     fn write_line(&self, line: &str) -> Result<(), String> {
         // A blank line, which a phone writes to show it is there, is kept as an empty string.
         let parsed = match line.trim() {
