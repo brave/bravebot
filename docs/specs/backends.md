@@ -2966,19 +2966,20 @@ driver's words: a closed cause, a figure from the person's settings or the netwo
 and fixed setting names. The status, the backend, the model and the fields a refused call left out
 are not in it. The desktop bridge stores a failed turn's reason through the same line, with the
 configured model, so the desktop's stored reason names the model and the backend of a refused turn,
-and the cause, gap and settings of a transport failure, as the line above says. The bridge also
-sends the window that line for a transport failure, and for an incomplete reply that went quiet past
-the gap, in a field of its own beside the category, and the window's error card and the card of a
-plan run that stopped draw it as the description. The closed name of the cause is sent beside it,
-and the card's title is chosen from that name: a reply that did not begin and a reply that went
-quiet each have a title of their own, since the category's title says the service could not be
-reached and it was. The window does not read the line to choose the title. Each step is joined
-after a semicolon, so it is one sentence, in sentence case, with no backticks. The setting names the
-line holds arrive beside it, in the order it holds them, and the card draws them as code without
-reading the line to find them. The words are made by the same function as the terminal's, from the
-closed cause, the gap in force and the fixed setting names, so the window keeps no table of them and
-nothing the service sent is in them. A failure the bridge sends no line for is described from the
-window's own words for its category.
+and the cause, gap and settings of a transport failure, as the line above says. The window's own
+live failure display, sent while the turn is running, carries the same three fields of a refused
+turn, and none of them for any other category. The bridge also sends the window that line for a
+transport failure, and for an incomplete reply that went quiet past the gap, in a field of its own
+beside the category, and the window's error card and the card of a plan run that stopped draw it as
+the description. The closed name of the cause is sent beside it, and the card's title is chosen from
+that name: a reply that did not begin and a reply that went quiet each have a title of their own,
+since the category's title says the service could not be reached and it was. The window does not
+read the line to choose the title. Each step is joined after a semicolon, so it is one sentence, in
+sentence case, with no backticks. The setting names the line holds arrive beside it, in the order it
+holds them, and the card draws them as code without reading the line to find them. The words are
+made by the same function as the terminal's, from the closed cause, the gap in force and the fixed
+setting names, so the window keeps no table of them and nothing the service sent is in them. A
+failure the bridge sends no line for is described from the window's own words for its category.
 
 Cancellation is distinct from failure. A processor carries cancellation and its attempt count
 separately from its tool-result text, so the parent can report the stop without parsing that text.
@@ -3188,6 +3189,8 @@ planner.
 `verified-by: bravebot_aichat::call::a_wait_started_after_a_stop_does_not_sleep`
 `verified-by: bravebot_bedrock::lib::a_reply_that_never_began_is_still_a_request_that_did_not_get_through`
 `verified-by: bravebot_bedrock::lib::a_whole_reply_that_never_began_is_not_sent_again`
+`verified-by: bravebot_ui_bridge::failure_tests::a_refused_failure_names_its_backend_model_and_the_fields_it_gave_up`
+`verified-by: bravebot_ui_bridge::failure_tests::the_failure_sent_holds_only_fixed_names_and_counts`
 `verified-by: bravebot_bedrock::lib::a_reply_that_went_quiet_while_an_argument_was_held_back_is_not_asked_for_again`
 `verified-by: bravebot_bedrock::lib::only_a_request_whose_arguments_are_held_back_stalls_rather_than_stopping`
 `verified-by: bravebot_aichat::client::a_stream_that_breaks_after_it_began_is_a_reply_that_stopped`
