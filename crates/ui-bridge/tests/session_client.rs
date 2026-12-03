@@ -24,20 +24,24 @@ mod support;
 
 use bravebot_listener::identity::{Identity, IdentityError};
 use bravebot_listener::phone::{Connection, Phone};
+use bravebot_session_client::link::{
+    Attempt, Backoff, Connector, KeptOutcome, Link, LinkEvent, LinkOptions, LinkState, NotAccepted,
+};
 use bravebot_session_client::pairing::{
-    self, EXPORTER_CONTEXT, EXPORTER_LABEL, PairingRecord, PairingRequest, Storage,
+    self, EXPORTER_CONTEXT, EXPORTER_LABEL, KeptSend, PairingRecord, PairingRequest, Storage,
 };
 use bravebot_session_client::{
-    Client, ClientError, JoinRefusal, Keepalive, MessageStatus, Options, Timer, Transport,
-    WeakClient, Workspace,
+    Client, ClientError, Decision, JoinRefusal, Keepalive, MessageStatus, Options, Timer,
+    Transport, WeakClient, Workspace,
 };
 use std::ffi::OsStr;
 use std::future::Future;
 use std::io::Write;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -90,6 +94,23 @@ impl Write for Kept {
 /// A host listening on loopback, its one client connected, its startup question declined, and
 /// `environment` beside what every host here is started with.
 fn listening_host(scratch: &Scratch, kept: &Kept, environment: &[(&str, &OsStr)]) -> Host {
+    host_on(
+        scratch,
+        kept,
+        environment,
+        support::ONE_CLIENT,
+        "127.0.0.1:0",
+    )
+}
+
+/// As [`listening_host`], listening on `listen` and with `clients` as its clients.
+fn host_on(
+    scratch: &Scratch,
+    kept: &Kept,
+    environment: &[(&str, &OsStr)],
+    clients: &[(&str, &str)],
+    listen: &str,
+) -> Host {
     let mut host = Host::launch_with(
         Start {
             home: &scratch.path("home"),
@@ -101,10 +122,10 @@ fn listening_host(scratch: &Scratch, kept: &Kept, environment: &[(&str, &OsStr)]
             environment,
             stdout: Stdio::null(),
             stderr: Box::new(kept.clone()),
-            clients: support::ONE_CLIENT,
+            clients,
         },
         &[],
-        &[OsStr::new("--listen"), OsStr::new("127.0.0.1:0")],
+        &[OsStr::new("--listen"), OsStr::new(listen)],
     );
     host.decline_at_startup();
     host
@@ -139,6 +160,8 @@ struct Wire {
     deaf: AtomicBool,
     /// The thread reading, until `stop_reading` has seen it return.
     reader: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// The connection's socket, shut down to close it while the thread reads.
+    socket: Option<std::net::TcpStream>,
 }
 
 impl Wire {
@@ -161,6 +184,17 @@ impl Transport for Wire {
         connection
             .send(line.trim_end_matches('\n'))
             .map_err(|error| error.to_string())
+    }
+
+    /// Shut the socket down, so the thread reading finds the end and tells the client.
+    fn close(&self) {
+        if let Some(socket) = &self.socket {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a socket the host already closed refuses the shutdown, and is closed either way"
+            )]
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
     }
 }
 
@@ -185,9 +219,9 @@ impl Timer for Threads {
     }
 }
 
-/// A pairing kept in memory, as the platform's storage keeps one.
+/// A pairing and sends kept in memory, as the platform's storage keeps them.
 #[derive(Default)]
-struct Memory(Mutex<Option<PairingRecord>>);
+struct Memory(Mutex<Option<PairingRecord>>, Mutex<Vec<KeptSend>>);
 
 impl Storage for Memory {
     fn keep_pairing(&self, record: &PairingRecord) -> Result<(), String> {
@@ -197,6 +231,22 @@ impl Storage for Memory {
     fn pairing(&self) -> Result<Option<PairingRecord>, String> {
         Ok(self.0.lock().unwrap().clone())
     }
+    fn keep_send(&self, send: &KeptSend) -> Result<(), String> {
+        let mut sends = self.1.lock().unwrap();
+        sends.retain(|kept| kept.message_id != send.message_id);
+        sends.push(send.clone());
+        Ok(())
+    }
+    fn forget_send(&self, message_id: &str) -> Result<(), String> {
+        self.1
+            .lock()
+            .unwrap()
+            .retain(|kept| kept.message_id != message_id);
+        Ok(())
+    }
+    fn kept_sends(&self) -> Result<Vec<KeptSend>, String> {
+        Ok(self.1.lock().unwrap().clone())
+    }
 }
 
 /// The client over `connection`, reading it on a thread of its own, with a keepalive of `every`.
@@ -205,11 +255,7 @@ fn client_over(
     project: &std::path::Path,
     every: Option<Duration>,
 ) -> (Client, Arc<Wire>) {
-    let wire = Arc::new(Wire {
-        connection: Mutex::new(connection),
-        deaf: AtomicBool::new(false),
-        reader: Mutex::new(None),
-    });
+    let wire = wire_for(connection);
     let options = Options {
         workspaces: vec![Workspace {
             id: "project".into(),
@@ -223,6 +269,24 @@ fn client_over(
         ..Options::default()
     };
     let client = Client::new(wire.clone(), options);
+    read_into(&wire, &client);
+    (client, wire)
+}
+
+/// The test phone's connection as a transport, not yet read.
+fn wire_for(connection: Connection) -> Arc<Wire> {
+    let socket = connection.socket().ok();
+    Arc::new(Wire {
+        connection: Mutex::new(connection),
+        deaf: AtomicBool::new(false),
+        reader: Mutex::new(None),
+        socket,
+    })
+}
+
+/// Read `wire` on a thread of its own, passing each line to `client`, until the host ends the
+/// connection or the test cuts it.
+fn read_into(wire: &Arc<Wire>, client: &Client) {
     let (reading, weak): (Arc<Wire>, WeakClient) = (wire.clone(), client.downgrade());
     let reader = std::thread::spawn(move || {
         loop {
@@ -246,7 +310,6 @@ fn client_over(
         }
     });
     *wire.reader.lock().unwrap() = Some(reader);
-    (client, wire)
 }
 
 /// A phone whose certificate the client's core built around the phone's key.
@@ -508,4 +571,617 @@ fn a_join_refused_as_stopped_succeeds_once_the_person_approves_it() {
     host.says(&format!("approved phone for {id}"));
     let joined = block_on(again.attach(&id)).unwrap();
     assert!(joined.view().is_some());
+}
+
+// ---------------------------------------------------------------- the link
+
+/// The platform's side of a link: each attempt connects the test phone on a thread of its own,
+/// with the link's pin check deciding the handshake, and reads the connection the link keeps.
+struct Platform {
+    phone: Arc<Phone>,
+    attempts: AtomicUsize,
+    wires: Mutex<Vec<Arc<Wire>>>,
+}
+
+impl Platform {
+    fn attempts(&self) -> usize {
+        self.attempts.load(Ordering::SeqCst)
+    }
+
+    fn wire(&self) -> Arc<Wire> {
+        self.wires.lock().unwrap().last().unwrap().clone()
+    }
+}
+
+/// The platform of a link, held weakly by the connector so a test can drop it with the link.
+struct Connecting(std::sync::Weak<Platform>);
+
+impl Connector for Connecting {
+    fn connect(&self, address: SocketAddr, attempt: Attempt) {
+        let Some(platform) = self.0.upgrade() else {
+            return attempt.failed("the platform is gone");
+        };
+        platform.attempts.fetch_add(1, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let check = attempt.host_check();
+            match platform.phone.connect_checked(address, Arc::new(check)) {
+                Err(error) => attempt.failed(&error.to_string()),
+                Ok(connection) => {
+                    let wire = wire_for(connection);
+                    if let Some(client) = attempt.connected(wire.clone()) {
+                        // Kept before it is read, so a test that sees the host serve it finds it.
+                        platform.wires.lock().unwrap().push(wire.clone());
+                        read_into(&wire, &client);
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// A phone app: its link to the host the pairing names, what the link told it, and its storage.
+struct App {
+    link: Link,
+    platform: Arc<Platform>,
+    events: Arc<Mutex<Vec<LinkEvent>>>,
+    storage: Arc<Memory>,
+}
+
+/// Waits short enough that a test sees several attempts in a second or two.
+fn quick() -> Backoff {
+    Backoff {
+        first: Duration::from_millis(100),
+        cap: Duration::from_millis(200),
+        bound: Duration::from_millis(500),
+    }
+}
+
+/// An app for `phone`, keeping what `storage` holds, with the pairing `record`.
+fn app(phone: &Arc<Phone>, record: &PairingRecord, storage: Arc<Memory>, scratch: &Scratch) -> App {
+    storage.keep_pairing(record).unwrap();
+    let platform = Arc::new(Platform {
+        phone: phone.clone(),
+        attempts: AtomicUsize::new(0),
+        wires: Mutex::new(Vec::new()),
+    });
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let told = events.clone();
+    let link = Link::new(
+        Arc::new(Connecting(Arc::downgrade(&platform))),
+        storage.clone(),
+        LinkOptions {
+            client: Options {
+                workspaces: vec![Workspace {
+                    id: "project".into(),
+                    name: "Project".into(),
+                    directory: scratch.path("project").display().to_string(),
+                }],
+                ..Options::default()
+            },
+            timer: Arc::new(Threads),
+            backoff: quick(),
+            on_event: Some(Arc::new(move |event| told.lock().unwrap().push(event))),
+        },
+    );
+    App {
+        link,
+        platform,
+        events,
+        storage,
+    }
+}
+
+impl App {
+    /// Wait, within the test's patience, until `holds` holds of the link.
+    fn until(&self, what: &str, holds: impl Fn(&App) -> bool) {
+        let deadline = Instant::now() + support::PATIENCE;
+        while !holds(self) {
+            assert!(
+                Instant::now() < deadline,
+                "{what}: the link is {:?} after {} attempts",
+                self.link.state(),
+                self.platform.attempts()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Wait until the link holds a connection the host served.
+    fn served(&self) -> Client {
+        self.until("served", |app| {
+            app.link.client().is_some_and(|client| client.ready())
+        });
+        self.link.client().unwrap()
+    }
+
+    fn states(&self) -> Vec<LinkState> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                LinkEvent::State(state) => Some(*state),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// A phone the person revokes, while another device stays paired, is ended. Its link tries again,
+/// completes the handshake, and is closed before the host sends `agent.ready`, as the host closes a
+/// revoked device, so it stops trying on its own and keeps its pairing.
+#[test]
+fn a_revoked_phone_is_closed_after_its_handshake_and_not_tried_again_and_keeps_its_pairing() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let mut host = listening_host(&scratch, &kept, &[]);
+    let _client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
+    paired_through_the_client(&mut host, &scratch, "other", "read");
+    let app = app(
+        &Arc::new(phone),
+        &record,
+        Arc::new(Memory::default()),
+        &scratch,
+    );
+    app.link.foreground();
+    app.served();
+    host.command("revoke phone");
+    host.says("revoked phone");
+    app.until("closed before it was served", |app| {
+        app.link.state() == LinkState::NotAccepted(NotAccepted::NoLongerAccepted)
+    });
+    let attempts = app.platform.attempts();
+    assert_eq!(attempts, 2, "{:?}", app.states());
+    // Nothing signals an attempt the link does not make, so the test waits five of the longest
+    // waits, in which a link that tried again on its own would have tried several times.
+    std::thread::sleep(quick().cap * 5);
+    assert_eq!(
+        app.platform.attempts(),
+        attempts,
+        "a revoked phone tried again on its own"
+    );
+    assert_eq!(app.storage.pairing().unwrap(), Some(record));
+    // The person asking makes one more attempt, which the host closes the same way, so the count
+    // above would have seen an attempt.
+    app.link.retry();
+    app.until("tried once more when asked", |app| {
+        app.platform.attempts() == attempts + 1
+            && app.link.state() == LinkState::NotAccepted(NotAccepted::NoLongerAccepted)
+    });
+}
+
+/// With the only paired phone revoked the host accepts nobody, so the phone's attempts are refused
+/// before the handshake. Its link keeps trying on the growing wait and, past the bound, says the
+/// host may have restarted or revoked it.
+#[test]
+fn the_only_phone_revoked_is_refused_before_the_handshake_retried_and_said_past_the_bound() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let mut host = listening_host(&scratch, &kept, &[]);
+    let _client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
+    let app = app(
+        &Arc::new(phone),
+        &record,
+        Arc::new(Memory::default()),
+        &scratch,
+    );
+    app.link.foreground();
+    app.served();
+    host.command("revoke phone");
+    host.says("revoked phone");
+    app.until("past the bound", |app| {
+        matches!(
+            app.link.state(),
+            LinkState::Waiting {
+                past_bound: true,
+                ..
+            }
+        )
+    });
+    let states = app.states();
+    assert!(
+        !states
+            .iter()
+            .any(|state| matches!(state, LinkState::NotAccepted(_))),
+        "{states:?}"
+    );
+    let attempts = app.platform.attempts();
+    app.until("tried again past the bound", |app| {
+        app.platform.attempts() > attempts
+    });
+    assert_eq!(app.storage.pairing().unwrap(), Some(record));
+}
+
+/// A host that stops is met as refusals before the handshake, tried again on the growing wait. A
+/// host started again at the same address has a new key, so once it accepts connections, because
+/// a pairing window is open there, the phone meets a host that is not the paired one and stops
+/// trying on its own.
+#[test]
+fn a_restarted_host_is_refused_before_the_handshake_and_with_a_new_key_is_not_the_paired_host() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let mut host = listening_host(&scratch, &kept, &[]);
+    let _client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
+    let app = app(
+        &Arc::new(phone),
+        &record,
+        Arc::new(Memory::default()),
+        &scratch,
+    );
+    app.link.foreground();
+    app.served();
+    drop(_client);
+    drop(host);
+    app.until("refused after the host stopped", |app| {
+        app.platform.attempts() >= 3
+            && matches!(
+                app.link.state(),
+                LinkState::Waiting { .. } | LinkState::Connecting
+            )
+    });
+    let kept_again = Kept::default();
+    let listen = record.address.to_string();
+    let mut again = host_on(&scratch, &kept_again, &[], support::ONE_CLIENT, &listen);
+    let _client = again.client();
+    again.says("listening on");
+    again.command(&format!(
+        "pair other read {}",
+        scratch.path("project").display()
+    ));
+    again.says("or type this link on the phone: ");
+    app.until("not the paired host", |app| {
+        app.link.state() == LinkState::NotAccepted(NotAccepted::NotThePairedHost)
+    });
+    let attempts = app.platform.attempts();
+    // Nothing signals an attempt the link does not make, so the test waits five of the longest
+    // waits, in which a link that tried again on its own would have tried several times. The
+    // person's retry below shows the count moves.
+    std::thread::sleep(quick().cap * 5);
+    assert_eq!(
+        app.platform.attempts(),
+        attempts,
+        "a host with another key was tried again"
+    );
+    app.link.retry();
+    app.until("tried once more when asked", |app| {
+        app.platform.attempts() == attempts + 1
+            && app.link.state() == LinkState::NotAccepted(NotAccepted::NotThePairedHost)
+    });
+}
+
+/// A connection the host's limits close before its handshake, here because every handshake the
+/// host allows at once is taken, is tried again, and connects once the limit leaves room.
+#[test]
+fn a_connection_the_hosts_limits_close_before_the_handshake_is_tried_again() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let mut host = listening_host(&scratch, &kept, &[]);
+    let _client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "read");
+    let crowd: Vec<std::net::TcpStream> = (0..4)
+        .map(|_| std::net::TcpStream::connect(record.address).unwrap())
+        .collect();
+    let app = app(
+        &Arc::new(phone),
+        &record,
+        Arc::new(Memory::default()),
+        &scratch,
+    );
+    app.link.foreground();
+    app.until("refused", |app| {
+        matches!(app.link.state(), LinkState::Waiting { .. })
+    });
+    drop(crowd);
+    app.served();
+    assert!(app.platform.attempts() >= 2);
+}
+
+/// A connection the host served and then ended, here because the phone sent nothing for the
+/// host's silence limit, is tried again after the first wait, and the session it held is joined
+/// again on the next connection.
+#[test]
+fn a_served_connection_the_host_ends_is_tried_again_and_its_session_joined_again() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let mut host = listening_host(
+        &scratch,
+        &kept,
+        &[("BRAVEBOT_TEST_DEVICE_SILENCE_MS", OsStr::new("1500,60000"))],
+    );
+    let _client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
+    let app = app(
+        &Arc::new(phone),
+        &record,
+        Arc::new(Memory::default()),
+        &scratch,
+    );
+    app.link.foreground();
+    let client = app.served();
+    let session = block_on(client.create_session("project")).unwrap();
+    block_on(session.answer_trust(false, &[])).unwrap();
+    let id = session.id().to_owned();
+    app.until("ended by the silence and joined again", |app| {
+        app.platform.attempts() >= 2
+            && app
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| matches!(event, LinkEvent::Joined(joined) if joined.id() == id))
+    });
+    let states = app.states();
+    assert!(
+        states.contains(&LinkState::Waiting {
+            after: quick().first,
+            past_bound: false
+        }),
+        "{states:?}"
+    );
+}
+
+/// A question that only the phone can answer, here a write the model asks for on a host whose own
+/// client answers nothing, is refused by the host once the app leaves the foreground and the link
+/// closes the connection, so nothing waits for a phone that cannot answer. Back in the foreground,
+/// the phone joins the session again and finds no question waiting, and the file is not written.
+#[test]
+fn a_question_only_the_phone_can_answer_is_refused_when_the_app_leaves_the_foreground() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let written = scratch.path("project").join("notes.md");
+    let endpoint = support::a_model_that_writes(std::path::Path::new("notes.md"));
+    let service = [
+        ("BRAVE_AI_CHAT_ENDPOINT", OsStr::new(&endpoint)),
+        ("BRAVE_AI_CHAT_PREMIUM_ENDPOINT", OsStr::new(&endpoint)),
+        ("BRAVEBOT_DEFAULT_MODEL", OsStr::new("stub-model")),
+    ];
+    let mut host = host_on(
+        &scratch,
+        &kept,
+        &service,
+        &[("test", "none")],
+        "127.0.0.1:0",
+    );
+    let _client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
+    let app = app(
+        &Arc::new(phone),
+        &record,
+        Arc::new(Memory::default()),
+        &scratch,
+    );
+    app.link.foreground();
+    let client = app.served();
+    let session = block_on(client.create_session("project")).unwrap();
+    block_on(session.answer_trust(false, &[])).unwrap();
+    let id = session.id().to_owned();
+    block_on(app.link.send(&session, "write the notes")).unwrap();
+    app.until("asked about the write", |_| {
+        session.view().is_some_and(|view| {
+            view.pending
+                .as_ref()
+                .is_some_and(|pending| pending.kind == "confirm")
+        })
+    });
+    app.link.background();
+    app.until("closed", |app| {
+        app.link.state() == LinkState::Background && client.closed()
+    });
+    app.link.foreground();
+    app.until("joined again", |app| {
+        app.events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, LinkEvent::Joined(joined) if joined.id() == id))
+    });
+    let joined = app
+        .link
+        .client()
+        .unwrap()
+        .sessions()
+        .into_iter()
+        .find(|held| held.id() == id)
+        .unwrap();
+    app.until("the question is gone", |_| {
+        joined.view().is_some_and(|view| view.pending.is_none())
+    });
+    assert!(
+        !written.exists(),
+        "the write was made with nobody to answer it"
+    );
+}
+
+/// A control phone approves a fetch for its turn, which no ceiling covers. Connected again, its
+/// join of that session is refused as closed while the grant holds, and the link does not try it
+/// again on its own.
+#[test]
+fn a_join_after_a_fetch_approved_for_a_turn_is_refused_as_closed_while_the_grant_holds() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let endpoint = support::a_model_that_calls(
+        "fetch_url",
+        &serde_json::json!({"url": "https://docs.example.test/page"}),
+    );
+    let service = [
+        ("BRAVE_AI_CHAT_ENDPOINT", OsStr::new(&endpoint)),
+        ("BRAVE_AI_CHAT_PREMIUM_ENDPOINT", OsStr::new(&endpoint)),
+        ("BRAVEBOT_DEFAULT_MODEL", OsStr::new("stub-model")),
+    ];
+    let mut host = host_on(
+        &scratch,
+        &kept,
+        &service,
+        &[("test", "none")],
+        "127.0.0.1:0",
+    );
+    let _client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
+    let app = app(
+        &Arc::new(phone),
+        &record,
+        Arc::new(Memory::default()),
+        &scratch,
+    );
+    app.link.foreground();
+    let client = app.served();
+    // A session the phone may join, joined again on each connection, which shows the count of
+    // joins below moves.
+    let other = block_on(client.create_session("project")).unwrap();
+    block_on(other.answer_trust(false, &[])).unwrap();
+    let other = other.id().to_owned();
+    let session = block_on(client.create_session("project")).unwrap();
+    block_on(session.answer_trust(false, &[])).unwrap();
+    let id = session.id().to_owned();
+    block_on(app.link.send(&session, "read the page")).unwrap();
+    app.until("asked about the fetch", |_| {
+        session.view().is_some_and(|view| {
+            view.pending
+                .as_ref()
+                .is_some_and(|pending| pending.kind == "fetch")
+        })
+    });
+    let request = session.view().unwrap().pending.as_ref().unwrap().request;
+    block_on(session.decide(request, Decision::Approve, &[])).unwrap();
+    app.link.background();
+    app.until("closed", |app| {
+        app.link.state() == LinkState::Background && client.closed()
+    });
+    app.link.foreground();
+    app.until("the join refused", |app| {
+        app.events.lock().unwrap().iter().any(|event| {
+            matches!(
+                event,
+                LinkEvent::JoinFailed {
+                    session,
+                    error: ClientError::JoinRefused { reason: JoinRefusal::ClosedWhileAGrantHolds, .. },
+                } if *session == id
+            )
+        })
+    });
+    let refusals = || {
+        app.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(
+                |event| matches!(event, LinkEvent::JoinFailed { session, .. } if *session == id),
+            )
+            .count()
+    };
+    let joins_of_the_other = |app: &App| {
+        app.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| matches!(event, LinkEvent::Joined(joined) if joined.id() == other))
+            .count()
+    };
+    app.until("the other session joined again", |app| {
+        joins_of_the_other(app) == 1
+    });
+    // Nothing signals a join the link does not make, so the test waits as long as several
+    // reconnects take here.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(refusals(), 1, "the refused join was tried again");
+    // Connected again, the link joins the other session again and still not the refused one.
+    app.link.background();
+    app.link.foreground();
+    app.until(
+        "the other session joined again on the next connection",
+        |app| joins_of_the_other(app) == 2,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        refusals(),
+        1,
+        "the refused join was tried on the next connection"
+    );
+}
+
+/// A send is kept before its line is written. The host takes it, and the app is killed before the
+/// answer is read. Started again with the same storage, the app connects, joins the session, looks
+/// the send up, finds it accepted, and drops the record.
+#[test]
+fn a_send_kept_across_a_restart_of_the_app_is_looked_up_and_found_accepted() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let nowhere = OsStr::new("http://127.0.0.1:9");
+    let service = [
+        ("BRAVE_AI_CHAT_ENDPOINT", nowhere),
+        ("BRAVE_AI_CHAT_PREMIUM_ENDPOINT", nowhere),
+        ("BRAVEBOT_DEFAULT_MODEL", OsStr::new("stub-model")),
+    ];
+    let mut host = listening_host(&scratch, &kept, &service);
+    let _client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
+    let phone = Arc::new(phone);
+    let storage = Arc::new(Memory::default());
+    let message_id = {
+        let first = app(&phone, &record, storage.clone(), &scratch);
+        first.link.foreground();
+        let client = first.served();
+        let session = block_on(client.create_session("project")).unwrap();
+        block_on(session.answer_trust(false, &[])).unwrap();
+        block_on(first.link.instance()).unwrap();
+        let wire = first.platform.wire();
+        wire.stop_reading();
+        let mut sending = Box::pin(first.link.send(&session, "are you there"));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(sending.as_mut().poll(&mut context).is_pending());
+        let kept_sends = storage.kept_sends().unwrap();
+        assert_eq!(
+            kept_sends.len(),
+            1,
+            "the send was not kept before it was written"
+        );
+        // The host's answer is read here, out of the app's sight, so the host has taken the send.
+        let until = Instant::now() + support::PATIENCE;
+        loop {
+            let heard = wire
+                .connection
+                .lock()
+                .unwrap()
+                .receive_within(Duration::from_millis(100));
+            match heard {
+                Ok(Some(line)) => {
+                    let answer: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+                    if answer.get("id").is_some()
+                        && answer.get("ok").is_some_and(|ok| ok.get("turn").is_some())
+                    {
+                        break;
+                    }
+                    assert!(answer.get("error").is_none(), "{line}");
+                }
+                Ok(None) => panic!("the host ended the connection before it answered the send"),
+                Err(_) => assert!(Instant::now() < until, "the host did not answer the send"),
+            }
+        }
+        // The app is killed: nothing more of it runs, and its connection goes.
+        drop(sending);
+        wire.close();
+        kept_sends[0].message_id.clone()
+    };
+    let again = app(&phone, &record, storage.clone(), &scratch);
+    again.link.foreground();
+    again.until("the kept send looked up", |app| {
+        app.events.lock().unwrap().iter().any(|event| {
+            matches!(event, LinkEvent::KeptSend { send, outcome: KeptOutcome::Looked(MessageStatus::Accepted { .. }) } if send.message_id == message_id)
+        })
+    });
+    assert!(
+        storage.kept_sends().unwrap().is_empty(),
+        "a settled send stayed kept"
+    );
 }

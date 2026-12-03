@@ -123,6 +123,9 @@ impl Bridge {
 }
 
 impl Transport for Bridge {
+    /// A bridge written as a transport holds no connection to close.
+    fn close(&self) {}
+
     fn write_line(&self, text: &str) -> Result<(), String> {
         let request: Value = serde_json::from_str(text).unwrap();
         let method = request["method"].as_str().unwrap().to_owned();
@@ -352,6 +355,9 @@ fn ending_the_connection_fails_every_request_in_flight_and_refuses_new_ones() {
 struct Broken;
 
 impl Transport for Broken {
+    /// A bridge written as a transport holds no connection to close.
+    fn close(&self) {}
+
     fn write_line(&self, _: &str) -> Result<(), String> {
         Err("broken pipe".into())
     }
@@ -499,6 +505,9 @@ fn a_request_with_no_answer_within_its_deadline_ends_the_connection_and_an_answe
 struct Flaky(AtomicBool);
 
 impl Transport for Flaky {
+    /// A bridge written as a transport holds no connection to close.
+    fn close(&self) {}
+
     fn write_line(&self, _: &str) -> Result<(), String> {
         if self.0.swap(false, Ordering::SeqCst) {
             Err("broken pipe".into())
@@ -1062,6 +1071,9 @@ fn an_end_read_while_another_thread_applies_lines_waits_behind_the_lines_before_
 struct HangsUpAfterStart(Mutex<Weak<ClientCell>>, Mutex<Vec<String>>);
 
 impl Transport for HangsUpAfterStart {
+    /// A bridge written as a transport holds no connection to close.
+    fn close(&self) {}
+
     fn write_line(&self, text: &str) -> Result<(), String> {
         let request: Value = serde_json::from_str(text).unwrap();
         self.1
@@ -1296,11 +1308,16 @@ fn a_refused_join_says_which_of_the_two_reasons_holds() {
     }
 }
 
-/// A pairing kept in memory, which can be told to fail.
+/// A pairing and sends kept in memory, which can be told to fail.
 #[derive(Default)]
-struct Kept {
-    record: Mutex<Option<crate::pairing::PairingRecord>>,
-    failing: AtomicBool,
+pub(crate) struct Kept {
+    pub(crate) record: Mutex<Option<crate::pairing::PairingRecord>>,
+    pub(crate) sends: Mutex<Vec<crate::pairing::KeptSend>>,
+    pub(crate) failing: AtomicBool,
+    /// Panic on the next send kept, as a platform's storage across a binding might.
+    pub(crate) panicking: AtomicBool,
+    /// Panic when the kept sends are listed.
+    pub(crate) panic_listing: AtomicBool,
 }
 
 impl crate::pairing::Storage for Kept {
@@ -1313,6 +1330,31 @@ impl crate::pairing::Storage for Kept {
     }
     fn pairing(&self) -> Result<Option<crate::pairing::PairingRecord>, String> {
         Ok(self.record.lock().unwrap().clone())
+    }
+    fn keep_send(&self, send: &crate::pairing::KeptSend) -> Result<(), String> {
+        if self.panicking.swap(false, Ordering::SeqCst) {
+            panic!("the platform threw");
+        }
+        if self.failing.load(Ordering::SeqCst) {
+            return Err("the keychain is locked".into());
+        }
+        let mut sends = self.sends.lock().unwrap();
+        sends.retain(|kept| kept.message_id != send.message_id);
+        sends.push(send.clone());
+        Ok(())
+    }
+    fn forget_send(&self, message_id: &str) -> Result<(), String> {
+        self.sends
+            .lock()
+            .unwrap()
+            .retain(|kept| kept.message_id != message_id);
+        Ok(())
+    }
+    fn kept_sends(&self) -> Result<Vec<crate::pairing::KeptSend>, String> {
+        if self.panic_listing.load(Ordering::SeqCst) {
+            panic!("the platform threw");
+        }
+        Ok(self.sends.lock().unwrap().clone())
     }
 }
 
@@ -1549,6 +1591,15 @@ fn a_storage_that_panics_fails_the_pairing() {
         fn pairing(&self) -> Result<Option<crate::pairing::PairingRecord>, String> {
             Ok(None)
         }
+        fn keep_send(&self, _: &crate::pairing::KeptSend) -> Result<(), String> {
+            Ok(())
+        }
+        fn forget_send(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn kept_sends(&self) -> Result<Vec<crate::pairing::KeptSend>, String> {
+            Ok(Vec::new())
+        }
     }
     let (invitation, address) = an_invitation();
     let (_recorder, client) = recorded();
@@ -1561,6 +1612,51 @@ fn a_storage_that_panics_fails_the_pairing() {
     assert!(matches!(now(paired), Some(Err(ClientError::Storage(_)))));
 }
 
+/// A new pairing drops the sends kept for the host before it, which it cannot settle.
+#[test]
+fn a_new_pairing_drops_the_sends_kept_for_the_host_before_it() {
+    let (invitation, address) = an_invitation();
+    let (_recorder, client) = recorded();
+    let storage = Arc::new(Kept::default());
+    storage
+        .sends
+        .lock()
+        .unwrap()
+        .push(crate::pairing::KeptSend {
+            message_id: "m-1".into(),
+            text: "hello".into(),
+            instance: "run-1".into(),
+            session: "s1".into(),
+        });
+    let pairing = client
+        .begin_pairing(&a_request(&invitation, address), storage.clone())
+        .unwrap();
+    let mut paired = Box::pin(pairing.paired());
+    client.receive(&line(json!({"id": 1, "ok": {"paired": true}})));
+    assert!(matches!(now(paired.as_mut()), Some(Ok(_))));
+    assert!(storage.record.lock().unwrap().is_some());
+    assert!(
+        storage.sends.lock().unwrap().is_empty(),
+        "a kept send survived a new pairing"
+    );
+}
+
+/// A storage that panics while it drops the kept sends does not fail a pairing it kept.
+#[test]
+fn a_storage_that_panics_while_dropping_kept_sends_does_not_fail_the_pairing() {
+    let (invitation, address) = an_invitation();
+    let (_recorder, client) = recorded();
+    let storage = Arc::new(Kept::default());
+    storage.panic_listing.store(true, Ordering::SeqCst);
+    let pairing = client
+        .begin_pairing(&a_request(&invitation, address), storage.clone())
+        .unwrap();
+    let mut paired = Box::pin(pairing.paired());
+    client.receive(&line(json!({"id": 1, "ok": {"paired": true}})));
+    assert!(matches!(now(paired.as_mut()), Some(Ok(_))));
+    assert!(storage.record.lock().unwrap().is_some());
+}
+
 /// A transport that runs the keepalive's tick while it writes a line, as a tick on the reading
 /// thread can come while another thread is writing the first line.
 struct TicksWhileWriting {
@@ -1569,6 +1665,9 @@ struct TicksWhileWriting {
 }
 
 impl Transport for TicksWhileWriting {
+    /// A bridge written as a transport holds no connection to close.
+    fn close(&self) {}
+
     fn write_line(&self, line: &str) -> Result<(), String> {
         self.clock.fire_all();
         self.recorder.write_line(line)

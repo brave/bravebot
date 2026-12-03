@@ -9,11 +9,12 @@
 //! newline-delimited JSON, matching answers to requests, applying the session view, asking for a
 //! snapshot after a missed update, the session operations, and a message id on every send with
 //! its lookup. It opens no connection. The platform writes through a [`Transport`] and passes
-//! what it reads to [`Client::receive`]. It starts no task and keeps no timer of its own: an
+//! what it reads to [`Client::receive`]. It starts no thread and keeps no timer of its own: an
 //! operation is a future that settles when its answer is read, and a request's deadline is run by
-//! the [`Timer`] the platform gives it. The platform passes reads, the end of the connection and
-//! deadlines from the one thread that reads the connection; operations may be started, and their
-//! futures run, on any thread.
+//! the [`Timer`] the platform gives it. The [`link`] decides when the paired phone connects,
+//! through a connector the platform supplies, and keeps each send through the platform's storage.
+//! The platform passes reads, the end of the connection and deadlines from the one thread that
+//! reads the connection; operations may be started, and their futures run, on any thread.
 //!
 //! It reads no row's payload, the question's payload or the startup question: each is carried
 //! whole, as the bridge sent it, to the screen that shows it.
@@ -30,6 +31,7 @@ compile_error!(
 mod client;
 mod error;
 mod framing;
+pub mod link;
 pub mod pairing;
 mod reply;
 #[cfg(any(test, feature = "scripted"))]
@@ -37,6 +39,8 @@ pub mod scripted;
 mod view;
 mod wire;
 
+#[cfg(test)]
+mod link_tests;
 #[cfg(test)]
 mod scenarios;
 #[cfg(test)]
