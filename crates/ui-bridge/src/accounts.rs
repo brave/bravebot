@@ -19,7 +19,7 @@ use bravebot_skus::xai::Hosts as XaiHosts;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// How long each AWS account's session is asked about before its row says it did not answer.
@@ -406,7 +406,40 @@ fn refusal(account: Account, before: &Before, replace: bool) -> Option<&'static 
     None
 }
 
+/// Free the slot if `attempt` still holds it. A slot another attempt holds is left as it is.
+fn release(slot: &Mutex<Option<Running>>, attempt: &str) {
+    if let Ok(mut running) = slot.lock()
+        && running
+            .as_ref()
+            .is_some_and(|running| running.attempt == attempt)
+    {
+        *running = None;
+    }
+}
+
 impl SignIns {
+    /// The part of starting a sign-in every way shares, after the caller has read its own
+    /// parameters: the settings file the window selected must be usable, no other sign-in may be
+    /// running, and the attempt is numbered. The slot stays locked, so the caller fills it before
+    /// anything else can claim it.
+    fn claim(
+        &mut self,
+        selected: Option<&Path>,
+    ) -> Result<(MutexGuard<'_, Option<Running>>, String), Failure> {
+        if let Some(path) = selected {
+            crate::settings::validate(path)?;
+        }
+        let running = self
+            .running
+            .lock()
+            .map_err(|_| Failure::new(ErrorCode::Internal, "the sign-in state is unavailable"))?;
+        if running.is_some() {
+            return Err(Failure::bad_request("a sign-in is already running"));
+        }
+        self.next += 1;
+        Ok((running, self.next.to_string()))
+    }
+
     /// `accounts.signIn`: answer with the attempt at once, and say how it goes in
     /// `accounts.signIn.started` and `accounts.signIn.ended`. A refusal is an `ended` with no
     /// `started`, sent before the answer.
@@ -432,18 +465,7 @@ impl SignIns {
             .get("replace")
             .and_then(Value::as_bool)
             .ok_or_else(|| Failure::bad_request("`replace` must be true or false"))?;
-        if let Some(path) = selected {
-            crate::settings::validate(path)?;
-        }
-        let mut running = self
-            .running
-            .lock()
-            .map_err(|_| Failure::new(ErrorCode::Internal, "the sign-in state is unavailable"))?;
-        if running.is_some() {
-            return Err(Failure::bad_request("a sign-in is already running"));
-        }
-        self.next += 1;
-        let attempt = self.next.to_string();
+        let (mut running, attempt) = self.claim(selected)?;
         let loaded = match account {
             Account::ChatGpt => accounts::account(Way::ChatGpt, accounts::chatgpt_loaded()),
             Account::Xai => accounts::account(Way::Xai, accounts::xai_loaded()),
@@ -472,13 +494,7 @@ impl SignIns {
         // ([CHATGPT-17](../../../docs/specs/chatgpt-sign-in.md#CHATGPT-17)).
         std::thread::spawn(move || {
             let (outcome, sentence) = run(account, &id, &stop, &emitter);
-            if let Ok(mut running) = slot.lock()
-                && running
-                    .as_ref()
-                    .is_some_and(|running| running.attempt == id)
-            {
-                *running = None;
-            }
+            release(&slot, &id);
             emitter.send(ended(&id, account, outcome, sentence.as_deref()));
         });
         Ok(json!({ "attempt": attempt }))
