@@ -5969,8 +5969,8 @@ shown by running the program, or not entirely:
     value, with the same name naming an installed path still honoured
     (`a_gio_wrapper_or_library_a_stage_may_write_is_not_run_by_the_installed_xdg_open_under_gnome`).
     That run is of the three names and does not show that no other variable `gio open` reads runs
-    code. The Homebrew and pip `aws` scripts, the asdf and pyenv shims and `kde-open` were run on
-    Linux as the next entry records, and `osascript` is macOS only.
+    code. The pip `aws` script, the asdf and pyenv shims and `kde-open` were run on
+    Linux as the next entry records, the Homebrew `awscli` formula was not, and `osascript` is macOS only.
   - **Linux runs of the `aws` scripts, the asdf and pyenv shims and `kde-open`** (Ubuntu 25.10,
     x86_64, kernel 6.17, bash 5.2.37, Python 3.13.7), with the method of the macOS runs above: `env -i`,
     a scratch `HOME`, `PATH=/usr/bin:/bin` and a helper that appends to a marker file, planted under
@@ -5991,6 +5991,9 @@ shown by running the program, or not entirely:
       `HOME` (a `credential_process` and a `!` alias) and `PAGER` and `MANPAGER` for `aws s3 help`. It
       ran nothing under `PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONWARNINGS` or any other `PYTHON*` name
       tried, as for the frozen 2.37.12 on macOS. The Homebrew `awscli` formula was not run on Linux.
+      The `ci.yml` job `awscli-linuxbrew-observation` installs it with the runner image's Homebrew and
+      runs `aws_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_start_removes`
+      against it (below); no run of that job is recorded here.
     - **pyenv** (commit ba617bb of `pyenv/pyenv`, with the shims `pyenv rehash` writes): the helper
       ran under `PYENV_HOOK_PATH` (a `.bash` file under `<dir>/exec/`), `PYENV_VERSION=../../evil`
       (resolved to `$PYENV_ROOT/versions/../../evil/bin/python3`; an absolute directory ran nothing),
@@ -6028,13 +6031,36 @@ shown by running the program, or not entirely:
       have no marker form and were not run.
     - **No variable was added** to any list: every name that ran code is already in the generic table
       or in the list of the start that runs the program. These runs are of the names above, on one
-      Linux host and one release of each program, and do not show that no other variable selects
+      Linux host and one release of each program (two of `kde-open`, with the CI log below), and do not show that no other variable selects
       code ([PATH-008](../best-practices/paths.md#PATH-008)).
-    - **Not run**: the Homebrew `awscli` formula on Linux, `kde-open` in a KDE session (the run above
+    - **Not run**: the Homebrew `awscli` formula on Linux (the test below was run against the pip
+      `awscli` 1.46.3 only, which shows that the test runs and fails, not what the formula does),
+      `kde-open` in a KDE session (the run above
       was in no session: `XDG_CURRENT_DESKTOP=KDE` and `KDE_FULL_SESSION=true` were set by the test),
-      and a Frameworks release other than 6.4.5 by running. `kde-open5` (KIO 5) is covered by the
+      and the Frameworks and Qt releases `kde-open` 6.6.4 ran against, which its log does not print. `kde-open5` (KIO 5) is covered by the
       entry on Plasma 5 below. The release the source was read at (6.29.0) is not the release that ran.
-    That is all of #3809.
+    - **Read from a CI log**: the `ci.yml` step `Run kde-open with each name
+      set to a marker handler` of the `Format, lint, and test` job on the `ubuntu-26.04` image
+      (version 20261129.15.1), CI run 47154520981 on `main` (a46f02c), printed `Version:
+      4:6.6.4-0ubuntu1` for `kde-cli-tools`. The test passed with `BRAVEBOT_OBSERVE_KDE_OPEN` set, and
+      the planted handler ran under `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `XDG_CONFIG_HOME`,
+      `XDG_CONFIG_DIRS` and `HOME`, and not under `BROWSER`, `GIO_LAUNCH_DESKTOP`, `KDESYCOCA`, `KDEHOME`
+      or `KDEDIRS`, as for 6.4.5. The step prints the `libkf6kio`,
+      `libkf6service` and `libqt6core6` versions, so a later run records them.
+    - **`aws_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_start_removes`** in
+      `crates/bedrock/src/credentials.rs` runs an `aws` with each of `AWS_CONFIG_FILE`,
+      `AWS_SHARED_CREDENTIALS_FILE`, `HOME`, `PAGER`, `MANPAGER` and `PYTHONPATH` set, alone, to a
+      marker helper, with the method of the runs above (`env_clear`, a scratch `HOME`, a control that
+      runs a genuine helper). Without `BRAVEBOT_OBSERVE_AWS` it prints `skipped` and passes where no
+      `aws` is installed. With it set, it fails when no `aws` is found, when the control runs no
+      helper, and when a name that ran the planted helper is not in the AWS list of
+      `crates/bedrock/src/credentials.rs`. `BRAVEBOT_AWS_PROGRAM` names the `aws` to run by its absolute
+      path. On Ubuntu 25.10 with the pip `awscli` 1.46.3, the planted helper ran under all six names,
+      each in the AWS list, and with `PAGER` removed from the list the test failed with `PAGER made
+      aws run a program and the aws start does not remove it`.
+    Still unmet for #3809: the Homebrew `awscli` formula on Linux until the CI job `awscli-linuxbrew-observation`
+    has run and its `aws observed:` lines are recorded here, `kde-open` in a KDE session (#3884) and
+    the other Qt and KDE names (#3822).
   - **`kde-open`** cannot run to the point of a handler on macOS. On Linux (ubuntu-latest, under
     `dbus-run-session`, the `ci.yml` step `Run kde-open with each name set to a marker handler`; the
     job `kde-open5-observation` runs the same test on ubuntu-24.04, where kde-cli-tools 5.27.12
@@ -6897,7 +6923,7 @@ shown by running the program, or not entirely:
   and `XDG_CURRENT_DESKTOP`, which is read from source (the first four and `HOME` were run on Linux,
   see the Linux runs entry; `XDG_CACHE_HOME` and `XDG_CURRENT_DESKTOP` were not) (Qt's `QDesktopServices` and
   `QStandardPaths` and KDE's `KService`, `KSycoca` and `KConfig` are read, see the `kde-open` entry
-  above); a start of `kde-open` by a Frameworks release other than 6.29.0
+  above); a start of `kde-open` by a Frameworks release other than 6.29.0 (kde-cli-tools 6.4.5 and 6.6.4 were run, see the Linux runs entry)
   or by Plasma 5 (`kde-open5` was run for the names of the #3809 observation test and `XDG_MENU_PREFIX`, see the entry
   on Plasma 5; no real Plasma 5 session, and not the names of #4843);
   `DBUS_SESSION_BUS_ADDRESS`, which libdbus reads (`unixexec` runs a program in a process that links
@@ -7842,6 +7868,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_bedrock::credentials::the_aws_start_removes_a_runtime_directory_or_bus_address_that_leads_to_a_socket_a_stage_may_write`
 `verified-by: bravebot_bedrock::credentials::an_aws_runtime_directory_or_bus_address_that_is_not_text_is_judged_by_its_bytes`
 `verified-by: bravebot_bedrock::credentials::an_aws_browser_entry_that_is_not_text_is_removed`
+`verified-by: bravebot_bedrock::credentials::aws_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_start_removes`
 `verified-by: bravebot_agent::gcloud::a_browser_or_xdg_directory_a_stage_may_write_is_not_the_one_the_gcloud_login_is_told_to_use`
 `verified-by: bravebot_agent::gcloud::a_gcloud_browser_entry_that_is_not_text_is_removed`
 `verified-by: bravebot_agent::gcloud::the_gcloud_start_keeps_the_display_a_login_reads`
