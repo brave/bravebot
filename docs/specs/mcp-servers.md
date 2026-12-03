@@ -13,6 +13,8 @@ governs:
   - crates/config/src/import.rs
   - crates/cli/src/mcp.rs
   - crates/agent/src/servers.rs
+  - crates/agent/src/servers/openshell.rs
+  - crates/agent/src/servers/policy_view.rs
   - crates/agent/src/plugin_servers.rs
   - crates/agent/src/images.rs
   - crates/core/src/capability.rs
