@@ -343,11 +343,11 @@ fn until_exit_is_a_boolean_that_needs_a_wait_and_no_kill_beside_it() {
 /// A map that says nothing reads as the whole tree, and a planner told nothing concludes that a
 /// symbol is absent when the map was cut. Each way a map falls short has its own sentence, and a
 /// map that fell short in none says nothing after its body.
-#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "the fell_short table, one row for each way a map falls short"
 )]
+#[test]
 fn a_map_says_each_way_it_fell_short_and_a_whole_one_says_nothing() {
     use crate::workspace::RepoMap;
     let whole = RepoMap {
