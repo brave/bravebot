@@ -622,6 +622,8 @@ would need that key on the machine that runs it. There is one repository per pac
 package's key does not decide what is trusted for this one.
 
 `verified-by: bravebot_cli::release_instructions::the_install_instructions_name_the_served_repositories`
+`verified-by: bravebot_cli::release_instructions::the_fedora_release_is_the_same_on_the_page_the_process_and_the_clause`
+`verified-by: bravebot_cli::release_instructions::the_install_check_is_manual_and_the_pages_say_it_has_not_been_run`
 `verified-by: by-construction (generating, signing and uploading the repositories are steps of the publish job in devops, which this tree does not contain)`
 
 ## Known costs
