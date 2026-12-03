@@ -258,7 +258,7 @@ pub fn compose_in<S: Sink>(
     );
     preamble
         .for_a_person
-        .push_str(github_cli_guidance(github_cli, beside));
+        .push_str(&github_cli_guidance(github_cli, beside));
     preamble
         .for_a_person
         .push_str(jenkins_cli_guidance(jenkins_cli, beside));
@@ -790,21 +790,39 @@ fn skills_intro(curated: bool, beside: crate::tools::Beside) -> String {
 /// **On the path is not logged in**, and authentication cannot be told without a request this has
 /// no business making before the first turn, so the paragraph carries its own fallback. Without one
 /// this would trade a fetch that fails for a run that fails.
-fn github_cli_guidance(present: bool, beside: crate::tools::Beside) -> &'static str {
+///
+/// **The forms a scope covers are named** ([RUN-20](../../../docs/specs/tools/run.md)). A person
+/// can approve a whole group of `gh` reads with one key, but only for lines written as the table
+/// lists them: `--repo` given, `--json` without `--jq` or `--template`, and the review threads read
+/// by the one query the table holds. A planner not told so writes `--jq` into most lines, and each
+/// of those is asked about every time. The query is the table's own text, so the two cannot drift.
+fn github_cli_guidance(present: bool, beside: crate::tools::Beside) -> String {
     if !present || !beside.holds(crate::tools::Named::Run) {
-        return "";
+        return String::new();
     }
-    if beside.holds(crate::tools::Named::FetchUrl) {
-        "\nThe GitHub CLI is installed, so read a github.com pull request or issue with `run`, not \
-         a fetch: `gh pr view <n> --repo <owner>/<name>`, `gh pr diff`, `gh issue view`, and \
-         `--comments` for review. `gh` may not be logged in: where it fails for that reason, \
-         fetch_url is the way.\n"
+    let fallback = if beside.holds(crate::tools::Named::FetchUrl) {
+        "fetch_url is the way"
     } else {
-        "\nThe GitHub CLI is installed, so read a github.com pull request or issue with `run`: \
-         `gh pr view <n> --repo <owner>/<name>`, `gh pr diff`, `gh issue view`, and \
-         `--comments` for review. `gh` may not be logged in: where it fails for that reason, \
-         say so in your answer.\n"
-    }
+        "say so in your answer"
+    };
+    let not_a_fetch = if beside.holds(crate::tools::Named::FetchUrl) {
+        ", not a fetch"
+    } else {
+        ""
+    };
+    format!(
+        "\nThe GitHub CLI is installed, so read a github.com pull request or issue with \
+         `run`{not_a_fetch}: `gh pr view <n> --repo <owner>/<name>`, `gh pr diff`, `gh issue \
+         view`, and `--comments` for review. A person can approve a repository's `gh` reads all at \
+         once, but only for lines written this way: `--repo <owner>/<name>` on every line but \
+         `gh api`, `--json <fields>` with no `--jq` and no `--template` (read what you need from \
+         the JSON afterwards), and a number of a pull request, issue or run as an argument of its \
+         own. Any other option is asked about every time. To read a pull request's review \
+         threads, run exactly `gh api graphql -f '{query}' -f \
+         url=https://github.com/<owner>/<name>/pull/<n>`. `gh` may not be logged in: where it \
+         fails for that reason, {fallback}.\n",
+        query = bravebot_core::remembered::scopes::REVIEW_THREADS,
+    )
 }
 
 /// What to do about a Jenkins build, said only where the probe found the CLI to do it.
@@ -1851,6 +1869,35 @@ mod tests {
             github_cli_guidance(true, Beside::every().without(Named::Run)),
             "",
             "a turn without run was told to use gh anyway"
+        );
+    }
+
+    /// RUN-20: the forms a scope covers are named, so the planner writes lines a person can approve
+    /// once for a repository. The faults it rejects are guidance that leaves `--jq` unmentioned,
+    /// which the model adds to most lines, and a review threads query that is not the table's,
+    /// which no scope covers.
+    #[test]
+    fn the_github_guidance_names_the_forms_a_scope_covers() {
+        use crate::tools::Beside;
+
+        let said = github_cli_guidance(true, Beside::every());
+        for form in [
+            "--repo <owner>/<name>",
+            "--json <fields>",
+            "no `--jq`",
+            "no `--template`",
+        ] {
+            assert!(said.contains(form), "`{form}` is not named: {said}");
+        }
+        let query = bravebot_core::remembered::scopes::REVIEW_THREADS;
+        let line = format!("gh api graphql -f '{query}' -f url=");
+        assert!(
+            said.contains(&line),
+            "the review threads query is not the table's: {said}"
+        );
+        assert!(
+            !query.contains('\''),
+            "the query cannot be written in single quotes"
         );
     }
 
