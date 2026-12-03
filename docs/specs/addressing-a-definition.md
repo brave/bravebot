@@ -90,8 +90,9 @@ definition for one turn, as a `/agent` line does ([ADDRESS-2](#ADDRESS-2),
 [ADDRESS-3](#ADDRESS-3)). A session whose record names a definition works under it on the desktop as
 it does in the terminal ([ADDRESS-3](#ADDRESS-3)), and one whose record names none works under the
 `agent` setting's ([ADDRESS-13](#ADDRESS-13)). The bridge's `session.agent` picks a definition for a
-session before its first turn ([ADDRESS-3](#ADDRESS-3)). The main process lets the window
-call it, and no control in the window does yet.
+session before its first turn ([ADDRESS-3](#ADDRESS-3)). The desktop
+composer's agent control reads and picks through it in a chat that is no bot's
+([ADDRESS-2](#ADDRESS-2)).
 
 ## The comparison, and what it is worth
 
@@ -185,6 +186,16 @@ they are. The heading over the rows a person picks from says which kind of thing
 the list is the cost: a person typing `@` is offered names that a directory's files do not
 contain, and has to read which kind each row is.
 
+The desktop composer also has an agent control, which picks a definition for every turn of a chat
+([ADDRESS-3](#ADDRESS-3)). Its menu opens only when a person opens it. The first row is Default, with
+the `agent` setting's definition, the one the record names, or "No agent" under it. Where a pick was
+made before the control read the chat, the row says only that it is what the chat uses without a
+pick. The other rows are the definitions `session.agent` offers, whose names are slugs. Picking
+Default drops the pick. What the bridge refuses is said beside the control. While a turn runs and
+after the first turn the control is the definition's name alone, with nothing to press, and a chat
+that went on with no definition shows none. A bot's chat has no control, because it runs under the
+bot's definition ([MEMORY-10](definition-memory.md#MEMORY-10)).
+
 A turn stopped before it did anything puts the whole line back in the box, name and all, as a
 stopped prompt is put back. The task alone would be a prompt for the session's own planner, and
 Enter on it would run the work under everything the definition was there to take away. In a session
@@ -206,6 +217,7 @@ it already addresses the definition.
 `verified-by: bravebot_tui::app::tests::summoning::a_second_definition_picked_replaces_the_first_and_only_it_is_sent`
 `verified-by: bravebot_tui::app::tests::summoning::shift_enter_on_a_picked_definition_starts_a_line_and_keeps_the_pick`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds stageDefinition to replacing the half-typed word with the marker the bridge's row carries, which bravebot_mentions::marker builds and bravebot_mentions does not read as an @ name, a second definition pick to replacing the first, a bot pick and a definition pick to replacing each other, and addressOf to being null once the marker is deleted; ui/scripts/mentions.test.mjs holds a definition row's kind and description to reaching the composer's offer; make check-ui runs both)`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/agent-picker.test.mjs holds the composer's agent control to a Default row and one row per offered name before the first turn, to the name with nothing to press while a turn runs and after it, to showing a refusal, and to the composer drawing it only in a chat that is no bot's; make check-ui runs it)`
 
 <a id="ADDRESS-3"></a>
 ### ADDRESS-3: only a line a person typed into the box, or the command line that started the session

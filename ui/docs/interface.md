@@ -180,6 +180,11 @@ through the terminal's `--sandbox off` flag or `/sandbox off`. A change applies 
 and a turn already running keeps the mode it began with. Every session opens in the mode the
 settings and the managed file give, never in another session's choice.
 
+In a project chat, the agent control beside the model picks the agent every turn runs under. Its menu
+lists **Default**, with the agent that stands for, and then each agent by name. It can be changed until
+the first turn. After that it shows the name alone, or nothing where the chat has no agent. A bot's
+chat does not have it.
+
 The model control in the composer opens the conversation's model picker: a search field and
 **Refresh** across the top, then a rail of service marks, the models, and a **Reasoning** column.
 The first mark lists every service's models, each row with its service's mark; another mark lists

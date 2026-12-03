@@ -260,6 +260,9 @@ Compose from these before inventing a new pattern.
 - **Model picker** (`ModelPicker.tsx`, `models.css`): search and Refresh across the top, then a rail
   of service marks as `IconButton`s, the list, and a second column of choices, with a footnote on
   `--surface-app`. It sizes itself to the room beside its trigger and scrolls only its lists.
+- **Agent control** (`AgentPicker.tsx`, `composer.css`): in a project chat's composer toolbar, a
+  `ButtonMenu` with a `robot` icon whose first row is Default, with the default under it. Once a turn
+  runs it is the icon and the name as text in secondary ink, with no caret and no hover.
 - **Modal**: `Modal` with a `size`, the standard head and the footer actions described above.
 - **Small window** (`small-window-page.tsx`, `small-window.css`): the main process's sign-in and key
   windows. A head with the service's mark at `--icon-hero` and the title in `--type-heading`, the

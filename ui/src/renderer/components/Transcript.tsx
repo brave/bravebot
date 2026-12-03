@@ -1028,6 +1028,7 @@ export function Transcript({
           archived={live.archived}
           pending={!!pending}
           scope={bot ? 'bot' : 'conversation'}
+          botChat={botChat}
           draft={draft}
           onDraft={draftChanged}
           onSend={send}

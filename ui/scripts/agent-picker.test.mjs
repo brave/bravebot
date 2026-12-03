@@ -8,8 +8,21 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { buildSync } from 'esbuild'
 import { allowedMethods } from './allow-list.mjs'
+import { loadComponents } from './render-support.mjs'
 
 const require = createRequire(import.meta.url)
+const React = require('react')
+const { renderToStaticMarkup } = require('react-dom/server')
+const COMPONENT = 'src/renderer/components/AgentPicker.tsx'
+const { AgentMenu, agentSentence, defaultOf, defaultSubtitle } = await loadComponents(COMPONENT)
+
+const OPEN = { definition: null, source: null, offered: ['lantern', 'reviewer'], fixed: false }
+const menu = (read, { fallback = null, running = false, refused = null } = {}) =>
+  renderToStaticMarkup(React.createElement(AgentMenu, { read, fallback, running, refused, onPick() {} }))
+const items = (markup) => [...markup.matchAll(/<leo-menu-item[^>]*>/g)].map(([tag]) => ({
+  test: /data-test="([^"]+)"/.exec(tag)[1],
+  checked: /aria-checked="true"/.test(tag),
+}))
 const source = buildSync({ entryPoints: ['src/main/addressing.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['electron'] }).outputFiles[0].text
 const module = { exports: {} }
 const electron = { app: { getPath: () => '/nonexistent', getAppPath: () => process.cwd(), isPackaged: false } }
@@ -25,6 +38,70 @@ const services = {
 test('the main process lets the window call session.agent', () => {
   const allowed = allowedMethods(readFileSync('src/main/index.ts', 'utf8'))
   assert.ok(allowed.includes('session.agent'), 'session.agent is in ALLOWED')
+})
+
+test('before the first turn the menu lists Default and each name, and marks the pick', () => {
+  assert.deepEqual(items(menu(OPEN)), [
+    { test: 'agent-default', checked: true },
+    { test: 'agent-option-lantern', checked: false },
+    { test: 'agent-option-reviewer', checked: false },
+  ])
+  assert.ok(menu(OPEN).includes('>No agent</span>'))
+  const picked = menu({ ...OPEN, definition: 'reviewer', source: 'chosen' })
+  assert.deepEqual(items(picked).map(({ checked }) => checked), [false, false, true])
+  assert.ok(picked.includes('data-agent="reviewer"'), picked)
+})
+
+test('a name from the setting or the record is the default, so Default is marked and not its row', () => {
+  for (const source of ['setting', 'recorded']) {
+    const markup = menu({ ...OPEN, definition: 'lantern', source })
+    assert.deepEqual(items(markup).map(({ checked }) => checked), [true, false, false], source)
+    assert.ok(markup.includes('data-agent="lantern"'), 'the trigger shows what the first turn would run under')
+  }
+})
+
+test('the Default row says what a chat with no pick runs under', () => {
+  assert.equal(defaultSubtitle(defaultOf(OPEN)), 'No agent')
+  assert.equal(defaultSubtitle(defaultOf({ ...OPEN, definition: 'lantern', source: 'setting' })), 'lantern, from the agent setting')
+  assert.equal(defaultSubtitle(defaultOf({ ...OPEN, definition: 'lantern', source: 'recorded' })), 'lantern, saved with this chat')
+  // A pick hides the default, so the answer is not read as one.
+  assert.equal(defaultSubtitle(defaultOf({ ...OPEN, definition: 'lantern', source: 'chosen' })), 'What this chat uses without a pick')
+  const markup = menu({ ...OPEN, definition: 'reviewer', source: 'chosen' }, { fallback: { definition: 'lantern', source: 'setting' } })
+  assert.match(markup, /menu-subtitle">lantern, from the agent setting</, 'the default read before the pick stays on the row')
+})
+
+test('once a turn runs or has fixed it, the name is drawn with nothing to press', () => {
+  const under = { ...OPEN, definition: 'lantern', source: 'chosen' }
+  for (const markup of [menu({ ...under, fixed: true }), menu(under, { running: true })]) {
+    assert.match(markup, /data-test="agent-fixed"[^>]*data-agent="lantern"/)
+    assert.ok(!/leo-button|leo-menu-item|agent-trigger/.test(markup), markup)
+  }
+  assert.equal(agentSentence({ ...under, fixed: true }, true), 'Agent: lantern. It cannot be changed after the first turn')
+  assert.equal(menu({ ...OPEN, fixed: true }), '', 'a chat that went on with no agent shows nothing')
+})
+
+test('nothing is drawn where nothing can be picked, or for a bot’s agent', () => {
+  assert.equal(menu({ ...OPEN, offered: [] }), '')
+  for (const fixed of [true, false]) assert.equal(menu({ ...OPEN, definition: 'ada', source: 'bot', fixed }), '')
+})
+
+test('what the bridge refuses is shown as an alert, also once the agent is fixed', () => {
+  assert.match(menu(OPEN, { refused: 'there is no definition called typo' }), /role="alert"[^>]*>there is no definition called typo</)
+  assert.match(menu({ ...OPEN, fixed: true }, { refused: 'too late' }), /role="alert"[^>]*>too late</)
+  assert.ok(!menu(OPEN).includes('agent-refused'), 'no refusal, no alert')
+})
+
+test('the composer shows the control in a chat that is no bot’s, and it reads and picks through session.agent', () => {
+  const composer = readFileSync('src/renderer/components/Composer.tsx', 'utf8')
+  assert.match(composer, /\{!botChat && <AgentPicker [^>]*session=\{session\} askingTrust=\{askingTrust\} running=\{running\}/)
+  assert.equal(composer.match(/<AgentPicker /g).length, 1)
+  const transcript = readFileSync('src/renderer/components/Transcript.tsx', 'utf8')
+  assert.match(transcript, /<Composer\n[^]*?botChat=\{botChat\}/)
+  const source = readFileSync(COMPONENT, 'utf8')
+  assert.match(source, /call<SessionAgent>\('session\.agent', \{ session \}\)/, 'a read names no agent')
+  assert.match(source, /call<SessionAgent>\('session\.agent', \{ session, name \}\)/, 'a pick names one, or null for Default')
+  assert.match(source, /message\.event === 'session\.agent'/, 'read again when a turn settles the agent')
+  assert.match(source, /\}, \[session, askingTrust, running\]\)/)
 })
 
 test('a pick, or dropping one, is refused in a bot’s chat', async () => {
