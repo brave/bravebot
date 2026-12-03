@@ -109,6 +109,9 @@ impl ScriptedTransport {
 }
 
 impl Transport for ScriptedTransport {
+    /// A recording holds no connection to close.
+    fn close(&self) {}
+
     fn write_line(&self, line: &str) -> Result<(), String> {
         let request: Value = serde_json::from_str(line)
             .map_err(|_| "the client wrote a line that is not JSON".to_owned())?;

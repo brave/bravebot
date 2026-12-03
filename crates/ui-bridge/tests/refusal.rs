@@ -559,7 +559,9 @@ fn a_request_for_a_path_is_refused_with_no_card_whatever_the_window_would_say() 
     for reply in [
         Reply::Server(Decision::Approve),
         Reply::McpMove(Decision::Approve),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
     ] {
         h.running.answers.send(reply).expect("connected");
     }
@@ -799,6 +801,7 @@ fn a_fetch() -> bravebot_agent::confirm::FetchRequest {
         host: "docs.example.com".into(),
         redirected_from: None,
         classified: Default::default(),
+        may_keep_host: false,
     }
 }
 
@@ -847,7 +850,9 @@ fn a_fetch_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     let mut h = harness();
     h.running
         .answers
-        .send(Reply::Fetch(Decision::Approve))
+        .send(Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )))
         .unwrap();
     assert_eq!(h.confirmer.confirm_fetch(&a_fetch()), Decision::Approve);
 
@@ -880,7 +885,12 @@ fn an_approved_fetch_answers_no_other_question() {
             local_only: false,
         });
         assert!(
-            !running.answer(1, Reply::Fetch(Decision::Approve)),
+            !running.answer(
+                1,
+                Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+                    Decision::Approve
+                ))
+            ),
             "a fetch approval answered a waiting {kind:?}"
         );
     }
@@ -983,7 +993,9 @@ fn a_server_is_put_to_the_window_and_takes_no_answer_but_its_own() {
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
         Reply::Vet(Decision::Approve),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
         Reply::Manifest(Decision::Approve),
         Reply::Exposure(Decision::Approve),
     ] {
@@ -1104,7 +1116,9 @@ fn a_plan_is_put_to_the_window_and_takes_no_answer_but_its_own() {
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
         Reply::Vet(Decision::Approve),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
         Reply::Server(Decision::Approve),
         Reply::Exposure(Decision::Approve),
     ] {
@@ -1226,7 +1240,9 @@ fn an_exposure_is_put_to_the_window_and_takes_no_answer_but_its_own() {
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
         Reply::Vet(Decision::Approve),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
         Reply::Server(Decision::Approve),
         Reply::Manifest(Decision::Approve),
     ] {
@@ -1597,7 +1613,9 @@ fn a_host_request_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
         Reply::Write(WriteDecision::approve()),
         Reply::Run(RunDecision::approve_always()),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
         Reply::Server(Decision::Approve),
         Reply::Exposure(Decision::Approve),
         Reply::McpMove(Decision::Approve),
@@ -1692,7 +1710,10 @@ fn a_plugin_hook_is_put_to_the_window_and_only_its_own_yes_approves_it() {
         Reply::Output(Decision::Approve),
         Reply::Vouch(Decision::Approve),
         Reply::Vet(Decision::Approve),
-        Reply::Fetch(Decision::Approve),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::for_the_session()),
         Reply::Server(Decision::Approve),
         Reply::Manifest(Decision::Approve),
         Reply::Exposure(Decision::Approve),

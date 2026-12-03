@@ -18,6 +18,7 @@ governs:
   - crates/core/src/delegate.rs
   - crates/core/src/policy.rs
   - crates/agent/src/agents.rs
+  - crates/agent/src/standing_definition.rs
   - crates/agent/src/delegate.rs
   - crates/agent/src/tools.rs
   - crates/agent/src/tools/offered.rs
@@ -38,6 +39,7 @@ governs:
   - crates/cli/src/plain.rs
   - crates/tui/src/status.rs
   - crates/tui/src/command_table.rs
+  - crates/ui-bridge/src/standing.rs
 guards:
   - symbol: Policy::address
   - symbol: Session::address
@@ -85,7 +87,12 @@ has one. [MEMORY-14](definition-memory.md#MEMORY-14) specifies that a turn a per
 for, in a project's chat or in another bot's conversation, addresses that bot's definition for that
 turn alone. A definition a person picks in the desktop composer's `@` list addresses that
 definition for one turn, as a `/agent` line does ([ADDRESS-2](#ADDRESS-2),
-[ADDRESS-3](#ADDRESS-3)).
+[ADDRESS-3](#ADDRESS-3)). A session whose record names a definition works under it on the desktop as
+it does in the terminal ([ADDRESS-3](#ADDRESS-3)), and one whose record names none works under the
+`agent` setting's ([ADDRESS-13](#ADDRESS-13)). The bridge's `session.agent` picks a definition for a
+session before its first turn ([ADDRESS-3](#ADDRESS-3)). The desktop
+composer's agent control reads and picks through it in a chat that is no bot's
+([ADDRESS-2](#ADDRESS-2)).
 
 ## The comparison, and what it is worth
 
@@ -179,6 +186,17 @@ they are. The heading over the rows a person picks from says which kind of thing
 the list is the cost: a person typing `@` is offered names that a directory's files do not
 contain, and has to read which kind each row is.
 
+The desktop composer also has an agent control, which picks a definition for every turn of a chat
+([ADDRESS-3](#ADDRESS-3)). Its menu opens only when a person opens it. The first row is Default, with
+the `agent` setting's definition, the one the record names, or "No agent" under it. Where a pick was
+made before the control read the chat, the row says only that it is what the chat uses without a
+pick. The other rows are the definitions `session.agent` offers, whose names are slugs. Picking
+Default drops the pick. What the bridge refuses is said in the window's error toast, and the list is
+read again, so a name that is gone leaves it. While a turn runs and
+after the first turn the control is the definition's name alone, with nothing to press, and a chat
+that went on with no definition shows none. A bot's chat has no control, because it runs under the
+bot's definition ([MEMORY-10](definition-memory.md#MEMORY-10)).
+
 A turn stopped before it did anything puts the whole line back in the box, name and all, as a
 stopped prompt is put back. The task alone would be a prompt for the session's own planner, and
 Enter on it would run the work under everything the definition was there to take away. In a session
@@ -200,6 +218,7 @@ it already addresses the definition.
 `verified-by: bravebot_tui::app::tests::summoning::a_second_definition_picked_replaces_the_first_and_only_it_is_sent`
 `verified-by: bravebot_tui::app::tests::summoning::shift_enter_on_a_picked_definition_starts_a_line_and_keeps_the_pick`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds stageDefinition to replacing the half-typed word with the marker the bridge's row carries, which bravebot_mentions::marker builds and bravebot_mentions does not read as an @ name, a second definition pick to replacing the first, a bot pick and a definition pick to replacing each other, and addressOf to being null once the marker is deleted; ui/scripts/mentions.test.mjs holds a definition row's kind and description to reaching the composer's offer; make check-ui runs both)`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/agent-picker.test.mjs holds the composer's agent control to a Default row and one row per offered name before the first turn, to the name with nothing to press while a turn runs and after it, to passing a refusal to the window's toast and reading the list again, and to the composer drawing it only in a chat that is no bot's; make check-ui runs it)`
 
 <a id="ADDRESS-3"></a>
 ### ADDRESS-3: only a line a person typed into the box, or the command line that started the session
@@ -233,9 +252,38 @@ named and that the narrowing is gone, and the session opens without it and no lo
 definition whose model needs a sign-in, or is written for a service that has no `provider` block, is
 refused, as at the start ([ADDRESS-11](#ADDRESS-11)), rather than replaced by the planner. A
 `--agent` on the command line that resumes names the definition for that session in place of the
-recorded one. A `/clear` opens a new record under the definition the session still works under. The
-desktop addresses a definition only for one turn and never works a whole session under one, so a
-session resumed there stops recording the name.
+recorded one. A `/clear` opens a new record under the definition the session still works under.
+
+A session resumed or forked on the desktop follows the recorded name too. The name is matched when
+the session's first turn there is sent, after the trust question is answered, and the turns after
+it use that match. Every turn is then addressed to the definition, `/loop` ticks and `/goal` rounds
+included. The window is told once, in the transcript, that the name was found or that it is gone.
+Where the definition's model cannot be used the turn is refused, nothing is sent and the record keeps
+the name, so a turn sent after the definition is fixed is matched again. A turn in a bot's
+conversation runs under the bot's definition whatever the record names, and the record then names
+none.
+
+A definition a person picks for a session through the bridge's `session.agent` is a fifth source. The
+pick stands in for the keystroke, and it names the definition for every turn, as `--agent` does. The
+bridge refuses a name that is not in the set a turn starting now would resolve
+([ADDRESS-5](#ADDRESS-5)), and takes a pick only before the session's first turn there has settled
+the definition. It refuses a pick while a turn runs and in a bot's conversation. The first turn
+matches the name again, before anything is sent. Where the name is gone or its model cannot be used,
+the turn is refused, nothing is sent, and the person can pick another. The order is the pick, then the
+recorded name, then the `agent` setting's ([ADDRESS-13](#ADDRESS-13)), so a pick on a reopened session
+replaces the recorded name, as `--agent` on a resume does, and the record then carries the picked name.
+A pick dropped before the first turn leaves the recorded name in force. A pick that no turn was sent
+under is not recorded. Definitions whose name is not a slug are not listed to pick. The method is not
+offered to a client of the host or to a paired device ([HOST-3](local-host.md#HOST-3)).
+The main process forwards only `session` and `name` from a window's request. In a bot's
+conversation, and for a session it knows no folder for, it refuses a pick or a dropped pick before
+asking the bridge.
+
+The window's sentences for these are its own. They do not name `--agent` or `/agent`, as the
+terminal's sentences do, because the window has neither. A name that matches nothing is said with that name and without the
+list of the others, which the agent control shows. A turn refused for a missing pick has the code
+`agent_missing`, and one refused for a model that cannot be used has `agent_model_unusable`. The
+window titles its card from the code and shows the sentence as it arrived.
 
 [MEMORY-10](definition-memory.md#MEMORY-10) adds a second source: a
 turn in a desktop bot's conversation addresses that bot's definition. The name comes from the
@@ -268,10 +316,26 @@ starts.
 `verified-by: bravebot_tui::app::tests::naming::a_recorded_definition_whose_model_needs_a_sign_in_is_refused_not_replaced`
 `verified-by: bravebot_cli::running::a_continued_run_works_under_the_definition_the_session_recorded`
 `verified-by: bravebot_tui::app::tests::naming::a_name_typed_with_a_resume_replaces_the_recorded_one`
-`verified-by: bravebot_tui::app::tests::naming::the_typed_name_outranks_the_recorded_one_and_only_a_recorded_miss_is_survivable`
+`verified-by: bravebot_agent::standing_definition::the_typed_name_outranks_the_recorded_one_and_only_a_recorded_miss_is_survivable`
 `verified-by: bravebot_tui::app::tests::naming::a_cleared_session_records_the_definition_it_still_works_under`
 `verified-by: bravebot_cli::running::a_definition_named_on_a_continued_run_replaces_the_recorded_one`
-`verified-by: bravebot_ui_bridge::interop::resuming_a_session_started_under_a_definition_stops_recording_it`
+`verified-by: bravebot_ui_bridge::interop::resuming_a_session_started_under_a_definition_keeps_recording_it`
+`verified-by: bravebot_ui_bridge::addressing::a_session_started_under_a_definition_runs_its_turns_here_under_it`
+`verified-by: bravebot_ui_bridge::addressing::a_fork_of_a_session_started_under_a_definition_keeps_the_name`
+`verified-by: bravebot_ui_bridge::addressing::a_recorded_definition_that_is_gone_is_reported_and_no_longer_recorded`
+`verified-by: bravebot_ui_bridge::addressing::a_recorded_definition_whose_model_cannot_be_used_refuses_the_turn_until_it_is_fixed`
+`verified-by: bravebot_ui_bridge::addressing::a_bots_definition_wins_over_the_recorded_one_and_is_not_recorded`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds the window's reducer to adding a session.agent event's notice to the transcript as a note, a warning where the definition is gone; ui/scripts/agent-picker.test.mjs holds a turn refused with agent_missing or agent_model_unusable to a card titled from the code, with the bridge's sentence and the actions that fix it; make check-ui runs both)`
+`verified-by: bravebot_ui_bridge::addressing::a_picked_definition_runs_every_turn_and_is_recorded`
+`verified-by: bravebot_ui_bridge::addressing::a_pick_on_a_reopened_chat_replaces_the_recorded_definition`
+`verified-by: bravebot_ui_bridge::addressing::a_pick_after_the_first_turn_is_refused`
+`verified-by: bravebot_ui_bridge::addressing::a_pick_naming_nothing_is_refused_and_changes_nothing`
+`verified-by: bravebot_ui_bridge::addressing::a_picked_definition_that_cannot_be_used_refuses_the_turn_until_it_is_fixed`
+`verified-by: bravebot_ui_bridge::addressing::a_pick_in_a_bots_chat_is_refused`
+`verified-by: bravebot_ui_bridge::mentions_running_tests::an_agent_is_not_picked_or_cleared_while_a_turn_runs`
+`verified-by: bravebot_ui_bridge::mentions_running_tests::reading_the_sessions_agent_does_not_wait_for_a_turn_holding_the_session`
+`verified-by: bravebot_ui_bridge::allowlist::a_method_the_host_does_not_name_is_refused_whether_or_not_the_bridge_has_it`
+`verified-by: by-construction (the desktop's main process is not a crate this workspace compiles; ui/scripts/agent-picker.test.mjs holds refusedAgentPick to refusing a pick in a bot's chat and for a session with no known folder, and the request handler to calling it before forwarding; ui/scripts/sanitise.test.mjs holds session.agent to forwarding session and name alone; make check-ui runs both)`
 `verified-by: bravebot_ui_bridge::addressing::an_address_to_a_definition_that_is_no_bot_runs_under_it_for_one_turn`
 `verified-by: bravebot_ui_bridge::addressing::an_address_naming_nothing_resolved_sends_nothing_and_names_it`
 `verified-by: by-construction (the desktop's main process is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds sendAddressedTurn, given a fake request, to sending turn.send with address only for a name among the definition rows mentions.offer returned, to keeping a host bot's definition standing beside the pick, to sending nothing and returning no_such_definition, listing the definitions a bare @ offers, for a name absent from them or present only as a file row, to returning needs_a_task for an empty prompt and bad_request for a name that is not a slug; ui/scripts/sanitise.test.mjs holds address sent by a window on turn.send to being stripped; ui/scripts/addressing.test.mjs holds route to queueing a line with a definition picked while a turn runs; make check-ui runs both)`
@@ -461,12 +525,16 @@ A person can also select a definition before the session starts, with `--agent`
 one turn, and the next line goes to the session's definition again. The input box does not change,
 and `/status` names the definition, because the note shown at the start scrolls away.
 
+A desktop session's pick ([ADDRESS-3](#ADDRESS-3)) does the same. Every turn is addressed to the
+picked definition, including `/loop` ticks and `/goal` rounds, a definition addressed for one turn does
+not replace it, and the pick cannot be changed after the first turn.
+
 **Why.** A mode would have to answer what happens to the conversation so far, what the box looks
 like while it is on, what key leaves it, and what a queued line means when the mode changes under
 it. What a person wants from a file they checked in is that it does the piece of work they named,
 and the line they typed is where they named it. Addressing it twice costs one word.
 
-`--agent` does not raise those questions. The choice is made once, before there is a conversation,
+`--agent` and a desktop session's pick do not raise those questions. The choice is made once, before there is a conversation,
 a queued line or a key to leave by, and a person who wants the planner back starts a new session.
 Ticks and rounds are addressed too, because addressing only narrows what a turn can do
 ([ADDRESS-7](#ADDRESS-7)). An unaddressed tick would have more tools than the turns the person
@@ -476,6 +544,8 @@ typed.
 `verified-by: bravebot_tui::app::tests::remainder::a_session_started_under_a_definition_addresses_every_turn_a_loop_tick_included`
 `verified-by: bravebot_tui::app::tests::remainder::a_definition_named_on_the_line_lasts_one_turn_under_the_one_the_session_works_under`
 `verified-by: bravebot_tui::status::the_report_names_the_definition_every_turn_is_addressed_to`
+`verified-by: bravebot_ui_bridge::addressing::a_picked_definition_runs_every_turn_and_is_recorded`
+`verified-by: bravebot_ui_bridge::addressing::a_loops_tick_settles_a_fresh_chat_on_the_picked_definition`
 `verified-by: bravebot_agent::turn::the_turn_after_an_addressed_one_holds_the_exchange_and_not_the_definition`
 
 <a id="ADDRESS-11"></a>
@@ -533,6 +603,13 @@ a resumed reply is drawn under the name it was given.
 under the name the bot is shown under instead. That name comes from the row the person opened, as
 the definition's name does, so no reply chooses it there either.
 
+The desktop labels a reply with the definition from `address` on `turn.done`, and from the prompt's
+row when a session is reopened, rewound or forked. It labels replies from a definition addressed for
+one turn. In a chat that is no bot's it also labels replies from the definition the session stands
+under, `/loop` ticks and `/goal` rounds included. In a bot's chat a reply from the standing
+definition has no such label. A reopened watch's row carries no `address`, so its reply is not
+labelled then, though it was when it arrived.
+
 **Why.** A reply is model output. An interface reading one to decide which definition produced it
 would be taking that decision from model output, which is the thing this repository refuses
 everywhere else. Which definition was addressed is a fact the driver already holds, because it is
@@ -547,6 +624,7 @@ record is where the prompt is, and it already travels with them.
 `verified-by: bravebot_agent::turn::a_record_without_an_address_still_loads_and_one_with_it_round_trips`
 `verified-by: bravebot_ui_bridge::addressing::a_turn_and_a_reopened_session_say_which_definition_was_addressed_and_whether_it_stands`
 `verified-by: bravebot_tui::state::tests::a_resumed_reply_is_drawn_under_the_definition_its_prompt_was_addressed_to`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds the window to labelling a live and a reopened reply whose address is standing in a chat that is no bot's, and to no such label in a bot's chat; make check-ui runs it)`
 
 <a id="ADDRESS-13"></a>
 ### ADDRESS-13: the `agent` setting names the definition a session starts under, from the person's own file only
@@ -576,6 +654,18 @@ run's stderr and `/status` say that the setting chose the definition. The result
 `agent`. A session in lines resumed from a record that names a definition does not take the
 setting's.
 
+The desktop applies the setting to a session whose record names no definition and for which a person
+picked none ([ADDRESS-3](#ADDRESS-3)). It is matched when
+the session's first turn there is sent, as a recorded name is ([ADDRESS-3](#ADDRESS-3)), and the
+turns after it use that match, `/loop` ticks and `/goal` rounds included. The window is told once,
+in the transcript, that the setting chose the definition or that the name matches nothing. Where the
+definition's model is refused or needs a sign-in, the turn is refused, nothing is sent, and a turn
+sent after the definition is fixed is matched again. The setting is not applied in a bot's
+conversation ([MEMORY-10](definition-memory.md#MEMORY-10)). A desktop session's Session
+Status names the settled definition, says that every turn runs under it, and says that the setting
+chose it where it did. Where the definition names a model, the status gives that model in place of
+the session's. It does not do so for a bot's definition, whose model the bridge does not hold.
+
 **Why.** [ADDRESS-3](#ADDRESS-3) allows only what a person typed, and a person's own settings file
 is the person's own writing: it is read before any turn exists, from under the state directory, and
 no turn's output sets it, so it stands in for the keystroke as the flag does. A person who always
@@ -602,8 +692,16 @@ reason in [ADDRESS-11](#ADDRESS-11).
 `verified-by: bravebot_tui::app::tests::naming::a_session_with_no_other_name_works_under_the_agent_setting`
 `verified-by: bravebot_tui::app::tests::naming::the_agent_setting_does_not_replace_a_typed_or_recorded_name`
 `verified-by: bravebot_tui::app::tests::naming::an_agent_setting_naming_nothing_is_said_and_the_session_opens`
-`verified-by: bravebot_tui::app::tests::naming::the_agent_setting_is_survivable_where_a_typed_name_is_not`
+`verified-by: bravebot_agent::standing_definition::the_agent_setting_is_survivable_where_a_typed_name_is_not`
 `verified-by: bravebot_cli::running::an_agent_setting_whose_definitions_model_is_refused_ends_the_run`
+`verified-by: bravebot_ui_bridge::addressing::a_fresh_chat_works_under_the_agent_setting`
+`verified-by: bravebot_ui_bridge::addressing::a_loops_tick_settles_a_fresh_chat_on_the_agent_setting`
+`verified-by: bravebot_ui_bridge::addressing::a_project_files_agent_does_not_address_a_chat`
+`verified-by: bravebot_ui_bridge::addressing::a_recorded_definition_outranks_the_agent_setting`
+`verified-by: bravebot_ui_bridge::addressing::an_agent_setting_naming_nothing_is_said_and_the_chat_goes_on`
+`verified-by: bravebot_ui_bridge::addressing::an_agent_setting_whose_definitions_model_cannot_be_used_refuses_the_turn`
+`verified-by: bravebot_ui_bridge::addressing::status_says_where_the_definition_was_named_and_gives_its_model`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/reports.test.mjs holds Session Status to an Agent row that says every turn runs under the agent and names the agent setting only where definitionSource is setting; make check-ui runs it)`
 
 ## Open questions
 
@@ -638,16 +736,14 @@ reason in [ADDRESS-11](#ADDRESS-11).
 - **A resumed session is under the definition as it is now, not as it was.** The record keeps the
   name and nothing else, so an edit to the definition between the two sessions applies to the turns
   already in the transcript only as far as the next turn reads it. A definition that was deleted
-  leaves a session that goes on as the planner's, with the loss said once. The desktop addresses a
-  definition only for one turn, so a session resumed there stops recording the name.
+  leaves a session that goes on as the planner's, with the loss said once.
 
 - **A self-paced `/loop` in such a session stops after one tick.** The tick is addressed, so it
   cannot schedule the next one ([ADDRESS-8](#ADDRESS-8)). A `/loop` with an interval is scheduled
   by the session and keeps running.
 
-- **The name is drawn only in the session that addressed it.** The session record does not keep
-  which definition answered, so a resumed session and an exported transcript show the reply as the
-  session's own. What the reply says is kept whole; only the heading is missing.
+- **An exported transcript does not name the definition.** It shows the reply as the session's own.
+  What the reply says is kept whole; only the heading is missing.
 
 - **A definition's body is trusted exactly as far as a configuration file somebody pasted is.**
   That cost is already recorded for a definition a planner spawns, and addressing one does not add

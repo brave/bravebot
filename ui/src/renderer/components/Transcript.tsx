@@ -165,6 +165,8 @@ interface Props {
   reading?: SavedRun | null
   /** The bot whose session this is, if one is. Its name is what the header says instead of a title. */
   bot: Bot | null
+  /** Whether the open conversation is a bot's, whose own replies carry no definition label (MEMORY-10). */
+  botChat: boolean
   /** What that bot is doing, for its face in the header. Derived in `App`, where the turn is known. */
   doing: Doing
   pending: t.Asking | null
@@ -361,6 +363,7 @@ export function Transcript({
   onRemoveQueued,
   live,
   bot,
+  botChat,
   doing,
   pending,
   problem,
@@ -676,6 +679,18 @@ export function Transcript({
     (document.querySelector('.composer .model-trigger') as HTMLButtonElement | null)?.click()
   })
 
+  // The fixed name takes focus where there is no menu left to open, and its tooltip says why.
+  const chooseAgent = useEvent(() => {
+    const menu = document.querySelector<HTMLElement>('.composer .agent-trigger')
+    if (menu) menu.click()
+    else document.querySelector<HTMLElement>('.composer .agent-fixed')?.focus()
+  })
+  const agentRefused = useEvent((reason: string) => {
+    // A second refusal in the same words shows the toast again.
+    setDismissed(null)
+    onProblem(reason)
+  })
+
   const activitySnapshot = useRef<{ handle?: string; entries?: t.Entry[]; phase?: Waiting | null }>({})
   useEffect(() => {
     const previous = activitySnapshot.current
@@ -962,12 +977,15 @@ export function Transcript({
           onAudit={stableAudit}
           onRecover={recover}
           onChooseModel={chooseModel}
+          onChooseAgent={chooseAgent}
+          onSettings={setup}
           onDecide={stableDecide}
           onAnswer={stableAnswer}
           onFork={stableFork}
           rewind={live.rewind ?? NO_POINTS}
           onRewind={stableRewind}
           faces={faces}
+          botChat={botChat}
           cards={cards}
           onOpenSummon={openSummon}
         />
@@ -1024,6 +1042,8 @@ export function Transcript({
           archived={live.archived}
           pending={!!pending}
           scope={bot ? 'bot' : 'conversation'}
+          botChat={botChat}
+          onAgentRefused={agentRefused}
           draft={draft}
           onDraft={draftChanged}
           onSend={send}
@@ -1324,11 +1344,13 @@ export function runs(entries: t.Entry[]): Run[] {
  */
 const EntryList = memo(function EntryList({
   entries, turns, running, focused, matched, marked,
-  onTurnDisclosure, onAudit, onRecover, onChooseModel, onDecide, onAnswer, onFork, rewind, onRewind,
-  faces, cards, onOpenSummon,
+  onTurnDisclosure, onAudit, onRecover, onChooseModel, onChooseAgent, onSettings, onDecide, onAnswer, onFork, rewind, onRewind,
+  faces, botChat, cards, onOpenSummon,
 }: {
   /** Each bot's name and face, by slug. */
   faces: Map<string, Face>
+  /** Whether this is a bot's conversation, whose own replies carry no definition label (MEMORY-10). */
+  botChat: boolean
   /** Where the "Replied to" cards go, in a bot's own conversation. */
   cards: Placement | null
   onOpenSummon: (summon: Summon) => void
@@ -1342,6 +1364,8 @@ const EntryList = memo(function EntryList({
   onAudit: OpenAudit
   onRecover: () => void
   onChooseModel: () => void
+  onChooseAgent: () => void
+  onSettings: () => void
   onDecide: Answer
   onAnswer: AnswerQuestions
   onFork: (id: string) => void
@@ -1360,7 +1384,7 @@ const EntryList = memo(function EntryList({
   const undoing = useMemo(() => undoRow(entries, rewind), [entries, rewind])
   const undo = useMemo(() => rewind[0] && { running, onUndo: () => onRewind(rewind[0]!.steps) }, [rewind, running, onRewind])
   const answeredBy = useMemo(() => t.summonedReplies(entries), [entries])
-  const addressedBy = useMemo(() => t.addressedReplies(entries), [entries])
+  const addressedBy = useMemo(() => t.addressedReplies(entries, botChat), [entries, botChat])
   // The open-loops line a reply or error card ended its turn with, by that card's id. Drawn
   // between the card and its footer so the footer stays the turn's last row (OPEN-3).
   const loopsAfter = useMemo(() => {
@@ -1407,6 +1431,8 @@ const EntryList = memo(function EntryList({
             entry={run.entry}
             onRecover={onRecover}
             onChooseModel={onChooseModel}
+            onChooseAgent={onChooseAgent}
+            onSettings={onSettings}
             onDecide={onDecide}
             onAnswer={onAnswer}
             onFork={onFork}
@@ -1486,7 +1512,7 @@ function AgentLabel({ name, tooltip, test }: { name: string; tooltip: string; te
   )
 }
 
-/** The agent that answered a message alone, over its reply (ADDRESS-3), its icon on the reply's left text edge. */
+/** The agent that answered, over its reply (ADDRESS-12), its icon on the reply's left text edge. */
 function AddressLabel({ name }: { name: string }): React.JSX.Element {
   return (
     <div className="summon-label address-label">
@@ -2087,6 +2113,35 @@ function YesOrNo({
 }
 
 /**
+ * A fetch's answers where the card may keep the host for the chat (FETCH-3): no, this page, and
+ * this site for the rest of the chat. The third is its own button, outlined as a standing answer
+ * is, because it answers fetches not yet asked.
+ */
+export function FetchAnswers({
+  request,
+  host,
+  onDecide,
+}: {
+  request: number
+  host: string
+  onDecide: Answer
+}): React.JSX.Element {
+  return (
+    <>
+      <Button kind="plain-faint" size="small" className="reject" onClick={() => onDecide('fetch', request, false)}>
+        Don’t fetch
+      </Button>
+      <Approve kind="outline" className="approve always" standing tooltip={`Fetch any page of ${host} without asking for the rest of this chat`} onClick={() => onDecide('fetch', request, true, true)}>
+        Fetch from this site for this chat
+      </Approve>
+      <Approve onClick={() => onDecide('fetch', request, true)}>
+        Fetch once
+      </Approve>
+    </>
+  )
+}
+
+/**
  * The answers to a question with a standing third one: no, yes, and yes without asking again.
  *
  * The standing answer is its own button rather than a checkbox beside yes, as on a run, because
@@ -2267,6 +2322,8 @@ type RowProps = {
   entry: t.Entry
   onRecover?: () => void
   onChooseModel?: () => void
+  onChooseAgent?: () => void
+  onSettings?: () => void
   onDecide: Answer
   onAnswer: AnswerQuestions
   onFork: (id: string) => void
@@ -2300,6 +2357,8 @@ export const Row = memo(function Row({
   entry,
   onRecover,
   onChooseModel,
+  onChooseAgent,
+  onSettings,
   onDecide,
   onAnswer,
   onFork,
@@ -2313,6 +2372,8 @@ export const Row = memo(function Row({
       entry={entry}
       onRecover={onRecover}
       onChooseModel={onChooseModel}
+      onChooseAgent={onChooseAgent}
+      onSettings={onSettings}
       onDecide={onDecide}
       onAnswer={onAnswer}
       onFork={onFork}
@@ -2338,6 +2399,15 @@ export const Row = memo(function Row({
   )
 })
 
+/** The bridge's note about the agent the chat runs under, a warning where that agent is gone. Plain text. */
+function AgentNote({ text, gone }: { text: string; gone: boolean }): React.JSX.Element {
+  return (
+    <div className={gone ? 'narration agent-note gone' : 'narration agent-note'} data-test="agent-note">
+      <Icon name={gone ? 'warning-triangle-outline' : 'robot'} /><span>{text}</span>
+    </div>
+  )
+}
+
 /**
  * The card itself, which is the same card whether or not the turn it belongs to ended.
  *
@@ -2349,6 +2419,8 @@ function Card({
   entry,
   onRecover,
   onChooseModel,
+  onChooseAgent,
+  onSettings,
   onDecide,
   onAnswer,
   onFork,
@@ -2357,6 +2429,7 @@ function Card({
   revealed,
 }: RowProps): React.JSX.Element {
   const answerable = entry.interrupted !== true
+  if (entry.kind === 'narration' && entry.agent) return <AgentNote text={entry.text} gone={entry.agent === 'gone'} />
   switch (entry.kind) {
     case 'turn-start': return <></>
     case 'user':
@@ -2470,7 +2543,7 @@ function Card({
         </div>
       )
     case 'error':
-      return <ErrorCard category={entry.category} accountMessage={entry.accountMessage} accountCommand={entry.accountCommand} failureMessage={entry.failureMessage} failureCodes={entry.failureCodes} failureCause={entry.failureCause} attempts={entry.attempts} status={entry.status} cutOff={entry.cutOff} detail={entry.text} onRetry={onRecover} onModel={onChooseModel} />
+      return <ErrorCard category={entry.category} accountMessage={entry.accountMessage} accountCommand={entry.accountCommand} failureMessage={entry.failureMessage} failureCodes={entry.failureCodes} failureCause={entry.failureCause} attempts={entry.attempts} status={entry.status} cutOff={entry.cutOff} detail={entry.text} onRetry={onRecover} onModel={onChooseModel} onAgent={onChooseAgent} onSettings={onSettings} />
 
     case 'replayed-tool':
       // No outcome, because the record does not keep one. Drawn quietly for the same
@@ -2814,16 +2887,19 @@ function Card({
       </DecisionCard>
     }
     case 'fetch': {
-      const { request, decision } = entry
+      const { request, decision, remember } = entry
+      const allowed = remember ? `You allowed fetching from ${request.host} for this chat` : 'You allowed this fetch'
       return (
         <DecisionCard
           className={`confirm fetch ${request.ambient?.length ? 'spends' : ''}`}
           answerable={answerable}
           subject={request.url}
-          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You allowed this fetch' : 'You refused this fetch' }}
+          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? allowed : 'You refused this fetch' }}
           head={<CardHead icon="globe" intent="Fetch"
             subject={<code className="path" data-deciding="first">{request.url}</code>} />}
-          actions={<YesOrNo kind="fetch" request={request.request} onDecide={onDecide} reject="Don’t fetch" approve="Fetch once" />}
+          actions={request.maySession
+            ? <FetchAnswers request={request.request} host={request.host} onDecide={onDecide} />
+            : <YesOrNo kind="fetch" request={request.request} onDecide={onDecide} reject="Don’t fetch" approve="Fetch once" />}
         >
           {/* The host on a line of its own, as the agent read it out of the address. An
               address can be written so that a reader takes one name from it and the request
@@ -2846,8 +2922,15 @@ function Card({
           <p className="permission-scope">
             What comes back stays confined however you answer: the model can pass it to a
             processor or write it to a file, and cannot read it or be told what it says.
-            “Fetch once” covers this address only. Nothing is remembered, so the next fetch
-            asks again.
+            “Fetch once” covers this address only, and the next fetch asks again.
+            {request.maySession && (
+              <>
+                {' '}
+                “Fetch from this site for this chat” fetches any later page of{' '}
+                <code>{request.host}</code> without showing it to you, until the chat ends or the
+                model reads anything private, and keeps nothing after the chat.
+              </>
+            )}
           </p>
         </DecisionCard>
       )

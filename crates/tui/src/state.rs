@@ -5,6 +5,7 @@
 //! stops routing from one turn leaking into the next as untrusted content accumulates.
 
 use bravebot_agent::report::{Activity, Landing, Phase, Printed, Reported, Returned, Shown};
+use bravebot_agent::standing_definition::Addressed;
 use bravebot_agent::watch;
 use bravebot_aichat::protocol::Effort;
 use bravebot_i18n::t;
@@ -322,18 +323,6 @@ pub struct TurnStart {
     pub turns: usize,
     /// Transcript length before this turn's prompt was pushed.
     pub transcript_len: usize,
-}
-
-/// The definition a person's `/agent` line named, and the model its turn will ask for.
-///
-/// The model travels with the name because the session's is the wrong one for everything asked
-/// about the turn before and after it: a sign-in for a model nothing will use, and a reply from the
-/// definition's model read as the session's substituted.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Addressed {
-    pub name: String,
-    /// Resolved as the driver resolves it, or `None` where the definition names no model.
-    pub model: Option<String>,
 }
 
 /// What `/schedule` calls with the words after it, the proof a person typed the line, and the

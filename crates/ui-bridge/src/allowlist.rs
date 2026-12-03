@@ -275,6 +275,7 @@ pub const DENIED: &[&str] = &[
     "session.sandbox",
     "session.limit",
     "session.variant",
+    "session.agent",
     "settings.inspect",
     "settings.select",
     "permissions.list",
@@ -506,6 +507,7 @@ mod tests {
         for method in [
             "session.list",
             "background.list",
+            "session.agent",
             "settings.select",
             "crash_reports.notice_due",
             "crash_reports.mark_notice_shown",
@@ -523,6 +525,8 @@ mod tests {
             ("turn.send", "files"),
             ("turn.send", "model"),
             ("run.reply", "remember"),
+            // FETCH-3: a device answers a fetch once; keeping a host is the computer's answer.
+            ("fetch.reply", "remember"),
             ("trust.reply", "remember"),
             ("session.new", "settings"),
             ("changelog.read", "path"),

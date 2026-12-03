@@ -27,6 +27,7 @@ use bravebot_agent::confirm::{
     McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest, ServerRequest,
     ToolListRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
 };
+use bravebot_agent::standing_definition;
 use bravebot_agent::turn::{self, Task};
 use bravebot_agent::{PermissionMode, Workspace};
 use bravebot_config::Config;
@@ -394,7 +395,7 @@ fn settle_agent<R: BufRead, W: Write>(
     typed: Option<&str>,
     resumed: Option<&bravebot_session::sessions::Record>,
     settings: &bravebot_config::Settings,
-) -> Result<Option<bravebot_tui::state::Addressed>, ExitCode> {
+) -> Result<Option<standing_definition::Addressed>, ExitCode> {
     let recorded = recorded_definition(resumed);
     let configured = settings.agent();
     let definitions = (typed.is_some() || recorded.is_some() || configured.is_some()).then(|| {
@@ -407,15 +408,15 @@ fn settle_agent<R: BufRead, W: Write>(
         )
     });
     let mut by_setting = false;
-    let agent = match bravebot_tui::app::settle_definition(typed, recorded, configured, |name| {
-        bravebot_tui::app::definition_named(
+    let agent = match standing_definition::settle_definition(typed, recorded, configured, |name| {
+        standing_definition::definition_named(
             config,
             // nosemgrep: trailofbits.rs.panic-in-function-returning-result.panic-in-function-returning-result
             definitions.as_ref().expect("a name was given"),
             name,
         )
     }) {
-        Ok(bravebot_tui::app::Settled::Under {
+        Ok(standing_definition::Settled::Under {
             found,
             by_setting: setting,
             ..
@@ -423,7 +424,7 @@ fn settle_agent<R: BufRead, W: Write>(
             by_setting = setting;
             Some(found)
         }
-        Ok(bravebot_tui::app::Settled::SettingGone { name, why }) => {
+        Ok(standing_definition::Settled::SettingGone { name, why }) => {
             asking.say(&t!(
                 cli_agent_setting_gone,
                 definition = crate::progress::printable(&name)
@@ -431,7 +432,7 @@ fn settle_agent<R: BufRead, W: Write>(
             asking.say(&crate::progress::printable_lines(&why));
             None
         }
-        Ok(bravebot_tui::app::Settled::Gone { name, why }) => {
+        Ok(standing_definition::Settled::Gone { name, why }) => {
             asking.say(&t!(
                 session_recorded_definition_gone,
                 definition = crate::progress::printable(&name)
@@ -439,7 +440,7 @@ fn settle_agent<R: BufRead, W: Write>(
             asking.say(&crate::progress::printable_lines(&why));
             None
         }
-        Ok(bravebot_tui::app::Settled::Nothing) => None,
+        Ok(standing_definition::Settled::Nothing) => None,
         // Names the definition and the model it writes, which a checkout chose (LAYER-3).
         Err(refused) => {
             return Err(fail(
@@ -1019,7 +1020,7 @@ struct Running<'a> {
     /// substitution is measured against (CLI-10).
     in_force: String,
     /// The definition every prompt is addressed to, where `--agent` named one.
-    agent: Option<bravebot_tui::state::Addressed>,
+    agent: Option<standing_definition::Addressed>,
     /// The words the command line put in the system prompt of every prompt (CLI-19).
     prompts: bravebot_agent::turn::SystemPrompts,
     /// Whether the model in force still reads an effort level.
@@ -3969,16 +3970,16 @@ mod tests {
             .expect("a record");
         assert_eq!(recorded_definition(Some(&record)), Some("reader"));
         assert_eq!(recorded_definition(None), None);
-        let settled = bravebot_tui::app::settle_definition(
+        let settled = standing_definition::settle_definition(
             None,
             recorded_definition(Some(&record)),
             Some("set"),
-            |name| Ok::<_, bravebot_tui::app::Unusable>(name.to_string()),
+            |name| Ok::<_, standing_definition::Unusable>(name.to_string()),
         );
         assert!(
             matches!(
                 settled,
-                Ok(bravebot_tui::app::Settled::Under { ref name, by_setting: false, .. })
+                Ok(standing_definition::Settled::Under { ref name, by_setting: false, .. })
                     if name == "reader"
             ),
             "the resumed session did not settle on the recorded name"
@@ -5289,6 +5290,7 @@ mod tests {
             host: "other.example".to_string(),
             redirected_from: Some("example.com".to_string()),
             classified: Default::default(),
+            may_keep_host: false,
         };
         let mut asking = Prompting::new(
             std::io::BufReader::new(std::io::Cursor::new(b"y\n".to_vec())),
@@ -5674,6 +5676,7 @@ mod tests {
                     host: "example.com".to_string(),
                     redirected_from: None,
                     classified: Default::default(),
+                    may_keep_host: false,
                 });
             }),
             held(Held::Fetch)

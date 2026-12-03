@@ -3220,6 +3220,11 @@ fetch-explained =
     processor or write it to a file, and cannot read it or be told what it says.
 fetch-yes = fetch it
 fetch-no = don't
+# The key at a fetch question that also keeps its host for the rest of the session.
+fetch-session-key = all of this site this session
+# Above the keys, what that key does besides this fetch.
+fetch-session-explained = s: fetch this, and anything else from { $host }, without asking for the rest of this session
+fetch-session-unseen = later pages are fetched without being shown, and it asks again once the model has read anything private
 
 
 ## Starting a language server
@@ -4525,6 +4530,8 @@ session-directory-withdrawn = closed { $directory }, and no longer trusting it; 
 session-directory-not-closed = could not close { $directory }: { $problem }
 session-cd-needs-a-path = /cd needs a directory, as in /cd ~/projects/other
 session-directory-changed = now working in { $directory }, and trusting it for this session
+# Said when the person kept a host for fetching for the rest of the session.
+session-fetch-host-kept = fetching from { $host } without asking for the rest of this session, until the model reads anything private
 # The mode the person was in, taken away by a settings layer of the directory they moved into.
 session-bypass-made-unreachable = permissions.bypassUnreachable is set here, so bypassing is off and the session is asking again
 # Said when /sandbox moved away from off while the session was accepting runs, which answers only
@@ -5272,6 +5279,28 @@ desktop-goal-stalled =
     It is still set, and your next message is judged against it.
 desktop-goal-failed = The goal could not be checked ({ $problem }), so it is cleared.
 desktop-goal-ended-unexpectedly = The goal check ended unexpectedly.
+
+
+## What the desktop window says of the agent a chat runs under (ADDRESS-3, ADDRESS-13)
+
+# The notes shown once, when a chat's first turn settles its agent. $agent is a definition's name.
+desktop-agent-standing =
+    Every turn runs under { $agent }. Type @ and a name to use another agent for one turn.
+desktop-agent-by-setting =
+    Every turn runs under { $agent }, chosen by the agent setting. Type @ and a name to use another agent for one turn, or pick one in the message box before a new chat's first turn.
+desktop-agent-gone = The agent { $agent } no longer exists, so this chat runs without an agent.
+desktop-agent-setting-gone =
+    The agent { $agent }, named by the agent setting, does not exist, so this chat runs without an agent.
+# Why a pick or a turn was refused. Nothing was sent.
+desktop-agent-missing = The agent { $agent } no longer exists. Pick another agent.
+desktop-agent-model-not-allowed =
+    { $agent } uses { $model }, which this computer's managed settings do not allow. Pick another agent.
+desktop-agent-model-retrieves =
+    { $agent } uses { $model }, which searches the web before it replies, so it is not requested. Pick another agent.
+desktop-agent-model-unconfigured =
+    { $agent } uses { $model }, and no provider named { $id } is set up. Pick another agent or add the provider in Settings.
+desktop-agent-model-needs-sign-in =
+    { $agent } uses { $model }, which needs a sign-in. Pick another agent or sign in from Settings.
 
 
 ## Being told when a file changes

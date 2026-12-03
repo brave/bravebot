@@ -92,6 +92,7 @@ pub mod running;
 mod schedule_command;
 mod sends;
 pub mod settings;
+pub mod standing;
 pub mod store;
 pub mod turn;
 pub mod update_status;

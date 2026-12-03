@@ -636,9 +636,10 @@ fn chosen(message: &Value) -> Option<&'static str> {
 
 fn failed(failure: crate::protocol::Failure) -> (i64, String) {
     let code = match failure.code {
-        crate::protocol::ErrorCode::BadRequest | crate::protocol::ErrorCode::NotADirectory => {
-            INVALID_PARAMS
-        }
+        crate::protocol::ErrorCode::BadRequest
+        | crate::protocol::ErrorCode::NotADirectory
+        | crate::protocol::ErrorCode::AgentMissing
+        | crate::protocol::ErrorCode::AgentModelUnusable => INVALID_PARAMS,
         _ => INTERNAL,
     };
     (code, failure.message)
@@ -1987,6 +1988,7 @@ mod tests {
             host: "169.254.169.254".into(),
             redirected_from: None,
             classified: Default::default(),
+            may_keep_host: false,
         };
         let metadata = fetch.ambient_authority().is_some();
         assert!(metadata, "the fixture is not a metadata service");

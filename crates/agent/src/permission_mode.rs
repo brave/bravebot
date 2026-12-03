@@ -992,6 +992,18 @@ impl<C: Confirmer> Confirmer for Confining<'_, C> {
         }
     }
 
+    /// As [`Confining::confirm_fetch`]: where the mode answers, nothing is kept, since nobody was
+    /// asked and a host is kept only on a person's answer (FETCH-3).
+    fn confirm_fetch_for_the_session(
+        &mut self,
+        request: &crate::confirm::FetchRequest,
+    ) -> crate::confirm::FetchDecision {
+        match self.unasked.fetch(request) {
+            Some(answer) => crate::confirm::FetchDecision::once(answer),
+            None => self.asking().confirm_fetch_for_the_session(request),
+        }
+    }
+
     /// Asked in every mode but bypass, and in bypass unless the sandbox mode is `off`.
     ///
     /// Accepting edits does not start servers: what that mode grants is writes to this tree, and a
@@ -2651,6 +2663,7 @@ mod tests {
             host: "cdn.example.net".to_string(),
             redirected_from: redirected_from.map(str::to_string),
             classified: Default::default(),
+            may_keep_host: false,
         };
         let mut inner = Unattended;
         let mut confining = Confining::new(&mut inner, PermissionMode::Bypass, false);
@@ -3025,6 +3038,7 @@ mod tests {
             host: "example.com".to_string(),
             redirected_from: None,
             classified: crate::confirm::Classified::NotAsked,
+            may_keep_host: false,
         };
         let mut refusing = Unattended;
         let mut confining = Confining::new(&mut refusing, PermissionMode::Auto, false);
@@ -3202,6 +3216,7 @@ mod tests {
             host: "example.com".to_string(),
             redirected_from: redirected.then(|| "origin.example".to_string()),
             classified: word,
+            may_keep_host: false,
         };
         let answered = |mode: PermissionMode, request: crate::confirm::FetchRequest| {
             let mut refusing = Unattended;
@@ -3278,6 +3293,7 @@ mod tests {
             host: "example.com".to_string(),
             redirected_from: None,
             classified: crate::confirm::Classified::NotAsked,
+            may_keep_host: false,
         };
         let a_tool_list = crate::confirm::ToolListRequest {
             alias: "docs".to_string(),
@@ -3768,6 +3784,7 @@ mod tests {
             host: "example.com".to_string(),
             redirected_from: None,
             classified: Classified::Allowed,
+            may_keep_host: false,
         };
         let a_path = crate::confirm::PathRequest {
             path: "/opt/toolchain".into(),

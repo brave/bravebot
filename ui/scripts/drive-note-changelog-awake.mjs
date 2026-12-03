@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inheritedEnv, launchWorld, listening } from './drive-world.mjs'
-import { COMPOSER_NAME, TRUST_APPROVE, USER_BUBBLE, approveTrust } from './drive-support.mjs'
+import { COMPOSER_NAME, TRUST_APPROVE, USER_BUBBLE, approveTrust, trustQuestion } from './drive-support.mjs'
 
 const shots = process.env.EXTRAS_SHOTS ?? join(tmpdir(), 'bravebot-extras')
 mkdirSync(shots, { recursive: true })
@@ -107,7 +107,7 @@ try {
 
   // 2. A note on a chat's record.
   await page.getByRole('button', { name: 'Open project', exact: true }).click()
-  const trust = page.getByRole('dialog', { name: 'Project trust', exact: true })
+  const trust = trustQuestion(page)
   await trust.waitFor()
   await besidePrimary(trust, "Don't trust", trust.locator(TRUST_APPROVE))
   await page.screenshot({ path: join(shots, 'trust-dialog.png') })

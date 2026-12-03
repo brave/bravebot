@@ -153,7 +153,10 @@ export interface StatusReport {
   project: string
   folders: string[]
   model: string | null
+  /** The agent every turn of the chat runs under; null where none is settled. */
   definition: string | null
+  /** Where that agent was named; null where `definition` is null. */
+  definitionSource: 'bot' | 'chosen' | 'recorded' | 'setting' | null
   permissionMode: string
   sandboxMode: string
   sessionId: string | null
@@ -240,7 +243,10 @@ export function statusNotice(report: StatusReport, loops: readonly LoopRow[] = [
     rows.push(['Also open', folder])
   }
   if (report.model) rows.push(['Model', report.model])
-  if (report.definition) rows.push(['Agent', report.definition])
+  if (report.definition) {
+    const why = report.definitionSource === 'setting' ? 'every turn, chosen by the agent setting' : 'every turn'
+    rows.push(['Agent', `${report.definition} · ${why}`])
+  }
   rows.push(['Permissions', PERMISSION_NAMES[report.permissionMode] ?? report.permissionMode])
   rows.push(['Sandbox', SANDBOX_NAMES[report.sandboxMode] ?? report.sandboxMode])
   rows.push(['Spent', `${turns(report.turns)} · ${tokens(report.tokens)}`])

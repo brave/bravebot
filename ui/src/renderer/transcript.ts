@@ -36,6 +36,7 @@ import type {
   ServerRequest,
   SettingsRules,
   Shown,
+  TurnAddress,
   VouchRequest,
   VetRequest,
 } from '../shared/protocol'
@@ -72,11 +73,20 @@ export type Entry = (
    * address when a conversation is reopened. A summon recorded for the prompt wins over it.
    */
   | { kind: 'user'; id: string; text: string; prompt?: number; summoned?: string; interjected?: true; addressed?: string }
-  | { kind: 'assistant'; id: string; text: string }
+  /**
+   * `standing` is the definition the conversation stands under, where the turn that gave this reply
+   * was addressed to it (ADDRESS-12). Set from the driver's record of the turn's address, on
+   * `turn.done` and when a conversation is reopened, and never from the reply.
+   */
+  | { kind: 'assistant'; id: string; text: string; standing?: string }
   /** The bridge's line naming what a turn left open (OPEN-3), drawn as sent under that turn. */
   | { kind: 'open-loops'; id: string; text: string; turn: number }
   /** `command` is the words of `text` that are a command to run, where a notice names one. */
-  | { kind: 'narration'; id: string; text: string; command?: string | null; refused?: true }
+  /**
+   * `agent` is set on the note about the agent the chat runs under: `gone` where the one it named
+   * does not exist.
+   */
+  | { kind: 'narration'; id: string; text: string; command?: string | null; refused?: true; agent?: 'standing' | 'gone' }
   /**
    * The questions an `ask_user` call put and what became of each, worded by the kernel and drawn
    * under the call once the series is settled (ASK-13). The words are the kernel's; nothing here
@@ -158,7 +168,7 @@ export type Entry = (
    * No `remember`, because there is nothing to remember: an approval covers the one URL it was
    * given for and the next fetch asks again.
    */
-  | { kind: 'fetch'; id: string; request: FetchRequest; decision: 'approve' | 'reject' | null }
+  | { kind: 'fetch'; id: string; request: FetchRequest; decision: 'approve' | 'reject' | null; remember: boolean }
   /**
    * A language server awaiting a decision about whether to start it, or the record of one
    * already made.
@@ -258,6 +268,11 @@ export type Entry = (
 let counter = 0
 const nextId = (): string => `e${++counter}`
 
+/** The definition an address names, where it is the one the conversation stands under. */
+function standingIn(address: TurnAddress | null | undefined): string | undefined {
+  return address?.standing === true && typeof address.definition === 'string' ? address.definition : undefined
+}
+
 /**
  * What a stored session looked like, as entries.
  *
@@ -265,20 +280,27 @@ const nextId = (): string => `e${++counter}`
  * row here is chosen by reading a message's prose.
  */
 export function fromSaid(said: Said[]): Entry[] {
+  // The standing definition of the turn being read, until its first reply takes it.
+  let standing: string | undefined
   return said.map((entry) => {
     switch (entry.kind) {
       // Untagged, so somebody typed it, whatever it says. A prompt whose first line reads like
       // one of the rows below is still drawn with its words and its ordinal: the ordinal is what
       // a fork cuts on, and a prompt drawn as one of the interface's own rows loses both.
       // The definition a turn was addressed to for itself alone comes from the driver's record of
-      // the turn, never from the reply (ADDRESS-12). A standing one is the conversation's own.
+      // the turn, never from the reply (ADDRESS-12). A standing one is the conversation's own and
+      // is kept on the turn's first reply instead.
       case 'user': {
+        standing = standingIn(entry.address)
         const addressed = entry.address && entry.address.standing === false && typeof entry.address.definition === 'string'
           ? entry.address.definition : undefined
         return { kind: 'user', id: nextId(), text: entry.text, prompt: entry.prompt, ...(addressed ? { addressed } : {}) } as const
       }
-      case 'assistant':
-        return { kind: 'assistant', id: nextId(), text: entry.text } as const
+      case 'assistant': {
+        const row = { kind: 'assistant', id: nextId(), text: entry.text, ...(standing ? { standing } : {}) } as const
+        standing = undefined
+        return row
+      }
       case 'tool':
         // The record does not store what came of a call, so this must not be drawn as
         // though it had an outcome. See docs/phase-0-rpc-protocol.md §7.1.
@@ -289,9 +311,12 @@ export function fromSaid(said: Said[]): Entry[] {
       // would let whoever wrote the file pick.
       case 'attached':
         return { kind: 'attached', id: nextId(), path: entry.path } as const
+      // A watch and a consolidation each start a turn of their own.
       case 'watch':
+        standing = undefined
         return watchFired(entry.number, entry.path)
       case 'consolidation':
+        standing = undefined
         return { kind: 'consolidation', id: nextId() } as const
       // The agent's own message carrying a file vet_content let through. A narration built from
       // the two fields, which are a reference name and a media type the agent chose.
@@ -333,16 +358,26 @@ export const userSaid = (text: string, summoned?: string, interjected?: true, ad
 })
 
 /**
- * Which reply answers a prompt addressed to a definition for itself alone: the first after it, by
- * entry id, with the definition's name. A prompt a summon claims is the summoned bot's, and is
- * left to `summonedReplies`. Read off the name recorded on the prompt, never off any text.
+ * Which replies are labelled with a definition, by entry id, with the definition's name: the first
+ * reply after a prompt addressed to one for itself alone and, unless the chat is a bot's, each reply
+ * from the definition the chat stands under. A bot's own replies are drawn as the bot (MEMORY-10).
+ * A prompt a summon claims is the summoned bot's, and is left to `summonedReplies`. Read off the
+ * names recorded on the entries, never off any text.
  */
-export function addressedReplies(entries: Entry[]): Map<string, string> {
+export function addressedReplies(entries: Entry[], botChat: boolean): Map<string, string> {
   const found = new Map<string, string>()
+  if (!botChat) {
+    const summoned = summonedReplies(entries)
+    for (const entry of entries) {
+      if (entry.kind === 'assistant' && entry.standing !== undefined && !summoned.has(entry.id)) found.set(entry.id, entry.standing)
+    }
+  }
   let waiting: string | null = null
   for (const entry of entries) {
     if (entry.kind === 'user') { if (!entry.interjected) waiting = entry.summoned === undefined ? entry.addressed ?? null : null }
     else if (entry.kind === 'watch' || entry.kind === 'consolidation') waiting = null
+    // A reply from the standing definition, such as a loop's tick, answers no one-turn prompt.
+    else if (found.has(entry.id)) waiting = null
     else if (entry.kind === 'assistant' && waiting !== null) {
       found.set(entry.id, waiting)
       waiting = null
@@ -408,6 +443,9 @@ export function summonedAt(entries: Entry[], found: Map<number, string>): Entry[
 }
 export const consolidating = (): Entry => ({ kind: 'consolidation', id: nextId() })
 export const narrated = (text: string, command?: string | null): Entry => ({ kind: 'narration', id: nextId(), text, command })
+/** What a `session.agent` event says: its notice, marked as a warning where it names no definition. */
+export const agentNoted = (notice: string, definition: string | null): Entry =>
+  ({ kind: 'narration', id: nextId(), text: notice, agent: definition === null ? 'gone' : 'standing' })
 export const askSettled = (settled: AskSettled): Entry => ({ kind: 'ask-settled', id: nextId(), rows: settled.rows })
 /** What `/schedule` answered, drawn as a narration: for the person to read and never part of the conversation. */
 export const scheduleAnswered = (answer: { lines: string[]; refused: boolean }): Entry => ({
@@ -535,7 +573,7 @@ export const askedOutput = (request: OutputRequest): Entry => ({
   decision: null,
 })
 export const askedVet = (request: VetRequest): Entry => ({ kind: 'vet', id: nextId(), request, decision: null })
-export const askedFetch = (request: FetchRequest): Entry => ({ kind: 'fetch', id: nextId(), request, decision: null })
+export const askedFetch = (request: FetchRequest): Entry => ({ kind: 'fetch', id: nextId(), request, decision: null, remember: false })
 export const askedServer = (request: ServerRequest): Entry => ({ kind: 'server', id: nextId(), request, decision: null })
 export const askedManifest = (request: ManifestRequest, unheld: string[] = [], dropped: DroppedOnTask[] = []): Entry =>
   ({ kind: 'manifest', id: nextId(), request, decision: null, unheld, ...(dropped.length > 0 ? { dropped } : {}) })
@@ -614,7 +652,11 @@ export const askedQuestions = (request: AskRequest): Entry => ({
   request,
   answers: null,
 })
-export const replied = (text: string, turn?: number): Entry => ({ kind: 'assistant', id: nextId(), text, turn })
+/** A turn's reply, with the address the driver matched for that turn. */
+export function replied(text: string, turn?: number, address?: TurnAddress | null): Entry {
+  const standing = standingIn(address)
+  return { kind: 'assistant', id: nextId(), text, turn, ...(standing ? { standing } : {}) }
+}
 export const openLoops = (text: string, turn: number): Entry => ({ kind: 'open-loops', id: nextId(), text, turn })
 /** The last entry that is not an open-loops line, so a turn that failed reads as failed with its line after the error. */
 export function lastTurnEntry(entries: Entry[]): Entry | undefined {
@@ -771,7 +813,7 @@ export function decide(
     isAsking(entry) && unanswered(entry) && entry.kind === kind && entry.request.request === request
       ? entry.kind === 'run' || entry.kind === 'mcp-call'
         ? { ...entry, decision, remember: standing, ...noted }
-        : entry.kind === 'mcp-server'
+        : entry.kind === 'mcp-server' || entry.kind === 'fetch'
           ? { ...entry, decision, remember: standing }
           : entry.kind === 'confirm'
             ? { ...entry, decision, ...noted }

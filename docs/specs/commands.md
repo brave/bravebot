@@ -728,8 +728,10 @@ does not read:
   turn holds. While a turn runs the answer sets `rulesHeldByTurn` and carries no rules, and the
   dialog says the trust and the programs are held by the running turn. Between turns it lists the
   rules as `permissions.list` gives them. The desktop report covers the project, the folders open
-  beside it, the model, the agent definition, the permission and sandbox modes, the session's id and
-  title, its turns and tokens, and the rules. It does not cover the rest of the terminal's report.
+  beside it, the model, the agent definition and whether the `agent` setting chose it
+  ([ADDRESS-13](addressing-a-definition.md#ADDRESS-13)), the permission and sandbox modes, the
+  session's id and title, its turns and tokens, and the rules. It does not cover the rest of the
+  terminal's report.
 
 **Why `/jobs stop` is in the first kind.** A job is the turn's, and stopping one changes what the
 turn is running. The command does it only by setting a token the driver made for that job, which the

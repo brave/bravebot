@@ -1,7 +1,7 @@
 use crate::protocol::{ErrorCode, Failure, Request};
 use bravebot_agent::bots::{self, Refused};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn list(request: &Request) -> Result<Value, Failure> {
     let data_folder = data_folder(request)?;
@@ -32,6 +32,26 @@ pub fn replace(request: &Request) -> Result<Value, Failure> {
     }
 }
 
+/// Whether a chat in `project`, with the record `id` where it has one, belongs to a bot: the
+/// project is a bot's home folder, or a bot's row lists the chat. Nothing is moved or written.
+pub fn is_a_bots_chat(project: &Path, id: Option<&str>) -> bool {
+    let Some(home) = bravebot_agent::home::directory() else {
+        return false;
+    };
+    // Used only to compose the home folder of a row that names none.
+    let data_folder = bots::data_folder(bots::System::current(), |name| std::env::var_os(name))
+        .unwrap_or_default();
+    bots::list_in(&home, false, &data_folder, 0.0)
+        .rows
+        .iter()
+        .any(|row| {
+            let folder = Path::new(&row.home);
+            folder == project
+                || folder.canonicalize().is_ok_and(|real| real == project)
+                || id.is_some_and(|id| row.conversations.iter().any(|each| each.id == id))
+        })
+}
+
 fn data_folder(request: &Request) -> Result<PathBuf, Failure> {
     let named = request.string("dataFolder")?;
     if !bots::is_absolute_path(&named) {
@@ -58,7 +78,6 @@ fn failure(refused: &Refused) -> Failure {
 mod tests {
     use super::*;
     use bravebot_agent::bots::{Problem, Reason};
-    use std::path::Path;
 
     fn problem() -> Problem {
         Problem {

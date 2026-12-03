@@ -78,7 +78,7 @@ try {
 
   await page.getByRole('button', { name: 'Open project', exact: true }).click()
   await approveTrust(trustQuestion(page))
-  await page.getByRole('dialog', { name: 'Project trust', exact: true }).waitFor({ state: 'hidden' })
+  await trustQuestion(page).waitFor({ state: 'hidden' })
 
   /** One turn that writes `colour` into notes.txt, after `first` if given, approving whatever it asks. */
   const writeTurn = async (colour, first = []) => {

@@ -34,6 +34,10 @@ pub enum ErrorCode {
     Config,
     /// The host does not offer this method, parameter or session to this client.
     NotAllowed,
+    /// The agent a person picked for the chat no longer exists, so the turn was refused.
+    AgentMissing,
+    /// The model of the agent the chat is to run under cannot be used, so the turn was refused.
+    AgentModelUnusable,
     /// A bug here. The message is for a report, not for a user.
     Internal,
 }
@@ -50,6 +54,8 @@ impl ErrorCode {
             Self::StateUnusable => "state_unusable",
             Self::Config => "config",
             Self::NotAllowed => "not_allowed",
+            Self::AgentMissing => "agent_missing",
+            Self::AgentModelUnusable => "agent_model_unusable",
             Self::Internal => "internal",
         }
     }

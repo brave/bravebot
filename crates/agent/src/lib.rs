@@ -111,6 +111,7 @@ pub mod skills;
 mod spec_headings;
 pub mod spend_limit;
 pub mod stage_record;
+pub mod standing_definition;
 pub mod styles;
 pub mod subscription;
 #[cfg(test)]

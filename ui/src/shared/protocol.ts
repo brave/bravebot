@@ -115,7 +115,7 @@ export type Said =
        * addressed (`wire::addressed_to`). `standing` is true for a definition the conversation
        * keeps, such as a bot's own, and false for one that answered this turn alone.
        */
-      address?: { definition: string; standing: boolean; at?: number } | null
+      address?: TurnAddress | null
     }
   | { kind: 'assistant'; text: string }
   | { kind: 'tool'; text: string; why: string }
@@ -571,6 +571,30 @@ export interface SessionVariant {
   variant: string | null
 }
 
+/** Where the definition a chat stands under came from. */
+export type AgentSource = 'bot' | 'chosen' | 'recorded' | 'setting'
+
+/**
+ * `session.agent`'s params (ADDRESS-3). Without `name` the call only reads. `null` drops the pick,
+ * and a name picks the definition every turn of the chat is addressed to.
+ */
+export interface SessionAgentParams {
+  session: string
+  name?: string | null
+}
+
+/**
+ * `session.agent`'s answer: the name the chat stands under, or before its first turn the name that
+ * turn would be settled from; where the name came from; the names that can be picked; and whether a
+ * turn has settled the definition.
+ */
+export interface SessionAgent {
+  definition: string | null
+  source: AgentSource | null
+  offered: string[]
+  fixed: boolean
+}
+
 export function nextPermissionMode(mode: PermissionMode): PermissionMode {
   return PERMISSION_MODES[(PERMISSION_MODES.indexOf(mode) + 1) % PERMISSION_MODES.length]!
 }
@@ -806,7 +830,12 @@ export interface ConfirmRequest {
   changes: Change[]
 }
 
+/** The definition the driver matched for a turn, and whether the conversation stands under it (ADDRESS-12). */
+export interface TurnAddress { definition: string; standing: boolean; at?: number }
+
 export interface TurnDone {
+  /** The definition this turn was addressed to, and `null` where it was addressed to none. */
+  address?: TurnAddress | null
   /**
    * Where this turn's prompt landed among the things the user said, or `null` where the
    * conversation does not hold it.
@@ -969,6 +998,12 @@ export interface FetchRequest {
   host: string
   /** The host the fetch was approved for, set where `host` is one a redirect led it to. */
   redirectedFrom?: string | null
+  /**
+   * Whether the card may offer to fetch anything else from `host` for the rest of this chat
+   * (FETCH-3). False for a redirect, whose question keeps a yes and a no. Absent from an older
+   * bridge, which offers no such answer.
+   */
+  maySession?: boolean
   ambient?: Ambient[]
   summary: string
 }
@@ -1441,6 +1476,8 @@ export interface EventMap {
   'turn.started': { turn: number; mode?: PermissionMode; sandbox?: SandboxMode }
   /** The session's permission mode changed while a turn ran, for example when a plan was approved (MODE-14). */
   'session.mode': { permissionMode: PermissionMode }
+  /** A turn settled the definition the session stands under (ADDRESS-3). `definition` and `source` are `null` where the one it named is gone. `notice` says which, in the bridge's words. */
+  'session.agent': { definition: string | null; source: AgentSource | null; notice: string }
   /** The planner has read the oldest line sent with `turn.interject`. `prompt` is the words it was given. */
   'turn.interjected': { prompt: string }
   /**
