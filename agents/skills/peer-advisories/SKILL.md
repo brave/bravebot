@@ -8,7 +8,7 @@ description:
   /peer-advisories, peer advisories, vulnerabilities in other coding agents, do we have the
   Claude Code CVE, compare advisories against bravebot.'
 argument-hint: '[max N] [dry-run] [GHSA-id ...]'
-allowed-tools: Bash(git status*), Bash(git switch -c *), Bash(git add docs/peer-advisories-vetted), Bash(git commit *)
+allowed-tools: Bash(git status*), Bash(git switch -c *), Bash(git add docs/peer-advisories-vetted), Bash(git commit *), Bash(git push -u origin peer-advisories-*), Bash(gh pr create *)
 ---
 
 # Vet other coding agents' advisories against bravebot
@@ -46,8 +46,9 @@ edit there.
 **A run never posts any other way than the poster.** No script here files an issue. Every issue
 goes through the [issue-poster](../../agents/issue-poster.md) definition (step 6), and
 `peer-advisories.py filed` and `peer-advisories.py ran` are the only things here that write to the
-tracker's records. `gh` is absent from this skill's `allowed-tools` so that a `gh` call that files
-an issue typed here asks first, and so does every call the poster makes.
+tracker's records. The only `gh` call in this skill's `allowed-tools` is `gh pr create`, for the
+ledger's pull request (step 8), so that a `gh` call that files an issue typed here asks first, and
+so does every call the poster makes.
 
 **A run never fixes anything.** It vets, drafts, files and records. Fixing is a separate task.
 
@@ -167,15 +168,23 @@ an advisory whose latest check did not finish. The next run offers it again.
 ### Step 8: commit the ledger
 
 Skip this on a `dry-run` run or where step 7 changed nothing. Otherwise commit the ledger alone on
-a new branch, so it reaches main as a pull request like any other change:
+a new branch in the checkout step 1 vetted, push it, and open the pull request, so the ledger
+reaches main like any other change. Until it merges, every other machine offers the same
+advisories again.
 
 ```bash
-git switch -c peer-advisories-$(date +%Y-%m-%d)
+git switch -c peer-advisories-<YYYY-MM-DD>
 git add docs/peer-advisories-vetted
 git commit -m "Record <n> peer advisories vetted against <commit>"
+git push -u origin peer-advisories-<YYYY-MM-DD>
 ```
 
-Pushing it and opening the pull request are the user's steps.
+Open the pull request on `brave/bravebot` as
+[commits.md](../../../docs/development/commits.md#opening-the-pull-request) says:
+`gh pr create --repo brave/bravebot --base main` where `origin` is `brave/bravebot`, with
+`--head <fork-owner>:<branch>` added where `origin` is a fork. The title is the commit's title.
+The body is a table of the advisories the run recorded, each with its verdict and reason, and the
+issues step 6 filed or found, or a sentence saying it filed none.
 
 ### Step 9: record that the run happened (zero model tokens)
 
@@ -194,4 +203,4 @@ overdue.
 ### Step 10: say what happened
 
 In two or three lines: how many advisories were vetted, how many bravebot has, the issues filed and
-the ones the tracker already held, and anything left undecided.
+the ones the tracker already held, anything left undecided, and the ledger's pull request.
