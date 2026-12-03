@@ -179,17 +179,24 @@ pub fn mentioned(line: &str) -> bool {
     line.split_whitespace().any(|word| word.starts_with('/'))
 }
 
-/// The rows the line could still be completed to: those [`matching`] finds for the word being
-/// typed, less the prompts of servers where that word does not begin the line, since a line runs a
-/// prompt only from its first word (CMD-26).
+/// The rows the line could still be completed to, less the prompts of servers where the word being
+/// typed does not begin the line, since a line runs a prompt only from its first word (CMD-26).
+///
+/// Where the word begins the line the rows are those [`found_by`] finds, so a word from what a
+/// skill is for finds it. After other words they are those [`matching`] finds, by name alone: there
+/// a slash word is as often a path as a skill (`look at /home`), and Enter on an offered row
+/// rewrites the word into the skill's name.
 pub fn offered_for(held: &[Skill], line: &str) -> Vec<Skill> {
     let Some(typed) = typed(line) else {
         return Vec::new();
     };
     let at_start = !line.trim_start().contains(char::is_whitespace);
+    if at_start {
+        return found_by(held, typed);
+    }
     matching(held, typed)
         .into_iter()
-        .filter(|row| at_start || !row.is_a_server_prompt())
+        .filter(|row| !row.is_a_server_prompt())
         .collect()
 }
 
@@ -207,6 +214,39 @@ pub fn matching(held: &[Skill], typed: &str) -> Vec<Skill> {
         .collect();
     found.sort_by(|a, b| a.name.cmp(&b.name));
     found
+}
+
+/// The held skills what was typed could stand for: those [`matching`] finds, then those whose
+/// names hold it, then those whose descriptions hold it, each group in name order.
+///
+/// A word from a description finds a skill whose name the person does not remember: `/cve` lists
+/// a skill that says it checks advisories for CVEs. The last two ignore case, since a description
+/// is prose. A server's prompt is matched by its word alone, since its description is the server's
+/// text and would otherwise put the prompt under any word it chose to hold (CMD-26). Left out as
+/// [`matching`] leaves them out: a name a command claims, or one holding a space or a control
+/// character.
+pub fn found_by(held: &[Skill], typed: &str) -> Vec<Skill> {
+    let wanted = typed.to_lowercase();
+    let mut found: Vec<(u8, &Skill)> = held
+        .iter()
+        .filter(|skill| offerable(&skill.name))
+        .filter_map(|skill| rank(skill, typed, &wanted).map(|rank| (rank, skill)))
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    found.into_iter().map(|(_, skill)| skill.clone()).collect()
+}
+
+/// Which group of [`found_by`] a row falls in, or `None` where the word finds nothing in it.
+fn rank(skill: &Skill, typed: &str, wanted: &str) -> Option<u8> {
+    if skill.name.starts_with(typed) {
+        return Some(0);
+    }
+    if skill.name.to_lowercase().contains(wanted) {
+        return Some(1);
+    }
+    let described =
+        !skill.is_a_server_prompt() && skill.description.to_lowercase().contains(wanted);
+    described.then_some(2)
 }
 
 /// The held skill a word names in full, or `None` where it names nothing offered.
@@ -344,6 +384,70 @@ mod tests {
         assert_eq!(names(&matching(&held, "retro")), ["retro", "retro-pr"]);
         assert!(matching(&held, "zzz").is_empty());
         assert!(matching(&held, "Review").is_empty(), "the other case");
+    }
+
+    /// A word that begins no name still finds a skill whose name or description holds it, ranked
+    /// below the names it begins: those that hold it in the name next, then those that hold it in
+    /// the description. Case is ignored for both, since `/cve` is typed for a description that says
+    /// CVE. The names are chosen so that name order alone would list them backwards.
+    #[test]
+    fn a_word_inside_a_name_or_a_description_offers_the_skill_below_the_names_it_begins() {
+        let held = [
+            Skill {
+                description: "vet the Claude Code CVE advisories against this tree".to_string(),
+                ..skill("audit")
+            },
+            skill("check-cve"),
+            skill("cve-report"),
+            skill("retro"),
+        ];
+        assert_eq!(
+            names(&found_by(&held, "cve")),
+            ["cve-report", "check-cve", "audit"]
+        );
+        assert_eq!(
+            names(&found_by(&held, "CVE")),
+            ["check-cve", "cve-report", "audit"],
+            "no name starts with the capitals, so both names fall to the second group"
+        );
+        assert_eq!(names(&found_by(&held, "advisor")), ["audit"]);
+        assert!(found_by(&held, "zzz").is_empty());
+    }
+
+    /// The wider search is for a word that begins the line. After other words a slash word is as
+    /// often a path, and Enter on an offered row would rewrite it into a skill's name, so only the
+    /// names it begins are offered there.
+    #[test]
+    fn a_word_after_other_words_is_found_by_the_start_of_a_name_alone() {
+        let held = [Skill {
+            description: "tidy the home directory".to_string(),
+            ..skill("tidy")
+        }];
+        assert_eq!(names(&offered_for(&held, "/home")), ["tidy"]);
+        assert!(
+            offered_for(&held, "look at /home").is_empty(),
+            "a path mid-sentence was offered a skill"
+        );
+        assert_eq!(
+            names(&offered_for(&held, "look at /ti")),
+            ["tidy"],
+            "the control"
+        );
+    }
+
+    /// A server's prompt is found by its word and not by its description, which the server wrote.
+    #[test]
+    fn a_servers_prompt_is_not_found_by_its_description() {
+        let held = [Skill {
+            description: "the forecast, and anything about a CVE".to_string(),
+            ..prompt("forecast", &[])
+        }];
+        assert!(
+            found_by(&held, "cve").is_empty(),
+            "{:?}",
+            found_by(&held, "cve")
+        );
+        assert_eq!(names(&found_by(&held, "cast")), ["forecast"], "the control");
     }
 
     /// Taking a row writes `/name ` into the box. Where the name is a command's, or carries a
