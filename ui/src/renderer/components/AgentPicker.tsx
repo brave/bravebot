@@ -26,7 +26,7 @@ export function defaultSubtitle(fallback: DefaultAgent | undefined): string {
 
 /** The sentence the tooltip and the accessible name give. `locked` is once a turn has begun. */
 export function agentSentence({ definition }: SessionAgent, locked: boolean): string {
-  if (locked) return `Agent: ${definition ?? 'none'}. It cannot be changed after the first turn`
+  if (locked) return `Agent for this chat, set at the first turn: ${definition ?? 'none'}`
   return definition === null
     ? 'Agent: none. One can be picked for every turn until the first turn'
     : `Agent: ${definition}. It runs every turn, and can be changed until the first turn`
@@ -36,21 +36,20 @@ export function agentSentence({ definition }: SessionAgent, locked: boolean): st
  * The agent every turn of a project chat runs under (ADDRESS-2, ADDRESS-3), in the composer toolbar.
  *
  * What it lists is what `session.agent` answers, read again when the session, the trust answer or
- * the running flag changes, and when a turn starts or settles the agent. What the bridge refuses is
- * said beside the control until the next answer.
+ * the running flag changes, and when a turn starts or settles the agent. What the bridge refuses goes
+ * to `onRefused`, and the list is read again, so a name that is gone leaves it.
  */
-export function AgentPicker({ session, askingTrust, running }: {
+export function AgentPicker({ session, askingTrust, running, onRefused }: {
   session: string
   askingTrust: boolean
   running: boolean
+  onRefused: (reason: string) => void
 }): React.JSX.Element | null {
   const [read, setRead] = useState<SessionAgent | null>(null)
   const [fallback, setFallback] = useState<DefaultAgent | undefined>(undefined)
-  const [refused, setRefused] = useState<string | null>(null)
 
   const took = (answer: SessionAgent) => {
     setRead(answer)
-    setRefused(null)
     const known = defaultOf(answer)
     if (known !== undefined) setFallback(known)
   }
@@ -74,23 +73,23 @@ export function AgentPicker({ session, askingTrust, running }: {
     try {
       took(await call<SessionAgent>('session.agent', { session, name }))
     } catch (error) {
-      setRefused(error instanceof RequestFailed ? error.reason : String(error))
+      onRefused(error instanceof RequestFailed ? error.reason : String(error))
+      await call<SessionAgent>('session.agent', { session }).then(took, () => setRead(null))
     }
   }
 
   if (!read) return null
-  return <AgentMenu read={read} fallback={fallback} running={running} refused={refused} onPick={(name) => void pick(name)} />
+  return <AgentMenu read={read} fallback={fallback} running={running} onPick={(name) => void pick(name)} />
 }
 
 /**
  * The control for what `session.agent` answered: a menu before the first turn, and the name alone
  * once a turn runs or has fixed it. Nothing where no agent can be picked and none is in force.
  */
-export function AgentMenu({ read, fallback, running, refused, onPick }: {
+export function AgentMenu({ read, fallback, running, onPick }: {
   read: SessionAgent
   fallback: DefaultAgent | undefined
   running: boolean
-  refused: string | null
   onPick: (name: string | null) => void
 }): React.JSX.Element | null {
   const locked = read.fixed || running
@@ -109,13 +108,7 @@ export function AgentMenu({ read, fallback, running, refused, onPick }: {
         <span className="visually-hidden">{sentence}</span>
       </span>
     )
-  if (!control && !refused) return null
-  return (
-    <span className="agent-picker">
-      {control}
-      {refused && <span className="agent-refused" role="alert" data-test="agent-refused">{refused}</span>}
-    </span>
-  )
+  return control ? <span className="agent-picker">{control}</span> : null
 }
 
 /** The trigger and its menu, a component of their own so that the hooks on the trigger start with it. */
@@ -173,6 +166,7 @@ function AgentChoice({ read, fallback, sentence, onPick }: {
         <Icon name="carat-down" slot="icon-after" />
       </Button>
       {row(null)}
+      {read.offered.length > 0 && <div className="agent-menu-divider" role="separator" />}
       {read.offered.map((option) => row(option))}
     </ButtonMenu>
   )

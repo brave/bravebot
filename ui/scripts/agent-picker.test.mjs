@@ -15,10 +15,17 @@ const React = require('react')
 const { renderToStaticMarkup } = require('react-dom/server')
 const COMPONENT = 'src/renderer/components/AgentPicker.tsx'
 const { AgentMenu, agentSentence, defaultOf, defaultSubtitle } = await loadComponents(COMPONENT)
+const { ErrorCard } = await loadComponents('src/renderer/components/ErrorCard.tsx')
+const sending = { exports: {} }
+new Function('require', 'module', 'exports', buildSync({
+  stdin: { contents: `export { sendFailed } from './src/renderer/use-turn'\nexport { RequestFailed } from './src/renderer/rewind'`, resolveDir: process.cwd(), loader: 'ts' },
+  bundle: true, write: false, platform: 'node', format: 'cjs', external: ['electron', 'react'],
+}).outputFiles[0].text)(require, sending, sending.exports)
+const { sendFailed, RequestFailed } = sending.exports
 
 const OPEN = { definition: null, source: null, offered: ['lantern', 'reviewer'], fixed: false }
-const menu = (read, { fallback = null, running = false, refused = null } = {}) =>
-  renderToStaticMarkup(React.createElement(AgentMenu, { read, fallback, running, refused, onPick() {} }))
+const menu = (read, { fallback = null, running = false } = {}) =>
+  renderToStaticMarkup(React.createElement(AgentMenu, { read, fallback, running, onPick() {} }))
 const items = (markup) => [...markup.matchAll(/<leo-menu-item[^>]*>/g)].map(([tag]) => ({
   test: /data-test="([^"]+)"/.exec(tag)[1],
   checked: /aria-checked="true"/.test(tag),
@@ -76,7 +83,7 @@ test('once a turn runs or has fixed it, the name is drawn with nothing to press'
     assert.match(markup, /data-test="agent-fixed"[^>]*data-agent="lantern"/)
     assert.ok(!/leo-button|leo-menu-item|agent-trigger/.test(markup), markup)
   }
-  assert.equal(agentSentence({ ...under, fixed: true }, true), 'Agent: lantern. It cannot be changed after the first turn')
+  assert.equal(agentSentence({ ...under, fixed: true }, true), 'Agent for this chat, set at the first turn: lantern')
   assert.equal(menu({ ...OPEN, fixed: true }), '', 'a chat that went on with no agent shows nothing')
 })
 
@@ -85,10 +92,43 @@ test('nothing is drawn where nothing can be picked, or for a bot’s agent', () 
   for (const fixed of [true, false]) assert.equal(menu({ ...OPEN, definition: 'ada', source: 'bot', fixed }), '')
 })
 
-test('what the bridge refuses is shown as an alert, also once the agent is fixed', () => {
-  assert.match(menu(OPEN, { refused: 'there is no definition called typo' }), /role="alert"[^>]*>there is no definition called typo</)
-  assert.match(menu({ ...OPEN, fixed: true }, { refused: 'too late' }), /role="alert"[^>]*>too late</)
-  assert.ok(!menu(OPEN).includes('agent-refused'), 'no refusal, no alert')
+test('a divider sets Default apart from the agents, and is left out where no agent is listed', () => {
+  assert.match(menu(OPEN), /data-test="agent-default"[^]*<div class="agent-menu-divider" role="separator"><\/div><leo-menu-item[^>]*agent-option-lantern/)
+  assert.ok(!menu({ ...OPEN, offered: [], definition: 'lantern', source: 'setting' }).includes('agent-menu-divider'))
+})
+
+test('a refused pick goes to the window’s error toast, and the menu is read again', () => {
+  const source = readFileSync(COMPONENT, 'utf8')
+  assert.match(source, /onRefused\(error instanceof RequestFailed \? error\.reason[^\n]*\n\s*await call<SessionAgent>\('session\.agent', \{ session \}\)/)
+  const transcript = readFileSync('src/renderer/components/Transcript.tsx', 'utf8')
+  assert.match(transcript, /onAgentRefused=\{agentRefused\}/)
+  assert.match(transcript, /const agentRefused = useEvent\(\(reason: string\) => \{[^}]*setDismissed\(null\)\s*onProblem\(reason\)/)
+})
+
+/** The card for a turn the bridge refused with `code`, with every action the window can offer. */
+const card = (code) => {
+  const entry = sendFailed(new RequestFailed(code, 'lantern uses ollama/m, and no provider named ollama is set up.'))
+  const actions = { onRetry() {}, onModel() {}, onAgent() {}, onSettings() {} }
+  return renderToStaticMarkup(React.createElement(ErrorCard, { category: entry.category, detail: entry.text, ...actions }))
+}
+
+test('a turn the chat’s agent refused says why in the card, and offers what fixes it', () => {
+  for (const [code, title, offered] of [
+    ['agent_model_unusable', 'The agent’s model cannot be used', ['error-agent', 'error-settings']],
+    ['agent_missing', 'The agent no longer exists', ['error-agent']],
+  ]) {
+    const markup = card(code)
+    assert.ok(markup.includes(`<span slot="title">${title}</span>`), markup)
+    assert.match(markup, /<p>lantern uses ollama\/m, and no provider named ollama is set up\.<\/p>/)
+    assert.deepEqual([...markup.matchAll(/data-test="(error-(?!card)[a-z]+)"/g)].map(([, test]) => test), offered)
+    assert.ok(!markup.includes(code) && !markup.includes('Error:'), markup)
+  }
+})
+
+test('any other refused send keeps its own card', () => {
+  const markup = card('bad_request')
+  assert.ok(markup.includes('Error: bad_request: lantern uses'), markup)
+  assert.deepEqual([...markup.matchAll(/data-test="(error-(?!card)[a-z]+)"/g)].map(([, test]) => test), ['error-retry', 'error-model', 'error-details'])
 })
 
 test('the composer shows the control in a chat that is no bot’s, and it reads and picks through session.agent', () => {

@@ -679,6 +679,18 @@ export function Transcript({
     (document.querySelector('.composer .model-trigger') as HTMLButtonElement | null)?.click()
   })
 
+  // The fixed name takes focus where there is no menu left to open, and its tooltip says why.
+  const chooseAgent = useEvent(() => {
+    const menu = document.querySelector<HTMLElement>('.composer .agent-trigger')
+    if (menu) menu.click()
+    else document.querySelector<HTMLElement>('.composer .agent-fixed')?.focus()
+  })
+  const agentRefused = useEvent((reason: string) => {
+    // A second refusal in the same words shows the toast again.
+    setDismissed(null)
+    onProblem(reason)
+  })
+
   const activitySnapshot = useRef<{ handle?: string; entries?: t.Entry[]; phase?: Waiting | null }>({})
   useEffect(() => {
     const previous = activitySnapshot.current
@@ -965,6 +977,8 @@ export function Transcript({
           onAudit={stableAudit}
           onRecover={recover}
           onChooseModel={chooseModel}
+          onChooseAgent={chooseAgent}
+          onSettings={setup}
           onDecide={stableDecide}
           onAnswer={stableAnswer}
           onFork={stableFork}
@@ -1029,6 +1043,7 @@ export function Transcript({
           pending={!!pending}
           scope={bot ? 'bot' : 'conversation'}
           botChat={botChat}
+          onAgentRefused={agentRefused}
           draft={draft}
           onDraft={draftChanged}
           onSend={send}
@@ -1329,7 +1344,7 @@ export function runs(entries: t.Entry[]): Run[] {
  */
 const EntryList = memo(function EntryList({
   entries, turns, running, focused, matched, marked,
-  onTurnDisclosure, onAudit, onRecover, onChooseModel, onDecide, onAnswer, onFork, rewind, onRewind,
+  onTurnDisclosure, onAudit, onRecover, onChooseModel, onChooseAgent, onSettings, onDecide, onAnswer, onFork, rewind, onRewind,
   faces, botChat, cards, onOpenSummon,
 }: {
   /** Each bot's name and face, by slug. */
@@ -1349,6 +1364,8 @@ const EntryList = memo(function EntryList({
   onAudit: OpenAudit
   onRecover: () => void
   onChooseModel: () => void
+  onChooseAgent: () => void
+  onSettings: () => void
   onDecide: Answer
   onAnswer: AnswerQuestions
   onFork: (id: string) => void
@@ -1414,6 +1431,8 @@ const EntryList = memo(function EntryList({
             entry={run.entry}
             onRecover={onRecover}
             onChooseModel={onChooseModel}
+            onChooseAgent={onChooseAgent}
+            onSettings={onSettings}
             onDecide={onDecide}
             onAnswer={onAnswer}
             onFork={onFork}
@@ -2274,6 +2293,8 @@ type RowProps = {
   entry: t.Entry
   onRecover?: () => void
   onChooseModel?: () => void
+  onChooseAgent?: () => void
+  onSettings?: () => void
   onDecide: Answer
   onAnswer: AnswerQuestions
   onFork: (id: string) => void
@@ -2307,6 +2328,8 @@ export const Row = memo(function Row({
   entry,
   onRecover,
   onChooseModel,
+  onChooseAgent,
+  onSettings,
   onDecide,
   onAnswer,
   onFork,
@@ -2320,6 +2343,8 @@ export const Row = memo(function Row({
       entry={entry}
       onRecover={onRecover}
       onChooseModel={onChooseModel}
+      onChooseAgent={onChooseAgent}
+      onSettings={onSettings}
       onDecide={onDecide}
       onAnswer={onAnswer}
       onFork={onFork}
@@ -2345,6 +2370,15 @@ export const Row = memo(function Row({
   )
 })
 
+/** The bridge's note about the agent the chat runs under, a warning where that agent is gone. Plain text. */
+function AgentNote({ text, gone }: { text: string; gone: boolean }): React.JSX.Element {
+  return (
+    <div className={gone ? 'narration agent-note gone' : 'narration agent-note'} data-test="agent-note">
+      <Icon name={gone ? 'warning-triangle-outline' : 'robot'} /><span>{text}</span>
+    </div>
+  )
+}
+
 /**
  * The card itself, which is the same card whether or not the turn it belongs to ended.
  *
@@ -2356,6 +2390,8 @@ function Card({
   entry,
   onRecover,
   onChooseModel,
+  onChooseAgent,
+  onSettings,
   onDecide,
   onAnswer,
   onFork,
@@ -2364,6 +2400,7 @@ function Card({
   revealed,
 }: RowProps): React.JSX.Element {
   const answerable = entry.interrupted !== true
+  if (entry.kind === 'narration' && entry.agent) return <AgentNote text={entry.text} gone={entry.agent === 'gone'} />
   switch (entry.kind) {
     case 'turn-start': return <></>
     case 'user':
@@ -2474,7 +2511,7 @@ function Card({
         </div>
       )
     case 'error':
-      return <ErrorCard category={entry.category} accountMessage={entry.accountMessage} accountCommand={entry.accountCommand} failureMessage={entry.failureMessage} failureCodes={entry.failureCodes} failureCause={entry.failureCause} attempts={entry.attempts} status={entry.status} cutOff={entry.cutOff} detail={entry.text} onRetry={onRecover} onModel={onChooseModel} />
+      return <ErrorCard category={entry.category} accountMessage={entry.accountMessage} accountCommand={entry.accountCommand} failureMessage={entry.failureMessage} failureCodes={entry.failureCodes} failureCause={entry.failureCause} attempts={entry.attempts} status={entry.status} cutOff={entry.cutOff} detail={entry.text} onRetry={onRecover} onModel={onChooseModel} onAgent={onChooseAgent} onSettings={onSettings} />
 
     case 'replayed-tool':
       // No outcome, because the record does not keep one. Drawn quietly for the same

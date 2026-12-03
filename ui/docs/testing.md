@@ -234,7 +234,7 @@ at, that a control keeps keyboard focus through an animation.
 | `pnpm run drive:permission-mode` | The composer's permission mode: accepting edits, plan mode, a change while a turn runs, and the menu shortcut |
 | `pnpm run drive:sandbox-mode` | The composer's sandbox mode: the menu offers workspace-write, read-only and strict and no way to turn the sandbox off, and a program is held to the mode chosen for its turn |
 | `pnpm run drive:spend-limit` | The composer's spend limit: a small limit brings up the limit question, and going on without a limit clears the control |
-| `pnpm run drive:agent-picker` | The composer's agent control: Default and the agents are listed, a name that is gone is refused, two turns run under the picked agent, and the name is fixed after the first. Screenshots light and dark |
+| `pnpm run drive:agent-picker` | The composer's agent control: Default and the agents are listed, a name that is gone is refused, two turns run under the picked agent, and the name is fixed after the first. The same for a reopened chat and the `agent` setting, an agent that is gone, and one whose model cannot be used. Screenshots light and dark |
 | `pnpm run drive:ask` | Answering a series of questions the planner asks, likewise live |
 | `pnpm run drive:menu` | The application menu: what it offers, what it greys, and what it refuses to offer |
 | `pnpm run drive:export` | Exporting a conversation to text, Markdown and PDF, with and without the tool calls, and what the file leaves out either way |

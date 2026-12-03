@@ -261,8 +261,17 @@ Compose from these before inventing a new pattern.
   of service marks as `IconButton`s, the list, and a second column of choices, with a footnote on
   `--surface-app`. It sizes itself to the room beside its trigger and scrolls only its lists.
 - **Agent control** (`AgentPicker.tsx`, `composer.css`): in a project chat's composer toolbar, a
-  `ButtonMenu` with a `robot` icon whose first row is Default, with the default under it. Once a turn
-  runs it is the icon and the name as text in secondary ink, with no caret and no hover.
+  `ButtonMenu` with a `robot` icon whose first row is Default, with the default under it and a
+  hairline divider below. Once a turn runs it is the icon and the name in `--type-meta-strong` and
+  tertiary ink, with no caret and no hover, and a tooltip saying it was set at the first turn. A
+  refused pick is an error toast.
+- **Agent note** (`.agent-note`, `activity.css`): which agent a chat runs under, as a narration with a
+  `robot` icon on the reading column's left edge and 12px below it. Where the agent is gone it is
+  upright, in secondary ink, with `warning-triangle-outline` in `--status-warning`. The icon of every
+  narration sits on its first line.
+- **Agent's refusal** (`ErrorCard.tsx`): a turn the chat's agent refused is an error card with the
+  bridge's sentence as its body, "Choose another agent" and, for a model, "Open settings". It has no
+  Technical details, because the sentence is all there is.
 - **Modal**: `Modal` with a `size`, the standard head and the footer actions described above.
 - **Small window** (`small-window-page.tsx`, `small-window.css`): the main process's sign-in and key
   windows. A head with the service's mark at `--icon-hero` and the title in `--type-heading`, the

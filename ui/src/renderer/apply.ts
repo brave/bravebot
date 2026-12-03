@@ -68,7 +68,7 @@ export function apply(
       // Which definition every turn of the session runs under, or that the one it named is gone
       // (ADDRESS-3). For the person to read, and no part of the conversation.
       case 'session.agent':
-        return { ...old, entries: [...old.entries, t.narrated(message.data.notice)] }
+        return { ...old, entries: [...old.entries, t.agentNoted(message.data.notice, message.data.definition)] }
       case 'turn.interjected':
         return taken(old)
       case 'audit':

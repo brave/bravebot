@@ -7,7 +7,11 @@
 //! ([ADDRESS-13](../../../docs/specs/addressing-a-definition.md#ADDRESS-13)).
 
 use crate::protocol::{ErrorCode, Failure, Request};
-use bravebot_agent::standing_definition::{Addressed, Settled, Unusable, settle_definition};
+use bravebot_agent::standing_definition::{
+    Addressed, ModelProblem, Settled, Unusable, definition_named, model_problem, settle_definition,
+};
+use bravebot_config::{Config, ModelRefusal};
+use bravebot_core::delegate::Definitions;
 use bravebot_i18n::t;
 use serde_json::{Value, json};
 
@@ -58,13 +62,62 @@ pub struct StandingDefinition {
     pub settled: Settlement,
 }
 
-/// The event's data for a name that matched nothing: what is lost, then why.
-fn gone(lost: String, why: &str) -> Value {
+/// The event's data for a name that matched nothing.
+fn gone(notice: String) -> Value {
     json!({
         "definition": null,
         "source": null,
-        "notice": format!("{lost}\n{why}"),
+        "notice": notice,
     })
+}
+
+/// The definition `name` selects, or why it cannot be worked under, in the window's words. The rule
+/// is the one every front end shares. The terminal's sentences name `--agent` and list every
+/// definition, so the window has its own.
+pub fn named_for_window(
+    config: &Config,
+    definitions: &Definitions,
+    name: &str,
+) -> Result<Addressed, Unusable> {
+    definition_named(config, definitions, name).map_err(|unusable| match unusable {
+        Unusable::Missing(_) => Unusable::Missing(t!(desktop_agent_missing, agent = name)),
+        Unusable::Refused(why) => Unusable::Refused(
+            definitions
+                .get(name)
+                .and_then(|definition| definition.model())
+                .and_then(|model| Some((model, model_problem(config, model)?)))
+                .map_or(why, |(model, problem)| refused(name, model, &problem)),
+        ),
+    })
+}
+
+/// The window's sentence for a definition whose model cannot be used.
+fn refused(agent: &str, model: &str, problem: &ModelProblem) -> String {
+    match problem {
+        ModelProblem::NotRequested {
+            why: ModelRefusal::Retrieves,
+            ..
+        } => t!(desktop_agent_model_retrieves, agent = agent, model = model),
+        ModelProblem::NotRequested {
+            why: ModelRefusal::NotAllowed | ModelRefusal::Denied,
+            ..
+        } => t!(
+            desktop_agent_model_not_allowed,
+            agent = agent,
+            model = model
+        ),
+        ModelProblem::Unconfigured { id } => t!(
+            desktop_agent_model_unconfigured,
+            agent = agent,
+            model = model,
+            id = id.as_str()
+        ),
+        ModelProblem::NeedsSignIn => t!(
+            desktop_agent_model_needs_sign_in,
+            agent = agent,
+            model = model
+        ),
+    }
 }
 
 impl StandingDefinition {
@@ -80,20 +133,28 @@ impl StandingDefinition {
     /// `configured`, the `agent` setting's name. Answer with the `session.agent` event's data where
     /// there is something to tell the person.
     ///
-    /// `work` says whether a name can be worked under. `Err` is the sentence for a definition whose
+    /// `work` says whether a name can be worked under. `Err` is the failure for a definition whose
     /// model cannot be used (ADDRESS-11), or for a picked name that matches nothing. Nothing is
     /// settled then, so a turn sent after the person has fixed it settles again.
     pub fn settle(
         &mut self,
         configured: Option<&str>,
         work: impl FnOnce(&str) -> Result<Addressed, Unusable>,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<Value>, Failure> {
+        let mut code = ErrorCode::AgentModelUnusable;
         let weighed = settle_definition(
             self.picked.as_deref(),
             self.recorded.as_deref(),
             configured,
-            work,
-        )?;
+            |name| {
+                work(name).inspect_err(|unusable| {
+                    if matches!(unusable, Unusable::Missing(_)) {
+                        code = ErrorCode::AgentMissing;
+                    }
+                })
+            },
+        )
+        .map_err(|why| Failure::new(code, why))?;
         let (settled, event) = match weighed {
             Settled::Nothing => (Settlement::Nothing, None),
             Settled::Under {
@@ -101,14 +162,18 @@ impl StandingDefinition {
                 found,
                 by_setting,
             } => {
-                let under = t!(session_working_under, definition = name.as_str());
                 let (source, notice) = if by_setting {
-                    let why = t!(session_working_under_by_setting);
-                    (Source::Setting, format!("{under}\n{why}"))
-                } else if self.picked.is_some() {
-                    (Source::Chosen, under)
+                    (
+                        Source::Setting,
+                        t!(desktop_agent_by_setting, agent = name.as_str()),
+                    )
                 } else {
-                    (Source::Recorded, under)
+                    let source = if self.picked.is_some() {
+                        Source::Chosen
+                    } else {
+                        Source::Recorded
+                    };
+                    (source, t!(desktop_agent_standing, agent = name.as_str()))
                 };
                 (
                     Settlement::Under(found, source),
@@ -119,19 +184,13 @@ impl StandingDefinition {
                     })),
                 )
             }
-            Settled::Gone { name, why } => (
+            Settled::Gone { name, .. } => (
                 Settlement::Nothing,
-                Some(gone(
-                    t!(session_recorded_definition_gone, definition = name.as_str()),
-                    &why,
-                )),
+                Some(gone(t!(desktop_agent_gone, agent = name.as_str()))),
             ),
-            Settled::SettingGone { name, why } => (
+            Settled::SettingGone { name, .. } => (
                 Settlement::Nothing,
-                Some(gone(
-                    t!(session_agent_setting_gone, definition = name.as_str()),
-                    &why,
-                )),
+                Some(gone(t!(desktop_agent_setting_gone, agent = name.as_str()))),
             ),
         };
         self.settled = settled;

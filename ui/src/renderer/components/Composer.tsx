@@ -99,6 +99,8 @@ export interface ComposerProps {
   scope: 'bot' | 'conversation'
   /** A bot's chat, an archived bot's included. It runs under the bot's own agent, so none is picked. */
   botChat: boolean
+  /** Say why a picked agent was refused. */
+  onAgentRefused: (reason: string) => void
   draft: string
   onDraft: (draft: string) => void
   onSend: () => void
@@ -195,7 +197,7 @@ export interface ComposerFooterProps {
  */
 export const Composer = memo(function Composer(props: ComposerProps): React.JSX.Element {
   const {
-    input, session, model, running, askingTrust, compacting, contextTokens, archived, pending, scope, botChat,
+    input, session, model, running, askingTrust, compacting, contextTokens, archived, pending, scope, botChat, onAgentRefused,
     draft, onDraft, onCancel, onModel, permissionMode, onMode, sandboxMode, onSandbox, attachments, onAttach, onRemoveAttachment, staged, onRemoveStaged, onPreview, onPeek,
     interjected, queued, queuePaused, onResumeQueued, onRemoveQueued, refusal, onDismissRefusal, backendReady, onSetup, onCheckBackend, onDiagnostics,
     canAttach = true, footer, notice, loops, starting = false, summonable = NO_BOTS,
@@ -671,7 +673,7 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
             {onMode && <SpendLimit key={`limit-${session}`} session={session} running={running} pending={pending} />}
             <SessionControlsMenu key={`controls-${session}`} permissionMode={permissionMode} onPermissionMode={onMode}
               sandboxMode={sandboxMode} onSandboxMode={onSandbox} />
-            {!botChat && <AgentPicker key={`agent-${session}`} session={session} askingTrust={askingTrust} running={running} />}
+            {!botChat && <AgentPicker key={`agent-${session}`} session={session} askingTrust={askingTrust} running={running} onRefused={onAgentRefused} />}
             <VariantPicker key={`variant-${session}`} session={session} model={model} running={running} />
             <ModelPicker compact session={session} scope={scope} key={session} model={model} disabled={running} onChoose={onModel} />
             <IconButton icon={running ? 'stop-circle' : 'arrow-up'} label={running ? 'Stop' : 'Send'}

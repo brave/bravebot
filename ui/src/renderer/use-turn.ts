@@ -42,6 +42,16 @@ export interface TurnInputs {
   goal: (handle: string, argument: string, staged: Staged[]) => Promise<void>
 }
 
+/**
+ * The card for a send that failed. One the chat's agent refused is the bridge's sentence with its code
+ * as the category, so the card is titled from the code and never from the words.
+ */
+export function sendFailed(error: unknown): t.Entry {
+  return error instanceof RequestFailed && (error.code === 'agent_missing' || error.code === 'agent_model_unusable')
+    ? t.errored(error.reason, error.code)
+    : t.errored(String(error))
+}
+
 /** Sending, queueing, interjecting and cancelling turns, and answering what a turn asks. */
 export function useTurn({ handleRef, openedLives, updateSession, setLive, setProblem, setUnconfigured, refreshLives, live, livesRevision, backendReady, draft, setDraft, dequeuing, goal }: TurnInputs) {
   const answeringTrust = useRef(false)
@@ -220,7 +230,7 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
         old
           ? {
               ...old,
-              entries: [...old.entries, t.errored(String(error))],
+              entries: [...old.entries, sendFailed(error)],
               queuePaused: true,
               running: false,
               // Nothing was sent, so this prompt is in no conversation and there is no ordinal

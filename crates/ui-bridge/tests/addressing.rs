@@ -1028,11 +1028,9 @@ fn a_session_started_under_a_definition_runs_its_turns_here_under_it() {
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0]["definition"], "harbour");
     assert_eq!(told[0]["source"], "recorded");
-    assert!(
-        told[0]["notice"]
-            .as_str()
-            .is_some_and(|notice| notice.contains("every turn is addressed to harbour")),
-        "{told:?}"
+    assert_eq!(
+        told[0]["notice"],
+        "Every turn runs under harbour. Type @ and a name to use another agent for one turn."
     );
 
     let own = window.turn(json!({"prompt": "DESKTOP-TURN"}));
@@ -1126,12 +1124,9 @@ fn a_recorded_definition_that_is_gone_is_reported_and_no_longer_recorded() {
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0]["definition"], Value::Null);
     assert_eq!(told[0]["source"], Value::Null);
-    assert!(
-        told[0]["notice"]
-            .as_str()
-            .is_some_and(|notice| notice.contains("started under deleted-since")
-                && notice.contains("the narrowing is gone")),
-        "{told:?}"
+    assert_eq!(
+        told[0]["notice"],
+        "The agent deleted-since no longer exists, so this chat runs without an agent."
     );
 
     window.turn(json!({"prompt": "LATER-TURN"}));
@@ -1143,6 +1138,10 @@ fn a_recorded_definition_that_is_gone_is_reported_and_no_longer_recorded() {
     );
     assert_eq!(recorded_agent(&scratch, &id), Value::Null);
 }
+
+/// The sentence for a definition whose model is for a service no provider block configures.
+const UNUSABLE: &str = "harbour uses ollama/some-model, and no provider named ollama is set up. \
+                        Pick another agent or add the provider in Settings.";
 
 /// ADDRESS-11: a recorded definition whose model cannot be used refuses the turn and sends nothing,
 /// since going on would substitute the session's model. The record keeps the name, and the next
@@ -1167,12 +1166,11 @@ fn a_recorded_definition_whose_model_cannot_be_used_refuses_the_turn_until_it_is
         "turn.send",
         message_ids::with_fresh(json!({"session": session, "prompt": "REFUSED-TURN"})),
     );
-    assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
-    let said = refused["error"]["message"].as_str().unwrap_or_default();
-    assert!(
-        said.contains("harbour") && said.contains("ollama"),
+    assert_eq!(
+        refused["error"]["code"], "agent_model_unusable",
         "{refused}"
     );
+    assert_eq!(refused["error"]["message"], UNUSABLE, "{refused}");
     assert!(
         requests(&received).is_empty(),
         "a refused turn asked the model"
@@ -1274,12 +1272,11 @@ fn a_fresh_chat_works_under_the_agent_setting() {
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0]["definition"], "harbour");
     assert_eq!(told[0]["source"], "setting");
-    assert!(
-        told[0]["notice"].as_str().is_some_and(|notice| {
-            notice.contains("every turn is addressed to harbour")
-                && notice.contains("the agent setting")
-        }),
-        "{told:?}"
+    // The window has no `--agent` and no `/agent`, so its sentence names its own controls.
+    assert_eq!(
+        told[0]["notice"],
+        "Every turn runs under harbour, chosen by the agent setting. Type @ and a name to use another \
+         agent for one turn, or pick one in the message box before a new chat's first turn."
     );
     assert_eq!(recorded_agent(&scratch, &id), "harbour");
 
@@ -1388,11 +1385,9 @@ fn an_agent_setting_naming_nothing_is_said_and_the_chat_goes_on() {
     let told = window.told_of_agent();
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0]["definition"], Value::Null);
-    assert!(
-        told[0]["notice"]
-            .as_str()
-            .is_some_and(|notice| notice.contains("misspelled") && notice.contains("setting")),
-        "{told:?}"
+    assert_eq!(
+        told[0]["notice"],
+        "The agent misspelled, named by the agent setting, does not exist, so this chat runs without an agent."
     );
 
     window.turn(json!({"prompt": "SECOND-TURN"}));
@@ -1424,12 +1419,11 @@ fn an_agent_setting_whose_definitions_model_cannot_be_used_refuses_the_turn() {
         "turn.send",
         message_ids::with_fresh(json!({"session": session, "prompt": "REFUSED-TURN"})),
     );
-    assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
-    let said = refused["error"]["message"].as_str().unwrap_or_default();
-    assert!(
-        said.contains("harbour") && said.contains("ollama"),
+    assert_eq!(
+        refused["error"]["code"], "agent_model_unusable",
         "{refused}"
     );
+    assert_eq!(refused["error"]["message"], UNUSABLE, "{refused}");
     assert!(
         requests(&received).is_empty(),
         "a refused turn asked the model"
@@ -1577,10 +1571,9 @@ fn a_picked_definition_runs_every_turn_and_is_recorded() {
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0]["definition"], "harbour");
     assert_eq!(told[0]["source"], "chosen");
-    let notice = told[0]["notice"].as_str().unwrap_or_default();
-    assert!(
-        notice.contains("every turn is addressed to harbour") && !notice.contains("setting"),
-        "{told:?}"
+    assert_eq!(
+        told[0]["notice"],
+        "Every turn runs under harbour. Type @ and a name to use another agent for one turn."
     );
     window.turn(json!({"prompt": "SECOND-TURN"}));
     first_tick(&mut window, "TICKED-TURN");
@@ -1712,10 +1705,9 @@ fn a_pick_naming_nothing_is_refused_and_changes_nothing() {
 
     let refused = window.agent(json!({"name": "misspelled"}));
     assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
-    let said = refused["error"]["message"].as_str().unwrap_or_default();
-    assert!(
-        said.contains("misspelled") && said.contains("harbour"),
-        "{refused}"
+    assert_eq!(
+        refused["error"]["message"],
+        "The agent misspelled no longer exists. Pick another agent."
     );
     for name in [json!(""), json!(3), json!(["harbour"])] {
         let refused = window.agent(json!({"name": name}));
@@ -1758,9 +1750,15 @@ fn a_picked_definition_that_cannot_be_used_refuses_the_turn_until_it_is_fixed() 
             "turn.send",
             message_ids::with_fresh(json!({"session": session, "prompt": "REFUSED-TURN"})),
         );
-        assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
-        let said = refused["error"]["message"].as_str().unwrap_or_default();
-        assert!(said.contains("harbour"), "{refused}");
+        let (code, message) = match model {
+            None => (
+                "agent_missing",
+                "The agent harbour no longer exists. Pick another agent.",
+            ),
+            Some(_) => ("agent_model_unusable", UNUSABLE),
+        };
+        assert_eq!(refused["error"]["code"], code, "{refused}");
+        assert_eq!(refused["error"]["message"], message, "{refused}");
         assert!(
             requests(&received).is_empty(),
             "a refused turn asked the model"

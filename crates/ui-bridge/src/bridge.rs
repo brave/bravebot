@@ -5646,9 +5646,9 @@ fn resolved_definitions(
     ))
 }
 
-/// Refuse `name` where it is not among the definitions a turn in `open` would resolve now, in the
-/// terminal's words for an unknown `--agent`. A definition whose model cannot be used is not refused
-/// here: the turn refuses it, so the person may fix the file first (ADDRESS-11).
+/// Refuse `name` where it is not among the definitions a turn in `open` would resolve now. A
+/// definition whose model cannot be used is not refused here: the turn refuses it, so the person may
+/// fix the file first (ADDRESS-11).
 fn refuse_unresolved(
     open: &Open,
     settings: &Settings,
@@ -5660,7 +5660,7 @@ fn refuse_unresolved(
         .lock()
         .map_err(|_| Failure::new(ErrorCode::Internal, "session state is poisoned"))?;
     let definitions = resolved_definitions(open, settings, &state)?;
-    match bravebot_agent::standing_definition::definition_named(config, &definitions, name) {
+    match crate::standing::named_for_window(config, &definitions, name) {
         Err(Unusable::Missing(why)) => Err(Failure::bad_request(why)),
         Ok(_) | Err(Unusable::Refused(_)) => Ok(()),
     }
@@ -5696,11 +5696,9 @@ fn settle_standing(
     } else {
         Definitions::default()
     };
-    standing
-        .settle(configured, |name| {
-            bravebot_agent::standing_definition::definition_named(config, &definitions, name)
-        })
-        .map_err(Failure::bad_request)
+    standing.settle(configured, |name| {
+        crate::standing::named_for_window(config, &definitions, name)
+    })
 }
 
 /// `session_workspace` for a request answered while a turn may be running, which never waits for

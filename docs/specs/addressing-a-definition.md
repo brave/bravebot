@@ -191,7 +191,8 @@ The desktop composer also has an agent control, which picks a definition for eve
 the `agent` setting's definition, the one the record names, or "No agent" under it. Where a pick was
 made before the control read the chat, the row says only that it is what the chat uses without a
 pick. The other rows are the definitions `session.agent` offers, whose names are slugs. Picking
-Default drops the pick. What the bridge refuses is said beside the control. While a turn runs and
+Default drops the pick. What the bridge refuses is said in the window's error toast, and the list is
+read again, so a name that is gone leaves it. While a turn runs and
 after the first turn the control is the definition's name alone, with nothing to press, and a chat
 that went on with no definition shows none. A bot's chat has no control, because it runs under the
 bot's definition ([MEMORY-10](definition-memory.md#MEMORY-10)).
@@ -217,7 +218,7 @@ it already addresses the definition.
 `verified-by: bravebot_tui::app::tests::summoning::a_second_definition_picked_replaces_the_first_and_only_it_is_sent`
 `verified-by: bravebot_tui::app::tests::summoning::shift_enter_on_a_picked_definition_starts_a_line_and_keeps_the_pick`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds stageDefinition to replacing the half-typed word with the marker the bridge's row carries, which bravebot_mentions::marker builds and bravebot_mentions does not read as an @ name, a second definition pick to replacing the first, a bot pick and a definition pick to replacing each other, and addressOf to being null once the marker is deleted; ui/scripts/mentions.test.mjs holds a definition row's kind and description to reaching the composer's offer; make check-ui runs both)`
-`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/agent-picker.test.mjs holds the composer's agent control to a Default row and one row per offered name before the first turn, to the name with nothing to press while a turn runs and after it, to showing a refusal, and to the composer drawing it only in a chat that is no bot's; make check-ui runs it)`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/agent-picker.test.mjs holds the composer's agent control to a Default row and one row per offered name before the first turn, to the name with nothing to press while a turn runs and after it, to passing a refusal to the window's toast and reading the list again, and to the composer drawing it only in a chat that is no bot's; make check-ui runs it)`
 
 <a id="ADDRESS-3"></a>
 ### ADDRESS-3: only a line a person typed into the box, or the command line that started the session
@@ -278,6 +279,12 @@ The main process forwards only `session` and `name` from a window's request. In 
 conversation, and for a session it knows no folder for, it refuses a pick or a dropped pick before
 asking the bridge.
 
+The window's sentences for these are its own, because the terminal's name `--agent` and `/agent`,
+which the window does not have. A name that matches nothing is said with that name and without the
+list of the others, which the agent control shows. A turn refused for a missing pick has the code
+`agent_missing`, and one refused for a model that cannot be used has `agent_model_unusable`. The
+window titles its card from the code and shows the sentence as it arrived.
+
 [MEMORY-10](definition-memory.md#MEMORY-10) adds a second source: a
 turn in a desktop bot's conversation addresses that bot's definition. The name comes from the
 conversation a person opened rather than from a line, and nothing a turn produced chooses it, so
@@ -318,7 +325,7 @@ starts.
 `verified-by: bravebot_ui_bridge::addressing::a_recorded_definition_that_is_gone_is_reported_and_no_longer_recorded`
 `verified-by: bravebot_ui_bridge::addressing::a_recorded_definition_whose_model_cannot_be_used_refuses_the_turn_until_it_is_fixed`
 `verified-by: bravebot_ui_bridge::addressing::a_bots_definition_wins_over_the_recorded_one_and_is_not_recorded`
-`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds the window's reducer to adding a session.agent event's notice to the transcript as a note; make check-ui runs it)`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds the window's reducer to adding a session.agent event's notice to the transcript as a note, a warning where the definition is gone; ui/scripts/agent-picker.test.mjs holds a turn refused with agent_missing or agent_model_unusable to a card titled from the code, with the bridge's sentence and the actions that fix it; make check-ui runs both)`
 `verified-by: bravebot_ui_bridge::addressing::a_picked_definition_runs_every_turn_and_is_recorded`
 `verified-by: bravebot_ui_bridge::addressing::a_pick_on_a_reopened_chat_replaces_the_recorded_definition`
 `verified-by: bravebot_ui_bridge::addressing::a_pick_after_the_first_turn_is_refused`

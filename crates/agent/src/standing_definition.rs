@@ -1,8 +1,9 @@
 //! Which definition a session or a run works under: the rule every front end shares.
 
-use bravebot_config::Config;
+use bravebot_config::{Config, ModelRefusal};
 use bravebot_core::delegate::Definitions;
 use bravebot_i18n::t;
+use std::path::{Path, PathBuf};
 
 /// The definition a person's `/agent` line named, and the model its turn will ask for.
 ///
@@ -129,37 +130,28 @@ pub fn definition_named(
             names = definitions.names().join(", ")
         )));
     };
-    // The machine-level layer first: a model this machine does not request is refused whatever the
-    // credentials for it are, and asking about a sign-in would send somebody to fix the wrong thing
-    // (BACKEND-48).
     if let Some(written) = definition.model()
-        && let Some((file, why)) = config.model_refused(written)
+        && let Some(problem) = model_problem(config, written)
     {
-        return Err(Unusable::Refused(t!(
-            delegate_model_refused,
-            definition = name,
-            model = written,
-            reason = crate::backend::refusal_reason(file, why)
-        )));
-    }
-    if let Some(written) = definition.model()
-        && let Some(id) = config.unconfigured_service(&config.model_named(written))
-    {
-        return Err(Unusable::Refused(t!(
-            delegate_model_unconfigured,
-            definition = name,
-            model = written,
-            id = id
-        )));
-    }
-    if let Some(written) = definition.model()
-        && crate::backend::Backend::needs_sign_in(config, &config.model_named(written))
-    {
-        return Err(Unusable::Refused(t!(
-            delegate_model_needs_sign_in,
-            definition = name,
-            model = written
-        )));
+        return Err(Unusable::Refused(match problem {
+            ModelProblem::NotRequested { file, why } => t!(
+                delegate_model_refused,
+                definition = name,
+                model = written,
+                reason = crate::backend::refusal_reason(file.as_deref(), why)
+            ),
+            ModelProblem::Unconfigured { id } => t!(
+                delegate_model_unconfigured,
+                definition = name,
+                model = written,
+                id = id
+            ),
+            ModelProblem::NeedsSignIn => t!(
+                delegate_model_needs_sign_in,
+                definition = name,
+                model = written
+            ),
+        }));
     }
     Ok(Addressed {
         name: name.to_string(),
@@ -167,6 +159,38 @@ pub fn definition_named(
             .model()
             .map(|written| config.model_named(written)),
     })
+}
+
+/// Why the model a definition names cannot be used, for a front end to say in its own words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelProblem {
+    /// This machine does not request it. `file` is the managed file that says so, where one does.
+    NotRequested {
+        file: Option<PathBuf>,
+        why: ModelRefusal,
+    },
+    /// It is written for the service `id`, which no provider block configures.
+    Unconfigured { id: String },
+    /// Its service needs a sign-in first.
+    NeedsSignIn,
+}
+
+/// What stops the model `written` in a definition from being used, where something does.
+pub fn model_problem(config: &Config, written: &str) -> Option<ModelProblem> {
+    // The machine-level layer first: a model this machine does not request is refused whatever the
+    // credentials for it are, and asking about a sign-in would send somebody to fix the wrong thing
+    // (BACKEND-48).
+    if let Some((file, why)) = config.model_refused(written) {
+        return Some(ModelProblem::NotRequested {
+            file: file.map(Path::to_path_buf),
+            why,
+        });
+    }
+    let named = config.model_named(written);
+    if let Some(id) = config.unconfigured_service(&named) {
+        return Some(ModelProblem::Unconfigured { id: id.to_string() });
+    }
+    crate::backend::Backend::needs_sign_in(config, &named).then_some(ModelProblem::NeedsSignIn)
 }
 
 #[cfg(test)]

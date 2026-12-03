@@ -1400,6 +1400,8 @@ unknown `session` is `no_such_session`.
 | `no_home` | `~/.bravebot` could not be located or created |
 | `state_unusable` | a file in `~/.bravebot` exists and cannot be used, or another program holds its lock; `message` names the file |
 | `config` | `Config::from_env` failed; `message` carries the detail |
+| `agent_missing` | `turn.send` was refused because the agent picked for the chat no longer exists; `message` is the sentence to show (ADDRESS-3) |
+| `agent_model_unusable` | `turn.send` was refused because the model of the chat's agent cannot be used; `message` is the sentence to show (ADDRESS-11) |
 | `internal` | a bug; `message` is for a report, not for a user |
 
 ---

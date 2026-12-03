@@ -69,11 +69,16 @@ try {
   await option('ledger').waitFor()
   unlinkSync(join(home, '.bravebot/agents/ledger.md'))
   await option('ledger').click()
-  const refused = page.locator('[data-test="agent-refused"]')
+  const refused = page.locator('[data-test="problem-toast"]')
   await refused.waitFor()
-  assert.match(await refused.innerText(), /^there is no definition called ledger/, 'the bridge’s sentence, with no code in front of it')
+  assert.equal(await refused.locator('.problem-text').innerText(), 'The agent ledger no longer exists. Pick another agent.')
+  assert.equal(await refused.getAttribute('role'), 'alert')
   await agentIs('')
+  await option('ledger').waitFor({ state: 'detached' })
+  const toastBox = await refused.boundingBox()
+  assert.ok(toastBox.y + toastBox.height <= (await page.locator('.composer-box').boundingBox()).y, 'the toast does not cover the composer')
   await shoot('refused')
+  await refused.getByRole('button', { name: 'Dismiss' }).click()
 
   // ---- a pick runs every turn, and is fixed after the first --------------------------------------
   await trigger().click()
@@ -81,6 +86,7 @@ try {
   await agentIs('lantern')
   await refused.waitFor({ state: 'detached' })
   await shoot('picked')
+  assert.ok(await page.locator('.agent-menu-divider').count() === 1, 'a divider sets Default apart')
 
   const send = async (text) => {
     const before = rounds.length
@@ -100,21 +106,158 @@ try {
     assert.equal(await fixed.getAttribute('data-agent'), 'lantern')
     assert.equal(await trigger().count(), 0, 'nothing is left to press')
   }
+  const note = page.locator('[data-test="agent-note"]')
+  const labels = page.locator('[data-test="address-label"]')
+  // The note's icon, the chip's icon and the reply's words start on one edge, and the note stands
+  // clear of the chip under it.
+  const oneEdge = async () => {
+    const left = async (locator) => (await locator.boundingBox()).x
+    const text = await left(page.locator('.bubble.assistant p').first())
+    for (const icon of [note.locator('leo-icon'), labels.first().locator('leo-icon')]) {
+      assert.ok(Math.abs(await left(icon) - text) < 1, `an icon is at ${await left(icon)} and the reply at ${text}`)
+    }
+    const above = await note.boundingBox()
+    const gap = (await labels.first().boundingBox()).y - above.y - above.height
+    assert.ok(gap >= 12, `${gap}px between the note and the chip`)
+  }
+  // The icon sits on the first line of the note, however many there are.
+  const onFirstLine = async () => {
+    const [icon, words] = [await note.locator('leo-icon').boundingBox(), await note.locator('span').boundingBox()]
+    assert.ok(Math.abs(icon.y - words.y) <= 2, `the icon is at ${icon.y} and the words at ${words.y}`)
+  }
+  assert.equal(await note.innerText(), 'Every turn runs under lantern. Type @ and a name to use another agent for one turn.')
+  assert.equal(await labels.count(), 2, 'each standing reply has its chip')
+  await oneEdge()
+  await onFirstLine()
   await shoot('fixed')
+  // At rest the fixed name is no stronger than the model beside it, and its tooltip says why it is fixed.
+  await fixed.hover()
+  await page.locator('.tooltip-text').filter({ hasText: 'Agent for this chat, set at the first turn' }).waitFor({ timeout: 5000 })
+  await shoot('fixed-tooltip')
+  assert.deepEqual(errors, [])
+  await app.close()
+
+  const settingsFile = join(home, '.bravebot/settings.json')
+  const setAgent = (agent) => writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(readFileSync(settingsFile, 'utf8')), agent }))
+  const answered = async (timeout = 2000) => {
+    const asked = trustQuestion(page)
+    await asked.waitFor({ timeout }).catch(() => undefined)
+    if (!(await asked.isVisible())) return
+    await approveTrust(asked)
+    await asked.waitFor({ state: 'hidden' })
+  }
+  const relaunch = async () => {
+    ;({ app, page, errors } = await launchWorld({ profile, env, viewport: { width: 1440, height: 900 } }))
+  }
+  const newChat = async () => {
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click()
+    await answered()
+    await page.locator(COMPOSER_INPUT).waitFor()
+  }
+  const reopen = async () => {
+    await page.locator('.session').filter({ hasText: 'light the porch' }).first().click()
+    await answered()
+    await page.locator('.bubble.assistant').first().waitFor()
+  }
+  const at = (selector) => page.locator(`[data-test="${selector}"]`)
+
+  // ---- a chat reopened under its recorded agent is settled, fixed and labelled --------------------
+  await relaunch()
+  await reopen()
+  await agentIs('lantern')
+  assert.equal(await at('address-label').count(), 2, 'reopened standing replies have their chips')
+  await send('and the stairs')
+  await at('agent-fixed').waitFor()
+  assert.equal(await at('agent-fixed').getAttribute('data-agent'), 'lantern')
+  assert.equal(await at('agent-note').innerText(), 'Every turn runs under lantern. Type @ and a name to use another agent for one turn.')
+  assert.equal(await at('address-label').count(), 3)
+  await page.locator('.entries').hover()
+  await shoot('recorded')
+  await app.close()
+
+  // ---- a recorded agent that is gone is a warning of one sentence ---------------------------------
+  unlinkSync(join(home, '.bravebot/agents/lantern.md'))
+  await relaunch()
+  await reopen()
+  await send('and the cellar')
+  await at('agent-note').waitFor()
+  assert.equal(await at('agent-note').innerText(), 'The agent lantern no longer exists, so this chat runs without an agent.')
+  assert.equal(await at('agent-note').locator('leo-icon').getAttribute('name'), 'warning-triangle-outline')
+  assert.equal(await at('agent-note').evaluate((node) => getComputedStyle(node).fontStyle), 'normal')
+  assert.equal(await at('agent-fixed').count(), 0, 'a chat with no agent shows none')
+  await shoot('recorded-gone')
+
+  // ---- so is a name in the setting that does not exist --------------------------------------------
+  define('lantern', PURPOSE)
+  setAgent('removed-agent')
+  await newChat()
+  await send('light the attic')
+  await at('agent-note').waitFor()
+  assert.equal(await at('agent-note').innerText(), 'The agent removed-agent, named by the agent setting, does not exist, so this chat runs without an agent.')
+  await shoot('setting-gone')
+
+  // ---- a chat the setting settles says so in the note and in Session Status -----------------------
+  setAgent('lantern')
+  await newChat()
+  await agentIs('lantern')
+  await send('light the shed')
+  await at('agent-fixed').waitFor()
+  assert.equal(await at('address-label').count(), 1)
+  assert.match(await at('agent-note').innerText(), /^Every turn runs under lantern, chosen by the agent setting\. Type @/)
+  await shoot('setting-chose')
+  await page.setViewportSize({ width: 900, height: 560 })
+  await shoot('setting-chose-minimum')
+  {
+    const [icon, words] = [await at('agent-note').locator('leo-icon').boundingBox(), await at('agent-note').locator('span').boundingBox()]
+    assert.ok(words.height > 24, 'the note wraps here')
+    assert.ok(Math.abs(icon.y - words.y) <= 2, 'the icon stays on the first line of a note that wraps')
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await app.evaluate(({ Menu }) => { Menu.getApplicationMenu().getMenuItemById('session.status').click() })
+  const status = page.getByRole('dialog', { name: 'Session status', exact: true })
+  await status.waitFor()
+  assert.match(await status.innerText(), /lantern · every turn, chosen by the agent setting/)
+  await shoot('status')
+  await page.keyboard.press('Escape')
+
+  // ---- an agent whose model cannot be used refuses the turn, and the card says how to fix it -------
+  writeFileSync(join(home, '.bravebot/agents/lantern.md'), `---\nname: lantern\ndescription: Keeps the lantern.\nkind: reader\nmodel: ollama/some-model\n---\n\n${PURPOSE}\n`)
+  define('ledger', 'You are ledger.')
+  await newChat()
+  await agentIs('lantern')
+  const asked = rounds.length
+  await page.locator(COMPOSER_INPUT).fill('light the well')
+  await page.locator(COMPOSER_SEND).click()
+  const card = at('error-card')
+  await card.waitFor()
+  assert.equal(rounds.length, asked, 'nothing was sent')
+  const said = await card.innerText()
+  assert.match(said, /The agent’s model cannot be used/)
+  assert.match(said, /lantern uses ollama\/some-model, and no provider named ollama is set up\. Pick another agent or add the provider in Settings\./)
+  assert.doesNotMatch(said, /bad_request|Error:|Draft continuation|Choose another model|Technical details/)
+  await agentIs('lantern')
+  await shoot('model-refused')
+  await at('error-agent').click()
+  await option('ledger').waitFor()
+  await shoot('model-refused-menu')
+  await page.keyboard.press('Escape')
+  await at('error-settings').click()
+  await at('settings-view').waitFor()
+  await shoot('model-refused-settings')
+  await at('settings-back').click()
+  // Picking another agent lets the same chat go on.
+  await trigger().click()
+  await option('ledger').click()
+  await agentIs('ledger')
+  assert.ok((await send('light the well')).includes('You are ledger.'))
+  assert.equal(await at('agent-fixed').getAttribute('data-agent'), 'ledger')
+  define('lantern', PURPOSE)
   assert.deepEqual(errors, [])
   await app.close()
 
   // ---- the Default row of a new chat names the setting's agent ------------------------------------
-  const settingsFile = join(home, '.bravebot/settings.json')
-  writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(readFileSync(settingsFile, 'utf8')), agent: 'lantern' }))
-  ;({ app, page, errors } = await launchWorld({ profile, env, viewport: { width: 1440, height: 900 } }))
-  await page.getByRole('button', { name: 'New chat', exact: true }).first().click()
-  const question = trustQuestion(page)
-  await question.waitFor({ timeout: 2000 }).catch(() => undefined)
-  if (await question.isVisible()) {
-    await approveTrust(question)
-    await question.waitFor({ state: 'hidden' })
-  }
+  await relaunch()
+  await newChat()
   await agentIs('lantern')
   await trigger().click()
   await page.locator('[data-test="agent-default"]').waitFor()
@@ -125,12 +268,7 @@ try {
   // ---- a bot's chat has no control, before its first turn or after it ------------------------------
   await page.evaluate(() => window.bravebot.writeBot({ name: 'Harbour', purpose: 'Answer every message.' }))
   await page.reload()
-  const answerTrust = async () => {
-    await question.waitFor({ timeout: 1000 }).catch(() => undefined)
-    if (!(await question.isVisible())) return
-    await approveTrust(question)
-    await question.waitFor({ state: 'hidden' })
-  }
+  const answerTrust = () => answered(1000)
   await page.locator('[data-test="sidebar-tabs"] [role="option"]').nth(1).click()
   await answerTrust()
   await page.locator('.bot').filter({ has: page.locator('.bot-name:text-is("Harbour")') }).locator(BOT_OPEN_BUTTON).click()

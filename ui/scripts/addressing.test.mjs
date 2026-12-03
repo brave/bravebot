@@ -32,8 +32,8 @@ const fileRow = (path) => ({ path, shownPath: path, written: path, directory: fa
 
 test("a session.agent event adds the bridge's notice to the transcript as a note", () => {
   for (const [definition, source, notice] of [
-    ['lantern', 'recorded', 'every turn is addressed to lantern'],
-    [null, null, 'started under lantern, and the narrowing is gone\nthere is no definition called lantern'],
+    ['lantern', 'recorded', 'Every turn runs under lantern. Type @ and a name to use another agent for one turn.'],
+    [null, null, 'The agent lantern no longer exists, so this chat runs without an agent.'],
   ]) {
     const earlier = { kind: 'user', id: 'u-1', text: 'look again' }
     let live = { handle: SESSION, entries: [earlier], turns: {}, running: true }
@@ -42,6 +42,7 @@ test("a session.agent event adds the bridge's notice to the transcript as a note
     assert.equal(live.entries[0], earlier)
     assert.equal(live.entries[1].kind, 'narration')
     assert.equal(live.entries[1].text, notice)
+    assert.equal(live.entries[1].agent, definition === null ? 'gone' : 'standing', 'a loss is drawn as a warning')
     assert.equal(live.running, true)
   }
 })

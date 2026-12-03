@@ -356,13 +356,15 @@
   height: var(--hit);
   padding: 0 var(--leo-spacing-m);
   border-radius: var(--radius-control);
-  font: var(--type-meta);
-  color: var(--ink-secondary);
-  --leo-icon-color: var(--ink-secondary);
+  font: var(--type-meta-strong);
+  color: var(--ink-tertiary);
+  --leo-icon-color: var(--ink-tertiary);
   --leo-icon-size: var(--icon-control);
 }
 .agent-fixed:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
-.agent-refused, .variant-refused {
+/* Default on one side, the agents that replace it on the other. */
+.agent-menu-divider { height: 1px; background: var(--border-hairline); }
+.variant-refused {
   position: absolute;
   inset-inline-end: 0;
   bottom: calc(100% + var(--leo-spacing-s));

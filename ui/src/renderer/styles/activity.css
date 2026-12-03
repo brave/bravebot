@@ -229,8 +229,14 @@
 .narration leo-icon,
 .attached leo-icon,
 .watch-turn leo-icon { flex: none; align-self: center; }
-/* Line breaks are kept: a manifest run narrates its goal and its plan as several lines. */
-.narration { font-style: italic; white-space: pre-wrap; }
+/* Line breaks are kept: a manifest run narrates its goal and its plan as several lines. The icon
+   sits on the first of them. */
+.narration { align-items: flex-start; font-style: italic; white-space: pre-wrap; }
+.narration leo-icon { align-self: flex-start; }
+/* The agent a chat runs under, or that the one it named is gone: the icon on the reading column's
+   left edge, and 12px to the reply's label under it. A loss is a warning. */
+.agent-note { padding-inline: 0; margin-bottom: calc(var(--leo-spacing-l) - var(--part-gap)); }
+.agent-note.gone { font-style: normal; color: var(--ink-secondary); --leo-icon-color: var(--status-warning); }
 /* A refusal says so in the status ink, and the text says what was refused, so colour is not alone. */
 .narration.refused { color: var(--status-error-ink); --leo-icon-color: var(--status-error); }
 /* A command a notice names is code, in the code type role like the rest of the window's code. */
