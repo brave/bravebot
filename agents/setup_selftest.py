@@ -289,8 +289,18 @@ class LinkedDiscoveryDirectory(unittest.TestCase):
                                  "a link or a file was made, or a file removed, outside the checkout")
                 self.assertTrue((root / ".agents" / "skills" / "demo").is_symlink(),
                                 "a discovery directory inside the checkout was not linked")
+                # What unlink would remove if it followed the links: a generated file under the name
+                # a definition writes, and a link into agents/ under the name a skill is linked as.
+                written = outside / "alpha.toml"
+                written.write_text(setup._GENERATED.format(source="agents/agents/alpha.md") + "\n",
+                                   encoding="utf-8")
+                pointing = outside / "skills" / "demo"
+                pointing.parent.mkdir()
+                pointing.symlink_to(root / "agents" / "skills" / "demo")
                 setup.unlink(None)
-                self.assertTrue(generated.exists(), "unlink removed a file outside the checkout")
+                self.assertTrue(generated.exists(), "unlink removed a stale file outside the checkout")
+                self.assertTrue(written.exists(), "unlink removed a generated file outside the checkout")
+                self.assertTrue(pointing.is_symlink(), "unlink removed a link outside the checkout")
 
 
 class CheckedIn(unittest.TestCase):
