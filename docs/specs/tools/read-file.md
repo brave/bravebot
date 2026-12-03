@@ -45,7 +45,7 @@ bytes at another.
 Reads cap at 2000 lines, 2000 characters per line and 100,000 characters per page, report the range
 returned, and give the offset to continue from. The line cap is where it and the page cap meet for
 source code, so the page cap is the one that ends a page, and a file of a few thousand lines is read
-in two or three pages rather than ten. The page cap counts characters, a newline after each
+in two or three pages. The page cap counts characters, a newline after each
 line included, and ends the page at the last whole line that fits, so a few long lines cannot fill
 the context. A page always holds at least one line. The offset to continue from is worded as it is
 for the line cap, and a read the planner may not see reports only its size
