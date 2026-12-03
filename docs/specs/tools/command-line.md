@@ -684,6 +684,11 @@ parsing this road exists to avoid. An option that takes a value says so, and its
 whether it is attached or is the next word, so it is never counted as an operand. An option is
 listed only where the GNU and the BSD implementation both give it a value or both do not: where one
 makes the value optional, a separate word after it is the value to one and an operand to the other.
+Such an option may be listed with the fixed words it takes, read only attached with `=`: `grep`'s
+`--color` and `--colour` with `never`, `always` or `auto`, which set how a match is drawn. An option
+that supplies the instruction in place of the first operands says so too: with `grep -e PATTERN` or
+`--regexp=PATTERN` no operand is the pattern, so every operand is a path the call reads. Inside a
+bundle such as `-ie` where its value sits would be a guess, and the call proves nothing.
 
 **An option written after an operand proves nothing.** GNU reads it as an option, while BSD `head`,
 `tail`, `wc` and `cut`, and GNU with `POSIXLY_CORRECT` set, stop reading options at the first
@@ -827,7 +832,8 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::an_option_bundled_with_others_is_still_looked_up`
 `verified-by: bravebot_core::pure::an_excluded_option_is_refused`
 `verified-by: bravebot_core::pure::no_option_is_both_listed_and_excluded`
-`verified-by: bravebot_core::pure::a_flag_that_supplies_the_pattern_proves_nothing`
+`verified-by: bravebot_core::pure::a_flag_that_supplies_the_pattern_makes_every_operand_a_path`
+`verified-by: bravebot_core::pure::a_colour_option_is_read_only_with_a_listed_word_attached`
 `verified-by: bravebot_core::pure::a_flag_naming_a_file_of_names_proves_nothing`
 `verified-by: bravebot_core::pure::a_word_past_the_end_of_flags_marker_is_an_operand`
 `verified-by: bravebot_core::pure::a_dash_occupies_an_operands_place`

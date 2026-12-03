@@ -185,10 +185,24 @@ pub enum Effect {
     /// Makes the program read each path operand as a tree rather than as one file.
     ///
     /// The paths are the same paths, so the answer is unchanged and the caller's meet is taken over
-    /// whole subtrees. A recursive call naming no path is not recognised: what it walks is then the
-    /// working directory by one implementation's convention and stdin by another's, and the
-    /// difference is the whole of what the label would be taken from.
+    /// whole subtrees. A recursive call naming no path reads what [`Filter::with_no_path`] says,
+    /// with standard input read as the working directory.
     Recursive,
+    /// Takes a value that supplies the instruction in place of the first operands.
+    ///
+    /// `grep -e TODO notes.txt` puts the pattern behind `-e`, so no operand is the pattern and
+    /// every operand is a path: with one given, the entry's [`Filter::operands`] count is zero. The
+    /// value is skipped as [`Effect::Takes`] skips it. Only the value spellings are read, `-e VALUE`,
+    /// `-eVALUE`, `--regexp VALUE` and `--regexp=VALUE`; inside a bundle (`-ie`) where the value sits
+    /// would be a guess, so a bundle holding it is refused.
+    Instruction,
+    /// Takes one of a few fixed words, attached with `=` and never as the next word.
+    ///
+    /// For an option whose value is optional under one implementation: `--color` alone takes no
+    /// value under GNU grep and BSD grep reads `--color=WHEN` only attached, so a separate word
+    /// after it would be the value to one and the pattern to the other. Attached, every word listed
+    /// is a setting of how the output is drawn and names nothing read.
+    Word(&'static [&'static str]),
 }
 
 /// Shorthand for an option that changes nothing about what is read.
@@ -206,6 +220,25 @@ const fn takes(spelling: &'static str) -> Flag {
         effect: Effect::Takes,
     }
 }
+
+/// Shorthand for an option whose value supplies the instruction, as `grep -e` does.
+const fn instruction(spelling: &'static str) -> Flag {
+    Flag {
+        spelling,
+        effect: Effect::Instruction,
+    }
+}
+
+/// Shorthand for an option taking one of `words`, attached with `=`.
+const fn word(spelling: &'static str, words: &'static [&'static str]) -> Flag {
+    Flag {
+        spelling,
+        effect: Effect::Word(words),
+    }
+}
+
+/// When to draw a match in colour: the words GNU and BSD grep both take for `--color`.
+const WHEN: &[&str] = &["never", "always", "auto"];
 
 /// Every program eligible for label pass-through.
 ///
@@ -387,6 +420,14 @@ pub const FILTERS: &[Filter] = &[
             // was read.
             takes("--include"),
             takes("--exclude"),
+            // Supply the pattern, so every operand after them is a path. Given more than once,
+            // each supplies another pattern and reads nothing.
+            instruction("-e"),
+            instruction("--regexp"),
+            // Colour is how a match is drawn. Only the attached spelling is read: a bare --color
+            // takes no value under GNU and none is optional under BSD.
+            word("--color", WHEN),
+            word("--colour", WHEN),
             Flag {
                 spelling: "-r",
                 effect: Effect::Recursive,
@@ -397,12 +438,9 @@ pub const FILTERS: &[Filter] = &[
             },
         ],
         excluded: &[
-            // -e and -f supply the pattern, so the operand count stops saying which operand is the
-            // pattern and which is a path. -f and --exclude-from also name files of patterns that
-            // do not look like file operands: `grep -f ~/.ssh/id_rsa` would read a key in as
-            // patterns while the answer named nothing.
-            "-e",
-            "--regexp",
+            // -f and --exclude-from name files of patterns that do not look like file operands:
+            // `grep -f ~/.ssh/id_rsa` would read a key in as patterns while the answer named
+            // nothing.
             "-f",
             "--file",
             "--exclude-from",
@@ -417,11 +455,6 @@ pub const FILTERS: &[Filter] = &[
             "--directories",
             "-D",
             "--devices",
-            // The value is optional, so neither reading of a bare --color is safe to assume: as an
-            // option taking one it would swallow the pattern, and as one taking none it would
-            // refuse the spelling everybody writes.
-            "--color",
-            "--colour",
             // BSD gives --context an optional value, so a separate word after it is the pattern
             // there and the value under GNU. -C takes a required value under both.
             "--context",
@@ -767,6 +800,8 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
 
     let mut operands: Vec<(usize, &str)> = Vec::new();
     let mut recursing = false;
+    // Whether an option supplied the instruction, so no operand is part of it.
+    let mut instructed = false;
     // Past `--` a word is an operand however it is spelled, which is what the program itself does.
     // Reading `-i` after one as an option would leave a file the program opens out of the answer.
     let mut only_operands_left = false;
@@ -793,16 +828,22 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
             // counted as an operand, which is what would make a call naming no path look like one
             // naming a path.
             Argument::FlagTakingTheNextWord => at += 1,
+            Argument::Instruction => instructed = true,
+            Argument::InstructionInTheNextWord => {
+                instructed = true;
+                at += 1;
+            }
             Argument::Operand => operands.push((index, arg)),
         }
     }
+    let instruction_operands = if instructed { 0 } else { filter.operands };
 
     // The first `operands` of them are part of the instruction, such as grep's pattern or tr's
     // character sets. Beyond that they are paths, except a `-` the entry says names standard input:
     // the caller's meet covers that already, and it is not a file anybody vouched for.
     let paths: Vec<usize> = operands
         .iter()
-        .skip(filter.operands)
+        .skip(instruction_operands)
         .filter(|(_, operand)| !(filter.dash_is_stdin && *operand == "-"))
         .map(|(index, _)| *index)
         .collect();
@@ -816,7 +857,7 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
     // with the directory covers what either reads. A `-` is an operand here although it is left out
     // of the paths, so `grep -r TODO -` takes the branch below and proves nothing.
     let mut working_directory = false;
-    if operands.len() <= filter.operands {
+    if operands.len() <= instruction_operands {
         match (filter.with_no_path, recursing) {
             (WithNoPath::Refused, _) => return None,
             (WithNoPath::WorkingDirectory, _) | (WithNoPath::Stdin, true) => {
@@ -830,7 +871,7 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
     // Counted before a `-` is dropped: `uniq - out` names its output where an input would be.
     if filter
         .most_paths
-        .is_some_and(|most| operands.len().saturating_sub(filter.operands) > most)
+        .is_some_and(|most| operands.len().saturating_sub(instruction_operands) > most)
     {
         return None;
     }
@@ -860,6 +901,10 @@ enum Argument {
     Recursive,
     /// An option whose value is the argument after it.
     FlagTakingTheNextWord,
+    /// An option supplying the instruction, with its value attached.
+    Instruction,
+    /// An option supplying the instruction, whose value is the argument after it.
+    InstructionInTheNextWord,
     /// A word that is not an option.
     Operand,
 }
@@ -887,10 +932,19 @@ fn recognise(filter: &Filter, arg: &str) -> Option<Argument> {
         return match (effect_of(filter, &format!("--{name}"))?, value_attached) {
             (Effect::Takes, true) => Some(Argument::Flag),
             (Effect::Takes, false) => Some(Argument::FlagTakingTheNextWord),
+            (Effect::Instruction, true) => Some(Argument::Instruction),
+            (Effect::Instruction, false) => Some(Argument::InstructionInTheNextWord),
+            // Only a listed word, and only attached: a separate word is the value to one
+            // implementation and an operand to the other.
+            (Effect::Word(words), true) => {
+                let (_, value) = long.split_once('=')?;
+                words.contains(&value).then_some(Argument::Flag)
+            }
             // A value on an option that takes none is a spelling the entry does not describe.
             (_, true) => None,
             (Effect::Plain, false) => Some(Argument::Flag),
             (Effect::Recursive, false) => Some(Argument::Recursive),
+            (Effect::Word(_), false) => None,
         };
     }
 
@@ -904,19 +958,25 @@ fn recognise(filter: &Filter, arg: &str) -> Option<Argument> {
     // The whole spelling first, so an option given its value as the next word is recognised before
     // the reading below gets to it.
     if let Some(effect) = effect_of(filter, arg) {
-        return Some(match effect {
-            Effect::Plain => Argument::Flag,
-            Effect::Recursive => Argument::Recursive,
-            Effect::Takes => Argument::FlagTakingTheNextWord,
-        });
+        return match effect {
+            Effect::Plain => Some(Argument::Flag),
+            Effect::Recursive => Some(Argument::Recursive),
+            Effect::Takes => Some(Argument::FlagTakingTheNextWord),
+            Effect::Instruction => Some(Argument::InstructionInTheNextWord),
+            // No short option takes a fixed word.
+            Effect::Word(_) => None,
+        };
     }
 
     // `-d:` is `-d` with its value attached, which is a reading available only to an option that
-    // takes one.
+    // takes one. `-eTODO` is `-e` with the pattern attached.
     let first = letters.chars().next()?;
-    if letters.chars().count() > 1 && effect_of(filter, &format!("-{first}")) == Some(Effect::Takes)
-    {
-        return Some(Argument::Flag);
+    if letters.chars().count() > 1 {
+        match effect_of(filter, &format!("-{first}")) {
+            Some(Effect::Takes) => return Some(Argument::Flag),
+            Some(Effect::Instruction) => return Some(Argument::Instruction),
+            _ => {}
+        }
     }
 
     // Otherwise every letter is an option of its own. One that takes a value cannot be read here:
@@ -926,7 +986,7 @@ fn recognise(filter: &Filter, arg: &str) -> Option<Argument> {
         match effect_of(filter, &format!("-{letter}"))? {
             Effect::Plain => {}
             Effect::Recursive => found = Argument::Recursive,
-            Effect::Takes => return None,
+            Effect::Takes | Effect::Instruction | Effect::Word(_) => return None,
         }
     }
     Some(found)
@@ -1405,13 +1465,65 @@ mod tests {
         );
     }
 
-    /// `-e` supplies the pattern, so the operand count no longer says which operand is the pattern
-    /// and which is a file. Parsing each option's arity is the race this module refuses to enter.
+    /// `-e` supplies the pattern, so no operand is the pattern and every operand is a path. A
+    /// reading that still took the first operand as the pattern would leave `log.txt` out of the
+    /// answer, and the file grep searches would be read under a proof that never named it. Inside a
+    /// bundle where its value sits would be a guess, so `-ie` proves nothing, and `-f`, which names
+    /// a file of patterns, stays refused.
     #[test]
-    fn a_flag_that_supplies_the_pattern_proves_nothing() {
-        assert_eq!(read_set("grep", &args(&["-e", "error", "log.txt"])), None);
-        assert_eq!(read_set("grep", &args(&["--regexp=error"])), None);
+    fn a_flag_that_supplies_the_pattern_makes_every_operand_a_path() {
+        let log = Some(vec!["log.txt".to_string()]);
+        assert_eq!(read_set("grep", &args(&["-e", "error", "log.txt"])), log);
+        assert_eq!(read_set("grep", &args(&["-eerror", "log.txt"])), log);
+        assert_eq!(
+            read_set("grep", &args(&["--regexp", "error", "log.txt"])),
+            log
+        );
+        assert_eq!(read_set("grep", &args(&["--regexp=error", "log.txt"])), log);
+        assert_eq!(
+            read_set("grep", &args(&["-e", "a", "-e", "b", "log.txt", "x.md"])),
+            Some(vec!["log.txt".to_string(), "x.md".to_string()])
+        );
+        // The pattern can be spelled like an option and is still the pattern.
+        assert_eq!(read_set("grep", &args(&["-e", "-v", "log.txt"])), log);
+        // Named no path, the call reads standard input, or the working directory recursing.
+        assert_eq!(read_set("grep", &args(&["--regexp=error"])), Some(vec![]));
+        assert_eq!(
+            read_set("grep", &args(&["-r", "-e", "error"])),
+            Some(vec![WORKING_DIRECTORY.to_string()])
+        );
         assert_eq!(read_set("grep", &args(&["-ie", "error"])), None);
+        assert_eq!(read_set("grep", &args(&["-e", "a", "-f", "pats"])), None);
+    }
+
+    /// `--color=WHEN` sets how a match is drawn and names nothing read. A bare `--color` takes no
+    /// value under GNU and an optional one under BSD, so the word after it would be the pattern to
+    /// one and the value to the other, and only the attached spellings of the three words both
+    /// take are read.
+    #[test]
+    fn a_colour_option_is_read_only_with_a_listed_word_attached() {
+        for when in ["never", "always", "auto"] {
+            for option in ["--color", "--colour"] {
+                assert_eq!(
+                    read_set(
+                        "grep",
+                        &args(&[&format!("{option}={when}"), "TODO", "a.md"])
+                    ),
+                    Some(vec!["a.md".to_string()]),
+                    "{option}={when}"
+                );
+            }
+        }
+        let calls: &[&[&str]] = &[
+            &["--color", "TODO", "a.md"],
+            &["--color", "never", "TODO", "a.md"],
+            &["--color=", "TODO", "a.md"],
+            &["--color=sometimes", "TODO", "a.md"],
+            &["--colo=never", "TODO", "a.md"],
+        ];
+        for call in calls {
+            assert_eq!(read_set("grep", &args(call)), None, "grep {call:?}");
+        }
     }
 
     /// `--files0-from` names a file holding the names of more, so the files actually read would

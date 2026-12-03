@@ -312,6 +312,9 @@ The audit is per option rather than per program, and an entry lists the options 
 than the ones to reject. A list to reject fails open: `-S` makes BSD `grep` follow every symlink it
 meets while walking, and `grep -A 1 -r TODO` walks the working directory while appearing to name a
 path. An option the entry does not list leaves the step unproven, so the line is asked about as usual.
+`grep -e PATTERN` and `--regexp=PATTERN` are listed: with either, every operand is a file searched.
+`--color` is listed only as `--color=never`, `--color=always` or `--color=auto`, since a bare
+`--color` takes the next word as its value under one implementation and not the other.
 
 BSD and GNU versions of `head`, `tail`, `wc`, `cut` and `grep` read a word after the first operand
 differently: BSD opens it as a file, GNU takes it as an option. A word spelled like an option after an
