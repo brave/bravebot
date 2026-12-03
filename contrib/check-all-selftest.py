@@ -206,13 +206,18 @@ class CheckTargets(unittest.TestCase):
 
     def test_the_mobile_gate_tests_its_script_then_checks_every_phone_target_and_stops_at_a_failure(self):
         """The script that decides which targets this machine can check is tested before it runs,
-        and a step that fails must fail the gate and stop the steps after it."""
+        UniFFI's generator is formatted, linted and run after it, and a step that fails must fail
+        the gate and stop the steps after it."""
         targets = ["aarch64-linux-android", "x86_64-linux-android", "aarch64-apple-ios",
                    "aarch64-apple-ios-sim"]
         commands = ["python3 contrib/check-mobile.py --selftest",
                     "rustup target add " + " ".join(targets),
                     "python3 contrib/check-mobile.py " + " ".join(targets)
-                    + " --pure bravebot-view-wire --native bravebot-session-client"]
+                    + " --pure bravebot-view-wire --native bravebot-session-client",
+                    "python3 contrib/check-fuzz-lints.py --fuzz uniffi-bindgen/Cargo.toml",
+                    "cargo fmt --manifest-path uniffi-bindgen/Cargo.toml -- --check",
+                    "cargo clippy --manifest-path uniffi-bindgen/Cargo.toml --locked -- -D warnings",
+                    "cargo run --quiet --manifest-path uniffi-bindgen/Cargo.toml --locked -- --help"]
         for failing in ("", *commands):
             with self.subTest(failing=failing):
                 result = self.run_make("check-mobile", FAIL_COMMAND=failing)

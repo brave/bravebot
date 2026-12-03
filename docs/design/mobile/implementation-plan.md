@@ -32,7 +32,7 @@ No phone app is built. The React Native prototype and its development relay are 
 
 | Item | What it does | What you'll see |
 |---|---|---|
-| [1. Write the phone's client in Rust](#1-write-the-phones-client-in-rust) | The phone's client in Rust: framing, view, pairing, pin check, reconnects and the pending send, for today's host. Adds UniFFI and the bindings crate. | Nothing on a phone. `cargo test` runs it against a recorded session and a real host. |
+| [1. Write the phone's client in Rust](#1-write-the-phones-client-in-rust) | The phone's client in Rust: framing, view, pairing, pin check, reconnects and the pending send, for today's host. Adds UniFFI's generator with its review, then the bindings crate. | Nothing on a phone. `cargo test` runs it against a recorded session and a real host. |
 | [2. Work out each screen's content in Rust](#2-work-out-each-screens-content-in-rust) | Approval payload readers, display escaping and a presenter that turns the view into each screen's state. | Nothing on a phone. Each screen's state is tested in Rust, with fixtures both apps will draw. |
 | [3. Build the Android app's first screens](#3-build-the-android-apps-first-screens) | Compose transcript, composer and approval card over a recorded session, with `FLAG_SECURE` and device checks. | The app on the S22 showing a recorded session. |
 | [4. Add the host's readiness check](#4-add-the-hosts-readiness-check) | The host reports whether a phone could reach it: address, firewall, Tailscale. | The host says why a phone cannot connect. |

@@ -10,11 +10,15 @@
 # enforces.
 /Cargo.toml @bbondy
 /crates/*/Cargo.toml @bbondy
+/uniffi-bindgen/Cargo.toml @bbondy
+/fuzz/Cargo.toml @bbondy
 /package.json @bbondy
 /ui/package.json @bbondy
 
 # Lockfiles: they pin what is actually installed and built.
 /Cargo.lock @bbondy
+/uniffi-bindgen/Cargo.lock @bbondy
+/fuzz/Cargo.lock @bbondy
 /ui/pnpm-lock.yaml @bbondy
 /docs/website/pnpm-lock.yaml @bbondy
 /packages/agent-client/pnpm-lock.yaml @bbondy
