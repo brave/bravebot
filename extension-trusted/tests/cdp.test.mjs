@@ -28,7 +28,7 @@ import {
 } from "../cdp.js";
 import { Failure, Refusal, SENTENCES } from "../sentences.js";
 import { callsOf, fakeDebugger, pageAt } from "./fake-debugger.mjs";
-import { occurrences, scripts } from "./scripts.mjs";
+import { importersOf, occurrences, scripts } from "./scripts.mjs";
 
 const URL_A = "https://example.test/page";
 const TOKEN = Object.freeze({ made: "by the approval" });
@@ -869,6 +869,11 @@ test("the answer to a dialog is named in cdp.js alone, and a token is made in th
     "approval.js": 1,
     "confirmation.js": 1,
   });
+  // The count above matches a call spelled `approve(`, so a script that reached
+  // the function under another name would mint a token unseen: an aliased
+  // import, a namespace import, a re-export or a dynamic import(). Every script
+  // that can reach `approve` by any of these is pinned to confirmation.js alone.
+  assert.deepEqual(importersOf(CODE, "approve", "./approval.js"), ["confirmation.js"]);
   // A token is spent by the approval of a call (tools.js) and by the answer to a
   // dialog.
   assert.deepEqual(occurrences(CODE, "\\bspend\\s*\\("), {
