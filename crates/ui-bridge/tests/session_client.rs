@@ -734,6 +734,8 @@ fn a_revoked_phone_is_closed_after_its_handshake_and_not_tried_again_and_keeps_i
     });
     let attempts = app.platform.attempts();
     assert_eq!(attempts, 2, "{:?}", app.states());
+    // Nothing signals an attempt the link does not make, so the test waits five of the longest
+    // waits, in which a link that tried again on its own would have tried several times.
     std::thread::sleep(quick().cap * 5);
     assert_eq!(
         app.platform.attempts(),
@@ -741,6 +743,13 @@ fn a_revoked_phone_is_closed_after_its_handshake_and_not_tried_again_and_keeps_i
         "a revoked phone tried again on its own"
     );
     assert_eq!(app.storage.pairing().unwrap(), Some(record));
+    // The person asking makes one more attempt, which the host closes the same way, so the count
+    // above would have seen an attempt.
+    app.link.retry();
+    app.until("tried once more when asked", |app| {
+        app.platform.attempts() == attempts + 1
+            && app.link.state() == LinkState::NotAccepted(NotAccepted::NoLongerAccepted)
+    });
 }
 
 /// With the only paired phone revoked the host accepts nobody, so the phone's attempts are refused
@@ -830,6 +839,9 @@ fn a_restarted_host_is_refused_before_the_handshake_and_with_a_new_key_is_not_th
         app.link.state() == LinkState::NotAccepted(NotAccepted::NotThePairedHost)
     });
     let attempts = app.platform.attempts();
+    // Nothing signals an attempt the link does not make, so the test waits five of the longest
+    // waits, in which a link that tried again on its own would have tried several times. The
+    // person's retry below shows the count moves.
     std::thread::sleep(quick().cap * 5);
     assert_eq!(
         app.platform.attempts(),
@@ -1023,6 +1035,11 @@ fn a_join_after_a_fetch_approved_for_a_turn_is_refused_as_closed_while_the_grant
     );
     app.link.foreground();
     let client = app.served();
+    // A session the phone may join, joined again on each connection, which shows the count of
+    // joins below moves.
+    let other = block_on(client.create_session("project")).unwrap();
+    block_on(other.answer_trust(false, &[])).unwrap();
+    let other = other.id().to_owned();
     let session = block_on(client.create_session("project")).unwrap();
     block_on(session.answer_trust(false, &[])).unwrap();
     let id = session.id().to_owned();
@@ -1052,17 +1069,44 @@ fn a_join_after_a_fetch_approved_for_a_turn_is_refused_as_closed_while_the_grant
             )
         })
     });
-    let attaches = || {
+    let refusals = || {
         app.events
             .lock()
             .unwrap()
             .iter()
-            .filter(|event| matches!(event, LinkEvent::JoinFailed { .. } | LinkEvent::Joined(_)))
+            .filter(
+                |event| matches!(event, LinkEvent::JoinFailed { session, .. } if *session == id),
+            )
             .count()
     };
-    let before = attaches();
+    let joins_of_the_other = |app: &App| {
+        app.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| matches!(event, LinkEvent::Joined(joined) if joined.id() == other))
+            .count()
+    };
+    app.until("the other session joined again", |app| {
+        joins_of_the_other(app) == 1
+    });
+    // Nothing signals a join the link does not make, so the test waits as long as several
+    // reconnects take here.
     std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(attaches(), before, "the refused join was tried again");
+    assert_eq!(refusals(), 1, "the refused join was tried again");
+    // Connected again, the link joins the other session again and still not the refused one.
+    app.link.background();
+    app.link.foreground();
+    app.until(
+        "the other session joined again on the next connection",
+        |app| joins_of_the_other(app) == 2,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        refusals(),
+        1,
+        "the refused join was tried on the next connection"
+    );
 }
 
 /// A send is kept before its line is written. The host takes it, and the app is killed before the
