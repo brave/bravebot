@@ -265,7 +265,10 @@ version ([INSTR-9](instructions.md#INSTR-9)) in the one call a platform states t
 `bravebot-ui-files`, whose Windows walk opens, renames and removes relative to a handle in calls
 only the native API offers. `bravebot-fuzz`, a workspace of its own that the tests below do not
 read, names one site: the counting allocator its `event_stream` target measures with
-([fuzzing.md](../development/fuzzing.md)). Taking `deny` where `forbid` would do is the way the rule
+([fuzzing.md](../development/fuzzing.md)). `bravebot-uniffi-bindgen`, UniFFI's generator under
+`uniffi-bindgen/`, is a workspace of its own too, which those tests do not read either. It names no
+site: its root declares `#![forbid(unsafe_code)]` and its manifest sets `unsafe_code = "forbid"`, so
+the build `make check-mobile` runs fails on any `unsafe` in it. Taking `deny` where `forbid` would do is the way the rule
 is kept in letter and lost in substance, because `deny` is the one an `allow` added later reopens.
 
 `bravebot-sandbox` additionally denies `clippy::undocumented_unsafe_blocks` at its library root and
