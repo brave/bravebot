@@ -425,7 +425,8 @@ async function request(method: string, params: Record<string, unknown> = {}): Pr
     case 'session.close':
       if (session) { remember(session); session.abort?.abort(); held.delete(session.handle) }
       return ok({})
-    case 'session.mode': return ok({ permissionMode: params.mode, bypassReachable: true })
+    // The sample sessions are not given the bridge's order, so `next` is always asking here.
+    case 'session.mode': return ok({ permissionMode: params.mode === 'next' ? 'ask' : params.mode, bypassReachable: true })
     case 'session.sandbox': return ok({ sandboxMode: params.mode })
     case 'turn.send': {
       if (!session) return failed('no-session', 'That session is closed.')

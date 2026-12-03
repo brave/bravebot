@@ -2278,7 +2278,10 @@ impl Bridge {
     /// Bypass is refused where the session cannot reach it (MODE-11).
     fn set_permission_mode(&mut self, request: &Request) -> Result<Value, Failure> {
         let handle = request.string("session")?;
-        let mode = wire::permission_mode(request.param("mode"))?;
+        let mode = match request.param("mode").as_str() {
+            Some("next") if !self.opening_in_ask => self.next_permission_mode(&handle)?,
+            _ => wire::permission_mode(request.param("mode"))?,
+        };
         if mode == PermissionMode::Bypass {
             self.refuse_unreachable_bypass(&handle)?;
         }
@@ -2301,6 +2304,18 @@ impl Bridge {
             reply["notice"] = json!(notice);
         }
         Ok(reply)
+    }
+
+    /// The mode the key moves the session opened as `handle` to, from the ladder the terminal walks
+    /// (MODE-11). The settings are read again first, so a restriction written since the session
+    /// opened takes the key past bypass rather than to a refusal. No window's sandbox is `off`, so
+    /// accepting runs is never on its ladder (MODE-15).
+    fn next_permission_mode(&mut self, handle: &str) -> Result<PermissionMode, Failure> {
+        let open = self.open.get(handle).ok_or_else(Failure::no_such_session)?;
+        let mode = open.permission_mode.get();
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        self.hold_to_bypass_settings(handle, &settings, &bravebot_config::Managed::load());
+        Ok(mode.cycle(self.bypass_reachable(handle), false))
     }
 
     /// Refuse bypass to the session opened as `handle` where it may not enter it: on a bridge that
@@ -2331,7 +2346,8 @@ impl Bridge {
     /// Hold the session opened as `handle` to what `settings`, `managed` and locked mode say about
     /// bypass now. A restriction found here is kept for the rest of the session, and one it already
     /// has is never lifted (PERM-17). A session in bypass that may no longer be in it goes back to
-    /// asking, and the window is told (MODE-11).
+    /// asking. The window is told of that, and of a restriction found here in any mode, so it stops
+    /// offering bypass (MODE-11).
     fn hold_to_bypass_settings(
         &mut self,
         handle: &str,
@@ -2341,19 +2357,24 @@ impl Bridge {
         let Some(open) = self.open.get_mut(handle) else {
             return;
         };
+        let known = open.bypass_unreachable;
         open.bypass_unreachable |= crate::rules::bypass_unreachable(settings, managed);
-        if !open.bypass_unreachable || open.permission_mode.get() != PermissionMode::Bypass {
+        let dropped =
+            open.bypass_unreachable && open.permission_mode.get() == PermissionMode::Bypass;
+        if dropped {
+            open.permission_mode.set_by(
+                PermissionMode::Ask,
+                bravebot_agent::ModeCause::BypassUnreachable,
+            );
+        }
+        if !dropped && known == open.bypass_unreachable {
             return;
         }
-        open.permission_mode.set_by(
-            PermissionMode::Ask,
-            bravebot_agent::ModeCause::BypassUnreachable,
-        );
         self.emitter.send(Event::new(
             "session.mode",
             handle,
             json!({
-                "permissionMode": wire::permission_mode_name(PermissionMode::Ask),
+                "permissionMode": wire::permission_mode_name(open.permission_mode.get()),
                 "bypassReachable": false,
             }),
         ));
