@@ -386,6 +386,7 @@ fn a_no_at_session_started_is_asked_again_in_a_later_session() {
 /// The state directory of [`a_home_with_a_plugin_on`] for `session-started`, where the person has a
 /// hook of their own on the same moment. Returns the marker the plugin's hook writes, and the
 /// programs of the person's hook and of the plugin's, as each is announced.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_home_with_both_kinds_of_start_hook(scratch: &Path) -> (PathBuf, PathBuf, String, String) {
     let (home, marker) = a_home_with_a_plugin_on(scratch, "session-started");
     let own = scratch.join("own.sh");

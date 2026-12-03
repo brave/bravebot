@@ -1684,6 +1684,7 @@ fn harness_asking_about_hooks() -> Harness {
 /// A bridge that read a yes out of any reply would save a lasting permission to run somebody else's
 /// program on a person's word about one write.
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_plugin_hook_is_put_to_the_window_and_only_its_own_yes_approves_it() {
     for other in [
         Reply::Write(WriteDecision::approve()),
@@ -1746,6 +1747,7 @@ fn a_plugin_hook_is_put_to_the_window_and_only_its_own_yes_approves_it() {
 
 /// A hook question still waiting when its session closes or its turn is cancelled is refused.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_waiting_plugin_hook_is_refused_by_a_close_and_by_a_cancel() {
     for cancels in [false, true] {
         let mut h = harness_asking_about_hooks();
@@ -1787,6 +1789,7 @@ fn a_confirmer_that_was_not_told_to_ask_about_hooks_refuses_one_unasked() {
 
 /// A plugin-hook answer settles a waiting hook question and no other.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_plugin_hook_answer_answers_no_other_question() {
     let harness = harness();
     let running = harness.running;

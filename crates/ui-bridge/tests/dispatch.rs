@@ -427,6 +427,7 @@ fn a_host_answer_for_no_waiting_question_is_refused_as_an_answer_to_nothing() {
 /// `plugin-hook.reply` is a method the bridge routes, and with no hook question waiting it answers
 /// nothing.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_plugin_hook_answer_for_no_waiting_question_is_refused_as_an_answer_to_nothing() {
     let (mut bridge, _) = harness();
     let opened = call(

@@ -16,10 +16,6 @@
     reason = "a test fails by panicking at the line that did"
 )]
 
-#[allow(
-    dead_code,
-    reason = "undo_endpoint.rs is shared by several test binaries, and this one does not use LIMIT"
-)]
 #[path = "../../tui/src/undo_endpoint.rs"]
 mod endpoint;
 #[path = "../test-support/message_ids.rs"]
@@ -180,17 +176,17 @@ impl Window {
             .dispatch(&Request::parse(&line).expect("a well formed request"))
     }
 
-    fn call(&mut self, method: &str, params: Value) -> Value {
-        self.dispatch(method, &params)
+    fn call(&mut self, method: &str, params: &Value) -> Value {
+        self.dispatch(method, params)
             .unwrap_or_else(|failure| panic!("{method} was refused: {failure:?}"))
     }
 
     fn session(&mut self, project: &Path) -> String {
-        let opened = self.call("session.new", json!({"directory": project}));
+        let opened = self.call("session.new", &json!({"directory": project}));
         let session = opened["session"].as_str().expect("a handle").to_string();
         // A yes an earlier session gave is kept, and settles this one without asking.
         if opened["remembered"].is_null() {
-            self.call("trust.reply", json!({"session": session, "trusted": true}));
+            self.call("trust.reply", &json!({"session": session, "trusted": true}));
         }
         session
     }
@@ -255,7 +251,7 @@ impl Window {
     fn answer(&mut self, session: &str, question: &Value, decision: &str) {
         self.call(
             "plugin-hook.reply",
-            json!({"session": session, "request": question["request"], "decision": decision}),
+            &json!({"session": session, "request": question["request"], "decision": decision}),
         );
     }
 
@@ -489,7 +485,7 @@ fn a_prompt_shown_hook_runs_in_the_window_only_with_an_earlier_yes_and_never_ask
         assert_eq!(prompt["event"], "ask.request", "{prompt}");
         window.call(
             "ask.reply",
-            json!({"session": session, "request": prompt["data"]["request"],
+            &json!({"session": session, "request": prompt["data"]["request"],
                 "answers": [{"chosen": [0]}]}),
         );
         window.ended_unasked(sent);
@@ -586,7 +582,7 @@ fn a_no_or_a_stop_at_session_started_runs_nothing_and_is_asked_again_in_a_new_se
         let question = window.question(sent);
         assert_eq!(question["moment"], "session-started");
         if stopped {
-            window.call("turn.cancel", json!({"session": session}));
+            window.call("turn.cancel", &json!({"session": session}));
         } else {
             window.answer(&session, &question, "reject");
         }
