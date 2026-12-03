@@ -274,7 +274,7 @@ A send through the link is kept through the platform's storage before its line i
 
 - A kept send to another run of the host is dropped and told to the app as unknown, since nothing can be learned of it.
 - A kept send whose session the link could not join stays kept and unknown, with no lookup, since the host answers a lookup only for a session the connection is attached to ([HOST-7](local-host.md#HOST-7)).
-- Each other kept send is looked up with `turn.lookup` ([CLIENT-8](#CLIENT-8)). A send the host accepted or refused has its record dropped. One it did not receive keeps its record and may be sent again once under its message id, after which the record is dropped once the host answers; a resend the client refuses before writing it, as on a connection that has ended, keeps the record. A lookup that fails leaves it kept and unknown.
+- Each other kept send is looked up with `turn.lookup` ([CLIENT-8](#CLIENT-8)). A send the host accepted or refused has its record dropped. One it did not receive keeps its record and may be sent again once under its message id, after which the record is dropped once the host answers; a resend the client refuses before writing it, as on a connection that has ended or past the client's limits on a request's size and on requests waiting, keeps the record; so does a refusal with one of the codes the client gives those refusals, from whichever end it came. A lookup that fails leaves it kept and unknown.
 
 The link never sends a kept send again on its own. A kept send stays until it is settled, the host's run changes, the person discards it, or a new pairing drops it ([CLIENT-13](#CLIENT-13)).
 
@@ -285,6 +285,7 @@ The link never sends a kept send again on its own. A kept send stays until it is
 `verified-by: bravebot_session_client::link_tests::a_kept_send_whose_session_cannot_be_joined_stays_unknown_and_is_not_sent_again`
 `verified-by: bravebot_session_client::link_tests::a_kept_send_the_host_did_not_receive_may_be_sent_again_once`
 `verified-by: bravebot_session_client::link_tests::a_resend_refused_before_it_is_written_keeps_the_send`
+`verified-by: bravebot_session_client::link_tests::a_resend_past_the_waiting_limit_keeps_the_send`
 `verified-by: bravebot_ui_bridge::session_client::a_send_kept_across_a_restart_of_the_app_is_looked_up_and_found_accepted`
 
 ## Known costs

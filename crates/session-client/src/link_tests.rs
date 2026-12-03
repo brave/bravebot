@@ -1139,6 +1139,42 @@ fn a_resend_refused_before_it_is_written_keeps_the_send() {
     );
 }
 
+/// A resend the client refuses itself, here because as many requests as it lets wait are
+/// waiting, keeps the record of the send the host did not receive.
+#[test]
+fn a_resend_past_the_waiting_limit_keeps_the_send() {
+    let host = Host::new("run-1", &["s1"]);
+    let storage = paired();
+    storage.sends.lock().unwrap().push(kept_send("run-1", "s1"));
+    let phone = phone(&host, &storage, &[]);
+    phone.link.foreground();
+    assert_eq!(
+        phone.kept_outcomes(),
+        [(
+            "m-1".to_owned(),
+            KeptOutcome::Looked(MessageStatus::NotReceived)
+        )]
+    );
+    let client = phone.link.client().unwrap();
+    let session = client.sessions().pop().unwrap();
+    host.silent_instance.store(true, Ordering::SeqCst);
+    let mut waiting: Vec<_> = (0..crate::client::MAX_PENDING)
+        .map(|_| Box::pin(client.instance()))
+        .collect();
+    for asking in &mut waiting {
+        assert!(now(asking.as_mut()).is_none());
+    }
+    let refused = now(phone.link.resend(&session, &kept_send("run-1", "s1")))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.code(), Some("request_limit"), "{refused:?}");
+    assert_eq!(
+        storage.sends.lock().unwrap().len(),
+        1,
+        "the only record of a send the host never received was dropped"
+    );
+}
+
 /// The sessions a served connection held are joined again once the next connection is served.
 #[test]
 fn the_sessions_the_last_connection_held_are_joined_again_on_the_next() {

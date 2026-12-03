@@ -407,8 +407,15 @@ impl Link {
         send: &KeptSend,
     ) -> Result<SendResult, ClientError> {
         let result = session.resend(&send.message_id, &send.text).await;
+        // A refusal with a code the client gives its own refusals may never have reached the host,
+        // so it keeps the record; one the host gave with that code costs a lookup more.
         let answered = match &result {
             Ok(_) => true,
+            Err(ClientError::Rpc { code, .. })
+                if crate::client::REFUSED_BEFORE_WRITING.contains(&code.as_str()) =>
+            {
+                false
+            }
             Err(error) => {
                 matches!(error, ClientError::Rpc { .. })
                     && error.outcome() == Some(Outcome::Rejected)

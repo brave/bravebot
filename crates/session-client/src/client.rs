@@ -38,6 +38,16 @@ use crate::wire::{
 pub const MAX_PENDING: usize = 256;
 /// The longest request the client writes, in bytes.
 pub const MAX_REQUEST: usize = 8 * 1024 * 1024;
+
+/// The codes of the refusals the client makes itself, before it writes a request's line: one whose
+/// parameters cannot be written, one too long, and one past the limit on waiting requests. They
+/// are the codes the TypeScript client gives the same refusals.
+const UNWRITABLE: &str = "bad_request";
+const TOO_LONG: &str = "frame_limit";
+const TOO_MANY_WAITING: &str = "request_limit";
+/// Those codes. The host may answer `bad_request` too, so an error with one of them may have
+/// come from either.
+pub(crate) const REFUSED_BEFORE_WRITING: [&str; 3] = [UNWRITABLE, TOO_LONG, TOO_MANY_WAITING];
 const MAX_EARLY_PER_SESSION: usize = 256;
 const MAX_EARLY_SESSIONS: usize = 64;
 
@@ -449,7 +459,7 @@ impl State {
         request.insert("method".into(), json!(method));
         request.insert("params".into(), params);
         let Ok(line) = serde_json::to_string(&request) else {
-            let error = ClientError::rejected("bad_request", "the parameters cannot be written");
+            let error = ClientError::rejected(UNWRITABLE, "the parameters cannot be written");
             effects.refusals.push((complete, error));
             return;
         };
@@ -457,12 +467,12 @@ impl State {
         // The size is checked before the waiting limit, as the TypeScript client checks them.
         let refused = if line.len() > MAX_REQUEST {
             Some(ClientError::rejected(
-                "frame_limit",
+                TOO_LONG,
                 format!("a request may be at most {MAX_REQUEST} bytes"),
             ))
         } else if !options.control && self.waiting.len() >= MAX_PENDING {
             Some(ClientError::rejected(
-                "request_limit",
+                TOO_MANY_WAITING,
                 format!("at most {MAX_PENDING} requests may wait for an answer"),
             ))
         } else {
