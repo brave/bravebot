@@ -19,7 +19,6 @@ import type {
   SessionSettled,
   SessionSummary,
 } from '../shared/protocol'
-import { nextPermissionMode } from '../shared/protocol'
 import { Sidebar } from './components/Sidebar'
 import { Agents } from './components/Agents'
 import { SessionInfo, firstChat } from './components/Sessions'
@@ -541,7 +540,7 @@ export function App(): React.JSX.Element {
   }, [readBots])
 
   // Allowed while a turn runs: the running turn follows the mode chosen last (MODE-8). What the bridge answered is what is drawn.
-  const chooseMode = useCallback(async (mode: PermissionMode) => {
+  const chooseMode = useCallback(async (mode: PermissionMode | 'next') => {
     const handle = handleRef.current
     if (!handle) return
     try {
@@ -1089,7 +1088,7 @@ export function App(): React.JSX.Element {
    */
   const switchProject = useCallback(async (choice: ProjectChoice) => {
     const current = liveRef.current
-    if (!current || current.entries.length > 0 || current.running) return
+    if (!current || !t.nothingSaid(current.entries) || current.running) return
     const owner = current.bot ? botsRef.current.find((each) => each.slug === current.bot?.slug) ?? null : null
     let directory: string | null
     if (choice.kind === 'pick') directory = await window.bravebot.chooseDirectory()
@@ -1138,7 +1137,7 @@ export function App(): React.JSX.Element {
       document.dispatchEvent(new Event(FOCUS_COMPOSER_EVENT))
     },
     cancel: () => void cancel(),
-    cycleMode: () => { if (liveRef.current) void chooseMode(nextPermissionMode(liveRef.current.permissionMode, liveRef.current.bypassReachable)) },
+    cycleMode: () => { void chooseMode('next') },
     toggle,
     resetColumns,
     find: () => document.dispatchEvent(new Event(FIND_EVENT)),
@@ -1243,7 +1242,7 @@ export function App(): React.JSX.Element {
     : null, [detailed, sessionsByFolder, saveBot, retireBot])
   const [recents, setRecents] = useState<string[]>([])
   useEffect(() => { void window.bravebot.readRecents().then(setRecents).catch(() => undefined) }, [live?.handle])
-  const fresh = !!live && live.entries.length === 0 && !live.running
+  const fresh = !!live && t.nothingSaid(live.entries) && !live.running
   const footer = useMemo((): ComposerFooterProps | undefined => {
     if (!live) return undefined
     return {

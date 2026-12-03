@@ -484,7 +484,7 @@ fn an_editor_selects_three_modes_and_bypass_is_refused() {
             "{mode} was refused: {answer}"
         );
     }
-    for mode in ["bypass", "bypassPermissions", ""] {
+    for mode in ["bypass", "bypassPermissions", "next", ""] {
         let id = editor.request(
             "session/set_mode",
             json!({"sessionId": session, "modeId": mode}),

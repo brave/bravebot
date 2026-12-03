@@ -900,7 +900,7 @@ export function Transcript({
   // whole of the page.
   // A mode's notice is not something said: it stands with the notes over the composer while the mode
   // holds, and is a line of the transcript from the first message on.
-  const fresh = live.entries.every(t.isModeNotice) && !live.running && !(cards && (cards.end.length > 0 || cards.before.size > 0))
+  const fresh = t.nothingSaid(live.entries) &&!live.running && !(cards && (cards.end.length > 0 || cards.before.size > 0))
   return (
     <main className={`transcript${fresh ? ' fresh' : ''}`} data-drop-session={live.handle}
       onDragEnter={(event) => { if (carriesFiles(event) && ++dragDepth.current === 1) setDragging(true) }}

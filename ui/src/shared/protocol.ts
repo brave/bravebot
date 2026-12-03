@@ -517,7 +517,7 @@ export interface OpenedSession extends SessionSettled {
  */
 export type PermissionMode = 'ask' | 'acceptEdits' | 'plan' | 'auto' | 'bypass'
 
-/** The order the mode shortcut walks, ending back at the first. */
+/** The order the approvals menu lists them. The shortcut's order is the bridge's: it asks `session.mode` for `next`. */
 export const PERMISSION_MODES: readonly PermissionMode[] = ['ask', 'acceptEdits', 'plan', 'auto', 'bypass']
 
 /** What `session.mode` answers. */
@@ -580,12 +580,6 @@ export interface SessionVariant {
   model: string
   offered: string[]
   variant: string | null
-}
-
-/** The mode the shortcut moves to from `mode`. It skips bypass where the session cannot reach it (MODE-11). */
-export function nextPermissionMode(mode: PermissionMode, bypassReachable: boolean): PermissionMode {
-  const next = PERMISSION_MODES[(PERMISSION_MODES.indexOf(mode) + 1) % PERMISSION_MODES.length]!
-  return next === 'bypass' && !bypassReachable ? 'ask' : next
 }
 
 /**

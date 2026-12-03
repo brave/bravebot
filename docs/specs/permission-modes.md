@@ -684,15 +684,20 @@ refusal names the key and the file that set it, or says that locked mode is the 
 refused by the bridge behind an editor's ACP server and the one behind the local host
 ([ACP-7](acp.md#ACP-7), [HOST-2](local-host.md#HOST-2)). A refused request leaves the session in the
 mode it was in. The replies that open a session, and the reply to a request for a mode, say whether
-bypass can be reached.
+bypass can be reached. The window is also told when a restriction is first found after the session
+opened, in whichever mode it is, so it stops offering bypass.
+
+The window's shortcut asks for the next mode without naming one, and the bridge answers it from the
+order the terminal's key walks (MODE-5), past bypass where it cannot be reached. The bridge behind an
+editor's ACP server and the one behind the local host refuse that request.
 
 The settings files, the managed file and locked mode are read when the session opens, when a window
-asks for bypass, and at the start of each turn and each manifest run. A restriction found at any of
+asks for bypass or for the next mode, and at the start of each turn and each manifest run. A restriction found at any of
 these holds until the session is closed, and removing the key does not lift it. A session found in
 bypass goes back to asking, and the window is told before the turn or the run starts. This is
 stricter than the terminal, which reads the files again on `/cd` and `/clear` (MODE-5). The desktop
-has neither command. A turn or a run already going keeps its mode until a request for bypass finds
-the restriction.
+has neither command. A turn or a run already going keeps its mode until a request for bypass or for
+the next mode finds the restriction.
 
 Where auto-vetting is on, the reply that moves a session into bypass from another mode carries the
 line MODE-5 adds to the transcript there.
@@ -724,6 +729,7 @@ and a checkout's copy opens nothing ([AUTO-1](auto-mode.md#AUTO-1)).
 `verified-by: bravebot_ui_bridge::permission_mode::no_way_of_opening_a_session_opens_it_in_bypass`
 `verified-by: bravebot_ui_bridge::permission_mode::bypass_is_refused_where_a_settings_file_makes_it_unreachable`
 `verified-by: bravebot_ui_bridge::permission_mode::a_key_found_when_bypass_is_asked_for_holds_after_it_is_removed`
+`verified-by: bravebot_ui_bridge::permission_mode::the_next_mode_walks_the_ladder_and_skips_bypass_where_it_is_out_of_reach`
 `verified-by: bravebot_ui_bridge::permission_mode::a_key_written_while_in_bypass_puts_the_next_turn_back_to_asking`
 `verified-by: bravebot_ui_bridge::permission_mode::a_key_written_while_in_bypass_puts_a_manifest_run_back_to_asking`
 `verified-by: bravebot_ui_bridge::permission_mode::entering_bypass_with_auto_vetting_on_carries_a_notice`
