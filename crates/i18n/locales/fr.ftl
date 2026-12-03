@@ -3930,6 +3930,8 @@ desktop-goal-none =
     avec le code 0, et /goal clear le retire.
 desktop-goal-active = Objectif : { $condition }
 desktop-goal-last-check = La dernière vérification a dit : { $reason }
+desktop-goal-usage =
+    Il a duré { $elapsed } et la discussion a dépensé { $tokens } depuis qu'il a été fixé.
 desktop-goal-never-checked = Rien n'a encore été jugé par rapport à lui.
 desktop-goal-not-met = L'objectif n'est pas encore atteint : { $reason }
 desktop-goal-not-met-unsaid =

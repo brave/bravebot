@@ -2451,7 +2451,10 @@ function Card({
     case 'goal-notice':
       return (
         <div className={`goal-notice ${entry.tone}`} data-test="goal-notice">
-          <Icon name={GOAL_ICONS[entry.tone]} /><span><GoalSentence text={entry.text} /></span>
+          <Icon name={GOAL_ICONS[entry.tone]} />
+          <div className="goal-notice-lines">
+            {entry.text.split('\n').map((line, at) => <div key={at}><GoalSentence text={line} /></div>)}
+          </div>
         </div>
       )
     case 'loop-tick':

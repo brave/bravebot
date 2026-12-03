@@ -227,6 +227,8 @@ pays for it.
 `verified-by: bravebot_tui::state::tests::a_goal_that_runs_out_of_rounds_stops_rather_than_sending_the_work_back_again`
 `verified-by: bravebot_tui::state::tests::a_goal_that_gives_up_says_what_the_last_check_said`
 `verified-by: bravebot_ui_bridge::goal_tests::the_eleventh_not_met_ends_the_goal_as_spent`
+`verified-by: bravebot_ui_bridge::goal_tests::a_spent_goal_says_the_last_reason_after_its_figures`
+`verified-by: bravebot_ui_bridge::goal_tests::a_line_break_in_the_last_reason_adds_no_line_to_the_notice`
 
 <a id="GOAL-20"></a>
 ### GOAL-20: three rounds in a row with no tool call stop the work going back, and leave the goal set
@@ -249,6 +251,8 @@ on what a reply or a result said, so no untrusted byte decides it.
 `verified-by: bravebot_tui::state::tests::rounds_that_make_a_call_are_not_a_stall`
 `verified-by: bravebot_ui_bridge::goal_tests::a_turn_under_a_goal_arms_no_watch_and_its_calls_are_counted`
 `verified-by: bravebot_ui_bridge::goal_tests::a_stalled_goal_is_an_open_loop`
+`verified-by: bravebot_ui_bridge::goal_tests::a_stalled_goal_says_the_last_reason_and_no_figures`
+`verified-by: bravebot_ui_bridge::goal_tests::a_line_break_in_the_last_reason_adds_no_line_to_the_notice`
 
 <a id="GOAL-10"></a>
 ### GOAL-10: four things end a goal besides a verdict, and each of them says so
@@ -394,7 +398,11 @@ about to give up.
 `verified-by: bravebot_tui::status::the_goal_spend_includes_the_turn_in_flight`
 `verified-by: bravebot_tui::goals::a_goal_counts_what_was_spent_and_how_long_from_the_moment_it_was_armed`
 `verified-by: bravebot_ui_bridge::goal_tests::the_status_report_says_the_goal_and_nothing_without_one`
-`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/goal-command.test.mjs asserts that a check ends with its verdict as a row, that the goal panel shows the condition, rounds left, time set and tokens spent, and that a paused or stalled goal says so in words; make check-ui runs it)`
+`verified-by: bravebot_ui_bridge::goal_tests::a_goal_that_ends_says_how_long_it_was_set_and_what_was_spent`
+`verified-by: bravebot_ui_bridge::goal_tests::a_check_that_does_not_end_the_goal_on_a_verdict_gives_no_figures`
+`verified-by: bravebot_ui_bridge::goal_tests::the_figures_a_goal_ends_with_change_unit_at_a_minute_and_at_a_thousand_tokens`
+`verified-by: bravebot_ui_bridge::goal_tests::a_reason_with_a_line_break_adds_no_line_to_the_goals_notice`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/goal-command.test.mjs asserts that a check ends with its verdict as a row, that a verdict of several lines is one row drawn and copied with every line, that the row's style draws each line as a block with a gap between them, that the goal panel shows the condition, rounds left, time set and tokens spent, and that a paused or stalled goal says so in words; make check-ui runs it)`
 
 ## What a turn is told
 

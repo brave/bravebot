@@ -5251,6 +5251,7 @@ desktop-goal-none =
     takes it off again.
 desktop-goal-active = Working towards: { $condition }
 desktop-goal-last-check = The last check said: { $reason }
+desktop-goal-usage = It ran for { $elapsed } and the chat spent { $tokens } since it was set.
 desktop-goal-never-checked = Nothing has been judged against it yet.
 desktop-goal-not-met = The goal is not met yet: { $reason }
 desktop-goal-not-met-unsaid = The goal is not met yet, and the check did not say what is missing.
