@@ -283,9 +283,8 @@ fn not_confined_within_sees_through_a_substitution_to_the_notconfined_it_wraps()
 
 /// SANDBOX-29, #4018: a `NotConfined` found inside a `$(...)` is noted as a confined failure
 /// through `noted_failure_text`, the same as one that is the whole of the line, and so earns
-/// the one request for no sandbox. The regression it rejects is that call site matching
-/// `ExecError::NotConfined` directly, which a `Substitution` wrapping one does not match, so
-/// the count is left at zero.
+/// the one request for no sandbox. The regression it rejects is a refusal inside a `$(...)`
+/// that is not noted as a confined failure and leaves the request count at zero.
 #[test]
 fn noted_failure_text_notes_a_confined_failure_for_a_notconfined_inside_a_substitution() {
     use crate::exec::{ExecError, StartedBefore, SubstitutionFailure};

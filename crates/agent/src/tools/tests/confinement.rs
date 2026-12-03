@@ -2484,10 +2484,8 @@ fn a_background_line_that_could_not_be_confined_is_told_as_the_foreground_one_is
 
 /// SANDBOX-29, #4018: a background line whose program could not be confined inside a `$(...)`
 /// it read is told what one whose program is the whole of the line is, through the background
-/// arm's own `Err` branch, and earns the same request. The regression it rejects is that branch
-/// matching `ExecError::NotConfined` directly rather than asking `not_confined_within`, which a
-/// `Substitution` wrapping one does not match, so the line is told only `did not start: {error}`,
-/// with no route named and no request earned.
+/// arm's own `Err` branch, and earns the same request. The regression it rejects is the line
+/// told only `did not start: {error}`, with no route named and no request earned.
 #[cfg(unix)]
 #[test]
 fn a_background_lines_substitution_that_could_not_be_confined_earns_the_request_too() {
