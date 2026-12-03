@@ -282,7 +282,7 @@ format that could not read the previous one would be paid for in exactly the thi
 `verified-by: bravebot_tui::persist::a_prompt_sent_now_is_stored_for_next_time`
 `verified-by: bravebot_tui::persist::when_and_where_a_prompt_was_sent_outlive_the_session`
 `verified-by: bravebot_tui::persist::a_history_from_an_older_version_is_still_read`
-`verified-by: bravebot_tui::state::a_sent_prompt_records_when_and_where_it_was_sent`
+`verified-by: bravebot_tui::state::tests::a_sent_prompt_records_when_and_where_it_was_sent`
 `verified-by: bravebot_session::store::when_and_where_a_prompt_was_sent_survive_a_round_trip`
 `verified-by: bravebot_session::store::a_line_from_an_older_history_is_still_a_prompt`
 `verified-by: bravebot_session::store::a_prompt_with_no_stamp_is_not_given_one_on_the_way_out`
@@ -581,10 +581,10 @@ knowing which model produced each, and a global setting read afterwards is today
 than the one in force at the time.
 
 `verified-by: bravebot_tui::sessions::sessions_are_written_read_back_and_kept_per_directory`
-`verified-by: bravebot_tui::state::each_turn_records_what_it_cost_on_its_own`
+`verified-by: bravebot_tui::state::tests::each_turn_records_what_it_cost_on_its_own`
 `verified-by: bravebot_agent::breakdown::figures_at_the_largest_number_saturate_in_the_total_and_the_running_row`
 `verified-by: bravebot_session::sessions::charging_a_failed_turn_at_the_largest_figure_saturates_the_totals`
-`verified-by: bravebot_tui::state::charging_beside_a_turn_at_the_largest_figure_saturates_the_total_and_the_row`
+`verified-by: bravebot_tui::state::tests::charging_beside_a_turn_at_the_largest_figure_saturates_the_total_and_the_row`
 `verified-by: bravebot_ui_bridge::bridge::an_aside_charged_at_the_largest_count_leaves_the_count_there`
 `verified-by: bravebot_session::sessions::the_service_is_kept_as_a_fixed_word_and_an_unknown_word_reads_as_none`
 `verified-by: bravebot_tui::app::tests::sessions_records::the_service_a_turn_was_answered_by_is_what_the_record_is_given`
@@ -595,35 +595,35 @@ than the one in force at the time.
 `verified-by: bravebot_cli::running::a_one_shot_run_records_its_service_and_a_continued_one_writes_its_own`
 `verified-by: bravebot_cli::running::a_session_in_lines_records_the_service_that_answered_its_turn`
 `verified-by: bravebot_cli::running::a_stated_cache_miss_is_kept_and_counted_and_a_silent_service_is_counted_apart`
-`verified-by: bravebot_tui::state::an_aside_is_charged_to_the_turn_it_interrupted`
-`verified-by: bravebot_tui::state::an_aside_before_the_first_turn_is_charged_to_a_leading_entry`
+`verified-by: bravebot_tui::state::tests::an_aside_is_charged_to_the_turn_it_interrupted`
+`verified-by: bravebot_tui::state::tests::an_aside_before_the_first_turn_is_charged_to_a_leading_entry`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_btw_answered_after_the_turn_ended_is_a_row_and_a_line_and_leaves_the_view`
-`verified-by: bravebot_tui::state::a_run_before_the_first_turn_is_charged_to_a_leading_entry`
-`verified-by: bravebot_tui::state::clearing_forgets_what_each_turn_cost`
+`verified-by: bravebot_tui::state::tests::a_run_before_the_first_turn_is_charged_to_a_leading_entry`
+`verified-by: bravebot_tui::state::tests::clearing_forgets_what_each_turn_cost`
 `verified-by: bravebot_tui::sessions::completed_failed_and_stopped_usage_survives_session_storage`
 `verified-by: bravebot_tui::app::tests::sessions_records::a_failed_outcome_charges_only_the_latest_progress`
 `verified-by: bravebot_tui::app::tests::sessions_records::the_cancellation_path_charges_progress_before_restoring_or_quitting`
 `verified-by: bravebot_tui::app::tests::sessions_records::successful_outcomes_replace_progress_and_empty_following_turns_cost_nothing`
 `verified-by: bravebot_tui::remote_confirm::cumulative_usage_reaches_the_main_thread_unchanged`
-`verified-by: bravebot_tui::state::a_resumed_session_keeps_the_recorded_model_until_a_turn_replaces_it`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_keeps_the_recorded_model_until_a_turn_replaces_it`
 `verified-by: bravebot_session::sessions::a_failed_turn_is_charged_once_and_a_turn_with_no_request_not_at_all`
 `verified-by: bravebot_session::sessions::a_record_from_before_the_split_reads_it_as_none_recorded`
 `verified-by: bravebot_session::sessions::a_rewind_point_from_before_the_split_reads_it_as_none_recorded`
 `verified-by: bravebot_session::sessions::a_continued_turn_adds_its_split_to_the_record`
 `verified-by: bravebot_session::sessions::a_stored_rewind_point_keeps_the_split_of_the_tokens_before_its_turn`
 `verified-by: bravebot_session::sessions::a_failed_manifest_record_keeps_the_split_of_what_it_spent`
-`verified-by: bravebot_tui::state::a_charge_with_a_split_adds_what_was_read_and_written_beside_the_total`
+`verified-by: bravebot_tui::state::tests::a_charge_with_a_split_adds_what_was_read_and_written_beside_the_total`
 `verified-by: bravebot_session::sessions::a_session_records_the_effort_of_its_last_turn_and_a_resume_and_a_fork_keep_it`
 `verified-by: bravebot_tui::app::tests::sessions_records::the_effort_a_turn_was_sent_with_is_what_the_record_is_given`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_resume_after_a_session_only_level_opens_on_the_recorded_level`
 `verified-by: bravebot_tui::app::tests::sessions_records::the_record_and_a_branch_hold_the_level_in_force_when_the_last_turn_finished`
 `verified-by: bravebot_tui::app::tests::sessions_records::a_branch_keeps_a_session_only_level_chosen_after_the_last_turn_and_records_it_nowhere`
 `verified-by: bravebot_session::listing::a_record_lists_its_effort_its_work_and_its_cache_and_an_older_one_lists_none`
-`verified-by: bravebot_tui::state::an_aside_that_reports_its_usage_is_charged_with_its_split`
-`verified-by: bravebot_tui::state::a_question_answered_beside_a_turn_is_charged_to_that_turn_with_its_split`
-`verified-by: bravebot_tui::state::clearing_forgets_the_split`
-`verified-by: bravebot_tui::state::restoring_the_spend_leaves_no_split_from_before_it`
-`verified-by: bravebot_tui::state::a_resumed_session_carries_on_counting_the_split_it_was_written_with`
+`verified-by: bravebot_tui::state::tests::an_aside_that_reports_its_usage_is_charged_with_its_split`
+`verified-by: bravebot_tui::state::tests::a_question_answered_beside_a_turn_is_charged_to_that_turn_with_its_split`
+`verified-by: bravebot_tui::state::tests::clearing_forgets_the_split`
+`verified-by: bravebot_tui::state::tests::restoring_the_spend_leaves_no_split_from_before_it`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_carries_on_counting_the_split_it_was_written_with`
 `verified-by: bravebot_tui::app::tests::sessions_records::a_finished_turn_is_charged_with_what_it_read_and_wrote`
 `verified-by: bravebot_tui::app::tests::sessions_records::every_request_beside_the_work_is_charged_with_what_it_read_and_wrote`
 `verified-by: bravebot_tui::app::tests::sessions_records::a_record_built_from_the_session_holds_the_split_it_has_counted`
@@ -637,7 +637,7 @@ than the one in force at the time.
 `verified-by: bravebot_session::sessions::a_cache_figure_stating_one_half_reads_the_other_as_zero`
 `verified-by: bravebot_session::sessions::adding_a_split_sums_its_cache_figures_and_saturates`
 `verified-by: bravebot_session::sessions::cutting_a_split_to_its_total_keeps_the_cache_figures`
-`verified-by: bravebot_tui::state::a_resumed_session_counts_the_cache_totals_of_its_record_and_leaves_the_panel_empty`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_counts_the_cache_totals_of_its_record_and_leaves_the_panel_empty`
 `verified-by: bravebot_ui_bridge::history::a_turn_records_its_cache_figures_inside_the_split_and_a_resumed_one_adds_to_them`
 `verified-by: bravebot_cli::running::a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them`
 `verified-by: bravebot_cli::running::a_background_session_adds_the_cache_figures_of_its_turn_to_the_record_it_resumed`
@@ -683,12 +683,12 @@ number. Only the last is not the machine's fault, and it is the one a total can 
 without a figure of its own, stalled time is indistinguishable from inference, and so is the
 harness's own overhead.
 
-`verified-by: bravebot_tui::state::each_turn_records_where_its_time_went`
-`verified-by: bravebot_tui::state::an_aside_charges_its_wait_to_the_turn_it_interrupted`
-`verified-by: bravebot_tui::state::an_aside_before_the_first_turn_records_its_wait_ahead_of_that_turn`
-`verified-by: bravebot_tui::state::a_failed_turn_still_accounts_for_its_wall_clock`
-`verified-by: bravebot_tui::state::unanswered_turns_keep_the_session_clock_and_the_completed_breakdown`
-`verified-by: bravebot_tui::state::a_resumed_session_carries_on_from_the_time_it_had_spent`
+`verified-by: bravebot_tui::state::tests::each_turn_records_where_its_time_went`
+`verified-by: bravebot_tui::state::tests::an_aside_charges_its_wait_to_the_turn_it_interrupted`
+`verified-by: bravebot_tui::state::tests::an_aside_before_the_first_turn_records_its_wait_ahead_of_that_turn`
+`verified-by: bravebot_tui::state::tests::a_failed_turn_still_accounts_for_its_wall_clock`
+`verified-by: bravebot_tui::state::tests::unanswered_turns_keep_the_session_clock_and_the_completed_breakdown`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_carries_on_from_the_time_it_had_spent`
 `verified-by: bravebot_tui::sessions::sessions_are_written_read_back_and_kept_per_directory`
 `verified-by: bravebot_session::sessions::a_record_written_before_timing_was_kept_still_loads`
 `verified-by: bravebot_tui::status::the_panel_says_where_the_session_spent_its_time`
@@ -950,9 +950,9 @@ prompt written over it would cost them that line.
 `verified-by: bravebot_tui::sessions::reopened_history_stays_rewound_after_another_save_and_new_turn`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::rewinding_reopened_history_removes_outcomes_plans_and_audit_before_reuse`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::undoing_a_turn_puts_its_prompt_back_in_the_box`
-`verified-by: bravebot_tui::state::a_returned_prompt_lands_in_the_box_as_a_prompt`
-`verified-by: bravebot_tui::state::a_returned_prompt_does_not_overwrite_a_line_being_typed`
-`verified-by: bravebot_tui::state::a_returned_prompt_is_refused_while_a_turn_is_running`
+`verified-by: bravebot_tui::state::tests::a_returned_prompt_lands_in_the_box_as_a_prompt`
+`verified-by: bravebot_tui::state::tests::a_returned_prompt_does_not_overwrite_a_line_being_typed`
+`verified-by: bravebot_tui::state::tests::a_returned_prompt_is_refused_while_a_turn_is_running`
 `verified-by: bravebot_cli::running::a_continued_task_adds_a_rewind_point_behind_the_ones_its_record_held`
 
 A complete rewind that goes back past the session's first turn removes its record rather than
@@ -1078,7 +1078,7 @@ whether or not it is ever read.
 `verified-by: bravebot_session::sessions::discarding_a_record_leaves_nothing_to_resume`
 `verified-by: bravebot_session::sessions::discarding_keeps_a_name_chosen_before_the_turn`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::a_rewind_point_excludes_the_turn_it_undoes`
-`verified-by: bravebot_tui::state::clearing_drops_the_transcript_and_what_it_spent`
+`verified-by: bravebot_tui::state::tests::clearing_drops_the_transcript_and_what_it_spent`
 `verified-by: bravebot_session::rewind::closing_the_rewind_window_leaves_nothing_to_rewind_to`
 `verified-by: bravebot_session::rewind::a_rewind_reaches_past_the_turn_that_just_ended`
 `verified-by: bravebot_session::rewind::going_back_further_than_the_session_remembers_rewinds_nothing`
@@ -1133,13 +1133,13 @@ run to arrive.
 
 `verified-by: bravebot_tui::sessions::a_question_asked_beside_the_work_survives_a_resume`
 `verified-by: bravebot_tui::sessions::an_answer_the_planner_could_not_have_held_is_not_written_down`
-`verified-by: bravebot_tui::state::a_resumed_session_brings_its_asides_back`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_brings_its_asides_back`
 `verified-by: bravebot_agent::turn::an_answer_over_a_trusted_exchange_may_be_written_down`
 `verified-by: bravebot_agent::turn::an_answer_over_an_untrusted_exchange_is_shown_and_not_written_down`
 `verified-by: bravebot_tui::app::tests::sessions_records::a_btw_over_an_untrusted_exchange_reaches_the_record_as_a_question_alone`
 `verified-by: bravebot_tui::app::tests::sessions_records::a_btw_asked_beside_a_turn_over_an_untrusted_exchange_reaches_the_record_as_a_question_alone`
 `verified-by: bravebot_tui::sessions::a_record_from_before_asides_were_kept_reads_as_a_session_with_no_questions`
-`verified-by: bravebot_tui::state::a_resume_puts_the_asides_in_the_view_and_neither_half_in_the_transcript`
+`verified-by: bravebot_tui::state::tests::a_resume_puts_the_asides_in_the_view_and_neither_half_in_the_transcript`
 `verified-by: bravebot_tui::app::tests::sessions_records::an_aside_answered_before_any_turn_writes_no_record_and_one_after_a_turn_does`
 `verified-by: bravebot_ui_bridge::asking_aside::an_aside_answered_before_any_turn_writes_no_record_and_one_after_a_turn_does`
 
@@ -1250,7 +1250,7 @@ names it on the line that reports the rewind.
 `verified-by: bravebot_tui::sessions::a_rename_takes_the_points_it_gave_up_out_of_the_record`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::a_resumed_session_whose_record_was_renamed_has_nothing_to_undo`
 `verified-by: bravebot_session::sessions::a_kept_file_this_build_cannot_read_will_not_go_back_rather_than_being_deleted`
-`verified-by: bravebot_tui::state::a_restored_point_finds_its_place_in_the_transcript_it_comes_back_into`
+`verified-by: bravebot_tui::state::tests::a_restored_point_finds_its_place_in_the_transcript_it_comes_back_into`
 
 `verified-by: bravebot_session::sessions::unknown_coverage_keeps_undo_and_warns_after_a_marker_losing_round_trip`
 `verified-by: bravebot_session::sessions::complete_coverage_requires_explicit_version_two_gaps`
@@ -1523,11 +1523,11 @@ That the figures are not a bill is under Known costs.
 answers nobody. A total cannot tell twenty even turns from one that ran away, and the share is
 what makes the second one visible without the reader dividing each row by the total themselves.
 
-`verified-by: bravebot_tui::state::what_each_turn_spent_is_reported_turn_by_turn`
-`verified-by: bravebot_tui::state::each_turn_is_reported_as_a_share_of_the_session`
-`verified-by: bravebot_tui::state::what_was_spent_before_the_first_turn_is_not_reported_as_a_turn`
-`verified-by: bravebot_tui::state::a_total_with_no_breakdown_does_not_read_as_a_session_that_spent_nothing`
-`verified-by: bravebot_tui::state::a_session_that_has_spent_nothing_says_so`
+`verified-by: bravebot_tui::state::tests::what_each_turn_spent_is_reported_turn_by_turn`
+`verified-by: bravebot_tui::state::tests::each_turn_is_reported_as_a_share_of_the_session`
+`verified-by: bravebot_tui::state::tests::what_was_spent_before_the_first_turn_is_not_reported_as_a_turn`
+`verified-by: bravebot_tui::state::tests::a_total_with_no_breakdown_does_not_read_as_a_session_that_spent_nothing`
+`verified-by: bravebot_tui::state::tests::a_session_that_has_spent_nothing_says_so`
 `verified-by: bravebot_tui::app::tests::commands_words::typing_the_cost_command_reports_rather_than_prompting`
 `verified-by: bravebot_tui::app::tests::sessions_records::cost_asked_mid_turn_counts_what_the_running_turn_has_spent`
 

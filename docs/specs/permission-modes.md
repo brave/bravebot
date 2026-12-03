@@ -80,7 +80,7 @@ decision somebody made; this one is what holds when they have made none.
 
 `verified-by: bravebot_agent::permission_mode::the_default_mode_asks_about_everything`
 `verified-by: bravebot_agent::permission_mode::asking_puts_a_write_a_run_an_output_a_file_and_a_vouch_to_the_person`
-`verified-by: bravebot_tui::state::a_session_starts_by_asking_about_everything`
+`verified-by: bravebot_tui::state::tests::a_session_starts_by_asking_about_everything`
 `verified-by: bravebot_tui::app::tests::permissions::a_session_opens_asking_unless_the_line_or_the_persons_setting_says_auto`
 `verified-by: bravebot_cli::auto_start::the_flag_opens_a_session_in_auto_and_a_start_without_it_asks`
 `verified-by: bravebot_cli::running::a_one_shot_run_with_no_flag_and_no_setting_opens_asking`
@@ -491,10 +491,10 @@ read and where the key is read, so the two cannot disagree about whether the mod
 `verified-by: bravebot_cli::running::the_skip_permissions_flag_is_refused_where_a_layer_made_bypass_unreachable`
 `verified-by: bravebot_tui::app::tests::permissions::the_key_reaches_bypass_without_the_flag`
 `verified-by: bravebot_tui::app::tests::permissions::the_key_cannot_reach_bypass_where_a_layer_made_it_unreachable`
-`verified-by: bravebot_tui::state::entering_bypass_with_auto_vetting_on_says_what_bypass_refuses`
-`verified-by: bravebot_tui::state::entering_bypass_with_auto_vetting_off_says_nothing_extra`
-`verified-by: bravebot_tui::state::leaving_bypass_and_other_steps_say_nothing_about_vetting`
-`verified-by: bravebot_tui::state::a_session_opened_in_bypass_with_auto_vetting_says_what_bypass_refuses`
+`verified-by: bravebot_tui::state::tests::entering_bypass_with_auto_vetting_on_says_what_bypass_refuses`
+`verified-by: bravebot_tui::state::tests::entering_bypass_with_auto_vetting_off_says_nothing_extra`
+`verified-by: bravebot_tui::state::tests::leaving_bypass_and_other_steps_say_nothing_about_vetting`
+`verified-by: bravebot_tui::state::tests::a_session_opened_in_bypass_with_auto_vetting_says_what_bypass_refuses`
 `verified-by: bravebot_cli::progress::bypass_with_auto_vetting_says_what_bypass_refuses_after_the_flags_line`
 `verified-by: bravebot_cli::progress::bypass_without_auto_vetting_or_without_the_flag_says_nothing_extra`
 `verified-by: bravebot_cli::running::a_one_shot_run_in_bypass_says_what_bypass_refuses_only_with_auto_vetting_on`
@@ -502,8 +502,8 @@ read and where the key is read, so the two cannot disagree about whether the mod
 `verified-by: bravebot_tui::app::tests::permissions::reading_the_rules_of_a_checkout_that_forbids_bypassing_takes_bypass_away`
 `verified-by: bravebot_tui::app::tests::permissions::the_flag_opens_the_session_in_bypass_and_can_be_cycled_out_of`
 `verified-by: bravebot_tui::status::named_mode_names_asking_where_the_session_began_in_bypass`
-`verified-by: bravebot_tui::render::the_hint_line_names_asking_after_a_session_leaves_bypass`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_about_the_ordinary_mode`
+`verified-by: bravebot_tui::render::tests::the_hint_line_names_asking_after_a_session_leaves_bypass`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_about_the_ordinary_mode`
 `verified-by: bravebot_cli::main::permissions_are_enforced_unless_the_flag_is_given`
 `verified-by: bravebot_cli::main::the_skip_permissions_flag_is_taken_out_wherever_it_appears`
 `verified-by: bravebot_cli::main::the_flag_leaves_every_other_way_of_starting_intact`
@@ -661,7 +661,7 @@ wrong direction for this to be wrong in. For the same reason the record says whe
 at any point of the sitting, and a resume without the flag restores neither the map nor the
 directories that sitting held, since the mode answered for them ([TRUST-6](trust-map.md#TRUST-6)).
 
-`verified-by: bravebot_tui::state::cycling_the_mode_changes_nothing_a_resume_would_read`
+`verified-by: bravebot_tui::state::tests::cycling_the_mode_changes_nothing_a_resume_would_read`
 `verified-by: bravebot_cli::auto_start::a_resumed_session_asks_unless_the_line_or_the_setting_says_auto`
 `verified-by: bravebot_session::sessions::a_resumed_session_asks_about_writes_whatever_the_record_says`
 `verified-by: bravebot_session::sessions::a_record_does_not_keep_a_permission_mode`

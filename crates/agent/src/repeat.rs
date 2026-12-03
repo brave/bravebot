@@ -725,11 +725,6 @@ impl<C, N> Loops<C, N> {
         self.live.first()
     }
 
-    /// The number the next loop will be given.
-    pub fn next_number(&self) -> usize {
-        self.issued + 1
-    }
-
     /// Add a loop and say which number it is. The caller has checked [`Loops::is_full`].
     pub fn start(&mut self, mut running: Running<C, N>) -> usize {
         self.issued += 1;

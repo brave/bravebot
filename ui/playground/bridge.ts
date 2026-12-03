@@ -342,7 +342,7 @@ export function stop(handle: string): void { held.get(handle)?.abort?.abort() }
 
 // ---------------------------------------------------------------- answering requests
 
-const REPLIES = new Set(['confirm', 'run', 'output', 'vouch', 'vet', 'fetch', 'server', 'manifest', 'exposure', 'mcp-server', 'mcp-tools', 'mcp-call', 'mcp-move', 'host'])
+const REPLIES = new Set(['confirm', 'run', 'output', 'vouch', 'vet', 'fetch', 'server', 'manifest', 'exposure', 'mcp-server', 'mcp-tools', 'mcp-call', 'mcp-move', 'host', 'plugin-hook'])
 
 function opened(session: Held, record: SessionSummary | undefined): OpenedSession {
   const everything = session.id === IDS.everything
@@ -518,6 +518,9 @@ async function request(method: string, params: Record<string, unknown> = {}): Pr
       notInForce: null,
     })
     case 'permissions.revoke': return ok({ paths: [], commands: [] })
+    case 'session.limit': return ok({ limit: null, spent: 0 })
+    case 'session.variant': return ok({ model: null, offered: [], variant: null })
+    case 'loops.list': return ok({ loops: [], soonest: null })
     case 'watches.list': return ok({ busy: false, watches: [{ number: 1, path: 'src/cache.ts', state: 'watching', remainingSeconds: 86_400, armedBy: null }] })
     case 'watches.add': case 'watches.stop': return ok({ busy: false, watches: [] })
     case 'connectors.list': return ok({ connectors: [] })

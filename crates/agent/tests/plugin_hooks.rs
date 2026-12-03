@@ -383,6 +383,120 @@ fn a_no_at_session_started_is_asked_again_in_a_later_session() {
     assert_eq!(ran(&marker), 1);
 }
 
+/// The state directory of [`a_home_with_a_plugin_on`] for `session-started`, where the person has a
+/// hook of their own on the same moment. Returns the marker the plugin's hook writes, and the
+/// programs of the person's hook and of the plugin's, as each is announced.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_home_with_both_kinds_of_start_hook(scratch: &Path) -> (PathBuf, PathBuf, String, String) {
+    let (home, marker) = a_home_with_a_plugin_on(scratch, "session-started");
+    let own = scratch.join("own.sh");
+    write_script(&own, "#!/bin/sh\nexit 0\n");
+    let own = own.to_str().expect("a path").to_string();
+    std::fs::write(
+        home.join("hooks.json"),
+        format!(r#"{{"hooks":[{{"on":"session-started","run":[{own:?}]}}]}}"#),
+    )
+    .expect("the person's own hooks");
+    let carried = bravebot_agent::plugins::installed_dir(&home, "demo").join("hook.sh");
+    let carried = carried.to_str().expect("a path").to_string();
+    (home, marker, own, carried)
+}
+
+/// What a watch is told at the start and the end of a run of `program` on `session-started`.
+fn announced(program: &str) -> [String; 2] {
+    [format!("session-started {program}"), "over".to_string()]
+}
+
+fn edge(told: bravebot_agent::hooks::Watch<'_>) -> String {
+    match told {
+        bravebot_agent::hooks::Watch::Starting { moment, program } => format!("{moment} {program}"),
+        bravebot_agent::hooks::Watch::Over => "over".to_string(),
+    }
+}
+
+/// HOOK-9, PLUGIN-7: at a watched session start the question comes before any hook is announced,
+/// and then each hook, the person's own and the plugin's, is announced from before it runs to after
+/// it ends. A yes is written to `hooks-approved` when it is given, so the file seen at the first
+/// announcement shows the question was already answered. A second call announces nothing.
+///
+/// Rejects: an announcement made before the question, a plugin's hook that runs unannounced, and
+/// a repeat call that announces again.
+#[test]
+fn a_watched_session_start_asks_before_it_announces_any_hook() {
+    let scratch = Scratch::new("plugin-hook-session-started-watched");
+    let (home, marker, own, carried) = a_home_with_both_kinds_of_start_hook(&scratch.path);
+    let mut moments = moments_that_can_ask(&home, &scratch.path, &AccountSession::begin());
+
+    let mut person = AnswersHooks::new(Decision::Approve);
+    // Each edge, whether the yes was on disk by then, and how often the plugin's hook had run.
+    let mut edges = Vec::new();
+    for _ in 0..2 {
+        let said = moments.started_asking_watched(&mut person, &mut |told| {
+            let answered = home.join("hooks-approved").exists();
+            edges.push((edge(told), answered, ran(&marker)));
+        });
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    assert_eq!(person.asked.len(), 1, "{:?}", person.asked);
+    assert_eq!(person.asked[0].moment, "session-started");
+    let [own_starting, over] = announced(&own);
+    let [carried_starting, _] = announced(&carried);
+    assert_eq!(
+        edges,
+        [
+            (own_starting, true, 0),
+            (over.clone(), true, 0),
+            (carried_starting, true, 0),
+            (over, true, 1),
+        ]
+    );
+}
+
+/// HOOK-9, PLUGIN-7: a no at a watched session start runs and announces nothing of the plugin's,
+/// and writes nothing. The person's own hook, which needs no answer, is still announced.
+///
+/// Rejects: a hook announced or run after a no, and a no that also silences the person's own hook.
+#[test]
+fn a_no_at_a_watched_session_start_runs_and_announces_nothing_of_the_plugin() {
+    let scratch = Scratch::new("plugin-hook-session-started-watched-no");
+    let (home, marker, own, _) = a_home_with_both_kinds_of_start_hook(&scratch.path);
+
+    let mut person = AnswersHooks::new(Decision::Reject);
+    let mut edges = Vec::new();
+    let said = moments_that_can_ask(&home, &scratch.path, &AccountSession::begin())
+        .started_asking_watched(&mut person, &mut |told| edges.push(edge(told)));
+
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(person.asked.len(), 1, "{:?}", person.asked);
+    assert_eq!(edges, announced(&own));
+    assert_eq!(ran(&marker), 0);
+    assert!(!home.join("hooks-approved").exists());
+}
+
+/// HOOK-9, PLUGIN-7: an interface that kept no answers asks nothing and runs no plugin hook, even
+/// with a yes recorded, and still announces the person's own hook, once.
+///
+/// Rejects: a start with no answers kept that drops the announcement, one that runs the plugin's
+/// hook, and a repeat call that runs the person's hook again.
+#[test]
+fn a_watched_session_start_with_no_answers_kept_announces_only_the_persons_own_hook() {
+    let scratch = Scratch::new("plugin-hook-session-started-watched-kept-none");
+    let (home, marker, own, _) = a_home_with_both_kinds_of_start_hook(&scratch.path);
+    a_recorded_yes(&home, "session-started");
+    let mut moments = bravebot_agent::hooks::SessionMoments::read(Some(&home), &scratch.path);
+
+    let mut person = AnswersHooks::new(Decision::Approve);
+    let mut edges = Vec::new();
+    for _ in 0..2 {
+        moments.started_asking_watched(&mut person, &mut |told| edges.push(edge(told)));
+    }
+
+    assert!(person.asked.is_empty(), "{:?}", person.asked);
+    assert_eq!(edges, announced(&own));
+    assert_eq!(ran(&marker), 0);
+}
+
 /// PLUGIN-7, S10 at `session-ended`: the interface is being left, so a plugin's hook on it fires only
 /// when it already has a yes, and nothing is ever asked or written. With no yes it does not fire.
 ///

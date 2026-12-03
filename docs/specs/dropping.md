@@ -172,7 +172,7 @@ shows.
 `verified-by: bravebot_ui_bridge::attached::a_picture_pasted_onto_a_command_line_is_said_not_to_join_it`
 `verified-by: bravebot_ui_bridge::attached::an_interjected_picture_keeps_its_own_sentence`
 `verified-by: bravebot_ui_bridge::attached::malformed_markers_refuse_a_command_line`
-`verified-by: bravebot_tui::state::a_later_tick_of_a_loop_names_the_file_the_first_one_carried`
+`verified-by: bravebot_tui::state::tests::a_later_tick_of_a_loop_names_the_file_the_first_one_carried`
 `verified-by: bravebot_tui::loops::a_dropped_file_goes_to_one_tick_and_its_name_to_every_other`
 `verified-by: bravebot_agent::attached::a_dropped_picture_comes_back_as_the_bytes_a_request_can_hold`
 `verified-by: bravebot_agent::workspace::a_dropped_picture_over_the_cap_is_scaled_down_and_carried`
@@ -290,7 +290,7 @@ as its own turn it carries its files and pictures the way any prompt does.
 
 `verified-by: bravebot_tui::drop::a_file_dropped_into_a_queued_line_is_named_to_the_planner`
 `verified-by: bravebot_tui::drop::resolving_a_queued_line_does_not_rewrite_what_the_person_sees`
-`verified-by: bravebot_tui::state::a_picture_pasted_into_a_line_sent_mid_turn_reaches_the_planner_as_a_sentence`
+`verified-by: bravebot_tui::state::tests::a_picture_pasted_into_a_line_sent_mid_turn_reaches_the_planner_as_a_sentence`
 
 <a id="DROP-9"></a>
 ### DROP-9: a recalled prompt names the file rather than the marker

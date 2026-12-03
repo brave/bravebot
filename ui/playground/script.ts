@@ -3,7 +3,7 @@ import type { AskAnswer, EventMap, EventName } from '../src/shared/protocol'
 /** The kinds of question the person answers with a yes or a no. Mirrors `REPLY` in `transcript.ts`. */
 export type Kind =
   | 'confirm' | 'run' | 'output' | 'vouch' | 'vet' | 'fetch' | 'server' | 'manifest' | 'exposure'
-  | 'mcp-server' | 'mcp-tools' | 'mcp-call' | 'mcp-move' | 'host' | 'ask'
+  | 'mcp-server' | 'mcp-tools' | 'mcp-call' | 'mcp-move' | 'host' | 'plugin-hook' | 'ask'
 
 /** What the person said, or what the auto-answerer said for them. */
 export interface Answered {

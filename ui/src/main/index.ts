@@ -746,6 +746,7 @@ const ALLOWED = new Set([
   'mcp-call.reply',
   'mcp-move.reply',
   'host.reply',
+  'plugin-hook.reply',
   'ask.reply',
   'trust.reply',
   'rules.reply',

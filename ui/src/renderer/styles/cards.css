@@ -673,6 +673,30 @@
 .exposure-findings { margin: var(--leo-spacing-xs) 0 0; padding-left: var(--leo-spacing-2xl); }
 .host-list { margin: var(--leo-spacing-xs) 0 0; padding-left: var(--leo-spacing-2xl); }
 .host-list code { font: var(--type-code); overflow-wrap: anywhere; }
+/* A plugin's name and the words of its hook, set apart so they never read as the app's. A word
+   that wraps stays right of its number, so the rest of it never reads as a word of its own. The
+   moment is the app's own word: it is at the same left edge and has no bar. */
+.plugin-hook-name,
+.plugin-hook-argv,
+.plugin-hook-moment {
+  margin: var(--leo-spacing-xs) 0 0;
+  padding: var(--leo-spacing-s) var(--leo-spacing-l);
+}
+.plugin-hook-name,
+.plugin-hook-argv { border-left: 3px solid var(--confine); }
+.plugin-hook-moment { margin-left: 3px; }
+/* One column of numbers, as wide as the widest, so every word starts at the same edge. */
+.plugin-hook-argv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--leo-spacing-s);
+  list-style: none;
+  counter-reset: word;
+}
+.plugin-hook-argv li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; counter-increment: word; }
+.plugin-hook-argv li::before { content: counter(word) '.'; font-variant-numeric: tabular-nums; color: var(--ink-tertiary); }
+.plugin-hook-name code,
+.plugin-hook-argv code { word-break: break-all; }
 .exposure-findings code { font: var(--type-code); overflow-wrap: anywhere; }
 
 /* A plan to approve. The steps scroll inside the card so a long plan keeps its buttons in reach. */

@@ -226,7 +226,7 @@ was answered already.
 `verified-by: bravebot_tui::ask::a_question_the_picker_left_unanswered_is_drawn_again`
 `verified-by: bravebot_core::ask::a_question_closed_on_the_clock_is_not_remembered_and_the_one_beside_it_is`
 `verified-by: bravebot_tui::ask::a_question_closed_on_the_clock_is_asked_again_and_the_one_beside_it_is_remembered`
-`verified-by: bravebot_tui::state::clearing_the_conversation_forgets_the_answers_to_the_planners_questions`
+`verified-by: bravebot_tui::state::tests::clearing_the_conversation_forgets_the_answers_to_the_planners_questions`
 `verified-by: bravebot_tui::app::tests::remainder::undoing_a_turn_forgets_the_answers_to_the_planners_questions`
 `verified-by: bravebot_cli::plain::a_question_asked_again_in_a_session_in_lines_is_answered_from_memory`
 `verified-by: bravebot_cli::plain::a_series_with_some_questions_settled_puts_only_the_rest`
@@ -285,7 +285,7 @@ person's file alone as well.
 `verified-by: bravebot_core::ask::what_is_left_to_put_keeps_the_flag_that_lets_it_close_on_the_clock`
 `verified-by: bravebot_tui::ask::a_question_closed_on_the_clock_is_asked_again_and_the_one_beside_it_is_remembered`
 `verified-by: bravebot_tui::app::tests::remainder::adopting_settings_puts_the_question_idle_time_in_force`
-`verified-by: bravebot_tui::state::only_the_planners_own_questions_are_closed_on_the_clock`
+`verified-by: bravebot_tui::state::tests::only_the_planners_own_questions_are_closed_on_the_clock`
 `verified-by: bravebot_config::settings::a_settings_file_names_how_long_a_question_waits`
 `verified-by: bravebot_config::settings::a_checkout_layer_cannot_set_how_long_a_question_waits`
 `verified-by: bravebot_agent::tools::tests::questions::the_planners_questions_may_be_closed_when_nobody_answers`
@@ -341,8 +341,8 @@ text of a question or an answer.
 `verified-by: bravebot_agent::settled::a_question_with_no_answer_reads_as_skipped`
 `verified-by: bravebot_agent::settled::nothing_typed_or_asked_starts_a_line_of_its_own`
 `verified-by: bravebot_agent::settled::the_glimpse_is_the_lines_and_nothing_cut`
-`verified-by: bravebot_tui::render::a_settled_ask_user_call_shows_each_question_and_its_answer_without_a_reply`
-`verified-by: bravebot_tui::render::a_series_nobody_could_be_asked_draws_no_rows`
+`verified-by: bravebot_tui::render::tests::a_settled_ask_user_call_shows_each_question_and_its_answer_without_a_reply`
+`verified-by: bravebot_tui::render::tests::a_series_nobody_could_be_asked_draws_no_rows`
 `verified-by: bravebot_cli::plain::each_question_put_is_followed_by_what_became_of_it`
 `verified-by: bravebot_cli::plain::a_series_wholly_remembered_draws_no_rows`
 `verified-by: bravebot_ui_bridge::answering_tests::the_window_is_sent_each_question_put_and_what_became_of_it`

@@ -464,6 +464,10 @@ pub uninterp spec fn is_number(text: Seq<char>) -> bool;
 /// to answer it.
 pub uninterp spec fn is_id(text: Seq<char>) -> bool;
 
+/// Whether a text is a name an option admits. Uninterpreted, and `compare::is_name` is assumed to
+/// answer it.
+pub uninterp spec fn is_name(text: Seq<char>) -> bool;
+
 /// Whether a text is a list of field names. Uninterpreted, and `compare::is_field_list` is assumed
 /// to answer it.
 pub uninterp spec fn is_field_list(text: Seq<char>) -> bool;
@@ -530,6 +534,7 @@ pub open spec fn value_admits(value: OptionValue, seen: Seq<char>) -> bool {
         OptionValue::Id => is_id(seen),
         OptionValue::Fields => is_field_list(seen),
         OptionValue::OneOf(texts) => one_of(texts@, seen),
+        OptionValue::Name => is_name(seen),
     }
 }
 
@@ -555,8 +560,10 @@ pub open spec fn names_option(
     seen: Seq<String>,
     from: int,
     i: int,
+    public: bool,
 ) -> bool {
     0 <= from < seen.len() && 0 <= i < held.len() && i < used.len() && !used[i]
+        && (public || !(held[i].value is Name))
         && held[i].flag@ == seen[from]@
         && (takes_value(held[i].value) ==> from + 1 < seen.len()
             && value_admits(held[i].value, seen[from + 1]@))
@@ -569,12 +576,14 @@ pub open spec fn every_required_used(held: Seq<RememberedOption>, used: Seq<bool
 
 /// The arguments from `from` on are options each held option names once at most, in any order,
 /// and every required one is used by the end (RUN-20). Each option is read as its flag followed by
-/// its value where it takes one, so no flag stands in for another and no value for a flag.
+/// its value where it takes one, so no flag stands in for another and no value for a flag. An
+/// option that takes a name the planner writes is not admitted unless the context is `public`.
 pub open spec fn options_admit(
     held: Seq<RememberedOption>,
     used: Seq<bool>,
     seen: Seq<String>,
     from: int,
+    public: bool,
 ) -> bool
     decreases seen.len() - from,
 {
@@ -582,11 +591,12 @@ pub open spec fn options_admit(
         every_required_used(held, used)
     } else {
         exists|i: int|
-            #[trigger] names_option(held, used, seen, from, i) && options_admit(
+            #[trigger] names_option(held, used, seen, from, i, public) && options_admit(
                 held,
                 used.update(i, true),
                 seen,
                 from + option_width(held, i),
+                public,
             )
     }
 }
@@ -594,7 +604,7 @@ pub open spec fn options_admit(
 /// A remembered step covers a step exactly where every field it holds is the step's, the
 /// arguments one for one, and the step carries no expansion, which no entry holds (RUN-19). Both
 /// structs are named field by field, so a field added to either stops the build here.
-pub open spec fn remembered_step_matches(held: RememberedStep, step: Step) -> bool {
+pub open spec fn remembered_step_matches(held: RememberedStep, step: Step, public: bool) -> bool {
     let Step {
         program,
         resolved,
@@ -626,47 +636,62 @@ pub open spec fn remembered_step_matches(held: RememberedStep, step: Step) -> bo
             Seq::new(held_options@.len(), |_i: int| false),
             args@.subrange(held_args@.len() as int, args@.len() as int),
             0,
+            public,
         )
 }
 
-pub open spec fn steps_match(held: Seq<RememberedStep>, seen: Seq<Step>) -> bool {
+pub open spec fn steps_match(held: Seq<RememberedStep>, seen: Seq<Step>, public: bool) -> bool {
     held.len() == seen.len() && forall|i: int|
-        0 <= i < held.len() ==> remembered_step_matches(#[trigger] held[i], seen[i])
+        0 <= i < held.len() ==> remembered_step_matches(#[trigger] held[i], seen[i], public)
 }
 
 /// A remembered line covers a line exactly where both are joined the same way, part for part, and
 /// each step matches the step in its place.
-pub open spec fn shape_matches(held: Shape, seen: Steps) -> bool
+pub open spec fn shape_matches(held: Shape, seen: Steps, public: bool) -> bool
     decreases held,
 {
     match (held, seen) {
-        (Shape::Pipeline(held), Steps::Pipeline(seen)) => steps_match(held@, seen@),
+        (Shape::Pipeline(held), Steps::Pipeline(seen)) => steps_match(held@, seen@, public),
         (
             Shape::Join { left: held_left, joiner: held_joiner, right: held_right },
             Steps::Join { left, joiner, right },
-        ) => held_joiner == joiner && shape_matches(*held_left, *left) && shape_matches(
+        ) => held_joiner == joiner && shape_matches(*held_left, *left, public) && shape_matches(
             *held_right,
             *right,
+            public,
         ),
-        (Shape::Group(held), Steps::Group(seen)) => shape_matches(*held, *seen),
+        (Shape::Group(held), Steps::Group(seen)) => shape_matches(*held, *seen, public),
         _ => false,
     }
 }
 
 /// Some line of a list covers a plan exactly where one of them matches it.
 pub open spec fn some_line_covers(lines: Seq<RememberedLine>, plan: Plan) -> bool {
-    exists|i: int| 0 <= i < lines.len() && shape_matches(#[trigger] lines[i].steps, plan.steps)
+    some_line_covers_while(lines, plan, true)
 }
 
 /// The remembered lines cover a plan exactly where an entry, or a line in a scope, matches it
 /// (RUN-19, RUN-20). The files a write may create a credential in say nothing about a line.
 pub open spec fn remembered_covers(remembered: Remembered, plan: Plan) -> bool {
+    remembered_covers_while(remembered, plan, true)
+}
+
+/// Some line of a list covers a plan, in a context that is `public` or not.
+pub open spec fn some_line_covers_while(lines: Seq<RememberedLine>, plan: Plan, public: bool) -> bool {
+    exists|i: int|
+        0 <= i < lines.len() && shape_matches(#[trigger] lines[i].steps, plan.steps, public)
+}
+
+/// The remembered lines cover a plan, in a context that is `public` or not, where an entry or a
+/// line in a scope matches it (RUN-19, RUN-20). An entry `r` records holds no option, so the context
+/// changes nothing for it; an option that takes a name is admitted only while the context is public.
+pub open spec fn remembered_covers_while(remembered: Remembered, plan: Plan, public: bool) -> bool {
     let entries = crate::remembered::spec_entries(remembered);
     let scopes = crate::remembered::spec_scopes(remembered);
     (exists|i: int|
-        0 <= i < entries.len() && shape_matches(#[trigger] entries[i].line.steps, plan.steps))
+        0 <= i < entries.len() && shape_matches(#[trigger] entries[i].line.steps, plan.steps, public))
         || (exists|i: int|
-        0 <= i < scopes.len() && some_line_covers(#[trigger] scopes[i].scope.lines@, plan))
+        0 <= i < scopes.len() && some_line_covers_while(#[trigger] scopes[i].scope.lines@, plan, public))
 }
 
 /// Which list decides a single action, given which lists hold a matching rule: a deny decides

@@ -66,7 +66,7 @@ const { Ledger, rowsOf, mayAnswer, leftWords, NOT_MEASURED } = await load('src/r
 const ENTRY = {
   confirm: t.asked, run: t.askedRun, output: t.askedOutput, vet: t.askedVet, vouch: t.askedVouch, fetch: t.askedFetch,
   server: t.askedServer, manifest: t.askedManifest, exposure: t.askedExposure, 'mcp-server': t.askedMcpServer,
-  'mcp-tools': t.askedMcpTools, 'mcp-call': t.askedMcpCall, 'mcp-move': t.askedMcpMove, host: t.askedHost, ask: t.askedQuestions,
+  'mcp-tools': t.askedMcpTools, 'mcp-call': t.askedMcpCall, 'mcp-move': t.askedMcpMove, host: t.askedHost, 'plugin-hook': t.askedPluginHook, ask: t.askedQuestions,
 }
 
 const draw = (entry) =>
@@ -88,10 +88,13 @@ test('the rows an approval rests on are the rows each card marks as deciding', (
     for (const token of [...found.tokens, ...found.standing]) {
       const holding = runs.filter((run) => run.text.includes(token))
       // Once: an approval waits on a row, and a word drawn twice would let the copy stand in for it.
-      assert.equal(holding.reduce((sum, run) => sum + run.text.split(token).length - 1, 0), 1, `${name}: ${token} is drawn once\n${markup}`)
-      const [run] = holding
-      assert.ok(run.deciding, `${name}: ${token} is drawn outside every row the card marks as deciding\n${markup}`)
-      assert.equal(run.deciding === 'standing', found.standing.includes(token), `${name}: ${token} is marked ${run.deciding}`)
+      // A token the case names in `twice` is drawn in two rows, and each is held to the same marks.
+      const twice = (found.twice ?? []).includes(token)
+      assert.equal(holding.reduce((sum, run) => sum + run.text.split(token).length - 1, 0), twice ? 2 : 1, `${name}: ${token} is drawn ${twice ? 'twice' : 'once'}\n${markup}`)
+      for (const run of holding) {
+        assert.ok(run.deciding, `${name}: ${token} is drawn outside every row the card marks as deciding\n${markup}`)
+        assert.equal(run.deciding === 'standing', found.standing.includes(token), `${name}: ${token} is marked ${run.deciding}`)
+      }
     }
     if (found.none) assert.ok(!markup.includes('data-deciding'), `${name} marks a row it says nothing waits on`)
   }
@@ -254,6 +257,10 @@ const CONDITIONAL = {
   // The sentences that say what a yes does come after the last token in their cards.
   exposure: { request: CASES.exposure.request, phrases: ['Keeping it back keeps this file’s text from the model'] },
   host: { request: CASES.host.request, phrases: ['A yes lets every command the model runs'] },
+  'plugin-hook': {
+    request: { ...CASES['plugin-hook'].request, records: false },
+    phrases: ['2 characters in this text draw as nothing', 'This hook starts a program the plugin carries', 'lasts until this conversation ends'],
+  },
 }
 
 test('the warnings and closing sentences no case token sits in are rows the card marks as deciding', () => {

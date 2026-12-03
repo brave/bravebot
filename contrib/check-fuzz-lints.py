@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Fails when fuzz/Cargo.toml's clippy lints drift from the root workspace's.
+"""Fails when the clippy lints of a package in a workspace of its own drift from the root's.
 
 The root `Cargo.toml` holds the clippy lint policy in `[workspace.lints.clippy]`, and every member
 crate takes it with `[lints] workspace = true`. `fuzz/Cargo.toml` declares its own `[workspace]`
-table so the root workspace never compiles libFuzzer, and a package in a workspace of its own has
-no outer table to inherit from, so it keeps a copy in `[lints.clippy]` instead. A copy drifts
-silently from its original the moment one file changes and the other does not; this reads both and
-fails on the first difference.
+table so the root workspace never compiles libFuzzer, and `uniffi-bindgen/Cargo.toml` so it never
+compiles UniFFI's generator. A package in a workspace of its own has no outer table to inherit
+from, so each keeps a copy in `[lints.clippy]` instead, and `--fuzz` names which one to read.
+A copy drifts silently from its original the moment one file changes and the other does not; this
+reads both and fails on the first difference.
 
 Standard library only, like the other checks CI runs without a toolchain.
 """
@@ -30,17 +31,17 @@ def clippy_lints(text, *path):
     return node if isinstance(node, dict) else {}
 
 
-def problems(root_text, fuzz_text):
-    """One line for each lint the two tables disagree on."""
+def problems(root_text, fuzz_text, name="fuzz/Cargo.toml"):
+    """One line for each lint the two tables disagree on, naming the copy `name`."""
     root = clippy_lints(root_text, "workspace", "lints", "clippy")
     fuzz = clippy_lints(fuzz_text, "lints", "clippy")
     for lint in sorted(set(root) | set(fuzz)):
         if lint not in fuzz:
-            yield f"{lint!r} is in the root workspace's lints but not fuzz/Cargo.toml's"
+            yield f"{lint!r} is in the root workspace's lints but not {name}'s"
         elif lint not in root:
-            yield f"{lint!r} is in fuzz/Cargo.toml's lints but not the root workspace's"
+            yield f"{lint!r} is in {name}'s lints but not the root workspace's"
         elif root[lint] != fuzz[lint]:
-            yield f"{lint!r} is {root[lint]!r} in the root workspace and {fuzz[lint]!r} in fuzz/Cargo.toml"
+            yield f"{lint!r} is {root[lint]!r} in the root workspace and {fuzz[lint]!r} in {name}"
 
 
 def selftest():
@@ -73,18 +74,36 @@ def selftest():
         if got != expected:
             failed += 1
             print(f"selftest: {claim}, expected {expected!r}, got {got!r}", file=sys.stderr)
+    named = list(problems(root, '[lints.clippy]\nunwrap_used = "deny"\n', "uniffi-bindgen/Cargo.toml"))
+    expected = ["'todo' is in the root workspace's lints but not uniffi-bindgen/Cargo.toml's"]
+    if named != expected:
+        failed += 1
+        print(f"selftest: another copy is named, expected {expected!r}, got {named!r}", file=sys.stderr)
     if failed:
         return 1
-    print(f"selftest: {len(cases)} checks passed")
+    print(f"selftest: {len(cases) + 1} checks passed")
     return 0
+
+
+def display(path):
+    """`path` relative to the repository, where it is in it."""
+    try:
+        return str(path.resolve().relative_to(ROOT))
+    except ValueError:
+        return str(path)
 
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Fail when fuzz/Cargo.toml's clippy lints drift from the root workspace's."
+        description="Fail when a separate workspace's clippy lints drift from the root workspace's."
     )
     ap.add_argument("--root", type=Path, default=ROOT / "Cargo.toml", help="the root manifest")
-    ap.add_argument("--fuzz", type=Path, default=ROOT / "fuzz" / "Cargo.toml", help="the fuzz crate's manifest")
+    ap.add_argument(
+        "--fuzz",
+        type=Path,
+        default=ROOT / "fuzz" / "Cargo.toml",
+        help="the manifest of the package that keeps a copy, fuzz/Cargo.toml unless named",
+    )
     ap.add_argument("--selftest", action="store_true", help="check the verdict on known inputs")
     args = ap.parse_args()
     if args.selftest:
@@ -94,6 +113,7 @@ def main():
             problems(
                 args.root.read_text(encoding="utf-8"),
                 args.fuzz.read_text(encoding="utf-8"),
+                display(args.fuzz),
             )
         )
     except (OSError, tomllib.TOMLDecodeError) as error:

@@ -1286,9 +1286,9 @@ the job names the driver minted.
 `verified-by: bravebot_agent::exec::a_background_pipeline_with_missing_resolutions_does_not_start`
 `verified-by: bravebot_agent::turn::a_job_a_session_keeps_is_running_in_the_next_turn_and_ends_with_the_session`
 `verified-by: bravebot_agent::turn::a_delegate_handed_the_sessions_jobs_ends_what_it_starts_with_its_own_turn`
-`verified-by: bravebot_tui::state::a_kept_job_is_still_running_and_listed_in_the_next_turn`
-`verified-by: bravebot_tui::state::a_kept_jobs_session_lists_only_what_is_still_running_in_the_next_turn`
-`verified-by: bravebot_tui::state::clearing_the_session_empties_the_job_list_and_goes_on_keeping_jobs`
+`verified-by: bravebot_tui::state::tests::a_kept_job_is_still_running_and_listed_in_the_next_turn`
+`verified-by: bravebot_tui::state::tests::a_kept_jobs_session_lists_only_what_is_still_running_in_the_next_turn`
+`verified-by: bravebot_tui::state::tests::clearing_the_session_empties_the_job_list_and_goes_on_keeping_jobs`
 `verified-by: bravebot_tui::kept_jobs_tests::clearing_the_session_ends_the_program_a_kept_job_was_running`
 `verified-by: bravebot_tui::kept_jobs_tests::the_clear_command_ends_the_program_a_kept_job_was_running`
 `verified-by: bravebot_agent::turn::a_job_whose_finish_is_told_is_not_named_as_running_in_the_open_loops`
@@ -1948,15 +1948,15 @@ proof in the sense of [command-line.md](command-line.md) rather than something a
 entry is a program, a fixed list of arguments, and a list of options. Each argument is a word that
 must be equal, a decimal integer, the number of a run, or a decimal integer written between two fixed
 texts inside one argument. Each option is a flag spelled in full and what follows it: nothing, the
-repository, a decimal integer, the number of a run, a list of field names, or one of a few fixed
-words. A scope is a named group of entries bound to one repository, and the sentences the prompt puts
+repository, a decimal integer, the number of a run, a list of field names, one of a few fixed
+words, or a name the planner writes. A scope is a named group of entries bound to one repository, and the sentences the prompt puts
 to the person for it are written with it. There are three, all for `gh`, and the repository is the one
 the line on the screen named:
 
 | Scope | Entries, and the options each takes |
 |---|---|
-| read pull requests and issues | `gh pr view` and `gh issue view`, each with a number, taking `--json` and `--comments`; `gh pr diff` with a number; `gh pr checks` with a number, taking `--json`; `gh pr list`, taking `--json`, `--limit` and a `--state` of `open`, `closed`, `merged` or `all`; `gh issue list`, taking `--json`, `--limit` and a `--state` of `open`, `closed` or `all`; `gh pr status`, taking `--json`; `gh api` with one of `repos/OWNER/REPO/pulls/<n>`, `.../pulls/<n>/files`, `.../pulls/<n>/comments`, `.../pulls/<n>/reviews`, `.../issues/<n>` and `.../issues/<n>/comments`; and `gh api graphql -f <the review threads query> -f url=https://github.com/OWNER/REPO/pull/<n>` |
-| read runs and releases | `gh run list`, `gh release list` and `gh label list`, each taking `--json` and `--limit`; `gh run view` with the number of a run, taking `--json`, `--log-failed` and `--job` with the number of a job |
+| read pull requests and issues | `gh pr view` and `gh issue view`, each with a number, taking `--json` and `--comments`; `gh pr diff` with a number; `gh pr checks` with a number, taking `--json`; `gh pr list`, taking `--json`, `--limit`, a `--state` of `open`, `closed`, `merged` or `all`, and a `--label` and an `--author` name; `gh issue list`, taking `--json`, `--limit`, a `--state` of `open`, `closed` or `all`, and a `--label` and an `--author` name; `gh pr status`, taking `--json`; `gh api` with one of `repos/OWNER/REPO/pulls/<n>`, `.../pulls/<n>/files`, `.../pulls/<n>/comments`, `.../pulls/<n>/reviews`, `.../issues/<n>` and `.../issues/<n>/comments`; and `gh api graphql -f <the review threads query> -f url=https://github.com/OWNER/REPO/pull/<n>` |
+| read runs and releases | `gh run list`, taking `--json`, `--limit`, a `--branch` name and a `--status` of one of the fifteen words `gh` 2.98 lists; `gh release list` and `gh label list`, each taking `--json` and `--limit`; `gh run view` with the number of a run, taking `--json`, `--log-failed` and `--job` with the number of a job |
 | close and reopen pull requests and issues | `gh pr close`, `gh pr reopen`, `gh issue close` and `gh issue reopen`, each with a number |
 
 Every entry but a `gh api` one takes `--repo OWNER/REPO` and has to carry it. A `gh api` entry names
@@ -1995,7 +1995,19 @@ entry reads the object its number selects, or lists the objects of its kind, and
 `--json` names the fields `gh` prints and `--limit` and `--state` the objects it lists; a close or
 reopen entry changes that one object's state and writes no text. `--jq` and `--template` are in no
 scope because each evaluates an expression the planner writes, and `gh`'s expressions read the
-environment, so the output of a line carrying one can hold a credential from it. Commenting,
+environment, so the output of a line carrying one can hold a credential from it. `--search` is in
+no scope because `gh` sends its text inside a group it closes with `)`, and a `)` in the text ends
+that group early, so `x ) OR ( repo:other/repo` reads another repository's objects.
+
+A name is ASCII letters, digits, `-`, `_`, `.` and `/`, at most 100 of them, not starting with `-`.
+`gh` puts a `--label` or an `--author` name inside quotation marks in a search it ties to the
+repository, and sends a `--branch` name as one parameter of a request for the repository's runs. No
+character a name may hold closes a quotation mark or a group, or starts a qualifier, so a name
+reaches no other repository. A name is still the planner's own words sent to GitHub, so a line that
+gives one is covered only while the planner's context holds nothing private, as a search's query is
+([WEBSEARCH-2](web-search.md#WEBSEARCH-2)) and a host kept for fetching is
+([FETCH-3](fetch-url.md#FETCH-3)). Once the context is private the line is asked about whatever the
+record holds. A line of the same scope that gives no name is covered in either context. Commenting,
 reviewing, editing, creating, merging, deleting and approving are in no scope, so each is asked about
 every time. A line gets the same scope whichever entry of it the line matched.
 
@@ -2148,6 +2160,9 @@ the alternative of withholding it from the case it exists for.
 `verified-by: bravebot_core::remembered::the_review_threads_query_is_its_fixed_text_with_an_address_on_the_repository`
 `verified-by: bravebot_core::remembered::a_scope_recorded_before_options_existed_reads_back_as_it_was_answered`
 `verified-by: bravebot_core::remembered::a_read_back_option_must_be_the_tables_on_the_scopes_repository`
+`verified-by: bravebot_core::remembered::a_name_is_letters_digits_and_a_few_marks_and_nothing_a_query_reads_as_syntax`
+`verified-by: bravebot_core::remembered::a_line_that_takes_a_name_is_covered_only_while_the_context_is_public`
+`verified-by: bravebot_core::policy::a_scope_line_that_names_a_label_is_answered_only_while_the_context_is_public`
 `verified-by: bravebot_agent::remembered::a_scopes_options_are_written_and_read_back_and_an_earlier_record_still_reads`
 `verified-by: bravebot_core::policy::a_scope_remembered_past_the_session_is_not_asked_about_for_another_number`
 `verified-by: bravebot_agent::remembered::a_scope_is_read_back_covering_the_group_with_any_number`
@@ -2612,11 +2627,11 @@ whenever it guessed wrong.
 `verified-by: bravebot_agent::tools::tests::arguments::a_foreground_line_with_a_redirection_in_a_substitution_is_not_offered_to_be_moved`
 `verified-by: bravebot_core::cancel::a_handoff_requested_on_one_thread_is_seen_on_another`
 `verified-by: bravebot_core::policy::moving_a_command_to_the_background_is_recorded_in_the_audit_trail`
-`verified-by: bravebot_tui::state::a_press_moves_the_turns_command_once`
-`verified-by: bravebot_tui::state::a_press_after_a_command_ends_does_not_reach_the_next_one`
-`verified-by: bravebot_tui::state::a_turn_ending_takes_the_offer_with_it`
-`verified-by: bravebot_tui::state::a_delegate_offers_nothing_to_move`
-`verified-by: bravebot_tui::state::a_delegates_call_ending_leaves_the_turns_command_movable`
+`verified-by: bravebot_tui::state::tests::a_press_moves_the_turns_command_once`
+`verified-by: bravebot_tui::state::tests::a_press_after_a_command_ends_does_not_reach_the_next_one`
+`verified-by: bravebot_tui::state::tests::a_turn_ending_takes_the_offer_with_it`
+`verified-by: bravebot_tui::state::tests::a_delegate_offers_nothing_to_move`
+`verified-by: bravebot_tui::state::tests::a_delegates_call_ending_leaves_the_turns_command_movable`
 
 <a id="RUN-26"></a>
 ### RUN-26: the person is told when a job starts, how it ended, and when the turn stops it
@@ -2666,7 +2681,7 @@ with nothing going.
 `verified-by: bravebot_tui::status::the_report_says_which_delegate_a_job_belongs_to`
 `verified-by: bravebot_tui::status::a_session_with_no_job_says_nothing_about_jobs`
 `verified-by: bravebot_tui::status::a_job_line_keeps_its_spacing_and_is_cut_by_the_columns_it_takes`
-`verified-by: bravebot_tui::state::a_job_printing_status_shaped_lines_changes_no_row_mark_or_count`
+`verified-by: bravebot_tui::state::tests::a_job_printing_status_shaped_lines_changes_no_row_mark_or_count`
 
 <a id="RUN-27"></a>
 ### RUN-27: a person may stop one job, and the planner is told it was the person
@@ -2741,16 +2756,16 @@ the wrong target, could only stop the whole turn and lose the rest of its work.
 `verified-by: bravebot_tui::jobs_command::stop_and_a_name_stops_the_turns_own_job`
 `verified-by: bravebot_tui::jobs_command::a_delegates_number_after_the_name_stops_that_delegates_job`
 `verified-by: bravebot_tui::jobs_command::anything_else_is_answered_by_saying_what_the_command_takes`
-`verified-by: bravebot_tui::state::jobs_lists_each_job_by_the_name_a_stop_takes_and_where_it_is`
-`verified-by: bravebot_tui::state::a_stop_sets_the_jobs_token_and_the_row_waits_for_the_driver`
-`verified-by: bravebot_tui::state::a_stop_reaches_the_job_of_the_delegate_it_names_and_no_other`
-`verified-by: bravebot_tui::state::a_stop_of_a_job_that_is_not_running_says_so_and_sets_nothing`
+`verified-by: bravebot_tui::state::tests::jobs_lists_each_job_by_the_name_a_stop_takes_and_where_it_is`
+`verified-by: bravebot_tui::state::tests::a_stop_sets_the_jobs_token_and_the_row_waits_for_the_driver`
+`verified-by: bravebot_tui::state::tests::a_stop_reaches_the_job_of_the_delegate_it_names_and_no_other`
+`verified-by: bravebot_tui::state::tests::a_stop_of_a_job_that_is_not_running_says_so_and_sets_nothing`
 `verified-by: bravebot_tui::app::tests::remainder::jobs_stop_typed_mid_turn_sets_the_token_of_the_job_it_names`
 `verified-by: bravebot_agent::turn::a_stop_asked_for_between_turns_ends_the_job_and_the_next_turn_says_who_stopped_it`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_between_turns_ends_the_program_and_the_row`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_during_a_turn_leaves_the_stop_to_the_turn`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_pending_when_the_turn_ends_is_carried_out_then`
-`verified-by: bravebot_tui::state::a_second_stop_with_no_turn_in_flight_is_not_refused`
+`verified-by: bravebot_tui::state::tests::a_second_stop_with_no_turn_in_flight_is_not_refused`
 
 <a id="RUN-28"></a>
 ### RUN-28: an entry in a person's list may be a pattern over variable names

@@ -316,6 +316,11 @@ mod tests {
                 true,
             ),
             (
+                "plugin-hook.request",
+                json!({"request": 1, "plugin": SENTINEL, "argv": [SENTINEL]}),
+                true,
+            ),
+            (
                 "confirm.request",
                 json!({"request": 1, "untrusted": false, "remark": {"preview": [SENTINEL]}}),
                 true,
@@ -358,6 +363,12 @@ mod tests {
             assert_eq!(update.pending.is_none(), withholds, "{event} {data}");
             let sent = serde_json::to_string(&update).unwrap();
             assert!(!sent.contains(SENTINEL), "{event}: {sent}");
+            let placeholder = json!({"withheld": true, "answer": "on the computer"});
+            assert_eq!(
+                update.rows[0].data,
+                if withholds { placeholder } else { data },
+                "{event}"
+            );
         }
     }
 
