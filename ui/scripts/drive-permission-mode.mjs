@@ -110,6 +110,16 @@ try {
     ['sandbox-option-read-only', 'Read only', 'Can read most files, but can’t change anything', 'false'],
     ['sandbox-option-strict', 'Strict', 'Can only access the files named in the command. Anything else fails', 'false'],
   ], 'every item, its copy, and which one is chosen')
+  // Reads until the reading is the one wanted, or until the deadline, and hands back the last one for the
+  // assertions, so colours that fade in are waited for and a wrong one fails with what was drawn.
+  const reading = async (read, good) => {
+    const deadline = Date.now() + 10_000
+    for (;;) {
+      const seen = await read()
+      if (good(seen) || Date.now() > deadline) return seen
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+    }
+  }
   const popupBox = () => page.evaluate(() => {
     const box = document.querySelector('.controls-menu').shadowRoot.querySelector('.leo-menu-popup')
     const { top, bottom } = box.getBoundingClientRect()
@@ -118,7 +128,7 @@ try {
   })
   const roomy = await popupBox()
   // The Bypass row's warning is marked before the row is chosen, and its words are not.
-  const unchosen = await page.locator('[data-test="mode-option-bypass"]').evaluate((row) => {
+  const unchosen = await reading(() => page.locator('[data-test="mode-option-bypass"]').evaluate((row) => {
     const probe = document.createElement('i')
     document.body.append(probe)
     const resolve = (value) => { probe.style.color = value; return getComputedStyle(probe).color }
@@ -130,7 +140,7 @@ try {
     }
     probe.remove()
     return result
-  })
+  }), (seen) => seen.icon === seen.wantIcon && seen.text === seen.wantText && seen.detail === seen.wantDetail)
   assert.equal(unchosen.icon, unchosen.wantIcon, 'the unchosen Bypass row has a red warning')
   assert.deepEqual([unchosen.text, unchosen.detail], [unchosen.wantText, unchosen.wantDetail], 'and words in the ink of the other rows')
   assert.ok(!roomy.scrolls, `every row fits: ${JSON.stringify(roomy)}`)
@@ -223,8 +233,7 @@ try {
       await openMenu()
     }
     await page.mouse.move(5, 5)
-    await page.waitForTimeout(1500)
-    const drawn = await page.evaluate(({ id, hue }) => {
+    const drawn = await reading(() => page.evaluate(({ id, hue }) => {
       const probe = document.createElement('i')
       document.body.append(probe)
       const resolve = (value, property) => { probe.style[property] = ''; probe.style[property] = value; return getComputedStyle(probe)[property] }
@@ -239,20 +248,20 @@ try {
       }
       probe.remove()
       return result
-    }, { id, hue })
+    }, { id, hue }), (seen) => seen.background === seen.wantBackground && ['text', 'icon', 'tick', 'subtitle'].every((part) => seen[part] === seen.wantInk))
     assert.equal(drawn.background, drawn.wantBackground, `${wanted}: the chosen row is on the ${hue}-10 background: ${JSON.stringify(drawn)}`)
     for (const part of ['text', 'icon', 'tick', 'subtitle']) assert.equal(drawn[part], drawn.wantInk, `${wanted}: the chosen row's ${part} is ${hue}-60: ${JSON.stringify(drawn)}`)
     await page.screenshot({ path: join(output, `mode-colours-${wanted}.png`) })
     await closeMenu()
     // The button is drawn in the same hue.
-    const button = await page.evaluate((hue) => {
+    const button = await reading(() => page.evaluate((hue) => {
       const probe = document.createElement('i')
       document.body.append(probe)
       probe.style.backgroundColor = `var(--leo-color-${hue}-10)`
       const wantBackground = getComputedStyle(probe).backgroundColor
       probe.remove()
       return { background: getComputedStyle(document.querySelector('[data-test="mode-trigger"]')).backgroundColor, wantBackground }
-    }, hue)
+    }, hue), (seen) => seen.background === seen.wantBackground)
     assert.equal(button.background, button.wantBackground, `${wanted}: the button is on the ${hue}-10 background: ${JSON.stringify(button)}`)
   }
 
@@ -284,11 +293,11 @@ try {
     await page.emulateMedia({ forcedColors: 'none', ...media })
     await openMenu()
     await page.mouse.move(5, 5)
-    await page.waitForTimeout(1500)
-    await page.screenshot({ path: join(output, `mode-bypass-menu-${name}.png`) })
+    const box = await reading(popupBox, (seen) => !seen.sideways && seen.top >= seen.head)
     if (media.forcedColors) {
-      assert.equal(await page.locator('[data-test="mode-option-bypass"]').evaluate((node) => `${getComputedStyle(node).outlineWidth} ${getComputedStyle(node).outlineStyle}`), '2px solid', 'in high contrast the chosen row is outlined')
-      const icons = await page.locator('leo-menu-item[data-role="menuitemradio"] leo-icon').evaluateAll((nodes) => {
+      const outline = () => page.locator('[data-test="mode-option-bypass"]').evaluate((node) => `${getComputedStyle(node).outlineWidth} ${getComputedStyle(node).outlineStyle}`)
+      assert.equal(await reading(outline, (seen) => seen === '2px solid'), '2px solid', 'in high contrast the chosen row is outlined')
+      const paintedIcons = () => page.locator('leo-menu-item[data-role="menuitemradio"] leo-icon').evaluateAll((nodes) => {
         const probe = document.createElement('i')
         probe.style.cssText = 'forced-color-adjust: none; color: Canvas'
         document.body.append(probe)
@@ -296,16 +305,16 @@ try {
         probe.remove()
         return nodes.map((node) => getComputedStyle(node.shadowRoot.querySelector('.icon')).backgroundColor !== canvas)
       })
+      const icons = await reading(paintedIcons, (seen) => seen.length === 10 && !seen.includes(false))
       assert.ok(icons.length === 10 && !icons.includes(false), `in high contrast every row's icon and both ticks are painted: ${icons}`)
     }
-    const box = await popupBox()
     assert.ok(!box.sideways && box.top >= box.head, `${name}: the menu does not scroll sideways or cover the header: ${JSON.stringify(box)}`)
+    await page.screenshot({ path: join(output, `mode-bypass-menu-${name}.png`) })
     await closeMenu()
     await page.mouse.move(5, 5)
-    await page.waitForTimeout(500)
-    await page.screenshot({ path: join(output, `mode-bypass-button-${name}.png`) })
     assert.equal((await mode.innerText()).trim(), 'Bypass')
-    const label = await labelOnFill()
+    const label = await reading(labelOnFill, (seen) => seen.color === seen.want && seen.icon === seen.want && seen.contrast >= 4.5)
+    await page.screenshot({ path: join(output, `mode-bypass-button-${name}.png`) })
     assert.equal(label.color, label.want, `${name}: the label is in the bypass ink`)
     assert.equal(label.icon, label.want, `${name}: the triangle is painted beside it`)
     assert.ok(label.contrast >= 4.5, `${name}: the label can be read on its fill: ${JSON.stringify(label)}`)
