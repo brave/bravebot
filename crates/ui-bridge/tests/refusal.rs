@@ -1745,7 +1745,9 @@ fn a_plugin_hook_is_put_to_the_window_and_only_its_own_yes_approves_it() {
     assert_eq!(asked.data["argv"], serde_json::json!(["/bin/sh", "a b"]));
 }
 
-/// A hook question still waiting when its session closes or its turn is cancelled is refused.
+/// A yes lets a plugin's program run and can be saved for later sessions, so it must come from a
+/// person. With the window closed or the turn stopped, nobody is left to give one, and a question
+/// left waiting would hold the turn forever.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_waiting_plugin_hook_is_refused_by_a_close_and_by_a_cancel() {
@@ -1773,8 +1775,8 @@ fn a_waiting_plugin_hook_is_refused_by_a_close_and_by_a_cancel() {
     }
 }
 
-/// The question is off until a session turns it on: a yes that is already waiting approves nothing
-/// and the window is shown nothing.
+/// An editor over ACP uses this confirmer too and has no card for a hook. If asking were on by
+/// default, a plugin's program could run there on a yes nobody gave to that hook.
 #[test]
 fn a_confirmer_that_was_not_told_to_ask_about_hooks_refuses_one_unasked() {
     let mut h = harness();
