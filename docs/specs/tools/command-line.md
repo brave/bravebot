@@ -708,7 +708,12 @@ the directory the line runs in, spelled `.`: `ls -la` reads what `ls -la .` read
 a path, because named none BSD `stat` reports on standard input and GNU `stat` refuses. `cat`, `ls`, `diff` and `stat` report only on the paths they are given, the same
 claim as the other entries. `sort` spills to scratch files under `TMPDIR` holding bytes it was
 given, named by the program rather than by the call. BSD `cat` connects to a Unix socket named as an
-operand, which the table cannot see because it has no file types to look at.
+operand, which the table cannot see because it has no file types to look at. `rev` reverses the lines
+it reads and takes no option. `comm` and `cmp` compare two paths and admit no third: `cmp`'s third and
+fourth operands are byte offsets, and its `-i` and `-n`, whose values the two implementations read
+differently, are refused. `readlink` reads a link's own metadata and never `-f`, `-e` or `-m`, which
+follow every link on the way to a file the read set does not name. `comm`, `cmp` and `readlink` must
+name a path.
 
 A stage whose program resolves to a file inside the workspace, or inside any directory that is not
 the system's, is not read-proven, and neither is one whose line named a path rather than a program, one carrying an environment assignment, or one opening
@@ -846,6 +851,8 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::a_reporting_program_with_no_path_reads_the_working_directory`
 `verified-by: bravebot_core::pure::a_reporting_program_following_links_or_reading_a_list_proves_nothing`
 `verified-by: bravebot_core::pure::cat_answers_with_the_files_it_reads`
+`verified-by: bravebot_core::pure::the_comparing_and_reversing_programs_answer_with_the_paths_they_read`
+`verified-by: bravebot_core::policy::the_comparing_and_reversing_programs_are_judged_by_what_they_read`
 `verified-by: bravebot_core::pure::a_program_spelled_with_a_folded_letter_is_not_in_the_table`
 `verified-by: bravebot_core::pure::a_windows_path_is_not_in_the_table`
 `verified-by: bravebot_core::policy::a_step_resolved_to_a_windows_path_is_not_read_proven`

@@ -735,6 +735,64 @@ pub const FILTERS: &[Filter] = &[
         with_no_path: WithNoPath::WorkingDirectory,
         most_paths: None,
     },
+    // Prints each line of its input reversed. It takes no option under BSD and only --help and
+    // --version under util-linux, which read nothing, so none is listed. BSD opens a file called
+    // `-`, so it is a path here.
+    Filter {
+        program: "rev",
+        flags: &[],
+        excluded: &[],
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: false,
+        with_no_path: WithNoPath::Stdin,
+        most_paths: None,
+    },
+    // Compares two sorted files line by line. Both implementations read `-` as standard input, and
+    // each takes exactly two operands, so a call naming fewer is one neither reads and proves
+    // nothing (`most_paths` and the count below). -i is BSD's and GNU's alike; GNU's long options
+    // and --output-delimiter are left out because BSD has none of them.
+    Filter {
+        program: "comm",
+        flags: &[plain("-1"), plain("-2"), plain("-3"), plain("-i")],
+        excluded: &[],
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: true,
+        with_no_path: WithNoPath::Refused,
+        most_paths: Some(2),
+    },
+    // Compares two files byte by byte. A third and fourth operand are byte offsets under both
+    // implementations, which this table has no reading for, so at most two operands are admitted,
+    // and -i and -n, whose values are offsets and counts with suffixes the two read differently,
+    // are left out.
+    Filter {
+        program: "cmp",
+        flags: &[plain("-l"), plain("-s"), plain("-b")],
+        excluded: &["-i", "--ignore-initial", "-n", "--bytes"],
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: true,
+        with_no_path: WithNoPath::Refused,
+        most_paths: Some(2),
+    },
+    // Prints where a link leads, from the link's own metadata, and opens no file. -f follows every
+    // link on the way to name a file the answer does not, and GNU and BSD differ on -e and -m, so
+    // none of those is listed. With no path BSD reads nothing and GNU refuses.
+    Filter {
+        program: "readlink",
+        flags: &[plain("-n")],
+        excluded: &["-f", "-e", "-m", "--canonicalize"],
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: false,
+        with_no_path: WithNoPath::Refused,
+        most_paths: None,
+    },
 ];
 
 /// Programs that must never be eligible, whatever their arguments.
@@ -1255,6 +1313,50 @@ mod tests {
         );
         assert_eq!(read_set("cat", &args(&["--no-such-option", "a.md"])), None);
         assert_eq!(read_set("cat", &args(&["a.md", "-n"])), None);
+    }
+
+    /// `rev`, `comm`, `cmp` and `readlink` read only the paths they are given. `comm` and `cmp`
+    /// compare two and no more: `cmp`'s third and fourth operands are offsets, and an option whose
+    /// value the two implementations read differently is refused. `readlink -f` follows every link
+    /// on the way to a file the answer does not name.
+    #[test]
+    fn the_comparing_and_reversing_programs_answer_with_the_paths_they_read() {
+        let two = Some(vec!["a.txt".to_string(), "b.txt".to_string()]);
+        assert_eq!(read_set("rev", &args(&[])), Some(vec![]));
+        assert_eq!(
+            read_set("rev", &args(&["a.txt"])),
+            Some(vec!["a.txt".to_string()])
+        );
+        assert_eq!(read_set("comm", &args(&["-12", "a.txt", "b.txt"])), two);
+        assert_eq!(
+            read_set("comm", &args(&["-3", "-", "b.txt"])),
+            Some(vec!["b.txt".to_string()])
+        );
+        assert_eq!(read_set("cmp", &args(&["-s", "a.txt", "b.txt"])), two);
+        assert_eq!(
+            read_set("readlink", &args(&["-n", "link"])),
+            Some(vec!["link".to_string()])
+        );
+        let refused: &[(&str, &[&str])] = &[
+            ("rev", &["-0", "a.txt"]),
+            ("comm", &[]),
+            ("comm", &["a.txt", "b.txt", "c.txt"]),
+            ("comm", &["--output-delimiter=,", "a.txt", "b.txt"]),
+            ("cmp", &[]),
+            ("cmp", &["a.txt", "b.txt", "10"]),
+            ("cmp", &["-n", "4", "a.txt", "b.txt"]),
+            ("cmp", &["-i", "4", "a.txt", "b.txt"]),
+            ("readlink", &[]),
+            ("readlink", &["-f", "link"]),
+            ("readlink", &["-e", "link"]),
+        ];
+        for (program, call) in refused {
+            assert_eq!(
+                read_set(program, &args(call)),
+                None,
+                "{program} {call:?} was proven"
+            );
+        }
     }
 
     /// A shell is never a filter, whatever it is asked to do.

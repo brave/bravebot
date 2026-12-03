@@ -14632,6 +14632,33 @@ five
         );
     }
 
+    /// CMDLINE-8: `rev`, `comm`, `cmp` and `readlink` over vouched paths run unasked, and the same
+    /// call over a distrusted path asks. Rejects an entry that did not count the operands as paths.
+    #[test]
+    fn the_comparing_and_reversing_programs_are_judged_by_what_they_read() {
+        let calls: &[(&str, &[&str])] = &[
+            ("rev", &["vendor/lib.js"]),
+            ("comm", &["-12", "notes.txt", "vendor/lib.js"]),
+            ("cmp", &["-s", "vendor/lib.js", "notes.txt"]),
+            ("readlink", &["vendor/lib.js"]),
+        ];
+        for (program, call) in calls {
+            let line = plan_of(vec![step_named(program, call)]);
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &[]);
+            assert!(
+                !policy.plan_needs_approval(&line),
+                "{program} {call:?} over vouched paths asked"
+            );
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &["vendor"]);
+            assert!(
+                policy.plan_needs_approval(&line),
+                "{program} {call:?} over a distrusted path ran unasked"
+            );
+        }
+    }
+
     /// CMDLINE-8: a call naming no path where its program reads the working directory, `ls -la`,
     /// `du -sh` and `grep -r TODO`, reads the root the line runs in, and the root's whole subtree
     /// decides. Rejects an answer that took such a call as reading nothing, which would run a walk

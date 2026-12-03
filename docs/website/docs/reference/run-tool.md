@@ -273,7 +273,8 @@ than as a reference. It cannot write anything, and it reads one file you already
 there was nothing for a prompt to decide.
 
 That holds where every step of the plan is one of the audited programs (`wc`, `head`, `tail`, `cut`,
-`tr`, `grep`, `basename`, `dirname`, `pwd`, `ls`, `cat`, `sort`, `uniq`, `diff`, `stat`, `du`), called with options that program's entry lists, and the
+`tr`, `grep`, `basename`, `dirname`, `pwd`, `ls`, `cat`, `sort`, `uniq`, `diff`, `stat`, `du`, `rev`,
+`comm`, `cmp`, `readlink`), called with options that program's entry lists, and the
 plan writes nothing and reads only paths the trust map answers for. The output's label is the map's
 answer about what the line read. Where any path is one nobody vouched for, the output is untrusted and
 private and the prompt stands, exactly as for every other run.
