@@ -2,6 +2,7 @@
 
 use bravebot_i18n::t;
 
+use crate::confirm::Confirmer;
 use crate::report::Reporter;
 use crate::workspace::Workspace;
 
@@ -56,6 +57,45 @@ pub(super) fn fire_hooks<R: Reporter + ?Sized>(
             None => crate::hooks::fire_watched(hooks, moment, tool, workspace.root(), limit, watch),
         }
     })
+}
+
+/// Fire one of the turn's own moments, `turn-started` or `turn-finished`, and answer with what it
+/// said, then the sentence for each plugin found changed while its hooks were considered, which is
+/// named once in a session (PLUGIN-7).
+///
+/// The moment fires only where `own` is true, which is a turn a person asked for: a delegate's run
+/// is inside that turn and fires neither (HOOK-2). The stopped-plugin sentences are said either
+/// way. The person's hooks and the plugins' that may fire are joined here, so a change to how a
+/// turn's own moments fire is made in this one place.
+///
+/// `cancel` is [`fire_hooks`]'s: `Some` for a moment a cancel stops, `None` for one it does not.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the turn's two ends differ only in the moment and the cancel; the rest is the collaborators both use"
+)]
+pub(super) fn fire_turn_moment<C: Confirmer + ?Sized, R: Reporter + ?Sized>(
+    own: bool,
+    moment: bravebot_config::hooks::Moment,
+    hooks: &bravebot_config::hooks::Hooks,
+    plugin_hooks: &crate::plugin_hooks::PluginHooks,
+    answers: &crate::plugin_hooks::Answers,
+    confirmer: &mut C,
+    workspace: &Workspace,
+    reporter: &mut R,
+    cancel: Option<&bravebot_core::cancel::Cancel>,
+) -> Vec<String> {
+    let fired = match own {
+        true => fire_hooks(
+            &plugin_hooks.joined_with(hooks, moment, None, answers, confirmer),
+            moment,
+            None,
+            workspace,
+            reporter,
+            cancel,
+        ),
+        false => Vec::new(),
+    };
+    [fired, say_stopped_plugins(answers, reporter)].concat()
 }
 
 /// Run the hooks for the moment a checkout was written for a delegate, in that checkout, and

@@ -47,7 +47,9 @@ mod task;
 
 pub use hooked::Hooked;
 pub(crate) use hooked::trouble_sentences;
-use hooked::{fire_checkout_made, fire_hooks, say_prompt_notices, say_stopped_plugins};
+use hooked::{
+    fire_checkout_made, fire_hooks, fire_turn_moment, say_prompt_notices, say_stopped_plugins,
+};
 #[cfg(test)]
 pub(crate) use prompts::PLANNING;
 pub(crate) use prompts::planning;
@@ -2482,26 +2484,19 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
             }
         })));
     }
-    let began = match own {
-        true => fire_hooks(
-            &plugin_hooks.joined_with(
-                &hooks,
-                bravebot_config::hooks::Moment::TurnStarted,
-                None,
-                hook_answers,
-                &mut *confirmer,
-            ),
-            bravebot_config::hooks::Moment::TurnStarted,
-            None,
-            workspace,
-            reporter,
-            Some(cancel),
-        ),
-        false => Vec::new(),
-    };
-    // A plugin whose directory no longer matches its record, found while the hooks above were
-    // considered, is named once in a session (PLUGIN-7).
-    let began = [began, say_stopped_plugins(hook_answers, reporter)].concat();
+    // A plugin whose directory no longer matches its record, found while the hooks were
+    // considered, is named after them and once in a session (PLUGIN-7).
+    let began = fire_turn_moment(
+        own,
+        bravebot_config::hooks::Moment::TurnStarted,
+        &hooks,
+        &plugin_hooks,
+        hook_answers,
+        confirmer,
+        workspace,
+        reporter,
+        Some(cancel),
+    );
 
     // The driver has written a checkout for this delegate and nothing has run in it: the moment a
     // person's setup command is for (HOOK-2). A delegate that shares its parent's checkout is not
@@ -2573,26 +2568,19 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
         fired.extend(say_prompt_notices(&prompt_notices, reporter));
     }
 
-    let ended = match own {
-        true => fire_hooks(
-            &plugin_hooks.joined_with(
-                &hooks,
-                bravebot_config::hooks::Moment::TurnFinished,
-                None,
-                hook_answers,
-                &mut *confirmer,
-            ),
-            bravebot_config::hooks::Moment::TurnFinished,
-            None,
-            workspace,
-            reporter,
-            // Fired after a cancel by design, so the cancel that ended the turn does not reach it
-            // and it runs to its bound (HOOK-2, HOOK-7).
-            None,
-        ),
-        false => Vec::new(),
-    };
-    let ended = [ended, say_stopped_plugins(hook_answers, reporter)].concat();
+    let ended = fire_turn_moment(
+        own,
+        bravebot_config::hooks::Moment::TurnFinished,
+        &hooks,
+        &plugin_hooks,
+        hook_answers,
+        confirmer,
+        workspace,
+        reporter,
+        // Fired after a cancel by design, so the cancel that ended the turn does not reach it
+        // and it runs to its bound (HOOK-2, HOOK-7).
+        None,
+    );
 
     // The rounds' sentences alone, for the caller that asked: the two ends of the turn never fire
     // for a delegate, so what its calls fired and what its checkout's setup said are the whole of
