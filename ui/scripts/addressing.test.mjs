@@ -342,7 +342,6 @@ test('a reply that answers a summon keeps its bot’s label where the bot’s de
   assert.deepEqual([...transcript.addressedReplies(entries, false)], [])
 })
 
-
 test('a reopened prompt a summon record claims keeps its bot’s label and not the definition', () => {
   const reopened = transcript.fromSaid([
     { kind: 'user', text: '[@Reviewer] look', prompt: 0, address: { definition: 'reviewer-def', standing: false } },
