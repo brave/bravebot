@@ -609,7 +609,7 @@ change of the file.
 `verified-by: bravebot_agent::styles::a_deny_rule_over_a_project_style_neither_offers_nor_resolves_it`
 `verified-by: bravebot_agent::turn::a_project_style_opens_the_prompt_only_where_the_trust_map_vouches`
 `verified-by: bravebot_tui::app::tests::instructions::a_project_style_is_listed_and_picked_by_name_only_where_one_was_vouched_for`
-`verified-by: bravebot_tui::state::the_project_styles_are_read_once_per_style_line_and_held_after_it`
+`verified-by: bravebot_tui::state::tests::the_project_styles_are_read_once_per_style_line_and_held_after_it`
 `verified-by: bravebot_agent::turn::a_style_from_a_file_opens_the_prompt_and_yields_to_system_prompt`
 `verified-by: bravebot_agent::turn::a_turn_records_the_output_style_that_opened_it`
 `verified-by: bravebot_tui::app::tests::instructions::every_turn_the_terminal_starts_carries_the_style_in_force_ticks_and_goal_rounds_included`

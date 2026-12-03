@@ -17,7 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checker } from './drive-support.mjs'
+import { checker, settleAnimations } from './drive-support.mjs'
 import { launchWorld, makeWorld, startModelService } from './drive-world.mjs'
 
 const shots = process.env.CRASH_REPORTS_SHOTS ?? join(tmpdir(), 'bravebot-crash-reports')
@@ -33,13 +33,7 @@ const settingsFile = join(world.home, '.bravebot/settings.json')
 
 let current
 const shot = async (name) => {
-  await current.page.evaluate(async () => {
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    const roots = [document, ...[...document.querySelectorAll('*')].flatMap((element) => element.shadowRoot ? [element.shadowRoot] : [])]
-    await Promise.all(roots.flatMap((root) => root.getAnimations())
-      .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime))
-      .map((animation) => animation.finished.catch(() => {})))
-  })
+  await settleAnimations(current.page)
   await current.page.screenshot({ path: join(shots, `${name}.png`) })
 }
 const theme = async (value) => {

@@ -193,8 +193,8 @@ stand for a click either, which no click reaches: the word that copies a fenced 
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_checkouts_tui_block_does_not_turn_the_mouse_or_the_menu_back_on`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_session_with_the_mouse_off_never_asks_for_mouse_reporting`
 `verified-by: bravebot_tui::app::tests::mouse_selection::the_mouse_is_captured_unless_the_settings_turn_it_off`
-`verified-by: bravebot_tui::render::the_shortcuts_name_the_terminals_own_selection`
-`verified-by: bravebot_tui::render::the_key_list_names_the_mouse_only_where_it_is_reported`
+`verified-by: bravebot_tui::render::tests::the_shortcuts_name_the_terminals_own_selection`
+`verified-by: bravebot_tui::render::tests::the_key_list_names_the_mouse_only_where_it_is_reported`
 `verified-by: bravebot_tui::app::tests::chrome::the_word_that_copies_a_block_is_drawn_only_where_the_mouse_is_reported`
 `verified-by: bravebot_tui::app::tests::chrome::the_way_back_out_of_a_delegates_view_is_drawn_only_where_the_mouse_is_reported`
 
@@ -761,7 +761,7 @@ the way to do it without a mouse.
 `verified-by: bravebot_tui::app::tests::mouse_transcript_clicks::a_click_on_a_call_opens_no_scroller_where_another_mode_is_in_use`
 `verified-by: bravebot_tui::app::tests::mouse_transcript_clicks::a_click_on_a_call_while_a_turn_runs_opens_the_scroller_on_it`
 `verified-by: bravebot_tui::app::tests::mouse_transcript_clicks::a_click_on_every_row_of_a_call_at_rest_opens_the_scroller_on_it`
-`verified-by: bravebot_tui::state::opening_the_scroller_on_a_call_shows_it_where_it_was_or_whole`
+`verified-by: bravebot_tui::state::tests::opening_the_scroller_on_a_call_shows_it_where_it_was_or_whole`
 
 <a id="MOUSE-26"></a>
 ### MOUSE-26: a click on the marker that leads a reply copies it
@@ -820,7 +820,7 @@ are the blocks that hold words, whether or not the row has room to draw the word
 `verified-by: bravebot_tui::app::tests::mouse_transcript_clicks::a_blocks_copy_word_works_in_the_scroller_and_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::mouse_transcript_clicks::a_click_on_a_blocks_copy_word_copies_nothing_where_another_mode_is_in_use`
 `verified-by: bravebot_tui::render::transcript::the_word_that_copies_a_block_sits_where_the_layout_says_at_every_width`
-`verified-by: bravebot_tui::render::a_search_finds_what_a_reply_says_and_not_the_word_that_copies_its_block`
+`verified-by: bravebot_tui::render::tests::a_search_finds_what_a_reply_says_and_not_the_word_that_copies_its_block`
 `verified-by: bravebot_tui::app::tests::mouse_transcript_clicks::a_typed_block_command_copies_the_words_the_click_on_that_block_copies`
 `verified-by: bravebot_tui::app::tests::mouse_transcript_clicks::a_typed_block_command_runs_mid_turn_and_counts_the_blocks_that_have_a_word`
 
@@ -877,9 +877,9 @@ the lines back into the box ([INPUT-18](terminal-input.md#INPUT-18)), and cleari
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_a_waiting_prompt_takes_nothing_back_where_another_mode_is_in_use`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_line_put_away_above_the_queue_does_not_move_what_a_click_takes`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_file_attached_above_the_queue_does_not_move_what_a_click_takes`
-`verified-by: bravebot_tui::state::taking_back_from_a_place_in_the_queue_gives_back_that_prompt_and_the_ones_after`
-`verified-by: bravebot_tui::state::a_click_cannot_take_back_what_the_turn_has_already_been_given`
-`verified-by: bravebot_tui::state::a_command_line_a_click_queued_is_not_given_back_to_the_box`
+`verified-by: bravebot_tui::state::tests::taking_back_from_a_place_in_the_queue_gives_back_that_prompt_and_the_ones_after`
+`verified-by: bravebot_tui::state::tests::a_click_cannot_take_back_what_the_turn_has_already_been_given`
+`verified-by: bravebot_tui::state::tests::a_command_line_a_click_queued_is_not_given_back_to_the_box`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_queued_command_stays_waiting_when_the_prompts_come_back`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_a_command_a_click_queued_removes_it`
 `verified-by: bravebot_tui::app::tests::mouse_controls::the_word_remove_takes_that_prompt_out_of_the_queue_and_out_of_the_turns_reach`
@@ -888,7 +888,7 @@ the lines back into the box ([INPUT-18](terminal-input.md#INPUT-18)), and cleari
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_last_prompt_drawn_takes_the_ones_not_drawn_back_with_it`
 `verified-by: bravebot_tui::app::tests::mouse_controls::remove_and_clear_all_reach_the_prompts_not_drawn`
 `verified-by: bravebot_tui::app::tests::mouse_controls::removing_a_prompt_the_turn_took_changes_nothing_and_one_after_it_is_the_one_removed`
-`verified-by: bravebot_tui::state::discarding_removes_a_click_queued_command_and_stops_at_a_prompt_the_turn_took`
+`verified-by: bravebot_tui::state::tests::discarding_removes_a_click_queued_command_and_stops_at_a_prompt_the_turn_took`
 `verified-by: bravebot_agent::interjections::forget_after_drops_the_line_that_many_from_the_newest_and_keeps_the_rest_in_order`
 `verified-by: bravebot_agent::interjections::forget_after_says_false_for_a_line_the_turn_has_taken`
 
@@ -975,7 +975,7 @@ the task's own row at the top, which is what the click adds.
 `verified-by: bravebot_tui::panel::a_click_on_a_task_of_a_plan_longer_than_the_room_goes_to_that_task`
 `verified-by: bravebot_tui::panel::a_click_on_a_task_of_the_turn_in_flight_moves_the_view_to_the_end`
 `verified-by: bravebot_tui::panel::a_click_that_is_not_on_a_task_leaves_the_view_where_it_was`
-`verified-by: bravebot_tui::render::a_click_on_a_task_measures_the_entry_that_holds_the_plan_and_not_the_entries_above`
+`verified-by: bravebot_tui::render::tests::a_click_on_a_task_measures_the_entry_that_holds_the_plan_and_not_the_entries_above`
 
 <a id="MOUSE-32"></a>
 ### MOUSE-32: a click on the mark of a finished task opens the whole of its words
@@ -1229,9 +1229,9 @@ says the count and nothing more. A reply copied with `/copy` names no pane. The 
 next click, the next prompt or Escape ([MOUSE-38](#MOUSE-38)). Each sentence is a
 message in the catalog, with its count.
 
-`verified-by: bravebot_tui::render::a_copy_names_the_pane_it_came_from_unless_that_is_the_transcript`
-`verified-by: bravebot_tui::render::a_copy_of_one_character_from_a_named_pane_reads_naturally`
-`verified-by: bravebot_tui::render::a_copy_says_how_much_it_took`
+`verified-by: bravebot_tui::render::tests::a_copy_names_the_pane_it_came_from_unless_that_is_the_transcript`
+`verified-by: bravebot_tui::render::tests::a_copy_of_one_character_from_a_named_pane_reads_naturally`
+`verified-by: bravebot_tui::render::tests::a_copy_says_how_much_it_took`
 `verified-by: bravebot_tui::app::tests::mouse_selection::the_notice_of_a_copy_names_the_pane_it_was_taken_from`
 
 <a id="MOUSE-40"></a>
@@ -1998,7 +1998,7 @@ commands those clauses name.
 `verified-by: bravebot_tui::app::tests::hover::an_address_wrapped_over_rows_is_marked_on_every_row_of_it`
 `verified-by: bravebot_tui::app::tests::hover::the_row_of_hints_says_what_a_click_on_the_target_under_the_pointer_does_in_the_room_it_leaves`
 `verified-by: bravebot_tui::app::tests::hover::the_line_for_a_link_carries_the_address_or_path_cut_to_the_room_left`
-`verified-by: bravebot_tui::render::a_cut_is_made_by_columns_whatever_the_characters_are`
+`verified-by: bravebot_tui::render::tests::a_cut_is_made_by_columns_whatever_the_characters_are`
 `verified-by: bravebot_tui::app::tests::hover::the_line_gives_way_to_a_note_a_banner_the_files_line_and_a_search_being_typed`
 `verified-by: bravebot_tui::app::tests::hover::the_line_for_a_link_of_the_panel_shows_the_address_that_opens_and_not_the_shorthand`
 `verified-by: bravebot_tui::list_picker::a_position_of_the_pointer_asks_for_no_frame_of_the_picker_opened_at_rest`

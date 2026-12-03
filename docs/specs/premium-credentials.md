@@ -157,7 +157,7 @@ likely to notice first when a request did not carry the key.
 `verified-by: bravebot_tui::status::a_substituted_model_is_reported_beside_the_one_asked_for`
 `verified-by: bravebot_tui::status::automatic_being_resolved_to_a_real_model_is_not_a_substitution`
 `verified-by: bravebot_tui::status::picking_a_model_after_a_turn_reports_the_turn_that_ran`
-`verified-by: bravebot_tui::state::picking_automatic_and_being_answered_by_a_model_is_not_a_substitution`
+`verified-by: bravebot_tui::state::tests::picking_automatic_and_being_answered_by_a_model_is_not_a_substitution`
 `verified-by: bravebot_tui::status::the_opening_screen_draws_the_tier_the_configuration_settles`
 `verified-by: bravebot_tui::app::tests::backends_accounts::a_model_the_configuration_named_is_reported_as_substituted_too`
 `verified-by: bravebot_tui::app::tests::backends_accounts::a_substitution_that_carries_on_is_said_once`

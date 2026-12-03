@@ -235,6 +235,12 @@ def classify_by_area(path, desktop, fuzz):
         elif parts[2:] == ["build.rs"]:
             found.add("build")
         return frozenset(found)
+    if path.startswith("uniffi-bindgen/"):
+        # UniFFI's generator, a workspace of its own that `make check-mobile` checks, in the job
+        # the Rust paths select. Its manifest and lockfile are what the dependency policy reads.
+        if path in ("uniffi-bindgen/Cargo.toml", "uniffi-bindgen/Cargo.lock"):
+            return frozenset({"rust", "deps"})
+        return frozenset({"rust"})
     if path.startswith("fuzz/"):
         # Nothing in the root workspace reads it, so the Rust jobs have nothing to check. Its
         # manifest and lockfile are what the dependency policy reads of it.
@@ -484,6 +490,9 @@ CASES = (
     ("crates/agent/src/regex.rs", {"rust", "fuzz"}),
     ("crates/agent/Cargo.toml", {"rust", "build", "deps", "fuzz"}),
     ("crates/tui/Cargo.toml", {"rust", "build", "deps"}),
+    ("uniffi-bindgen/src/main.rs", {"rust"}),
+    ("uniffi-bindgen/Cargo.toml", {"rust", "deps"}),
+    ("uniffi-bindgen/Cargo.lock", {"rust", "deps"}),
     ("fuzz/src/lib.rs", {"fuzz"}),
     ("fuzz/fuzz_targets/regex.rs", {"fuzz"}),
     ("fuzz/seeds/regex/0a1b", {"fuzz"}),

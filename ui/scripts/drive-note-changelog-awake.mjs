@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inheritedEnv, launchWorld, listening } from './drive-world.mjs'
-import { COMPOSER_NAME, TRUST_APPROVE, approveTrust } from './drive-support.mjs'
+import { COMPOSER_NAME, TRUST_APPROVE, USER_BUBBLE, approveTrust } from './drive-support.mjs'
 
 const shots = process.env.EXTRAS_SHOTS ?? join(tmpdir(), 'bravebot-extras')
 mkdirSync(shots, { recursive: true })
@@ -133,7 +133,7 @@ try {
   assert.equal(await listed.locator('.note-text').innerText(), text, 'the note is drawn as typed')
   assert.equal(await listed.locator('b').count(), 0)
   assert.match(await listed.locator('.note-turn').innerText(), /Turn 1/)
-  assert.equal(await page.locator('.bubble.user').filter({ hasText: 'Check' }).count(), 0, 'the note is not a message')
+  assert.equal(await page.locator(USER_BUBBLE).filter({ hasText: 'Check' }).count(), 0, 'the note is not a message')
   console.log('PASS: Chat > Add Note keeps a note in the Notes panel, drawn as typed, and sends nothing')
 
   // Cancel or a refusal beside the primary action in the shared dialogs too; Stop all stands apart.

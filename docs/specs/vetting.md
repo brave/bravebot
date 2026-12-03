@@ -460,9 +460,9 @@ does not know, and a value that is not a boolean, are no answer at all rather th
 `verified-by: bravebot_tui::persist::a_recorded_answer_about_vetting_outlives_the_session_that_gave_it`
 `verified-by: bravebot_tui::incognito::the_standing_answer_about_vetting_is_not_read`
 `verified-by: bravebot_session::store::a_file_naming_no_answer_about_vetting_is_not_a_choice`
-`verified-by: bravebot_tui::state::a_session_asks_until_something_says_otherwise`
-`verified-by: bravebot_tui::state::the_flag_and_the_settings_key_each_reach_the_session`
-`verified-by: bravebot_tui::state::pressing_the_standing_key_turns_vetting_on_for_the_session`
+`verified-by: bravebot_tui::state::tests::a_session_asks_until_something_says_otherwise`
+`verified-by: bravebot_tui::state::tests::the_flag_and_the_settings_key_each_reach_the_session`
+`verified-by: bravebot_tui::state::tests::pressing_the_standing_key_turns_vetting_on_for_the_session`
 `verified-by: bravebot_tui::confirm::vet::only_a_safe_verdict_offers_to_stop_asking`
 `verified-by: bravebot_tui::status::a_session_that_stopped_asking_about_a_check_says_so`
 `verified-by: bravebot_tui::status::an_ordinary_session_says_nothing_about_a_check`
@@ -475,10 +475,10 @@ does not know, and a value that is not a boolean, are no answer at all rather th
 `verified-by: bravebot_ui_bridge::vetting::a_session_says_auto_vetting_is_off_when_nobody_turned_it_on`
 `verified-by: bravebot_ui_bridge::vetting::a_checkout_cannot_have_a_session_open_with_auto_vetting_on`
 `verified-by: bravebot_ui_bridge::vetting::auto_vetting_is_reported_when_a_session_opens_and_held_for_the_rest_of_it`
-`verified-by: bravebot_tui::state::entering_bypass_with_auto_vetting_on_says_what_bypass_refuses`
-`verified-by: bravebot_tui::state::entering_bypass_with_auto_vetting_off_says_nothing_extra`
-`verified-by: bravebot_tui::state::leaving_bypass_and_other_steps_say_nothing_about_vetting`
-`verified-by: bravebot_tui::state::a_session_opened_in_bypass_with_auto_vetting_says_what_bypass_refuses`
+`verified-by: bravebot_tui::state::tests::entering_bypass_with_auto_vetting_on_says_what_bypass_refuses`
+`verified-by: bravebot_tui::state::tests::entering_bypass_with_auto_vetting_off_says_nothing_extra`
+`verified-by: bravebot_tui::state::tests::leaving_bypass_and_other_steps_say_nothing_about_vetting`
+`verified-by: bravebot_tui::state::tests::a_session_opened_in_bypass_with_auto_vetting_says_what_bypass_refuses`
 `verified-by: bravebot_cli::progress::bypass_with_auto_vetting_says_what_bypass_refuses_after_the_flags_line`
 `verified-by: bravebot_cli::progress::bypass_without_auto_vetting_or_without_the_flag_says_nothing_extra`
 `verified-by: bravebot_cli::running::a_one_shot_run_in_bypass_says_what_bypass_refuses_only_with_auto_vetting_on`
@@ -677,10 +677,10 @@ ask them anything: progress announces, and a listener that has gone away is not 
 
 `verified-by: bravebot_agent::turn::a_check_says_how_many_lines_it_is_reading_and_then_that_it_is_over`
 `verified-by: bravebot_agent::turn::a_check_whose_call_fails_still_says_it_is_over`
-`verified-by: bravebot_tui::state::a_running_check_names_the_indicator_ahead_of_the_phase`
-`verified-by: bravebot_tui::state::a_check_that_is_over_gives_the_word_back_to_the_phase`
-`verified-by: bravebot_tui::state::a_finished_turn_leaves_no_check_running`
-`verified-by: bravebot_tui::state::a_check_over_a_file_names_the_kind_of_file`
+`verified-by: bravebot_tui::state::tests::a_running_check_names_the_indicator_ahead_of_the_phase`
+`verified-by: bravebot_tui::state::tests::a_check_that_is_over_gives_the_word_back_to_the_phase`
+`verified-by: bravebot_tui::state::tests::a_finished_turn_leaves_no_check_running`
+`verified-by: bravebot_tui::state::tests::a_check_over_a_file_names_the_kind_of_file`
 `verified-by: bravebot_ui_bridge::reporting::a_check_over_a_file_crosses_naming_the_kind_of_file_and_nothing_else`
 `verified-by: bravebot_core::policy::a_check_says_what_kind_of_file_it_reads`
 `verified-by: bravebot_ui_bridge::reporting::a_check_crosses_as_a_pair_carrying_only_its_size`

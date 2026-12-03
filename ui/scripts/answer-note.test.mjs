@@ -256,7 +256,7 @@ const { CASES } = await import('./shown-cases.mjs')
 const ENTRY = {
   confirm: t.asked, run: t.askedRun, output: t.askedOutput, vet: t.askedVet, vouch: t.askedVouch, fetch: t.askedFetch,
   server: t.askedServer, manifest: t.askedManifest, exposure: t.askedExposure, 'mcp-server': t.askedMcpServer,
-  'mcp-tools': t.askedMcpTools, 'mcp-call': t.askedMcpCall, 'mcp-move': t.askedMcpMove, host: t.askedHost,
+  'mcp-tools': t.askedMcpTools, 'mcp-call': t.askedMcpCall, 'mcp-move': t.askedMcpMove, host: t.askedHost, 'plugin-hook': t.askedPluginHook,
 }
 const NOTED = new Set(['confirm', 'run', 'mcp-call'])
 const caseOf = (kind) => Object.values(CASES).find((found) => found.kind === kind)
@@ -268,7 +268,7 @@ const drawCard = (entry, onDecide = () => {}) => {
 }
 
 test('a write, a run and a call draw the note toggle, and no other card does', () => {
-  for (const kind of ['output', 'vouch', 'vet', 'fetch', 'host', 'manifest']) assert.ok(caseOf(kind), `${kind} is among the cases`)
+  for (const kind of ['output', 'vouch', 'vet', 'fetch', 'host', 'plugin-hook', 'manifest']) assert.ok(caseOf(kind), `${kind} is among the cases`)
   for (const [name, found] of Object.entries(CASES)) {
     if (!(found.kind in ENTRY)) continue
     const markup = drawCard(ENTRY[found.kind](found.request))

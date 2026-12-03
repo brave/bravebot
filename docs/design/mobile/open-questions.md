@@ -32,7 +32,7 @@ Status: proposal. This file lists only what is unanswered or waiting for evidenc
 - **Question and reason:** which runtime, native, and build dependencies are necessary, and can their cost be justified under the repository's existing policy?
 - **Current assumption:** UniFFI and the Rust targets for Android and iOS, the platforms' own UI and TLS libraries, and no extra UI kits or state frameworks.
 - **Evidence needed:** direct/transitive dependency inventory, licences, scripts and native-code review, reproducible builds, and advisory/check coverage for the selected managers under the [dependency plan](decisions-and-tradeoffs.md#9-mobile-dependencies-and-builds).
-- **Before:** landing the additions: UniFFI with the phone's Rust client, and Gradle and Swift Package Manager with the first app that uses them; reassess the cost once the Android app's first screens are checked on a device.
+- **Before:** landing the additions: UniFFI's generator with its review, then its runtime with the phone's Rust client, and Gradle and Swift Package Manager with the first app that uses them; reassess the cost once the Android app's first screens are checked on a device.
 
 ### Q10. How does a person learn that a question is waiting when the app is not on screen?
 

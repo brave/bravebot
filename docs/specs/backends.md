@@ -2378,14 +2378,14 @@ says which turn it speaks for, the counts beside it being the session's.
 `verified-by: bravebot_tui::status::a_turn_that_only_wrote_to_the_cache_does_not_report_a_read_of_zero`
 `verified-by: bravebot_tui::panel::a_zero_cache_figure_is_not_drawn`
 `verified-by: bravebot_tui::panel::a_turn_ended_before_any_request_reports_no_cache_figures`
-`verified-by: bravebot_tui::render::the_hint_line_shows_the_last_turns_cache_hit_rate`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_for_a_write_only_cache_turn`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_where_the_backend_reported_nothing`
-`verified-by: bravebot_tui::state::clearing_forgets_what_the_last_turn_read_out_of_the_cache`
-`verified-by: bravebot_tui::state::the_cache_figure_follows_which_turn_is_the_last_one`
+`verified-by: bravebot_tui::render::tests::the_hint_line_shows_the_last_turns_cache_hit_rate`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_for_a_write_only_cache_turn`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_where_the_backend_reported_nothing`
+`verified-by: bravebot_tui::state::tests::clearing_forgets_what_the_last_turn_read_out_of_the_cache`
+`verified-by: bravebot_tui::state::tests::the_cache_figure_follows_which_turn_is_the_last_one`
 `verified-by: bravebot_tui::sessions::a_rewind_point_keeps_no_cache_figure_in_the_record`
 `verified-by: bravebot_aichat::client::an_account_reply_is_read_from_its_events_and_its_cost_from_the_final_one`
-`verified-by: bravebot_tui::state::a_resumed_session_counts_the_cache_totals_of_its_record_and_leaves_the_panel_empty`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_counts_the_cache_totals_of_its_record_and_leaves_the_panel_empty`
 `verified-by: bravebot_tui::status::the_panel_says_when_the_breakpoints_were_given_up`
 `verified-by: bravebot_tui::panel::the_panel_says_when_the_breakpoints_were_given_up`
 

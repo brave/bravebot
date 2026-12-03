@@ -308,7 +308,8 @@ launch through `scripts/drive-support.mjs`, whose `launch` and `launchLive` use 
 `drive-support.mjs` also exports the selectors the drivers share: the composer's text box
 (`COMPOSER_INPUT`, `COMPOSER_IDLE`, and its accessible name `COMPOSER_NAME`), its send button
 (`COMPOSER_SEND`), the left column's tabs (`SIDEBAR_TAB`), an agent reply in the transcript
-(`ASSISTANT_BUBBLE`), a bot row's open button (`BOT_OPEN_BUTTON`), the greeting on a bot's page
+(`ASSISTANT_BUBBLE`), a prompt from the person (`USER_BUBBLE`), a bot row's open button
+(`BOT_OPEN_BUTTON`), the greeting on a bot's page
 (`BOT_GREETING`), the yes on a trust question (`TRUST_APPROVE`), and the answering buttons of a
 question in a `.confirm-actions` row (`CONFIRM_BUTTON`, `APPROVE_BUTTON` and `REJECT_BUTTON`). A markup change to any of them
 is made there and in the test that pins them to the renderer.
@@ -329,6 +330,10 @@ left open that way; `picture(app, size, colour, noise)` draws a PNG in the main 
 `copyImage(app, png, text)` puts it on the clipboard; and `menuPaste(app)` runs the Edit menu's Paste.
 `drive-drop`, `drive-manifest-drop`, `drive-aside-staged`, `drive-paste` and `drive-shown` take the drag
 from it, and all of them but `drive-shown` also take their pictures.
+
+`settleAnimations(page)` waits two animation frames and then every finite animation of the document and of each
+shadow root, so a screenshot taken after it does not catch a control mid-fade; the `drive-crash-reports` and
+`drive-language` drivers call it before each capture.
 
 Of those, **`drive-run`, `drive-ask` and `drive-markdown` send live model turns** against the
 real profile (and so does `drive-turn`), which spends credits from whatever backend is configured.
@@ -400,7 +405,8 @@ removes it and the file its confined program tries to plant there when it ends. 
 never opens a window: it spawns the bridge on its own with a temporary `HOME`. When you write a new driver, build
 its temporary root with `makeWorld`, start its model service with `startModelService`, launch with
 `launchWorld` and open its project with `openProject`, all from `scripts/drive-world.mjs`, and mock or
-isolate whatever else the bridge would reach.
+isolate whatever else the bridge would reach. A driver that has to seed the store through the real
+bridge before the app starts takes `bridge(world.env)` from the same file.
 
 `drive-agents`, `drive-answer-note`, `drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
 `drive-session-list`, `drive-shown`, `drive-turn-details`, `drive-unconfined-run`,

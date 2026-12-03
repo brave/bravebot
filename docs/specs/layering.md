@@ -53,7 +53,7 @@ this spec.
 | `bravebot-sandbox-rules` | What a sandbox backend decides before it is written into a platform's syntax: how a path is quoted in a Seatbelt profile, and how an argument is written onto a Windows command line | none | Pure: no I/O, no label and no dependency, so Verus reads it with the kernel ([verification.md](../development/verification.md)). Takes the strings it is given and returns strings. What a platform does with them is `bravebot-sandbox`'s, and is not here |
 | `bravebot-sandbox` | OS-level confinement: what a subprocess may reach, what a crash of this process may leave behind, and which of its pages swap may take | `sandbox-rules` | Confines processes running code we did not write. A processor's caller is our own code, so it is not what this confines. Also holds what a process says to the kernel about its own memory image, which is a platform call rather than a policy and belongs with the other ones: the crate that owns a credential forbids `unsafe`, so it can clear a buffer and asks this one for anything the kernel has to be told. Holds the gate every start of a program and every creation of a control channel runs under, so none overlaps another, and the switch that stops a same-user process reading this one on Linux. See [session-view.md](session-view.md#RPCVIEW-8) |
 | `bravebot-config` | Environment-derived configuration for the backend | `sandbox` | The configuration surface, on the same footing as the endpoint and the model. Reaches `sandbox` for the one platform call a credential needs, holding it in pages the kernel keeps out of swap, since this crate forbids `unsafe`. Reads the settings layers, including one a checkout may carry, and hands on rule text without matching a rule. Reads the premium key from its file in the state directory and holds it only with a premium host ([PREM-11](premium-credentials.md#PREM-11), [PREM-14](premium-credentials.md#PREM-14)). Reads an MCP server's declaration from the person's own directory and from no layer, and records a layer that tries to make one rather than acting on it. Reads and writes the standing answers about a server's tools in the same directory. Reads an installed connector definition from the same directory and from no layer, holds it to the rules its credential authority holds it to, and refuses one others could write. See [connectors.md](connectors.md). Reads a language server's declaration from the same directory and from nowhere else, under [LSP-11](tools/lsp.md#LSP-11). Holds which of the two installers put this binary here and the literal that updates it, because both front ends ask and neither may reach the other ([CLI-29](cli.md#CLI-29)). Its `test-hosts` feature, which only `[dev-dependencies]` enable and a release build refuses to compile, lets a variable name a stand-in for the serving host of the ChatGPT account and of the xAI account ([CHATGPT-2](chatgpt-sign-in.md#CHATGPT-2), [XAI-1](xai-sign-in.md#XAI-1)). See [backends.md](backends.md) and [mcp-servers.md](mcp-servers.md) |
-| `bravebot-i18n` | Message catalogs for everything a person reads, and the notes built from them that say a file was too large to attach and where a question stands in a series, which the terminal, the line-by-line interface and the desktop bridge all show | none | Presentation text only. Holds nothing the planner is sent, and decides nothing: a message is named in the source, so no value can pick one. See [localization.md](localization.md) |
+| `bravebot-i18n` | Message catalogs for everything a person reads, and the notes built from them that say a file was too large to attach, where a question stands in a series, how long something took and how many tokens it spent, which the terminal, the line-by-line interface and the desktop bridge all show | none | Presentation text only. Holds nothing the planner is sent, and decides nothing: a message is named in the source, so no value can pick one. See [localization.md](localization.md) |
 | `bravebot-approval` | The text of each question put to a person (a write, a run, a fetch, content to read, a server, its tools and calls, a plan, trusting a working directory), so the terminal and an editor read the same words | `agent`, `i18n` | Not presentation: draws nothing and links no terminal library, because an editor draws the text it returns. Shared by `bravebot-cli` and, in `bravebot-ui-bridge`, the ACP server and the local host, so a question reads the same in the terminal and in an editor, without either crate holding the text. Reads content only to label and show it: control characters are pictured, a write's length is capped, and a change too large to diff shows no guess. Takes plain data, so a sentence the agent words from its own catalog is passed in rather than read here. Decides nothing and holds no state |
 | `bravebot-backtrace` | Crash reports: the file a panic leaves, and sending it to Backtrace on a later launch | `core`, `agent`, `config`, `net`, `stamp` | Not presentation: draws nothing and links no terminal library. Writes one small file from a panic hook and makes no request there; a later launch sends it through `net`, the one way out, and holds no HTTP client of its own. A report holds numbers, words fixed in the source and one source location, so nothing a prompt, a file, a key or a server wrote can be in one, and the body of the reply is never read. Reaches `agent` only for the state directory's helpers, so the modes and the incognito answer are the ones every other write has. See [crash-reports.md](crash-reports.md) |
 | `bravebot-signing` | Brave services request signing, hs2019 HMAC-SHA256 over the body digest, and the check of a trigger delivery's HMAC-SHA256 signature | none | Auth only. Carries no workspace content. The delivery check ([TRIGGER-3](triggers.md#TRIGGER-3)) receives the secret, the registered event and the body bytes, returns a boolean, and compares in constant time |
@@ -142,17 +142,17 @@ the text of a program's output that the planner may read, which the information-
 for both ([RUN-21](tools/run.md#RUN-21)).
 
 `verified-by: bravebot_agent::confirm::del_and_each_c1_control_draw_as_a_mark_no_printable_character_draws_as`
-`verified-by: bravebot_tui::render::a_cut_fits_the_room_once_control_characters_are_drawn`
+`verified-by: bravebot_tui::render::tests::a_cut_fits_the_room_once_control_characters_are_drawn`
 `verified-by: bravebot_tui::render::transcript::a_mcp_note_quoting_an_alias_with_an_escape_is_drawn_with_the_escape_made_visible`
-`verified-by: bravebot_tui::render::printable_writes_out_every_character_that_draws_as_nothing`
+`verified-by: bravebot_tui::render::tests::printable_writes_out_every_character_that_draws_as_nothing`
 `verified-by: bravebot_approval::lib::the_hook_question_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
 `verified-by: bravebot_tui::confirm::hook::both_front_ends_give_the_same_words_and_the_same_count`
-`verified-by: bravebot_tui::render::a_cut_fits_the_room_once_characters_that_draw_as_nothing_are_written_out`
+`verified-by: bravebot_tui::render::tests::a_cut_fits_the_room_once_characters_that_draw_as_nothing_are_written_out`
 `verified-by: bravebot_tui::render::transcript::a_refusal_note_quoting_a_name_with_a_bidirectional_control_is_drawn_with_it_written_out`
 `verified-by: bravebot_tui::render::transcript::a_failure_line_quoting_a_name_with_a_zero_width_or_tag_character_is_drawn_with_it_written_out`
 `verified-by: bravebot_tui::render::transcript::a_mcp_note_quoting_an_alias_with_a_bidirectional_control_is_drawn_with_it_written_out`
 `verified-by: bravebot_tui::render::transcript::the_trail_a_person_opens_writes_out_a_checkouts_bidirectional_and_hidden_characters`
-`verified-by: bravebot_tui::state::a_value_written_out_past_the_most_a_note_shows_is_cut_with_an_ellipsis`
+`verified-by: bravebot_tui::state::tests::a_value_written_out_past_the_most_a_note_shows_is_cut_with_an_ellipsis`
 `verified-by: bravebot_cli::background::the_start_of_an_id_a_line_shows_is_drawn`
 `verified-by: bravebot_cli::mcp::an_alias_pasted_into_approve_or_enable_is_not_printed_with_its_control_characters`
 `verified-by: bravebot_cli::mcp::a_control_character_in_a_name_an_mcp_command_prints_is_drawn_as_its_picture`
@@ -181,7 +181,7 @@ for both ([RUN-21](tools/run.md#RUN-21)).
 `verified-by: bravebot_cli::running::what_sessions_import_prints_about_a_foreign_session_is_drawn_as_pictures`
 `verified-by: bravebot_cli::session_import::the_title_and_id_of_a_session_another_program_wrote_are_drawn_as_pictures`
 `verified-by: bravebot_tui::marking::quarantined_content_cannot_paint_its_own_margin`
-`verified-by: bravebot_tui::render::quarantined_content_is_shown_and_marked_on_every_line`
+`verified-by: bravebot_tui::render::tests::quarantined_content_is_shown_and_marked_on_every_line`
 `verified-by: bravebot_cli::progress::quarantined_content_is_shown_and_marked_on_every_line`
 `verified-by: bravebot_cli::progress::quarantined_content_cannot_paint_its_own_margin`
 `verified-by: bravebot_cli::layering::every_presentation_crate_is_named_by_the_clause_that_marks_content`
@@ -265,7 +265,10 @@ version ([INSTR-9](instructions.md#INSTR-9)) in the one call a platform states t
 `bravebot-ui-files`, whose Windows walk opens, renames and removes relative to a handle in calls
 only the native API offers. `bravebot-fuzz`, a workspace of its own that the tests below do not
 read, names one site: the counting allocator its `event_stream` target measures with
-([fuzzing.md](../development/fuzzing.md)). Taking `deny` where `forbid` would do is the way the rule
+([fuzzing.md](../development/fuzzing.md)). `bravebot-uniffi-bindgen`, UniFFI's generator under
+`uniffi-bindgen/`, is a workspace of its own too, which those tests do not read either. It names no
+site: its root declares `#![forbid(unsafe_code)]` and its manifest sets `unsafe_code = "forbid"`, so
+the build `make check-mobile` runs fails on any `unsafe` in it. Taking `deny` where `forbid` would do is the way the rule
 is kept in letter and lost in substance, because `deny` is the one an `allow` added later reopens.
 
 `bravebot-sandbox` additionally denies `clippy::undocumented_unsafe_blocks` at its library root and
@@ -390,7 +393,7 @@ turn it is the context that turn worked from.
 `verified-by: bravebot_ui_bridge::wire::a_prompt_a_front_end_composed_crosses_as_a_tag_and_no_prose`
 `verified-by: bravebot_ui_bridge::wire::a_plan_mode_notice_crosses_as_plain_text_and_takes_no_ordinal`
 `verified-by: bravebot_ui_bridge::wire::a_front_end_may_name_its_own_tag_and_none_of_the_agents`
-`verified-by: bravebot_tui::state::a_replayed_composed_message_is_drawn_as_the_message_it_was`
+`verified-by: bravebot_tui::state::tests::a_replayed_composed_message_is_drawn_as_the_message_it_was`
 `verified-by: bravebot_ui_bridge::fork::a_file_the_agent_put_in_front_of_the_planner_is_not_a_prompt`
 `verified-by: bravebot_ui_bridge::fork::a_prompt_that_reads_like_a_composed_message_is_still_where_the_cut_lands`
 `verified-by: bravebot_ui_bridge::fork::a_typed_prompt_that_opens_like_a_note_is_a_fork_point`

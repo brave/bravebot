@@ -136,7 +136,7 @@ program that is not an absolute path, with `SetupFailed`, before it builds a com
 or starts a process. A bare or relative name would be found after the confinement is installed, by
 a search the caller's `PATH` and working directory decide. The agent starts each step from the
 absolute path it resolved, so its own path never meets the refusal. A local server whose program
-name is not text is not started: `start_under` in `crates/agent/src/servers.rs` refuses it before
+name is not text is not started: `launch_stdio` in `crates/agent/src/servers.rs` refuses it before
 the launch, with a note that shows the path lossily. `resolve` produces only programs that are
 text, so a declaration does not reach it.
 

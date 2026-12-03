@@ -210,25 +210,25 @@ text of the person's own box, and what it decides is only which fixed note is dr
 `verified-by: bravebot_tui::app::tests::input_keys::the_keys_the_note_on_a_sent_leave_word_names_stop_the_turn_and_leave`
 `verified-by: bravebot_tui::app::tests::commands_words::the_exit_command_leaves_on_the_first_enter_and_marks_nothing`
 `verified-by: bravebot_tui::app::tests::commands_words::a_bare_leave_word_in_shell_mode_is_run_as_the_command_line_it_is`
-`verified-by: bravebot_tui::state::a_turn_begun_on_a_lone_leave_word_is_marked_and_one_on_any_other_line_is_not`
-`verified-by: bravebot_tui::state::the_prompt_after_a_marked_turn_does_not_inherit_the_mark`
-`verified-by: bravebot_tui::state::a_turn_that_begins_without_a_line_from_the_box_takes_down_the_mark`
-`verified-by: bravebot_tui::state::a_lone_leave_word_that_waited_in_the_queue_is_marked_when_its_turn_begins`
-`verified-by: bravebot_tui::state::leave_words_hurried_together_are_not_marked_and_one_hurried_alone_is`
-`verified-by: bravebot_tui::render::the_row_under_the_box_says_a_sent_leave_word_went_to_the_model_as_a_prompt`
-`verified-by: bravebot_tui::render::the_row_under_the_box_says_nothing_of_a_prompt_that_is_more_than_a_leave_word`
-`verified-by: bravebot_tui::render::the_note_on_a_sent_leave_word_leaves_the_permission_mode_on_an_eighty_column_row`
+`verified-by: bravebot_tui::state::tests::a_turn_begun_on_a_lone_leave_word_is_marked_and_one_on_any_other_line_is_not`
+`verified-by: bravebot_tui::state::tests::the_prompt_after_a_marked_turn_does_not_inherit_the_mark`
+`verified-by: bravebot_tui::state::tests::a_turn_that_begins_without_a_line_from_the_box_takes_down_the_mark`
+`verified-by: bravebot_tui::state::tests::a_lone_leave_word_that_waited_in_the_queue_is_marked_when_its_turn_begins`
+`verified-by: bravebot_tui::state::tests::leave_words_hurried_together_are_not_marked_and_one_hurried_alone_is`
+`verified-by: bravebot_tui::render::tests::the_row_under_the_box_says_a_sent_leave_word_went_to_the_model_as_a_prompt`
+`verified-by: bravebot_tui::render::tests::the_row_under_the_box_says_nothing_of_a_prompt_that_is_more_than_a_leave_word`
+`verified-by: bravebot_tui::render::tests::the_note_on_a_sent_leave_word_leaves_the_permission_mode_on_an_eighty_column_row`
 `verified-by: bravebot_tui::app::tests::commands_words::a_no_argument_command_given_words_is_sent_as_a_prompt_with_the_mark`
 `verified-by: bravebot_tui::app::tests::commands_words::a_line_that_is_not_a_no_argument_command_given_words_is_sent_without_that_mark`
 `verified-by: bravebot_tui::app::tests::commands_words::a_no_argument_command_given_words_in_shell_mode_is_run_as_the_command_line_it_is`
-`verified-by: bravebot_tui::state::a_turn_begun_on_a_command_given_words_is_marked_and_one_on_any_other_line_is_not`
-`verified-by: bravebot_tui::state::the_prompt_after_a_command_marked_turn_does_not_inherit_the_mark`
-`verified-by: bravebot_tui::state::a_turn_that_begins_without_a_line_from_the_box_takes_down_the_command_mark`
-`verified-by: bravebot_tui::state::a_command_given_words_that_waited_in_the_queue_is_marked_when_its_turn_begins`
-`verified-by: bravebot_tui::state::command_lines_hurried_together_are_not_marked_and_one_hurried_alone_is`
-`verified-by: bravebot_tui::render::the_row_under_the_box_says_a_command_given_words_went_to_the_model_as_a_prompt`
-`verified-by: bravebot_tui::render::the_row_under_the_box_says_nothing_of_a_line_that_is_not_a_command_given_words`
-`verified-by: bravebot_tui::render::the_note_on_a_command_given_words_leaves_the_permission_mode_on_an_eighty_column_row`
+`verified-by: bravebot_tui::state::tests::a_turn_begun_on_a_command_given_words_is_marked_and_one_on_any_other_line_is_not`
+`verified-by: bravebot_tui::state::tests::the_prompt_after_a_command_marked_turn_does_not_inherit_the_mark`
+`verified-by: bravebot_tui::state::tests::a_turn_that_begins_without_a_line_from_the_box_takes_down_the_command_mark`
+`verified-by: bravebot_tui::state::tests::a_command_given_words_that_waited_in_the_queue_is_marked_when_its_turn_begins`
+`verified-by: bravebot_tui::state::tests::command_lines_hurried_together_are_not_marked_and_one_hurried_alone_is`
+`verified-by: bravebot_tui::render::tests::the_row_under_the_box_says_a_command_given_words_went_to_the_model_as_a_prompt`
+`verified-by: bravebot_tui::render::tests::the_row_under_the_box_says_nothing_of_a_line_that_is_not_a_command_given_words`
+`verified-by: bravebot_tui::render::tests::the_note_on_a_command_given_words_leaves_the_permission_mode_on_an_eighty_column_row`
 
 
 <a id="CMD-3"></a>
@@ -361,7 +361,7 @@ it.
 `verified-by: bravebot_tui::app::tests::commands_words::compacting_is_offered_while_a_command_is_being_typed`
 `verified-by: bravebot_tui::app::tests::commands_words::the_config_command_is_offered_like_every_other`
 `verified-by: bravebot_tui::app::tests::commands_words::every_command_in_the_table_dispatches`
-`verified-by: bravebot_tui::render::a_slash_offers_every_command_and_what_it_does`
+`verified-by: bravebot_tui::render::tests::a_slash_offers_every_command_and_what_it_does`
 `verified-by: bravebot_tui::command_table::the_mcp_hint_names_every_subcommand_the_usage_message_names`
 `verified-by: bravebot_tui::app::tests::completions::the_list_under_the_box_scrolls_to_keep_the_cursor_drawn`
 
@@ -798,10 +798,10 @@ carried out or queued as above.
 `verified-by: bravebot_session::sessions::a_save_for_a_command_line_keeps_the_name_and_the_notes_given_before_it`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::a_theme_or_config_typed_behind_a_waiting_line_is_carried_out_when_typed`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::a_language_typed_behind_a_waiting_line_is_carried_out_when_typed`
-`verified-by: bravebot_tui::render::a_command_waiting_behind_a_line_names_that_line_on_its_mark`
-`verified-by: bravebot_tui::render::a_command_that_waits_for_the_turn_does_not_name_the_line_ahead_of_it`
-`verified-by: bravebot_tui::render::a_command_does_not_name_a_line_typed_after_it`
-`verified-by: bravebot_tui::render::a_mark_with_no_room_for_the_line_it_waits_behind_says_where_the_line_goes`
+`verified-by: bravebot_tui::render::tests::a_command_waiting_behind_a_line_names_that_line_on_its_mark`
+`verified-by: bravebot_tui::render::tests::a_command_that_waits_for_the_turn_does_not_name_the_line_ahead_of_it`
+`verified-by: bravebot_tui::render::tests::a_command_does_not_name_a_line_typed_after_it`
+`verified-by: bravebot_tui::render::tests::a_mark_with_no_room_for_the_line_it_waits_behind_says_where_the_line_goes`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::a_command_names_the_first_waiting_line_that_holds_it_back`
 `verified-by: bravebot_tui::app::tests::sessions_records::export_typed_mid_turn_writes_the_transcript_as_it_stands`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::export_typed_mid_turn_refuses_a_path_outside_the_working_directory`
@@ -831,9 +831,9 @@ carried out or queued as above.
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_model_picked_mid_turn_is_the_next_turns_and_the_running_turn_keeps_its_own`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_paste_while_a_picker_is_open_lands_nowhere`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_picker_left_open_takes_the_keys_while_a_command_runs`
-`verified-by: bravebot_tui::render::a_picker_opened_mid_turn_is_drawn_over_the_turn`
+`verified-by: bravebot_tui::render::tests::a_picker_opened_mid_turn_is_drawn_over_the_turn`
 `verified-by: bravebot_tui::theme_prompt::a_key_press_previews_the_row_and_leaving_puts_the_old_theme_back`
-`verified-by: bravebot_tui::render::what_a_command_answered_mid_turn_is_drawn_under_the_turn`
+`verified-by: bravebot_tui::render::tests::what_a_command_answered_mid_turn_is_drawn_under_the_turn`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::no_command_is_sent_as_a_prompt_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_command_with_an_argument_is_not_sent_as_a_prompt_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_command_that_takes_no_argument_is_only_the_bare_word_mid_turn`
@@ -849,9 +849,9 @@ carried out or queued as above.
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_typed_text_command_takes_the_reply_without_waiting_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::mouse_controls::tab_finishes_text_after_the_copy_command`
 `verified-by: bravebot_tui::app::tests::menu::copy_as_text_and_the_typed_command_put_the_same_words_on_the_clipboard`
-`verified-by: bravebot_tui::render::each_command_row_says_whether_it_runs_now_or_waits_while_a_turn_runs`
-`verified-by: bravebot_tui::render::every_command_row_reads_the_label_the_spec_table_gives_it`
-`verified-by: bravebot_tui::render::every_row_is_queued_during_an_aside`
+`verified-by: bravebot_tui::render::tests::each_command_row_says_whether_it_runs_now_or_waits_while_a_turn_runs`
+`verified-by: bravebot_tui::render::tests::every_command_row_reads_the_label_the_spec_table_gives_it`
+`verified-by: bravebot_tui::render::tests::every_row_is_queued_during_an_aside`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::btw_typed_mid_turn_goes_out_beside_the_turn_and_is_not_queued`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::btw_typed_before_the_first_request_says_there_is_nothing_to_read`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::the_published_exchange_is_kept_and_dropped_when_the_next_turn_begins`
@@ -871,11 +871,11 @@ carried out or queued as above.
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_btw_answered_after_the_turn_ended_is_a_row_and_a_line_and_leaves_the_view`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_btw_that_failed_after_the_turn_ended_says_why`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::settling_with_no_question_out_does_nothing`
-`verified-by: bravebot_tui::state::clearing_stops_and_drops_a_question_still_out`
+`verified-by: bravebot_tui::state::tests::clearing_stops_and_drops_a_question_still_out`
 `verified-by: bravebot_agent::turn::the_exchange_is_forked_once_per_parent_request_and_never_for_a_delegate`
 `verified-by: bravebot_agent::turn::a_question_over_a_published_exchange_holds_the_prompt_and_ends_with_the_question`
-`verified-by: bravebot_tui::render::a_row_reads_queued_while_a_line_of_its_command_waits`
-`verified-by: bravebot_tui::render::the_rows_carry_no_label_when_nothing_is_running`
+`verified-by: bravebot_tui::render::tests::a_row_reads_queued_while_a_line_of_its_command_waits`
+`verified-by: bravebot_tui::render::tests::the_rows_carry_no_label_when_nothing_is_running`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::enter_completes_a_half_typed_command_instead_of_queueing_it_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::a_whole_command_is_still_carried_out_or_queued_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::mid_turn_schedule_reads_are_answered_and_every_other_form_waits`
@@ -976,11 +976,11 @@ would read them on every letter.
 `verified-by: bravebot_tui::skills::nothing_is_offered_inside_a_command_line`
 `verified-by: bravebot_tui::skills::what_matches_is_every_name_starting_with_the_word_in_name_order`
 `verified-by: bravebot_tui::skills::no_offered_skill_completes_to_a_command_line`
-`verified-by: bravebot_tui::render::a_skill_row_says_where_it_came_from_within_the_width`
+`verified-by: bravebot_tui::render::tests::a_skill_row_says_where_it_came_from_within_the_width`
 `verified-by: bravebot_agent::skills::the_set_an_interface_resolves_is_the_one_a_turn_would`
 `verified-by: bravebot_agent::skills::each_skill_records_which_of_the_three_places_it_came_from`
 `verified-by: bravebot_agent::preamble::a_turn_offered_skills_is_told_a_slash_name_is_the_user_asking_for_one`
-`verified-by: bravebot_tui::render::a_skill_row_says_when_only_the_person_can_have_it_loaded`
+`verified-by: bravebot_tui::render::tests::a_skill_row_says_when_only_the_person_can_have_it_loaded`
 `verified-by: bravebot_tui::skills::a_skill_kept_from_the_planner_is_offered_marked_beside_one_that_is_not`
 
 <a id="CMD-10"></a>
@@ -1012,12 +1012,12 @@ nothing. Enter on `/model ` with nothing after the space opens the picker as the
 and Enter on a started word takes the offered row. The hint drawn after the space is `[session]`,
 and `--help` lists `/model [session]`.
 
-`verified-by: bravebot_tui::render::a_word_that_names_a_command_or_skill_is_drawn_in_its_own_colour`
-`verified-by: bravebot_tui::render::nothing_is_drawn_as_recognised_in_shell_mode`
-`verified-by: bravebot_tui::render::a_command_shows_what_it_takes_once_it_is_typed`
-`verified-by: bravebot_tui::render::a_skill_shows_the_hint_its_file_gave`
-`verified-by: bravebot_tui::render::a_turn_running_draws_no_skill_as_recognised`
-`verified-by: bravebot_tui::render::a_hint_is_cut_to_the_row_and_holds_no_escape`
+`verified-by: bravebot_tui::render::tests::a_word_that_names_a_command_or_skill_is_drawn_in_its_own_colour`
+`verified-by: bravebot_tui::render::tests::nothing_is_drawn_as_recognised_in_shell_mode`
+`verified-by: bravebot_tui::render::tests::a_command_shows_what_it_takes_once_it_is_typed`
+`verified-by: bravebot_tui::render::tests::a_skill_shows_the_hint_its_file_gave`
+`verified-by: bravebot_tui::render::tests::a_turn_running_draws_no_skill_as_recognised`
+`verified-by: bravebot_tui::render::tests::a_hint_is_cut_to_the_row_and_holds_no_escape`
 `verified-by: bravebot_tui::command_table::typing_model_and_a_space_offers_the_session_word`
 `verified-by: bravebot_tui::app::tests::commands_other::the_skills_are_resolved_once_a_line_and_let_go_after_it`
 
@@ -1159,10 +1159,10 @@ file or a setting reaches the argument vector, and the one program it names is r
 directories no confined stage could have written, so the inhibitor is not a process running code we
 did not write ([sandboxing.md](sandboxing.md)).
 
-`verified-by: bravebot_tui::state::a_loop_waiting_for_its_next_tick_holds_the_machine_awake`
-`verified-by: bravebot_tui::state::a_turn_holds_the_machine_awake_until_it_ends`
-`verified-by: bravebot_tui::state::a_missing_inhibitor_is_said_and_turns_caffeinate_off`
-`verified-by: bravebot_tui::state::the_first_caffeinate_says_what_it_does_and_holds_nothing`
+`verified-by: bravebot_tui::state::tests::a_loop_waiting_for_its_next_tick_holds_the_machine_awake`
+`verified-by: bravebot_tui::state::tests::a_turn_holds_the_machine_awake_until_it_ends`
+`verified-by: bravebot_tui::state::tests::a_missing_inhibitor_is_said_and_turns_caffeinate_off`
+`verified-by: bravebot_tui::state::tests::the_first_caffeinate_says_what_it_does_and_holds_nothing`
 `verified-by: bravebot_tui::app::tests::commands_other::the_caffeinate_command_explains_before_it_turns_on`
 `verified-by: bravebot_tui::caffeinate::an_idle_session_holds_nothing_while_caffeinate_is_on`
 `verified-by: bravebot_tui::caffeinate::pending_work_is_held_and_released_once_it_is_done`
@@ -1633,16 +1633,16 @@ fixed set of levels.
 Completing a start from the same set the command accepts keeps the hint, the completion and the
 refusal for an unknown word in step.
 
-`verified-by: bravebot_tui::render::the_effort_command_offers_its_levels_after_its_word`
-`verified-by: bravebot_tui::render::after_effort_session_the_box_draws_the_levels_alone`
-`verified-by: bravebot_tui::render::the_effort_hint_with_session_in_it_fits_eighty_columns_and_is_cut_below_that`
+`verified-by: bravebot_tui::render::tests::the_effort_command_offers_its_levels_after_its_word`
+`verified-by: bravebot_tui::render::tests::after_effort_session_the_box_draws_the_levels_alone`
+`verified-by: bravebot_tui::render::tests::the_effort_hint_with_session_in_it_fits_eighty_columns_and_is_cut_below_that`
 `verified-by: bravebot_tui::app::tests::commands_effort::the_effort_hint_lists_every_level_and_the_list_stays_short`
 `verified-by: bravebot_tui::command_table::typing_effort_and_a_space_offers_the_session_word_and_the_levels`
 `verified-by: bravebot_tui::command_table::a_start_fitting_session_and_a_level_is_carried_as_far_as_they_agree`
 `verified-by: bravebot_tui::command_table::the_effort_hints_and_tab_and_the_levels_the_command_accepts_are_one_set`
 `verified-by: bravebot_tui::command_table::the_effort_and_sandbox_hints_and_completions_offer_the_same_words`
 `verified-by: bravebot_cli::running::help_lists_the_effort_command_with_the_session_word_and_the_levels`
-`verified-by: bravebot_tui::render::a_slash_offers_every_command_and_what_it_does`
+`verified-by: bravebot_tui::render::tests::a_slash_offers_every_command_and_what_it_does`
 `verified-by: bravebot_tui::app::tests::commands_effort::tab_finishes_a_level_started_after_the_effort_command`
 `verified-by: bravebot_tui::app::tests::commands_effort::tab_leaves_alone_a_start_it_cannot_finish`
 `verified-by: bravebot_tui::app::tests::commands_effort::tab_leaves_a_shell_line_alone`
@@ -1677,9 +1677,9 @@ Nothing from the conversation reaches any of them. They read the typed line and 
 **Why.** A person cannot guess these words from `[<mode>]` or `[target]`, and a hint written
 apart from the parser drifts from it.
 
-`verified-by: bravebot_tui::render::the_sandbox_command_offers_its_modes_after_its_word`
-`verified-by: bravebot_tui::render::the_mcp_command_offers_its_subcommands_after_its_word`
-`verified-by: bravebot_tui::render::every_slash_row_shows_its_whole_description_at_120_columns`
+`verified-by: bravebot_tui::render::tests::the_sandbox_command_offers_its_modes_after_its_word`
+`verified-by: bravebot_tui::render::tests::the_mcp_command_offers_its_subcommands_after_its_word`
+`verified-by: bravebot_tui::render::tests::every_slash_row_shows_its_whole_description_at_120_columns`
 `verified-by: bravebot_tui::app::tests::commands_effort::the_sandbox_hint_lists_every_mode_and_the_list_stays_short`
 `verified-by: bravebot_tui::app::tests::commands_effort::the_limit_review_and_reach_hints_show_forms_their_parsers_take`
 `verified-by: bravebot_tui::app::tests::commands_effort::tab_finishes_a_mode_started_after_the_sandbox_command`
@@ -1839,9 +1839,9 @@ the build with no network and no checkout, and a model is not needed to read out
 `verified-by: bravebot_tui::app::tests::commands_other::the_changelog_command_shows_notes_and_starts_no_turn`
 `verified-by: bravebot_tui::app::tests::commands_other::a_prompt_containing_the_changelog_command_or_a_longer_word_is_still_a_prompt`
 `verified-by: bravebot_tui::app::tests::commands_other::the_changelog_command_is_carried_out_while_a_turn_runs`
-`verified-by: bravebot_tui::state::the_changelog_is_headed_by_the_running_version_and_has_its_links_written_as_text`
-`verified-by: bravebot_tui::state::the_changelog_of_a_build_with_no_notes_of_its_own_says_whose_notes_it_shows`
-`verified-by: bravebot_tui::state::a_changelog_with_no_release_says_so`
+`verified-by: bravebot_tui::state::tests::the_changelog_is_headed_by_the_running_version_and_has_its_links_written_as_text`
+`verified-by: bravebot_tui::state::tests::the_changelog_of_a_build_with_no_notes_of_its_own_says_whose_notes_it_shows`
+`verified-by: bravebot_tui::state::tests::a_changelog_with_no_release_says_so`
 `verified-by: bravebot_agent::help::a_link_is_drawn_as_its_text_and_the_rest_of_the_line_is_untouched`
 `verified-by: bravebot_agent::help::brackets_that_are_not_a_link_are_kept`
 `verified-by: bravebot_agent::help::an_address_that_is_not_closed_takes_nothing_after_it`
@@ -1906,8 +1906,8 @@ word into a dispatch that decides something.
 `verified-by: bravebot_tui::app::tests::commands_other::a_line_running_a_prompt_with_words_that_are_not_arguments_is_said_and_not_sent`
 `verified-by: bravebot_tui::app::tests::commands_other::a_line_running_a_prompt_with_words_that_are_not_arguments_is_not_queued`
 `verified-by: bravebot_tui::app::tests::commands_other::a_line_the_person_wrote_carries_its_prompt_to_the_turn`
-`verified-by: bravebot_tui::render::a_servers_prompt_row_names_its_server_and_what_it_takes`
-`verified-by: bravebot_tui::render::a_servers_prompt_is_drawn_as_recognised_only_from_the_first_word`
+`verified-by: bravebot_tui::render::tests::a_servers_prompt_row_names_its_server_and_what_it_takes`
+`verified-by: bravebot_tui::render::tests::a_servers_prompt_is_drawn_as_recognised_only_from_the_first_word`
 `verified-by: bravebot_tui::app::tests::commands_other::a_line_naming_two_servers_or_no_argument_name_is_said_and_not_sent`
 `verified-by: bravebot_tui::app::tests::commands_other::a_prompt_file_whose_text_would_run_a_servers_prompt_is_refused`
 `verified-by: bravebot_agent::mcp::a_typed_line_names_a_prompt_only_of_a_server_this_session_reached`
@@ -1941,7 +1941,7 @@ sources already trusted for skills, and not a way to name a file.
 `verified-by: bravebot_tui::app::tests::commands_other::the_mode_command_takes_a_name_or_nothing`
 `verified-by: bravebot_tui::app::tests::instructions::enter_on_mode_typed_in_full_runs_mode_and_not_model`
 `verified-by: bravebot_tui::command_table::every_command_that_can_wait_is_placed_against_what_a_waiting_line_could_change`
-`verified-by: bravebot_tui::render::a_slash_offers_every_command_and_what_it_does`
+`verified-by: bravebot_tui::render::tests::a_slash_offers_every_command_and_what_it_does`
 
 <a id="CMD-28"></a>
 ### CMD-28: `/todos` prints the whole plan, and starts no turn
@@ -1969,7 +1969,7 @@ model is needed to read it out.
 
 `verified-by: bravebot_tui::app::tests::commands_other::the_todos_command_prints_the_plan_and_starts_no_turn`
 `verified-by: bravebot_tui::app::tests::commands_other::the_todos_command_says_so_when_there_is_no_plan`
-`verified-by: bravebot_tui::render::a_waiting_task_is_drawn_with_its_own_mark_whether_or_not_a_turn_runs`
+`verified-by: bravebot_tui::render::tests::a_waiting_task_is_drawn_with_its_own_mark_whether_or_not_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::commands_other::a_prompt_containing_the_todos_command_or_a_longer_word_is_still_a_prompt`
 `verified-by: bravebot_tui::app::tests::commands_other::the_todos_command_is_carried_out_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::commands_other::the_todos_key_prints_the_plan_as_the_command_does`

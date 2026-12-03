@@ -21,7 +21,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Every kind of question. A kind added to `Kind` must be added here, or the loss of every client
 /// that could answer it is not tested for it.
-const KINDS: [Kind; 15] = [
+const KINDS: [Kind; 16] = [
     Kind::Write,
     Kind::Run,
     Kind::Output,
@@ -36,6 +36,7 @@ const KINDS: [Kind; 15] = [
     Kind::McpCall,
     Kind::McpMove,
     Kind::Host,
+    Kind::PluginHook,
     Kind::Ask,
 ];
 
@@ -716,6 +717,62 @@ fn a_host_client_answering_runs_is_not_asked_about_an_unconfined_run() {
         turn.running
             .answer(request, Reply::Run(RunDecision::reject()))
     );
+}
+
+/// HOOK-11: a plugin's hook is asked about only where the session asks about hooks and one client
+/// answers everything. An editor over ACP is such a client with the flag off, and a host client may
+/// have the flag without being one, so a check that drops either half fails here.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plugin_hook_is_asked_about_only_by_a_session_that_asks_and_one_client_that_answers_all() {
+    let hosted = Answerers::default();
+    hosted.only(&KINDS).unwrap();
+    for (asks, answerers, put) in [
+        (true, Answerers::default(), true),
+        (false, Answerers::default(), false),
+        (true, hosted.clone(), false),
+        (true, Answerers::none(), false),
+        (false, hosted, false),
+    ] {
+        let mut turn = a_turn(&answerers);
+        let mut confirmer = turn
+            .confirmer
+            .take()
+            .expect("the confirmer is free")
+            .asking_about_hooks(asks);
+        assert_eq!(confirmer.can_ask_about_a_hook(), put);
+        let request = HookRequest {
+            plugin: "formatter".into(),
+            moment: "turn-started",
+            argv: vec!["/bin/true".into()],
+            records: true,
+        };
+        if put {
+            turn.confirmer = Some(confirmer);
+            let decision = turn.answered(
+                "plugin-hook.request",
+                Reply::PluginHook(Decision::Approve),
+                move |c| c.confirm_hook(&request),
+            );
+            assert_eq!(decision, Decision::Approve);
+            continue;
+        }
+        let (done, decided) = mpsc::channel();
+        std::thread::spawn(move || {
+            done.send(confirmer.confirm_hook(&request)).ok();
+        });
+        let decision = decided
+            .recv_timeout(PATIENCE)
+            .expect("the hook question was left waiting");
+        assert_eq!(decision, Decision::Reject);
+        assert!(turn.nothing_was_published(), "the hook question was shown");
+        assert!(turn.waiting().is_none());
+        assert_eq!(
+            turn.ids.load(Ordering::SeqCst),
+            0,
+            "a question number was used for a question never asked"
+        );
+    }
 }
 
 /// What a scope watch was told, in order, answering `kinds` each time.
