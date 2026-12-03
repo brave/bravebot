@@ -74,6 +74,7 @@ READ_BY_THE_SEAM_GUARD = frozenset({
 # Files that belong to another area and are also read by a test in the cli crate. They add the
 # Rust checks to what their own area needs.
 ALSO_READ_BY_RUST = frozenset({
+    "contrib/linux-install-check.sh",
     "docs/website/docs/install.md",
     "docs/website/docs/using/sessions.md",
 })
@@ -508,6 +509,7 @@ CASES = (
     ("docs/specs/routing.md", {"rust"}),
     ("docs/specs/tools/read-file.md", {"rust"}),
     ("docs/website/docs/install.md", {"docs", "help", "rust"}),
+    ("contrib/linux-install-check.sh", {"rust"}),
     ("docs/website/docs/using/sessions.md", {"docs", "help", "rust"}),
     ("docs/website/docs/intro.md", {"docs", "help"}),
     ("docs/website/docs/using/watches.md", {"docs", "help"}),

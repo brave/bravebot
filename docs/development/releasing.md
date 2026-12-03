@@ -358,15 +358,32 @@ served for `x86_64` and `aarch64`. The deb and the rpm require `libc6 (>= 2.30)`
 The apt source is a `stable` suite and not the flat `Suites: ./` form.
 
 **What is not checked here.** That `apt` and `dnf` install the package from the published
-repositories, because the machine this was written on had no container runtime or `gpg`. By hand,
-in a container of each release the install page lists (`debian:12`, `debian:13`, `ubuntu:22.04`,
-`ubuntu:24.04`, `ubuntu:26.04` and a supported `fedora`, each on amd64 and arm64 where the host
-runs both): install `curl`, `gpg` and `ca-certificates` on a Debian or Ubuntu image, follow the
-install page, check that the key's fingerprint is `13F28F0405C49B0B232DBA1BC1E827646A2DE416` (for
-dnf, at the key import prompt), confirm `apt update` reports no `NO_PUBKEY`, `not signed` or
-`Architectures` warning, install, run `bravebot --version` and remove the package. No test or
-make target runs this, because it needs a container runtime and the network. The result of a run is
-recorded in [#3466](https://github.com/brave/bravebot/issues/3466).
+repositories. No run has been made: the machine this was written on had no container runtime, so
+`contrib/linux-install-check.sh` has not been run either. The result of a run is recorded in
+[#3466](https://github.com/brave/bravebot/issues/3466).
+
+**The install check.** `make linux-install-check`, or `contrib/linux-install-check.sh`, runs the
+install page's apt and dnf steps in a clean container of each release the page lists (`debian:12`,
+`debian:13`, `ubuntu:22.04`, `ubuntu:24.04`, `ubuntu:26.04` and `fedora:44`), on amd64 and arm64. It
+reads the two blocks from the page, so a change to the page changes what it runs. In each container
+it installs the prerequisites the page names for a minimal image (`curl`, `gpg` and
+`ca-certificates` on a Debian or Ubuntu image, `curl` and `gnupg2` on a Fedora image that lacks
+them), runs the page's steps as root with a `sudo` that runs its arguments, and checks that the
+key's fingerprint is `13F28F0405C49B0B232DBA1BC1E827646A2DE416` (on dnf, the key at the `gpgkey` of
+`bravebot.repo`), that `apt update` reports no `NO_PUBKEY`, `not signed` or `Architectures` warning,
+that `bravebot --version` runs, and that the package removes and leaves no `/usr/bin/bravebot`. It
+prints one line per image and architecture: `PASS`, `FAIL`, or `SKIP` where the host cannot run that
+architecture (no qemu binfmt for it). With no `docker` or `podman` that answers `info` it prints
+`skipped` and exits 0, so a host without one does not fail; a cell that runs and fails exits 1.
+`--dry-run` prints the images and the script each runs, with no runtime. It is not a `check-*`
+target and no workflow runs it, because it needs a container runtime and the network. The Fedora
+release is the one the install page names, and `FEDORA_RELEASE` runs another.
+
+The Fedora release was chosen without a run. Fedora 44 has an amd64 and an arm64
+image, and it is newer than 42, which receives no updates, and than 43. Its support period is the
+vendor's and is not checked here. When a Fedora release stops receiving updates, change `Fedora 44`
+on the install page to one that still does, and `crates/cli/tests/release_instructions.rs` follows
+the page.
 
 ### The Windows installers
 

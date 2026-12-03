@@ -112,6 +112,7 @@ help:
 	@echo "  make app-release-linux                      Its .deb and .rpm for both Linux architectures, unsigned"
 	@echo "  make app-release-windows                    Its Windows installers for both architectures, unsigned"
 	@echo "  make cli-packages-linux                     The CLI's .deb and .rpm for both Linux architectures, unsigned"
+	@echo "  make linux-install-check [IMAGES=\"debian:12 ...\"]  Install the CLI from the published apt and dnf repositories in a container of each release on the install page, on amd64 and arm64; needs Docker or Podman and the network, skips what it cannot run, and is no part of any check"
 	@echo
 	@echo "  make clean          Remove build output"
 
@@ -1432,6 +1433,16 @@ cli-packages-linux-rpm:
 		mv -f "$$stage/out-$$arch.rpm" dist/bravebot-linux-$$arch.rpm; \
 		echo "wrote dist/bravebot-linux-$$arch.rpm"; \
 	done
+
+# Installs the CLI from the published apt and dnf repositories in a clean container of each release
+# the install page names, on each architecture, and removes it. It reads the install page's two
+# blocks, needs a container runtime and the network, reports what the host cannot run as skipped,
+# and is run by a person: no check-* target and no workflow depends on it. IMAGES limits it to the
+# images named, for example `make linux-install-check IMAGES="ubuntu:24.04"`. The script says what
+# it does; docs/development/releasing.md describes it under "The apt and dnf repositories".
+.PHONY: linux-install-check
+linux-install-check:
+	@contrib/linux-install-check.sh $(IMAGES)
 
 # Symbols are kept during the build because Rust's own strip can corrupt some targets
 # under zigbuild, so they are removed here instead.
