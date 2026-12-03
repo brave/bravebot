@@ -304,7 +304,11 @@ planner on their account.
 
 What an installed GitHub CLI is for is said on the same terms, and to the turn a person is watching
 rather than in this block: the commands that read a pull request or an issue, with fetching the URL
-named as the fallback for a CLI nobody has logged in with. A delegate reads this block word for word
+named as the fallback for a CLI nobody has logged in with. It also names the forms a scope of
+[RUN-20](tools/run.md#RUN-20) covers, since a person can approve a repository's reads with one key
+only for lines written that way: `--repo` on every line but `gh api`, `--json` with no `--jq` and no
+`--template`, a number as an argument of its own, and the review threads read by the one query the
+table holds, written out from the table's own text. A delegate reads this block word for word
 and is offered neither road, no `fetch_url` at all and no `run` without the capability for it
 ([DELEGATE-4](delegation.md#DELEGATE-4)), so an imperative choosing between them is stated where
 those tools are.
@@ -377,6 +381,11 @@ Naming the commands is what makes the fact worth its line, and naming GitHub rat
 in general is what makes it decide anything: a preference that holds for every service is a line on
 every turn that settles no case.
 
+The forms a scope covers are named because a model left to itself writes `--jq` into most `gh`
+lines, and a line with it is in no scope, so it is asked about every time however the person
+answered before. The sentence widens nothing: what a scope covers is the table's, and a line the
+planner writes another way is asked about as it was.
+
 The fact is still stated to a delegate, because whether a program is installed is true of the machine
 whoever is asking, and a delegate that may run one can use it. What is withheld there is only the
 sentence choosing between two tools, one of which a delegate never has: a delegate told to fall back
@@ -426,6 +435,7 @@ it is the planner's.
 `verified-by: bravebot_agent::preamble::whether_the_github_cli_is_installed_is_said_either_way`
 `verified-by: bravebot_agent::preamble::a_github_url_is_sent_to_the_cli_only_where_the_probe_found_one`
 `verified-by: bravebot_agent::preamble::an_installed_github_cli_still_names_fetch_url_as_the_fallback`
+`verified-by: bravebot_agent::preamble::the_github_guidance_names_the_forms_a_scope_covers`
 `verified-by: bravebot_agent::preamble::the_road_a_github_url_takes_is_not_in_the_block_a_delegate_reads`
 `verified-by: bravebot_agent::turn::the_road_for_a_github_url_goes_out_with_the_fact_it_rests_on`
 `verified-by: bravebot_agent::preamble::whether_the_jenkins_cli_is_installed_is_said_either_way_and_apart_from_the_github_cli`
