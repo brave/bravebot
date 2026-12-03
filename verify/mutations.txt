@@ -295,7 +295,7 @@ replace: if !same_text(name, other_name) || !same_text(value, other_value) { => 
 
 mutation: Remembered::covers reads a scope's lines as covering every line
 file: crates/core/src/remembered.rs
-replace: some_entry_covers(entries, plan) || some_scope_covers(scopes, plan) => some_entry_covers(entries, plan) || !scopes.is_empty()
+replace: some_entry_covers(entries, plan, true) || some_scope_covers(scopes, plan, true) => some_entry_covers(entries, plan, true) || !scopes.is_empty()
 
 mutation: step_vouched lets a step through without asking about the steps inside its `$(...)`
 file: crates/core/src/programs.rs
@@ -331,11 +331,11 @@ replace: if !held[at].admits(&seen[at]) { => if false {
 
 mutation: every_step_matches reads two different steps as matching
 file: crates/core/src/remembered.rs
-replace: if !held[at].matches(&seen[at]) { => if false {
+replace: if !held[at].matches_while(&seen[at], public) { => if false {
 
 mutation: Shape::matches reads only the left side of a join
 file: crates/core/src/remembered.rs
-replace: joined && held_left.matches(left) && held_right.matches(right) => joined && held_left.matches(left)
+replace: && held_right.matches_while(right, public) => && true
 
 mutation: ruling_of lets a matching allow beat a matching deny
 file: crates/core/src/permissions.rs
@@ -1044,7 +1044,7 @@ replace: self.looser_than(other).is_some() => self.looser_than(other).is_none()
 
 mutation: RememberedStep::matches covers a step with anything after its arguments
 file: crates/core/src/remembered.rs
-replace: && options_admit(held_options, &args[held_args.len()..]) => && true
+replace: && options_admit(held_options, &args[held_args.len()..], public) => && true
 
 mutation: options_admit_from reads an option as usable twice
 file: crates/core/src/remembered.rs
@@ -1056,7 +1056,7 @@ replace: && crate::compare::same_text(&held[at].flag, &seen[from]) => && true
 
 mutation: options_admit_from reads any value as one its option admits
 file: crates/core/src/remembered.rs
-replace: && (!takes || (from + 1 < seen.len() && held[at].value.admits(&seen[from + 1]))); => && (!takes || from + 1 < seen.len());
+replace: && (!takes || (from + 1 < seen.len() && held[at].value.admits(&seen[from + 1]))) => && (!takes || from + 1 < seen.len())
 
 mutation: every_required_used reads a missing required option as used
 file: crates/core/src/remembered.rs
@@ -1073,3 +1073,19 @@ replace: if crate::compare::same_text(texts[at].as_str(), seen) { => if true {
 mutation: RememberedArg::admits lets an id slot admit any text
 file: crates/core/src/remembered.rs
 replace: // Digits only, as a number slot is, with a larger bound. => Self::Id => true,
+
+mutation: options_admit_from admits a name in a private context
+file: crates/core/src/remembered.rs
+replace: && (public || !held[at].value.is_name()); => && (true || !held[at].value.is_name());
+
+mutation: OptionValue::is_name reads a name as not one
+file: crates/core/src/remembered.rs
+replace: matches!(self, Self::Name) => false
+
+mutation: OptionValue::admits reads any text as a name
+file: crates/core/src/remembered.rs
+replace: crate::compare::is_name(seen) => true
+
+mutation: Remembered::covers_while reads a private context as public for a scope
+file: crates/core/src/remembered.rs
+replace: some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, public) => some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, true)

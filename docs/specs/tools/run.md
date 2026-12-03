@@ -1948,15 +1948,15 @@ proof in the sense of [command-line.md](command-line.md) rather than something a
 entry is a program, a fixed list of arguments, and a list of options. Each argument is a word that
 must be equal, a decimal integer, the number of a run, or a decimal integer written between two fixed
 texts inside one argument. Each option is a flag spelled in full and what follows it: nothing, the
-repository, a decimal integer, the number of a run, a list of field names, or one of a few fixed
-words. A scope is a named group of entries bound to one repository, and the sentences the prompt puts
+repository, a decimal integer, the number of a run, a list of field names, one of a few fixed
+words, or a name the planner writes. A scope is a named group of entries bound to one repository, and the sentences the prompt puts
 to the person for it are written with it. There are three, all for `gh`, and the repository is the one
 the line on the screen named:
 
 | Scope | Entries, and the options each takes |
 |---|---|
-| read pull requests and issues | `gh pr view` and `gh issue view`, each with a number, taking `--json` and `--comments`; `gh pr diff` with a number; `gh pr checks` with a number, taking `--json`; `gh pr list`, taking `--json`, `--limit` and a `--state` of `open`, `closed`, `merged` or `all`; `gh issue list`, taking `--json`, `--limit` and a `--state` of `open`, `closed` or `all`; `gh pr status`, taking `--json`; `gh api` with one of `repos/OWNER/REPO/pulls/<n>`, `.../pulls/<n>/files`, `.../pulls/<n>/comments`, `.../pulls/<n>/reviews`, `.../issues/<n>` and `.../issues/<n>/comments`; and `gh api graphql -f <the review threads query> -f url=https://github.com/OWNER/REPO/pull/<n>` |
-| read runs and releases | `gh run list`, `gh release list` and `gh label list`, each taking `--json` and `--limit`; `gh run view` with the number of a run, taking `--json`, `--log-failed` and `--job` with the number of a job |
+| read pull requests and issues | `gh pr view` and `gh issue view`, each with a number, taking `--json` and `--comments`; `gh pr diff` with a number; `gh pr checks` with a number, taking `--json`; `gh pr list`, taking `--json`, `--limit`, a `--state` of `open`, `closed`, `merged` or `all`, and a `--label` and an `--author` name; `gh issue list`, taking `--json`, `--limit`, a `--state` of `open`, `closed` or `all`, and a `--label` and an `--author` name; `gh pr status`, taking `--json`; `gh api` with one of `repos/OWNER/REPO/pulls/<n>`, `.../pulls/<n>/files`, `.../pulls/<n>/comments`, `.../pulls/<n>/reviews`, `.../issues/<n>` and `.../issues/<n>/comments`; and `gh api graphql -f <the review threads query> -f url=https://github.com/OWNER/REPO/pull/<n>` |
+| read runs and releases | `gh run list`, taking `--json`, `--limit`, a `--branch` name and a `--status` of one of the fifteen words `gh` 2.98 lists; `gh release list` and `gh label list`, each taking `--json` and `--limit`; `gh run view` with the number of a run, taking `--json`, `--log-failed` and `--job` with the number of a job |
 | close and reopen pull requests and issues | `gh pr close`, `gh pr reopen`, `gh issue close` and `gh issue reopen`, each with a number |
 
 Every entry but a `gh api` one takes `--repo OWNER/REPO` and has to carry it. A `gh api` entry names
@@ -1995,7 +1995,19 @@ entry reads the object its number selects, or lists the objects of its kind, and
 `--json` names the fields `gh` prints and `--limit` and `--state` the objects it lists; a close or
 reopen entry changes that one object's state and writes no text. `--jq` and `--template` are in no
 scope because each evaluates an expression the planner writes, and `gh`'s expressions read the
-environment, so the output of a line carrying one can hold a credential from it. Commenting,
+environment, so the output of a line carrying one can hold a credential from it. `--search` is in
+no scope because `gh` sends its text inside a group it closes with `)`, and a `)` in the text ends
+that group early, so `x ) OR ( repo:other/repo` reads another repository's objects.
+
+A name is ASCII letters, digits, `-`, `_`, `.` and `/`, at most 100 of them, not starting with `-`.
+`gh` puts a `--label` or an `--author` name inside quotation marks in a search it ties to the
+repository, and sends a `--branch` name as one parameter of a request for the repository's runs. No
+character a name may hold closes a quotation mark or a group, or starts a qualifier, so a name
+reaches no other repository. A name is still the planner's own words sent to GitHub, so a line that
+gives one is covered only while the planner's context holds nothing private, as a search's query is
+([WEBSEARCH-2](web-search.md#WEBSEARCH-2)) and a host kept for fetching is
+([FETCH-3](fetch-url.md#FETCH-3)). Once the context is private the line is asked about whatever the
+record holds. A line of the same scope that gives no name is covered in either context. Commenting,
 reviewing, editing, creating, merging, deleting and approving are in no scope, so each is asked about
 every time. A line gets the same scope whichever entry of it the line matched.
 
@@ -2148,6 +2160,9 @@ the alternative of withholding it from the case it exists for.
 `verified-by: bravebot_core::remembered::the_review_threads_query_is_its_fixed_text_with_an_address_on_the_repository`
 `verified-by: bravebot_core::remembered::a_scope_recorded_before_options_existed_reads_back_as_it_was_answered`
 `verified-by: bravebot_core::remembered::a_read_back_option_must_be_the_tables_on_the_scopes_repository`
+`verified-by: bravebot_core::remembered::a_name_is_letters_digits_and_a_few_marks_and_nothing_a_query_reads_as_syntax`
+`verified-by: bravebot_core::remembered::a_line_that_takes_a_name_is_covered_only_while_the_context_is_public`
+`verified-by: bravebot_core::policy::a_scope_line_that_names_a_label_is_answered_only_while_the_context_is_public`
 `verified-by: bravebot_agent::remembered::a_scopes_options_are_written_and_read_back_and_an_earlier_record_still_reads`
 `verified-by: bravebot_core::policy::a_scope_remembered_past_the_session_is_not_asked_about_for_another_number`
 `verified-by: bravebot_agent::remembered::a_scope_is_read_back_covering_the_group_with_any_number`
