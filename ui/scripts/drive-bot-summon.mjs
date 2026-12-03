@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { ASSISTANT_BUBBLE, BOT_GREETING, BOT_OPEN_BUTTON, COMPOSER_NAME, approveTrust, SHOTS_DIR, USER_BUBBLE } from './drive-support.mjs'
+import { ASSISTANT_BUBBLE, BOT_GREETING, BOT_OPEN_BUTTON, COMPOSER_NAME, approveTrust, SHOTS_DIR, USER_BUBBLE, trustQuestion } from './drive-support.mjs'
 
 // Every request lists each definition's purpose among the delegate kinds, so the sentence the
 // agent adds to a turn addressed to a definition is what says which one the turn ran under. The
@@ -44,7 +44,7 @@ try {
 
   const field = page.getByRole('textbox', { name: COMPOSER_NAME })
   const list = page.locator('[data-test="mention-list"]')
-  const trust = page.getByRole('dialog', { name: 'Project trust', exact: true })
+  const trust = trustQuestion(page)
   const idle = () => page.locator('.composer .stop').waitFor({ state: 'hidden' })
   const roundsAre = async (count) => {
     for (let tries = 0; tries < 100 && rounds.length < count; tries++) await page.waitForTimeout(50)
