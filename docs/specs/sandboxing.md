@@ -4198,9 +4198,13 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   file is written; the grant is held by the session and gone with it. `/clear`, `/branch` and
   `/resume` begin another session in the same process, and a run started after one is asked again
   for a path granted before it. Asking again for a path
-  already held is asked like the first request, and a yes only ever widens the grant held: a read
-  answered beside a write held leaves the write. The person may end a grant with
-  `/reach paths remove <number>`.
+  already held is asked like the first request. A yes widens the grant held only while the device
+  and inode at the path are the ones the row holds: a read answered beside a write held for the same
+  directory leaves the write. Where the directory at the path is another one, or a row made while
+  nothing was at the path meets a directory, the row takes the access of the request answered and
+  the write given before does not carry to it. The device and inode a yes binds to are read when
+  the question is drawn, so a directory put at the path while the person decided is not granted.
+  The person may end a grant with `/reach paths remove <number>`.
 - **Not accepted** where the mode is `off`, which has no profile to add to, and in a workspace that
   is not trusted ([TRUST-7](trust-map.md#TRUST-7)). A request to write is not accepted under
   `read-only` ([SANDBOX-22](#SANDBOX-22)), whatever the permission mode, and a request to read is.
@@ -4223,7 +4227,8 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   `/status`, so a name restored to the directory approved gives its row again, and the count the
   profile states is of the rows given. The comparison reads file system metadata and the path
   alone. A directory replaced by another ordinary directory, or by a link to one, loses its row
-  until the person asks again. The check is made when the policy is built, so a name changed after
+  until the person asks again, and the row the answer then makes holds the access the person was
+  asked about and no more. The check is made when the policy is built, so a name changed after
   that and before the program opens it is not caught by this clause; the backend opens a row by the
   path it was given. On Linux that is a handle that follows links, so a row opened after its name
   became a link is attached to the link's target, except a toolchain row (a cache, an install or a configuration file) and the directory
@@ -4246,6 +4251,11 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   `verified-by: bravebot_agent::confine::tests::a_path_let_reach_is_compared_with_the_credential_locations_as_the_platform_does`
   `verified-by: bravebot_agent::confine::tests::a_path_let_reach_does_not_reach_its_parent_or_a_sibling`
   `verified-by: bravebot_agent::confine::tests::a_path_let_reach_made_before_it_existed_is_judged_when_a_stage_starts`
+  `verified-by: bravebot_agent::workspace::a_read_granted_for_a_replaced_directory_does_not_inherit_the_write_given_to_the_old_one`
+  `verified-by: bravebot_agent::workspace::a_yes_is_bound_to_the_directory_seen_when_the_question_was_drawn`
+  `verified-by: bravebot_agent::workspace::a_read_granted_once_a_directory_exists_does_not_inherit_a_write_granted_before_it_did`
+  `verified-by: bravebot_agent::turn::a_yes_to_a_path_is_bound_to_the_directory_shown_and_not_one_put_there_while_asked`
+  `verified-by: bravebot_agent::confine::tests::a_read_answered_for_a_replaced_directory_is_given_a_read_row_and_no_write_row`
   `verified-by: bravebot_sandbox::macos::a_granted_row_replaced_by_a_link_gives_its_target_nothing`
   `verified-by: bravebot_sandbox::linux::a_granted_row_replaced_by_a_link_is_attached_to_what_the_name_leads_to_when_opened`
   `verified-by: bravebot_sandbox::linux::a_judged_row_that_became_a_link_is_refused_and_one_not_judged_is_followed`

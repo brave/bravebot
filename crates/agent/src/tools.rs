@@ -11223,6 +11223,9 @@ fn request_path<S: Sink, C: Confirmer>(
         }
     };
 
+    // Read before the question is drawn, so a yes is bound to the directory the person was shown
+    // and not to one put at the name while they decided (SANDBOX-28).
+    let drawn_identity = crate::workspace::PathReach::identity_at(&resolved);
     let request = crate::confirm::PathRequest {
         path: resolved.clone(),
         write,
@@ -11239,7 +11242,9 @@ fn request_path<S: Sink, C: Confirmer>(
                     open_for_the_file_tools(policy, tools.workspace, &resolved, mode),
                 )
             });
-            tools.workspace.grant_path_reach(resolved, write, reason);
+            tools
+                .workspace
+                .grant_path_reach_seen(resolved, write, reason, drawn_identity);
             policy.record_path_reach(&shown, write, answered_by);
             let access = if write { "read and write" } else { "read" };
             let file_tools = match opened {

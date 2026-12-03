@@ -5999,6 +5999,121 @@ mod tests {
         assert_eq!(clone.path_reach()[0].path, Path::new("/data/b"));
     }
 
+    /// SANDBOX-28: a second grant for a name whose directory was replaced gives the access that
+    /// request asked for and not the write given for the old directory. The control is a second
+    /// read on the directory still there, which keeps the write. The regression it rejects is
+    /// OR-ing the new access into the old row whatever the identity, which gave the replacement
+    /// directory a write the person never answered a question about.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_read_granted_for_a_replaced_directory_does_not_inherit_the_write_given_to_the_old_one() {
+        let top = crate::testutil::scratch_dir("path-reach-replaced");
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(top.join("root")).expect("scratch");
+        std::fs::create_dir_all(top.join("P")).expect("directory");
+        let top = top.canonicalize().expect("canonical");
+        let workspace = Workspace::new(top.join("root")).expect("workspace");
+        let p = top.join("P");
+
+        workspace.grant_path_reach(p.clone(), true, "writes".to_string());
+        workspace.grant_path_reach(p.clone(), false, "reads".to_string());
+        assert!(
+            workspace.path_reach()[0].write,
+            "the control: a read granted beside a write held on the same directory took the write away"
+        );
+
+        std::fs::rename(&p, top.join("P.old")).expect("moved aside");
+        std::fs::create_dir(&p).expect("another directory");
+        workspace.grant_path_reach(p.clone(), false, "reads".to_string());
+
+        let held = workspace.path_reach();
+        assert_eq!(held.len(), 1, "a second row was made for the same name");
+        assert!(
+            !held[0].write,
+            "a read granted for a replaced directory inherited the write given to the old one"
+        );
+        assert_eq!(
+            held[0].identity,
+            PathReach::identity_at(&p),
+            "the row was not bound to the directory now at the name"
+        );
+        assert!(
+            held[0].stands(None, None),
+            "the row for the directory the person was asked about does not stand"
+        );
+    }
+
+    /// SANDBOX-28: a grant is bound to the directory seen when the question was drawn. When a
+    /// different directory is at the name by the time the yes is recorded, the row names the one
+    /// shown and so stands for no later stage, and a write held for the directory shown is not
+    /// carried to the other. The regression it rejects: reading the identity again at the yes,
+    /// which binds the person's answer to a directory they were not shown.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_yes_is_bound_to_the_directory_seen_when_the_question_was_drawn() {
+        let top = crate::testutil::scratch_dir("path-reach-drawn");
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(top.join("root")).expect("scratch");
+        std::fs::create_dir_all(top.join("P")).expect("directory");
+        let top = top.canonicalize().expect("canonical");
+        let workspace = Workspace::new(top.join("root")).expect("workspace");
+        let p = top.join("P");
+
+        let seen = PathReach::identity_at(&p);
+        assert!(seen.is_some(), "the fixture must read an identity");
+        std::fs::rename(&p, top.join("P.old")).expect("moved aside");
+        std::fs::create_dir(&p).expect("another directory");
+        workspace.grant_path_reach_seen(p.clone(), true, "writes".to_string(), seen);
+
+        let held = workspace.path_reach();
+        assert_eq!(held[0].identity, seen);
+        assert!(
+            !held[0].stands(None, None),
+            "a yes for the directory shown stood for the one put there after"
+        );
+    }
+
+    /// SANDBOX-28: a row granted while nothing was at the name has no identity. A later grant that
+    /// finds a directory there is a grant for another thing than the one the row was for, so it
+    /// gives its own access and the write is not carried over. Two grants that both find nothing
+    /// still add up, as `path_reach_is_numbered_shared_upgraded_and_ended` holds. The regression it
+    /// rejects: treating an identity found where there was none as unchanged.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_read_granted_once_a_directory_exists_does_not_inherit_a_write_granted_before_it_did() {
+        let top = crate::testutil::scratch_dir("path-reach-made-later");
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(top.join("root")).expect("scratch");
+        let top = top.canonicalize().expect("canonical");
+        let workspace = Workspace::new(top.join("root")).expect("workspace");
+        let p = top.join("P");
+
+        workspace.grant_path_reach(p.clone(), true, "writes".to_string());
+        assert_eq!(workspace.path_reach()[0].identity, None, "the fixture");
+        std::fs::create_dir(&p).expect("directory made later");
+        workspace.grant_path_reach(p.clone(), false, "reads".to_string());
+
+        assert!(
+            !workspace.path_reach()[0].write,
+            "a read granted for a directory made later inherited a write granted for nothing"
+        );
+    }
+
     /// SANDBOX-28: reach lasts for the session. A workspace opened afresh holds none, and moving the
     /// root does not carry it into a different tree or drop it.
     #[test]
