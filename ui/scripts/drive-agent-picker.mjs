@@ -257,8 +257,21 @@ try {
 
   // ---- the Default row of a new chat names the setting's agent ------------------------------------
   await relaunch()
+  // The reads the composer's pickers send, in the order the main process receives them.
+  await app.evaluate(({ ipcMain }) => {
+    const bridge = ipcMain._invokeHandlers.get('bravebot:request')
+    globalThis.pickerReads = []
+    ipcMain.removeHandler('bravebot:request')
+    ipcMain.handle('bravebot:request', (event, method, params) => {
+      if (method === 'session.agent' || method === 'session.variant') globalThis.pickerReads.push({ method, session: params?.session })
+      return bridge(event, method, params)
+    })
+  })
+  const pickerReads = () => app.evaluate(() => globalThis.pickerReads)
   await newChat()
   await agentIs('lantern')
+  const projectReads = await pickerReads()
+  assert.ok(projectReads.some(({ method }) => method === 'session.agent'), "a project chat's agent control reads its agent")
   await trigger().click()
   await page.locator('[data-test="agent-default"]').waitFor()
   assert.match(await page.locator('[data-test="agent-default"]').innerText(), /Default\s+lantern, from the agent setting/)
@@ -271,17 +284,34 @@ try {
   const answerTrust = () => answered(1000)
   await page.locator('[data-test="sidebar-tabs"] [role="option"]').nth(1).click()
   await answerTrust()
-  await page.locator('.bot').filter({ has: page.locator('.bot-name:text-is("Harbour")') }).locator(BOT_OPEN_BUTTON).click()
-  await answerTrust()
   const control = page.locator('.composer .agent-picker')
-  const inBotChat = async (when) => {
+  // The variant picker is drawn beside the agent control and after it, and reads when it is drawn and
+  // when a turn starts and ends, as the agent control does. Once its reads have arrived, a read by an
+  // agent control would have arrived before them.
+  const shownReads = async () => {
+    const shown = await page.locator('main.transcript').getAttribute('data-drop-session')
+    if (projectReads.some(({ session }) => session === shown)) return []
+    return (await pickerReads()).filter(({ session }) => session === shown).map(({ method }) => method)
+  }
+  const variants = (methods) => methods.filter((method) => method === 'session.variant').length
+  const inBotChat = async (when, wanted) => {
     await page.locator(COMPOSER_INPUT).waitFor()
-    await page.waitForTimeout(1000)
+    const deadline = Date.now() + 10000
+    let methods = await shownReads()
+    while (variants(methods) < wanted) {
+      assert.ok(Date.now() < deadline, `the variant picker did not read ${wanted} time(s) ${when}: ${methods}`)
+      await page.waitForTimeout(50)
+      methods = await shownReads()
+    }
+    assert.ok(!methods.includes('session.agent'), `a bot's chat reads no agent ${when}: ${methods}`)
     assert.equal(await control.count(), 0, `a bot's chat has no agent control ${when}`)
   }
-  await inBotChat('before its first turn')
+  await page.locator('.bot').filter({ has: page.locator('.bot-name:text-is("Harbour")') }).locator(BOT_OPEN_BUTTON).click()
+  await answerTrust()
+  await inBotChat('before its first turn', 1)
+  const beforeTurn = variants(await shownReads())
   await send('Hello Harbour')
-  await inBotChat('after its first turn')
+  await inBotChat('after its first turn', beforeTurn + 2)
   await shoot('bot-chat')
   assert.deepEqual(errors, [])
   console.log(`PASS: the composer listed Default and the definitions, refused a name that is gone, ran two turns under the picked agent, drew it fixed after the first, and named the setting's agent on Default. Screenshots in ${SHOTS_DIR}/agent-picker-*.png`)
