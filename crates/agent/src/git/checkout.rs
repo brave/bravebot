@@ -112,13 +112,24 @@ impl From<Declined> for Refused {
 }
 
 impl Refused {
-    /// The sentence a delegate's caller reads, for a repository it called `named`.
+    /// The sentence a delegate's caller reads, for a repository it called `named`, naming
+    /// `read_git` itself.
     pub fn describe(&self, named: &str) -> String {
+        self.describe_as(named, "read_git")
+    }
+
+    /// [`Refused::describe`], naming the reader a `Declined` names as `reader` rather than
+    /// always as `read_git`.
+    ///
+    /// The caller gives a name the reading turn can act on, such as "the repository reader",
+    /// where its tool list lacks `read_git` (TOOL-6): the turn asking for a checkout is not
+    /// always the turn that would have called `read_git` itself.
+    pub fn describe_as(&self, named: &str, reader: &str) -> String {
         let made = "No checkout was made";
         match self {
             Refused::Declined(declined) => format!(
-                "{made}, because read_git would not open the repository: {}",
-                declined.describe(named)
+                "{made}, because {reader} would not open the repository: {}",
+                declined.describe_as(named, reader)
             ),
             Refused::Converts(conversion) => {
                 let what = match conversion {
@@ -759,6 +770,22 @@ pub fn unlisted(directory: &Path, listed: &dyn Fn(&str) -> bool) -> Vec<(String,
 /// A link is never followed. A `worktrees` directory that is one is left alone, as [`make`] would
 /// not have written through it, and so is an `id` that is not a plain name.
 pub fn remove(git_dir: &Path, target: &Path, id: &str) -> Result<(), Refused> {
+    let entry = entry_of(git_dir, id)?;
+    gone(target)?;
+    gone(&entry)
+}
+
+/// Remove the `worktrees/<id>` entry [`make`] wrote for a checkout, and nothing else, so that no
+/// entry names a checkout once its directory is taken whole by something else.
+///
+/// The refusals are [`remove`]'s: a link is never followed, and an `id` that is not a plain name,
+/// or a `worktrees` directory that is a link, is left alone.
+pub fn remove_worktree_entry(git_dir: &Path, id: &str) -> Result<(), Refused> {
+    gone(&entry_of(git_dir, id)?)
+}
+
+/// Where the entry for checkout `id` is, where `id` is a plain name and `worktrees` is not a link.
+fn entry_of(git_dir: &Path, id: &str) -> Result<PathBuf, Refused> {
     let plain = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric());
     let worktrees = git_dir.join("worktrees");
     if !plain
@@ -766,12 +793,15 @@ pub fn remove(git_dir: &Path, target: &Path, id: &str) -> Result<(), Refused> {
     {
         return Err(Declined::Linked.into());
     }
-    let gone = |path: &Path| match std::fs::remove_dir_all(path) {
+    Ok(worktrees.join(id))
+}
+
+/// Remove `path` and what is in it. A path that is not there is removed.
+fn gone(path: &Path) -> Result<(), Refused> {
+    match std::fs::remove_dir_all(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Refused::Unwritable),
         _ => Ok(()),
-    };
-    gone(target)?;
-    gone(&worktrees.join(id))
+    }
 }
 
 /// Why a file was not put into, or taken out of, a checkout by [`carry`] or [`uncarry`]
@@ -966,17 +996,23 @@ impl Size {
         }
     }
 
-    /// As a person reads it, in English: `5.3 MB`, or `at least 5.3 MB` where it is a lower bound.
-    pub fn spelled(&self) -> String {
-        let amount = match self.amount() {
-            Amount::Kilobytes(kilobytes) => format!("{kilobytes} KB"),
-            Amount::Megabytes(tenths) => format!("{}.{} MB", tenths / 10, tenths % 10),
-            Amount::Gigabytes(tenths) => format!("{}.{} GB", tenths / 10, tenths % 10),
+    /// The amount as a person reads it in the catalog they chose: `5.3 MB` in English, `5,3 Mo` where
+    /// the catalog says so. A lower bound is the caller's to say, since the words that mark one
+    /// belong to the sentence the size sits in.
+    pub fn said(&self) -> String {
+        use bravebot_i18n::t;
+        let tenths = |tenths: u64| {
+            format!(
+                "{}{}{}",
+                tenths / 10,
+                t!(number_decimal_separator),
+                tenths % 10
+            )
         };
-        if self.whole {
-            amount
-        } else {
-            format!("at least {amount}")
+        match self.amount() {
+            Amount::Kilobytes(kilobytes) => t!(kilobytes, size = kilobytes.to_string()),
+            Amount::Megabytes(megabytes) => t!(megabytes, size = tenths(megabytes)),
+            Amount::Gigabytes(gigabytes) => t!(gigabytes, size = tenths(gigabytes)),
         }
     }
 

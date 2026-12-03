@@ -26,24 +26,36 @@ Three columns, each side one resizable and foldable:
   other list. See *Bots* below.
 - **Transcript** — the conversation, with the turn's tool calls gathered into runs that
   fold away, and confined content shown as what it is rather than as text the model read.
-  Nine kinds of question are put here and answered here: a **write** (as a diff), a
+  Ten kinds of question are put here and answered here: a **write** (as a diff), a
   **command** to run (as the argv, plus the binary each name resolved to), whether the
   planner may **read what a command printed** (as the bytes in full), whether to **vouch**
   for a quarantined path, whether to **fetch** an address (as the address, and the host it
   reaches on a line of its own), whether to **start a language server** (as the binary and
   the tree it would index, saying where that runs build tooling), whether to **run a plan**
   (as the task and every step), whether the model may **read a file that holds a
-  credential** (as the file and what the scan found, without the value), and a **series of
+  credential** (as the file and what the scan found, without the value), whether to **run a
+  plugin's hook** (as the plugin, the moment and every word of the command), and a **series of
   questions** the planner wants to put to you: choices to pick from, or your own words. A series
   is put one question at a time under its position ("the agent is asking (2 of 3)", the terminal picker's
   sentence, which the bridge sends with each question), each with a **Skip**
   that moves on to the next, and the answers are sent together once the last is settled. The
   turn blocks until one is answered. Window close and app shutdown refuse outstanding
-  questions. For the last of the nine that means *no answers at all* rather than a decline per question: a decline
+  questions. For the last of the ten that means *no answers at all* rather than a decline per question: a decline
   somebody made and a question that never reached them must not look alike.
+
+  The plugin hook card carries the untrusted source mark. The plugin's name and the numbered words
+  of the command are the plugin's own text, so each sits in a marked container as plain text, one
+  word to a row, with characters that draw as nothing written out and a sentence counting them. The
+  moment is the app's own word. The card says whether a yes is saved in
+  `~/.bravebot/hooks-approved` or lasts until the conversation ends, and the yes is named for it:
+  **Allow and save** or **Allow for this conversation**. The yes waits until every row has been on
+  screen. Once answered, the folded line names the moment and not the plugin.
 - **Context**: an inspector with **Overview** and **Files** tabs, folded from the header's toggle.
   Overview summarises the plan, reads and confined material; Changes distinguishes
-  pending decisions, approved writes and their actual execution outcomes. The **Choose sections**
+  pending decisions, approved writes and their actual execution outcomes. While a `/goal` is set,
+  a **Goal** section heads Overview with the condition, whether it is working, paused or stopped
+  after rounds with no tool call, the rounds left, how long it has been running, the tokens spent,
+  and the last check's reason. It is not one of the sections a person can hide. The **Choose sections**
   button at the end of the tab row opens a checklist of the Overview sections. Ticking or unticking
   one shows or hides it at once and leaves the menu open, and Escape closes it. The choice is kept
   in `bravebot-ui.json` under `hidden`, apart from the terminal's `~/.bravebot/sidebar`. With
@@ -90,7 +102,7 @@ sent while a bot's memory is being updated, is queued. Stop or an error pauses t
 **Resume queue** is required to continue it. Automatic bot-memory maintenance reserves the session
 until it finishes.
 
-Conversation actions include pin, archive and restore. Archiving asks for confirmation first; restoring does not. An archived conversation also offers **Delete conversation**, which asks first and then removes the record from disk; it cannot be undone. With chats grouped by project, each project heading has an actions menu beside its **+**. **Import from Claude Code…** lists the sessions Claude Code kept for that folder, with ones copied before marked **Imported**, and copies the ticked ones in as chats. **Token spend in <project>…** opens the spend report for that folder. Chat › **Token Spend Across Chats…**, offered with nothing open, opens it for every project. The report shows the tokens the recorded sessions spent, as `bravebot stats` totals them (CLI-37). It has a choice of all time or the last 1, 7 or 30 days, a **By model** toggle that adds a row for each model, and notes on unreadable records and on incognito sessions, which are not counted. **Delete all chats in <project>…** asks first, saying how many conversations go and how many a background session keeps, then removes them; it cannot be undone. A conversation open in this window is closed and deleted with the rest; while one of the project's chats is still answering, nothing is closed and the delete is refused. A copied session stays here if it is later deleted in Claude Code. Code blocks offer copy and wrap
+Conversation actions include pin, archive and restore. Archiving asks for confirmation first; restoring does not. An archived conversation also offers **Delete conversation**, which asks first and then removes the record from disk; it cannot be undone. With chats grouped by project, each project heading has an actions menu beside its **+**. **Import from Claude Code…** lists the sessions Claude Code kept for that folder, with ones copied before marked **Imported**, and copies the ticked ones in as chats. **Token spend in <project>…** opens the spend report for that folder. Chat › **Token Spend Across Chats…**, offered with nothing open, opens it for every project. The report shows the tokens the recorded sessions spent, as `bravebot stats` totals them (CLI-37). It has a choice of all time or the last 1, 7 or 30 days, columns for the cache read, cache written and hit rate, a **By model** toggle that adds a row for each model and the service that answered it, and notes on unreadable records, on sessions that carry no cache figures and so are left out of the hit rate, and on incognito sessions, which are not counted. **Delete all chats in <project>…** asks first, saying how many conversations go and how many a background session keeps, then removes them; it cannot be undone. A conversation open in this window is closed and deleted with the rest; while one of the project's chats is still answering, nothing is closed and the delete is refused. A copied session stays here if it is later deleted in Claude Code. Code blocks offer copy and wrap
 controls; local file references can open previews. **New activity** returns to the latest
 entries when new events arrive while you are reading older ones. The header pills show only
 what can be acted on (**Approval needed**, **Jump to latest**); whether a turn is running is
@@ -745,10 +757,10 @@ over an approval card covers the diff or the argv the decision rests on. The exc
 **Run and don't ask again**, whose tooltip lists the programs the vouch would cover, which
 is the one thing its label cannot say.
 
-**No key answers a question.** The nine the agent can ask (a write, a command, whether the
+**No key answers a question.** The ten the agent can ask (a write, a command, whether the
 planner may read output, whether to vouch, whether to fetch, whether to start a language
-server, whether to run a plan, whether to send a file holding a credential, and a series of
-questions) are answered in the transcript and nowhere else. An approval is a claim that somebody looked at
+server, whether to run a plan, whether to send a file holding a credential, whether to run a
+plugin's hook, and a series of questions) are answered in the transcript and nowhere else. An approval is a claim that somebody looked at
 the evidence, and a keystroke can be typed from muscle memory into a window whose contents
 changed a frame ago. The absence is structural: no command id names an approval, and the dispatch table in
 `src/renderer/commands.ts` is not given the callbacks that answer.
@@ -905,9 +917,13 @@ stay in English.
 ## Agent 0.9 controls
 
 **Settings** at the foot of the sidebar replaces the chat view with the settings: pages on the
-left (**General**, **Providers**, **Connectors** and **Agent settings**) and **Back to
+left (**General**, **Providers**, **Connectors**, **Plugins** and **Agent settings**) and **Back to
 BraveBot**, which `Esc` also does. The chat view stays as it was underneath. The setup button on
 the backend notice opens Providers.
+
+**Plugins** lists each installed plugin with its version, source, requested ref and commit for a git
+source, and digest, as its record says. A switch turns a plugin on or off and **Remove** deletes it
+after a confirmation. Each action redraws the list the bridge answers with.
 
 **Providers** shows **Accounts** first, then the model service, with the bundled agent build, the
 default model and each configured provider's credential, a **Fix** beside one that is missing which

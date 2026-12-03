@@ -15,6 +15,7 @@ use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_net::{Egress, EgressError, Request, Timeouts};
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -376,6 +377,7 @@ pub fn list_models(
             url,
             detail: "the reply was larger than a reply is read to".to_string(),
             transient: false,
+            cause: None,
         }));
     }
     let label = response.body.label();
@@ -478,6 +480,7 @@ pub type SharedSink = Arc<Mutex<dyn Sink + Send>>;
 pub struct EmbeddingsClient {
     config: EmbeddingsConfig,
     backoff: Duration,
+    query_deadline: Duration,
     trail: Option<SharedSink>,
 }
 
@@ -496,8 +499,16 @@ impl EmbeddingsClient {
         Self {
             config,
             backoff: PASSAGE_BACKOFF,
+            query_deadline: QUERY_DEADLINE,
             trail: None,
         }
+    }
+
+    /// The same client giving a query's whole request another time to be answered in.
+    #[cfg(test)]
+    fn with_query_deadline(mut self, deadline: Duration) -> Self {
+        self.query_deadline = deadline;
+        self
     }
 
     /// The same client with another first pause between passage attempts.
@@ -513,24 +524,25 @@ impl EmbeddingsClient {
         self
     }
 
-    fn batch(&self, kind: Kind, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
-        let started = std::time::Instant::now();
+    /// The request body asking for the vectors of `texts` as `kind`.
+    fn body(&self, kind: Kind, texts: &[String]) -> Result<Vec<u8>, EmbedError> {
         let prefix = match kind {
             Kind::Query => &self.config.query_prefix,
             Kind::Passage => &self.config.passage_prefix,
         };
         let input: Vec<String> = texts.iter().map(|t| format!("{prefix}{t}")).collect();
-        let body = serde_json::to_vec(&Body {
+        serde_json::to_vec(&Body {
             model: &self.config.model,
             input: &input,
         })
-        .map_err(|e| EmbedError::Encode(e.to_string()))?;
+        .map_err(|e| EmbedError::Encode(e.to_string()))
+    }
+
+    fn batch(&self, kind: Kind, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
         if kind == Kind::Query {
-            let bytes = self
-                .send_by(body, QUERY_DEADLINE.saturating_sub(started.elapsed()))
-                .map_err(EmbedError::Egress)?;
-            return read_reply(&bytes, texts.len(), Some(self.config.dimensions));
+            return self.query(texts);
         }
+        let body = self.body(kind, texts)?;
         let mut failures = 0;
         let bytes = loop {
             match self.send(body.clone(), PASSAGE_TIMEOUTS) {
@@ -568,21 +580,57 @@ impl EmbeddingsClient {
         }
     }
 
-    /// One query request, given up on at `deadline` however its time was spent.
+    /// One query request, given up on at [`QUERY_DEADLINE`] however its time was spent: building
+    /// the body, sending it and waiting for the reply.
     ///
-    /// The request runs on a thread of its own so the wait can end while a part of it is still
-    /// within its own bound. A request given up on is left to end by [`QUERY_TIMEOUTS`].
-    fn send_by(&self, body: Vec<u8>, deadline: Duration) -> Result<Vec<u8>, EgressError> {
-        let (sent, answer) = std::sync::mpsc::channel();
-        let client = self.clone();
-        std::thread::spawn(move || {
-            sent.send(client.send(body, QUERY_TIMEOUTS)).ok();
-        });
-        answer.recv_timeout(deadline).unwrap_or_else(|_| {
-            Err(EgressError::OutOfTime {
+    /// The request runs on a thread of its own so the wait can end while the body is still being
+    /// built or a part of the request is still within its own bound. When the wait has ended
+    /// before the body is built, the thread sends nothing. A request already sent when the wait
+    /// ends is left to end by [`QUERY_TIMEOUTS`].
+    fn query(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
+        let started = std::time::Instant::now();
+        let out_of_time = || {
+            EmbedError::Egress(EgressError::OutOfTime {
                 url: self.config.url.clone(),
             })
-        })
+        };
+        let (sent, answer) = std::sync::mpsc::channel();
+        let abandoned = Arc::new(AtomicBool::new(false));
+        let given_up = Arc::clone(&abandoned);
+        let client = self.clone();
+        let wanted = texts.to_vec();
+        let spawned = std::thread::Builder::new()
+            .name("embeddings query".to_string())
+            .spawn(move || {
+                let outcome = client.body(Kind::Query, &wanted).and_then(|body| {
+                    if given_up.load(Ordering::Acquire) {
+                        return Err(EmbedError::Egress(EgressError::OutOfTime {
+                            url: client.config.url.clone(),
+                        }));
+                    }
+                    client
+                        .send(body, QUERY_TIMEOUTS)
+                        .map_err(EmbedError::Egress)
+                });
+                sent.send(outcome).ok();
+            });
+        if let Err(error) = spawned {
+            return Err(EmbedError::Egress(EgressError::Transport {
+                url: self.config.url.clone(),
+                detail: format!("the request could not be started: {error}"),
+                transient: false,
+                cause: None,
+            }));
+        }
+        let bytes = match answer.recv_timeout(self.query_deadline.saturating_sub(started.elapsed()))
+        {
+            Ok(outcome) => outcome?,
+            Err(_) => {
+                abandoned.store(true, Ordering::Release);
+                return Err(out_of_time());
+            }
+        };
+        read_reply(&bytes, texts.len(), Some(self.config.dimensions))
     }
 
     /// One request to the configured URL and nowhere else.
@@ -617,6 +665,7 @@ impl EmbeddingsClient {
                 url: url.to_string(),
                 detail: "the reply was larger than a reply is read to".to_string(),
                 transient: false,
+                cause: None,
             });
         }
         let label = response.body.label();
@@ -758,6 +807,7 @@ impl EmbedError {
             url: "fake".into(),
             detail: "refused".into(),
             transient: true,
+            cause: Some(bravebot_net::TransportCause::Connection),
         })
     }
 
@@ -1305,6 +1355,90 @@ mod tests {
             took >= QUERY_DEADLINE && took < Duration::from_millis(1750),
             "{took:?}"
         );
+    }
+
+    /// A query whose body takes longer to build than the deadline gives it fails at the deadline
+    /// rather than when the body is built. The body of a large query is built on a loaded host in
+    /// the time the whole request has, so the deadline has to hold from the first step.
+    #[test]
+    fn a_query_whose_body_is_slow_to_build_fails_at_the_deadline()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/v1/embeddings", listener.local_addr()?);
+        let query = vec!["x".repeat(16 * 1024 * 1024)];
+        let building = Instant::now();
+        client(&url, 4).body(Kind::Query, &query)?;
+        let build = building.elapsed();
+        let deadline = Duration::from_millis(20);
+
+        let started = Instant::now();
+        let outcome = client(&url, 4)
+            .with_query_deadline(deadline)
+            .embed(Kind::Query, &query);
+        let took = started.elapsed();
+        assert!(
+            matches!(
+                outcome,
+                Err(EmbedError::Egress(EgressError::OutOfTime { .. }))
+            ),
+            "{outcome:?}"
+        );
+        // The bound compares with the build only where the build is far longer than the deadline,
+        // so that a host building quickly does not make the comparison a matter of scheduling.
+        // A query that builds its body before the deadline starts takes at least the whole build.
+        // The bound is the whole build: before the deadline ends, the query copies its input and
+        // starts a thread, and on a loaded host that has taken half the build.
+        if build >= Duration::from_millis(200) {
+            assert!(
+                took < build,
+                "gave up after {took:?}, with a deadline of {deadline:?} and a body that takes {build:?} to build"
+            );
+        }
+        drop(listener);
+        Ok(())
+    }
+
+    /// A query given up on while its body is still being built sends no request once the body is
+    /// built. A query that is not given up on is then sent to the same server and the server
+    /// records it, so the empty record before it is not a server that records nothing.
+    #[test]
+    fn a_query_given_up_on_while_its_body_is_built_sends_nothing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (url, seen) = serve(answering(4));
+        let query = vec!["x".repeat(16 * 1024 * 1024)];
+        let building = Instant::now();
+        client(&url, 4).body(Kind::Query, &query)?;
+        let build = building.elapsed();
+        let deadline = (build / 10).max(Duration::from_millis(1));
+
+        let outcome = client(&url, 4)
+            .with_query_deadline(deadline)
+            .embed(Kind::Query, &query);
+        assert!(
+            matches!(
+                outcome,
+                Err(EmbedError::Egress(EgressError::OutOfTime { .. }))
+            ),
+            "{outcome:?}"
+        );
+        // The query thread is detached and nothing reports when it ends, so there is no signal to
+        // wait on for a request that must not happen. The wait is long enough for the thread to
+        // finish building, on a host several times slower than the one the body was measured on,
+        // and to send the request and have the server read it.
+        let waiting = Instant::now();
+        while waiting.elapsed() < build * 4 + Duration::from_secs(1) {
+            assert!(
+                seen.lock().is_ok_and(|seen| seen.is_empty()),
+                "a request was sent after the query was given up on"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        // The same server records a query that is not given up on.
+        client(&url, 4).embed(Kind::Query, &["x".to_string()])?;
+        let recorded = seen.lock().map_err(|e| e.to_string())?.len();
+        assert_eq!(recorded, 1, "the server recorded {recorded} requests");
+        Ok(())
     }
 
     /// The stand-in gives the same text the same unit vector of the length asked for, puts texts

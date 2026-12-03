@@ -118,7 +118,7 @@ An argument that survives compilation is final. `; rm -rf /` inside quotes is on
 arrives as one argument, because the only thing that ever split the line was the compiler, and it
 already ran.
 
-`verified-by: bravebot_agent::tools::run_takes_one_command_line_and_nothing_else`
+`verified-by: bravebot_agent::tools::tests::run_arguments::run_takes_one_command_line_and_nothing_else`
 `verified-by: bravebot_agent::turn::a_line_with_a_pipe_is_compiled_into_its_steps`
 `verified-by: bravebot_agent::exec::a_command_line_runs_as_the_plan_it_compiled_to`
 `verified-by: bravebot_agent::exec::a_command_line_chains_its_steps`
@@ -164,6 +164,8 @@ Refused, as a compile error with the offending span named:
 | `if`, `while`, `for`, `case`, `function` | control flow is a program |
 | `!` | history expansion is text the user typed reaching a line the planner wrote |
 | `(` or `)` written onto the end of an argument | grouping is syntax, so an argument holding a parenthesis has to be quoted, and the refusal says so |
+| a program that cannot be found after a `\|`, `\|\|`, `;` or `&&` written onto the end of an argument, such as `--format=%h\|%an` | the character ends the command and the text after it is looked up as a program; the refusal names the separator and says to quote the whole argument where the character is meant as text. After a space the separator is a pipeline or a sequence the writer meant, and the refusal is the plain one |
+| a redirection whose target is a pattern or brace expression, including a `<` or `>` written inside an argument such as `--format=%an <%ae>%G?` | a destination worked out from what is on disk is a destination that moves when the tree does; the refusal names the operator it read and says to quote the whole argument where the character is meant as text |
 | a glob in program position | a program worked out from what is on disk is a program that changes when the tree does |
 
 **A refusal returns an error and runs nothing.** There is no degraded mode, no "fall back to
@@ -203,7 +205,7 @@ tables above is refused exactly as written.
 `verified-by: bravebot_agent::cmdline::the_exit_status_refusal_says_the_run_result_reports_each_steps_status`
 `verified-by: bravebot_agent::cmdline::the_special_parameter_refusal_says_no_parameters_are_kept_and_single_quotes_pass_the_text`
 `verified-by: bravebot_agent::cmdline::the_dollar_quote_refusal_says_escapes_are_not_read_and_a_newline_comes_from_a_file`
-`verified-by: bravebot_agent::tools::the_run_description_names_the_special_parameters_and_the_dollar_quote_as_refused`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_names_the_special_parameters_and_the_dollar_quote_as_refused`
 `verified-by: bravebot_agent::cmdline::the_variable_refusal_names_the_quoting_that_works`
 `verified-by: bravebot_agent::cmdline::the_substitution_and_arithmetic_refusals_name_single_quotes`
 `verified-by: bravebot_agent::cmdline::arithmetic_is_refused`
@@ -220,6 +222,8 @@ tables above is refused exactly as written.
 `verified-by: bravebot_agent::cmdline::an_unquoted_exclamation_mark_is_refused`
 `verified-by: bravebot_agent::cmdline::an_unquoted_parenthesis_written_onto_an_argument_says_to_quote_the_argument`
 `verified-by: bravebot_agent::cmdline::a_parenthesis_not_written_onto_an_argument_keeps_the_general_refusal`
+`verified-by: bravebot_agent::cmdline::a_program_not_found_after_a_separator_written_onto_an_argument_says_to_quote_it`
+`verified-by: bravebot_agent::cmdline::a_redirection_target_that_is_not_one_path_names_its_operator_and_says_to_quote`
 `verified-by: bravebot_agent::cmdline::a_pattern_in_program_position_is_refused`
 `verified-by: bravebot_agent::cmdline::quoting_makes_a_refused_construct_ordinary_text`
 `verified-by: bravebot_agent::cmdline::a_line_that_half_compiles_yields_nothing`
@@ -343,7 +347,7 @@ everything and asks nothing.
 `verified-by: bravebot_agent::cmdline::an_option_value_pattern_is_not_replaced_by_a_file_named_like_it`
 `verified-by: bravebot_agent::cmdline::an_option_value_with_braces_is_passed_through_for_each_spelling`
 `verified-by: bravebot_agent::cmdline::only_an_option_carrying_a_value_is_passed_through`
-`verified-by: bravebot_agent::tools::the_run_description_says_when_a_pattern_for_the_program_is_quoted`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_says_when_a_pattern_for_the_program_is_quoted`
 `verified-by: bravebot_agent::cmdline::a_brace_count_past_the_bound_is_refused_with_the_count`
 `verified-by: bravebot_agent::cmdline::names_past_the_bound_are_refused_without_a_count`
 `verified-by: bravebot_agent::cmdline::names_up_to_the_bound_still_expand`
@@ -372,9 +376,9 @@ everything and asks nothing.
 `verified-by: bravebot_agent::turn::an_unopened_file_inside_a_substitution_is_named_under_the_directory_as_typed`
 `verified-by: bravebot_agent::turn::a_redirection_refused_inside_a_substitution_is_named_once_under_the_directory_as_typed`
 `verified-by: bravebot_agent::exec::a_substitution_that_cannot_open_a_file_keeps_the_error_and_its_path`
-`verified-by: bravebot_agent::tools::a_failure_inside_a_substitution_is_respelled_under_the_directory_as_typed`
-`verified-by: bravebot_agent::tools::a_redirection_a_hook_made_inside_a_substitution_is_not_respelled_again`
-`verified-by: bravebot_agent::confine::neither_a_policy_row_nor_a_refusal_depends_on_the_directory_a_stage_starts_in`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_failure_inside_a_substitution_is_respelled_under_the_directory_as_typed`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_redirection_a_hook_made_inside_a_substitution_is_not_respelled_again`
+`verified-by: bravebot_agent::confine::tests::neither_a_policy_row_nor_a_refusal_depends_on_the_directory_a_stage_starts_in`
 `verified-by: bravebot_agent::cmdline::a_range_counts_and_keeps_the_padding_it_was_written_with`
 `verified-by: bravebot_agent::cmdline::a_leading_tilde_becomes_the_home_directory`
 `verified-by: bravebot_agent::cmdline::a_tilde_with_no_home_to_stand_for_is_refused`
@@ -382,7 +386,7 @@ everything and asks nothing.
 `verified-by: bravebot_agent::home::an_absent_home_names_no_profile_directory_for_a_tilde`
 `verified-by: bravebot_agent::turn::a_tilde_in_a_command_line_stands_for_the_home_directory_and_not_the_state_directory`
 `verified-by: bravebot_agent::turn::a_delegate_resolves_a_tilde_against_the_home_its_parent_did`
-`verified-by: bravebot_tui::app::a_typed_tilde_and_a_compiled_one_stand_for_the_same_directory`
+`verified-by: bravebot_tui::app::tests::shell_mode::a_typed_tilde_and_a_compiled_one_stand_for_the_same_directory`
 `verified-by: bravebot_ui_bridge::retention::worker::a_tilde_in_a_desktop_run_line_stands_for_the_home_directory`
 `verified-by: bravebot_agent::cmdline::each_argument_records_whether_a_pattern_matched_it`
 `verified-by: bravebot_agent::cmdline::brace_alternatives_are_marked_one_by_one`
@@ -450,7 +454,7 @@ step ([SANDBOX-19](../sandboxing.md#SANDBOX-19)) names none and says to write th
 `verified-by: bravebot_agent::workspace::a_redirection_climbing_above_the_top_of_the_file_system_is_offered_nothing`
 `verified-by: bravebot_agent::workspace::a_redirection_onto_a_name_that_is_not_utf8_is_offered_nothing`
 `verified-by: bravebot_agent::workspace::a_refused_redirection_is_let_through_once_the_directory_it_names_is_opened`
-`verified-by: bravebot_agent::confine::a_failed_shell_step_says_a_redirection_inside_it_is_opened_by_the_sandboxed_shell`
+`verified-by: bravebot_agent::confine::tests::a_failed_shell_step_says_a_redirection_inside_it_is_opened_by_the_sandboxed_shell`
 `verified-by: bravebot_agent::workspace::a_redirection_outside_is_offered_the_directory_the_file_tools_offer`
 `verified-by: bravebot_agent::workspace::a_redirection_into_a_directory_holding_the_root_says_it_ends_checkouts`
 `verified-by: bravebot_agent::workspace::a_redirection_into_a_credential_location_is_offered_no_directory`
@@ -472,7 +476,7 @@ destination is held to its definition's `writes:` limit as a tool's write is
 `verified-by: bravebot_agent::turn::a_limited_delegate_of_a_bypass_turn_is_refused_a_sibling_directory_its_patterns_do_not_cover`
 `verified-by: bravebot_agent::turn::an_approved_unconfined_line_may_redirect_into_a_file_outside_the_workspace`
 `verified-by: bravebot_agent::turn::a_line_under_off_may_redirect_into_a_file_outside_the_workspace`
-`verified-by: bravebot_agent::tools::a_redirection_may_leave_the_workspace_only_where_the_line_has_no_profile`
+`verified-by: bravebot_agent::tools::tests::run_arguments::a_redirection_may_leave_the_workspace_only_where_the_line_has_no_profile`
 
 `verified-by: bravebot_agent::turn::a_redirection_an_earlier_part_of_its_line_linked_out_of_the_workspace_is_refused_when_opened`
 `verified-by: bravebot_agent::turn::a_destination_reopened_after_an_earlier_part_linked_it_out_of_the_workspace_is_refused`
@@ -527,19 +531,55 @@ it untrusted and reserves that path until the process has stopped. Reads during 
 use the old grant. Other paths remain available, and no lock spans the process wait. Every early
 exit stops already-started stages before releasing their reservations.
 
-An untrusted line leaves its opened destinations untrusted. A complete successful trusted line
-may retain a destination's prior trust, but cannot raise it: `>>` can retain untrusted bytes.
-Failure, cancellation or an error after entry leaves explicit distrust. An untaken branch enters
-no effect and changes no decision. A failed attempt to open a destination is conservative about
-its possible effects; an approval alone changes nothing.
+An untrusted line leaves its opened destinations untrusted under every name the file has
+([TRUST-4](../trust-map.md#TRUST-4)), which includes the name the line spelled and each name
+`Workspace::names_reached` gives for it: the spelling with each `..` taken out, where no
+link is on the way, and the place the path lands. A destination spelled with a `..` that lands inside
+the workspace is therefore untrusted under the plain name a file tool asks under, which the file tools
+never read under the `..` spelling ([TRUST-10](../trust-map.md#TRUST-10)). The
+names are entered in one reservation, so a second open of the same file under another spelling in one
+line is refused as a second writer ([TRUST-4](../trust-map.md#TRUST-4)). A complete
+successful trusted line may retain a destination's prior trust, but cannot raise it: `>>` can retain
+untrusted bytes. A trusted line that appends with `>>` through a `..` spelling leaves the file
+untrusted under every name it was entered under, since the policy reads a name holding a `..` as
+untrusted and so finds no prior trust to keep, and the person has to vouch for the file again to
+trust it. Failure, cancellation or an error after entry leaves explicit distrust. An untaken
+branch enters no effect and changes no decision. A failed attempt to open a destination is
+conservative about its possible effects; an approval alone changes nothing.
+
+A destination is entered under every name the file has, as a `write_file` is: a symbolic link at the
+destination or on the way to it, and a hard link. Each other name is recorded untrusted before the
+open, reserved so that a second writer under any of them is refused while the line holds the first,
+read for what the map said before the line, and completed with the destination. The names are found
+at every open, so a destination that an earlier part of the line linked to another file is entered
+under the names it has then. A search for the names that does not finish reads as untrusted. A later
+part of the line that opens another name of a destination the line already holds, whether the file
+had both names when the line began or an earlier part gave it the second, is refused as a second
+writer and does not run.
 
 `verified-by: bravebot_agent::turn::foreground_redirection_quarantines_live_reads_and_all_endings`
+`verified-by: bravebot_agent::turn::a_redirection_distrusts_every_name_of_the_file_it_wrote`
+`verified-by: bravebot_agent::turn::a_line_naming_one_file_under_two_of_its_names_is_refused_as_a_second_writer`
+`verified-by: bravebot_agent::turn::a_redirection_enters_a_name_an_earlier_part_of_the_line_gave_the_file`
+`verified-by: bravebot_agent::turn::a_redirection_whose_other_names_were_not_all_found_leaves_the_file_untrusted`
+`verified-by: bravebot_agent::turn::a_later_part_of_a_line_opening_another_name_of_a_held_destination_is_refused`
+`verified-by: bravebot_agent::turn::a_trusted_redirection_does_not_lift_a_name_of_the_file_out_of_a_distrusted_directory`
+`verified-by: bravebot_agent::turn::a_trusted_redirection_that_fails_leaves_every_name_of_the_file_untrusted`
+`verified-by: bravebot_agent::turn::a_trusted_redirection_that_errors_after_entry_leaves_every_name_of_the_file_untrusted`
+`verified-by: bravebot_agent::turn::a_trusted_redirection_stopped_with_the_turn_leaves_every_name_of_the_file_untrusted`
+`verified-by: bravebot_agent::turn::each_alias_in_the_table_reads_back_a_redirection_through_it_as_untrusted_unless_it_is_a_listed_gap`
 `verified-by: bravebot_agent::turn::a_trusted_line_appending_to_a_trusted_file_leaves_it_trusted`
 `verified-by: bravebot_agent::turn::a_trusted_line_appending_to_an_untrusted_file_leaves_it_untrusted`
 `verified-by: bravebot_agent::turn::a_trusted_line_that_exits_nonzero_leaves_its_destination_untrusted`
 `verified-by: bravebot_agent::tools::tests::arguments::a_foreground_line_whose_substitution_writes_through_a_link_into_the_stores_is_refused`
 `verified-by: bravebot_agent::tools::tests::arguments::a_foreground_line_whose_substitution_redirects_a_script_s_output_leaves_it_untrusted`
 `verified-by: bravebot_agent::tools::tests::arguments::a_substitutions_redirection_in_a_foreground_line_leaves_its_destination_untrusted`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted`
+`verified-by: bravebot_agent::tools::tests::arguments::an_absolute_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_through_a_link_and_a_dotdot_leaves_the_file_it_lands_on_untrusted`
+`verified-by: bravebot_agent::tools::tests::arguments::two_spellings_of_one_redirection_destination_in_a_line_are_refused_as_a_second_writer`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_spelled_with_dotdot_does_not_relabel_the_lines_own_output`
+`verified-by: bravebot_agent::tools::tests::arguments::a_vouched_append_through_a_dotdot_spelling_keeps_its_output_trusted_and_leaves_the_file_untrusted`
 `verified-by: bravebot_agent::tools::tests::arguments::a_foreground_line_whose_substitution_writes_into_an_opened_directory_still_writes_it`
 `verified-by: bravebot_agent::tools::tests::arguments::a_line_naming_the_stores_directly_or_through_an_existing_link_is_refused_before_it_runs`
 `verified-by: bravebot_agent::tools::tests::arguments::a_background_line_whose_substitution_writes_through_a_link_into_the_stores_is_refused`
@@ -927,9 +967,9 @@ to a file without running the command again.
 The cap is a context-budget decision and belongs beside the other ones: a single tool result must
 never be able to spend a large fraction of the conversation.
 
-`verified-by: bravebot_agent::tools::a_capped_output_keeps_its_head_and_its_tail`
-`verified-by: bravebot_agent::tools::an_output_inside_the_cap_is_left_alone`
-`verified-by: bravebot_agent::tools::a_capped_output_says_how_many_bytes_and_lines_went`
+`verified-by: bravebot_agent::tools::tests::output_caps::a_capped_output_keeps_its_head_and_its_tail`
+`verified-by: bravebot_agent::tools::tests::output_caps::an_output_inside_the_cap_is_left_alone`
+`verified-by: bravebot_agent::tools::tests::output_caps::a_capped_output_says_how_many_bytes_and_lines_went`
 `verified-by: bravebot_core::policy::content_the_planner_saw_a_sample_of_is_kept_whole`
 `verified-by: bravebot_agent::turn::the_middle_of_a_capped_output_stays_reachable`
 `verified-by: bravebot_agent::turn::the_middle_of_a_capped_job_output_stays_reachable`
@@ -1069,10 +1109,10 @@ ceiling starts in the background.
 `verified-by: bravebot_agent::turn::a_run_is_stopped_at_the_deadline_its_call_named`
 `verified-by: bravebot_agent::turn::a_run_stopped_at_the_ceiling_in_force_is_told_so_and_one_below_it_is_not`
 `verified-by: bravebot_agent::report::a_run_stopped_at_the_ceiling_is_sent_to_the_background_and_one_below_it_is_not`
-`verified-by: bravebot_agent::tools::the_run_tool_says_a_gate_that_may_outlast_the_ceiling_starts_in_the_background`
+`verified-by: bravebot_agent::tools::tests::run_arguments::the_run_tool_says_a_gate_that_may_outlast_the_ceiling_starts_in_the_background`
 `verified-by: bravebot_agent::turn::a_null_deadline_takes_the_default`
 `verified-by: bravebot_agent::turn::a_negative_deadline_is_clamped_to_floor`
-`verified-by: bravebot_agent::tools::run_deadline_is_held_to_bounds_and_defaults_cleanly`
+`verified-by: bravebot_agent::tools::tests::run_arguments::run_deadline_is_held_to_bounds_and_defaults_cleanly`
 
 <a id="CMDLINE-14"></a>
 ### CMDLINE-14: a call may run in the background, and its finish wakes the turn
@@ -1109,7 +1149,7 @@ call, visible in the prompt, and impossible to hide inside an argument.
 `verified-by: bravebot_agent::turn::what_an_ended_job_printed_is_quarantined_where_nobody_vouched_for_the_line`
 `verified-by: bravebot_agent::turn::what_an_ended_job_printed_is_capped_with_the_whole_of_it_kept`
 `verified-by: bravebot_agent::turn::the_account_of_an_ended_job_after_an_earlier_look_names_its_range_and_that_look`
-`verified-by: bravebot_agent::tools::the_account_of_an_ended_job_continues_the_count_of_the_looks_before_it`
+`verified-by: bravebot_agent::tools::tests::job_looks::the_account_of_an_ended_job_continues_the_count_of_the_looks_before_it`
 
 <a id="CMDLINE-15"></a>
 ### CMDLINE-15: a program that wants a terminal is refused before it starts
@@ -1183,11 +1223,11 @@ whole line as `sh -c '... ulimit ...'`, which is approved as one line.
 reads, and an instruction to reach for the structured tools instead measurably steers a session
 into the expensive path. Wording that changes behaviour is behaviour.
 
-`verified-by: bravebot_agent::tools::the_run_description_tells_the_planner_to_filter_at_the_source`
-`verified-by: bravebot_agent::tools::the_run_description_does_not_send_the_planner_to_the_other_tools_instead`
-`verified-by: bravebot_agent::tools::only_run_takes_a_command_line`
-`verified-by: bravebot_agent::tools::the_run_description_says_cd_moves_nothing_and_directory_is_how_a_line_runs_elsewhere`
-`verified-by: bravebot_agent::tools::the_run_description_says_a_limit_or_mask_step_is_refused_and_goes_inside_sh_c`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_tells_the_planner_to_filter_at_the_source`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_does_not_send_the_planner_to_the_other_tools_instead`
+`verified-by: bravebot_agent::tools::tests::the_tool_table::only_run_takes_a_command_line`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_says_cd_moves_nothing_and_directory_is_how_a_line_runs_elsewhere`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_says_a_limit_or_mask_step_is_refused_and_goes_inside_sh_c`
 
 <a id="CMDLINE-17"></a>
 ### CMDLINE-17: under bypass, an assignment in front of a program may take a variable or a command
@@ -1288,11 +1328,11 @@ it reaches one.)
 `verified-by: bravebot_agent::exec::a_failing_substitution_is_refused_naming_its_source_and_status_but_not_its_output`
 `verified-by: bravebot_agent::exec::a_substitution_printing_a_nul_byte_fails_the_start_naming_the_program_and_not_the_value`
 `verified-by: bravebot_agent::exec::a_substitution_that_cannot_open_a_file_keeps_the_error_and_its_path`
-`verified-by: bravebot_agent::tools::a_failure_inside_a_substitution_is_respelled_under_the_directory_as_typed`
-`verified-by: bravebot_agent::tools::a_redirection_a_hook_made_inside_a_substitution_is_not_respelled_again`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_failure_inside_a_substitution_is_respelled_under_the_directory_as_typed`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_redirection_a_hook_made_inside_a_substitution_is_not_respelled_again`
 `verified-by: bravebot_agent::turn::an_unopened_file_inside_a_substitution_is_named_under_the_directory_as_typed`
 `verified-by: bravebot_agent::turn::a_redirection_refused_inside_a_substitution_is_named_once_under_the_directory_as_typed`
-`verified-by: bravebot_agent::confine::neither_a_policy_row_nor_a_refusal_depends_on_the_directory_a_stage_starts_in`
+`verified-by: bravebot_agent::confine::tests::neither_a_policy_row_nor_a_refusal_depends_on_the_directory_a_stage_starts_in`
 `verified-by: bravebot_agent::exec::a_variable_that_is_not_unicode_is_refused_and_one_holding_the_replacement_character_is_not`
 `verified-by: bravebot_agent::exec::a_substitution_printing_bytes_that_are_not_text_reaches_the_program_byte_for_byte`
 `verified-by: bravebot_agent::exec::the_trailing_line_ends_of_a_substitution_are_cut_from_its_bytes_and_nothing_else`

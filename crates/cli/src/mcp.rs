@@ -1734,13 +1734,17 @@ fn unlinked(path: &Path, directory: &Path) -> Result<(), Stopped> {
 /// declarations and approvals. A link that leads nowhere does not count, since there is no file to
 /// say where it ends.
 fn leads_within_the_checkout(path: &Path, project: &Path, directory: &Path) -> bool {
+    std::fs::canonicalize(path)
+        .is_ok_and(|target| lands_within_the_checkout(&target, project, directory))
+}
+
+/// Whether `target`, a path with every link on the way already resolved, is inside the checkout
+/// that holds `project`, by the rules [`leads_within_the_checkout`] states.
+fn lands_within_the_checkout(target: &Path, project: &Path, directory: &Path) -> bool {
     let Some(root) = project
         .parent()
         .and_then(|root| std::fs::canonicalize(root).ok())
     else {
-        return false;
-    };
-    let Ok(target) = std::fs::canonicalize(path) else {
         return false;
     };
     let Ok(inside) = target.strip_prefix(&root) else {
@@ -1839,6 +1843,18 @@ fn kept_from_starting<R, W: Write>(
 /// where they keep it. A checkout's link is refused again here and not only when the file was
 /// read, since one may have been made while the question waited.
 fn write_settings(settings: &Destination, directory: &Path, command: &str) -> Result<(), Stopped> {
+    write_settings_between(settings, directory, command, &|| {})
+}
+
+/// [`write_settings`], calling `between` once the landing is judged and the document serialised,
+/// and before anything is written. A test changes the checkout there, as another program could at
+/// that moment.
+fn write_settings_between(
+    settings: &Destination,
+    directory: &Path,
+    command: &str,
+    between: &dyn Fn(),
+) -> Result<(), Stopped> {
     let path = settings.path();
     // The question takes as long as the person does, and another program may write the file
     // meanwhile.
@@ -1849,20 +1865,40 @@ fn write_settings(settings: &Destination, directory: &Path, command: &str) -> Re
     let text = settings
         .text()
         .map_err(|why| settings_unwritable(why, path, command))?;
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if let Some(parent) = target.parent() {
-        bravebot_agent::home::create_directory(parent).map_err(|error| {
-            (
-                Ending::Failed,
-                t!(
-                    mcp_not_written,
-                    path = printable_path(parent),
-                    error = error.to_string()
-                ),
-            )
-        })?;
+    between();
+    let parent = path.parent().unwrap_or(Path::new("."));
+    let not_written = |error: std::io::Error| {
+        (
+            Ending::Failed,
+            t!(
+                mcp_not_written,
+                path = printable_path(parent),
+                error = error.to_string()
+            ),
+        )
+    };
+    bravebot_agent::home::create_directory(parent).map_err(not_written)?;
+    // Resolve once, judge that landing, and write in the directory it names. The write opens that
+    // directory without following a link, so a link made after this point fails the write and does
+    // not send it anywhere else.
+    let landing = std::fs::canonicalize(path)
+        .or_else(|_| {
+            let name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+            Ok::<_, std::io::Error>(std::fs::canonicalize(parent)?.join(name))
+        })
+        .map_err(not_written)?;
+    if parent != directory && !lands_within_the_checkout(&landing, parent, directory) {
+        return Err((
+            Ending::Configuration,
+            t!(mcp_settings_link, path = file_named(path)),
+        ));
     }
-    replace(&target, text.expose())
+    match (landing.parent(), landing.file_name()) {
+        (Some(landed), Some(name)) => {
+            bravebot_agent::home::replace_in(landed, name, text.expose()).map_err(not_written)
+        }
+        _ => replace(&landing, text.expose()),
+    }
 }
 
 fn settings_unwritable(why: Unwritable, path: &Path, command: &str) -> Stopped {
@@ -5508,6 +5544,49 @@ mod tests {
         );
         assert!(link.symlink_metadata().is_ok(), "the question was not put");
         assert!(!elsewhere.join("settings.json").exists());
+    }
+
+    /// SERVERS-2: the settings file is written where the link check judged it, so a link made at
+    /// `.bravebot` after the check and before the write is refused, whether the file was there or
+    /// not, and the file it leads to is left as it was. Resolving the path again for the write
+    /// without judging that resolution sends the document to the file the link names.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_made_after_the_check_and_before_the_write_is_not_written_through() {
+        for existing in [true, false] {
+            let directory = scratch("cli-mcp-write-relinked");
+            let checkout = checkout(&directory);
+            let project = checkout.join(".bravebot");
+            std::fs::create_dir_all(&project).unwrap();
+            let file = project.join("settings.json");
+            if existing {
+                std::fs::write(&file, "{}").unwrap();
+            }
+            let elsewhere = directory.join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            let theirs = elsewhere.join("settings.json");
+            std::fs::write(&theirs, "their own settings").unwrap();
+
+            let mut settings = Destination::open(&file).unwrap();
+            assert!(settings.request("weather"));
+            let relink = || {
+                std::fs::remove_dir_all(&project).unwrap();
+                std::os::unix::fs::symlink(&elsewhere, &project).unwrap();
+            };
+            let outcome = write_settings_between(&settings, &directory, "enable", &relink);
+
+            assert_eq!(
+                outcome.map_err(|(ending, _)| ending),
+                Err(Ending::Configuration),
+                "existing: {existing}"
+            );
+            assert_eq!(text(&theirs), "their own settings", "existing: {existing}");
+            assert_eq!(
+                std::fs::read_dir(&elsewhere).unwrap().count(),
+                1,
+                "a temporary file was left behind, existing: {existing}"
+            );
+        }
     }
 
     /// A request that would take the file past what the settings reader reads is refused before

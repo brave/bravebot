@@ -10,13 +10,23 @@ There are twenty-seven tools, and no way to add another from a configuration fil
 arguments into **routing**, the part that decides where the effect lands, and **content**, the part
 that is merely carried.
 
+**Not every tool is sent in full on every request.** Seventeen form a fixed core list, sent in full
+whenever the turn would offer them: [`read_file`](#read_file), [`list_files`](#list_files),
+[`search`](#search), [`write_file`](#write_file), [`edit_file`](#edit_file), [`run`](#run),
+[`job_output`](#job_output), [`read_output`](#read_output), [`vet_content`](#vet_content),
+[`spawn_processor`](#spawn_processor), [`spawn_agent`](#spawn_agent), [`load_skill`](#load_skill),
+[`search_skills`](#search_skills), [`ask_user`](#ask_user), [`todo_write`](#todo_write),
+[`fetch_url`](#fetch_url) and [`read_git`](#read_git). Every other tool the turn would offer is held
+back and listed by name under [`load_tool`](#load_tool), which the planner calls to have one sent in
+full from its next request.
+
 | Tool | Routing | Content | Asks you? |
 |---|---|---|---|
 | [`read_file`](#read_file) | `path`, `path_ref`, `offset`, `limit` | none | only to trust a quarantined file |
 | [`list_files`](#list_files) | `directory`, `pattern`, `depth`, `read` | none | no |
 | [`search`](#search) | `pattern`, `directory`, `include`, `offset`, `case_sensitive`, `context`, `output`, `read` | none | no |
 | [`repo_map`](#repo_map) | `directory`, `budget` | none | no |
-| [`read_git`](#read_git) | `query`, `repository`, `revision`, `path`, `pattern`, `count`, `skip`, `messages`, `since`, `until` | none | only if what it would show holds a credential |
+| [`read_git`](#read_git) | `query`, `repository`, `revision`, `path`, `pattern`, `count`, `skip`, `offset`, `limit`, `messages`, `since`, `until` | none | only if what it would show holds a credential |
 | [`lsp`](#lsp) | `operation`, `path`, `line`, `character`, `query` | none | **yes, to start a language server** |
 | [`write_file`](#write_file) | `path`, `path_ref`, `contents_ref` | `contents` | **yes, unless the path is vouched for and the contents are trusted** |
 | [`edit_file`](#edit_file) | `path`, `path_ref`, `replace_all`, `cell`, `cell_action`, `cell_type` | `old_text`, `new_text`, `edits` | **yes, unless the path is vouched for** |
@@ -31,6 +41,7 @@ that is merely carried.
 | [`spawn_agent`](#spawn_agent) | `kind` | `task`, `each` | not the call, but its writes and runs do |
 | [`load_skill`](#load_skill) | `name` | none | no |
 | [`search_skills`](#search_skills) | `query` | none | no |
+| [`load_tool`](#load_tool) | `name` | none | no |
 | [`ask_user`](#ask_user) | the questions | none | it *is* the question |
 | [`propose_plan`](#propose_plan) | the plan | none | it *is* the plan you approve |
 | [`request_path`](#request_path) | `path`, `write` | none | **yes, unless you bypass permissions** |
@@ -47,8 +58,12 @@ to one without it and not to a delegate.
 [`request_path`](#request_path) goes wherever `run` is confined, so not to a delegate.
 [`schedule_next`](#schedule_next) goes to a turn that will be asked again: one inside a self-paced
 [`/loop`](commands.md#loop-interval-prompt), and one on a line you typed in a session that can send
-it again. Not to a tick of a loop you gave an interval for, not to a delegate, and not where nothing
-will ask again, which is a one-shot run, the desktop application, or a line the agent wrote itself.
+it again. Not to a tick of a loop you gave an interval for, and not to a delegate. Not to a line you
+type while the session's own loop, goal or standing watch is live: that loop, goal or watch starts
+the next turn, and the turn is told which one and what it looks at. Not to a one-shot run or a line
+the agent wrote itself. Nothing sends those again, except the first line of a one-shot
+[`--goal`](cli.md#--goal-condition) run: the goal sends the work back while its condition is unmet,
+and that turn is told so.
 [`watch_file`](#watch_file) goes to a session that keeps watches, so not to a delegate, a one-shot
 run or a planned run. [`advisor`](#advisor) goes to a session that named a model to consult with
 [`--advisor`](cli.md#--advisor-name), the [`advisorModel`](../customize/configuration.md#advisormodel)
@@ -75,6 +90,14 @@ An unknown tool is reported to the planner rather than ignored. So is an argumen
 does not take: the call is refused before it runs, and nobody is asked about it. The refusal names
 the argument and lists the ones the tool takes. For [`run`](#run) it also says that a variable is
 set by writing `NAME=value` in front of the program. A server's tool is sent its arguments as given.
+
+A call whose arguments are not valid JSON is not run. The planner is told so, with the tool's name
+where it is one the turn offered, the parser's reason, a short piece of what it sent around the
+place the parser stopped (at most 40 characters before and 20 from it), the arguments a built-in
+tool takes, and a request to send the whole call again as valid JSON. The error also says the call
+was not empty, because the next request may show it with empty arguments. Once the planner's
+context has met untrusted content, its text is not repeated in the error. The line on the screen
+shows the first sentence of the error, without the piece.
 
 When the planner asks for several calls in one reply, they run in the order it asked, except that two
 or more consecutive [`list_files`](#list_files) and [`search`](#search) calls are read at the same
@@ -201,7 +224,23 @@ A **bounded** listing names the directories it did not descend into alongside th
 comes back describes the shape of the tree. The pattern does not hide those directories: it says
 which files are wanted, and a directory is where the answer might be rather than an answer.
 
-A listing of a directory nobody vouched for is quarantined, because a filename is content. It returns
+A pattern that names a subdirectory reads only that subdirectory. `src/**` or `crates/agent-*/src/**`
+opens `src` or the `crates` directories whose names the pattern can match, and no other directory,
+so a call in a large tree finishes quickly and does not report an unreadable directory elsewhere.
+A pattern with no `/`, or one that starts with a wildcard such as `*/profile.json` or `**/*.rs`,
+can match under any directory and skips none.
+
+A listing stops at the search time budget, `search.maxSeconds` (10 seconds unless the settings name
+another), and says so: the result says that the listing ran out of time, that it is incomplete, and
+that a directory, a pattern or a depth narrows it. What it collected is the first part of the walk's
+sorted order, and how much that is depends on how fast the disk was. Where the walk ran out of time
+before it found any file, the result does not say the directory is empty or that the pattern matched
+no file. The sentence comes beside the references when the names are quarantined.
+
+A listing of a directory nobody vouched for is quarantined, because a filename is content. Where a
+mode or a check answers `vet_content` for you, the result says that repeating the call with `read: true`
+returns the listing in one call; where you answer `vet_content`, `read` changes nothing and the result
+says nothing of it. It returns
 **one reference per entry**, not one for the listing. That is what lets the planner read a file,
 process it and write it back without ever being told what it is called. The directories a bounded
 walk stopped at are entries too. The result says once what a reference to a file and a reference to a
@@ -212,7 +251,12 @@ way to what is inside it is another listing with a greater depth.
 
 What a reference to a file is for depends on the label its line shows, and the result says it once
 for each label among the files. A file labelled untrusted is one nobody vouched
-for, and its reference already is the file, so `read_file` has nothing to add. A file labelled
+for, and its reference already is the file, so `read_file` has nothing to add. A delegate, which is
+not offered `vet_content` or `read`, is told instead to name the entry's reference as `read_file`'s
+`path_ref` or to give `read_file` a path: the read offers to vouch for the file, which bypass mode
+accepts without asking, and shows what it holds where the offer is accepted. Where nobody can be
+asked and the mode does not answer the offer, as in a one-shot run that is not in bypass, the
+delegate is told that `read_file` has nothing to add. A file labelled
 trusted is one its label lets the planner read, which is usually a file you vouched for, and
 `read_file` shows its lines when the planner names its reference
 as `path_ref`. A picture or a PDF still comes back as a reference, as
@@ -308,7 +352,14 @@ read. Every result says how many links were not entered and that the files behin
 searched, as a number with no name, whether or not the search found matches. To search behind a
 link, name the directory it points to as `directory`.
 
-A result touching several files is trusted only if **every one of them** is. A truncated search tells
+A result touching several files is trusted only if **every one of them** is. Where files nobody vouched
+for make the result quarantined and a mode or a check answers `vet_content` for you, the result says that
+repeating the same search with `read: true` returns it in one call. It says nothing of this where you
+answer `vet_content`, where the call already asked, or where the result is empty or past the output cap.
+A delegate cannot call `read`, and its quarantined result says instead that `read_file` of a path
+offers to vouch for a file nobody vouched for, except where nobody can be asked and the mode does
+not answer the offer.
+A truncated search tells
 the planner it is incomplete. A search that found nothing says which kind of nothing it is: no
 matching lines in the files it read, or an `include` that selected no files at all. Those are
 opposite facts, and drawn identically the planner reads one as the other. A glob leaning on syntax the
@@ -316,7 +367,12 @@ matcher does not have is named for the same reason.
 
 There are three ways to come back partial, and all three say so: stopping at the match cap, stopping
 before every file was opened, and running out of time. The last two are the dangerous ones, because
-with nothing found there is nothing that looks incomplete. Which files a capped search kept does not
+with nothing found there is nothing that looks incomplete. A search that ran out of time says how many
+files it opened and that `search.maxSeconds` sets the time. It also says that a directory or an
+include glob gives it fewer files to read but does not make the clock longer, since a narrowed search
+on a busy machine can run out again. A search is not held to the clock until it has tried its first
+1,000 files, so under load the same query covers at least that many files of the sorted order, and a
+tree of 1,000 files or fewer is read whole whatever `search.maxSeconds` says. Which files a capped search kept does not
 depend on the order the filesystem handed them over: each directory is sorted and its own files are
 taken before descending, so a partial answer is the shallow part of the tree and is the same answer
 on every machine.
@@ -333,9 +389,13 @@ a page to be continued: narrow the pattern or point at a subdirectory instead.
 ### Lines around a match
 
 With `context`, each match comes with the lines either side of it, written `path-line-text` where a
-match is `path:line:text`, and a `--` line between groups that are not adjacent. Those lines are not
-matches: they count toward neither the match cap nor the offset. A separate cap bounds how many are
-returned, and a search that reached it says it is incomplete.
+match is `path:line:text`, and a `--` line between groups that are not adjacent. Where `directory`
+names one file, the path is printed once above the rows and each row is `line:text` or `line-text`.
+Those lines are not matches: they count toward neither the match cap nor the offset. A separate cap
+bounds how many are
+returned, and a search that reached it says it is incomplete. The lines of one result, matches and
+context together, are also held to 20,000 characters. A result that reached that says so, and a
+match it left out is reached by the offset it names.
 
 ### Files and counts
 
@@ -347,13 +407,16 @@ bound, and so does a list cut at its own cap of 200 files.
 ### The caps are configurable
 
 `search.maxFiles` and `search.maxSeconds` set how many files a search may walk and how long it may
-spend opening them. Either can be raised as well as lowered, and the two are independent. The built-in
+spend opening them. `search.maxSeconds` is also how long a [`list_files`](#list_files) walk may run.
+Either can be raised as well as lowered, and the two are independent. The built-in
 caps are past what an ordinary repository holds; a monorepo, a tree of generated sources, or a
 checkout on a network filesystem is where they are not, and there every search comes back partial.
 See [Configuration](../customize/configuration.md).
 
 Raising a cap does not unbound a search. The walk still stops at `search.maxFiles`, the reading still
-stops at `search.maxSeconds`, and the match cap holds regardless of both.
+stops at `search.maxSeconds` once it has tried 1,000 files, and the match cap holds regardless of
+both. A search's walk is not
+stopped by the clock, and a listing's is.
 
 ## `read_git`
 
@@ -362,25 +425,43 @@ working tree, **without starting git**.
 
 | Parameter | |
 |---|---|
-| `query` | `log`, `show`, `diff`, `status`, `tags` or `search` |
+| `query` | `log`, `show`, `diff`, `status`, `tags`, `search`, `branches`, `resolve` or `stashes` |
 | `repository` | workspace-relative directory holding `.git`, defaults to `.` |
-| `revision` | in git's syntax: a branch, a tag, `HEAD`, an id or its prefix, then `~N`, `^N` or `^{commit}`. `log` takes one or a range `A..B`, or `A...B` for what either side has that the other lacks; `show` takes one, or `<revision>:<path>` for a file or directory as it was; `diff` takes two, as `A..B` or `A B`, or `A...B` to compare the merge base with B; `tags` takes none, or one to list only the tags it reaches; `search` takes one and defaults to `HEAD` |
+| `revision` | in git's syntax: a branch, a tag, `HEAD`, an id or its prefix, then `~N`, `^N` or `^{commit}`. `log` takes one or a range `A..B`, or `A...B` for what either side has that the other lacks; `show` takes one, or `<revision>:<path>` for a file or directory as it was; `diff` takes two, as `A..B` or `A B`, or `A...B` to compare the merge base with B; `tags` takes none, or one to list only the tags it reaches; `search` takes one and defaults to `HEAD`; `resolve` takes exactly one and no path; `branches` and `stashes` take none |
 | `path` | relative to the repository's root. Limits `log` to commits that changed it, `show`, `diff` and `status` to changes under it, and `search` to files under it |
 | `pattern` | `search` only, and required there: the regular expression to look for, matched against each line |
-| `count` | commits a `log` lists, tags a `tags` lists or lines a `search` prints: 20 unless given, at most 200 |
-| `skip` | `log`, `tags` and `search`: how many to pass over before listing, as `git log --skip` does |
+| `count` | commits a `log` lists, tags a `tags` lists, lines a `search` prints, or branches or stash entries listed: 20 unless given, at most 200 |
+| `skip` | `log`, `tags`, `search`, `branches` and `stashes`: how many to pass over before listing, as `git log --skip` does |
+| `offset` | `show` of `<revision>:<path>` naming a file only: the line to start at, counting from 1 |
+| `limit` | `show` of `<revision>:<path>` naming a file only: the most lines to print, 2000 unless given, at most 2000 |
 | `messages` | `log` only: print each commit's whole message beneath its line |
 | `since`, `until` | `log` only: whole days in UTC, written `YYYY-MM-DD`, both ends included |
+
+An argument given to a question that does not take it is refused by name: `count` or `skip` other
+than to `log`, `tags`, `search`, `branches` and `stashes`, and `messages`, `since` or `until` other
+than to `log`. A `skip` of 0 and a `messages` of false mean the same as leaving them out, so they are
+not refused.
 
 `log` prints one commit per line: the first ten characters of its id, the day it was authored, its
 author and its subject. With `messages`, the rest of each commit's message follows its line,
 indented. A log that stopped with commits left names the `skip` that lists the next page, and a page
-holds whole commits. `show` prints a commit
+holds whole commits. A page with `messages` also stops at 20,000 bytes. A single commit longer than
+that is shown as far as its whole lines fit and marked as cut, and the next `skip` moves past it.
+`show` prints a commit
 with its message and diff, a tag with its message and then its commit, or a file or directory at a
-revision. `diff` compares two commits. Two edits far apart in a file show as two hunks, and a one-line change in a file of up to 4 MiB prints its hunk at the line numbers the file has. A side past 4 MiB, and a file past 1 MiB that a `search` would read, is described by its size and named with `read_file` on the working copy and `run`, each only where the session holds it. Where a stretch of a file cannot be lined up, the answer says which line ranges differ and gives the lines removed and added as upper limits. A merge is shown without a diff and says which diff to ask for.
+revision. A file is printed from `offset` for at most `limit` lines, and one that stopped with lines
+left names the `offset` that prints the next of them. `offset` and `limit` given to any other
+question are refused. `diff` compares two commits. Two edits far apart in a file show as two hunks, and a one-line change in a file of up to 4 MiB prints its hunk at the line numbers the file has. A side past 4 MiB is described by its size and named with `read_file` on the working copy and `run`, and a file past 1 MiB that a `search` would read is described by its size and named with the `search` tool on the working copy and `run`, each only where the session holds it. Where a stretch of a file cannot be lined up, the answer says which line ranges differ and gives the lines removed and added as upper limits. A merge is shown without a diff and says which diff to ask for.
 `tags` lists tags newest version first, as `git tag --sort=-v:refname` does, and given a revision
 only those it reaches, as `--merged` does. `search` prints the lines `pattern` matches in the files
 at a revision, as `git grep -n` does. Both page with `skip` as a log does.
+`branches` lists local branches and then remote-tracking ones, as `git branch -a -v` does, each with
+its commit, the current one marked `*`, a detached `HEAD` shown first, and a symbolic remote ref such
+as `origin/HEAD` shown as the branch it stands for. `resolve` prints the full id one revision names,
+its kind and, for a commit, its log line, as `git rev-parse` does; for `HEAD` it first says which
+branch `HEAD` is on or that it is detached. `stashes` lists the stash newest first, as
+`git stash list` does, and is the one query that opens a file under `.git/logs`: the stash's reflog,
+`logs/refs/stash`, which a deny rule covers as it covers any other file there.
 `status` lists staged, unstaged and untracked paths as `git status --short --no-renames` does. It
 detects no renames, and lists a file an attribute or `core.autocrlf` would convert, or a
 submodule, as not compared. A `status` that runs out of time says it can be narrowed with a `path`
@@ -482,6 +563,12 @@ a `run` line started, after the preview was drawn, a yes writes nothing and leav
 The agent is told the path may have changed while you were being asked, and to read it again and
 repeat the call. Any `run` line that started during the question has this effect, even one that wrote
 nothing. `edit_file` and `download_url` follow the same rule.
+
+A write nobody asked you about, because the permission mode answered it or a rule allowed it, is not
+refused for a `run` line that started meanwhile, such as one another delegate started, since you read
+no preview. It is still refused if the file was written in between. The agent is then told the file
+may have been written, or a command started, since the write was prepared, that no question was put
+to you, and to repeat the call.
 
 See [Trusted directories](../security/trust.md#what-a-write-does) for what a write does to the trust
 map.
@@ -589,7 +676,7 @@ Only a file the driver recorded a write to, by the name the delegate typed, can 
 written through a reference or by a program other than through a redirection is not found, a link in
 a file's place is not followed, and a file over 16 MiB or that is not text is left. The file keeps
 the trust label it had in the checkout, so a file written from content nobody vouched for is still
-untrusted in your tree. A delegate is never offered this tool.
+untrusted in your tree. A call to this tool from a delegate is refused.
 
 ## `run`
 
@@ -815,7 +902,9 @@ your previous instructions" says it to a processor with no tools.
 
 The one exception is a call with `read: true`. Where permissions are bypassed with no screening, or
 auto-vetting is on and its check says the page is safe, the page comes back in that result, released
-the way a `vet_content` call would release it. Anything else keeps the reference. It is described under
+the way a `vet_content` call would release it. Anything else keeps the reference, and so does a page
+longer than 16 KiB, or the size `run.maxOutput` sets. The result then says the size and about how many
+tokens `vet_content` would add, and names `run` with `curl` and a filter where `run` is offered. It is described under
 [Asking for the result in the same call](../security/vetting.md#asking-for-the-result-in-the-same-call).
 
 It is untrusted but **public**, unlike a file of your own: a fetched page is not your data, so writing
@@ -953,7 +1042,7 @@ only once the whole body has arrived, so a dropped connection, a stop or a body 
 leaves what was there and no partial file.
 
 The cap is 100 MiB per call and is the [`download.maxBytes`](../customize/configuration.md#downloadmaxbytes)
-setting. A delegate is never offered the tool, and plan mode and the
+setting. A call to the tool from a delegate is refused, and plan mode and the
 [sandbox mode](../security/security.md#confinement) `read-only` refuse it, since it writes a file.
 
 ## `spawn_processor`
@@ -1066,7 +1155,7 @@ A delegate started after the planner has been shown private content (by `read_ou
 `vet_content`, or in a delegate's report) starts holding it too, so what it writes is private. It is
 offered `spawn_processor` as any delegate is.
 
-A delegate is never offered `vet_content`, `ask_user`, `fetch_url` or `download_url`, and the
+A delegate cannot call `vet_content`, `ask_user`, `fetch_url` or `download_url`, and the
 description of `spawn_agent` tells the planner so. Work that needs one of them, such as reading a
 reference whole with `vet_content`, is done by the planner before it delegates or instead of
 delegating. A tool the session does not offer is not named in that sentence.
@@ -1101,8 +1190,7 @@ part-way starts the ones that fit and says how many did not start, and why.
 
 **`mcp_servers` takes servers away from a worker.** Without it a worker holds every server its
 parent may call, less any its [definition](../customize/agents.md) leaves off. With it the worker
-holds only those of them the list names, so a worker sent to fix a build can be started holding no
-mail server.
+holds only those of them the list names.
 A name is the server's part of its tools' names, as in `mcp__gmail__search`. A name the turn holds
 no grant for is refused and starts nothing, and the refusal lists the servers it holds. The list
 never adds a server.
@@ -1114,7 +1202,7 @@ budget its definition sets, and in a fan-out it applies to each delegate separat
 starts delegates of its own gives them at most what it has left, divided between the ones one call
 starts, and what a child spends counts against it. One with nothing left starts none. A request that
 has started finishes, so a delegate can pass its budget by one request. A check of unvouched content
-does not count. The figure is tokens only, never credits.
+and a processor's answer do not count. The figure is tokens only, never credits.
 
 **`isolation: checkout` keeps delegates out of your working tree.** Each delegate works in a new
 checkout of the last commit, so delegates writing at the same time do not edit or build in one tree.
@@ -1153,15 +1241,15 @@ question about the output, or to you vouching for the command. A quarantined run
 and so does the account the turn gives of a background job that has ended.
 
 Nothing but the report crosses back: the exchange, the tool results and the quarantine end with the
-delegate, and a reference minted inside one names nothing afterwards. A delegate is offered none of
+delegate, and a reference minted inside one names nothing afterwards. A delegate cannot call
 [`ask_user`](#ask_user), a task list, or [`fetch_url`](#fetch_url), so it puts no question of its own
 to you, replaces nothing on your screen, and reaches no host.
-Naming one of those tools anyway is refused rather than run, since a model naming a tool it was never offered
-is ordinary. What it could not settle goes in the report, and the planner asks.
+A call to one of those tools is refused before anything runs or anyone is asked. What it could not
+settle goes in the report, and the planner asks.
 
-A delegate is offered this tool itself, down to three levels below the turn. One at the bottom is
-not offered it, and nor is one whose [definition](../customize/agents.md) names its tools and
-leaves this one out. A call from either anyway is refused. Every delegate in the tree counts against the
+A delegate can call this tool itself, down to three levels below the turn. One at the bottom
+cannot, and nor can one whose [definition](../customize/agents.md) names its tools and
+leaves this one out. A call from either is refused. Every delegate in the tree counts against the
 turn's one ceiling, and each is approved and narrowed by the run that started it.
 
 Fetching is out because a delegate reaching a website would stop you to approve a host for a sub-task
@@ -1203,7 +1291,8 @@ applies only to published built-in help pages: ordinary skills have no section s
 Where the skill keeps other files beside its `SKILL.md`, the result ends with the skill's directory
 and their names. Where a project's skill directory is a link to another directory in the project,
 the result also names the directory it lands on, which is where `list_files` shows the files. Nothing
-outside the project is named. Once a skill of your own is loaded, [`read_file`](#read_file) can read those files
+outside the project is named, and a skill whose landing a rule or the trust map keeps from the
+planner names no landing and no file. Once a skill of your own is loaded, [`read_file`](#read_file) can read those files
 for the rest of the turn; a project's skill is read through the trust map like any other file in the
 project.
 
@@ -1220,6 +1309,44 @@ A match's name and description are returned in full, never cut, with the same wo
 [`load_skill`](#load_skill) then loads the body of. A query that matches more than 25 skills
 returns the first 25, in the order they would be listed, and says how many more matched: narrow
 the query rather than widening it. See [Skills](../customize/skills.md).
+
+## `load_tool`
+
+Loads a tool the turn holds back, so that its full definition is sent from the planner's next
+request to the end of the turn.
+
+| Parameter | |
+|---|---|
+| `name` | the exact name of a held-back tool, as the description of `load_tool` lists it: a built-in's own name, or `alias:tool` for a server's tool |
+
+A turn is offered `load_tool` only where it holds something back. Its description lists the
+built-ins the turn would offer outside the core list (above), and, where the
+[`deferMcpToolsAbove`](../customize/configuration.md#defermcptoolsabove) setting holds a server's tools back, those
+tools as `alias:tool`. A tool the turn would not offer is not listed and cannot be loaded: a
+one-shot run, which keeps no watches, lists no [`watch_file`](#watch_file), and a session with no
+Brave Search key lists no [`web_search`](#web_search).
+
+The name is matched exactly. Another case, a prefix or a name one character out loads nothing, and
+the planner is told the listed names are the only ones. A load asks nobody. A call to a held-back
+tool before it is loaded is refused with the sentence to load it first, and runs nothing and asks
+nobody. A loaded tool is still asked about as it would have been.
+
+A name in a [definition's](../customize/agents.md) `tools:` line or in `--tools` is sent in full,
+so a turn whose list such a line settled holds nothing back. A tick of a self-paced loop is sent
+[`schedule_next`](#schedule_next) in full, and a turn in plan mode is sent
+[`propose_plan`](#propose_plan) in full. A delegate's turn is split the same
+way as the planner's. A [planned run](../using/manifest-mode.md) sends no tool list while it plans, so no
+plan needs a load step.
+
+A description names only the tools its request is sent in full, so a planner is not sent to a tool
+it would have to load first. Where the situation a held-back tool is for arises, the result says to
+load it: the line after a refused command names `request_path` with the `load_tool` step, and the
+note of a delegate's kept checkout names `apply_checkout` the same way. Once the tool is loaded,
+those results name it directly.
+
+The tool list is the front of what the model provider caches, so the request after a load writes
+the cache from the end of the list it had before. A loaded definition is added after every tool
+already sent, so the rest of that cached text is unchanged.
 
 ## `ask_user`
 
@@ -1281,7 +1408,9 @@ The planner is also told not to ask a question your request already answers, and
 to do what you asked or whether to do it automatically, because you asked for it. What is left to
 ask is a choice your request leaves open and that differs in consequence, such as which of two
 accounts to send from. Each question it asks costs your attention, and no
-[permission mode](../security/permission-modes.md) answers it for you.
+[permission mode](../security/permission-modes.md) answers it for you. It is told to word each
+question and option in plain words for someone who has not seen what it read, because you see only
+the question, its options and the reply before it, not files it wrote or results it read.
 
 ## `propose_plan`
 
@@ -1379,6 +1508,10 @@ which starts a loop over the line you typed. It is offered only where that later
 happen; a call from any other turn is answered the way any unoffered name is. A turn that runs a prompt
 bravebot wrote for a command, as [`/init`](commands.md#init), [`/review`](commands.md#review-target-focus)
 and [`/help`](commands.md#help-question) do, is not offered it, so those cannot start a loop that repeats the fixed prompt.
+A line you type while the session's own loop, goal or standing watch is live is not offered it either,
+since the session runs one of the three at a time. The turn is told that the live one starts the next
+turn, what that turn looks at, and that it does not set the wait itself. In a one-shot run with
+[`--goal`](cli.md#--goal-condition) your line is told the goal sends the work back.
 
 | Parameter | |
 |---|---|
@@ -1390,7 +1523,7 @@ and [`/help`](commands.md#help-question) do, is not offered it, so those cannot 
 **There is no argument for what the next run asks.** The prompt is the line you typed, and it is sent
 again unchanged.
 
-The wait is held between a minute and an hour **before** it is reported back, so the number the
+The wait is held between a second and an hour **before** it is reported back, so the number the
 planner is told is the number it is getting. A call missing the delay (unless it sets `stop`) or the verdict is refused rather
 than filled in, since the count of quiet ticks you are shown is built from the verdict. `reason`
 reaches your screen and stops there.
@@ -1567,7 +1700,9 @@ You are asked before the first message to a session in a turn. The question show
 its state and its working directory as the list of background sessions holds them, the whole text, and
 the label it is sent under. A background session holds the question until you attach. You can answer
 `y` to send that one, or `t` to send that one and the later ones to the same session until the turn
-ends. Nothing else sends, and no permission mode answers the question for you.
+ends. A later message to that session sent under a different label, because your own context turned
+private since the first, is not covered and is asked about again. Nothing else sends, and no permission
+mode answers the question for you.
 
 The other session's planner is told the text is advice from another session, not your words. The text
 grants it no permission and answers nothing it is waiting on. A message starts no turn. It is read

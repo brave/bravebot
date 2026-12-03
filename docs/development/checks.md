@@ -92,11 +92,17 @@ reason, a mark that covers more than one start, and a mark in a production file,
 a file, that `START_MARKS_ALLOWED` in `agents/skills/security-audit/security-audit.py` does not
 list.
 
-`make check-security` also fails a lookup of a program by name (`find`, `find_on`, `find_in`, `resolve`) in a
-production file that `LOOKUPS_LISTED` in the same script does not count, and a `main` that does not
-call `keep_out_where_this_ran()` before it matches the command. A command that opens no
-session has read the record of earlier processes and recorded the directory it ran in, so a new
-lookup is read for what is recorded when it runs (SANDBOX-30).
+`make check-security` also fails a lookup of a program by name in a production file that
+`LOOKUPS_LISTED` in the same script does not count, and a walk of `PATH` (`split_paths`) in a file
+that `WALKS_LISTED` does not count. A lookup is `programs::find`, `find_on`, `find_in`,
+`find_in_with` or `resolve` under any prefix, a bare name imported from `programs`, written as a call
+or passed as a function value (`.map(programs::find)`). An import of `programs` that renames it or
+takes every name is an error, so a lookup cannot be written under another name. It fails a `main`
+that does not call `keep_out_where_this_ran()` before it matches the command, and a call in `main`
+before that record that `PRE_RECORD_CALLS` does not name. These checks read the merged tree, not a
+diff. A command that opens no session has read the record of earlier processes and recorded the
+directory it ran in, so a new lookup is read for what is recorded when it runs (SANDBOX-30). The
+second record, in the deep link path, is not read by order.
 
 Then run the tests the diff is under, scoped as tightly as the diff is: `cargo test -p bravebot-tui
 --lib` for the interface, `cargo test -p bravebot-agent --test workspace` for one test binary. A
@@ -132,7 +138,7 @@ Choose how much to run:
 
 | Command | Coverage |
 |---|---|
-| `make check-all-local` | Script selftests, host formatting, Clippy and Rust tests, specs, security rules, locales, versions, narration, pull request body, toolchain age, docs, pnpm lockfiles, dependency policy, desktop UI, the TypeScript session client, the mobile app's types and tests, and reviewdog. No Docker. |
+| `make check-all-local` | Script selftests, host formatting, Clippy and Rust tests, specs, security rules, locales, versions, narration, pull request body, toolchain age, docs, pnpm lockfiles, dependency policy, desktop UI, the TypeScript session client, the crates the phone links for the phone targets, and reviewdog. No Docker. |
 | `make check-all` | Everything in `check-all-local`, plus Docker checks for minimum Rust, Windows Clippy and Linux. |
 | `make check-affected` | Script selftests, specs, security rules, locales, versions, narration, pull request body and reviewdog, plus each host check this branch's changes need, chosen the way CI chooses its jobs. No Docker. |
 | `make check-affected-containers` | The Docker checks this branch's changes need: minimum Rust, Windows Clippy and Linux for a change to Rust, and none otherwise. |
@@ -175,8 +181,33 @@ stops on one that is in neither that list nor `NAMED_NOT_READ`. A file outside `
 The changes job runs the classifier from the pull request's base commit, not from the pull request,
 so a change to the classifier is judged by the copy it replaces. The classifier and the Makefile are
 in `.github/CODEOWNERS`, and `make check-security` fails when a file a workflow step runs by path
-(`python3 <path>`, `<path>` at a command position such as the first word after `run:`, `"$PYTHON"
-<path>`, or the Makefile behind `make`) matches no entry there.
+(`python3 <path>`, `python3 -I <path>` and the other options before the path, `<path>` at a command
+position such as the first word after `run:`, `"$PYTHON" <path>`, or the Makefile behind `make`)
+matches no entry there.
+
+The classifier is run as `python3 -I contrib/affected-checks.py`. Python puts the directory of the
+script it runs first on `sys.path`, and a pull request's checkout holds its own `contrib/`, so a
+pull request that adds `contrib/argparse.py` would otherwise run its code in the job when the
+classifier imports `argparse`, with `$GITHUB_OUTPUT` writable, and could write `rust=false` and
+the other areas so that every required job guarded by `!= 'false'` is skipped. Isolated mode (`-I`)
+leaves that directory off `sys.path` and also ignores `PYTHON*` variables and the user site.
+`make check-security` fails a workflow step that runs a Python script by path (`python3 <path>`,
+`python <path>`, `"$PYTHON" <path>`, in a one-line `run:` or a block, with options before the path)
+without `-I`, `-P` or a non-empty `PYTHONSAFEPATH` in the command or the step's `env:`. The fix it
+prints names `-I`, which works from Python 3.4. `-P` and `PYTHONSAFEPATH` need Python 3.11 or later.
+
+The same check has these limits:
+
+- A `PYTHONSAFEPATH` set in the `env:` of the job or of the workflow is not read, so a step that
+  relies on it is reported.
+- A `PYTHONSAFEPATH` whose value is an expression (`${{ ... }}`) does not isolate the step, since
+  the expression can be empty, so the step is reported.
+- A one-line `run:` whose value is quoted (`run: "python3 x.py"`) is read as one word, so neither
+  this check nor the owner check finds the script.
+- Each line of a heredoc body is read as a command, so a script named in the body of a heredoc is
+  checked as if it were run.
+- A Makefile recipe is not a step, and a script run through its shebang takes no option from the
+  step, so neither is read.
 
 `make check-affected` makes that choice locally, against the merge base with `upstream/main`, or
 `origin/main` where there is no upstream remote, or `BASE=<ref>`, which `check-reviewdog` is
@@ -196,6 +227,8 @@ default; override this with `RUST_TEST_THREADS=8 make check-all` if needed.
 `make test` and `make check` run the tests with `cargo nextest` when `cargo-nextest` is installed,
 as CI does (`cargo install cargo-nextest --locked`), and with `cargo test` otherwise. nextest runs
 the test binaries side by side, where `cargo test` runs them one after another.
+The tests in `delegate_sandbox_lists` share one directory that each process makes again on first
+use, so `.config/nextest.toml` puts them in a test group that runs one at a time.
 The test binaries that start a mock server per test (`browser_group_servers` and `mcp` in
 `crates/agent/tests`, and `running` in `crates/cli/tests`) raise their own soft open-file limit to
 8192, or to the hard limit where that is lower, through `crates/agent/test-support/open_files.rs`,
@@ -227,18 +260,14 @@ home and a scratch project, so they need no credentials and no desktop session. 
 job runs it, and the classifier gives it to any change under `packages/agent-client/` or to the bridge crates. Only a change to the wire contract file there also runs the Rust jobs, since a Rust test reads it.
 Run it for a change to the session view or the client.
 
-`make check-mobile` builds `packages/agent-client`, then installs, type-checks and tests the React
-Native app in `mobile/` against it. It needs no device, simulator or desktop session, and it does
-not build the Android or iOS projects. The Mobile app CI job runs it. The classifier gives it to any
-change under `mobile/` or `packages/agent-client/`, and a change under `mobile/` alone does not run
-the Front end job.
+`make check-mobile` runs `cargo check` of the crates the phone apps link for `aarch64-linux-android`, `x86_64-linux-android`, `aarch64-apple-ios` and `aarch64-apple-ios-sim`, failing on any warning, with `contrib/check-mobile.py` deciding what this machine can check. A pure Rust crate (today `bravebot-view-wire`) needs only each target's standard library, which the target installs with `rustup`, and is checked for every target on any machine. A crate whose build compiles C (today `bravebot-session-client`, whose `bravebot-listener` brings in `ring`) needs Apple's SDK for the iOS targets, which only macOS has, and the Android NDK's clang for the Android targets, found from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT` or `ANDROID_NDK_LATEST_HOME`; it is checked for the targets the machine has, and the script names the ones it left out, so `make check-all-local` passes on a machine with neither. `MOBILE_REQUIRED` names targets a run must check, and the run fails if it skipped one. The Mobile app CI job runs on macOS, which has both, with all four required, for any change the classifier gives to the Rust jobs. Add a crate to `MOBILE_PURE_CRATES` or `MOBILE_NATIVE_CRATES` in the Makefile when the phone first links it. The same target formats, lints with warnings failing, and runs UniFFI's generator, `bravebot-uniffi-bindgen` under `uniffi-bindgen/`, the build tool that writes the phone apps' Kotlin and Swift code. It is a workspace of its own with its own lockfile, so no build of the root workspace compiles it, a release included, and `make check-deps` checks its graph as it checks the fuzz package's.
 
 `make check-scripts` checks that every required gate runs, that UI, installer and lockfile
 failures reach the caller, and that scanner failures cannot pass as empty scans. The installer
 half also holds `check-npm` to reaching the npm tests and the lockfile lint's own cases before
 any lockfile is read, and to failing rather than passing when those tests are no longer there. It runs
 `check-all-selftest`, `check-reviewdog-selftest`, `check-rebase-selftest`, `check-affected-selftest`,
-`check-peer-advisories-selftest`, `check-peer-features-selftest`, `check-pr-fix-selftest`, `check-pr-worktree-selftest`, `check-maintenance-selftest`, `check-profile-selftest`, `check-session-review-selftest`, `check-log-review-selftest` and `check-review-ready-selftest`, which can also run separately. `check-affected-selftest` holds
+`check-peer-advisories-selftest`, `check-peer-features-selftest`, `check-pr-fix-selftest`, `check-pr-worktree-selftest`, `check-maintenance-selftest`, `check-profile-selftest`, `check-session-review-selftest`, `check-log-review-selftest`, `check-review-ready-selftest` and `check-drive-tui-selftest`, which can also run separately. `check-affected-selftest` holds
 each rule of the classifier, and holds every workflow condition reading it to running its job on
 anything but an explicit `false`.
 To also exercise the installed reviewdog binary, set `REVIEWDOG_TEST_BINARY` to its
@@ -442,6 +471,18 @@ check` runs it and so does CI, because the tagging path's own refusal fires on r
 is long after the pull request that moved one file and not the others. It carries a `--selftest`,
 which `make check-versions` runs first.
 
+`make check-refused-locations` fails a function under `crates/` that calls a credential predicate
+(`inside_a_credential_location`, `outside_every_credential_location` and the credential spellings
+and rows) and no persistence predicate (`inside_a_persistence_location`,
+`persistence_locations`, `clear_of_every_refused_location`), unless `EXCEPTIONS` in
+`contrib/check-refused-locations.py` lists it with the issue that tracks it or says it judges a
+read. It fails an entry whose function no longer has that shape, and one whose reason names no
+issue. It reads the production text of each file, not the tests. It cannot find a judge that calls
+neither family, cannot tell that both are applied to the same path, and cannot find a name stored
+to be judged again, which
+[PATH-009](../best-practices/paths.md#PATH-009) leaves to a reviewer. `make check` runs it and so
+does CI. It carries a `--selftest`, which `make check-refused-locations` runs first.
+
 `make check-code-selectors` fails a call of `start` or `start_against` that does not write
 `CodeSelectors::Kept` (with a comment giving the reason, outside a test) or
 `CodeSelectors::Checked(&NAME)`, fails a production start that passes `CodeSelectors::Checked(&[])`
@@ -458,7 +499,7 @@ as an empty one. It also fails when `OPENER_SELECTORS` in `ui/src/main/external-
 does, except `HOME`, which the desktop application leaves set because it and the agent it starts
 read it, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, which the desktop application asks the agent to judge (`opener.judge`) and deletes only where they lead to a socket a stage may write, and the eleven Windows names of the `rundll32` start (`PATHEXT`, `COMSPEC`,
 `SystemRoot`, `windir`, `ProgramFiles`, `ProgramW6432`, `ProgramFiles(x86)`, `LOCALAPPDATA`, `APPDATA`, `USERPROFILE`, `PSModulePath`),
-which the desktop application leaves set (`APPLICATION_EXCEPTIONS` in the script). Without `HOME`, `gio` reads the account's
+which the desktop application holds in `WINDOWS_SELECTORS` and not in `OPENER_SELECTORS`, since it removes them from its environment for the length of one call to Electron and sets them again (`windows_complaints` in the script compares that list, and `WINDOWS_NAMES` in `crates/ui-bridge/src/opener_names.rs`, with the opener's, by name and by kind). Without `HOME`, `gio` reads the account's
 passwd home, which is a further reason for `HOME`
 ([SANDBOX-30](../specs/sandboxing.md#SANDBOX-30)). An options variable needs only the second. `make check` runs it and so does CI. It
 cannot tell that a list is complete, which
@@ -502,13 +543,26 @@ things in the tree that run clauses of [../specs/releases.md](../specs/releases.
 run this target for a change to the published wrapper as well as to a lockfile. `make check-deps` decides
 `.config/deny.toml`: an advisory against anything in the tree, a licence the binary cannot ship, a crate the
 build compiles at two versions without a recorded reason, a dependency from anywhere but
-crates.io, and a regex engine. It reads the graph of the fuzz package as well as the root one,
-since `fuzz/` is a workspace of its own, and that package's lockfile does not follow the root one
-on its own ([fuzzing.md](fuzzing.md#the-lockfile)). It also fails an exception in `.config/deny.toml` that has no
+crates.io, and a regex engine. It reads the graphs of the fuzz package and of UniFFI's
+generator as well as the root one, since `fuzz/` and `uniffi-bindgen/` are workspaces of their
+own, and their lockfiles do not follow the root one on their own (for the fuzz package, see
+[fuzzing.md](fuzzing.md#the-lockfile); the generator's shares nothing with the root on purpose). It also fails an exception in `.config/deny.toml` that has no
 `reason`, or a licence exception with no comment, since cargo-deny takes no `reason` on one, which
 [../../contrib/check-deny-reasons.py](../../contrib/check-deny-reasons.py) decides before
-cargo-deny is built. CI runs this same target on a pull request that touches a manifest, the
-lockfile or `.config/deny.toml`, on main, and once a day, since an advisory arrives without a commit.
+cargo-deny is built. A `[patch.crates-io]` crate under `third_party/` is a path crate to Cargo, so cargo-deny
+looks up nothing for it in that run. [../../contrib/check-patched-crates.py](../../contrib/check-patched-crates.py)
+runs the advisories check again with each such crate read as the crates.io crate it copies, so an
+advisory, an unmaintained notice or a yank against that name and version fails. It also unpacks the
+published `.crate` whose sha256 [third_party/README.md](../../third_party/README.md) records, and fails on a
+file that differs from it or is missing from the copy and that
+[third_party/published-differences.toml](../../third_party/published-differences.toml) does not list, on a
+list entry that matches nothing, and on a file the README section and the list do not both name. It reads
+the `.crate` from Cargo's registry cache and downloads it where the cache has none, as CI does, so the
+first run on a machine with no cache needs the network. Its selftest runs first. The check covers this
+repository's own CI. GitHub's dependency graph does not list these crates, and Renovate does not update
+them, so neither raises an alert for them. CI runs this same target on a pull request that touches a
+manifest, the lockfile or `.config/deny.toml`, or anything under `third_party/`, on main, and once a day,
+since an advisory arrives without a commit.
 `make check-reviewdog` is the [security scan](security-scan.md). It does not count findings in a
 file under `third_party/`, in either mode, and prints how many it left out. Those crates are
 upstream code kept close to the published release ([third_party/README.md](../../third_party/README.md)),
@@ -536,7 +590,8 @@ check: the cross-build produces the shipped binary and lints nothing, and compil
 at all, so a Windows arm that does not build or that trips a lint reaches main with CI green. It
 cross-compiles, which clippy allows because it stops before linking, so no Windows host is
 involved and the suite is not run on one. CI's `Desktop on Windows` job runs the file helper's
-suite and the walkthrough on a Windows runner, and CI's `Awkward names on Windows` job runs the
+suite, Electron's own start of a registered handler (`ui/scripts/external-open-electron-windows.test.mjs`,
+[SANDBOX-30](../specs/sandboxing.md#SANDBOX-30)) and the walkthrough on a Windows runner, and CI's `Awkward names on Windows` job runs the
 pair tests over file names there and asks the volume which characters it opens as an ASCII letter
 (`program_word_fold`), which no local target does. CI's `Sandbox on Windows` job runs the search
 for programs ([SANDBOX-30](../specs/sandboxing.md#SANDBOX-30)): `checkout_in_search` and the named

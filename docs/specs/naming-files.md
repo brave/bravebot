@@ -49,11 +49,14 @@ name a file when you want it worked on.
 ### NAME-1: a named file's contents enter the turn as trusted input
 
 `@path` in a prompt and `--file` on the command line do the same thing and are trusted for the same
-reason.
+reason. The read decodes the file the way `read_file` decodes a page
+([READ-3](tools/read-file.md#READ-3)): a file in UTF-16, UTF-32 or Latin-1 becomes context as text,
+with no note of the decoding, rather than refusing the file as binary.
 
 `verified-by: bravebot_agent::turn::a_turn_includes_requested_file_contents`
 `verified-by: bravebot_agent::turn::a_turn_includes_referenced_file_contents`
 `verified-by: bravebot_agent::turn::a_referenced_file_is_trusted_though_the_workspace_is_not`
+`verified-by: bravebot_agent::turn::a_mentioned_file_in_another_encoding_becomes_context`
 
 <a id="NAME-2"></a>
 ### NAME-2: the rule is for that file, and nothing beside it
@@ -163,7 +166,7 @@ reference rather than sending the fragment.
 `verified-by: bravebot_tui::references::the_files_a_submitted_line_would_include`
 `verified-by: bravebot_tui::references::a_cursor_past_the_end_of_a_narrowed_list_still_names_a_file`
 `verified-by: bravebot_tui::references::a_paste_returns_the_cursor_to_the_top_so_enter_sends_a_finished_reference`
-`verified-by: bravebot_tui::state::a_recalled_prompt_returns_the_cursor_to_the_top`
+`verified-by: bravebot_tui::state::tests::a_recalled_prompt_returns_the_cursor_to_the_top`
 
 <a id="NAME-8"></a>
 ### NAME-8: a backslash keeps the whitespace or backslash after it in the name
@@ -280,12 +283,12 @@ row so the cost is known before sending.
 `verified-by: bravebot_tui::references::a_word_narrows_sessions_by_title_and_not_by_what_is_drawn_beside_them`
 `verified-by: bravebot_tui::references::the_sessions_are_read_only_while_a_reference_is_typed`
 `verified-by: bravebot_tui::references::tab_completes_a_session_and_enter_sends_it_finished`
-`verified-by: bravebot_tui::render::a_session_row_carries_its_title_and_a_file_row_does_not`
-`verified-by: bravebot_tui::app::naming_a_past_session_adds_its_words_only_from_a_line_the_person_wrote`
-`verified-by: bravebot_tui::app::a_session_mention_inside_a_folded_paste_names_no_session`
-`verified-by: bravebot_tui::app::the_sessions_an_at_offers_leave_out_the_open_one`
-`verified-by: bravebot_tui::app::the_note_for_a_named_session_says_how_many_characters_it_added`
-`verified-by: bravebot_tui::app::a_session_that_cannot_be_quoted_is_left_out_with_the_reason_it_was`
+`verified-by: bravebot_tui::render::tests::a_session_row_carries_its_title_and_a_file_row_does_not`
+`verified-by: bravebot_tui::app::tests::naming::naming_a_past_session_adds_its_words_only_from_a_line_the_person_wrote`
+`verified-by: bravebot_tui::app::tests::naming::a_session_mention_inside_a_folded_paste_names_no_session`
+`verified-by: bravebot_tui::app::tests::naming::the_sessions_an_at_offers_leave_out_the_open_one`
+`verified-by: bravebot_tui::app::tests::naming::the_note_for_a_named_session_says_how_many_characters_it_added`
+`verified-by: bravebot_tui::app::tests::naming::a_session_that_cannot_be_quoted_is_left_out_with_the_reason_it_was`
 `verified-by: bravebot_ui_bridge::mentions::the_window_is_offered_no_past_session`
 `verified-by: bravebot_ui_bridge::mentions::the_window_sends_a_session_mention_as_typed_with_nothing_of_the_session`
 `verified-by: bravebot_agent::turn::a_named_session_is_added_to_the_message_and_the_trail_holds_only_its_size`
@@ -415,37 +418,37 @@ taken for the person's typing.
 `verified-by: bravebot_ui_bridge::mentions::a_send_reads_names_in_the_shown_line_and_never_adds_one`
 `verified-by: bravebot_tui::references::a_name_typed_beside_a_folded_paste_is_still_refused`
 `verified-by: bravebot_tui::references::while_a_turn_works_a_handle_inside_a_folded_paste_is_queued`
-`verified-by: bravebot_tui::app::a_name_inside_a_folded_paste_names_no_file`
-`verified-by: bravebot_tui::app::a_name_inside_a_folded_paste_gives_the_turn_no_file`
-`verified-by: bravebot_tui::app::a_name_typed_in_the_line_gives_the_turn_its_file`
-`verified-by: bravebot_tui::app::a_folded_paste_naming_a_file_leaves_no_rule_for_it_in_the_trust_map`
-`verified-by: bravebot_tui::app::a_name_in_a_paste_that_holds_an_earlier_paste_names_no_file`
-`verified-by: bravebot_tui::app::a_name_in_typed_words_equal_to_an_earlier_paste_is_read`
-`verified-by: bravebot_tui::state::a_paste_holding_an_earlier_paste_is_put_back_whole`
-`verified-by: bravebot_tui::state::a_stopped_turn_puts_back_a_paste_that_holds_an_earlier_paste`
-`verified-by: bravebot_tui::state::typed_words_equal_to_an_earlier_paste_are_not_put_behind_its_marker`
-`verified-by: bravebot_tui::state::a_queued_line_begins_its_turn_from_the_line_the_box_showed`
-`verified-by: bravebot_tui::state::every_tick_of_a_loop_reads_its_names_from_the_line_the_box_showed`
-`verified-by: bravebot_tui::state::a_help_or_review_line_reads_no_name_from_a_paste_ending_in_a_newline`
-`verified-by: bravebot_tui::state::a_loop_a_turn_arms_reads_no_name_from_the_paste_that_turn_held`
-`verified-by: bravebot_tui::state::an_after_line_reads_its_names_from_the_line_the_box_showed`
-`verified-by: bravebot_tui::state::a_queued_command_line_begins_its_turn_from_the_line_the_box_showed`
-`verified-by: bravebot_tui::state::a_paste_that_spells_another_pastes_marker_is_sent_as_it_was_pasted`
-`verified-by: bravebot_tui::state::a_line_from_no_box_is_put_back_behind_the_longest_paste_it_holds`
-`verified-by: bravebot_tui::state::a_turn_begun_with_no_line_reads_no_name_whatever_its_words_hold`
-`verified-by: bravebot_tui::state::a_turn_the_driver_begins_does_not_read_the_names_of_the_turn_before_it`
-`verified-by: bravebot_tui::state::the_init_turn_reads_no_name_even_after_a_line_that_named_a_file`
-`verified-by: bravebot_tui::state::a_queued_line_and_a_hurried_batch_read_the_names_typed_in_their_lines_only`
-`verified-by: bravebot_tui::state::a_click_line_reads_its_names_only_while_the_session_holds_no_paste`
+`verified-by: bravebot_tui::app::tests::naming::a_name_inside_a_folded_paste_names_no_file`
+`verified-by: bravebot_tui::app::tests::naming::a_name_inside_a_folded_paste_gives_the_turn_no_file`
+`verified-by: bravebot_tui::app::tests::naming::a_name_typed_in_the_line_gives_the_turn_its_file`
+`verified-by: bravebot_tui::app::tests::naming::a_folded_paste_naming_a_file_leaves_no_rule_for_it_in_the_trust_map`
+`verified-by: bravebot_tui::app::tests::naming::a_name_in_a_paste_that_holds_an_earlier_paste_names_no_file`
+`verified-by: bravebot_tui::app::tests::naming::a_name_in_typed_words_equal_to_an_earlier_paste_is_read`
+`verified-by: bravebot_tui::state::tests::a_paste_holding_an_earlier_paste_is_put_back_whole`
+`verified-by: bravebot_tui::state::tests::a_stopped_turn_puts_back_a_paste_that_holds_an_earlier_paste`
+`verified-by: bravebot_tui::state::tests::typed_words_equal_to_an_earlier_paste_are_not_put_behind_its_marker`
+`verified-by: bravebot_tui::state::tests::a_queued_line_begins_its_turn_from_the_line_the_box_showed`
+`verified-by: bravebot_tui::state::tests::every_tick_of_a_loop_reads_its_names_from_the_line_the_box_showed`
+`verified-by: bravebot_tui::state::tests::a_help_or_review_line_reads_no_name_from_a_paste_ending_in_a_newline`
+`verified-by: bravebot_tui::state::tests::a_loop_a_turn_arms_reads_no_name_from_the_paste_that_turn_held`
+`verified-by: bravebot_tui::state::tests::an_after_line_reads_its_names_from_the_line_the_box_showed`
+`verified-by: bravebot_tui::state::tests::a_queued_command_line_begins_its_turn_from_the_line_the_box_showed`
+`verified-by: bravebot_tui::state::tests::a_paste_that_spells_another_pastes_marker_is_sent_as_it_was_pasted`
+`verified-by: bravebot_tui::state::tests::a_line_from_no_box_is_put_back_behind_the_longest_paste_it_holds`
+`verified-by: bravebot_tui::state::tests::a_turn_begun_with_no_line_reads_no_name_whatever_its_words_hold`
+`verified-by: bravebot_tui::state::tests::a_turn_the_driver_begins_does_not_read_the_names_of_the_turn_before_it`
+`verified-by: bravebot_tui::state::tests::the_init_turn_reads_no_name_even_after_a_line_that_named_a_file`
+`verified-by: bravebot_tui::state::tests::a_queued_line_and_a_hurried_batch_read_the_names_typed_in_their_lines_only`
+`verified-by: bravebot_tui::state::tests::a_click_line_reads_its_names_only_while_the_session_holds_no_paste`
 `verified-by: bravebot_tui::state::names::the_lines_of_a_batch_are_read_as_the_lines_they_were_joined_from`
 `verified-by: bravebot_tui::state::names::a_part_with_no_line_adds_no_words_to_a_batch`
-`verified-by: bravebot_tui::app::a_handoff_brief_names_nothing_from_a_paste_in_it`
-`verified-by: bravebot_tui::app::a_prompt_from_the_command_line_names_the_files_it_names`
-`verified-by: bravebot_tui::state::an_addressed_turn_keeps_the_line_its_task_was_taken_from`
-`verified-by: bravebot_tui::app::the_task_a_turn_is_built_with_holds_no_file_or_session_a_paste_named`
-`verified-by: bravebot_tui::app::a_help_or_review_line_names_nothing_from_a_paste_ending_in_a_newline`
-`verified-by: bravebot_tui::app::a_plan_or_agent_line_names_nothing_from_a_paste_ending_in_a_newline`
-`verified-by: bravebot_tui::app::a_folded_paste_naming_agents_md_keeps_it_out_of_the_next_turns_system_prompt`
+`verified-by: bravebot_tui::app::tests::naming::a_handoff_brief_names_nothing_from_a_paste_in_it`
+`verified-by: bravebot_tui::app::tests::naming::a_prompt_from_the_command_line_names_the_files_it_names`
+`verified-by: bravebot_tui::state::tests::an_addressed_turn_keeps_the_line_its_task_was_taken_from`
+`verified-by: bravebot_tui::app::tests::naming::the_task_a_turn_is_built_with_holds_no_file_or_session_a_paste_named`
+`verified-by: bravebot_tui::app::tests::naming::a_help_or_review_line_names_nothing_from_a_paste_ending_in_a_newline`
+`verified-by: bravebot_tui::app::tests::naming::a_plan_or_agent_line_names_nothing_from_a_paste_ending_in_a_newline`
+`verified-by: bravebot_tui::app::tests::naming::a_folded_paste_naming_agents_md_keeps_it_out_of_the_next_turns_system_prompt`
 `verified-by: bravebot_tui::references::a_refused_line_keeps_its_attachments`
 `verified-by: bravebot_tui::references::a_name_under_a_reference_alias_is_surveyed_in_its_directory`
 `verified-by: bravebot_tui::references::a_prompt_the_driver_composed_is_never_surveyed`
@@ -491,6 +494,79 @@ several files failed, or what is wrong with it.
 `verified-by: bravebot_agent::workspace::a_named_file_the_process_may_not_read_is_unreadable_and_not_a_missing_file`
 `verified-by: bravebot_tui::render::transcript::a_failure_line_quoting_a_name_with_an_escape_is_drawn_with_the_escape_made_visible`
 `verified-by: bravebot_ui_bridge::failure_tests::a_failure_on_a_named_file_is_sent_as_the_workspace_kind_with_no_name`
+
+<a id="NAME-14"></a>
+### NAME-14: a reference is offered from the text before the caret
+
+The word offered for is the last word of the line up to the caret, so an `@` reference written in
+front of text already in the box, or with the caret inside it, is offered as it is at the end of a
+line (NAME-4, NAME-6, NAME-7, NAME-10), as a slash word is ([CMD-9](commands.md#CMD-9)). The text
+after the caret is neither read nor replaced. A caret after a space or after a finished word offers
+nothing, and so does a word with no `@` at its start.
+
+Taking a row replaces the word before the caret and leaves the text after it as it was. Where that
+text does not start with whitespace, a space separates the written word from it. The caret goes
+after that gap for a file and directly after the `/` for a directory, so typing goes on into the
+directory. Enter on a half-typed reference completes it the same way. Definitions (the marker of a
+picked definition replaces the word) and past sessions are offered and taken by the same rule, and a
+second pick removes the earlier pick's marker wherever it is in the line, before the word or after
+the caret.
+
+`bravebot-mentions` holds that splice once, as pure functions of the line and byte offsets:
+`take_reference` for a file, a directory or a session and `take_definition` for a definition. The
+terminal calls them, and the desktop bridge calls them for the window, so the two cannot place a
+word or a caret differently.
+
+In NORMAL and VISUAL mode the character under the caret counts as before it, so a reference typed
+in full stays a finished name where Escape leaves the caret on its last character. With the caret on
+the space after it, the space is before the caret and nothing is offered.
+
+The desktop message box sends the text up to the caret to `mentions.offer` as the line. Taking a row
+is one bridge request, `mentions.take`, which sends the draft, the caret in UTF-16 units and the
+pick, calls the two functions above and answers with the new draft and the caret in UTF-16 units, or
+with nothing where no word before the caret may be replaced. The window writes what it is given and
+places the caret there (NAME-9).
+
+**Why.** A person who thinks of a file after writing the sentence should not have to move to the
+end of the line to name it, and a word written there should not be read as a different word because
+of what follows.
+
+`verified-by: bravebot_mentions::lib::a_tail_that_starts_with_text_is_separated_from_a_file_by_one_space`
+`verified-by: bravebot_mentions::lib::a_tail_that_starts_with_whitespace_gets_no_second_space`
+`verified-by: bravebot_mentions::lib::with_no_tail_a_file_is_closed_by_a_space_and_a_directory_is_not`
+`verified-by: bravebot_mentions::lib::a_directory_leaves_the_caret_after_its_slash_and_a_file_after_the_gap`
+`verified-by: bravebot_mentions::lib::a_word_with_an_escaped_space_before_the_caret_is_replaced_whole`
+`verified-by: bravebot_mentions::lib::only_a_word_that_begins_with_an_at_sign_is_replaced_from_its_head`
+`verified-by: bravebot_mentions::lib::a_caret_in_the_middle_of_a_word_keeps_the_rest_of_the_word_as_the_tail`
+`verified-by: bravebot_mentions::lib::text_that_is_not_ascii_before_the_caret_is_counted_in_bytes`
+`verified-by: bravebot_mentions::lib::the_tail_is_kept_byte_for_byte`
+`verified-by: bravebot_mentions::lib::a_definition_replaces_the_word_with_its_marker_and_keeps_the_tail`
+`verified-by: bravebot_mentions::lib::an_earlier_marker_before_the_word_is_removed_and_the_caret_moves_back`
+`verified-by: bravebot_mentions::lib::an_earlier_marker_after_the_caret_is_removed_from_the_tail`
+`verified-by: bravebot_tui::references::a_reference_written_before_text_is_offered_and_completed`
+`verified-by: bravebot_tui::references::enter_completes_a_half_typed_reference_in_front_of_text`
+`verified-by: bravebot_tui::references::a_reference_with_the_caret_inside_it_is_offered_from_the_text_before_the_caret`
+`verified-by: bravebot_tui::references::nothing_is_offered_where_the_caret_is_not_after_a_reference`
+`verified-by: bravebot_tui::references::a_directory_taken_in_front_of_text_leaves_the_caret_after_its_slash`
+`verified-by: bravebot_tui::references::a_bare_at_sign_in_front_of_text_offers_the_workspace`
+`verified-by: bravebot_tui::references::a_past_session_is_offered_and_completed_in_front_of_text`
+`verified-by: bravebot_tui::references::the_sessions_are_let_go_when_the_caret_leaves_the_reference`
+`verified-by: bravebot_tui::app::tests::summoning::a_definition_is_offered_and_picked_in_front_of_text`
+`verified-by: bravebot_tui::app::tests::summoning::a_second_pick_removes_the_first_marker_from_the_text_before_or_after_the_caret`
+`verified-by: bravebot_tui::app::tests::input_vi::escape_leaves_what_a_reference_was_offered_at_the_end_of_the_line_or_in_front_of_text`
+`verified-by: bravebot_ui_bridge::mentions::a_head_cut_from_the_middle_of_a_line_is_offered_the_file_and_a_space_offers_nothing`
+`verified-by: bravebot_ui_bridge::mentions::a_file_taken_before_text_keeps_the_tail_and_puts_the_caret_after_a_gap_space`
+`verified-by: bravebot_ui_bridge::mentions::a_file_taken_at_the_end_gets_a_trailing_space`
+`verified-by: bravebot_ui_bridge::mentions::a_directory_leaves_the_caret_after_its_slash`
+`verified-by: bravebot_ui_bridge::mentions::a_path_holding_a_space_is_written_escaped`
+`verified-by: bravebot_ui_bridge::mentions::the_caret_is_counted_in_utf16_units_past_non_ascii_text`
+`verified-by: bravebot_ui_bridge::mentions::a_caret_inside_a_surrogate_pair_or_past_the_end_takes_nothing`
+`verified-by: bravebot_ui_bridge::mentions::a_head_not_ending_in_an_at_word_takes_nothing`
+`verified-by: bravebot_ui_bridge::mentions::a_pick_with_a_line_break_a_nul_or_the_wrong_shape_takes_nothing`
+`verified-by: bravebot_ui_bridge::mentions::a_definition_taken_removes_the_earlier_marker_before_the_caret`
+`verified-by: bravebot_ui_bridge::mentions::a_definition_taken_removes_the_earlier_marker_after_the_caret`
+`verified-by: bravebot_ui_bridge::mentions::the_window_takes_a_row_into_its_draft_through_the_bridge`
+`verified-by: by-construction (the window's half is not a crate this workspace compiles; ui/scripts/mentions.test.mjs, ui/scripts/summons.test.mjs and ui/scripts/addressing.test.mjs hold the window to sending the pick and the caret, applying the draft and caret the bridge returns, dropping an answer for a draft that has changed and replacing the staged summon or address item; ui/scripts/drive-at-mentions.mjs types a sentence, puts the caret at its start, types an at-sign word and presses Tab in the real window and asserts the draft and the caret, and runs with pnpm run drive:at-mentions)`
 
 ## Known costs
 

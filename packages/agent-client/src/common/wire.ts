@@ -1,9 +1,10 @@
 /**
  * The wire contract of `bravebot-rpc` that this client depends on.
  *
- * The shapes mirror `crates/ui-bridge/src/view.rs`. `test-fixtures/wire-contract.json` is written
- * from the Rust types by a Rust test, and `tests/wire.test.ts` compares these constants and the
- * decoders against it, so a variant added in Rust fails a test here rather than going unnoticed.
+ * The shapes mirror `crates/view-wire/src/lib.rs`. `test-fixtures/wire-contract.json` is written
+ * from the Rust types by a test in `crates/ui-bridge/src/view.rs`, and `tests/wire.test.ts`
+ * compares these constants and the decoders against it, so a variant added in Rust fails a test
+ * here rather than going unnoticed.
  */
 
 import { ProtocolError } from './errors.js'
@@ -32,8 +33,6 @@ export type RowKind = (typeof ROW_KINDS)[number]
 
 /** Approval kinds the runtime marks supported. Mirrors `Pending::supported` in Rust. */
 export const SUPPORTED_APPROVALS = ['confirm', 'run', 'fetch', 'ask'] as const
-/** Kept for `mobile/src/__tests__/support/builders.ts`, which types an approval row's kind with it. */
-export type SupportedApproval = (typeof SUPPORTED_APPROVALS)[number]
 
 /** One transcript row. `data` is the bridge's payload for the event, labels included, untouched. */
 export interface Row {
@@ -52,6 +51,12 @@ export interface Pending {
   kind: string
   supported: boolean
   data: JsonValue
+  /**
+   * Whether a yes to this question would stop the paired devices watching the session, which the
+   * answer may then name from the session's `devices` to let them go on seeing it. The host says so
+   * only to a client that is no device; absent is no.
+   */
+  asksAboutDevices?: boolean
 }
 
 /** The initial view (sequence 0) or one patch: replace the listed rows and every status field. */
@@ -152,6 +157,11 @@ function decodeRow(value: unknown): Row {
   }
 }
 
+function decodeFlag(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new ProtocolError('pending.asksAboutDevices must be a boolean')
+  return value
+}
+
 function decodePending(value: unknown): Pending | null {
   if (value === null) return null
   if (!isObject(value)) throw new ProtocolError('pending must be an object or null')
@@ -159,7 +169,15 @@ function decodePending(value: unknown): Pending | null {
   if (typeof value.kind !== 'string' || typeof value.supported !== 'boolean' || !('data' in value)) {
     throw new ProtocolError('pending needs kind, supported and data')
   }
-  return { row: value.row, request: value.request, kind: value.kind, supported: value.supported, data: value.data as JsonValue }
+  return {
+    row: value.row,
+    request: value.request,
+    kind: value.kind,
+    supported: value.supported,
+    data: value.data as JsonValue,
+    // Only where the host said so, so a view from a runtime that does not decodes as before.
+    ...(value.asksAboutDevices === undefined ? {} : { asksAboutDevices: decodeFlag(value.asksAboutDevices) }),
+  }
 }
 
 /** Read `session.view.initial` or `session.view.update` data. */

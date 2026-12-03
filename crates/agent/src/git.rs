@@ -20,6 +20,7 @@ use gix_hash::{Kind as HashKind, ObjectId};
 #[cfg(test)]
 use gix_object::Kind;
 
+mod branches;
 pub mod checkout;
 pub(crate) mod config;
 mod dates;
@@ -32,6 +33,7 @@ mod resolve;
 mod revision;
 mod search;
 mod show;
+mod stashes;
 mod status;
 mod survey;
 mod tags;
@@ -78,6 +80,12 @@ const MAX_LINES: usize = 2000;
 /// Characters one line carries before it is cut: a minified file is one line.
 const MAX_LINE_CHARS: usize = 2000;
 
+/// Bytes one page of a log with messages carries, about 5,000 tokens. A page of whole messages
+/// under [`MAX_LINES`] can still be over 100,000 bytes, and every later request in the turn sends
+/// the answer again. A log without messages is one line per commit, and [`MAX_COUNT`] of those is
+/// already about this size.
+pub const MAX_LOG_PAGE_BYTES: usize = 20_000;
+
 /// How many symbolic refs a name is followed through, as git does.
 const SYMBOLIC_DEPTH: usize = 5;
 
@@ -110,6 +118,12 @@ pub enum Query {
     Status,
     Tags,
     Search,
+    /// The local and remote-tracking branches, with the one `HEAD` names marked (GIT-16).
+    Branches,
+    /// The object one revision names, its kind and its commit (GIT-17).
+    Resolve,
+    /// The stash's entries, newest first (GIT-18).
+    Stashes,
     /// HEAD's tree against the index, as `git diff --cached` prints it. Asked only by the driver,
     /// for a commit message to be drafted from: [`Query::named`] never returns it, so no tool
     /// argument can ask for it.
@@ -125,7 +139,44 @@ impl Query {
             "status" => Some(Query::Status),
             "tags" => Some(Query::Tags),
             "search" => Some(Query::Search),
+            "branches" => Some(Query::Branches),
+            "resolve" => Some(Query::Resolve),
+            "stashes" => Some(Query::Stashes),
             _ => None,
+        }
+    }
+
+    /// The queries that take the argument `argument`, as words for a sentence. Only the arguments
+    /// [`Query::refuse_untaken`] is given are listed.
+    pub(crate) fn takers(argument: &str) -> &'static str {
+        match argument {
+            "count" | "skip" => "log, tags, search, branches and stashes",
+            _ => "log",
+        }
+    }
+
+    /// Whether this query uses `argument`, one of `count`, `skip`, `messages`, `since` and `until`.
+    fn takes(self, argument: &str) -> bool {
+        match argument {
+            "count" | "skip" => matches!(
+                self,
+                Query::Log | Query::Tags | Query::Search | Query::Branches | Query::Stashes
+            ),
+            "messages" | "since" | "until" => self == Query::Log,
+            _ => true,
+        }
+    }
+
+    /// Refuse the first of `given` that this query does not take, by name. Each of them would
+    /// otherwise be dropped, and the planner would read the answer as one to the question it
+    /// asked ([GIT-5](../../../docs/specs/tools/read-git.md#GIT-5)).
+    pub fn refuse_untaken(self, given: &[&'static str]) -> Result<(), Declined> {
+        match given.iter().find(|argument| !self.takes(argument)) {
+            Some(argument) => Err(Declined::NotTaken {
+                argument,
+                query: self,
+            }),
+            None => Ok(()),
         }
     }
 
@@ -137,6 +188,9 @@ impl Query {
             Query::Status => "status",
             Query::Tags => "tags",
             Query::Search => "search",
+            Query::Branches => "branches",
+            Query::Resolve => "resolve",
+            Query::Stashes => "stashes",
             Query::Staged => "staged",
         }
     }
@@ -153,6 +207,10 @@ pub struct Request<'a> {
     pub skip: usize,
     /// Whether a log prints each commit's whole message beneath its line.
     pub messages: bool,
+    /// The line of a file a show of `<revision>:<path>` starts at, counting from 1.
+    pub offset: Option<usize>,
+    /// The most lines of a file a show of `<revision>:<path>` prints, within [`MAX_LINES`].
+    pub limit: Option<usize>,
     /// What a search looks for, compiled before the repository was opened.
     pub pattern: Option<&'a crate::regex::Regex>,
     /// Seconds since the epoch; a commit older than this is not shown and not walked past.
@@ -171,6 +229,11 @@ pub struct Request<'a> {
 
 /// What a question produced.
 #[derive(Debug, Default, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact about what the answer left out or stopped at, and a \
+              sentence of its own reads each one: any combination of them can hold at once"
+)]
 pub struct Answer {
     pub text: String,
     /// Repository-relative paths whose contents or names the text shows.
@@ -182,6 +245,14 @@ pub struct Answer {
     /// Where a log, a list of tags or a search stopped with more to list, the `skip` that lists
     /// the next of them.
     pub next: Option<usize>,
+    /// Where a show of a file stopped with more of its lines left, the `offset` that prints the
+    /// next of them.
+    pub next_line: Option<usize>,
+    /// Whether a line of the text was shortened at the width each line is held to.
+    pub shortened: bool,
+    /// What a show printed, so the sentence appended to a cut answer names only the arguments
+    /// that narrow it. `None` for any other question.
+    pub showed: Option<Showed>,
     pub timed_out: bool,
     /// Each run of a file's lines the text printed, so each is scanned as a read of that file.
     pub printed: Vec<Printed>,
@@ -190,6 +261,17 @@ pub struct Answer {
     pub around: String,
     /// What a status listed, as paths and not as text. `None` for any other question.
     pub listing: Option<Listing>,
+}
+
+/// What kind of object a show printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Showed {
+    /// A commit, or the commit a tag points at.
+    Commit,
+    /// A directory as it stood at a revision.
+    Tree,
+    /// A file as it stood at a revision.
+    File,
 }
 
 /// The paths a status listed, with whether it listed them all (CHECKOUT-13).
@@ -311,6 +393,19 @@ impl Repository {
         if request.query == Query::Tags && request.path.is_some() {
             return Err(Declined::TagsTakeNoPath);
         }
+        if matches!(request.query, Query::Branches | Query::Stashes) && request.revision.is_some() {
+            return Err(Declined::ListTakesNoRevision(request.query));
+        }
+        if matches!(
+            request.query,
+            Query::Branches | Query::Resolve | Query::Stashes
+        ) && request.path.is_some()
+        {
+            return Err(Declined::ListTakesNoPath(request.query));
+        }
+        if request.query != Query::Show && (request.offset.is_some() || request.limit.is_some()) {
+            return Err(Declined::LinesAreForShow(request.query));
+        }
         let mut out = Out {
             text: Text::default(),
             shown: Vec::new(),
@@ -323,6 +418,8 @@ impl Repository {
             listing_partial: false,
             every_untracked: request.every_untracked,
             beside: request.beside,
+            next_line: None,
+            showed: None,
         };
         let filter = match request.path {
             None => None,
@@ -346,6 +443,9 @@ impl Repository {
             Query::Staged => status::staged(self, &mut out, filter.as_deref())?,
             Query::Tags => next = self.tags(&mut out, request)?,
             Query::Search => next = self.search(&mut out, request, filter.as_deref())?,
+            Query::Branches => next = self.branches(&mut out, request)?,
+            Query::Resolve => self.resolve_one(&mut out, request)?,
+            Query::Stashes => next = self.stashes(&mut out, request)?,
         }
         let mut shown = out.shown;
         shown.sort();
@@ -359,8 +459,11 @@ impl Repository {
             text: out.text.body,
             shown,
             withheld: out.withheld_any,
-            cut: next.is_some() || out.text.cut,
+            cut: next.is_some() || out.next_line.is_some() || out.text.cut,
+            shortened: out.text.shortened,
             next,
+            next_line: out.next_line,
+            showed: out.showed,
             timed_out: out.timed_out,
             printed: out.printed,
             around: out.text.around,
@@ -504,6 +607,8 @@ mod tests {
             count: DEFAULT_COUNT,
             skip: 0,
             messages: false,
+            offset: None,
+            limit: None,
             pattern: None,
             since: None,
             until: None,
@@ -1069,7 +1174,7 @@ mod tests {
     /// shown as a right one.
     #[test]
     fn revisions_resolve_through_names_ancestry_and_peels_as_git_does() {
-        let (h, side, merge, tag) = branchy("resolve");
+        let (h, side, merge, tag) = branchy("revisions");
         let repository = h.repo.opened().expect("opened");
         let full = h.third.to_hex().to_string();
         for (text, want) in [
@@ -1534,14 +1639,15 @@ mod tests {
     /// A page of messages holds whole commits: one that would not fit waits for the next page,
     /// which the skip names, rather than being cut short where the planner would take its message
     /// for the whole of it. A single message longer than a page is the exception, shown as far as
-    /// it fits so that the next skip moves past it.
+    /// it fits so that the next skip moves past it. The lines are short, so a page reaches its
+    /// lines before its bytes.
     #[test]
     fn a_page_of_messages_ends_at_a_whole_commit() {
         let repo = Repo::new("log-message-pages");
         let tree = repo.tree(&[("100644", "README", repo.blob("hello\n"))]);
         let body = |lines: usize| {
             (0..lines)
-                .map(|i| format!("line {i}"))
+                .map(|i| format!("{i:x}"))
                 .collect::<Vec<_>>()
                 .join("\n")
         };
@@ -1569,6 +1675,7 @@ mod tests {
         let first = page(0);
         assert!(first.text.starts_with(&short(made[3], 10)));
         assert_eq!(first.text.lines().count(), MAX_LINES);
+        assert!(first.text.len() < MAX_LOG_PAGE_BYTES);
         assert!(!first.text.contains(&short(made[2], 10)));
         assert_eq!(
             (first.next, first.cut),
@@ -1578,7 +1685,7 @@ mod tests {
 
         let second = page(1);
         assert_eq!(second.text.lines().count(), 2 * 901);
-        assert!(second.text.ends_with("    line 899\n"));
+        assert!(second.text.ends_with("    383\n"));
         assert!(
             !second.text.contains(&short(made[0], 10)),
             "a commit that did not fit was started on the page anyway"
@@ -1588,6 +1695,214 @@ mod tests {
         let third = page(3);
         assert_eq!(third.text.lines().count(), 301);
         assert_eq!((third.next, third.cut), (None, false));
+    }
+
+    /// 40 commits whose subjects are 600 characters and whose bodies are 40 lines of 70, so a page
+    /// of their messages is about 145,000 bytes and fits under [`MAX_LINES`]. `made` is oldest
+    /// first; a log lists it newest first.
+    fn long_messages(repo: &Repo) -> Vec<ObjectId> {
+        let tree = repo.tree(&[("100644", "README", repo.blob("hello\n"))]);
+        let mut parent = Vec::new();
+        let mut made = Vec::new();
+        for i in 0..40_u32 {
+            let subject = format!("{:y<600}", format!("subject {i} "));
+            let body = (0..40)
+                .map(|j| body_line(i, j))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let id = repo.commit(
+                tree,
+                &parent,
+                T1 + i64::from(i) * DAY,
+                &format!("{subject}\n\n{body}"),
+            );
+            parent = vec![id];
+            made.push(id);
+        }
+        repo.point("refs/heads/main", made[39]);
+        made
+    }
+
+    /// Line `j` of the body of commit `i` in [`long_messages`], 70 characters.
+    fn body_line(i: impl std::fmt::Display, j: u32) -> String {
+        format!("{:x<70}", format!("line {j} of commit {i} "))
+    }
+
+    /// A page of messages is bounded by its bytes as well as its lines, because every later
+    /// request in the turn sends the answer again: 40 commits of long messages fit under 2,000
+    /// lines and are over 100,000 bytes. The page still holds whole commits, as full as the bound
+    /// lets it be, and names the skip that lists the next one, so paging through it lists every
+    /// commit once. A log without messages is one line a commit and is not held to the bound.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_page_of_messages_stops_at_its_bytes_on_a_whole_commit() {
+        let repo = Repo::new("log-message-bytes");
+        let made = long_messages(&repo);
+        let repository = repo.opened().expect("opened");
+        let page = |skip: usize, messages: bool| {
+            let mut asked = request(Query::Log, None, None);
+            asked.count = 40;
+            asked.messages = messages;
+            asked.skip = skip;
+            repository.answer(&asked, &|_| false).expect("answered")
+        };
+        // The commit a log lists at `at`, counting from the newest.
+        let listed = |at: usize| made[39 - at];
+
+        let first = page(0, true);
+        assert!(
+            first.next.is_some(),
+            "a page of {} bytes of messages named no skip",
+            first.text.len()
+        );
+        let k = first.next.unwrap_or_default();
+        assert!(
+            first.cut,
+            "a page that stopped with commits left was not cut"
+        );
+        assert!(
+            first.text.len() <= MAX_LOG_PAGE_BYTES,
+            "a page of messages held {} bytes",
+            first.text.len()
+        );
+        assert!((1..40).contains(&k), "the skip named was {k}");
+        assert!(first.text.starts_with(&short(listed(0), 10)));
+        assert!(
+            first
+                .text
+                .ends_with(&format!("    {}\n", body_line(40 - k, 39))),
+            "the page did not end with the last line of a whole commit"
+        );
+        assert!(
+            !first.text.contains(&short(listed(k), 10)),
+            "a commit that did not fit was started on the page anyway"
+        );
+
+        let rest = page(k, true);
+        assert!(
+            rest.text.starts_with(&short(listed(k), 10)),
+            "the skip named did not list the next commit first"
+        );
+        let entry = rest
+            .text
+            .find(&short(listed(k + 1), 10))
+            .expect("the next page holds more than one commit");
+        assert!(
+            first.text.len() + entry > MAX_LOG_PAGE_BYTES,
+            "the page stopped with room for the next commit: {} bytes and one of {entry}",
+            first.text.len()
+        );
+
+        let mut seen = Vec::new();
+        let mut skip = 0;
+        loop {
+            let answer = page(skip, true);
+            assert!(answer.text.len() <= MAX_LOG_PAGE_BYTES);
+            assert!(answer.text.starts_with(&short(listed(skip), 10)));
+            let commits = answer
+                .text
+                .lines()
+                .filter(|line| !line.starts_with("    "))
+                .count();
+            seen.extend((skip..skip + commits).map(listed));
+            match answer.next {
+                Some(next) => {
+                    assert_eq!(next, skip + commits);
+                    assert!(answer.cut);
+                    skip = next;
+                }
+                None => {
+                    assert!(!answer.cut, "the last page said it was cut");
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            seen.iter().rev().copied().collect::<Vec<_>>(),
+            made,
+            "paging by the skips named did not list every commit once"
+        );
+
+        let lines = page(0, false);
+        assert!(lines.text.len() > MAX_LOG_PAGE_BYTES);
+        assert_eq!(
+            (lines.text.lines().count(), lines.next, lines.cut),
+            (40, None, false),
+            "a log without messages was held to the bound on a page of messages"
+        );
+    }
+
+    /// A commit whose message alone is over a page's bytes cannot wait for a page it fits on, so
+    /// it is shown as far as it fits, cut at a whole line, and the next skip moves past it. A page
+    /// that holds exactly its bytes is not cut.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_message_over_a_page_of_bytes_is_shown_as_far_as_it_fits() {
+        let repo = Repo::new("log-message-over-bytes");
+        let tree = repo.tree(&[("100644", "README", repo.blob("hello\n"))]);
+        // Its line is the id, the day, the author and "exact": 37 bytes with the newline, and
+        // each line of its body is 75 bytes as shown.
+        let header = format!("{} 2023-11-14 A U Thor exact\n", "0".repeat(10)).len();
+        let body_bytes = MAX_LOG_PAGE_BYTES - header;
+        let mut body: Vec<String> = (0..body_bytes / 75 - 1)
+            .map(|j| format!("{j:x<70}"))
+            .collect();
+        let used = body.len() * 75;
+        body.push("z".repeat(body_bytes - used - 5));
+        let exact = repo.commit(tree, &[], T1, &format!("exact\n\n{}", body.join("\n")));
+        let over_lines = (0..400).map(|j| format!("{j:w<70}")).collect::<Vec<_>>();
+        let over = repo.commit(
+            tree,
+            &[exact],
+            T1 + DAY,
+            &format!("over\n\n{}", over_lines.join("\n")),
+        );
+        repo.point("refs/heads/main", over);
+        let repository = repo.opened().expect("opened");
+        let page = |skip: usize| {
+            let mut asked = request(Query::Log, None, None);
+            asked.messages = true;
+            asked.skip = skip;
+            repository.answer(&asked, &|_| false).expect("answered")
+        };
+
+        let first = page(0);
+        assert!(first.text.starts_with(&short(over, 10)));
+        assert!(
+            first.text.len() <= MAX_LOG_PAGE_BYTES,
+            "a message over a page of bytes was shown whole: {} bytes",
+            first.text.len()
+        );
+        assert!(!first.text.contains(&short(exact, 10)));
+        assert_eq!(
+            (first.next, first.cut),
+            (Some(1), true),
+            "a message over a page of bytes was not moved past"
+        );
+        let shown = first.text.lines().count() - 1;
+        assert!(
+            shown < over_lines.len(),
+            "every line of the message was shown"
+        );
+        assert!(
+            first
+                .text
+                .ends_with(&format!("    {}\n", over_lines[shown - 1])),
+            "the message was not cut at a whole line"
+        );
+        assert!(
+            first.text.len() + 75 > MAX_LOG_PAGE_BYTES,
+            "the message stopped with room for another line"
+        );
+
+        let second = page(1);
+        assert_eq!(second.text.len(), MAX_LOG_PAGE_BYTES);
+        assert!(second.text.starts_with(&short(exact, 10)));
+        assert_eq!(
+            (second.next, second.cut),
+            (None, false),
+            "a page that held exactly its bytes said it was cut"
+        );
     }
 
     /// `show` is how a planner reads what one commit did, so it prints the commit and its
@@ -1913,6 +2228,87 @@ mod tests {
         assert_eq!(
             ask(Query::Tags, Some("README"), None),
             Err(Declined::TagsTakeNoPath)
+        );
+    }
+
+    /// GIT-5. `offset` and `limit` choose lines of a file a show prints, so given to any other
+    /// question, or to a show of something that is not a file, each is refused by name. Dropped
+    /// without a word, a log asked for line 2001 would be read as an answer about line 2001. The
+    /// regressions it rejects are either argument dropped on any query, and a show of a commit, a
+    /// tag, a directory or a submodule that prints itself whole and ignores them. A show of a file
+    /// given them is answered.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn offset_and_limit_are_for_a_show_of_a_file_alone() {
+        let (h, _, _, _) = branchy("offset-and-limit");
+        let pinned = ObjectId::from_hex(b"1111111111111111111111111111111111111111").expect("id");
+        let with_module = h.repo.commit(
+            h.repo.tree(&[
+                ("100644", "README", h.changed),
+                ("160000", "vendor", pinned),
+            ]),
+            &[h.third],
+            T1 + 3 * DAY,
+            "pin",
+        );
+        h.repo.point("refs/heads/module", with_module);
+        let pattern = crate::regex::Regex::compile("hello").expect("compiled");
+        let repository = h.repo.opened().expect("opened");
+        let ask = |query, revision, offset, limit| {
+            let mut asked = request(query, revision, None);
+            asked.offset = offset;
+            asked.limit = limit;
+            if query == Query::Search {
+                asked.pattern = Some(&pattern);
+            }
+            repository.answer(&asked, &|_| false).map(|a| a.text)
+        };
+        for query in [
+            Query::Log,
+            Query::Diff,
+            Query::Status,
+            Query::Staged,
+            Query::Tags,
+            Query::Search,
+        ] {
+            let revision = (query == Query::Diff).then_some("HEAD~1 HEAD");
+            for (offset, limit) in [(Some(2), None), (None, Some(1)), (Some(1), Some(1))] {
+                assert_eq!(
+                    ask(query, revision, offset, limit),
+                    Err(Declined::LinesAreForShow(query)),
+                    "{query:?} {offset:?} {limit:?}"
+                );
+            }
+            assert!(
+                ask(query, revision, None, None).is_ok()
+                    || matches!(query, Query::Status | Query::Staged),
+                "{query:?} without them"
+            );
+        }
+        for (revision, is) in [
+            ("HEAD", "a commit"),
+            ("v1", "a tag"),
+            ("HEAD:src", "a directory"),
+            ("module:vendor", "a submodule"),
+        ] {
+            for (offset, limit) in [(Some(2), None), (None, Some(1))] {
+                assert_eq!(
+                    ask(Query::Show, Some(revision), offset, limit),
+                    Err(Declined::LinesAreForAFile {
+                        revision: revision.to_owned(),
+                        is
+                    }),
+                    "{revision} {offset:?} {limit:?}"
+                );
+            }
+            assert!(
+                ask(Query::Show, Some(revision), None, None).is_ok(),
+                "{revision}"
+            );
+        }
+        assert_eq!(
+            ask(Query::Show, Some("HEAD:README"), Some(2), Some(1)),
+            Ok("world\n".to_owned())
         );
     }
 
@@ -2277,7 +2673,7 @@ mod tests {
             (
                 format!(
                     "src/lib.rs:3:let needle = 1;\n(zz.log is {size} bytes, more than read_git \
-                     searches; use read_file on the working copy, or run)\n"
+                     searches; use the search tool on the working copy, or run)\n"
                 ),
                 None
             )
@@ -2352,6 +2748,147 @@ mod tests {
         assert_eq!(answer.text, "");
     }
 
+    /// A show of a file at a revision prints the lines from `offset`, at most `limit` of them,
+    /// and records them with the line they start at, so a later part of a long file costs only
+    /// that part and a credential in it is reported at the line the file has. A show that stops
+    /// with lines left names the line that follows, and one that reached the file's end names
+    /// none.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_show_of_a_file_prints_the_lines_asked_for_with_their_own_numbers() {
+        let repo = Repo::new("ranged-show");
+        let lines: Vec<String> = (1..=3000).map(|n| format!("line {n}")).collect();
+        let big = repo.blob(&format!("{}\n", lines.join("\n")));
+        let commit = repo.commit(repo.tree(&[("100644", "big.rs", big)]), &[], T1, "big");
+        repo.point("refs/heads/main", commit);
+        let opened = repo.opened().expect("opened");
+        let ask = |offset: Option<usize>, limit: Option<usize>| {
+            let mut asked = request(Query::Show, Some("HEAD:big.rs"), None);
+            asked.offset = offset;
+            asked.limit = limit;
+            opened.answer(&asked, &|_| false).expect("answered")
+        };
+
+        let whole = ask(None, None);
+        assert_eq!(whole.text.lines().count(), MAX_LINES);
+        assert_eq!(whole.next_line, Some(MAX_LINES + 1));
+        assert!(whole.cut);
+        assert_eq!(whole.showed, Some(Showed::File));
+
+        let rest = ask(Some(2001), None);
+        assert_eq!(rest.text, format!("{}\n", lines[2000..].join("\n")));
+        assert_eq!(rest.next_line, None, "the end of the file is not a cut");
+        assert!(!rest.cut);
+        assert_eq!(
+            rest.printed,
+            [Printed {
+                path: "big.rs".to_owned(),
+                first_line: 2001,
+                text: rest.text.clone(),
+            }]
+        );
+
+        let one = ask(Some(2500), Some(1));
+        assert_eq!(one.text, "line 2500\n");
+        assert_eq!(one.printed[0].first_line, 2500);
+        assert_eq!((one.next_line, one.cut), (Some(2501), true));
+
+        let at_the_end = ask(Some(2999), Some(5));
+        assert_eq!(at_the_end.text, "line 2999\nline 3000\n");
+        assert_eq!(at_the_end.next_line, None);
+
+        for (offset, limit) in [(Some(0), Some(0)), (Some(usize::MAX), Some(usize::MAX))] {
+            let answer = ask(offset, limit);
+            assert!(
+                answer.text.lines().count() <= MAX_LINES,
+                "{offset:?} {limit:?}"
+            );
+        }
+        assert_eq!(ask(Some(0), Some(0)).text, "line 1\n");
+        let past = ask(Some(usize::MAX), None);
+        assert!(past.printed.is_empty());
+        assert_eq!(
+            past.text,
+            format!(
+                "(big.rs has 3000 lines, so offset {} is past its end)\n",
+                usize::MAX
+            )
+        );
+    }
+
+    /// `offset` and `limit` are the planner's numbers, so a show of a file is asked at every
+    /// bound of each: the first line, the last, one past it and the largest number there is, and
+    /// no limit, one line, the cap, one past it and the largest. Each answer is the file's lines
+    /// from `max(offset, 1)`, at most `clamp(limit, 1, 2000)` of them and never past the end,
+    /// with the offset of the next line where lines are left. The regressions it rejects are an
+    /// off-by-one at the first line or the last, an offset of 0 that underflows, a limit of 0
+    /// that prints nothing, and a limit past the cap that prints more than 2,000 lines.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_show_of_a_file_is_held_to_its_lines_at_every_bound_of_offset_and_limit() {
+        const LINES: usize = 3000;
+        let repo = Repo::new("ranged-show-bounds");
+        let lines: Vec<String> = (1..=LINES).map(|n| format!("line {n}")).collect();
+        let big = repo.blob(&format!("{}\n", lines.join("\n")));
+        let commit = repo.commit(repo.tree(&[("100644", "big.rs", big)]), &[], T1, "big");
+        repo.point("refs/heads/main", commit);
+        let opened = repo.opened().expect("opened");
+
+        for offset in [
+            None,
+            Some(0),
+            Some(1),
+            Some(LINES),
+            Some(LINES + 1),
+            Some(usize::MAX),
+        ] {
+            for limit in [
+                None,
+                Some(0),
+                Some(1),
+                Some(MAX_LINES),
+                Some(MAX_LINES + 1),
+                Some(usize::MAX),
+            ] {
+                let mut asked = request(Query::Show, Some("HEAD:big.rs"), None);
+                asked.offset = offset;
+                asked.limit = limit;
+                let answer = opened.answer(&asked, &|_| false).expect("answered");
+                let first = offset.unwrap_or(1).max(1);
+                let case = format!("offset {offset:?} limit {limit:?}");
+                if first > LINES {
+                    assert_eq!(
+                        answer.text,
+                        format!("(big.rs has {LINES} lines, so offset {first} is past its end)\n"),
+                        "{case}"
+                    );
+                    assert!(answer.printed.is_empty(), "{case}");
+                    assert_eq!((answer.next_line, answer.cut), (None, false), "{case}");
+                    continue;
+                }
+                let most = limit.unwrap_or(MAX_LINES).clamp(1, MAX_LINES);
+                let last = (first - 1 + most).min(LINES);
+                let expected = format!("{}\n", lines[first - 1..last].join("\n"));
+                assert_eq!(answer.text, expected, "{case}");
+                assert_eq!(
+                    answer.printed,
+                    [Printed {
+                        path: "big.rs".to_owned(),
+                        first_line: first,
+                        text: expected.clone(),
+                    }],
+                    "{case}"
+                );
+                let next = (last < LINES).then_some(last + 1);
+                assert_eq!(
+                    (answer.next_line, answer.cut),
+                    (next, next.is_some()),
+                    "{case}"
+                );
+            }
+        }
+    }
+
     /// One answer is held to a number of lines and each line to a width, a minified file
     /// being one line, and either cut is reported so the answer is not taken as whole.
     #[test]
@@ -2368,6 +2905,14 @@ mod tests {
         let mut wide = Text::default();
         wide.line(&"é".repeat(MAX_LINE_CHARS + 1));
         assert!(wide.cut);
+        assert!(
+            wide.shortened,
+            "a line past its width was not marked shortened"
+        );
+        assert!(
+            !text.shortened,
+            "an answer past its lines was marked shortened"
+        );
         assert_eq!(
             wide.body,
             format!("{} [line cut]\n", "é".repeat(MAX_LINE_CHARS))
@@ -2487,7 +3032,7 @@ mod tests {
     /// differ only in such a byte are shown differing rather than as one line twice.
     #[test]
     fn bytes_that_are_not_utf8_are_shown_escaped_and_diffed_as_bytes() {
-        let repo = Repo::new("not-utf8");
+        let repo = Repo::new("not-utf8-diff");
         let before = repo.object(Kind::Blob, b"caf\xe9\n");
         let after = repo.object(Kind::Blob, b"caf\xe8\n");
         let first = repo.commit(repo.tree(&[("100644", "menu", before)]), &[], T1, "one");
@@ -2708,6 +3253,39 @@ mod tests {
         );
     }
 
+    /// GIT-9. A show given an `offset` or a `limit` of a file past the size cap prints no part of
+    /// it and describes it by its size, as a show given neither does, since printing any part
+    /// inflates the whole blob. The regression it rejects is a show that applies the range before
+    /// the size check and prints lines of the large file.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_show_given_offset_or_limit_prints_no_part_of_a_file_past_the_size_cap() {
+        let repo = Repo::new("large-ranged");
+        let size = usize::try_from(MAX_BLOB).expect("fits") + 1;
+        let bytes: Vec<u8> = (0..size)
+            .map(|i| if i % 100 == 99 { b'\n' } else { b'x' })
+            .collect();
+        let large = repo.object(Kind::Blob, &bytes);
+        let commit = repo.commit(repo.tree(&[("100644", "big", large)]), &[], T1, "big");
+        repo.point("refs/heads/main", commit);
+        let opened = repo.opened().expect("opened");
+        for (offset, limit) in [(Some(1), None), (None, Some(1)), (Some(2), Some(3))] {
+            let mut asked = request(Query::Show, Some("HEAD:big"), None);
+            asked.offset = offset;
+            asked.limit = limit;
+            let answer = opened.answer(&asked, &|_| false).expect("answered");
+            assert_eq!(
+                answer.text,
+                format!(
+                    "(big is {size} bytes, more than read_git shows; use read_file on the working copy, or run)\n"
+                ),
+                "{offset:?} {limit:?}"
+            );
+            assert!(answer.printed.is_empty(), "{offset:?} {limit:?}");
+            assert_eq!(answer.next_line, None, "{offset:?} {limit:?}");
+        }
+    }
+
     /// TOOL-6. The note for a file past the size cap points at `read_file` and `run` only where
     /// the turn's list holds them, and says only the size where it holds neither. The control is
     /// the full list, whose text is what was written before the list was consulted. The
@@ -2917,12 +3495,14 @@ mod tests {
         );
     }
 
-    /// TOOL-6. The note for a file past the size a diff reads and the one for a file past the size
-    /// a search reads point at `read_file` and `run` only where the turn's list holds them, as the
-    /// note of a show does. The regression they reject is a note that names both tools, or neither,
-    /// whatever the turn was offered. The blob is one byte past the diff's cap, the smallest that
-    /// still reaches the diff's note.
+    /// TOOL-6. The note for a file past the size a diff reads points at `read_file` and `run`, and
+    /// the one for a file past the size a search reads at the `search` tool and `run`, each only
+    /// where the turn's list holds it. The regressions they reject are a note that names a tool
+    /// whatever the turn was offered, and a search note that sends the planner to `read_file`,
+    /// which reads a range of lines and cannot find a pattern in a file. The blob is one byte past
+    /// the diff's cap, the smallest that still reaches the diff's note.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_notes_for_a_file_past_the_diff_and_search_caps_name_only_the_tools_the_turn_holds() {
         let repo = Repo::new("large-diff-beside");
         let size = usize::try_from(MAX_DIFF_BLOB).expect("fits") + 1;
@@ -2977,8 +3557,37 @@ mod tests {
             assert!(diffed.ends_with(&note), "{beside:?}: {diffed}");
             let shown = answer(Query::Show, "HEAD");
             assert!(shown.ends_with(&note), "{beside:?}: {shown}");
+        }
+        // A search's note names what searches the file: the search tool on the working copy, which
+        // reads a file of any size, and run. read_file is not named, since it reads a range and
+        // finds nothing.
+        let search = crate::tools::Named::Search;
+        for (beside, said) in [
+            (
+                crate::tools::Beside::every(),
+                "; use the search tool on the working copy, or run",
+            ),
+            (
+                crate::tools::Beside::every().without(run),
+                "; use the search tool on the working copy",
+            ),
+            (crate::tools::Beside::every().without(search), "; use run"),
+            (
+                crate::tools::Beside::every().without(run).without(search),
+                "",
+            ),
+        ] {
+            let mut asked = request(Query::Search, Some("HEAD"), None);
+            asked.beside = beside;
+            asked.pattern = Some(&pattern);
+            let searched = repo
+                .opened()
+                .expect("opened")
+                .answer(&asked, &|_| false)
+                .expect("answered")
+                .text;
             assert_eq!(
-                answer(Query::Search, "HEAD"),
+                searched,
                 format!("(big is {size} bytes, more than read_git searches{said})\n"),
                 "{beside:?}"
             );
@@ -6034,6 +6643,55 @@ mod tests {
             assert!(unlisted(&at.join("absent"), &|_| false).is_empty());
         }
 
+        /// Removing only a checkout's entry takes `worktrees/<id>` and leaves the checkout's
+        /// directory and every other entry, and refuses what [`remove`] refuses: an `id` that is not
+        /// a plain name, and a `worktrees` that is a link.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn removing_only_an_entry_leaves_the_directory_and_the_other_entries() {
+            use crate::git::checkout::remove_worktree_entry;
+            let repo = Repo::new("checkout-entry-removed");
+            let readme = repo.blob("hello\n");
+            committed(&repo, &[("100644", "README", readme)]);
+            repo.put("worktrees/other/gitdir", "/elsewhere/.git\n");
+            made(&repo).expect("made");
+            assert!(admin(&repo).exists());
+
+            for id in ["", "../c1", "c1/x", "c 1"] {
+                assert!(
+                    remove_worktree_entry(&repo.git, id).is_err(),
+                    "removed with the id {id:?}"
+                );
+            }
+            assert!(admin(&repo).exists());
+
+            remove_worktree_entry(&repo.git, "c1").expect("removed");
+            assert!(!admin(&repo).exists());
+            assert!(target(&repo).join("README").exists());
+            assert!(repo.git.join("worktrees/other/gitdir").exists());
+            remove_worktree_entry(&repo.git, "c1").expect("already gone");
+        }
+
+        #[cfg(unix)]
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn removing_only_an_entry_goes_through_no_link() {
+            use crate::git::checkout::remove_worktree_entry;
+            let repo = Repo::new("checkout-entry-linked");
+            let readme = repo.blob("hello\n");
+            committed(&repo, &[("100644", "README", readme)]);
+            made(&repo).expect("made");
+            let elsewhere = repo.root.join("elsewhere");
+            std::fs::rename(repo.git.join("worktrees"), &elsewhere).expect("moved");
+            std::os::unix::fs::symlink(&elsewhere, repo.git.join("worktrees")).expect("link");
+
+            assert_eq!(
+                remove_worktree_entry(&repo.git, "c1").expect_err("linked"),
+                Refused::Declined(Declined::Linked)
+            );
+            assert!(elsewhere.join("c1").exists());
+        }
+
         #[cfg(unix)]
         #[test]
         fn removing_a_checkout_leaves_everything_where_worktrees_is_a_link() {
@@ -6269,16 +6927,16 @@ mod tests {
         }
 
         /// CHECKOUT-18. A size is spelled in kilobytes, rounded up, under a megabyte, megabytes
-        /// under a gigabyte and gigabytes from there, the unit chosen after rounding, and as a
-        /// lower bound where it is one.
+        /// under a gigabyte and gigabytes from there, the unit chosen after rounding. A lower bound
+        /// is spelled as the whole size is, since the words that mark one belong to the sentence.
         #[test]
         fn a_size_is_spelled_in_kilobytes_megabytes_or_gigabytes() {
             use crate::git::checkout::Size;
-            let spelled = |bytes, whole| Size { bytes, whole }.spelled();
+            let spelled = |bytes, whole| Size { bytes, whole }.said();
             assert_eq!(spelled(0, true), "0 KB");
             assert_eq!(spelled(4097, true), "5 KB");
             assert_eq!(spelled(MEGABYTE - 1024, true), "1023 KB");
-            assert_eq!(spelled(MEGABYTE - 1, false), "at least 1.0 MB");
+            assert_eq!(spelled(MEGABYTE - 1, false), "1.0 MB");
             assert_eq!(spelled(MEGABYTE, true), "1.0 MB");
             assert_eq!(spelled(5 * MEGABYTE + 300 * 1024, true), "5.3 MB");
             assert_eq!(spelled(1023 * MEGABYTE, true), "1023.0 MB");
@@ -6287,7 +6945,7 @@ mod tests {
             assert_eq!(spelled(1024 * MEGABYTE, true), "1.0 GB");
             assert_eq!(
                 spelled(7 * 1024 * MEGABYTE + 512 * MEGABYTE, false),
-                "at least 7.5 GB"
+                "7.5 GB"
             );
             assert_eq!(spelled(u64::MAX, true), "17179869184.0 GB");
         }
@@ -6303,6 +6961,256 @@ mod tests {
             assert_eq!(
                 size(u64::MAX, true).and(size(2, true)),
                 size(u64::MAX, true)
+            );
+        }
+    }
+
+    /// GIT-16: local branches, then remote-tracking ones, each with its commit, and the one HEAD
+    /// names marked. A symbolic remote ref is shown as the branch it stands for. The faults it
+    /// rejects are the mark on the wrong branch, remote branches left out or listed before local
+    /// ones, and a symbolic ref shown as a commit.
+    #[test]
+    fn branches_lists_local_then_remote_branches_with_the_current_one_marked() {
+        let h = history("branches");
+        h.repo.point("refs/heads/feature", h.second);
+        h.repo.point("refs/remotes/origin/main", h.first);
+        h.repo.put(
+            "refs/remotes/origin/HEAD",
+            "ref: refs/remotes/origin/main\n",
+        );
+        let text = h.repo.ask(Query::Branches, None, None).unwrap().text;
+        let lines: Vec<&str> = text.lines().collect();
+        let short = |id: ObjectId| id.to_hex_with_len(SHORT).to_string();
+        assert_eq!(lines.len(), 4, "{text}");
+        assert!(
+            lines[0].starts_with(&format!("  feature {}", short(h.second))),
+            "{text}"
+        );
+        assert!(
+            lines[1].starts_with(&format!("* main {}", short(h.third))),
+            "{text}"
+        );
+        assert_eq!(lines[2], "  remotes/origin/HEAD -> origin/main", "{text}");
+        assert!(
+            lines[3].starts_with(&format!("  remotes/origin/main {}", short(h.first))),
+            "{text}"
+        );
+        assert!(lines[1].ends_with("third"), "{text}");
+    }
+
+    /// GIT-16: a detached HEAD is shown first with its commit, and a branch with no commits yet is
+    /// listed under the name HEAD gives it.
+    #[test]
+    fn branches_marks_a_detached_head_and_an_unborn_branch() {
+        let h = history("branches-detached");
+        h.repo.point("HEAD", h.second);
+        let text = h.repo.ask(Query::Branches, None, None).unwrap().text;
+        let first = text.lines().next().unwrap();
+        assert!(
+            first.starts_with(&format!(
+                "* (HEAD detached at {})",
+                h.second.to_hex_with_len(SHORT)
+            )),
+            "{text}"
+        );
+        assert!(text.contains("  main "), "{text}");
+
+        let h = history("branches-unborn");
+        h.repo.put("HEAD", "ref: refs/heads/fresh\n");
+        let text = h.repo.ask(Query::Branches, None, None).unwrap().text;
+        assert_eq!(text.lines().next(), Some("* fresh"), "{text}");
+    }
+
+    /// GIT-16: branches page by count and skip, and name the skip for the next page.
+    #[test]
+    fn branches_pages_by_count_and_skip() {
+        let h = history("branches-pages");
+        for n in 0..5 {
+            h.repo.point(&format!("refs/heads/b{n}"), h.first);
+        }
+        let repository = h.repo.opened().unwrap();
+        let mut asked = request(Query::Branches, None, None);
+        asked.count = 2;
+        let first = repository.answer(&asked, &|_| false).unwrap();
+        assert_eq!(first.text.lines().count(), 2);
+        assert_eq!(first.next, Some(2));
+        asked.skip = 4;
+        let last = repository.answer(&asked, &|_| false).unwrap();
+        assert_eq!(last.text.lines().count(), 2, "{}", last.text);
+        assert_eq!(last.next, None);
+    }
+
+    /// GIT-17: the full id, the kind, and for a commit its line; a tag names the tag object and its
+    /// commit's line.
+    #[test]
+    fn resolve_names_the_id_kind_and_commit_a_revision_is() {
+        let h = history("resolve");
+        let text = h.repo.text(Query::Resolve, "main~1");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], format!("{} commit", h.second.to_hex()), "{text}");
+        assert!(lines[1].ends_with("second"), "{text}");
+        let text = h.repo.text(Query::Resolve, &h.readme.to_hex().to_string());
+        assert_eq!(text.trim(), format!("{} blob", h.readme.to_hex()), "{text}");
+    }
+
+    /// GIT-17: HEAD says which branch it is on, or that it is detached, before its commit.
+    #[test]
+    fn resolve_of_head_names_the_branch_or_says_it_is_detached() {
+        let h = history("resolve-head");
+        let text = h.repo.text(Query::Resolve, "HEAD");
+        assert_eq!(text.lines().next(), Some("HEAD is on main"), "{text}");
+        assert_eq!(
+            text.lines().nth(1),
+            Some(format!("{} commit", h.third.to_hex()).as_str())
+        );
+        h.repo.point("HEAD", h.first);
+        let text = h.repo.text(Query::Resolve, "HEAD");
+        assert_eq!(text.lines().next(), Some("HEAD is detached"), "{text}");
+    }
+
+    /// GIT-17, GIT-5: resolve takes one revision and no path, and needs one.
+    #[test]
+    fn resolve_refuses_a_range_a_pair_and_a_path() {
+        let h = history("resolve-refused");
+        assert_eq!(
+            h.repo.ask(Query::Resolve, Some("HEAD~1..HEAD"), None).err(),
+            Some(Declined::TakesOne(
+                Query::Resolve,
+                "HEAD~1..HEAD".to_owned()
+            ))
+        );
+        assert!(matches!(
+            h.repo.ask(Query::Resolve, Some("HEAD main"), None),
+            Err(Declined::PairIsForDiff(_))
+        ));
+        assert_eq!(
+            h.repo.ask(Query::Resolve, Some("HEAD:README"), None).err(),
+            Some(Declined::ResolveTakesNoPath)
+        );
+        assert_eq!(
+            h.repo.ask(Query::Resolve, None, None).err(),
+            Some(Declined::ResolveNeedsRevision)
+        );
+        assert_eq!(
+            h.repo
+                .ask(Query::Resolve, Some("HEAD"), Some("README"))
+                .err(),
+            Some(Declined::ListTakesNoPath(Query::Resolve))
+        );
+        for query in [Query::Branches, Query::Stashes] {
+            assert_eq!(
+                h.repo.ask(query, Some("HEAD"), None).err(),
+                Some(Declined::ListTakesNoRevision(query))
+            );
+        }
+    }
+
+    /// A stash reflog of `entries`, each `(commit, message)`, oldest first as git writes it.
+    fn stash(repo: &Repo, entries: &[(ObjectId, &str)]) {
+        let zero = "0".repeat(40);
+        let mut text = String::new();
+        let mut old = zero.clone();
+        for (commit, message) in entries {
+            let new = commit.to_hex().to_string();
+            text.push_str(&format!("{old} {new} t <t@t> {T1} +0000\t{message}\n"));
+            old = new;
+        }
+        repo.put("logs/refs/stash", &text);
+        if let Some((last, _)) = entries.last() {
+            repo.point("refs/stash", *last);
+        }
+    }
+
+    fn stashes_of(repo: &Repo) -> String {
+        survey(&repo.git, Query::Stashes, later()).unwrap();
+        Repository::open(&repo.git)
+            .unwrap()
+            .answer(&request(Query::Stashes, None, None), &|_| false)
+            .unwrap()
+            .text
+    }
+
+    /// GIT-18: entries newest first, each `stash@{n}`, its commit's line and its message.
+    #[test]
+    fn stashes_lists_the_entries_newest_first_as_git_stash_list_does() {
+        let h = history("stashes");
+        stash(
+            &h.repo,
+            &[
+                (h.first, "On main: wip one"),
+                (h.second, "WIP on main: two"),
+            ],
+        );
+        let text = stashes_of(&h.repo);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(
+            lines[0].starts_with(&format!("stash@{{0}} {}", h.second.to_hex_with_len(SHORT))),
+            "{text}"
+        );
+        assert!(lines[0].ends_with("WIP on main: two"), "{text}");
+        assert!(lines[1].starts_with("stash@{1} "), "{text}");
+        assert!(lines[1].ends_with("On main: wip one"), "{text}");
+    }
+
+    /// GIT-18: a repository with no stash says so.
+    #[test]
+    fn a_repository_with_no_stash_says_so() {
+        let h = history("stashes-none");
+        assert_eq!(stashes_of(&h.repo).trim(), "(no stash)");
+    }
+
+    /// GIT-18: a line that is not an entry is counted and not listed.
+    #[test]
+    fn a_stash_line_of_another_shape_is_counted_and_not_listed() {
+        let h = history("stashes-odd");
+        stash(&h.repo, &[(h.first, "On main: kept")]);
+        let path = h.repo.git.join("logs/refs/stash");
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("not an entry\n");
+        std::fs::write(&path, text).unwrap();
+        let answer = stashes_of(&h.repo);
+        assert_eq!(
+            answer.lines().filter(|l| l.starts_with("stash@")).count(),
+            1
+        );
+        assert!(answer.contains("1 line of the stash's reflog"), "{answer}");
+    }
+
+    /// GIT-18, GIT-2: the survey lists `logs/refs/stash` for stashes and for no other query, and a
+    /// link at any part of its path refuses the repository. The faults it rejects are the reflog
+    /// opened by another query, the file read without being on the list the trust map is held
+    /// against, and a link followed to another file.
+    #[test]
+    fn survey_lists_the_stash_reflog_for_stashes_and_for_no_other_query() {
+        let h = history("stashes-survey");
+        stash(&h.repo, &[(h.first, "On main: one")]);
+        let listed = |query| relative(&h.repo.git, &survey(&h.repo.git, query, later()).unwrap());
+        assert!(listed(Query::Stashes).contains(&"logs/refs/stash".to_owned()));
+        for query in [
+            Query::Log,
+            Query::Show,
+            Query::Diff,
+            Query::Tags,
+            Query::Search,
+            Query::Branches,
+            Query::Resolve,
+        ] {
+            assert!(
+                !listed(query).iter().any(|name| name.starts_with("logs/")),
+                "{query:?} listed a reflog"
+            );
+        }
+        #[cfg(unix)]
+        {
+            let h = history("stashes-linked");
+            h.repo.put("elsewhere/stash", "x\n");
+            std::fs::create_dir_all(h.repo.git.join("logs")).unwrap();
+            std::os::unix::fs::symlink(h.repo.git.join("elsewhere"), h.repo.git.join("logs/refs"))
+                .unwrap();
+            assert_eq!(
+                survey(&h.repo.git, Query::Stashes, later()).err(),
+                Some(Declined::Linked)
             );
         }
     }

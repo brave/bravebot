@@ -98,6 +98,13 @@ pub fn default_limit(moment: Moment) -> Duration {
 /// How often the wait looks up to see whether the process is done.
 const TICK: Duration = Duration::from_millis(50);
 
+/// Whether the person has asked for the work a hook runs beside to stop, read each [`TICK`] while
+/// the hook runs.
+///
+/// A person's own key, set from the interface and read here, so what it decides is the person's.
+/// It is never a function of what a hook printed or how it ended (HOOK-6).
+pub type Stop<'a> = &'a dyn Fn() -> bool;
+
 /// The variable naming the checkout a `checkout-made` hook is run for.
 pub const CHECKOUT_VARIABLE: &str = "BRAVEBOT_CHECKOUT";
 
@@ -245,7 +252,7 @@ impl SessionMoments {
     /// [`Self::started_asking`] then puts the question for a plugin's `session-started` hook, and
     /// [`Self::ended`] fires a plugin's `session-ended` hook that already has a yes and asks about
     /// nothing. An interface that never calls this fires no plugin hook at either end: a one-shot
-    /// run, the bridge and ACP have nobody to ask.
+    /// run, an editor over ACP and the local host cannot put the question.
     pub fn keep_answers(&mut self, account: crate::chatgpt::AccountSession) {
         self.plugins = PluginHooks::read(self.home.as_deref());
         self.account = Some(account);
@@ -307,17 +314,24 @@ impl SessionMoments {
         &mut self,
         confirmer: &mut C,
     ) -> Vec<String> {
+        self.started_asking_watched(confirmer, &mut |_| {})
+    }
+
+    /// [`Self::started_asking`], telling `watch` as each hook starts and ends (HOOK-9).
+    ///
+    /// Every question is answered before the first hook is announced, so nobody is told a hook is
+    /// running while they are being asked about one. A hook answered no is never announced.
+    pub fn started_asking_watched<C: crate::confirm::Confirmer + ?Sized>(
+        &mut self,
+        confirmer: &mut C,
+        watch: &mut dyn FnMut(Watch<'_>),
+    ) -> Vec<String> {
+        let Some(account) = &self.account else {
+            return self.started_watched(watch);
+        };
         if std::mem::replace(&mut self.started, true) {
             return Vec::new();
         }
-        let Some(account) = &self.account else {
-            return crate::turn::trouble_sentences(fire(
-                &self.hooks,
-                Moment::SessionStarted,
-                None,
-                &self.directory,
-            ));
-        };
         let answers = account.plugin_hook_answers();
         let joined = self.plugins.joined_with(
             &self.hooks,
@@ -326,11 +340,13 @@ impl SessionMoments {
             answers,
             confirmer,
         );
-        let mut said = crate::turn::trouble_sentences(fire(
+        let mut said = crate::turn::trouble_sentences(fire_watched(
             &joined,
             Moment::SessionStarted,
             None,
             &self.directory,
+            default_limit(Moment::SessionStarted),
+            watch,
         ));
         said.extend(answers.stopped_sentences());
         said
@@ -409,6 +425,42 @@ fn stays_in_the_directory(path: &Path) -> bool {
     named_something
 }
 
+/// Add to `watched` an entry for each `file-changed` hook of `plugins` (of the plugin named `only`
+/// where one is named) whose path stays in `directory`, up to [`MAX_WATCHED`] entries in all, taking
+/// the first look at each file now.
+fn push_plugin_entries(
+    watched: &mut Vec<Watched>,
+    directory: &Path,
+    plugins: &PluginHooks,
+    only: Option<&str>,
+    now: Instant,
+) {
+    for carried in plugins.entries_for(Moment::FileChanged) {
+        if watched.len() >= MAX_WATCHED {
+            break;
+        }
+        if only.is_some_and(|name| name != carried.plugin()) {
+            continue;
+        }
+        let Some(named) = carried.hook().path() else {
+            continue;
+        };
+        if !stays_in_the_directory(Path::new(named)) {
+            continue;
+        }
+        let path = directory.join(named);
+        watched.push(Watched {
+            hook: carried.hook().clone(),
+            plugin: Some(carried),
+            seen: looked_at(&path),
+            path,
+            next_look: now + BETWEEN_LOOKS,
+            pending: false,
+            not_before: now,
+        });
+    }
+}
+
 struct Watched {
     hook: Hook,
     /// The plugin this entry came from and what an approval of it is a digest of. `None` for the
@@ -482,27 +534,7 @@ impl FileChanged {
         now: Instant,
     ) -> Self {
         let plugins = PluginHooks::read(home);
-        for carried in plugins.entries_for(Moment::FileChanged) {
-            if self.watched.len() >= MAX_WATCHED {
-                break;
-            }
-            let Some(named) = carried.hook().path() else {
-                continue;
-            };
-            if !stays_in_the_directory(Path::new(named)) {
-                continue;
-            }
-            let path = self.directory.join(named);
-            self.watched.push(Watched {
-                hook: carried.hook().clone(),
-                plugin: Some(carried),
-                seen: looked_at(&path),
-                path,
-                next_look: now + BETWEEN_LOOKS,
-                pending: false,
-                not_before: now,
-            });
-        }
+        push_plugin_entries(&mut self.watched, &self.directory, &plugins, None, now);
         self.plugins = std::sync::Arc::new(plugins);
         self.account = Some(account);
         self
@@ -544,6 +576,8 @@ impl FileChanged {
         ) -> bool,
     ) -> Vec<String> {
         let mut fired = Vec::new();
+        // The plugins found stale in this pass, read again once the loop has ended.
+        let mut stale: Vec<String> = Vec::new();
         for entry in &mut self.watched {
             if now >= entry.next_look {
                 entry.next_look = now + self.between_looks;
@@ -556,11 +590,25 @@ impl FileChanged {
             if entry.pending && now >= entry.not_before {
                 entry.pending = false;
                 if let (Some(carried), Some(account)) = (&entry.plugin, &self.account) {
+                    let mut found_stale = false;
                     let may = match self.plugins.verdict(carried, account.plugin_hook_answers()) {
                         Verdict::Fire => true,
-                        Verdict::Silent => false,
+                        Verdict::Silent => {
+                            // An entry read before an update, or before a remove and an add, is
+                            // read again and run through the verdict once more, which asks.
+                            if self.plugins.is_stale(carried) {
+                                found_stale = true;
+                                if !stale.iter().any(|name| name == carried.plugin()) {
+                                    stale.push(carried.plugin().to_string());
+                                }
+                            }
+                            false
+                        }
                         Verdict::Ask => ask(&self.plugins, carried, account),
                     };
+                    if found_stale {
+                        entry.pending = true;
+                    }
                     if !may {
                         continue;
                     }
@@ -574,6 +622,7 @@ impl FileChanged {
                     &self.directory,
                     default_limit(Moment::FileChanged),
                     None,
+                    None,
                 );
                 entry.not_before = now + began.elapsed() + BETWEEN_RUNS;
                 fired.push(Fired {
@@ -583,11 +632,50 @@ impl FileChanged {
                 });
             }
         }
+        for plugin in &stale {
+            self.refresh(plugin, now);
+        }
         let mut said = crate::turn::trouble_sentences(fired);
         if let Some(account) = &self.account {
             said.extend(account.plugin_hook_answers().stopped_sentences());
         }
         said
+    }
+
+    /// Read the hooks of `plugin` again from its current files and watch those in place of the
+    /// entries read before (PLUGIN-7, PLUGIN-9, HOOK-11).
+    ///
+    /// An entry whose watched path is the same keeps what it had seen, whether a change is waiting
+    /// and when it may run next, so a change that was found is not lost and the entry that found it
+    /// is still pending for the next pass, which asks. An entry the update removed is dropped, and
+    /// one it added is watched under the limit and the rule that [`Self::with_plugins`] applies. The
+    /// plugins held are replaced by the ones just read, so later verdicts compare with the digest
+    /// the record holds now. Nothing is read out of the plugin's files except by the reader of
+    /// hooks, and which entries are replaced was decided by comparing two digests.
+    fn refresh(&mut self, plugin: &str, now: Instant) {
+        let Some(home) = self.plugins.home().map(Path::to_path_buf) else {
+            return;
+        };
+        let fresh = PluginHooks::read(Some(&home));
+        let (old, mut kept): (Vec<Watched>, Vec<Watched>) = std::mem::take(&mut self.watched)
+            .into_iter()
+            .partition(|entry| {
+                entry
+                    .plugin
+                    .as_ref()
+                    .is_some_and(|carried| carried.plugin() == plugin)
+            });
+        let first_new = kept.len();
+        push_plugin_entries(&mut kept, &self.directory, &fresh, Some(plugin), now);
+        for entry in &mut kept[first_new..] {
+            if let Some(before) = old.iter().find(|before| before.path == entry.path) {
+                entry.seen = before.seen;
+                entry.pending = before.pending;
+                entry.not_before = before.not_before;
+            }
+        }
+        self.watched = kept;
+        self.plugins = std::sync::Arc::new(fresh);
     }
 }
 
@@ -692,6 +780,63 @@ impl Drop for Watching {
     }
 }
 
+/// A [`Watching`] whose sentences are handed to a sink on a thread of their own, for an interface
+/// that has nowhere to draw them as they come (HOOK-2, HOOK-7).
+///
+/// The sink is called with what the entries said, each time something was said and never with
+/// nothing, and once more after the stop is seen, so what was left is delivered before the thread
+/// ends. It decides nothing from a hook's output (HOOK-6): the sentences are the driver's own and
+/// reach the sink as they are, and the only thing tested is whether there are any.
+///
+/// Dropping it asks the looks to stop and waits for the thread that collects what the hooks said.
+/// It does not wait for a hook that is running, which ends at its own bound (HOOK-7), and a pass
+/// of the looks already under way may finish.
+pub struct Looking {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Looking {
+    /// How often what the entries said is collected and handed to the sink.
+    const COLLECTING: Duration = Duration::from_millis(50);
+
+    /// Begin looking, or `None` where `watched` keeps no entry.
+    pub fn begin(
+        watched: FileChanged,
+        mut sink: impl FnMut(Vec<String>) + Send + 'static,
+    ) -> Option<Self> {
+        let watching = Watching::begin(watched)?;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let asked = std::sync::Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            loop {
+                let ending = asked.load(std::sync::atomic::Ordering::Relaxed);
+                let said = watching.said();
+                if !said.is_empty() {
+                    sink(said);
+                }
+                if ending {
+                    return;
+                }
+                std::thread::sleep(Self::COLLECTING);
+            }
+        });
+        Some(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            drop(thread.join());
+        }
+    }
+}
+
 /// One edge of a hook running, for whoever is drawing the wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Watch<'a> {
@@ -721,7 +866,33 @@ pub fn fire_watched(
     limit: Duration,
     watch: &mut dyn FnMut(Watch<'_>),
 ) -> Vec<Fired> {
-    fire_each(hooks, moment, tool, directory, limit, None, watch)
+    fire_each(hooks, moment, tool, directory, limit, None, None, watch)
+}
+
+/// [`fire_watched`], ending the hook that is running once `stop` reads true, and starting no later
+/// one (HOOK-7).
+///
+/// `stop` is the person's own key. A hook the person stopped is ended with every program it started,
+/// as one at its bound is, and is not reported as having failed.
+pub fn fire_watched_until(
+    hooks: &Hooks,
+    moment: Moment,
+    tool: Option<&str>,
+    directory: &Path,
+    limit: Duration,
+    stop: Stop<'_>,
+    watch: &mut dyn FnMut(Watch<'_>),
+) -> Vec<Fired> {
+    fire_each(
+        hooks,
+        moment,
+        tool,
+        directory,
+        limit,
+        None,
+        Some(stop),
+        watch,
+    )
 }
 
 /// Run the hooks attached to [`Moment::CheckoutMade`], in the checkout, each handed the two
@@ -735,6 +906,18 @@ pub fn fire_checkout_made(
     limit: Duration,
     watch: &mut dyn FnMut(Watch<'_>),
 ) -> Vec<Fired> {
+    fire_checkout_made_until(hooks, made, limit, None, watch)
+}
+
+/// [`fire_checkout_made`], ending the hook that is running once `stop` reads true, when there is
+/// one, and starting no later one (HOOK-7).
+pub fn fire_checkout_made_until(
+    hooks: &Hooks,
+    made: Made<'_>,
+    limit: Duration,
+    stop: Option<Stop<'_>>,
+    watch: &mut dyn FnMut(Watch<'_>),
+) -> Vec<Fired> {
     fire_each(
         hooks,
         Moment::CheckoutMade,
@@ -742,11 +925,19 @@ pub fn fire_checkout_made(
         made.checkout,
         limit,
         Some(made),
+        stop,
         watch,
     )
 }
 
 /// Run each hook `moment` selects, one after the other, handing `made` to each where there is any.
+///
+/// Once `stop` reads true, the hook running is ended and no later one is started: the display is
+/// not told about a hook that never began.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the moment's selection, the hook's directory, bound and handed directories, the stop and the display's watcher are each a caller's"
+)]
 fn fire_each(
     hooks: &Hooks,
     moment: Moment,
@@ -754,6 +945,7 @@ fn fire_each(
     directory: &Path,
     limit: Duration,
     made: Option<Made<'_>>,
+    stop: Option<Stop<'_>>,
     watch: &mut dyn FnMut(Watch<'_>),
 ) -> Vec<Fired> {
     if hooks.is_empty() {
@@ -762,19 +954,22 @@ fn fire_each(
     let said = announcement(moment);
     hooks
         .firing(moment, tool)
-        .map(|hook| {
+        .filter_map(|hook| {
+            if stop.is_some_and(|stopped| stopped()) {
+                return None;
+            }
             let program = hook.run().first().cloned().unwrap_or_default();
             watch(Watch::Starting {
                 moment: moment.as_str(),
                 program: &program,
             });
-            let trouble = run(hook, &said, directory, limit, made);
+            let trouble = run(hook, &said, directory, limit, made, stop);
             watch(Watch::Over);
-            Fired {
+            Some(Fired {
                 program,
                 moment: moment.as_str(),
                 trouble,
-            }
+            })
         })
         .collect()
 }
@@ -812,10 +1007,18 @@ fn run(
     directory: &Path,
     default: Duration,
     made: Option<Made<'_>>,
+    stop: Option<Stop<'_>>,
 ) -> Option<Trouble> {
     let limit = hook.timeout().unwrap_or(default);
     let (program, arguments) = hook.run().split_first()?;
     let Some(program) = program_to_start(program) else {
+        return Some(Trouble::NotStarted(
+            std::io::Error::from(std::io::ErrorKind::NotFound).to_string(),
+        ));
+    };
+    // `program_to_start` gives the person's own path, which has a separator, or an absolute path
+    // from the lookup, so a bare name is refused here only if that changes.
+    let Some(resolved) = bravebot_sandbox::programs::Resolved::named_by_person(program) else {
         return Some(Trouble::NotStarted(
             std::io::Error::from(std::io::ErrorKind::NotFound).to_string(),
         ));
@@ -825,7 +1028,7 @@ fn run(
     // named bare or by a path (SANDBOX-30).
     let withheld = bravebot_config::scrub::withheld();
     let mut command = bravebot_sandbox::programs::start(
-        &bravebot_sandbox::programs::Resolved::named_by_person(program),
+        &resolved,
         bravebot_sandbox::programs::Inherits::Without(&withheld),
         bravebot_sandbox::programs::SearchPath::Reduced,
         // A hook is a command the person wrote for themselves (SANDBOX-30).
@@ -879,24 +1082,36 @@ fn run(
             Err(problem) => return Some(Trouble::Ended(problem.to_string())),
             Ok(None) => {}
         }
+        // The person's own key. Read the same way the limit is, and ending the hook the same way,
+        // so the programs it started end with it. Nothing is said about it: a stop the person asked
+        // for is not the hook failing.
+        if stop.is_some_and(|stopped| stopped()) {
+            end(&mut child);
+            return None;
+        }
         if started.elapsed() >= limit {
-            // The group first. The child has not been waited for, so its number still names its
-            // group and cannot belong to anything else.
-            #[cfg(unix)]
-            if let Some(group) = i32::try_from(child.id())
-                .ok()
-                .and_then(rustix::process::Pid::from_raw)
-            {
-                rustix::process::kill_process_group(group, rustix::process::Signal::KILL).ok();
-            }
-            let _ = child.kill();
-            // Reaped rather than left. The turn goes on for as long as the session does, and a
-            // hook firing every round would otherwise leave one zombie per round behind it.
-            let _ = child.wait();
+            end(&mut child);
             return Some(Trouble::Stopped(limit));
         }
         std::thread::sleep(TICK);
     }
+}
+
+/// End a hook that is still running, with every program it started, and reap it.
+fn end(child: &mut std::process::Child) {
+    // The group first. The child has not been waited for, so its number still names its group and
+    // cannot belong to anything else.
+    #[cfg(unix)]
+    if let Some(group) = i32::try_from(child.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        rustix::process::kill_process_group(group, rustix::process::Signal::KILL).ok();
+    }
+    let _ = child.kill();
+    // Reaped rather than left. The turn goes on for as long as the session does, and a hook firing
+    // every round would otherwise leave one zombie per round behind it.
+    let _ = child.wait();
 }
 
 #[cfg(test)]

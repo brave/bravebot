@@ -88,8 +88,11 @@ trusting one decides: untrusted over undecided over trusted, whichever sorts fir
 does not undo a distrust recorded for `Docs`. A decision about one spelling replaces only that
 spelling's rule, since some volumes can hold `claß.md` and `class.md` apart. A trust under `claß.md`
 therefore leaves `class.md` undecided, while a refusal of either name is read for the other. Where the working
-directory's volume keeps the spellings apart, or cannot be asked, a rule about `Docs` decides nothing
-about `docs`.
+directory's volume keeps the spellings apart, a rule about `Docs` decides nothing about `docs`.
+Where the volume cannot be asked, it is read as one that might fold, for what withholds trust: a
+distrust, an undecided boundary and the reservation that refuses a second writer all reach both
+spellings, so a file untrusted as `.env` is untrusted as `.ENV` and a second write under `.ENV` is
+refused. A trust still compares bytes there, so trusting `Docs` decides nothing about `docs`.
 
 **A refusal reaches every spelling Unicode makes one name.** An accented name can be written as a
 letter followed by a combining accent mark or as one precomposed letter. Unicode treats the two as
@@ -200,7 +203,7 @@ same way, and so do the line a call about a file draws in the transcript, the li
 wrote, read or changed, and the startup notes about an allow rule a checkout proposed. A search for a
 pattern is drawn as written. The question is
 asked once per path per turn, and only where the read is quarantined, except that a yes given after the
-file changed while you were answering is thrown away and the next read of it asks again. Declining leaves the file as it
+file may have changed while you were answering is thrown away and the next read of it asks again. Declining leaves the file as it
 was and the turn carries on with a reference.
 
 The startup trust question an editor, the desktop window or the mobile app shows draws the directory and
@@ -238,7 +241,10 @@ over a string the planner chose rather than one you typed.
 **A yes is not spent if the file may have changed while you were asked.** If the file changed, or a
 `run` line started while the question was open, the yes is thrown away, the file stays quarantined
 and the read says so. A program can rewrite files its line does not name, so the text you read in the
-preview may no longer be what the file holds.
+preview may no longer be what the file holds. Where the permission mode vouches in your place, nobody
+read a preview, so only a change to the file throws the vouch away, and a `run` line that started
+meanwhile does not. Where a change does throw it away, the read says that the mode answered and
+nobody was asked.
 
 ### `/add-dir`
 
@@ -366,6 +372,13 @@ line itself wins, as it would in a shell. A session with no directory of its own
 program finds the name absent rather than pointing somewhere that is not there. The planner is told
 the same path at the same point, since a variable nothing knows to read is a variable nothing reads.
 `$TMPDIR` for such a program stays whatever it was.
+
+A delegate is given a directory of its own inside the session's, named from its number, made as it
+starts and removed when it ends, and `BRAVEBOT_SCRATCH_DIR` for the programs it runs holds that
+one, so delegates started together do not overwrite each other's files. Where one cannot be made the
+delegate keeps the session's, and says so to the model. Reach is unchanged: a delegate can still
+name the directory of another delegate by its path, and a stage of a delegate writes the session's
+directory as any stage does.
 
 The reason this exists is that the alternatives are worse. A file in the project is one a build, a
 test run, a `git add -A` and a reviewer each have to deal with, and one somebody has to remember to
@@ -551,10 +564,13 @@ All of these are deliberate.
   the same tree, such as a macOS firmlink or a Linux bind mount. Opening a second path to a tree
   that is already open is refused, so that last case is a pair that became two paths after both were
   open. So content written as untrusted through one name is read back as untrusted under the others.
+  The same lookup covers `read_git` (a repository's `.git`, its working tree for a status, and each
+  path an answer showed), a rewind and a `/hunks` put back. A file whose other names are not all
+  found is not compared or written by `/hunks`.
   That lookup stops at the search cap and at a directory it cannot list, and the file is then read
-  as untrusted. It is not made on Windows, so there a hard link or a second path to a tree is still
-  two rules, and content written as untrusted through one name is read back as trusted under the
-  other. Spellings that differ only in punctuation or letter case are a single rule. If a tree holds
+  as untrusted. It is not made on Windows, so there a hard link, a second path to a tree or a
+  directory junction is still two rules, and content written as untrusted through one name is read
+  back as trusted under the other. Spellings that differ only in punctuation or letter case are a single rule. If a tree holds
   a link to somewhere else inside itself, that is a tree to say no to.
 
 - **Confinement is settled before an operation runs, not while it runs.** Where a path lands is worked

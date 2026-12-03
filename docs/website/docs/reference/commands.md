@@ -44,7 +44,7 @@ A line beginning with `/` is acted on by the interface itself, in place of being
 | `/detach` | | Leave a background session you attached to, leaving it running |
 | `/forget-trust` | | Stop remembering that this directory is trusted, so later sessions here ask |
 | `/reach` | `[<where> -- <command>]` | Remember a directory or credential for a command, or list and remove them |
-| `/sandbox` | `[<mode>]` | Show the sandbox mode, or change it |
+| `/sandbox` | `[<mode>]` | Choose the sandbox mode from a list, or name one to change it |
 | `/loop` | `[[interval] <prompt> \| stop [n]]` | Send a prompt again and again, say what is repeating, or stop it |
 | `/after` | `<delay> <prompt>` | Send a prompt once, after a delay |
 | `/goal` | `[<condition> \| clear]` | Keep working until a condition you set is judged met |
@@ -553,8 +553,11 @@ same file and decides later `git` commands that reach that owner.
 
 ## `/sandbox [strict | read-only | workspace-write | off]`
 
-Bare, it says the sandbox mode programs `run` starts are held to and what chose it: the default, a
-settings file, the managed file, `--sandbox`, or an earlier `/sandbox`. With a word it sets the mode
+Bare, it opens a list of the four modes with the one in force marked and the cursor on it. Up and
+Down move the cursor and Enter sets the mode, as typing the word does, with the same reply; a click
+on a row works as in the other pickers, and Escape leaves the mode as it was. It opens at the prompt
+and while a turn runs. The Sandbox row of the info panel opens the same list when clicked, and
+`/status` and `bravebot doctor` say what chose the mode in force. With a word it sets the mode
 for the rest of the session. Typed while a turn runs with nothing waiting, a mode is set at once,
 `off` included, and the turn running uses it for each program it starts from then on and tells the
 model the mode changed. A program already started keeps the profile it started under, and so does a
@@ -591,6 +594,10 @@ the delay has already passed. The
 rest of the line is sent unchanged, as a prompt, when the delay is up and the session is idle. It
 takes the place of a loop, so `/loop stop`, Ctrl-C, `/clear` and leaving end it, `/loop` says what is
 pending, and it is not kept in the session record.
+
+The desktop window takes `/after` and `/loop` in its composer. There the loop row on the composer
+counts down to the next tick, each tick is a row in the transcript, Stop ends every loop, and
+closing the chat ends them too. A new chat leaves the loops of the one before it running.
 
 ## `/loop [interval] <prompt>`
 
@@ -705,6 +712,13 @@ Keeps the session working until a condition you wrote is judged met. When a turn
 is put to a judge, and where it is not met yet the work goes back for another turn with the reason.
 
 A one-shot run takes the same condition with [`--goal`](cli.md#--goal-condition).
+
+`/goal` is available in the desktop app too, typed in a chat's composer. While a check runs, the
+working row says so, and each verdict is then a row in the transcript. A turn the goal sends back is
+drawn as an automatic turn rather than as your message, with the words it sent under Details. The
+context panel's Overview shows the condition, rounds left, how long the goal has been running and
+the tokens spent. The stop button and Escape take the goal off while a check is out, as Escape does in the
+terminal. Closing or deleting the chat ends its goal, and setting a goal ends the chat's watches.
 
 ```
 /goal cargo test exits 0 and the diff is committed
@@ -905,27 +919,31 @@ model.
 ## `/panel`
 
 Shows or hides the info panel on the right of the screen, as Ctrl-X does. The panel holds the
-session's name, directory and branch, the goal, how full the context is with the cache figures, and
+session's name, branch and id, the directory it works out of, the goal, how full the context is with the cache figures, and
 the plan. It needs a terminal at least 100 columns wide, and says so on a narrower one. Whether it is
 open is kept for the next session. [Telling sessions apart](../using/sessions.md#telling-sessions-apart)
 has the rest. [`/sidebar`](#sidebar) chooses which sections it draws.
 
 ## `/sidebar`
 
-Opens a checklist titled `info panel` with a row for each section of the info panel: Session, Model,
-Goal, Pull requests, Issues, Context, Language servers, MCP servers, Files and Plan. A row reads
+Opens a checklist titled `info panel` with a row for each section of the info panel: Session, Worktree, Model,
+Sandbox, Goal, Pull requests, Issues, Context, Language servers, MCP servers, Files and Plan. A row reads
 `[x]` while the panel draws the section and `[ ]` while it is turned off. Up and Down, or `j` and
 `k`, move the cursor, Space or Enter turns the row under it on or off, and a click on a row does the
 same in one press. The panel follows each change as it is made. Escape closes the checklist and keeps
 what you changed. It works at the prompt and while a turn runs, and the turn is not touched.
 
 The choice is kept in `~/.bravebot/sidebar` and applies to every session. A section the file does not
-name is on, so a section added later is on. A file with a line that is not a section's name leaves
+name is on, so a section added later is on: a file written before Worktree existed leaves it on. A file with a line that is not a section's name leaves
 every section on. With every section off, the panel is still drawn with its last row, the one that
 names the key that hides it. While Context is off, the context reading and the cache hit rate stay on
 the hint line under the box, as they do where the panel is not drawn. `/sidebar` does not open the
 panel, so with the panel closed a change shows the next time it is opened. Nothing typed after the
 word is used: `/sidebar` followed by words is sent as a prompt.
+
+## `/redraw`
+
+Repairs a terminal that was cleared or reset from outside bravebot, for example by a shortcut of the terminal emulator. Such a terminal can stay blank where nothing has changed, because bravebot redraws only what changed and nothing tells it the screen was lost. `/redraw` gives the terminal's modes back (the alternate screen, mouse, pasting, focus and keyboard reporting), asks for them again, and draws the whole screen. It sends nothing to the model, spends no tokens and starts no turn. It takes no argument: `/redraw` followed by words is a prompt. Typed while a turn runs, it is carried out at once.
 
 ## `/diff`
 
@@ -1155,8 +1173,9 @@ read** means the path is a link, is reached through one, or is not a file. Other
 nothing is kept there yet, or that a file is.
 
 The command shows paths and standings and never the file's bytes, so it reads nothing from a memory
-and has nothing to show of one that is withheld. Open the file yourself to read it. The word takes
-no argument: `/memory` followed by words is a prompt.
+and has nothing to show of one that is withheld. Open the file yourself to read it. In a session
+started in your home directory, definitions that ask for a memory keep none, and `/memory` names
+them in one line. The word takes no argument: `/memory` followed by words is a prompt.
 
 It also lists the rule files you keep, each with its path and line count, and each fact in scope with
 its key, whether it is for this project or every project, who asked for it, its label, the date it
@@ -1375,8 +1394,7 @@ what the session met in the order it was first met. A session that has met none 
 
 A session meets an item when you type a full GitHub address in a line you send, when you
 open it with `--issue` or `--pr`, when the model's own `run`, `fetch_url` or `download_url` call names
-it (`gh pr view 12 --repo owner/repo`, an address, `Closes https://github.com/owner/repo/issues/12` in a commit message), and
-when a file you vouched for names it. Nothing a program printed, a web page said or the model wrote in
+it (`gh pr view 12 --repo owner/repo`, an address, `Closes https://github.com/owner/repo/issues/12` in a commit message). Nothing a program printed, a web page said, a file the model read (including one you vouched for) or the model wrote in
 a reply is read, so an address in the output of `gh pr view` is not listed, and an issue the model
 creates with `gh issue create` is listed once a later line or call names its number. An address is listed as the issue or pull request itself, with anything after its number dropped, and the word `owner/repo#12` is not read. A bare `#12` names
 no repository and is read only after `gh pr`, `gh issue` or a word such as `Closes`, in the repository of
@@ -1552,6 +1570,15 @@ still writing is not in the file, and neither is a prompt waiting behind the tur
 is working on is marked `**Outcome:** still running when exported`. Without a path the file takes the
 session's default name, which an export after the turn then finds taken, so give that one a path of
 its own.
+
+The file holds what the model was given, and nothing that was shown on the screen alone. Later turns
+can read the file like any other file in the directory, so words the model never saw are left out of
+it. A call is written with its target as the model named it (a quarantined file stays a reference and
+its name is not written), a patch hunk is written by its number and no file name, and a task list is
+written as the model wrote it. What a `!!` command printed, the rows of a command you stopped, and
+the answer a `/manifest` run showed you are each replaced by one sentence saying it was shown on the
+screen and how many lines it had. A file you previewed is written as a preview with no name and no
+lines. The lines you typed are written as you typed them.
 
 ## `/copy [n | block [n] | text [n]]`
 

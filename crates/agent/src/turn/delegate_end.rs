@@ -10,6 +10,7 @@ use std::time::Duration;
 use bravebot_core::delegate::{DelegateId, Finish};
 use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
+use bravebot_i18n::t;
 
 use super::{TOOL_BUDGET_SPENT, TurnError, Worked, Working};
 use crate::outcome::Category;
@@ -28,19 +29,41 @@ pub(super) fn finish_of<T>(
         (Ok(_), Some((took, rounds))) => Finish::Answered { took, rounds },
         (Err(error), Some((took, rounds))) => match error.ending() {
             crate::outcome::Ending::Stopped { .. } => Finish::Stopped { took, rounds },
-            ending => Finish::Failed {
-                took,
-                rounds,
-                why: ending
-                    .diagnosis()
-                    .map_or("internal", |diagnosis| diagnosis.category.name()),
-            },
+            ending => {
+                let diagnosis = ending.diagnosis();
+                Finish::Failed {
+                    took,
+                    rounds,
+                    why: diagnosis.map_or("internal", |diagnosis| diagnosis.category.name()),
+                    // Which part of the request ended, as the network layer chose it from the kind
+                    // of error the transport raised. Said to the planner and the person, and left
+                    // out of the trail (TRACE-8).
+                    cause: diagnosis
+                        .and_then(|diagnosis| diagnosis.cause)
+                        .map(crate::outcome::TransportCause::name),
+                }
+            }
         },
     }
 }
 
+/// The cause a [`Finish::Failed`] names, read back from its fixed name.
+fn cause_named(name: &str) -> Option<crate::outcome::TransportCause> {
+    use crate::outcome::TransportCause;
+    [
+        TransportCause::Connection,
+        TransportCause::Begin,
+        TransportCause::IdleGap,
+    ]
+    .into_iter()
+    .find(|cause| cause.name() == name)
+}
+
 /// The three sentences around a delegate's report: the person's note, the driver's account of a
 /// stop, and the planner's account of a limit.
+///
+/// The first value is read by the person and is looked up in the catalog (LOCALE-1). The other two
+/// are read by the planner and stay in the source.
 ///
 /// Two counts the driver already holds: the rounds this delegate made, and the bound its spec
 /// fixed before it started. Nothing here reads the report, so the comparison is between
@@ -52,18 +75,13 @@ pub(super) fn answered_sentences(
     bound: usize,
     stop_honoured: bool,
 ) -> (String, String, String) {
-    let tally = tools::tally(rounds, "round", "rounds");
     let reached = rounds >= bound;
+    // One lookup per sentence with a name written here (LOCALE-2). The catalog's language counts
+    // the rounds (LOCALE-5).
     let note = match (stop_honoured, reached) {
-        (true, _) => format!(
-            "the person stopped a {kind} delegate after {tally} and it answered with \
-             what it had"
-        ),
-        (false, true) => format!(
-            "a {kind} delegate reached its limit of {tally} and answered with what it \
-             had, so it may not be finished"
-        ),
-        (false, false) => format!("a {kind} delegate answered after {tally}"),
+        (true, _) => t!(delegate_answered_stopped, kind = kind, rounds = rounds),
+        (false, true) => t!(delegate_answered_at_limit, kind = kind, rounds = rounds),
+        (false, false) => t!(delegate_answered, kind = kind, rounds = rounds),
     };
     // Said before the report, in the driver's own words, as whose work a report is
     // is (DELEGATE-14). The report keeps the label its own context earned.
@@ -85,8 +103,9 @@ pub(super) fn answered_sentences(
     (note, stopped, bound_text)
 }
 
-/// What a spent token budget adds beside a delegate's report: a clause for the person's note and
-/// a sentence for the planner, both empty where the delegate carried no budget or stayed under it.
+/// What a spent token budget adds beside a delegate's report: a clause for the person's note, read
+/// from the catalog (LOCALE-1), and a sentence for the planner, which stays in the source. Both
+/// are empty where the delegate carried no budget or stayed under it.
 ///
 /// Two counts the driver holds: the budget its spec fixed and the tokens its backend reported,
 /// never a report's bytes (DELEGATE-29). `answered` says whether there is a report to sit beside:
@@ -101,11 +120,11 @@ pub(super) fn budget_sentences(
     };
     match answered {
         true => (
-            format!("it spent its budget of {budget} tokens, so it may not be finished"),
+            t!(delegate_budget_answered, budget = budget),
             format!(" It spent its budget of {budget} tokens and may not be finished."),
         ),
         false => (
-            format!("having spent its budget of {budget} tokens"),
+            t!(delegate_budget_spent, budget = budget),
             format!(
                 " It had spent its budget of {budget} tokens, so the same task will not get \
                  further."
@@ -115,12 +134,17 @@ pub(super) fn budget_sentences(
 }
 
 /// The person's note and the planner's message for a delegate that ended without answering.
+///
+/// The first value is read by the person and is looked up in the catalog (LOCALE-1). The second is
+/// read by the planner and stays in the source: a translation must not change what the model is
+/// told, so no `t!` is written in `cause_text`, `bound_text` or the body built from them.
 pub(super) fn unfinished_account(
     finish: &Finish,
     ran: Option<(Duration, usize)>,
     bound: usize,
     id: DelegateId,
 ) -> (String, String) {
+    use crate::outcome::TransportCause;
     // The same comparison the answering arm makes, on the same two driver-held counts.
     // A delegate that spent its whole budget and then failed to answer is the common
     // way the bound is reached rather than a corner of it, and the planner told only
@@ -137,8 +161,14 @@ pub(super) fn unfinished_account(
     // A delegate whose requests met a limit, an outage, a silence or a reply that stopped
     // meets it again when the same delegate is started again, and the planner told only that
     // it did not finish starts another (DELEGATE-26). The sentence is chosen from the closed
-    // category name the trail records, so no word of the failure reaches the planner
-    // (BACKEND-37).
+    // category name the trail records and the closed name of which part of the request ended,
+    // so no word of the failure reaches the planner (BACKEND-37).
+    let cause = match finish {
+        Finish::Failed {
+            cause: Some(cause), ..
+        } => cause_named(cause),
+        _ => None,
+    };
     let cause_text = match finish {
         Finish::Failed { why, .. } if *why == Category::RateLimited.name() => {
             " It ended because the service asked for fewer requests (rate-limited), so \
@@ -148,11 +178,44 @@ pub(super) fn unfinished_account(
             " It ended because the service could not answer (unavailable), so starting the \
              same delegate again meets the same limit."
         }
+        // A connection that could not be made is not helped by smaller replies, so the task is
+        // not said to need splitting.
+        Finish::Failed { why, .. }
+            if *why == Category::Transport.name() && cause == Some(TransportCause::Connection) =>
+        {
+            " It ended because the connection to the service could not be made or failed \
+             (transport), and the service sent no refusal. Starting the same delegate again may \
+             meet the same failed connection."
+        }
+        Finish::Failed { why, .. }
+            if *why == Category::Transport.name() && cause == Some(TransportCause::Begin) =>
+        {
+            " It ended because the service's reply did not begin within the time it was given \
+             (transport), and the service sent no refusal. Starting the same delegate again on \
+             the same task may meet the same silence. Split the task so that each delegate \
+             makes smaller replies or writes."
+        }
+        Finish::Failed { why, .. }
+            if *why == Category::Transport.name() && cause == Some(TransportCause::IdleGap) =>
+        {
+            " It ended because the service's reply went quiet for longer than the gap allowed \
+             (transport), and the service sent no refusal. Starting the same delegate again on \
+             the same task may meet the same silence. Split the task so that each delegate \
+             makes smaller replies or writes."
+        }
         Finish::Failed { why, .. } if *why == Category::Transport.name() => {
             " It ended because a request to the service did not get through or went quiet \
              (transport), and the service sent no refusal. Starting the same delegate again \
              on the same task may meet the same silence. Split the task so that each delegate \
              makes smaller replies or writes."
+        }
+        Finish::Failed { why, .. }
+            if *why == Category::Incomplete.name() && cause == Some(TransportCause::IdleGap) =>
+        {
+            " It ended because the service's reply began and then went quiet for longer than the \
+             gap allowed (incomplete), and the service sent no refusal. Starting the same \
+             delegate again on the same task may stop the same way. Split the task so that each \
+             delegate makes smaller replies or writes."
         }
         Finish::Failed { why, .. } if *why == Category::Incomplete.name() => {
             " It ended because the service's reply stopped before it was finished \
@@ -162,17 +225,25 @@ pub(super) fn unfinished_account(
         }
         _ => "",
     };
-    // The same fixed name the trail records, and never the error's own text.
-    let note = match finish {
-        Finish::Failed { why, .. } => format!("the delegate could not finish ({why})"),
-        Finish::Stopped { .. } => "the delegate was stopped".to_string(),
-        _ => "the delegate could not finish".to_string(),
+    // The person's note is read from the catalog (LOCALE-1), one lookup per sentence with a name
+    // written here (LOCALE-2). It carries the same fixed name the trail records, and never the
+    // error's own text, with which part of the request ended where the driver knows it.
+    let note = match (finish, cause) {
+        (Finish::Failed { why, .. }, Some(cause)) => {
+            let part = match cause {
+                TransportCause::Connection => t!(delegate_cause_connection),
+                TransportCause::Begin => t!(delegate_cause_begin),
+                TransportCause::IdleGap => t!(delegate_cause_idle_gap),
+            };
+            t!(delegate_unfinished_why_cause, why = *why, cause = part)
+        }
+        (Finish::Failed { why, .. }, None) => t!(delegate_unfinished_why, why = *why),
+        (Finish::Stopped { .. }, _) => t!(delegate_stopped).to_string(),
+        _ => t!(delegate_unfinished).to_string(),
     };
+    // The catalog's language counts the rounds, so the plural is its own (LOCALE-5).
     let note = match reached {
-        true => format!(
-            "{note}, having spent its limit of {}",
-            tools::tally(bound, "round", "rounds")
-        ),
+        true => t!(delegate_unfinished_at_limit, note = note, rounds = bound),
         false => note,
     };
     let body =
@@ -180,10 +251,76 @@ pub(super) fn unfinished_account(
     (note, body)
 }
 
+/// What the person's note reads between its own words and a clause that follows after a comma, in
+/// the catalog's own punctuation (LOCALE-1).
+pub(super) fn joined_by_comma(note: String, clause: &str) -> String {
+    t!(delegate_note_comma, note = note, clause = clause)
+}
+
+/// What the person's note reads between its own words and a clause that follows after a
+/// semicolon, in the catalog's own punctuation and spacing (LOCALE-1).
+pub(super) fn joined_by_semicolon(note: String, clause: &str) -> String {
+    t!(delegate_note_semicolon, note = note, clause = clause)
+}
+
+/// What a kept checkout's note says about bringing its files back, naming `apply_checkout` only
+/// where the collecting turn's own list holds it (TOOL-6): the tool is never offered to a
+/// delegate (it is in `NEVER_DELEGATED`), so a turn that is itself a delegate collecting another
+/// delegate's kept checkout must not be told to call a tool it does not have. Where the list
+/// lacks it, the clause says only where the files are, so the person still knows, by another way.
+fn apply_checkout_clause(beside: tools::Beside, id: &str, path: &std::path::Path) -> String {
+    match (
+        beside.holds(tools::Named::ApplyCheckout),
+        beside.loadable(tools::Named::ApplyCheckout),
+    ) {
+        (true, _) => format!(
+            " apply_checkout with checkout \"{id}\" brings the files it names back into the \
+             working directory, asking the person about each."
+        ),
+        // Held back for `load_tool` (TOOL-8): the one situation the tool is for, so the route is
+        // named with the load step.
+        (false, true) => format!(
+            " Call load_tool with the name apply_checkout to load it. apply_checkout with checkout \
+             \"{id}\" then brings the files it names back into the working directory, asking the \
+             person about each."
+        ),
+        (false, false) => format!(
+            " The files it holds stay at {} until the person brings them back another way.",
+            path.display()
+        ),
+    }
+}
+
+/// What the person's note says of a checkout that was kept: its number, and its size where it was
+/// measured, as a lower bound where not every directory could be read.
+fn kept_mark(id: &str, size: Option<crate::git::checkout::Size>) -> String {
+    match size {
+        Some(size) if size.whole => t!(
+            delegate_checkout_kept_size_mark,
+            id = id,
+            size = size.said()
+        ),
+        Some(size) => t!(
+            delegate_checkout_kept_size_partial_mark,
+            id = id,
+            size = size.said()
+        ),
+        None => t!(delegate_checkout_kept_mark, id = id),
+    }
+}
+
 /// What the planner is told about a delegate's checkout, and the clause the person's note gains.
+///
+/// The first value is read by the planner and stays in the source. The second is read by the
+/// person and is looked up in the catalog (LOCALE-1).
+///
+/// `beside` is the collecting turn's own tool list: `apply_checkout` is never offered to a
+/// delegate, so a turn that is itself a delegate collecting another delegate's kept checkout is
+/// not told to call it (TOOL-6). Where the list lacks it, the note says only where the files are.
 pub(super) fn checkout_account(
     retired: crate::workspace::Retired,
     checkout: &crate::workspace::CheckoutInfo,
+    beside: tools::Beside,
 ) -> (String, String) {
     use crate::workspace::Retired;
     match retired {
@@ -192,61 +329,114 @@ pub(super) fn checkout_account(
                 "Its checkout {} was removed, since nothing was done in it.",
                 checkout.id()
             ),
-            "its checkout was removed".to_string(),
+            t!(delegate_checkout_removed_mark).to_string(),
         ),
         // The size is the person's alone. It is a measure of files programs wrote, and the
         // planner decides nothing by it.
         Retired::Kept => (
             format!(
                 "Its checkout {} of commit {} was kept at {}, since something was done in \
-                 it. {} apply_checkout with checkout \"{}\" brings the files it names \
-                 back into the working directory, asking the person about each.",
+                 it. {}{}",
                 checkout.id(),
                 checkout.commit(),
                 checkout.path().display(),
                 crate::delegate::checkout_candidates(&checkout.candidates()),
-                checkout.id()
+                apply_checkout_clause(beside, checkout.id(), checkout.path()),
             ),
-            match checkout.size() {
-                Some(size) => format!(
-                    "its checkout {} was kept, taking {} on disk",
-                    checkout.id(),
-                    size.spelled()
-                ),
-                None => format!("its checkout {} was kept", checkout.id()),
-            },
+            kept_mark(checkout.id(), checkout.size()),
         ),
         Retired::Stuck => stuck_checkout(checkout.id(), checkout.commit(), checkout.path()),
     }
 }
 
 /// What the delegate did, for the person's note and the planner's message: how many calls ran a
-/// program and how many changed a file, and where (GROUND-2, GROUND-3).
+/// program and how many changed a file, and where (GROUND-2, GROUND-3). The writes are said to be
+/// in the project, or in its own checkout where it worked in one, and a count of the writes that
+/// landed in the session's own directory follows where there were any.
 ///
-/// Fixed words and two counts the driver holds. No path, no command and no word of a report, so
+/// The first value is read by the person and is looked up in the catalog (LOCALE-1), each count
+/// in the plural of the catalog's language (LOCALE-5). The second is read by the planner and stays
+/// in the source.
+///
+/// Fixed words and three counts the driver holds. No path, no command and no word of a report, so
 /// a delegate cannot speak to the planner through them (GROUND-6).
-pub(super) fn work_sentences(work: crate::outcome::Work, in_checkout: bool) -> (String, String) {
+pub(super) fn work_sentences(
+    work: crate::outcome::Work,
+    session_writes: usize,
+    in_checkout: bool,
+) -> (String, String) {
     let did = format!(
-        "ran {} and made {}{}",
+        "ran {} and made {} {}{}",
         tools::tally(work.commands, "command", "commands"),
         tools::tally(work.writes, "write", "writes"),
         match in_checkout {
-            true => " in its own checkout",
-            false => "",
+            true => "in its own checkout",
+            false => "in the project",
+        },
+        match session_writes {
+            0 => String::new(),
+            count => format!(" and {count} in the session directory"),
         }
     );
-    (format!("it {did}"), format!(" It {did}."))
+    let place = match in_checkout {
+        true => t!(delegate_work_in_checkout),
+        false => t!(delegate_work_in_project),
+    };
+    let seen = t!(
+        delegate_work,
+        commands = t!(delegate_work_commands, count = work.commands),
+        writes = t!(delegate_work_writes, count = work.writes),
+        place = place
+    );
+    let seen = match session_writes {
+        0 => seen,
+        session => t!(delegate_work_and_session, work = seen, session = session),
+    };
+    (seen, format!(" It {did}."))
+}
+
+/// A length of time in whole minutes, rounded down: `under a minute`, `1 minute`, `7 minutes`.
+///
+/// Coarse on purpose. A delegate chooses how long it runs, so the figure the planner reads is the
+/// least precise one that still serves an estimate (DELEGATE-9). The words are fixed source text,
+/// never the catalog's, since a translation must not change what the model is told.
+pub(super) fn whole_minutes(took: Duration) -> String {
+    match took.as_secs() / 60 {
+        0 => "under a minute".to_string(),
+        minutes => tools::tally(
+            usize::try_from(minutes).unwrap_or(usize::MAX),
+            "minute",
+            "minutes",
+        ),
+    }
+}
+
+/// What the planner is told of time beside a finished delegate: how long it ran, where the driver
+/// holds that, and how long the turn has run since the prompt (DELEGATE-9).
+///
+/// Two durations the driver measured with its own monotonic clock, said in whole minutes in fixed
+/// words. Nothing here reads a report, a path or a command, and nothing branches on either figure
+/// (LABEL-5). A delegate whose thread was lost has no duration to say, and the turn's is still
+/// said.
+pub(super) fn time_sentences(delegate_took: Option<Duration>, turn_ran: Duration) -> String {
+    let took = delegate_took.map_or_else(String::new, |took| {
+        format!(" It ran for {}.", whole_minutes(took))
+    });
+    format!(
+        "{took} The turn has run for {} since the prompt.",
+        whole_minutes(turn_ran)
+    )
 }
 
 /// What is said of a checkout nothing was done in that could not be removed: where it is and the
-/// commit it holds, for the planner, and the fact alone for the person.
+/// commit it holds, for the planner, and the fact alone, from the catalog, for the person.
 fn stuck_checkout(id: &str, commit: &str, path: &std::path::Path) -> (String, String) {
     (
         format!(
             "Its checkout {id} of commit {commit} could not be removed and is at {}.",
             path.display()
         ),
-        "its checkout could not be removed".to_string(),
+        t!(delegate_checkout_stuck_mark).to_string(),
     )
 }
 
@@ -276,8 +466,9 @@ pub(super) struct Joined {
     pub finish: Finish,
     /// What its own backend reported it spent.
     pub tokens: u64,
-    /// What it did, and whether it did it in a checkout of its own, where it came back at all.
-    pub work: Option<(crate::outcome::Work, bool)>,
+    /// What it did, how many of its writes landed in the session's own directory, and whether it
+    /// did it in a checkout of its own, where it came back at all.
+    pub work: Option<(crate::outcome::Work, usize, bool)>,
     /// The checkout it worked in, and what retiring it did.
     pub retired: Option<(
         crate::workspace::Retired,
@@ -350,7 +541,11 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
                 Some(_) => {}
             }
             let ran = Some((ended.took, ended.rounds));
-            let work = Some((ended.worked.work, working.checkout.is_some()));
+            let work = Some((
+                ended.worked.work,
+                ended.worked.session_writes,
+                working.checkout.is_some(),
+            ));
             (ended.delegated, ran, partial, requests, blocked, work)
         }
         // A thread that panicked is a delegate that stopped, which is all anybody can be
@@ -432,10 +627,115 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
 
 #[cfg(test)]
 mod tests {
-    use super::{stuck_checkout, unfinished_account, work_sentences};
+    use super::{
+        apply_checkout_clause, stuck_checkout, time_sentences, unfinished_account, whole_minutes,
+        work_sentences,
+    };
+    use crate::tools::{Beside, Named};
     use bravebot_core::delegate::{DelegateId, Finish};
     use std::path::Path;
     use std::time::Duration;
+
+    /// TOOL-6. A kept checkout's note names `apply_checkout` only where the collecting turn's own
+    /// list holds it, since a delegate cannot call the tool and a sentence may not name a
+    /// tool the turn reading it does not have. Where the list lacks it, the clause says only
+    /// where the files are, which is still true and still useful without naming a tool to fetch
+    /// them with.
+    #[test]
+    fn the_apply_checkout_clause_names_the_tool_only_where_the_list_holds_it() {
+        let path = Path::new("/tmp/checkout-c3");
+        let holding = Beside::every();
+        let named = apply_checkout_clause(holding, "c3", path);
+        assert!(
+            named.contains("apply_checkout with checkout \"c3\" brings the files it names back"),
+            "{named}"
+        );
+
+        let without = holding.without(Named::ApplyCheckout);
+        let unnamed = apply_checkout_clause(without, "c3", path);
+        assert!(
+            !unnamed.contains("apply_checkout"),
+            "named a tool the list does not hold: {unnamed}"
+        );
+        assert!(
+            unnamed.contains("/tmp/checkout-c3") && unnamed.contains("another way"),
+            "{unnamed}"
+        );
+
+        // TOOL-8: held back for `load_tool`, the clause names the load step and then the tool.
+        let loadable = without.with_loadable(&["apply_checkout".to_string()]);
+        let through_the_loader = apply_checkout_clause(loadable, "c3", path);
+        assert!(
+            through_the_loader.contains("Call load_tool with the name apply_checkout")
+                && through_the_loader.contains("apply_checkout with checkout \"c3\""),
+            "a held-back apply_checkout was not named through load_tool: {through_the_loader}"
+        );
+        // A list holding the tool is not told to load it.
+        assert_eq!(
+            apply_checkout_clause(
+                holding.with_loadable(&["apply_checkout".to_string()]),
+                "c3",
+                path
+            ),
+            named
+        );
+    }
+
+    /// DELEGATE-9. A duration is said in whole minutes rounded down, `under a minute` below the
+    /// first, and `1 minute` in the singular.
+    ///
+    /// The faults this rejects: rounding up (59 seconds read as 1 minute), `0 minutes` for a short
+    /// run, `1 minutes`, the figure kept in seconds or in fractions of a minute, and a minute
+    /// boundary read one second early.
+    #[test]
+    fn a_duration_is_said_in_whole_minutes_rounded_down() {
+        for (seconds, said) in [
+            (0, "under a minute"),
+            (59, "under a minute"),
+            (60, "1 minute"),
+            (119, "1 minute"),
+            (120, "2 minutes"),
+            (7 * 60 + 41, "7 minutes"),
+            (125 * 60, "125 minutes"),
+        ] {
+            assert_eq!(
+                whole_minutes(Duration::from_secs(seconds)),
+                said,
+                "{seconds} seconds"
+            );
+        }
+        // Milliseconds below a whole second never round a minute up.
+        assert_eq!(
+            whole_minutes(Duration::from_millis(59_999)),
+            "under a minute"
+        );
+    }
+
+    /// DELEGATE-9. The sentences beside a finished delegate hold its own minutes where its run came
+    /// back, and the turn's minutes whatever happened to the delegate, in fixed words with no other
+    /// text.
+    ///
+    /// The faults this rejects: the turn's minutes left out, the delegate's minutes said for a
+    /// delegate whose thread was lost and has no duration (it would read as `under a minute`), the
+    /// two figures swapped, and a sentence that holds more than the two figures.
+    #[test]
+    fn the_time_sentences_hold_the_delegates_minutes_only_where_it_has_a_duration() {
+        assert_eq!(
+            time_sentences(
+                Some(Duration::from_secs(3 * 60 + 5)),
+                Duration::from_secs(9 * 60)
+            ),
+            " It ran for 3 minutes. The turn has run for 9 minutes since the prompt."
+        );
+        assert_eq!(
+            time_sentences(Some(Duration::from_secs(10)), Duration::from_secs(61)),
+            " It ran for under a minute. The turn has run for 1 minute since the prompt."
+        );
+        assert_eq!(
+            time_sentences(None, Duration::from_secs(4 * 60)),
+            " The turn has run for 4 minutes since the prompt."
+        );
+    }
 
     /// TRACE-8. The person's note names the cause of each ending that handed nothing back: the
     /// fixed name of a failure, a stop, and a loss. A stop must not read as a failure, nor a loss as
@@ -452,7 +752,8 @@ mod tests {
                 Finish::Failed {
                     took,
                     rounds: 4,
-                    why: "unavailable"
+                    why: "unavailable",
+                    cause: None,
                 },
                 spent(4),
                 9
@@ -470,7 +771,8 @@ mod tests {
                 Finish::Failed {
                     took,
                     rounds: 9,
-                    why: "transport"
+                    why: "transport",
+                    cause: None,
                 },
                 spent(9),
                 9
@@ -490,7 +792,12 @@ mod tests {
         let took = Duration::from_secs(3);
         let body = |why: &'static str, rounds, bound| {
             unfinished_account(
-                &Finish::Failed { took, rounds, why },
+                &Finish::Failed {
+                    took,
+                    rounds,
+                    why,
+                    cause: None,
+                },
                 Some((took, rounds)),
                 bound,
                 DelegateId::nth(1),
@@ -588,6 +895,463 @@ mod tests {
         );
     }
 
+    /// BACKEND-37, DELEGATE-26. A delegate whose request failed in transport is told to the planner
+    /// by which part of the request ended: a connection that could not be made is not told to split
+    /// the task, since smaller replies do not help it, and a reply that did not begin or went quiet
+    /// is. An incomplete reply that went quiet past the gap says so. The person's note names the
+    /// part beside the category. Each sentence is the driver's and none holds anything the service
+    /// sent.
+    ///
+    /// The faults this rejects: one sentence for every transport failure, the connection told to
+    /// split the task, the cause dropped from the person's note, and a cause name that is not one of
+    /// the three taken for one.
+    #[test]
+    fn the_planner_is_told_which_part_of_a_request_a_delegate_s_transport_failure_ended() {
+        let took = Duration::from_secs(3);
+        let account = |why: &'static str, cause: Option<&'static str>| {
+            unfinished_account(
+                &Finish::Failed {
+                    took,
+                    rounds: 2,
+                    why,
+                    cause,
+                },
+                Some((took, 2)),
+                9,
+                DelegateId::nth(1),
+            )
+        };
+        let head = format!(
+            "{} The delegate d1 did not finish.",
+            super::TOOL_BUDGET_SPENT
+        );
+
+        let (note, body) = account("transport", Some("connection"));
+        assert_eq!(
+            body,
+            format!(
+                "{head} It ended because the connection to the service could not be made or \
+                 failed (transport), and the service sent no refusal. Starting the same delegate \
+                 again may meet the same failed connection."
+            )
+        );
+        assert!(!body.contains("Split the task"), "{body}");
+        assert_eq!(
+            note,
+            "the delegate could not finish (transport: the connection failed)"
+        );
+
+        let (note, body) = account("transport", Some("idle-gap"));
+        assert_eq!(
+            body,
+            format!(
+                "{head} It ended because the service's reply went quiet for longer than the gap \
+                 allowed (transport), and the service sent no refusal. Starting the same delegate \
+                 again on the same task may meet the same silence. Split the task so that each \
+                 delegate makes smaller replies or writes."
+            )
+        );
+        assert_eq!(
+            note,
+            "the delegate could not finish (transport: the reply went quiet)"
+        );
+
+        let (note, body) = account("transport", Some("begin"));
+        assert!(
+            body.contains("reply did not begin within the time it was given (transport)"),
+            "{body}"
+        );
+        assert!(body.contains("Split the task"), "{body}");
+        assert_eq!(
+            note,
+            "the delegate could not finish (transport: the reply did not begin)"
+        );
+
+        let (note, body) = account("incomplete", Some("idle-gap"));
+        assert!(
+            body.contains(
+                "reply began and then went quiet for longer than the gap allowed (incomplete)"
+            ),
+            "{body}"
+        );
+        assert_eq!(
+            note,
+            "the delegate could not finish (incomplete: the reply went quiet)"
+        );
+
+        // A cause name outside the three is no cause, and the sentence is the category's alone.
+        let (note, body) = account("transport", Some("idle"));
+        assert_eq!(body, account("transport", None).1);
+        assert_eq!(note, "the delegate could not finish (transport)");
+    }
+
+    /// TRACE-8, DELEGATE-26. How a delegate's run ended carries which part of the request a
+    /// transport failure ended, as the fixed name of the cause the network layer chose, and no cause
+    /// for a failure that has none.
+    ///
+    /// The fault this rejects: the cause dropped between the turn's error and the record of how
+    /// the delegate ended, which leaves the planner's sentence the category's alone.
+    #[test]
+    fn how_a_delegate_ended_carries_the_cause_of_a_transport_failure() {
+        use crate::backend::BackendError;
+        use bravebot_aichat::ChatError;
+        let took = Duration::from_secs(1);
+        let failed = |cause| {
+            let error = super::TurnError::Chat(BackendError::from(ChatError::Egress(
+                bravebot_net::EgressError::Transport {
+                    url: "https://example.invalid".to_string(),
+                    detail: "PRIVATE-DETAIL".to_string(),
+                    transient: true,
+                    cause: Some(cause),
+                },
+            )));
+            super::finish_of::<()>(&Err(error), Some((took, 2)))
+        };
+        for (cause, name) in [
+            (bravebot_net::TransportCause::Connection, "connection"),
+            (bravebot_net::TransportCause::Begin, "begin"),
+            (bravebot_net::TransportCause::IdleGap, "idle-gap"),
+        ] {
+            assert_eq!(
+                failed(cause),
+                Finish::Failed {
+                    took,
+                    rounds: 2,
+                    why: "transport",
+                    cause: Some(name),
+                }
+            );
+        }
+        let refused = super::TurnError::Chat(BackendError::from(ChatError::NoContent));
+        assert_eq!(
+            super::finish_of::<()>(&Err(refused), Some((took, 2))),
+            Finish::Failed {
+                took,
+                rounds: 2,
+                why: "undecodable",
+                cause: None,
+            }
+        );
+    }
+
+    /// Runs the calling test again in a process that chose French before it asked for anything, and
+    /// returns false in the process that called it, once that run has passed. The catalog is chosen
+    /// once per process (LOCALE-7), so a test that reads a catalog other than the reference needs a
+    /// process of its own. A run that executed no test fails, so a filter that matches nothing is
+    /// not a pass.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn in_french(test: &str) -> bool {
+        const CHILD: &str = "FRENCH_CHILD_OF_THE_DELEGATE_NOTE";
+        if std::env::var_os(CHILD).is_none() {
+            let name = module_path!()
+                .split_once("::")
+                .map_or("", |(_, path)| path)
+                .to_string()
+                + "::"
+                + test;
+            // nosemgrep: rust.lang.security.current-exe.current-exe
+            let child = std::process::Command::new(std::env::current_exe().expect("a test binary"))
+                .args(["--exact", &name, "--test-threads=1", "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .expect("the test binary starts");
+            let report = String::from_utf8_lossy(&child.stdout).into_owned()
+                + &String::from_utf8_lossy(&child.stderr);
+            assert!(
+                report.contains("1 passed"),
+                "the child ran nothing: {report}"
+            );
+            assert!(child.status.success(), "{report}");
+            return false;
+        }
+        bravebot_i18n::init(bravebot_i18n::resolve("fr"));
+        assert_eq!(
+            bravebot_i18n::locale().tag(),
+            "fr",
+            "the child chose no catalog"
+        );
+        true
+    }
+
+    /// LOCALE-1, LOCALE-5, LOCALE-7. The person's note for a delegate that did not finish is read
+    /// from the chosen catalog, and the planner's message beside it is the same in every language.
+    ///
+    /// The faults this rejects: the note kept as a source literal (it would read as English), the
+    /// category or the cause phrase dropped or left in English, the round count left out or formed
+    /// by English's plural (French counts 0 as singular, so `0 tour` is the form and `0 tours` the
+    /// fault; `1 tours` and `9 tour` likewise), the limit clause missing from an ending that has a
+    /// cause, one that was stopped, or one that left no record, and the planner's message taken
+    /// from the catalog.
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+    fn the_note_for_a_delegate_that_did_not_finish_is_said_in_the_chosen_catalog() {
+        let took = Duration::from_secs(3);
+        let failed = |why: &'static str, cause: Option<&'static str>, rounds| Finish::Failed {
+            took,
+            rounds,
+            why,
+            cause,
+        };
+        let note = |finish: Finish, ran, bound| {
+            unfinished_account(&finish, ran, bound, DelegateId::nth(1))
+        };
+        let planner_in_english = [
+            note(failed("unavailable", None, 9), Some((took, 9)), 9).1,
+            note(Finish::Lost, None, 9).1,
+            note(
+                failed("transport", Some("connection"), 2),
+                Some((took, 2)),
+                2,
+            )
+            .1,
+            note(Finish::Stopped { took, rounds: 1 }, Some((took, 1)), 1).1,
+        ];
+        if !in_french("the_note_for_a_delegate_that_did_not_finish_is_said_in_the_chosen_catalog") {
+            return;
+        }
+
+        assert_eq!(
+            note(
+                failed("transport", Some("connection"), 2),
+                Some((took, 2)),
+                9
+            )
+            .0,
+            "le delegue n'a pas pu terminer (transport : la connexion a echoue)"
+        );
+        assert_eq!(
+            note(failed("transport", Some("begin"), 2), Some((took, 2)), 9).0,
+            "le delegue n'a pas pu terminer (transport : la reponse n'a pas commence)"
+        );
+        assert_eq!(
+            note(
+                failed("incomplete", Some("idle-gap"), 2),
+                Some((took, 2)),
+                9
+            )
+            .0,
+            "le delegue n'a pas pu terminer (incomplete : la reponse s'est tue)"
+        );
+        assert_eq!(
+            note(failed("unavailable", None, 4), Some((took, 4)), 9).0,
+            "le delegue n'a pas pu terminer (unavailable)"
+        );
+        assert_eq!(
+            note(Finish::Stopped { took, rounds: 4 }, Some((took, 4)), 9).0,
+            "le delegue a ete arrete"
+        );
+        assert_eq!(
+            note(Finish::Lost, None, 9).0,
+            "le delegue n'a pas pu terminer"
+        );
+        // The limit is counted by the catalog's own plural: a singular and a plural, and French
+        // counts none as singular where English does not.
+        assert_eq!(
+            note(failed("unavailable", None, 9), Some((took, 9)), 9).0,
+            "le delegue n'a pas pu terminer (unavailable), apres avoir atteint sa limite de 9 tours"
+        );
+        assert_eq!(
+            note(failed("unavailable", None, 1), Some((took, 1)), 1).0,
+            "le delegue n'a pas pu terminer (unavailable), apres avoir atteint sa limite de 1 tour"
+        );
+        assert_eq!(
+            note(failed("unavailable", None, 0), Some((took, 0)), 0).0,
+            "le delegue n'a pas pu terminer (unavailable), apres avoir atteint sa limite de 0 tour"
+        );
+        // The limit follows every kind of ending, each of which builds its own sentence first.
+        assert_eq!(
+            note(
+                failed("transport", Some("connection"), 2),
+                Some((took, 2)),
+                2
+            )
+            .0,
+            "le delegue n'a pas pu terminer (transport : la connexion a echoue), apres avoir \
+             atteint sa limite de 2 tours"
+        );
+        assert_eq!(
+            note(Finish::Stopped { took, rounds: 1 }, Some((took, 1)), 1).0,
+            "le delegue a ete arrete, apres avoir atteint sa limite de 1 tour"
+        );
+        assert_eq!(
+            note(Finish::Lost, Some((took, 0)), 0).0,
+            "le delegue n'a pas pu terminer, apres avoir atteint sa limite de 0 tour"
+        );
+
+        // What the planner reads is the same in French as in the reference.
+        assert_eq!(
+            note(failed("unavailable", None, 9), Some((took, 9)), 9).1,
+            planner_in_english[0]
+        );
+        assert_eq!(note(Finish::Lost, None, 9).1, planner_in_english[1]);
+        assert_eq!(
+            note(
+                failed("transport", Some("connection"), 2),
+                Some((took, 2)),
+                2
+            )
+            .1,
+            planner_in_english[2]
+        );
+        assert_eq!(
+            note(Finish::Stopped { took, rounds: 1 }, Some((took, 1)), 1).1,
+            planner_in_english[3]
+        );
+    }
+
+    /// LOCALE-1, LOCALE-5. The rest of the note a person reads under a delegate that ended, for one
+    /// that answered and one that did not, is read from the chosen catalog, and the sentences the
+    /// planner reads beside them are the same in every language.
+    ///
+    /// The faults this rejects: a sentence kept as a source literal (it reads as English under
+    /// French), a count formed by English's plural (`0 commandes`, `0 tours` and `0 ecritures` where
+    /// French counts none as singular, and `1 tours` or `2 tour` for the others), the words that
+    /// mark a lower bound or the session directory left in English, a joiner left as English
+    /// punctuation (French spaces a semicolon), and a planner sentence taken from the catalog.
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+    fn the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog() {
+        use super::{
+            answered_sentences, budget_sentences, joined_by_comma, joined_by_semicolon, kept_mark,
+        };
+        use crate::git::checkout::Size;
+        let id = DelegateId::nth(2);
+        let work = |commands, writes| crate::outcome::Work {
+            writes,
+            commands,
+            ran_after_last_write: false,
+            last_command_failed: false,
+        };
+        let english = (
+            answered_sentences("review", id, 3, 3, false),
+            answered_sentences("review", id, 3, 3, true),
+            budget_sentences(Some(1000), 1000, true),
+            budget_sentences(Some(1000), 1000, false),
+            work_sentences(work(2, 3), 1, false),
+            stuck_checkout("c4", "0123", Path::new("/state/c4")),
+        );
+        if !in_french("the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog") {
+            return;
+        }
+
+        // A delegate that answered. French counts none as singular, so 0 and 1 are `tour`.
+        let said =
+            |rounds, bound, stopped| answered_sentences("review", id, rounds, bound, stopped);
+        assert_eq!(
+            said(0, 3, false).0,
+            "un delegue review a repondu apres 0 tour"
+        );
+        assert_eq!(
+            said(1, 3, false).0,
+            "un delegue review a repondu apres 1 tour"
+        );
+        assert_eq!(
+            said(2, 3, false).0,
+            "un delegue review a repondu apres 2 tours"
+        );
+        assert_eq!(
+            said(3, 3, false).0,
+            "un delegue review a atteint sa limite de 3 tours et a repondu avec ce qu'il avait, \
+             il n'a donc peut-etre pas termine"
+        );
+        assert_eq!(
+            said(1, 1, false).0,
+            "un delegue review a atteint sa limite de 1 tour et a repondu avec ce qu'il avait, \
+             il n'a donc peut-etre pas termine"
+        );
+        assert_eq!(
+            said(0, 0, false).0,
+            "un delegue review a atteint sa limite de 0 tour et a repondu avec ce qu'il avait, \
+             il n'a donc peut-etre pas termine"
+        );
+        assert_eq!(
+            said(0, 3, true).0,
+            "vous avez arrete un delegue review apres 0 tour et il a repondu avec ce qu'il avait"
+        );
+        assert_eq!(
+            said(1, 3, true).0,
+            "vous avez arrete un delegue review apres 1 tour et il a repondu avec ce qu'il avait"
+        );
+        assert_eq!(
+            said(3, 3, true).0,
+            "vous avez arrete un delegue review apres 3 tours et il a repondu avec ce qu'il avait"
+        );
+        assert_eq!(said(3, 3, false).1, english.0.1);
+        assert_eq!(said(3, 3, false).2, english.0.2);
+        assert_eq!(said(3, 3, true).1, english.1.1);
+
+        // The token budget, for a delegate that answered and one that did not.
+        assert_eq!(
+            budget_sentences(Some(1000), 1000, true).0,
+            "il a depense son budget de 1000 jetons, il n'a donc peut-etre pas termine"
+        );
+        assert_eq!(
+            budget_sentences(Some(1000), 1000, false).0,
+            "apres avoir depense son budget de 1000 jetons"
+        );
+        assert_eq!(budget_sentences(Some(1000), 999, false).0, "");
+        assert_eq!(budget_sentences(Some(1000), 1000, true).1, english.2.1);
+        assert_eq!(budget_sentences(Some(1000), 1000, false).1, english.3.1);
+
+        // What it did: each count by the catalog's plural, the place, and the session directory.
+        assert_eq!(
+            work_sentences(work(0, 0), 0, false).0,
+            "il a lance 0 commande et fait 0 ecriture dans le projet"
+        );
+        assert_eq!(
+            work_sentences(work(1, 1), 0, true).0,
+            "il a lance 1 commande et fait 1 ecriture dans sa propre copie de travail"
+        );
+        assert_eq!(
+            work_sentences(work(2, 3), 0, false).0,
+            "il a lance 2 commandes et fait 3 ecritures dans le projet"
+        );
+        assert_eq!(
+            work_sentences(work(0, 2), 1, false).0,
+            "il a lance 0 commande et fait 2 ecritures dans le projet et 1 dans le repertoire de \
+             la session"
+        );
+        assert_eq!(
+            work_sentences(work(2, 3), 1, false).1,
+            english.4.1,
+            "the planner's sentence is the reference's"
+        );
+
+        // What became of its checkout: kept (with a size, a lower bound and none), and stuck.
+        let megabyte = 1 << 20;
+        let whole = |bytes| Some(Size { bytes, whole: true });
+        assert_eq!(
+            kept_mark("c1", whole(5 * megabyte + 300 * 1024)),
+            "sa copie de travail c1 a ete gardee, elle occupe 5,3 Mo sur le disque"
+        );
+        assert_eq!(
+            kept_mark("c1", whole(4097)),
+            "sa copie de travail c1 a ete gardee, elle occupe 5 Ko sur le disque"
+        );
+        assert_eq!(
+            kept_mark(
+                "c1",
+                Some(Size {
+                    bytes: 5 * megabyte + 300 * 1024,
+                    whole: false
+                })
+            ),
+            "sa copie de travail c1 a ete gardee, elle occupe au moins 5,3 Mo sur le disque"
+        );
+        assert_eq!(kept_mark("c1", None), "sa copie de travail c1 a ete gardee");
+        let (told, mark) = stuck_checkout("c4", "0123", Path::new("/state/c4"));
+        assert_eq!(mark, "sa copie de travail n'a pas pu etre supprimee");
+        assert_eq!(told, english.5.0);
+
+        // The parts are joined in the catalog's own punctuation.
+        assert_eq!(joined_by_comma("a".to_string(), "b"), "a, b");
+        assert_eq!(
+            joined_by_semicolon("a".to_string(), "b"),
+            "a ; b",
+            "French spaces a semicolon"
+        );
+    }
+
     /// GROUND-2, GROUND-3. A delegate that worked in a checkout of its own is said to have, since
     /// its writes there are not in the working directory.
     #[test]
@@ -599,16 +1363,46 @@ mod tests {
             last_command_failed: false,
         };
         assert_eq!(
-            work_sentences(work, true),
+            work_sentences(work, 0, true),
             (
                 "it ran 1 command and made 3 writes in its own checkout".to_string(),
                 " It ran 1 command and made 3 writes in its own checkout.".to_string()
             )
         );
         assert_eq!(
-            work_sentences(work, false).1,
-            " It ran 1 command and made 3 writes."
+            work_sentences(work, 0, false).1,
+            " It ran 1 command and made 3 writes in the project."
         );
+    }
+
+    /// GROUND-2. Writes in the session's own directory are said after the project's, as a number
+    /// and nothing else, and said in a checkout as well. Nothing is added where there were none.
+    ///
+    /// Rejects a figure folded into the project's writes (the first number would be 4), a clause
+    /// that is always present (the zero case would carry it), and one dropped in a checkout.
+    #[test]
+    fn writes_in_the_session_directory_are_said_apart_from_the_projects() {
+        let work = crate::outcome::Work {
+            writes: 0,
+            commands: 1,
+            ran_after_last_write: true,
+            last_command_failed: false,
+        };
+        assert_eq!(
+            work_sentences(work, 1, false),
+            (
+                "it ran 1 command and made 0 writes in the project and 1 in the session directory"
+                    .to_string(),
+                " It ran 1 command and made 0 writes in the project and 1 in the session directory."
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            work_sentences(work, 3, true).1,
+            " It ran 1 command and made 0 writes in its own checkout and 3 in the session \
+             directory."
+        );
+        assert!(!work_sentences(work, 0, false).1.contains("session"));
     }
 
     /// CHECKOUT-18. A checkout that could not be removed is reported with its number, the commit it

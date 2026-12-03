@@ -2241,6 +2241,160 @@ fn a_reply_as_openai_sends_it_reports_its_cache_figures_whole_and_streamed() {
     }
 }
 
+/// BACKEND-31: a gateway that states DeepSeek's two top-level counts and none of the standard
+/// ones, whole and streamed. The usage figures are synthetic, not observed from a service. A client
+/// that read only `prompt_tokens_details` would report a prompt of zero and no cache figure, and the
+/// call's recorded usage is read by a second reader that has to take the same shape.
+#[test]
+fn a_reply_stating_deepseeks_cache_counts_reports_them_whole_and_streamed() {
+    let usage =
+        r#"{"completion_tokens":1,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}"#;
+    for streaming in [false, true] {
+        let attempt = if streaming {
+            let mut frames: Vec<String> = openai_chat::stream_chunks("deepseek-chat", usage)
+                .iter()
+                .map(|payload| frame(payload))
+                .collect();
+            frames.push(frame("[DONE]"));
+            Attempt::Frames(frames)
+        } else {
+            Attempt::Json(openai_chat::whole_reply("deepseek-chat", usage))
+        };
+        let (endpoint, _received) = serve_attempts(vec![attempt]);
+        let config = config_for(&endpoint);
+        let egress = Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing(),
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            &mut sink,
+        )
+        .unwrap();
+        let request = ChatRequest::new("deepseek-chat", vec![Message::user("hi")]);
+        let mut client = AichatClient::new(&config, &egress);
+
+        let completion = if streaming {
+            client.complete_streaming(&mut policy, &request, |_| {})
+        } else {
+            client.complete(&mut policy, &request)
+        }
+        .map_err(|e| format!("streaming={streaming}: {e:?}"))
+        .unwrap();
+
+        let context = format!("streaming={streaming}");
+        assert_eq!(completion.usage.prompt_tokens, 100, "{context}");
+        assert_eq!(completion.context_tokens, 100, "{context}");
+        assert_eq!(completion.usage.completion_tokens, 1, "{context}");
+        assert_eq!(completion.usage.cached.read_tokens, 80, "{context}");
+        assert_eq!(completion.usage.cached.written_tokens, 0, "{context}");
+        assert!(completion.usage.cached.stated, "{context}");
+
+        let recorded = client
+            .completed_usage()
+            .ok_or_else(|| format!("{context}: the call recorded no usage"))
+            .unwrap();
+        assert_eq!(recorded.prompt_tokens, 100, "{context}");
+        assert_eq!(recorded.cached.read_tokens, 80, "{context}");
+        assert!(recorded.cached.stated, "{context}");
+    }
+}
+
+/// BACKEND-31: a reply with no `prompt_tokens` is recorded for the call only where DeepSeek's hit and
+/// miss counts are both unsigned integers whose sum fits. A hit alone, a miss alone, a count that is
+/// not an unsigned integer and a sum past the largest unsigned 64-bit number leave the call with no
+/// recorded usage, and the reply is still returned with the figures its own reader gives. The usage
+/// figures are synthetic. A second reader that took a hit alone as a prompt of 80, a miss alone as
+/// a prompt of 20, a count read loosely, or a sum that wrapped or saturated would record usage the
+/// service did not state.
+#[test]
+fn a_reply_that_states_no_prompt_total_from_which_one_can_be_rebuilt_records_no_usage() {
+    // Each case is the usage object, then the prompt, the cache read and whether a cache figure was
+    // stated, as the reply's own reader reports them.
+    let cases = [
+        (
+            "a hit alone",
+            r#"{"completion_tokens":1,"prompt_cache_hit_tokens":80}"#,
+            0,
+            80,
+            true,
+        ),
+        (
+            "a miss alone",
+            r#"{"completion_tokens":1,"prompt_cache_miss_tokens":20}"#,
+            0,
+            0,
+            false,
+        ),
+        (
+            "a hit that is text",
+            r#"{"completion_tokens":1,"prompt_cache_hit_tokens":"80","prompt_cache_miss_tokens":20}"#,
+            0,
+            0,
+            false,
+        ),
+        (
+            "a miss that is negative",
+            r#"{"completion_tokens":1,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":-20}"#,
+            0,
+            80,
+            true,
+        ),
+        (
+            "a sum that does not fit",
+            r#"{"completion_tokens":1,"prompt_cache_hit_tokens":18446744073709551615,"prompt_cache_miss_tokens":2}"#,
+            0,
+            u64::MAX,
+            true,
+        ),
+    ];
+    for (name, usage, prompt, read, stated) in cases {
+        for streaming in [false, true] {
+            let attempt = if streaming {
+                let mut frames: Vec<String> = openai_chat::stream_chunks("deepseek-chat", usage)
+                    .iter()
+                    .map(|payload| frame(payload))
+                    .collect();
+                frames.push(frame("[DONE]"));
+                Attempt::Frames(frames)
+            } else {
+                Attempt::Json(openai_chat::whole_reply("deepseek-chat", usage))
+            };
+            let (endpoint, _received) = serve_attempts(vec![attempt]);
+            let config = config_for(&endpoint);
+            let egress = Egress::new();
+            let mut sink = RecordingSink::new();
+            let mut policy = Policy::begin(
+                routing(),
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([Capability::WebFetch]),
+                &mut sink,
+            )
+            .unwrap();
+            let request = ChatRequest::new("deepseek-chat", vec![Message::user("hi")]);
+            let mut client = AichatClient::new(&config, &egress);
+
+            let completion = if streaming {
+                client.complete_streaming(&mut policy, &request, |_| {})
+            } else {
+                client.complete(&mut policy, &request)
+            }
+            .map_err(|e| format!("{name}, streaming={streaming}: {e:?}"))
+            .unwrap();
+
+            let context = format!("{name}, streaming={streaming}");
+            assert_eq!(completion.usage.prompt_tokens, prompt, "{context}");
+            assert_eq!(completion.usage.cached.read_tokens, read, "{context}");
+            assert_eq!(completion.usage.cached.stated, stated, "{context}");
+            assert_eq!(
+                client.completed_usage(),
+                None,
+                "{context}: the call recorded usage"
+            );
+        }
+    }
+}
+
 /// The status a gateway refuses a field with is also the status a prompt too long for the model
 /// comes back as, so a request refused with the level gone too says nothing about the level.
 /// Concluding a refusal from one would withhold what somebody asked for, for the rest of the
@@ -4704,8 +4858,8 @@ fn a_gateway_stating_a_shorter_idle_gap_gives_up_on_a_quiet_reply_sooner() {
     let stated = gateway_stating(&endpoint, model, r#""maxRetries": 0, "idleTimeoutMs": 300"#);
     let (result, _) = asked_of(&stated, &config, &egress, model, true);
     assert!(
-        matches!(result, Err(ChatError::Incomplete)),
-        "a quiet reply was waited on past the stated 300 ms: {result:?}"
+        matches!(result, Err(ChatError::WentQuiet)),
+        "a quiet reply was waited on past the stated 300 ms, or not told as the gap: {result:?}"
     );
 }
 
@@ -5459,15 +5613,16 @@ fn an_anthropic_request_refused_on_its_contents_is_asked_again_without_what_nobo
 /// BACKEND-27: an `anthropic` entry that refused a breakpoint is not sent one again, and the record
 /// is kept against the service and the name the model goes out under.
 ///
-/// The request is refused until the level, the assumed ceiling and the breakpoints have each been
-/// given up, so the fourth is the first without a breakpoint and the one that answers. The next call
-/// to that service starts from it. Another service serving the same model name was never refused, so
-/// its first request is sent whole. The regressions it rejects are the breakpoints kept on the
-/// request that was asked again, a record that is never made or never read back, and a record kept
-/// against the model name alone.
+/// The request is refused until the level, the assumed ceiling, the default hour on the prompt's
+/// breakpoint and the breakpoints have each been given up, so the fifth is the first without a
+/// breakpoint and the one that answers. The next call to that service starts from it. Another
+/// service serving the same model name was never refused, so its first request is sent whole. The
+/// regressions it rejects are the breakpoints kept on the request that was asked again, a record
+/// that is never made or never read back, and a record kept against the model name alone.
 #[test]
 fn an_anthropic_entry_that_refused_a_breakpoint_is_not_sent_one_again_per_service() {
     let (endpoint, received) = serve_attempts(vec![
+        Attempt::Status(400),
         Attempt::Status(400),
         Attempt::Status(400),
         Attempt::Status(400),
@@ -5489,13 +5644,14 @@ fn an_anthropic_entry_that_refused_a_breakpoint_is_not_sent_one_again_per_servic
     let mut first = AnthropicClient::new(&config, &egress, &provider, slug, None);
     first
         .complete(&mut policy, &request)
-        .expect("the fourth request answered");
-    assert_eq!(first.attempts(), 4);
+        .expect("the fifth request answered");
+    assert_eq!(first.attempts(), 5);
     let bodies: Vec<serde_json::Value> = received.try_iter().map(|c| json_of(&c)).collect();
     assert_eq!(
         bodies.iter().map(carries_a_breakpoint).collect::<Vec<_>>(),
-        [true, true, true, false],
-        "the request asked again after the level and the ceiling went kept its breakpoints"
+        [true, true, true, true, false],
+        "the request asked again after the level, the ceiling and the lifetime went kept its \
+         breakpoints"
     );
 
     // The next call to the same service and model starts from what was refused.
@@ -5530,7 +5686,7 @@ fn an_anthropic_entry_that_refused_a_breakpoint_is_not_sent_one_again_per_servic
 /// Nothing is remembered from probes that all failed.
 #[test]
 fn a_probe_that_failed_as_well_leaves_what_was_known_alone() {
-    let (endpoint, received) = serve_attempts((0..8).map(|_| Attempt::Status(400)).collect());
+    let (endpoint, received) = serve_attempts((0..10).map(|_| Attempt::Status(400)).collect());
     let config = config_for(&endpoint);
     let provider = anthropic_at(&endpoint);
     let egress = Egress::new();
@@ -5545,10 +5701,11 @@ fn a_probe_that_failed_as_well_leaves_what_was_known_alone() {
     }
 
     let bodies: Vec<serde_json::Value> = received.try_iter().map(|c| json_of(&c)).collect();
-    // The first and the fifth are the first request of each call.
-    assert_eq!(bodies.len(), 8);
-    assert_eq!(bodies[0], bodies[4], "the second call started from a probe");
-    assert!(carries_a_breakpoint(&bodies[4]));
+    // The first and the sixth are the first request of each call: each call gives up the level,
+    // the ceiling, the lifetime and the breakpoints.
+    assert_eq!(bodies.len(), 10);
+    assert_eq!(bodies[0], bodies[5], "the second call started from a probe");
+    assert!(carries_a_breakpoint(&bodies[5]));
     assert!(bravebot_aichat::reads_effort(
         &provider.completion_url(),
         "claude-test"
@@ -5589,7 +5746,11 @@ fn an_assumed_ceiling_a_model_refuses_is_stepped_down_and_a_stated_one_never_is(
         "the cache was given up for a ceiling it had nothing to do with"
     );
 
-    let (endpoint, received) = serve_attempts(vec![Attempt::Status(400), Attempt::Status(400)]);
+    let (endpoint, received) = serve_attempts(vec![
+        Attempt::Status(400),
+        Attempt::Status(400),
+        Attempt::Status(400),
+    ]);
     let config = config_for(&endpoint);
     let provider = anthropic_with(
         &endpoint,
@@ -5606,10 +5767,11 @@ fn an_assumed_ceiling_a_model_refuses_is_stepped_down_and_a_stated_one_never_is(
         )
         .expect_err("the stated ceiling was refused");
     let bodies: Vec<serde_json::Value> = received.try_iter().map(|c| json_of(&c)).collect();
-    assert_eq!(client.attempts(), 2);
+    // The lifetime and the breakpoints are given up, and the ceiling never is.
+    assert_eq!(client.attempts(), 3);
     assert_eq!(
         bodies.iter().map(assumed).collect::<Vec<_>>(),
-        [64_000, 64_000]
+        [64_000, 64_000, 64_000]
     );
 }
 
@@ -6000,8 +6162,9 @@ fn an_anthropic_request_giving_up_its_conversation_is_sent_without_the_breakpoin
     let bodies: Vec<serde_json::Value> = received.try_iter().map(|c| json_of(&c)).collect();
     assert_eq!(bodies.len(), 2);
     let ephemeral = serde_json::json!({"type": "ephemeral"});
+    let hour = serde_json::json!({"type": "ephemeral", "ttl": "1h"});
     for body in &bodies {
-        assert_eq!(body["system"][0]["cache_control"], ephemeral, "{body}");
+        assert_eq!(body["system"][0]["cache_control"], hour, "{body}");
     }
     assert!(
         !carries_a_breakpoint(&serde_json::json!(bodies[0]["messages"])),
@@ -6064,6 +6227,353 @@ fn an_anthropic_refused_lifetime_is_given_up_before_the_breakpoints() {
     }
 }
 
+/// BACKEND-27: with no `promptCacheTtl`, an `anthropic` request asks for an hour on the breakpoints
+/// after the tools and on the system prompt, and for the service's default on the conversation's.
+/// A model that refuses that hour is asked again with every breakpoint kept and no lifetime on any,
+/// and the next call starts from that. Rejects a default that sends no lifetime, an hour on the
+/// conversation, a refusal of the default hour answered by giving up the breakpoints, and a refusal
+/// that is not remembered.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_anthropic_request_asks_an_hour_for_its_prefix_by_default_and_none_once_refused() {
+    let (endpoint, received) = serve_attempts(vec![
+        Attempt::Status(400),
+        Attempt::Json(MESSAGES_REPLY.into()),
+        Attempt::Json(MESSAGES_REPLY.into()),
+    ]);
+    let config = config_for(&endpoint);
+    assert_eq!(config.prompt_cache_ttl, None);
+    // A stated ceiling, so the lifetime is the first thing left to be refused.
+    let provider = anthropic_with(
+        &endpoint,
+        r#", "models": {"claude-default": {"limit": {"context": 200000, "output": 64000}}}"#,
+    );
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = open_policy(&mut sink);
+    let request = ChatRequest::new(
+        "anthropic/claude-default",
+        vec![Message::system("be brief"), Message::user("hello")],
+    )
+    .with_tools(reading_tool());
+
+    let mut client = AnthropicClient::new(&config, &egress, &provider, "claude-default", None);
+    client
+        .complete(&mut policy, &request)
+        .expect("the request without the lifetime answered");
+    assert_eq!(client.attempts(), 2);
+    let mut later = AnthropicClient::new(&config, &egress, &provider, "claude-default", None);
+    later
+        .complete(&mut policy, &request)
+        .expect("the remembered shape answered");
+    assert_eq!(later.attempts(), 1);
+
+    let bodies: Vec<serde_json::Value> = received.try_iter().map(|c| json_of(&c)).collect();
+    assert_eq!(bodies.len(), 3);
+    let hour = serde_json::json!({"type": "ephemeral", "ttl": "1h"});
+    let default = serde_json::json!({"type": "ephemeral"});
+    let marks = |body: &serde_json::Value| {
+        [
+            body["tools"][0]["cache_control"].clone(),
+            body["system"][0]["cache_control"].clone(),
+            body["messages"][0]["content"][0]["cache_control"].clone(),
+        ]
+    };
+    assert_eq!(
+        marks(&bodies[0]),
+        [hour.clone(), hour, default.clone()],
+        "{}",
+        bodies[0]
+    );
+    for refused in &bodies[1..] {
+        assert_eq!(
+            marks(refused),
+            [default.clone(), default.clone(), default.clone()],
+            "the refused hour was sent again or the breakpoints went with it: {refused}"
+        );
+    }
+}
+
+/// BACKEND-32: with no `promptCacheTtl`, a gateway is asked for an hour on the tools' and the system
+/// prompt's breakpoints and for nothing on the last thing the user said. A gateway that refuses the
+/// hour is asked again with the breakpoints and no lifetime, and is not asked for the hour again.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_gateway_is_asked_an_hour_for_its_prefix_by_default_and_none_once_refused() {
+    let model = "a-model-that-refuses-the-default-hour";
+    let reply = || {
+        Attempt::Frames(vec![
+            frame(r#"{"model":"served-model","choices":[{"delta":{"content":"hi"}}]}"#),
+            frame("[DONE]"),
+        ])
+    };
+    let (endpoint, received) = serve_attempts(vec![Attempt::Status(400), reply(), reply()]);
+    let config = config_for(&endpoint);
+    assert_eq!(config.prompt_cache_ttl, None);
+    let gateway = gateway_naming(&endpoint, model);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::WebFetch]),
+        &mut sink,
+    )
+    .expect("policy");
+    let request = ChatRequest::new(
+        model,
+        vec![Message::system("be brief"), Message::user("hello")],
+    )
+    .with_tools(reading_tool());
+
+    for turn in 0..2 {
+        AichatClient::new(&config, &egress)
+            .for_gateway(&gateway, model, None)
+            .complete_streaming(&mut policy, &request, |_| {})
+            .unwrap_or_else(|error| panic!("turn {turn} did not survive the refusal: {error:?}"));
+    }
+
+    let marks = |body: &str| {
+        let body: serde_json::Value = serde_json::from_str(body).expect("a JSON body");
+        [
+            body["tools"][0]["cache_control"].clone(),
+            body["messages"][0]["content"][0]["cache_control"].clone(),
+            body["messages"][1]["content"][0]["cache_control"].clone(),
+        ]
+    };
+    let hour = serde_json::json!({"type": "ephemeral", "ttl": "1h"});
+    let default = serde_json::json!({"type": "ephemeral"});
+    let first = received.recv().expect("a first request");
+    assert_eq!(
+        marks(&first.body),
+        [hour.clone(), hour, default.clone()],
+        "{}",
+        first.body
+    );
+    for name in ["second", "next turn's"] {
+        let sent = received.recv().expect("a later request");
+        assert_eq!(
+            marks(&sent.body),
+            [default.clone(), default.clone(), default.clone()],
+            "the {name} request was not the first one without its lifetime: {}",
+            sent.body
+        );
+    }
+}
+
+/// The two requests of one turn: the first as the turn starts, and the second after the model asked
+/// to read a file, which adds that call and its result to the end and nothing before it. Two tools,
+/// so a reordered list shows.
+fn the_two_requests_of_a_turn(model: &str) -> (ChatRequest, ChatRequest) {
+    let tools = vec![
+        Tool::function(
+            "read_file",
+            "Read a file",
+            serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+        ),
+        Tool::function(
+            "write_file",
+            "Write a file",
+            serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+        ),
+    ];
+    let opening = vec![
+        Message::system("be brief, the project is bravebot"),
+        Message::user("read x"),
+    ];
+    let call = bravebot_aichat::protocol::ToolCallRequest {
+        id: "toolu_1".into(),
+        kind: "function".into(),
+        function: bravebot_aichat::protocol::ToolCallRequestFunction {
+            name: "read_file".into(),
+            arguments: r#"{"path":"x"}"#.into(),
+        },
+        extra_content: None,
+    };
+    let mut later = opening.clone();
+    later.push(Message::assistant_calling("", vec![call]));
+    later.push(Message::tool_result("toolu_1", "the contents of x"));
+    (
+        ChatRequest::new(model, opening).with_tools(tools.clone()),
+        ChatRequest::new(model, later).with_tools(tools),
+    )
+}
+
+/// A body without any `cache_control` mark, so what a mark was written on can be compared.
+fn without_marks(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.iter()
+                .filter(|(key, _)| key.as_str() != "cache_control")
+                .map(|(key, held)| (key.clone(), without_marks(held)))
+                .collect(),
+        ),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(without_marks).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// BACKEND-27 on the `anthropic` wire: the tool definitions and the system prompt of a turn's second
+/// request are the bytes of the first request's, with the same breakpoints and the default hour on
+/// them, so the second reads what the first wrote. The second adds the call and its result, moves
+/// the breakpoint on the end of the conversation onto the result, and changes nothing in front of
+/// it. The prefix runs tools, system, messages whatever order the JSON keys are written in, so each
+/// portion is compared as the bytes it was sent as. The wire has no incognito mode, and a request
+/// that gives its conversation up is the other shape, pinned above.
+///
+/// Rejects a system prompt that carries something that changes between requests of a turn (a
+/// timestamp, a counter, how many messages precede it), a tool list that is reordered or rebuilt
+/// between rounds, and a breakpoint that is missing from the second request or left on the
+/// first one's end of the conversation.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn both_requests_of_an_anthropic_turn_send_the_same_tools_and_prompt_with_the_same_marks() {
+    let (endpoint, received) = serve_attempts(vec![
+        Attempt::Json(MESSAGES_REPLY.into()),
+        Attempt::Json(MESSAGES_REPLY.into()),
+    ]);
+    let config = config_for(&endpoint);
+    assert_eq!(config.prompt_cache_ttl, None);
+    let provider = anthropic_at(&endpoint);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = open_policy(&mut sink);
+    let (first, second) = the_two_requests_of_a_turn("anthropic/claude-prefix");
+
+    for request in [&first, &second] {
+        AnthropicClient::new(&config, &egress, &provider, "claude-prefix", None)
+            .complete(&mut policy, request)
+            .expect("the reply was read");
+    }
+
+    let sent: Vec<Captured> = received.try_iter().collect();
+    assert_eq!(sent.len(), 2);
+    let (a, b) = (json_of(&sent[0]), json_of(&sent[1]));
+    for portion in ["tools", "system"] {
+        let bytes = a[portion].to_string();
+        assert_eq!(b[portion].to_string(), bytes, "the {portion} changed");
+        for request in &sent {
+            assert!(
+                request.body.contains(&bytes),
+                "the {portion} are not on the wire as one run of bytes: {}",
+                request.body
+            );
+        }
+    }
+
+    let hour = serde_json::json!({"type": "ephemeral", "ttl": "1h"});
+    let default = serde_json::json!({"type": "ephemeral"});
+    for body in [&a, &b] {
+        assert_eq!(body["tools"][0].get("cache_control"), None, "{body}");
+        assert_eq!(body["tools"][1]["cache_control"], hour, "{body}");
+        assert_eq!(body["system"][0]["cache_control"], hour, "{body}");
+        assert_eq!(
+            body.to_string().matches("cache_control").count(),
+            3,
+            "the tools, the prompt and the end of the conversation carry one each: {body}"
+        );
+    }
+
+    // The conversation: the first request's one turn, marked on its end, is the second's first turn
+    // without its mark, and the mark has moved onto the result the second adds.
+    let a_turns = a["messages"].as_array().expect("messages");
+    let b_turns = b["messages"].as_array().expect("messages");
+    assert_eq!(a_turns.len(), 1);
+    assert_eq!(b_turns.len(), 3, "{b}");
+    assert_eq!(a_turns[0]["content"][0]["cache_control"], default, "{a}");
+    assert_eq!(
+        without_marks(&a_turns[0]),
+        b_turns[0],
+        "the first turn changed or kept its mark"
+    );
+    assert_eq!(
+        b_turns[2]["content"][0]["cache_control"], default,
+        "the mark did not move to the end: {b}"
+    );
+}
+
+/// BACKEND-32 on a gateway wire: the tool definitions and the messages the first request sent are
+/// the bytes the second request starts with, the breakpoints and the default hour on the tools and
+/// the system prompt among them, and the second adds only the call and its result. The breakpoint
+/// of the last thing the user said stays where it was, because a result is not marked, so the whole
+/// first request is a prefix of the second. The wire has no incognito mode.
+///
+/// Rejects a system prompt that carries something that changes between requests of a turn (a
+/// timestamp, a counter), a tool list that is reordered or rebuilt between rounds, and a breakpoint
+/// dropped, moved or given another lifetime on the second request.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn both_requests_of_a_gateway_turn_send_the_same_tools_and_prompt_with_the_same_marks() {
+    let model = "a-model-whose-prefix-is-read-back";
+    let reply = || {
+        Attempt::Frames(vec![
+            frame(r#"{"model":"served-model","choices":[{"delta":{"content":"hi"}}]}"#),
+            frame("[DONE]"),
+        ])
+    };
+    let (endpoint, received) = serve_attempts(vec![reply(), reply()]);
+    let config = config_for(&endpoint);
+    assert_eq!(config.prompt_cache_ttl, None);
+    let gateway = gateway_naming(&endpoint, model);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = open_policy(&mut sink);
+    let (first, second) = the_two_requests_of_a_turn(model);
+
+    for request in [&first, &second] {
+        AichatClient::new(&config, &egress)
+            .for_gateway(&gateway, model, None)
+            .complete_streaming(&mut policy, request, |_| {})
+            .expect("the reply was read");
+    }
+
+    let sent: Vec<Captured> = received.try_iter().collect();
+    assert_eq!(sent.len(), 2);
+    let (a, b) = (json_of(&sent[0]), json_of(&sent[1]));
+    let tools = a["tools"].to_string();
+    assert_eq!(b["tools"].to_string(), tools, "the tools changed");
+    for request in &sent {
+        assert!(
+            request.body.contains(&tools),
+            "the tools are not on the wire as one run of bytes: {}",
+            request.body
+        );
+    }
+
+    // Everything the first request sent in its messages starts the second's, byte for byte.
+    let before = a["messages"].to_string();
+    let after = b["messages"].to_string();
+    assert!(
+        after.starts_with(before.trim_end_matches(']')),
+        "the first request's messages are not the start of the second's:\n{before}\n{after}"
+    );
+    assert_eq!(a["messages"].as_array().expect("messages").len(), 2);
+    assert_eq!(b["messages"].as_array().expect("messages").len(), 4);
+
+    let hour = serde_json::json!({"type": "ephemeral", "ttl": "1h"});
+    let default = serde_json::json!({"type": "ephemeral"});
+    for body in [&a, &b] {
+        assert_eq!(body["tools"][0].get("cache_control"), None, "{body}");
+        assert_eq!(body["tools"][1]["cache_control"], hour, "{body}");
+        assert_eq!(
+            body["messages"][0]["content"][0]["cache_control"], hour,
+            "{body}"
+        );
+        assert_eq!(
+            body["messages"][1]["content"][0]["cache_control"], default,
+            "{body}"
+        );
+        assert_eq!(
+            body.to_string().matches("cache_control").count(),
+            3,
+            "the tools, the prompt and the last user turn carry one each: {body}"
+        );
+    }
+}
+
 /// The ask for arguments as they are written is the last thing a refusal can be about, because
 /// giving it up costs a model every long argument written into a silence and giving up the ceiling
 /// or the cache does not. A request refused on its contents loses the ceiling, then the cache, then
@@ -6074,6 +6584,7 @@ fn an_anthropic_stream_refused_on_its_contents_gives_up_the_ask_for_arguments_la
     answered.extend(text_block(0, &["done"]));
     answered.extend(message_end("end_turn", 3));
     let (endpoint, received) = serve_attempts(vec![
+        Attempt::Status(400),
         Attempt::Status(400),
         Attempt::Status(400),
         Attempt::Status(400),
@@ -6093,13 +6604,15 @@ fn an_anthropic_stream_refused_on_its_contents_gives_up_the_ask_for_arguments_la
                 .with_tools(reading_tool()),
             |_| {},
         )
-        .expect("the fourth request answered");
-    assert_eq!(client.attempts(), 4);
+        .expect("the fifth request answered");
+    assert_eq!(client.attempts(), 5);
 
     let bodies: Vec<serde_json::Value> = received.try_iter().map(|c| json_of(&c)).collect();
+    // (a breakpoint, a lifetime on one, the ceiling, the ask for arguments as written)
     let shape = |body: &serde_json::Value| {
         (
             carries_a_breakpoint(body),
+            body.to_string().contains(r#""ttl""#),
             body["max_tokens"].as_u64().expect("a ceiling"),
             body["tools"][0].get("eager_input_streaming").is_some(),
         )
@@ -6107,10 +6620,11 @@ fn an_anthropic_stream_refused_on_its_contents_gives_up_the_ask_for_arguments_la
     assert_eq!(
         bodies.iter().map(shape).collect::<Vec<_>>(),
         [
-            (true, 32_000, true),
-            (true, 8_192, true),
-            (false, 8_192, true),
-            (false, 8_192, false),
+            (true, true, 32_000, true),
+            (true, true, 8_192, true),
+            (true, false, 8_192, true),
+            (false, false, 8_192, true),
+            (false, false, 8_192, false),
         ]
     );
 }

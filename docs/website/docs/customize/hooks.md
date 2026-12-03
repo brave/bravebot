@@ -51,7 +51,7 @@ Each entry names one moment in `on`:
 
 `turn-finished` fires even when the turn was cancelled or failed on its first request, because the
 commonest thing to attach to it is telling somebody who walked away, and a turn that died is exactly
-when they want telling.
+when they want telling. The cancel that ended the turn does not stop that hook.
 
 A `tool-finished` entry may add `"tool": "write_file"` to fire for calls of that name alone. An entry
 naming no tool fires for every call. A `tool` on any other moment is about a call that does
@@ -69,6 +69,14 @@ modification time differs from the last look, or when it appears or is deleted. 
 one window run it once, and it does not run again until 5 seconds after the last run ended. No turn
 starts and the model is told nothing. The command is told the moment and not the path, so one
 command for two files is two entries. Up to 8 entries are kept, and the looks end when you leave.
+
+A session in lines looks too, from the end of its startup questions until its input ends, while it
+waits for input and during turns. The desktop app, an editor over ACP and the local host look from
+a session's first turn until you close it. A relative `path` there is read against the directory that
+session opened in. Each session looks for itself, so two sessions that watch the same file run the
+hook twice for one change. A one-shot run and a session in the background look at no file. Only
+your own entries are watched outside the full-screen interface, so a plugin's `file-changed` entry
+fires in the full-screen interface alone.
 
 Two entries on one moment are two commands, run one after the other in the order the file lists them.
 A word this build does not fire declares no hook and leaves the rest of the file in force.
@@ -131,6 +139,11 @@ when you closed the session has ended. If a `session-started` hook cannot be sta
 says so. A `session-ended` hook that cannot be started has nowhere to say so, because the session is
 already closed.
 
+If a `file-changed` hook cannot be started or goes wrong, a session in lines writes it to standard
+error within a moment, and what is left when the input ends is written then. In the desktop app, an
+editor or the local host it is said with the end of the next turn. Anything still unsaid when you
+close the session is not said.
+
 ## Hooks from a plugin
 
 A [plugin](plugins.md) you installed may carry a hooks file, in the same format as `hooks.json`. Its
@@ -138,16 +151,20 @@ hooks are shown in full when you install the plugin, and none runs until you ans
 
 - The question is asked at the first moment the hook would fire, in a session you are watching. It
   names the plugin, the moment and the full program and arguments, and is asked at most once per
-  session.
-- `y` runs the hook and writes one line to `~/.bravebot/hooks-approved`. `n` records nothing, and the
-  question comes again in a later session.
+  session. A character in the plugin's name or in a word that draws as nothing, such as a
+  right-to-left override or a zero-width space, is written out as `‹U+XXXX›`, and a sentence above
+  the words says how many were written out. The hook starts with the words as they are.
+- `y`, or **Allow and save** on the desktop app's card, runs the hook and writes one line to
+  `~/.bravebot/hooks-approved`, which the terminal and the app both read. A no records nothing, and
+  the question comes again in a later session.
 - No permission mode answers it, `--dangerously-skip-permissions` included.
-- Where nobody can be asked, no plugin hook fires: a one-shot run, the desktop app, an editor over
-  ACP and the local host. `--safe` reads none.
-- `turn-started`, `turn-finished`, `checkout-made`, `tool-finished` and `compacted` ask and fire.
-  `session-started` does in the full-screen interface and in lines, and `file-changed` in the
-  full-screen interface only. `prompt-shown` and `session-ended` fire only a hook you already
-  answered yes to, and neither asks.
+- Where nobody can be asked, no plugin hook fires: a one-shot run, an editor over ACP and the local
+  host. `--safe` reads none.
+- `session-started`, `turn-started`, `turn-finished`, `checkout-made`, `tool-finished` and
+  `compacted` ask and fire in the full-screen interface, in lines and in the desktop app. The desktop
+  app asks about a `session-started` hook when you send the first message, and the turn waits for
+  your answer. `file-changed` asks and fires in the full-screen interface only. `prompt-shown` and
+  `session-ended` fire only a hook you already answered yes to, and neither asks.
 - Before a plugin hook fires, the plugin's folder is hashed again. If it no longer matches what was
   installed, the hook is stopped, no question is put, and a notice names the plugin once per session.
 
@@ -252,6 +269,22 @@ While a hook runs, the status line says so, naming the moment and the program, f
 `Running hook: cargo (tool-finished)`. It disappears when the hook ends and leaves nothing behind in
 the transcript. It never shows anything the hook printed.
 
+## When you cancel
+
+Cancelling the turn ends a hook that is running, with every program it started, for these moments:
+`turn-started`, `tool-finished`, `prompt-shown`, `checkout-made` and `compacted`, including the one
+`/compact` fires. No later hook of that moment is started, and nothing is reported about the hook
+you stopped, since you asked for it. If the turn is already cancelled when a hook would start, it
+does not start.
+
+Stopping one delegate on its own ends that delegate's running `checkout-made` hook the same way and
+leaves the turn and the other delegates going. The checkout is kept, as one a hook ran in is, so you
+can remove it with `/checkouts remove`.
+
+Cancelling does not stop `turn-finished`, which fires after a cancel so that it can tell you the
+turn is over, nor `session-started`, `session-ended` or `file-changed`, which belong to the
+interface and not to a turn. Each of those runs until it ends or reaches its time limit.
+
 ## When one goes wrong
 
 A hook that could not be started, that ended badly, or that was still running when its time ran out
@@ -270,11 +303,16 @@ since you mistyped its path.
 
 - **A plugin hook only on `session-ended` fires only after an earlier yes.** That moment never asks.
 - **A plugin's `file-changed` question waits while you have a draft in the input box.**
-- **The desktop app and ACP cannot approve a plugin hook,** so none runs there.
+- **An editor over ACP and the local host cannot approve a plugin hook,** so none runs there.
+- **The desktop app runs no plugin hook on `file-changed`.**
 
-- **`file-changed` fires in the full-screen interface alone.** A session in lines, a one-shot run, the
-  desktop app, an editor over ACP and the local host look at no file, so an entry for it fires nowhere
-  else.
+- **A one-shot run looks at no file.** A session in the background looks at none either, and a
+  plugin's `file-changed` entry fires in the full-screen interface alone.
+- **One change runs a hook once for each open session.** Each session looks for itself, so two
+  sessions in one app window, or in one directory, run the same hook twice for one change.
+- **A `file-changed` hook's trouble in the desktop app, an editor or the local host is said at the end
+  of the next turn or not at all.** At most 64 sentences are held, and later ones are dropped. What
+  is unsaid when you close the session, or after its last turn, is lost. A hook that must be known to have run writes a file.
 - **A command that writes the file it watches runs about every 5 seconds.** Only the gap between runs
   and your own command stop it.
 - **A change is noticed by looking.** A file written and put back to the same size and modification
@@ -284,11 +322,13 @@ since you mistyped its path.
   that wanted to act on one file it is the feature not being there.
 - **Nothing a hook prints is kept.** Debugging one means having it write a file.
 - **A hook runs while the turn waits.** Every hook is time added to the turn, up to 30 seconds each, or the `timeout` the entry sets, at most 600. A
-  `tool-finished` hook with no `tool` pays that on every call.
+  `tool-finished` hook with no `tool` pays that on every call. Cancelling ends a running hook for
+  most moments (see [When you cancel](#when-you-cancel)); `turn-finished`, `session-started`,
+  `session-ended` and `file-changed` hooks run to their limit.
 - **`checkout-made` holds its delegate back while it runs.** The delegate sends nothing until its
   hook has ended, so a setup that installs dependencies delays the work by as long as it takes. Set
-  a `timeout` for one that needs more than 30 seconds. Stopping the turn does not stop a hook that is
-  running. Delegates given a checkout by one call run their hooks at the same time, and the status
+  a `timeout` for one that needs more than 30 seconds. Cancelling the turn, or stopping the delegate
+  on its own, ends a setup that is running. Delegates given a checkout by one call run their hooks at the same time, and the status
   line names only one of them.
 - **A hook that reaches its time limit is stopped with the programs it started.** On Unix the hook
   leads a process group of its own and the limit ends the whole group, as it does for the programs of a

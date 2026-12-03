@@ -54,10 +54,13 @@ text, so it is subject to [ACP-6](#ACP-6), and the program writes nothing about 
 ### ACP-1: a prompt is a line a person typed
 
 The text blocks of a `session/prompt` are the words of a prompt the person typed, on the footing
-a typed line has. A slash word in them is text for the model: no command runs, because a command is
-a line typed at an interface that takes commands, and this one does not.
+a typed line has. A slash word in them is text for the model, and no command runs, unless
+`acp.slashCommands` is on and the word is one of the closed list [ACP-13](#ACP-13) names. With the
+setting off, absent, or turned on only in a file inside the checkout, every slash word is text.
 
 `verified-by: bravebot_ui_bridge::acp::a_slash_word_in_a_prompt_is_text`
+`verified-by: bravebot_ui_bridge::acp::a_status_word_is_text_when_the_setting_is_off`
+`verified-by: bravebot_ui_bridge::acp::a_word_that_is_not_a_listed_name_reaches_the_model`
 `verified-by: bravebot_cli::acp::acp_reads_the_named_settings_and_sends_a_slash_word_to_the_model_as_text`
 
 <a id="ACP-2"></a>
@@ -141,7 +144,9 @@ requests without showing them, or that has been set to approve every request, an
 later question for the person, and nothing here can tell that from a person choosing. Which
 requests an editor passes on to its user is the editor's setting, and the person who turns that on
 has turned the confirmations off. The mode `acceptEdits` likewise answers writes inside the
-directory before they reach the editor ([MODE-2](permission-modes.md#MODE-2)).
+directory before they reach the editor ([MODE-2](permission-modes.md#MODE-2)), so no question is
+put for them. The editor is still sent the diff of such a write once it has landed
+([ACP-12](#ACP-12)).
 
 `verified-by: bravebot_ui_bridge::acp::no_turn_starts_before_the_trust_question_is_answered`
 `verified-by: bravebot_ui_bridge::acp::a_session_asks_about_trust_once`
@@ -264,3 +269,125 @@ which would tell the editor work is going on, and not as completed. Any other st
 not name is sent as pending.
 
 `verified-by: bravebot_ui_bridge::acp::a_waiting_task_is_sent_to_the_editor_as_pending`
+
+<a id="ACP-12"></a>
+### ACP-12: a finished call sends the editor the diff of its write and the output of its command
+
+The `tool_call_update` that closes a call carries `content` where the call has something to show.
+
+A write that landed carries one `diff` item: the path, the text of the file before the write
+(`oldText`, null for a file the write created) and the text after (`newText`). The path is the
+session's directory joined with the name as the terminal spells it ([PROMPT-1](prompting.md#PROMPT-1)),
+so a name that draws as another is visible. The two texts are the whole file as the write found
+it and left it, for the editor's diff, and are sent as they are. The terminal draws condensed hunks
+of the same comparison, so this is more than the terminal showed, and it is sent whether or not a
+person was asked about the write. The item is sent whatever answered the write, so a write that
+`acceptEdits` answered ([MODE-2](permission-modes.md#MODE-2)) sends it as one the editor approved
+does. A write that failed, was refused or changed nothing, a write over a file that was not valid
+UTF-8 (its earlier text is not known), and a write whose text is over 256 KiB on either side,
+carries none.
+
+A command that finished carries one `content` item of type `text`, whether it succeeded or failed.
+The text is the rows the output prompt draws for the same lines ([OUTPUT-1](tools/read-output.md#OUTPUT-1)):
+each line behind the margin with its control characters pictured, and a sentence for the lines the
+engine did not keep. It is cut as a reply is ([ACP-6](#ACP-6)). A command that printed nothing
+carries none. A call that holds both sends the diff first.
+
+The whole text of a file the agent wrote and the lines of a command's output are released to the
+editor for its screen only, and none of it reaches the model. This is more than the terminal draws:
+the file texts are whole, bounded by the 256 KiB figure above and not by the hunks the terminal
+condenses to. [ACP-3](#ACP-3) keeps whole files out of a permission request, which is the other
+direction of the same traffic: that is what the agent asks a person to approve, and this is what it
+sends about a write that already landed. The output lines are the last 2000, each cut to 400
+characters as the terminal's view of them is, and then cut as a reply is. The bridge does not read
+the texts: it measures the length of each file text against the bound and moves them into the item.
+That measurement is a length and not a branch on content
+([reviewing-for-the-rule.md](../development/reviewing-for-the-rule.md)). No terminal is created
+and no item of type `terminal` is sent. The note of a call is not sent
+([DOWNLOAD-3](tools/download-url.md#DOWNLOAD-3)). A finish is paired to its start by the call's id, and
+a finish for a call the editor was not told of sends nothing.
+
+`verified-by: bravebot_ui_bridge::acp::a_landed_write_sends_the_editor_a_diff_of_the_file`
+`verified-by: bravebot_ui_bridge::acp::a_created_file_is_sent_as_a_diff_with_no_old_text`
+`verified-by: bravebot_ui_bridge::acp::the_diff_path_is_the_file_as_spelled`
+`verified-by: bravebot_ui_bridge::acp::a_write_that_did_not_land_sends_no_diff`
+`verified-by: bravebot_ui_bridge::acp::a_diff_for_an_unknown_call_is_not_sent_and_none_is_a_terminal`
+`verified-by: bravebot_ui_bridge::acp::a_finished_command_sends_its_output_behind_the_margin`
+`verified-by: bravebot_ui_bridge::acp::a_failed_command_sends_its_output_and_a_diff_keeps_its_place`
+`verified-by: bravebot_ui_bridge::acp::a_command_with_no_output_sends_no_item_and_an_unknown_call_sends_nothing`
+`verified-by: bravebot_ui_bridge::written_tests::a_written_text_is_sent_within_its_bound_and_kept_out_of_the_view`
+`verified-by: bravebot_ui_bridge::written_tests::a_commands_output_is_sent_and_kept_out_of_the_view`
+`verified-by: bravebot_agent::turn::a_write_file_call_carries_the_old_and_new_text_of_the_file`
+`verified-by: bravebot_agent::turn::a_write_over_a_file_that_is_not_text_carries_no_text`
+`verified-by: bravebot_agent::turn::a_finished_command_carries_what_it_printed_and_another_call_carries_none`
+`verified-by: bravebot_agent::turn::a_command_that_printed_more_than_the_kept_lines_carries_the_last_of_them_and_the_count`
+
+<a id="ACP-13"></a>
+### ACP-13: an editor may run two commands of a closed list, only where the person turned them on
+
+**The setting.** `acp.slashCommands` is a boolean, false when absent. It is read from the person's
+own `~/.bravebot/settings.json` and from the file `--settings` names, and from no other file: a
+file inside the checkout that sets it is not obeyed and `doctor` says so, and the managed file is
+not read for it, which `doctor` says where the file names it ([backends.md](backends.md), as for
+`permissions.startInAuto`, [AUTO-1](auto-mode.md#AUTO-1)). It is read once when the server starts.
+
+**The advertisement.** With the setting on, the agent sends one `available_commands_update` for a
+session, immediately after the `session/new` reply that names its `sessionId`, and not again. The
+list is closed and held in code: `compact`, with an input hint for its optional focus, and `status`, which takes no input. A command
+that takes a path, changes a model or a mode, or widens what the session reaches (`add-dir`, `cd`,
+`model`, `mode`) is not in it. With the setting off, nothing is advertised, and the editor sees
+the agent as [ACP-1](#ACP-1) describes it.
+
+**The dispatch.** With the setting on, a `session/prompt` is a command when its first block is a
+text block whose text is `/` and the whole name of a command in the list, then the end of the text
+or a space ([CMD-2](commands.md#CMD-2)). The text is trimmed first, as the terminal trims a line,
+so a leading space or a trailing newline does not stop a command, and the one function that reads
+it is `bravebot_core::slash_word::argument_to`, which the terminal's command table calls too. The
+argument is the rest, trimmed. `/status` takes none, so `/status` followed by words is text. `/statuses`, `/model` and a name not in the list are text
+and go to the model as a prompt does, and so is a listed name that is not in the first block.
+`/compact` takes the argument as the focus ([CMD-34](commands.md#CMD-34)). The table that
+advertises the commands is the table the dispatch reads, so a word is run only if it was advertised.
+
+**The result.** No model request is made for the command itself. `/status` says the session's
+title, id, directory, directories also open, model, agent, permission mode, sandbox mode, turns and
+tokens, one `Label: value` line each in the terminal's labels, and no line for a value the session does not have yet (a session that has sent nothing has no id or title). `/compact` is the bridge's own
+compaction ([COMPACT-1](compaction.md#COMPACT-1)) and says the sentence the terminal ends it
+with once it ends. Each is one `agent_message_chunk`, and the prompt ends `end_turn`. The editor is
+sent no notice: ACP v1 has no capability for one, so there is nothing to read and the result is
+agent text. A command that fails says why as agent text and ends the prompt the same way.
+
+**While a prompt runs.** A prompt, a command or not, sent while another is running is refused with
+invalid parameters, and the running prompt goes on. The refusal does not depend on the text: the
+first block is parsed, which reads nothing, and the refusal is made before the command is looked up
+or carried out, so a command is never carried out in the middle of a turn.
+
+**Bypass.** `session/set_mode` still refuses `bypass` and every word but the three of
+[ACP-7](#ACP-7). No command in the list changes the mode.
+
+**Why a comparison of the text is allowed.** Reading the first block is the same act as the
+terminal's reading of a line the person typed ([CMD-1](commands.md#CMD-1)): the bytes are the
+person's own words from the editor's input box, and the set of words they are compared with is
+fixed in code. Nothing a model wrote, a tool returned, a file held or a transcript replayed
+reaches the comparison, so it is not a branch on untrusted content
+([reviewing-for-the-rule.md](../development/reviewing-for-the-rule.md), shape 1). The argument of
+`/compact` is the person's text also, and is carried to the bridge's compaction as a focus and
+read by nothing in between. What the editor shows is cut as any agent text is ([ACP-6](#ACP-6)).
+`/status` leaves out the row of a field that is empty (the title, the project, the directories
+also open), which is presentation of the bridge's own report and is decided by whether the
+field is empty, as the emptiness check of `say()` is.
+
+`verified-by: bravebot_ui_bridge::acp::the_closed_list_is_advertised_once_after_session_new_when_the_setting_is_on`
+`verified-by: bravebot_ui_bridge::acp::nothing_is_advertised_when_the_setting_is_off_absent_or_only_in_the_checkout`
+`verified-by: bravebot_ui_bridge::acp::a_status_command_runs_without_a_model_request`
+`verified-by: bravebot_ui_bridge::acp::a_compact_command_runs_without_a_model_turn`
+`verified-by: bravebot_ui_bridge::acp::a_word_that_is_not_a_listed_name_reaches_the_model`
+`verified-by: bravebot_ui_bridge::acp::a_command_is_read_as_the_terminal_reads_a_line`
+`verified-by: bravebot_core::slash_word::the_word_is_whole_and_the_line_is_trimmed`
+`verified-by: bravebot_core::slash_word::a_command_without_an_argument_is_not_typed_when_words_follow`
+`verified-by: bravebot_ui_bridge::acp::a_status_word_is_text_when_the_setting_is_off`
+`verified-by: bravebot_ui_bridge::acp::a_command_in_a_later_block_is_text`
+`verified-by: bravebot_ui_bridge::acp::a_command_while_a_prompt_runs_is_refused_like_a_second_prompt`
+`verified-by: bravebot_ui_bridge::acp::an_editor_selects_three_modes_and_bypass_is_refused`
+`verified-by: bravebot_config::settings::only_a_boolean_true_under_acp_turns_the_slash_commands_on`
+`verified-by: bravebot_config::settings::a_checkout_layer_cannot_turn_the_slash_commands_on`
+`verified-by: bravebot_config::settings::a_managed_file_cannot_turn_the_slash_commands_on`

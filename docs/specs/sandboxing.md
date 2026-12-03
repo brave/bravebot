@@ -23,11 +23,13 @@ governs:
   - crates/config/src/sandbox_network.rs
   - crates/config/src/git_identities.rs
   - crates/agent/src/confine.rs
+  - crates/agent/src/confine/statements.rs
   - crates/agent/src/reach.rs
   - crates/sandbox/src/rules.rs
   - crates/sandbox/src/programs.rs
   - crates/agent/src/stage_record.rs
   - crates/sandbox/src/openshell.rs
+  - crates/sandbox/src/private.rs
   - crates/tui/src/status.rs
   - crates/tui/src/opener.rs
   - crates/ui-bridge/src/opener_names.rs
@@ -37,10 +39,11 @@ governs:
   - ui/src/main/external-open.ts
   - ui/scripts/external-open.test.mjs
   - ui/scripts/external-open-electron.test.mjs
+  - ui/scripts/external-open-electron-windows.test.mjs
 guards:
   - symbol: find_in
     sites:
-      - crates/agent/src/confine.rs: 1
+      - crates/agent/src/confine/tests.rs: 1
       - crates/agent/src/programs.rs: 6
       - crates/agent/src/servers.rs: 2
       - crates/agent/src/workspace.rs: 1
@@ -133,7 +136,7 @@ program that is not an absolute path, with `SetupFailed`, before it builds a com
 or starts a process. A bare or relative name would be found after the confinement is installed, by
 a search the caller's `PATH` and working directory decide. The agent starts each step from the
 absolute path it resolved, so its own path never meets the refusal. A local server whose program
-name is not text is not started: `start_under` in `crates/agent/src/servers.rs` refuses it before
+name is not text is not started: `launch_stdio` in `crates/agent/src/servers.rs` refuses it before
 the launch, with a note that shows the path lossily. `resolve` produces only programs that are
 text, so a declaration does not reach it.
 
@@ -226,10 +229,13 @@ that has egress it adds only listening. A stage held to a proxy's port
 without loopback, since another local port could be a service that carries it past the host list.
 A host list holds a stage to the proxy only when the stage has egress. A stage with no egress is
 held to no proxy, so loopback lets it connect to a port of this machine whether or not a host list
-is set.
+is set. The prompt states what the request adds to each stage that has it, from the platform and
+whether that stage has egress (which follows the network setting and a host list): on macOS
+listening and connecting for a stage with no egress, and listening alone for a stage with egress.
 
 On Linux and Windows nothing in the backend reads a request for loopback, so it changes nothing
-there. On Linux a stage with the network open shares the host's network and connects to a port of
+there, and the prompt says the stage gains nothing from the request on this platform. On Linux a
+stage with the network open shares the host's network and connects to a port of
 this machine, and this clause says nothing of whether it can listen, since no test shows it. A
 stage with no network, or held to a proxy's port, is in the network namespace described above,
 which holds no listener of the host's loopback, and a request for loopback does not take a stage
@@ -252,6 +258,7 @@ single-instance socket among them. A stage reaches each of those with that serve
 macOS while it has egress and on Linux whatever its network.
 
 `verified-by: bravebot_sandbox::macos::network_is_only_allowed_when_requested`
+`verified-by: bravebot_sandbox_rules::spec::a_seatbelt_profile_refuses_first_and_grants_only_what_its_parts_allow`
 `verified-by: bravebot_sandbox::macos::a_confined_process_cannot_reach_the_network`
 `verified-by: bravebot_sandbox::macos::loopback_is_granted_by_its_own_rows_and_opens_no_other_address`
 `verified-by: bravebot_sandbox::macos::a_process_granted_loopback_connects_to_a_local_port_and_one_without_it_cannot`
@@ -260,8 +267,8 @@ macOS while it has egress and on Linux whatever its network.
 `verified-by: bravebot_sandbox::macos::a_process_with_an_open_network_listens_only_when_granted_loopback`
 `verified-by: bravebot_sandbox::macos::loopback_leaves_a_stage_held_to_a_port_with_that_port_alone`
 `verified-by: bravebot_sandbox::macos::a_process_held_to_a_port_and_granted_loopback_reaches_no_other_local_port`
-`verified-by: bravebot_agent::confine::only_a_stage_with_egress_is_pointed_at_the_proxy_and_only_under_a_list`
-`verified-by: bravebot_agent::confine::a_requested_loopback_lends_loopback_and_no_network`
+`verified-by: bravebot_agent::confine::tests::only_a_stage_with_egress_is_pointed_at_the_proxy_and_only_under_a_list`
+`verified-by: bravebot_agent::confine::tests::a_requested_loopback_lends_loopback_and_no_network`
 `verified-by: bravebot_sandbox::macos::a_confined_process_granted_egress_cannot_reach_a_socket_outside_its_grants`
 `verified-by: bravebot_sandbox::macos::a_write_grant_reaches_no_socket_inside_a_refusal`
 `verified-by: bravebot_sandbox::macos::a_confined_process_granted_egress_can_reach_the_resolver`
@@ -288,8 +295,8 @@ macOS while it has egress and on Linux whatever its network.
 `verified-by: bravebot_sandbox::linux::a_confined_process_cannot_connect_to_an_abstract_socket_made_outside_it`
 `verified-by: bravebot_sandbox::linux::a_socket_with_a_path_is_reached_under_a_write_grant_and_not_under_a_read_grant_or_a_refusal`
 `verified-by: bravebot_sandbox::linux::sockets_with_a_path_are_reported_governed_from_landlock_abi_9`
-`verified-by: bravebot_agent::confine::strict_and_read_only_are_refused_where_sockets_with_a_path_are_not_governed`
-`verified-by: bravebot_agent::confine::a_strict_or_read_only_stage_is_prepared_only_where_sockets_with_a_path_are_governed`
+`verified-by: bravebot_agent::confine::tests::strict_and_read_only_are_refused_where_sockets_with_a_path_are_not_governed`
+`verified-by: bravebot_agent::confine::tests::a_strict_or_read_only_stage_is_prepared_only_where_sockets_with_a_path_are_governed`
 `verified-by: bravebot_cli::doctor::doctor_says_when_sockets_with_a_path_are_reachable_and_what_that_costs`
 `verified-by: bravebot_tui::status::reachable_sockets_with_a_path_are_reported_under_workspace_write_alone`
 `verified-by: bravebot_tui::logo::reachable_sockets_with_a_path_are_named_on_the_opening_screen_under_workspace_write_alone`
@@ -350,6 +357,8 @@ the program string only. It is made when the stage is prepared, before a profile
 no failure path for a file that is missing or unreadable. The container still limits what the copy
 can reach.
 
+`verified-by: bravebot_sandbox_rules::spec::a_seatbelt_literal_reads_back_as_its_path`
+`verified-by: bravebot_sandbox_rules::spec::a_quoted_argument_reads_back_as_itself`
 `verified-by: bravebot_sandbox::macos::paths_cannot_inject_profile_syntax`
 `verified-by: bravebot_sandbox::macos::a_profile_containing_a_hostile_path_still_applies`
 `verified-by: bravebot_sandbox::macos::granted_paths_appear_as_subpath_rules`
@@ -464,7 +473,7 @@ depend on whatever else was changing that directory.
 `verified-by: bravebot_sandbox::linux::a_named_row_replaced_by_another_directory_between_the_check_and_the_exec_refuses_the_exec`
 `verified-by: bravebot_sandbox::policy::a_named_row_above_a_refusal_that_cannot_be_listed_is_an_error_naming_it`
 `verified-by: bravebot_sandbox::policy::an_enumeration_tells_the_rows_the_caller_named_from_the_entries_it_listed`
-`verified-by: bravebot_agent::confine::the_rows_a_bypass_stage_holds_without_a_request_are_marked_as_listed`
+`verified-by: bravebot_agent::confine::tests::the_rows_a_bypass_stage_holds_without_a_request_are_marked_as_listed`
 `verified-by: bravebot_sandbox::macos::a_path_that_is_not_there_yet_is_granted_as_named`
 `verified-by: bravebot_sandbox::windows::a_path_that_is_not_on_disk_is_named_rather_than_left_out`
 `verified-by: bravebot_sandbox::windows::a_policy_whose_paths_are_all_there_names_none`
@@ -577,6 +586,7 @@ directory too.
 `verified-by: bravebot_sandbox::process::a_variables_value_is_not_in_its_debug_form`
 `verified-by: bravebot_sandbox::windows::named_variables_are_written_as_a_sorted_block_of_those_alone`
 `verified-by: bravebot_sandbox::windows::an_empty_environment_is_an_empty_block_and_an_inherited_one_is_none`
+`verified-by: bravebot_sandbox::windows::a_name_beginning_with_an_equals_sign_is_written_as_it_is`
 `verified-by: bravebot_sandbox::windows::a_variable_the_platform_would_misread_is_refused`
 `verified-by: bravebot_sandbox::macos::a_confined_process_starts_in_the_directory_its_policy_names`
 `verified-by: bravebot_sandbox::linux::a_confined_process_starts_in_the_directory_its_policy_names`
@@ -712,7 +722,7 @@ everything beneath it:
 
 | Where | Refused |
 | --- | --- |
-| every platform | the program's own state directory `~/.bravebot`, where the gateway keys, the premium key, the ChatGPT and xAI sign-ins and the server list are, and where a `leo-premium.json` that an earlier version wrote and this one does not is refused with the rest, so a file left from an earlier version stays protected (a directory `BRAVEBOT_HOME` moves it to is refused in the same way, with the same `sessions` exception, unless it is the home directory, a place above it or a filesystem root, which would refuse the home itself); the browser relay's default directory `~/.bravebot-browser`, where the secret that drives the browser is (a relay told to use another directory is not covered); `~/.ssh`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.azure`, `~/.config/gcloud`, `~/.gnupg`, sops' age keys `~/.config/sops/age` and `pass`'s `~/.password-store`; the histories `~/.bash_history`, `~/.zsh_history`, `~/.zsh_sessions`, `~/.bash_sessions`, `~/.local/share/fish/fish_history`, `~/.psql_history`, `~/.mysql_history`, `~/.node_repl_history`, `~/.python_history`, `~/.rediscli_history`, `~/.sqlite_history`, `~/.dbshell` and `~/.mongodb/mongosh/mongosh_repl_history`; another agent's login and transcripts, `~/.claude`, `~/.claude.json`, `~/.codex`, `~/.gemini` and `~/.local/share/opencode` (a directory `CLAUDE_CONFIG_DIR` or the like moves is not covered); `~/.config/github-copilot`, `~/.config/openconnect`, `~/.gitlab-runner`, `~/.pgadmin` and `~/Postman` |
+| every platform | the program's own state directory `~/.bravebot`, where the gateway keys, the premium key, the ChatGPT, xAI and Google sign-ins and the server list are, and where a `leo-premium.json` that an earlier version wrote and this one does not is refused with the rest, so a file left from an earlier version stays protected (a directory `BRAVEBOT_HOME` moves it to is refused in the same way, with the same `sessions` exception, unless it is the home directory, a place above it or a filesystem root, which would refuse the home itself); the browser relay's default directory `~/.bravebot-browser`, where the secret that drives the browser is (a relay told to use another directory is not covered); `~/.ssh`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.azure`, `~/.config/gcloud`, `~/.gnupg`, sops' age keys `~/.config/sops/age` and `pass`'s `~/.password-store`; the histories `~/.bash_history`, `~/.zsh_history`, `~/.zsh_sessions`, `~/.bash_sessions`, `~/.local/share/fish/fish_history`, `~/.psql_history`, `~/.mysql_history`, `~/.node_repl_history`, `~/.python_history`, `~/.rediscli_history`, `~/.sqlite_history`, `~/.dbshell` and `~/.mongodb/mongosh/mongosh_repl_history`; another agent's login and transcripts, `~/.claude`, `~/.claude.json`, `~/.codex`, `~/.gemini` and `~/.local/share/opencode` (a directory `CLAUDE_CONFIG_DIR` or the like moves is not covered); `~/.config/github-copilot`, `~/.config/openconnect`, `~/.gitlab-runner`, `~/.pgadmin` and `~/Postman` |
 | Windows, also | `~/AppData/Roaming/gcloud` and `~/AppData/Roaming/gnupg`, where `gcloud` and `gpg` keep what the unix spellings hold; the browser profiles `~/AppData/Local/BraveSoftware`, `~/AppData/Local/Google/Chrome`, `~/AppData/Local/Chromium`, `~/AppData/Local/Microsoft/Edge` and `~/AppData/Roaming/Mozilla`; and the platform's own stores, Credential Manager's files `~/AppData/Local/Microsoft/Credentials` and `~/AppData/Roaming/Microsoft/Credentials`, the keys the data protection API encrypts with `~/AppData/Roaming/Microsoft/Protect`, the account's private keys `~/AppData/Roaming/Microsoft/Crypto`, and the vault `~/AppData/Local/Microsoft/Vault` and `~/AppData/Roaming/Microsoft/Vault` (an application data directory moved out of the home is not covered) |
 | macOS, also | `~/Library/Keychains` and `/Library/Keychains`; the browser profiles under `~/Library/Application Support` (`BraveSoftware`, `Google/Chrome`, `Google/Chrome Beta`, `Google/Chrome Canary`, `Google/Chrome Dev`, `Chromium`, `Firefox`, `Microsoft Edge`, `Microsoft Edge Beta`, `Microsoft Edge Dev`, `Microsoft Edge Canary`, `Arc`, `Vivaldi`), `~/Library/Cookies` and `~/Library/Safari`; `~/Library/Messages`, `~/Library/Mail` and `~/Library/Thunderbird`; 1Password's group container `~/Library/Group Containers/2BUA8C4S2C.com.1password`; under `~/Library/Application Support` also `Slack`, `discord`, `Signal`, `Code`, `Code - Insiders`, `VSCodium`, `Cursor`, `Claude`, `Insomnia`, `Bruno`, `Postman` and `sops/age`; and `~/Library/DBeaverData` |
 | Linux, also | `~/.local/share/keyrings`, `~/.local/share/kwalletd` and the X display's cookie `~/.Xauthority` (a cookie `XAUTHORITY` names elsewhere is not covered); the browser profiles `~/.config/BraveSoftware`, `~/.config/google-chrome`, `~/.config/google-chrome-beta`, `~/.config/google-chrome-unstable`, `~/.config/chromium`, `~/.config/microsoft-edge`, `~/.config/microsoft-edge-beta`, `~/.config/microsoft-edge-dev`, `~/.config/vivaldi`, `~/.mozilla`, `~/snap/firefox/common/.mozilla`, `~/snap/chromium` and `~/snap/brave`, and every Flatpak application's data, `~/.var/app`; `~/.thunderbird`; under `~/.config` also `Slack`, `discord`, `Signal`, `1Password`, `Code`, `Code - Insiders`, `VSCodium`, `Cursor`, `JetBrains`, `Insomnia`, `Bruno` and `Postman`; and `~/.local/share/DBeaverData` |
@@ -872,7 +882,7 @@ with [SANDBOX-20](#SANDBOX-20).
 `verified-by: bravebot_sandbox::base::the_run_base_writes_only_the_temporary_directory_and_the_null_device`
 `verified-by: bravebot_sandbox::base::the_run_base_on_macos_reads_the_login_keychain_file_and_no_other_keychain_file`
 `verified-by: bravebot_sandbox::base::the_security_cache_row_is_the_one_directory_under_the_user_cache`
-`verified-by: bravebot_agent::confine::the_security_cache_is_written_by_a_macos_stage_that_reads_the_machine_only`
+`verified-by: bravebot_agent::confine::tests::the_security_cache_is_written_by_a_macos_stage_that_reads_the_machine_only`
 `verified-by: bravebot_sandbox::macos::a_stage_under_the_run_base_writes_the_security_cache_and_no_other_cache`
 `verified-by: bravebot_sandbox::macos::the_user_cache_directory_is_an_existing_path_with_its_links_followed`
 `verified-by: bravebot_sandbox::macos::a_refusal_of_a_link_is_written_where_the_link_leads_as_well`
@@ -882,7 +892,7 @@ with [SANDBOX-20](#SANDBOX-20).
 `verified-by: bravebot_sandbox::base::the_run_base_without_a_home_refuses_only_the_machine_wide_keychains`
 `verified-by: bravebot_sandbox::macos::a_stage_under_the_run_base_is_refused_each_credential_location_and_reads_the_rest`
 `verified-by: bravebot_sandbox::linux::a_stage_under_the_run_base_is_refused_each_credential_location_and_reads_the_rest`
-`verified-by: bravebot_agent::confine::a_stage_reads_the_machine_and_is_refused_the_credential_locations`
+`verified-by: bravebot_agent::confine::tests::a_stage_reads_the_machine_and_is_refused_the_credential_locations`
 `verified-by: bravebot_agent::home::the_state_directory_is_the_one_the_sandbox_refuses`
 `verified-by: bravebot_sandbox::base::the_run_base_refuses_a_state_directory_that_is_moved_as_it_refuses_the_default`
 `verified-by: bravebot_sandbox::base::a_moved_state_directory_that_would_refuse_more_than_itself_adds_no_row`
@@ -898,8 +908,8 @@ with [SANDBOX-20](#SANDBOX-20).
 `verified-by: bravebot_sandbox::rules::the_rows_written_without_a_request_leave_out_the_state_directory_that_is_moved`
 `verified-by: bravebot_sandbox::scope::a_name_inside_the_state_directory_that_is_moved_is_refused_as_the_default_is`
 `verified-by: bravebot_sandbox::scope::a_name_inside_a_state_directory_that_is_moved_through_a_link_is_refused`
-`verified-by: bravebot_agent::confine::a_session_inside_a_state_directory_that_is_moved_is_refused_as_the_default_is`
-`verified-by: bravebot_agent::confine::a_scratch_directory_inside_a_state_directory_that_is_moved_gets_no_row`
+`verified-by: bravebot_agent::confine::tests::a_session_inside_a_state_directory_that_is_moved_is_refused_as_the_default_is`
+`verified-by: bravebot_agent::confine::tests::a_scratch_directory_inside_a_state_directory_that_is_moved_gets_no_row`
 `verified-by: bravebot_agent::confine::a_stage_cannot_read_a_state_directory_that_is_moved_out_of_the_default`
 `verified-by: bravebot_agent::confine::a_stage_cannot_read_a_state_directory_that_lies_inside_its_session_directory`
 `verified-by: bravebot_agent::tools::tests::arguments::a_turns_confinement_refuses_the_state_directory_the_turn_runs_under`
@@ -922,9 +932,9 @@ with [SANDBOX-20](#SANDBOX-20).
 `verified-by: bravebot_sandbox::linux::a_stage_under_the_run_base_runs_programs_and_writes_only_where_it_was_given`
 `verified-by: bravebot_sandbox::macos::a_stage_under_the_run_base_is_refused_each_credential_location_and_reads_the_rest`
 `verified-by: bravebot_sandbox::macos::the_profile_states_a_refusal_after_the_grant_it_narrows_and_a_lift_after_the_refusal`
-`verified-by: bravebot_agent::confine::a_stage_reads_the_machine_and_is_refused_the_credential_locations`
-`verified-by: bravebot_agent::confine::a_stage_writes_only_the_session_the_temporary_directory_and_the_caches`
-`verified-by: bravebot_agent::confine::a_windows_stage_is_given_a_temporary_directory_of_the_sessions_and_not_the_accounts`
+`verified-by: bravebot_agent::confine::tests::a_stage_reads_the_machine_and_is_refused_the_credential_locations`
+`verified-by: bravebot_agent::confine::tests::a_stage_writes_only_the_session_the_temporary_directory_and_the_caches`
+`verified-by: bravebot_agent::confine::tests::a_windows_stage_is_given_a_temporary_directory_of_the_sessions_and_not_the_accounts`
 `verified-by: bravebot_agent::confine::a_stage_is_given_the_sessions_temp_and_cannot_write_the_accounts`
 `verified-by: bravebot_sandbox::macos::a_program_linked_against_the_platforms_tls_library_starts_under_the_base`
 `verified-by: bravebot_sandbox::macos::a_developer_tool_the_platform_ships_as_a_shim_starts_under_the_base`
@@ -1075,8 +1085,8 @@ The auto mode's classifier is kept from a line with a git stage for the same rea
 `verified-by: bravebot_sandbox::macos::a_policy_allowing_git_directory_writes_reaches_a_git_directory`
 `verified-by: bravebot_sandbox::macos::the_git_refusal_is_in_the_profile_only_for_a_policy_that_writes_and_has_not_lifted_it`
 `verified-by: bravebot_agent::confine::a_commit_in_a_linked_worktree_is_refused_named_and_let_through_by_a_write_grant_on_macos`
-`verified-by: bravebot_agent::confine::only_a_step_whose_program_is_git_writes_a_git_directory`
-`verified-by: bravebot_agent::confine::a_git_above_the_session_directory_in_its_checkout_writes_no_git_directory`
+`verified-by: bravebot_agent::confine::tests::only_a_step_whose_program_is_git_writes_a_git_directory`
+`verified-by: bravebot_agent::confine::tests::a_git_above_the_session_directory_in_its_checkout_writes_no_git_directory`
 `verified-by: bravebot_agent::confine::only_git_writes_a_repositorys_hooks_and_configuration_on_macos`
 `verified-by: bravebot_sandbox::macos::a_file_kept_in_place_is_not_changed_by_any_stage_write`
 `verified-by: bravebot_sandbox::macos::a_file_kept_in_place_is_kept_through_a_link_to_its_directory`
@@ -1176,8 +1186,8 @@ file it cannot open, which a machine with a `~/.cargo/config.toml` otherwise mee
 `verified-by: bravebot_sandbox::toolchain::jks_list_lends_no_network`
 `verified-by: bravebot_sandbox::toolchain::jks_list_writes_its_lock_file_and_nothing_beside_it`
 `verified-by: bravebot_sandbox::macos::a_jk_stage_writes_its_lock_file_and_not_its_context_or_token_store`
-`verified-by: bravebot_agent::confine::where_the_lists_are_keyed_only_a_gh_stage_writes_ghs_cache`
-`verified-by: bravebot_agent::confine::xdg_cache_home_moves_no_row_for_gh`
+`verified-by: bravebot_agent::confine::tests::where_the_lists_are_keyed_only_a_gh_stage_writes_ghs_cache`
+`verified-by: bravebot_agent::confine::tests::xdg_cache_home_moves_no_row_for_gh`
 
 <a id="SANDBOX-16"></a>
 ### SANDBOX-16: a credential scope follows the operation the argv names, and reaches no private key
@@ -1491,13 +1501,13 @@ and under the default `ask` a person at a terminal is asked again on every push.
 `verified-by: bravebot_sandbox::scope::a_tool_pointed_at_another_configuration_file_carries_none`
 `verified-by: bravebot_sandbox::scope::a_program_no_scope_knows_carries_none`
 `verified-by: bravebot_sandbox::scope::a_scope_is_keyed_on_the_file_without_a_windows_executable_extension`
-`verified-by: bravebot_agent::confine::a_program_the_plan_could_have_written_carries_no_scope_by_its_name`
-`verified-by: bravebot_agent::confine::a_program_above_the_session_directory_in_its_checkout_carries_no_scope_by_its_name`
+`verified-by: bravebot_agent::confine::tests::a_program_the_plan_could_have_written_carries_no_scope_by_its_name`
+`verified-by: bravebot_agent::confine::tests::a_program_above_the_session_directory_in_its_checkout_carries_no_scope_by_its_name`
 `verified-by: bravebot_sandbox::scope::a_stage_reaches_its_own_scope_and_no_other`
 `verified-by: bravebot_sandbox::scope::no_scope_reaches_a_private_key_or_the_directory_holding_one`
 `verified-by: bravebot_sandbox::scope::a_name_inside_the_state_directory_is_refused_whatever_spells_it`
 `verified-by: bravebot_sandbox::scope::the_one_row_a_scope_writes_is_the_hosts_ssh_has_verified`
-`verified-by: bravebot_agent::confine::where_the_lists_are_keyed_only_a_gh_stage_writes_ghs_cache`
+`verified-by: bravebot_agent::confine::tests::where_the_lists_are_keyed_only_a_gh_stage_writes_ghs_cache`
 `verified-by: bravebot_sandbox::scope::the_remote_scope_reaches_both_transports`
 `verified-by: bravebot_sandbox::scope::a_scope_leaves_the_policy_it_is_added_to_as_it_was`
 `verified-by: bravebot_sandbox::scope::gh_reads_the_configuration_directory_its_environment_names`
@@ -1511,13 +1521,13 @@ and under the default `ask` a person at a terminal is asked again on every push.
 `verified-by: bravebot_sandbox::scope::an_entry_a_list_names_twice_is_reached_once`
 `verified-by: bravebot_sandbox::scope::a_variable_pointing_at_a_row_the_scope_already_holds_adds_none`
 `verified-by: bravebot_sandbox::scope::a_reach_names_the_variable_it_came_from`
-`verified-by: bravebot_agent::confine::a_gh_stage_reads_the_configuration_directory_its_environment_names`
-`verified-by: bravebot_agent::confine::a_stage_reads_the_configuration_its_variable_moves`
-`verified-by: bravebot_agent::confine::the_prompt_names_a_location_the_environment_moved`
+`verified-by: bravebot_agent::confine::tests::a_gh_stage_reads_the_configuration_directory_its_environment_names`
+`verified-by: bravebot_agent::confine::tests::a_stage_reads_the_configuration_its_variable_moves`
+`verified-by: bravebot_agent::confine::tests::the_prompt_names_a_location_the_environment_moved`
 `verified-by: bravebot_sandbox::scope::a_requested_scope_follows_the_variables_of_every_program_it_has`
 `verified-by: bravebot_sandbox::scope::a_requested_scope_refuses_the_values_a_carried_one_refuses`
-`verified-by: bravebot_agent::confine::a_requested_scope_reads_the_configuration_its_variable_moves`
-`verified-by: bravebot_agent::confine::the_prompt_names_a_location_the_environment_moved_for_a_requested_scope`
+`verified-by: bravebot_agent::confine::tests::a_requested_scope_reads_the_configuration_its_variable_moves`
+`verified-by: bravebot_agent::confine::tests::the_prompt_names_a_location_the_environment_moved_for_a_requested_scope`
 `verified-by: bravebot_sandbox::macos::a_remote_stage_reads_what_ssh_reads_and_never_a_private_key`
 `verified-by: bravebot_sandbox::scope::an_identity_file_in_the_ssh_configuration_adds_its_public_key`
 `verified-by: bravebot_sandbox::scope::an_identity_file_that_is_not_a_public_key_adds_nothing`
@@ -1562,21 +1572,21 @@ and under the default `ask` a person at a terminal is asked again on every push.
 `verified-by: bravebot_sandbox::signing::base64_pads_the_way_a_public_key_file_does`
 `verified-by: bravebot_sandbox::scope::the_scopes_that_sign_read_a_public_key_in_ssh_that_the_agent_holds`
 `verified-by: bravebot_sandbox::macos::a_stage_that_signs_loads_a_public_key_the_agent_holds_and_no_other`
-`verified-by: bravebot_agent::confine::a_stage_that_signs_is_lent_a_public_key_in_ssh_that_its_agent_holds`
-`verified-by: bravebot_agent::confine::every_way_to_carry_the_signing_scope_lends_the_public_key_the_agent_holds`
+`verified-by: bravebot_agent::confine::tests::a_stage_that_signs_is_lent_a_public_key_in_ssh_that_its_agent_holds`
+`verified-by: bravebot_agent::confine::tests::every_way_to_carry_the_signing_scope_lends_the_public_key_the_agent_holds`
 `verified-by: bravebot_sandbox::signing::a_glob_matches_by_path_part`
-`verified-by: bravebot_agent::confine::a_stage_that_signs_is_lent_the_key_and_the_agent_where_the_person_signs_with_ssh`
-`verified-by: bravebot_agent::confine::a_stage_that_signs_carries_nothing_where_the_person_does_not_sign_with_ssh`
-`verified-by: bravebot_agent::confine::a_stage_that_does_not_sign_is_not_lent_the_agent`
-`verified-by: bravebot_agent::confine::a_signing_key_no_scope_reads_is_explained_to_the_planner_without_its_path`
-`verified-by: bravebot_agent::confine::a_stage_that_signs_is_always_told_where_the_key_comes_from`
-`verified-by: bravebot_agent::confine::a_failed_signature_says_whether_the_agent_socket_was_lent`
-`verified-by: bravebot_agent::confine::a_stage_that_asked_for_signing_is_lent_the_key_and_the_agent`
-`verified-by: bravebot_agent::confine::a_stage_that_signs_is_lent_the_key_an_include_if_supplies_for_its_directory`
+`verified-by: bravebot_agent::confine::tests::a_stage_that_signs_is_lent_the_key_and_the_agent_where_the_person_signs_with_ssh`
+`verified-by: bravebot_agent::confine::tests::a_stage_that_signs_carries_nothing_where_the_person_does_not_sign_with_ssh`
+`verified-by: bravebot_agent::confine::tests::a_stage_that_does_not_sign_is_not_lent_the_agent`
+`verified-by: bravebot_agent::confine::tests::a_signing_key_no_scope_reads_is_explained_to_the_planner_without_its_path`
+`verified-by: bravebot_agent::confine::tests::a_stage_that_signs_is_always_told_where_the_key_comes_from`
+`verified-by: bravebot_agent::confine::tests::a_failed_signature_says_whether_the_agent_socket_was_lent`
+`verified-by: bravebot_agent::confine::tests::a_stage_that_asked_for_signing_is_lent_the_key_and_the_agent`
+`verified-by: bravebot_agent::confine::tests::a_stage_that_signs_is_lent_the_key_an_include_if_supplies_for_its_directory`
 `verified-by: bravebot_sandbox::macos::a_stage_that_signs_loads_the_public_key_and_reaches_the_agent_never_the_private_key`
 `verified-by: bravebot_sandbox::scope::the_ssh_configuration_adds_a_bounded_number_of_keys_to_the_remote_scope_alone`
 `verified-by: bravebot_sandbox::macos::a_remote_stage_reads_a_public_key_its_configuration_names_and_never_the_private_one`
-`verified-by: bravebot_agent::confine::the_prompt_the_line_and_the_policy_agree_on_which_credential_a_stage_lifts`
+`verified-by: bravebot_agent::confine::tests::the_prompt_the_line_and_the_policy_agree_on_which_credential_a_stage_lifts`
 `verified-by: bravebot_sandbox::scope::an_ssh_address_in_the_argv_names_its_host_and_owner`
 `verified-by: bravebot_sandbox::scope::a_remote_name_a_refspec_or_another_transport_names_no_address`
 `verified-by: bravebot_sandbox::scope::an_identity_key_is_a_public_key_file_and_never_a_private_one`
@@ -1598,12 +1608,12 @@ and under the default `ask` a person at a terminal is asked again on every push.
 `verified-by: bravebot_cli::running::doctor_push_identity_reports_the_login_each_key_gets`
 `verified-by: bravebot_cli::running::doctor_push_identity_refuses_an_argument_that_is_not_a_host_and_owner`
 `verified-by: bravebot_cli::running::a_configured_git_identity_reaches_only_the_matching_run_stage`
-`verified-by: bravebot_agent::confine::an_entry_for_one_owner_gives_its_key_to_that_owners_address_and_no_other`
-`verified-by: bravebot_agent::confine::no_entry_leaves_a_remote_stage_as_it_was`
-`verified-by: bravebot_agent::confine::a_key_the_plan_could_have_written_or_that_is_not_a_public_key_is_not_offered`
+`verified-by: bravebot_agent::confine::tests::an_entry_for_one_owner_gives_its_key_to_that_owners_address_and_no_other`
+`verified-by: bravebot_agent::confine::tests::no_entry_leaves_a_remote_stage_as_it_was`
+`verified-by: bravebot_agent::confine::tests::a_key_the_plan_could_have_written_or_that_is_not_a_public_key_is_not_offered`
 `verified-by: bravebot_tui::confirm::run::a_run_prompt_says_what_a_confined_run_is_held_to`
-`verified-by: bravebot_agent::confine::a_key_chosen_at_a_prompt_is_offered_for_its_owner_and_an_entry_in_the_settings_wins`
-`verified-by: bravebot_agent::confine::the_prompt_offers_a_key_choice_only_for_one_owner_left_to_ssh_with_two_keys_or_more`
+`verified-by: bravebot_agent::confine::tests::a_key_chosen_at_a_prompt_is_offered_for_its_owner_and_an_entry_in_the_settings_wins`
+`verified-by: bravebot_agent::confine::tests::the_prompt_offers_a_key_choice_only_for_one_owner_left_to_ssh_with_two_keys_or_more`
 `verified-by: bravebot_agent::reach::a_chosen_key_is_read_back_by_host_and_owner_and_the_latest_choice_wins`
 `verified-by: bravebot_agent::reach::grant_lines_and_key_lines_are_each_read_by_their_own_reader_only`
 `verified-by: bravebot_agent::reach::reach_keys_lists_the_chosen_keys_and_remove_forgets_one`
@@ -1727,14 +1737,14 @@ stage the reach Linux gives every stage.
 `verified-by: bravebot_agent::confine::a_confined_program_reads_and_writes_inside_the_session`
 `verified-by: bravebot_agent::confine::a_confined_program_cannot_write_outside_the_session`
 `verified-by: bravebot_agent::confine::a_program_left_running_is_confined_as_well`
-`verified-by: bravebot_agent::confine::a_stage_that_cannot_be_confined_is_refused_with_no_stage_left_running`
-`verified-by: bravebot_agent::confine::a_job_with_a_stage_that_cannot_be_confined_is_refused_with_no_stage_left_running`
-`verified-by: bravebot_agent::tools::a_program_that_could_not_be_confined_is_told_as_not_started_with_the_routes_that_exist`
-`verified-by: bravebot_agent::tools::a_failed_line_says_it_may_have_run_in_part_only_where_a_stage_had_started`
+`verified-by: bravebot_agent::confine::tests::a_stage_that_cannot_be_confined_is_refused_with_no_stage_left_running`
+`verified-by: bravebot_agent::confine::tests::a_job_with_a_stage_that_cannot_be_confined_is_refused_with_no_stage_left_running`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_program_that_could_not_be_confined_is_told_as_not_started_with_the_routes_that_exist`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_failed_line_says_it_may_have_run_in_part_only_where_a_stage_had_started`
 `verified-by: bravebot_agent::tools::tests::confinement::a_refused_line_names_the_unconfined_route_only_where_the_session_accepts_it`
 `verified-by: bravebot_agent::exec::a_program_that_could_not_be_started_says_what_of_the_line_had_started`
 `verified-by: bravebot_agent::exec::a_repointed_link_after_an_earlier_part_records_that_the_part_had_started`
-`verified-by: bravebot_agent::confine::a_job_refused_at_its_second_stage_records_that_the_first_had_started`
+`verified-by: bravebot_agent::confine::tests::a_job_refused_at_its_second_stage_records_that_the_first_had_started`
 `verified-by: bravebot_agent::tools::tests::confinement::a_program_refused_after_part_of_its_line_started_says_which_part_may_have_run`
 `verified-by: bravebot_agent::tools::tests::confinement::a_background_line_that_could_not_be_confined_is_told_as_the_foreground_one_is`
 `verified-by: bravebot_sandbox::windows::the_job_carries_every_ui_limit_whatever_the_policy`
@@ -1759,7 +1769,7 @@ stage the reach Linux gives every stage.
 `verified-by: bravebot_sandbox::windows::a_stage_inherits_no_handle_but_the_streams_it_is_given`
 `verified-by: bravebot_sandbox::windows::a_stage_start_waits_for_a_channel_being_created`
 `verified-by: bravebot_sandbox::windows::a_stage_is_not_attached_to_the_console_this_process_runs_in`
-`verified-by: bravebot_agent::confine::variable_names_match_without_case_only_when_folding`
+`verified-by: bravebot_agent::confine::tests::variable_names_match_without_case_only_when_folding`
 
 <a id="SANDBOX-18"></a>
 ### SANDBOX-18: the profile a stage runs under is composed from the plan and the session's directories
@@ -1857,11 +1867,17 @@ list is the common desktops, and a list for a name outside it is not refused. Th
 are refused for writing only and are read as the rest of the home directory is. A session
 opened on the home directory or on a directory above it therefore writes beneath it except the
 credential locations and the persistence locations, on Linux as on macOS, and a session opened on a directory that holds
-none of them has nothing to refuse. A session opened on a persistence location itself, such as
+none of them has nothing to refuse. A session started in a persistence location itself, such as
 `~/.local/share/applications`, is not refused: its row is on the location, so a stage may write there.
-`/add-dir`,
-`--add-dir` and `additionalDirectories` refuse the same directories before they are added, so a
-person is not shown a session directory the stage would be refused for.
+`/add-dir`, `--add-dir`, a settings `references` entry and `additionalDirectories` refuse a directory
+that is or lies inside a credential location or a persistence location before it is added, on every
+platform, where the path leads through its links and with the reason that names which of the two it
+is, so a person is not shown a session directory the stage would be refused for. A directory that
+holds a location, the home directory among them, is added, since the stage is refused the location
+inside it. A persistence location the table adds is refused here without another edit. A file the
+file tools refuse for leaving the workspace is offered `/add-dir` only where the directory it is in
+would be added, so the sentence for a path inside a persistence location names no directory to open
+and does not say the place holds credentials ([TRUST-10](trust-map.md#TRUST-10)).
 
 A stage is refused, on every platform that has a scratch directory, once the name of the session's
 scratch directory leads to a link or a file. Every stage may write the temporary directory the
@@ -1879,6 +1895,13 @@ is given in the same place. Where no identity is recorded, as on Windows, the na
 a directory and not a link, so a directory made in place of the original is given the row. The
 refusal lasts for the session, and a new session makes a new scratch directory.
 
+A directory a delegate is given inside the scratch directory ([TRUST-14](trust-map.md#TRUST-14)) is
+no row of its own. The row stays the scratch directory the session made, which holds it, so a stage
+of a delegate writes there on the terms the session's stages do, and the check above is made for it
+on the same name. The delegate's directory is made only while that name leads to the directory the
+session locked, and is removed only while its own name leads to the directory the delegate was
+given, so ending a delegate does not follow a link a stage put at its name.
+
 Each directory the session was opened on, the working directory and every directory added with
 `/add-dir`, `--add-dir` or `additionalDirectories` or reopened by a resume, is held the same way.
 The workspace records its device and inode as it is opened, added or reopened
@@ -1894,8 +1917,24 @@ name already changed when a line's confinement is built is given no row. A direc
 or is a credential location is judged as before, by where its name leads. Where no identity is
 recorded, as on Windows, the name is held to being a directory and not a link, so a directory made
 in place of the original is given the row. The file tools hold the name the workspace stored and
-do not follow a link made later. The interval between the check and the sandbox opening the row
-remains: a name relinked in it is not caught, as for the scratch directory.
+do not follow a link made later.
+
+The session's record keeps the device and inode of each added directory beside its name, and a
+resume reopens a directory only where its name leads to the identity the record holds. The
+identity is compared where the name resolves at the resume, so a name moved aside and replaced by
+a link to another directory between the sessions does not open that directory. A name that leads
+to another directory, to a link or a file, or to nothing is reported with the note given to a
+directory that cannot be reopened, and gets no session directory row, no writable root and no
+keep-out. A record that holds no identity for a name restores nothing on a platform that reads an
+identity and is reported the same way, since a resume asks nothing and has nothing to compare the
+name with. Where no identity is read, as on Windows, nothing is stored and the compare has nothing
+to hold: a resume reopens the name by its path as a directory and not a link, whatever it leads
+to, and this is a known cost there. The other directories the record holds
+are reopened. The desktop holds the identity of each folder from when it was opened, added or
+restored, reopens each folder for a turn by that identity, and writes that held identity when it
+saves, so a folder whose name was replaced while the window was open is not recorded as the
+replacement. The interval between the check and the sandbox opening the row remains: a name
+relinked in it is not caught, as for the scratch directory.
 
 A stage's program is git where the file it resolved to, with its links followed, is named `git`, or
 `git.exe` in any case on Windows, and lies beneath none of the rows the stage writes and none of the
@@ -1992,68 +2031,72 @@ refuses the credential locations and the persistence locations, and keeps its ch
 reading what a stage could have written ([SANDBOX-30](#SANDBOX-30)). It does not refuse a file that
 a program the person chose reads later: an editor's configuration, a program in `~/.local/bin`
 (above), or a `~/.config/<desktop>-mimeapps.list` for a desktop outside the list of this clause. A
-session opened on a persistence location itself, such as `~/.local/share/applications`, is not
-refused. A person avoids these by opening sessions on a project directory, or narrows a wider one
-with `denyWrite`. What the clipboard tools, `osascript`, the inhibitor, the scheduler's programs,
+session started in a persistence location itself, such as `~/.local/share/applications`, is not
+refused, though `/add-dir` refuses to add that directory. A person avoids these by opening sessions
+on a project directory, or narrows a wider one with `denyWrite`. What the clipboard tools,
+`osascript`, the inhibitor, the scheduler's programs,
 the stored-login `gh`, `xcode-select` and the OpenShell command line read under the home was not
 checked. `kde-open` under KDE and Qt's fallback with `HOME` unset, macOS `open`'s per-user handler
 and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
 
-`verified-by: bravebot_agent::confine::the_session_directories_are_read_and_written_and_nothing_else_of_the_persons`
-`verified-by: bravebot_agent::confine::only_a_step_whose_program_is_git_writes_a_git_directory`
-`verified-by: bravebot_agent::confine::a_git_above_the_session_directory_in_its_checkout_writes_no_git_directory`
+`verified-by: bravebot_agent::confine::tests::the_session_directories_are_read_and_written_and_nothing_else_of_the_persons`
+`verified-by: bravebot_agent::confine::tests::only_a_step_whose_program_is_git_writes_a_git_directory`
+`verified-by: bravebot_agent::turn::a_confined_stage_of_a_delegate_writes_in_its_own_directory_and_nowhere_else`
+`verified-by: bravebot_agent::scratch::a_delegate_directory_is_not_made_through_a_name_that_leads_elsewhere`
+`verified-by: bravebot_agent::scratch::a_directory_put_at_the_delegates_name_is_not_removed_when_the_delegate_ends`
+`verified-by: bravebot_agent::confine::tests::a_git_above_the_session_directory_in_its_checkout_writes_no_git_directory`
 `verified-by: bravebot_agent::confine::only_git_writes_a_repositorys_hooks_and_configuration_on_macos`
-`verified-by: bravebot_agent::confine::a_prompt_says_a_program_other_than_git_can_write_a_git_directory_where_none_is_held_back`
-`verified-by: bravebot_agent::confine::the_description_follows_the_platform_it_describes`
-`verified-by: bravebot_agent::confine::a_step_whose_plan_names_no_credential_reaches_nothing_in_the_home`
-`verified-by: bravebot_agent::confine::a_toolchains_cache_is_granted_to_its_own_binary_only`
-`verified-by: bravebot_agent::confine::a_stage_writes_only_the_session_the_temporary_directory_and_the_caches`
-`verified-by: bravebot_agent::confine::where_the_machine_is_read_every_stage_writes_every_toolchains_cache`
-`verified-by: bravebot_agent::confine::where_the_machine_is_read_every_stage_writes_ghs_cache_and_not_its_login`
-`verified-by: bravebot_agent::confine::a_session_with_no_home_is_not_granted_the_machine`
-`verified-by: bravebot_agent::confine::a_windows_program_keeps_its_list_and_scope_with_its_extension`
-`verified-by: bravebot_agent::confine::the_keyed_base_reads_the_developer_directory_the_session_resolved`
-`verified-by: bravebot_agent::confine::a_macos_session_with_no_home_is_refused_a_directory_in_the_system_keychains`
-`verified-by: bravebot_agent::confine::a_push_reaches_the_remote_scope_and_a_status_does_not`
-`verified-by: bravebot_agent::confine::the_agent_socket_goes_to_a_remote_step_and_to_no_other`
-`verified-by: bravebot_agent::confine::an_agent_socket_name_is_granted_only_where_it_leads_to_a_socket_outside_the_credential_locations`
-`verified-by: bravebot_agent::confine::a_session_with_no_home_lends_no_agent_socket`
-`verified-by: bravebot_agent::confine::an_assignment_in_front_of_a_push_removes_its_scope`
-`verified-by: bravebot_agent::confine::a_program_at_the_top_of_the_home_is_granted_as_a_file_and_not_as_the_home`
-`verified-by: bravebot_agent::confine::the_path_outside_the_home_is_read_and_the_homes_own_bin_brings_no_parent`
-`verified-by: bravebot_agent::confine::a_program_deep_in_the_home_brings_no_installation_row_to_a_stage_but_does_to_a_server`
+`verified-by: bravebot_agent::confine::tests::a_prompt_says_a_program_other_than_git_can_write_a_git_directory_where_none_is_held_back`
+`verified-by: bravebot_agent::confine::tests::the_description_follows_the_platform_it_describes`
+`verified-by: bravebot_agent::confine::tests::a_step_whose_plan_names_no_credential_reaches_nothing_in_the_home`
+`verified-by: bravebot_agent::confine::tests::a_toolchains_cache_is_granted_to_its_own_binary_only`
+`verified-by: bravebot_agent::confine::tests::a_stage_writes_only_the_session_the_temporary_directory_and_the_caches`
+`verified-by: bravebot_agent::confine::tests::where_the_machine_is_read_every_stage_writes_every_toolchains_cache`
+`verified-by: bravebot_agent::confine::tests::where_the_machine_is_read_every_stage_writes_ghs_cache_and_not_its_login`
+`verified-by: bravebot_agent::confine::tests::a_session_with_no_home_is_not_granted_the_machine`
+`verified-by: bravebot_agent::confine::tests::a_windows_program_keeps_its_list_and_scope_with_its_extension`
+`verified-by: bravebot_agent::confine::tests::the_keyed_base_reads_the_developer_directory_the_session_resolved`
+`verified-by: bravebot_agent::confine::tests::a_macos_session_with_no_home_is_refused_a_directory_in_the_system_keychains`
+`verified-by: bravebot_agent::confine::tests::a_push_reaches_the_remote_scope_and_a_status_does_not`
+`verified-by: bravebot_agent::confine::tests::the_agent_socket_goes_to_a_remote_step_and_to_no_other`
+`verified-by: bravebot_agent::confine::tests::an_agent_socket_name_is_granted_only_where_it_leads_to_a_socket_outside_the_credential_locations`
+`verified-by: bravebot_agent::confine::tests::a_session_with_no_home_lends_no_agent_socket`
+`verified-by: bravebot_agent::confine::tests::an_assignment_in_front_of_a_push_removes_its_scope`
+`verified-by: bravebot_agent::confine::tests::a_program_at_the_top_of_the_home_is_granted_as_a_file_and_not_as_the_home`
+`verified-by: bravebot_agent::confine::tests::the_path_outside_the_home_is_read_and_the_homes_own_bin_brings_no_parent`
+`verified-by: bravebot_agent::confine::tests::a_program_deep_in_the_home_brings_no_installation_row_to_a_stage_but_does_to_a_server`
 `verified-by: bravebot_sandbox::rules::a_verbatim_drive_path_loses_its_prefix_and_nothing_else_does`
 `verified-by: bravebot_sandbox::windows::what_every_container_reads_is_the_machines_own_directories`
 `verified-by: bravebot_sandbox::windows::nothing_else_is_taken_to_be_readable_by_every_container`
 `verified-by: bravebot_sandbox::windows::a_write_grant_under_a_system_directory_still_needs_its_entry`
-`verified-by: bravebot_agent::confine::a_windows_session_on_the_home_directory_is_refused_for_the_state_directory`
-`verified-by: bravebot_agent::confine::a_linux_session_at_or_above_home_cannot_write_where_a_write_runs_later`
+`verified-by: bravebot_agent::confine::tests::a_windows_session_on_the_home_directory_is_refused_for_the_state_directory`
+`verified-by: bravebot_agent::confine::tests::a_linux_session_at_or_above_home_cannot_write_where_a_write_runs_later`
 `verified-by: bravebot_sandbox::rules::the_link_handler_files_are_persistence_locations`
-`verified-by: bravebot_agent::confine::a_windows_session_inside_a_credential_location_is_refused`
-`verified-by: bravebot_agent::confine::a_windows_session_on_the_application_data_of_gcloud_or_gpg_is_refused`
-`verified-by: bravebot_agent::confine::a_windows_session_on_local_application_data_or_a_browser_profile_is_refused`
-`verified-by: bravebot_agent::confine::a_session_inside_the_browser_relays_directory_is_refused_on_every_platform`
-`verified-by: bravebot_agent::confine::a_windows_session_is_compared_to_the_credential_locations_without_regard_to_case`
-`verified-by: bravebot_agent::confine::a_name_that_is_not_text_is_not_taken_for_its_lossy_lookalike`
-`verified-by: bravebot_agent::confine::a_windows_session_beside_the_credential_locations_is_not_refused`
-`verified-by: bravebot_agent::confine::a_windows_session_with_one_root_on_the_home_directory_is_refused_whatever_the_others_are`
+`verified-by: bravebot_agent::confine::tests::a_windows_session_inside_a_credential_location_is_refused`
+`verified-by: bravebot_agent::confine::tests::a_windows_session_on_the_application_data_of_gcloud_or_gpg_is_refused`
+`verified-by: bravebot_agent::confine::tests::a_windows_session_on_local_application_data_or_a_browser_profile_is_refused`
+`verified-by: bravebot_agent::confine::tests::a_session_inside_the_browser_relays_directory_is_refused_on_every_platform`
+`verified-by: bravebot_agent::confine::tests::a_windows_session_is_compared_to_the_credential_locations_without_regard_to_case`
+`verified-by: bravebot_agent::confine::tests::a_name_that_is_not_text_is_not_taken_for_its_lossy_lookalike`
+`verified-by: bravebot_agent::confine::tests::a_windows_session_beside_the_credential_locations_is_not_refused`
+`verified-by: bravebot_agent::confine::tests::a_windows_session_with_one_root_on_the_home_directory_is_refused_whatever_the_others_are`
 `verified-by: bravebot_sandbox::base::the_credential_locations_are_the_rows_the_run_base_refuses`
-`verified-by: bravebot_agent::confine::a_session_inside_a_credential_location_is_refused_on_every_platform`
-`verified-by: bravebot_agent::confine::a_session_beside_or_above_the_credential_locations_is_not_refused_outside_windows`
-`verified-by: bravebot_agent::confine::a_macos_session_inside_the_system_keychains_is_refused`
-`verified-by: bravebot_agent::confine::a_macos_session_at_or_above_home_cannot_write_where_it_cannot_read`
-`verified-by: bravebot_agent::confine::a_scratch_directory_inside_a_credential_location_gets_no_row_on_every_platform`
-`verified-by: bravebot_agent::confine::a_stage_is_refused_once_the_scratch_directory_leads_to_a_link_or_a_file`
-`verified-by: bravebot_agent::confine::a_scratch_directory_that_is_replaced_or_gone_gets_no_row_and_stops_no_stage`
-`verified-by: bravebot_agent::confine::a_scratch_directory_linked_before_the_confinement_is_built_gets_no_row`
-`verified-by: bravebot_agent::confine::the_scratch_directory_the_session_made_is_a_row_and_starts_a_stage`
+`verified-by: bravebot_agent::confine::tests::a_session_inside_a_credential_location_is_refused_on_every_platform`
+`verified-by: bravebot_agent::confine::tests::a_session_beside_or_above_the_credential_locations_is_not_refused_outside_windows`
+`verified-by: bravebot_agent::confine::tests::a_macos_session_inside_the_system_keychains_is_refused`
+`verified-by: bravebot_agent::confine::tests::a_macos_session_at_or_above_home_cannot_write_where_it_cannot_read`
+`verified-by: bravebot_agent::confine::tests::a_scratch_directory_inside_a_credential_location_gets_no_row_on_every_platform`
+`verified-by: bravebot_agent::confine::tests::a_stage_is_refused_once_the_scratch_directory_leads_to_a_link_or_a_file`
+`verified-by: bravebot_agent::confine::tests::a_scratch_directory_that_is_replaced_or_gone_gets_no_row_and_stops_no_stage`
+`verified-by: bravebot_agent::confine::tests::a_scratch_directory_linked_before_the_confinement_is_built_gets_no_row`
+`verified-by: bravebot_agent::confine::tests::the_scratch_directory_the_session_made_is_a_row_and_starts_a_stage`
 `verified-by: bravebot_agent::confine::a_stage_that_relinks_the_scratch_directory_hands_the_next_stage_nothing`
 `verified-by: bravebot_agent::confine::a_line_that_relinks_the_scratch_directory_is_refused_at_the_stage_after`
 `verified-by: bravebot_agent::confine::a_scratch_directory_made_again_by_a_program_does_not_stop_the_stages_after`
 `verified-by: bravebot_agent::tools::tests::arguments::a_turns_confinement_holds_the_scratch_directory_to_the_one_the_session_made`
-`verified-by: bravebot_agent::confine::a_session_directory_whose_name_leads_elsewhere_gets_no_row`
-`verified-by: bravebot_agent::confine::a_session_directory_as_recorded_is_a_row_and_starts_a_stage`
-`verified-by: bravebot_agent::confine::a_working_directory_that_leads_elsewhere_is_not_replaced_by_an_added_one_as_the_place`
+`verified-by: bravebot_agent::confine::tests::a_session_directory_whose_name_leads_elsewhere_gets_no_row`
+`verified-by: bravebot_agent::confine::tests::a_session_directory_as_recorded_is_a_row_and_starts_a_stage`
+`verified-by: bravebot_agent::confine::tests::a_working_directory_that_leads_elsewhere_is_not_replaced_by_an_added_one_as_the_place`
 `verified-by: bravebot_agent::workspace::the_session_directories_are_the_directories_recorded_as_they_were_opened`
 `verified-by: bravebot_agent::workspace::a_delegates_checkout_records_its_own_root_and_carries_its_parents_records`
 `verified-by: bravebot_agent::confine::a_stage_that_relinks_an_added_directory_hands_the_next_stage_nothing`
@@ -2062,7 +2105,15 @@ and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
 `verified-by: bravebot_agent::confine::an_added_directory_made_again_by_a_program_does_not_stop_the_stages_after`
 `verified-by: bravebot_agent::tools::tests::arguments::a_turns_confinement_holds_each_session_directory_to_the_one_the_workspace_recorded`
 `verified-by: bravebot_tui::sessions::a_resumed_session_holds_the_directory_it_reopened_to_the_directory_it_reopened`
-`verified-by: bravebot_agent::confine::a_linux_session_is_compared_to_the_credential_locations_with_case`
+`verified-by: bravebot_tui::sessions::a_directory_relinked_since_is_reported_on_resume_and_not_reopened`
+`verified-by: bravebot_tui::sessions::a_record_with_no_identity_for_a_directory_does_not_reopen_it`
+`verified-by: bravebot_session::sessions::a_record_keeps_the_identity_of_each_added_directory_and_reopens_it`
+`verified-by: bravebot_session::sessions::a_record_written_before_directory_identities_loads_and_is_not_reopened`
+`verified-by: bravebot_agent::workspace::a_refused_reopen_leaves_no_programs_entry_and_opens_nothing`
+`verified-by: bravebot_agent::workspace::an_open_directory_is_refused_by_a_reopen_whose_record_holds_another_identity`
+`verified-by: bravebot_ui_bridge::folders_tests::a_resumed_folder_whose_name_was_relinked_is_neither_opened_nor_writable`
+`verified-by: bravebot_ui_bridge::folders_tests::a_save_records_the_identity_the_folder_had_when_it_was_opened_not_the_replacement`
+`verified-by: bravebot_agent::confine::tests::a_linux_session_is_compared_to_the_credential_locations_with_case`
 `verified-by: bravebot_agent::workspace::a_directory_at_or_inside_a_credential_location_is_refused`
 `verified-by: bravebot_sandbox::rules::a_directory_at_or_inside_a_credential_location_is_inside_one_and_its_neighbours_are_not`
 `verified-by: bravebot_sandbox::rules::a_credential_location_is_compared_where_it_and_the_home_lead`
@@ -2072,8 +2123,8 @@ and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
 `verified-by: bravebot_sandbox::toolchain::a_cache_that_is_a_link_to_nowhere_is_given_no_row`
 `verified-by: bravebot_sandbox::toolchain::a_cache_that_is_a_link_to_the_other_kind_of_thing_is_given_no_row`
 `verified-by: bravebot_sandbox::toolchain::a_cache_linked_to_somewhere_ordinary_is_granted_there_and_held_to_that_name`
-`verified-by: bravebot_agent::confine::a_cache_relinked_to_a_credential_or_a_startup_file_is_given_no_row`
-`verified-by: bravebot_agent::confine::a_cache_relinked_between_two_stages_is_judged_again_on_every_route_to_its_row`
+`verified-by: bravebot_agent::confine::tests::a_cache_relinked_to_a_credential_or_a_startup_file_is_given_no_row`
+`verified-by: bravebot_agent::confine::tests::a_cache_relinked_between_two_stages_is_judged_again_on_every_route_to_its_row`
 `verified-by: bravebot_sandbox::policy::a_row_marked_as_judged_stays_marked_through_the_resolution`
 `verified-by: bravebot_sandbox::policy::a_judged_row_above_a_refusal_that_became_a_link_is_an_error_and_one_not_judged_is_listed`
 `verified-by: bravebot_sandbox::linux::a_judged_row_that_became_a_link_is_refused_and_one_not_judged_is_followed`
@@ -2082,6 +2133,10 @@ and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
 `verified-by: bravebot_agent::confine::a_bypass_stage_in_a_session_on_the_home_cannot_rename_the_directory_above_a_refusal`
 `verified-by: bravebot_sandbox::macos::a_tree_built_elsewhere_is_not_moved_to_a_missing_directory_above_a_refusal`
 `verified-by: bravebot_agent::confine::a_stage_cannot_move_a_tree_to_a_missing_directory_above_a_persistence_location`
+`verified-by: bravebot_agent::workspace::a_directory_at_or_inside_a_persistence_location_is_refused`
+`verified-by: bravebot_agent::workspace::a_reference_at_a_persistence_location_is_a_problem_and_is_not_opened`
+`verified-by: bravebot_agent::workspace::a_refusal_inside_a_persistence_location_offers_no_directory_to_open`
+`verified-by: bravebot_agent::workspace::a_request_for_writing_above_a_persistence_location_is_refused_where_adding_the_directory_is_not`
 
 <a id="SANDBOX-19"></a>
 ### SANDBOX-19: the planner is told its programs are confined, and a failed step says what it ran under
@@ -2136,7 +2191,7 @@ the driver compiled no destination from the command string, and nothing the shel
 An argument a filename pattern produced ([CMDLINE-4](tools/command-line.md#CMDLINE-4)) is not
 looked at, whether the pattern matched a name or matched nothing and was passed as written.
 
-`verified-by: bravebot_agent::confine::a_failed_shell_step_says_a_redirection_inside_it_is_opened_by_the_sandboxed_shell`
+`verified-by: bravebot_agent::confine::tests::a_failed_shell_step_says_a_redirection_inside_it_is_opened_by_the_sandboxed_shell`
 
 On a platform with no base the description says programs are not confined. Under the mode `strict`
 ([SANDBOX-22](#SANDBOX-22)) it gives the Windows form's account of what is reachable, since the
@@ -2270,7 +2325,8 @@ and a host list it could listen on them, and connect to them if it has no networ
 host list holds only the steps that have network access to the proxy's port. On macOS with the
 network open it could listen on them: without a host list a step connects without the request, and
 with one every step is held to the proxy's port. On Linux and Windows the sentence says nothing of
-`loopback`.
+`loopback`. The prompt a person approves from is not this sentence: it is chosen for each stage from
+the platform and whether the stage has egress ([SANDBOX-3](#SANDBOX-3), [SANDBOX-26](#SANDBOX-26)).
 
 The sentence after a failed step opens with what the mode does with a toolchain's cache, before the
 account of the confinement, where a step's program resolved to a toolchain's. Under `read-only` it
@@ -2309,6 +2365,20 @@ and whatever the step printed, and are said once for a line with several such st
 said on Linux or Windows, in a result whose steps all exited zero, under the mode `off`, or on a
 turn that confines no run.
 
+Where the planner asked for a name in `scopes` and a stage of the line has a `NAME=value` in front
+of its program, the sentence after a failed step also says, before the fixed text on credential
+locations, that a name in `scopes` was not added to a stage of this line that has such an
+assignment, and that git configuration is passed as `git -c name=value` instead of `GIT_CONFIG_*`
+assignments, or the assignment is dropped ([SANDBOX-26](#SANDBOX-26)). It does not name
+`env NAME=value <program>`. The words are fixed, quote nothing of the line and are the same for
+every failure. They are chosen from the menu names asked for, whether the session names a home and
+whether a compiled step has an assignment in front of it. A line that asked for nothing, and a
+session with no home, are told none of it. A line where every stage has such an assignment does
+not reach this sentence, since it is refused before it runs ([SANDBOX-26](#SANDBOX-26)).
+
+`verified-by: bravebot_agent::confine::tests::a_request_an_assigned_stage_is_not_given_is_named_to_the_planner`
+`verified-by: bravebot_agent::tools::tests::confinement::a_failed_line_with_an_assigned_stage_tells_the_planner_its_request_skipped_that_stage`
+
 **Why.** A refused step reports `exited 1` and its standard error is quarantined, so the planner
 cannot see that the sandbox refused it. Without this sentence it cannot tell a sandbox refusal from
 a fault in the machine, so it chases causes that do not apply and sends the person to run
@@ -2329,63 +2399,63 @@ access, the menu names a step asked for and the file a step resolved to, and are
 every exit status. They name no tool, since a delegate and a turn a person addressed to a definition
 read them and are offered fewer tools than the lead ([TOOL-6](tools/tool-surface.md#TOOL-6)).
 
-`verified-by: bravebot_agent::confine::a_confining_turn_tells_the_planner_what_a_refusal_means`
-`verified-by: bravebot_agent::confine::a_turn_that_does_not_confine_states_no_boundary_in_the_description`
-`verified-by: bravebot_agent::confine::a_platform_with_no_base_says_its_programs_are_not_confined`
-`verified-by: bravebot_agent::confine::the_profile_line_names_the_session_directories_the_lists_and_the_scope`
-`verified-by: bravebot_agent::confine::a_step_with_no_list_and_no_scope_says_none_for_both`
-`verified-by: bravebot_agent::confine::the_profile_line_is_the_same_whatever_paths_the_step_was_given`
-`verified-by: bravebot_agent::confine::the_profile_line_agrees_with_the_policy_on_the_lists_and_the_scope`
-`verified-by: bravebot_agent::confine::the_profile_line_ends_with_the_fixed_sentence_about_credential_locations`
+`verified-by: bravebot_agent::confine::tests::a_confining_turn_tells_the_planner_what_a_refusal_means`
+`verified-by: bravebot_agent::confine::tests::a_turn_that_does_not_confine_states_no_boundary_in_the_description`
+`verified-by: bravebot_agent::confine::tests::a_platform_with_no_base_says_its_programs_are_not_confined`
+`verified-by: bravebot_agent::confine::tests::the_profile_line_names_the_session_directories_the_lists_and_the_scope`
+`verified-by: bravebot_agent::confine::tests::a_step_with_no_list_and_no_scope_says_none_for_both`
+`verified-by: bravebot_agent::confine::tests::the_profile_line_is_the_same_whatever_paths_the_step_was_given`
+`verified-by: bravebot_agent::confine::tests::the_profile_line_agrees_with_the_policy_on_the_lists_and_the_scope`
+`verified-by: bravebot_agent::confine::tests::the_profile_line_ends_with_the_fixed_sentence_about_credential_locations`
 `verified-by: bravebot_agent::turn::a_failed_run_says_a_credential_location_cannot_be_added_whatever_the_mode_and_exit`
 `verified-by: bravebot_agent::turn::a_run_that_worked_or_was_not_confined_does_not_say_a_credential_location_cannot_be_added`
 `verified-by: bravebot_agent::tools::tests::arguments::the_confinement_statement_is_appended_to_run_on_a_confining_turn_only`
 `verified-by: bravebot_agent::turn::a_failed_run_on_a_confining_turn_says_what_it_ran_under`
-`verified-by: bravebot_agent::confine::a_path_the_person_let_programs_reach_is_held_and_their_own_deny_still_applies`
+`verified-by: bravebot_agent::confine::tests::a_path_the_person_let_programs_reach_is_held_and_their_own_deny_still_applies`
 `verified-by: bravebot_agent::turn::a_run_that_succeeded_on_a_confining_turn_carries_no_profile_line`
 `verified-by: bravebot_agent::turn::a_turn_that_does_not_confine_runs_states_no_boundary_in_the_description_or_a_failure`
 `verified-by: bravebot_agent::turn::a_failed_job_on_a_confining_turn_says_what_it_ran_under`
 `verified-by: bravebot_agent::tools::tests::arguments::the_statement_follows_the_sandbox_mode`
-`verified-by: bravebot_agent::confine::a_strict_stage_does_not_read_the_machine`
-`verified-by: bravebot_agent::confine::the_failure_sentence_names_the_menu_where_a_request_is_accepted`
-`verified-by: bravebot_agent::confine::where_the_lists_are_keyed_only_a_gh_stage_writes_ghs_cache`
-`verified-by: bravebot_agent::confine::where_the_machine_is_read_every_stage_writes_ghs_cache_and_not_its_login`
-`verified-by: bravebot_agent::confine::the_planner_is_told_of_the_menu_in_every_mode_but_off`
-`verified-by: bravebot_agent::confine::the_description_says_request_path_is_refused_under_off_and_where_runs_are_not_confined`
-`verified-by: bravebot_agent::confine::the_description_says_nothing_of_the_refusal_where_requests_are_accepted`
+`verified-by: bravebot_agent::confine::tests::a_strict_stage_does_not_read_the_machine`
+`verified-by: bravebot_agent::confine::tests::the_failure_sentence_names_the_menu_where_a_request_is_accepted`
+`verified-by: bravebot_agent::confine::tests::where_the_lists_are_keyed_only_a_gh_stage_writes_ghs_cache`
+`verified-by: bravebot_agent::confine::tests::where_the_machine_is_read_every_stage_writes_ghs_cache_and_not_its_login`
+`verified-by: bravebot_agent::confine::tests::the_planner_is_told_of_the_menu_in_every_mode_but_off`
+`verified-by: bravebot_agent::confine::tests::the_description_says_request_path_is_refused_under_off_and_where_runs_are_not_confined`
+`verified-by: bravebot_agent::confine::tests::the_description_says_nothing_of_the_refusal_where_requests_are_accepted`
 `verified-by: bravebot_agent::turn::the_run_description_says_request_path_is_refused_under_off`
 `verified-by: bravebot_agent::turn::the_run_description_says_request_path_is_refused_where_runs_are_not_confined`
-`verified-by: bravebot_agent::confine::the_planner_is_told_a_read_only_stage_cannot_write_the_project`
-`verified-by: bravebot_agent::confine::under_read_only_the_description_offers_no_remedy_that_cannot_write`
-`verified-by: bravebot_agent::confine::under_read_only_the_failure_sentence_claims_no_write_and_offers_no_remedy_that_cannot_write`
-`verified-by: bravebot_agent::confine::a_session_that_accepts_no_request_is_told_of_no_menu_and_no_request_path_after_a_failure`
-`verified-by: bravebot_agent::confine::a_session_that_accepts_no_request_is_told_of_no_menu_and_no_request_path_in_the_description`
-`verified-by: bravebot_agent::confine::a_run_nobody_can_be_asked_in_is_offered_no_route_only_a_person_takes`
-`verified-by: bravebot_agent::confine::the_run_description_of_a_run_nobody_can_be_asked_in_names_no_route_only_a_person_takes`
+`verified-by: bravebot_agent::confine::tests::the_planner_is_told_a_read_only_stage_cannot_write_the_project`
+`verified-by: bravebot_agent::confine::tests::under_read_only_the_description_offers_no_remedy_that_cannot_write`
+`verified-by: bravebot_agent::confine::tests::under_read_only_the_failure_sentence_claims_no_write_and_offers_no_remedy_that_cannot_write`
+`verified-by: bravebot_agent::confine::tests::a_session_that_accepts_no_request_is_told_of_no_menu_and_no_request_path_after_a_failure`
+`verified-by: bravebot_agent::confine::tests::a_session_that_accepts_no_request_is_told_of_no_menu_and_no_request_path_in_the_description`
+`verified-by: bravebot_agent::confine::tests::a_run_nobody_can_be_asked_in_is_offered_no_route_only_a_person_takes`
+`verified-by: bravebot_agent::confine::tests::the_run_description_of_a_run_nobody_can_be_asked_in_names_no_route_only_a_person_takes`
 `verified-by: bravebot_agent::turn::in_an_untrusted_workspace_the_description_and_a_failed_run_name_no_menu_and_no_request_path`
 `verified-by: bravebot_agent::turn::in_an_untrusted_workspace_a_failed_job_names_no_request_path`
 `verified-by: bravebot_agent::tools::tests::arguments::the_confinement_statement_names_request_path_only_where_the_list_holds_it`
-`verified-by: bravebot_agent::confine::no_sentence_names_request_path_where_the_list_lacks_it`
-`verified-by: bravebot_agent::confine::the_profile_line_names_request_path_only_where_the_list_holds_it`
+`verified-by: bravebot_agent::confine::tests::no_sentence_names_request_path_where_the_list_lacks_it`
+`verified-by: bravebot_agent::confine::tests::the_profile_line_names_request_path_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::turn::a_turn_not_offered_request_path_never_names_it`
 `verified-by: bravebot_agent::turn::a_run_under_read_only_reads_the_machine_and_cannot_write_the_session`
-`verified-by: bravebot_agent::confine::the_planner_is_told_on_macos_that_only_git_writes_a_git_directory`
-`verified-by: bravebot_agent::confine::a_failed_open_or_osascript_step_on_macos_names_the_unconfined_line_only_where_it_is_accepted`
+`verified-by: bravebot_agent::confine::tests::the_planner_is_told_on_macos_that_only_git_writes_a_git_directory`
+`verified-by: bravebot_agent::confine::tests::a_failed_open_or_osascript_step_on_macos_names_the_unconfined_line_only_where_it_is_accepted`
 `verified-by: bravebot_agent::turn::the_failure_sentence_is_the_same_for_exit_1_and_exit_2_and_names_the_menu`
 `verified-by: bravebot_agent::turn::the_failure_sentence_names_the_menu_under_workspace_write`
-`verified-by: bravebot_agent::confine::a_failed_git_remote_step_says_which_key_it_offered_and_that_the_person_chooses_it`
-`verified-by: bravebot_agent::confine::a_failed_step_says_where_the_key_was_chosen_at_a_prompt`
-`verified-by: bravebot_agent::confine::a_failed_push_says_whether_an_agent_was_lent_which_keys_were_readable_and_the_way_out`
-`verified-by: bravebot_agent::confine::a_failed_push_promises_a_key_prompt_only_where_one_will_be_shown`
-`verified-by: bravebot_agent::confine::the_planner_is_told_on_macos_that_listening_needs_loopback`
-`verified-by: bravebot_agent::confine::the_planner_is_told_of_loopback_only_what_the_sandbox_does_on_its_platform`
-`verified-by: bravebot_agent::confine::a_failed_process_listing_step_on_macos_says_the_sandbox_refused_it_and_to_connect_to_the_port`
-`verified-by: bravebot_agent::confine::a_failed_toolchain_step_opens_with_what_the_mode_does_with_its_cache`
-`verified-by: bravebot_agent::confine::a_failed_line_with_no_such_toolchain_step_opens_with_the_confinement`
-`verified-by: bravebot_agent::confine::the_gh_cache_line_the_sentence_names_keeps_ghs_login`
-`verified-by: bravebot_agent::confine::a_session_with_no_scratch_directory_says_only_the_person_can_create_the_gh_cache`
-`verified-by: bravebot_agent::confine::a_failed_git_step_in_a_linked_worktree_is_told_its_git_directory_is_outside_the_session`
-`verified-by: bravebot_agent::confine::the_linked_worktree_sentence_is_said_under_strict_and_on_windows`
+`verified-by: bravebot_agent::confine::tests::a_failed_git_remote_step_says_which_key_it_offered_and_that_the_person_chooses_it`
+`verified-by: bravebot_agent::confine::tests::a_failed_step_says_where_the_key_was_chosen_at_a_prompt`
+`verified-by: bravebot_agent::confine::tests::a_failed_push_says_whether_an_agent_was_lent_which_keys_were_readable_and_the_way_out`
+`verified-by: bravebot_agent::confine::tests::a_failed_push_promises_a_key_prompt_only_where_one_will_be_shown`
+`verified-by: bravebot_agent::confine::tests::the_planner_is_told_on_macos_that_listening_needs_loopback`
+`verified-by: bravebot_agent::confine::tests::the_planner_is_told_of_loopback_only_what_the_sandbox_does_on_its_platform`
+`verified-by: bravebot_agent::confine::tests::a_failed_process_listing_step_on_macos_says_the_sandbox_refused_it_and_to_connect_to_the_port`
+`verified-by: bravebot_agent::confine::tests::a_failed_toolchain_step_opens_with_what_the_mode_does_with_its_cache`
+`verified-by: bravebot_agent::confine::tests::a_failed_line_with_no_such_toolchain_step_opens_with_the_confinement`
+`verified-by: bravebot_agent::confine::tests::the_gh_cache_line_the_sentence_names_keeps_ghs_login`
+`verified-by: bravebot_agent::confine::tests::a_session_with_no_scratch_directory_says_only_the_person_can_create_the_gh_cache`
+`verified-by: bravebot_agent::confine::tests::a_failed_git_step_in_a_linked_worktree_is_told_its_git_directory_is_outside_the_session`
+`verified-by: bravebot_agent::confine::tests::the_linked_worktree_sentence_is_said_under_strict_and_on_windows`
 `verified-by: bravebot_agent::turn::a_failed_git_step_in_a_linked_worktree_nobody_can_be_asked_in_names_no_persons_route`
 `verified-by: bravebot_agent::turn::an_unattended_run_names_requests_only_where_its_mode_answers_them`
 `verified-by: bravebot_agent::turn::a_write_grant_on_the_common_git_directory_lets_a_linked_worktree_commit`
@@ -2395,7 +2465,7 @@ read them and are offered fewer tools than the lead ([TOOL-6](tools/tool-surface
 `verified-by: bravebot_agent::turn::the_process_listing_sentence_is_chosen_from_the_program_and_not_from_what_it_printed`
 `verified-by: bravebot_agent::turn::the_process_listing_sentence_follows_a_failure_under_a_profile_and_nothing_else`
 `verified-by: bravebot_agent::turn::a_failed_job_that_lists_processes_is_told_what_a_failed_run_of_it_is_told`
-`verified-by: bravebot_agent::confine::the_sentences_about_loopback_and_listing_processes_name_no_tool`
+`verified-by: bravebot_agent::confine::tests::the_sentences_about_loopback_and_listing_processes_name_no_tool`
 `verified-by: bravebot_sandbox::macos::process_listing_programs_fail_under_both_bases_whether_or_not_what_they_seek_runs`
 `verified-by: bravebot_agent::tools::tests::confinement::a_refused_line_names_the_unconfined_route_only_where_the_session_accepts_it`
 
@@ -2481,21 +2551,21 @@ reach, but can ask for less of it.
 `verified-by: bravebot_sandbox::network::the_setting_is_read_from_exactly_its_two_words`
 `verified-by: bravebot_sandbox::network::curl_and_ssh_are_known_by_the_file_and_nothing_else_is`
 `verified-by: bravebot_sandbox::toolchain::only_the_programs_that_fetch_are_known_to_fetch`
-`verified-by: bravebot_agent::confine::a_program_the_plan_could_have_written_keeps_no_network_by_its_name`
-`verified-by: bravebot_agent::confine::a_program_in_a_directory_a_person_let_programs_write_keeps_no_network_by_its_name`
-`verified-by: bravebot_agent::confine::a_program_above_the_session_directory_in_its_checkout_keeps_no_network_by_its_name`
-`verified-by: bravebot_agent::confine::a_directory_the_session_left_keeps_its_checkout_in_the_set_the_plan_writes`
-`verified-by: bravebot_agent::confine::an_outer_repository_or_a_home_that_is_a_repository_is_not_the_checkout_of_a_session_directory`
+`verified-by: bravebot_agent::confine::tests::a_program_the_plan_could_have_written_keeps_no_network_by_its_name`
+`verified-by: bravebot_agent::confine::tests::a_program_in_a_directory_a_person_let_programs_write_keeps_no_network_by_its_name`
+`verified-by: bravebot_agent::confine::tests::a_program_above_the_session_directory_in_its_checkout_keeps_no_network_by_its_name`
+`verified-by: bravebot_agent::confine::tests::a_directory_the_session_left_keeps_its_checkout_in_the_set_the_plan_writes`
+`verified-by: bravebot_agent::confine::tests::an_outer_repository_or_a_home_that_is_a_repository_is_not_the_checkout_of_a_session_directory`
 `verified-by: bravebot_config::run_network::a_managed_pin_that_is_neither_word_closes_the_network`
-`verified-by: bravebot_agent::confine::the_policy_the_line_and_the_description_agree_on_which_stages_keep_the_network`
-`verified-by: bravebot_agent::confine::the_fetch_bit_is_keyed_on_the_resolved_file`
-`verified-by: bravebot_agent::confine::a_closed_network_is_not_reopened_by_what_a_stage_is_started_with`
-`verified-by: bravebot_agent::confine::a_closed_network_is_told_to_the_planner_and_an_open_one_is_not`
-`verified-by: bravebot_agent::confine::a_backend_that_cannot_deny_the_network_refuses_a_closed_stage`
-`verified-by: bravebot_agent::tools::a_program_that_could_not_be_confined_is_told_as_not_started_with_the_routes_that_exist`
+`verified-by: bravebot_agent::confine::tests::the_policy_the_line_and_the_description_agree_on_which_stages_keep_the_network`
+`verified-by: bravebot_agent::confine::tests::the_fetch_bit_is_keyed_on_the_resolved_file`
+`verified-by: bravebot_agent::confine::tests::a_closed_network_is_not_reopened_by_what_a_stage_is_started_with`
+`verified-by: bravebot_agent::confine::tests::a_closed_network_is_told_to_the_planner_and_an_open_one_is_not`
+`verified-by: bravebot_agent::confine::tests::a_backend_that_cannot_deny_the_network_refuses_a_closed_stage`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_program_that_could_not_be_confined_is_told_as_not_started_with_the_routes_that_exist`
 `verified-by: bravebot_sandbox::linux::a_stage_with_no_network_cannot_connect_to_anything`
-`verified-by: bravebot_agent::confine::the_trail_names_the_stages_that_kept_a_closed_network_by_place_and_reason`
-`verified-by: bravebot_agent::confine::the_agent_socket_goes_to_a_remote_step_and_to_no_other`
+`verified-by: bravebot_agent::confine::tests::the_trail_names_the_stages_that_kept_a_closed_network_by_place_and_reason`
+`verified-by: bravebot_agent::confine::tests::the_agent_socket_goes_to_a_remote_step_and_to_no_other`
 `verified-by: bravebot_agent::confirm::a_closed_network_is_said_once_and_each_stage_that_keeps_it_is_named`
 `verified-by: bravebot_config::settings::the_home_layer_may_set_the_network_either_way`
 `verified-by: bravebot_config::settings::a_project_layer_may_close_the_network_and_never_open_it`
@@ -2537,17 +2607,21 @@ and so is `CARGO_HOME` (a host variable that moves a read row, above); `GOENV` n
 linker or a credential provider. `GIT_SSH`,
 `GIT_EXTERNAL_DIFF`, `RUSTC`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `RUSTDOC`,
 `CARGO_BUILD_RUSTC`, `CARGO_BUILD_RUSTC_WRAPPER`, `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`,
-`CARGO_BUILD_RUSTDOC`, `RUSTUP_TOOLCHAIN`, `PKG_CONFIG` and `PYTHONEXECUTABLE` are kept only when they name a
+`CARGO_BUILD_RUSTDOC`, `RUSTUP_TOOLCHAIN`, `PKG_CONFIG`, `PYTHONEXECUTABLE`, `PYTHON`,
+`NODE_GYP_FORCE_PYTHON` and `GCCGO` are kept only when they name a
 program outside every directory a stage may write, `BROWSER` (the commands `cargo doc --open` runs)
-only when each command is one such program, and `RUSTUP_HOME`, `NODE_PATH` and `COMPILER_PATH`
+only when each command is one such program, and `RUSTUP_HOME`, `_PYTHON_SYSCONFIGDATA_PATH`, `NODE_PATH` and `COMPILER_PATH`
 only when they name a directory (`NODE_PATH` and `COMPILER_PATH` a list of them) outside every
-one; `GIT_SSH_COMMAND`,
+one; `PYTHON` and `NODE_GYP_FORCE_PYTHON` are the interpreter `node-gyp` starts for `npm install` and
+`npm rebuild` of a package with a `binding.gyp`, and `GCCGO` the compiler of `go build -compiler=gccgo`,
+so a bare name such as `python3` is kept and a path in a directory a stage may write is removed;
+`GIT_SSH_COMMAND`,
 `GIT_PROXY_COMMAND`, `GIT_SEQUENCE_EDITOR`, `MAKEFLAGS`, `GNUMAKEFLAGS`, `MFLAGS`, `RUSTFLAGS`,
 `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS`, `RUSTDOCFLAGS`, `CARGO_ENCODED_RUSTDOCFLAGS`,
 `CARGO_BUILD_RUSTDOCFLAGS`, `CARGO_REGISTRY_CREDENTIAL_PROVIDER`,
 `CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS`, `GOFLAGS`, `GOCACHEPROG`, `CC`, `CXX`,
 `CROSS_COMPILE`, `CGO_LDFLAGS`, `CGO_CFLAGS`, `CGO_CPPFLAGS`, `GCC_EXEC_PREFIX`,
-`_PYTHON_SYSCONFIGDATA_NAME`, `RANLIB`, `NVCC`, `ARFLAGS`, `RANLIBFLAGS`, the make variables
+`_PYTHON_SYSCONFIGDATA_NAME`, `PY_SAX_PARSER`, `RANLIB`, `NVCC`, `ARFLAGS`, `RANLIBFLAGS`, the make variables
 `MAKE`, `RM`, `AR`, `AS`, `ASFLAGS`, `FC`, `PC`, `M2C`, `LEX`,
 `YACC`, `LINT`, `TEXI2DVI`, `MAKEINFO`, `GET` and `CO`, and the make flag variables `CFLAGS`,
 `CPPFLAGS`, `CXXFLAGS`, `LDFLAGS`, `LDLIBS` and `TARGET_ARCH` are removed, as are the make variables
@@ -2561,7 +2635,12 @@ forms of `CC`, `CXX`, `AR`, `RANLIB`, `NVCC`, `CFLAGS`, `CXXFLAGS`, `ARFLAGS`, `
 and the others, as the next paragraphs state) and every name that begins `npm_config_` in any case
 (this includes `npm_config_prefix`). A
 `RUSTUP_HOME` that is removed, or that the environment checked does not hold, is set to the account's `.rustup`, since the `cargo` proxy finds
-its toolchains there. `PYTHONPATH`, `PYTHONUSERBASE`, `PYTHONHOME`, `PYTHONPYCACHEPREFIX`, `PYTHONEXECUTABLE` and
+its toolchains there. A `RUSTUP_HOME` that the person set to a directory other than `$HOME/.rustup` is therefore not what a setup stage
+starts with. The `cargo` proxy of a host whose rustup is installed under another `RUSTUP_HOME`
+reports that no default toolchain is configured in the stage, and
+`a_setup_cargo_is_not_handed_a_toolchain_or_a_toolchain_directory` fails there while its control,
+which uses the account's `RUSTUP_HOME`, passes. This is a known defect tracked in
+[brave/bravebot#3811](https://github.com/brave/bravebot/issues/3811). `PYTHONPATH`, `PYTHONUSERBASE`, `PYTHONHOME`, `PYTHONPYCACHEPREFIX`, `PYTHONEXECUTABLE` and
 `NODE_OPTIONS` are in the generic table ([SANDBOX-30](#SANDBOX-30)), which a stage is given too.
 
 A session records the directories a stage may write when its first confined stage starts, which is
@@ -2575,14 +2654,16 @@ outside every directory a stage may write is kept. `GOENV`, `GOCACHEPROG`, `PKG_
 `PYTHONPYCACHEPREFIX`, `PYTHONEXECUTABLE`, `PYTHONSTARTUP`, `MAKEFLAGS` with `-I`, the make rule
 variables and linker flags, `CGO_CFLAGS`, `CGO_CPPFLAGS`, `_PYTHON_SYSCONFIGDATA_NAME`, `ASFLAGS` and
 the cargo credential providers each have a test of the same kind against the real program.
-`COMPILER_PATH` has one that ran on macOS. `GCC_EXEC_PREFIX` has one whose control runs the helper
-on no recorded host, so only the unit test of the list pins its removal
+`COMPILER_PATH` has one that ran on macOS and on Linux. `GCC_EXEC_PREFIX` has one whose control
+runs the helper on Linux with gcc 15.2.0 and on no other recorded host
 ([SANDBOX-30](#SANDBOX-30)).
 
 The suite also removes files, which are not variables. Before every unconfined start (a setup stage
 or a stage of the control re-run) it removes `GNUmakefile`, `makefile`, `.cargo/config.toml`,
-`.cargo/config`, `.npmrc` and `.npm-init.js` from the scratch home, the session directory and the
-directory of each file the workflow writes, since `make`, `cargo` and `npm` read these to choose
+`.cargo/config`, `.npmrc`, `.npm-init.js`, `rust-toolchain.toml` and `rust-toolchain` from the scratch
+home, the session directory and the
+directory of each file the workflow writes, since `make`, `cargo` (through rustup's proxy) and `npm`
+read these to choose
 code. A removal that fails for any reason other than the file being absent (a directory of that
 name, or a directory that cannot be written) stops the start: the suite is unavailable with the
 error and no program runs. A `.cargo` that is a link is removed as the link and the file behind it
@@ -2635,7 +2716,7 @@ handled above. It did not run under
 `GIT_TRACE_CURL`, `GIT_DIFF_OPTS`, `GIT_SSL_NO_VERIFY`, `GIT_ALLOW_PROTOCOL`, `GIT_SSH_VARIANT`,
 `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`,
 `GIT_REDIRECT_STDERR`, `GIT_NO_REPLACE_OBJECTS`, `TOOLCHAINS`, `SDKROOT`, `XCODE_DEVELOPER_DIR_PATH`,
-or, for `make`, `MFLAGS`, `GNUMAKEFLAGS`, `MAKEOVERRIDES`, `MAKELEVEL`, `SHELL` and
+or, for `make` on macOS, `MFLAGS`, `GNUMAKEFLAGS`, `MAKEOVERRIDES`, `MAKELEVEL`, `SHELL` and
 `MAKEFILE_LIST`. Those commands start no rebase, so they do not settle `GIT_SEQUENCE_EDITOR`, which
 stays in the suite's list, as do `GIT_SSH`, `GIT_SSH_COMMAND` and `GIT_PROXY_COMMAND`, which only a
 remote transport reads and a local remote does not use. `GIT_ASKPASS` and `SSH_ASKPASS` are removed
@@ -2707,6 +2788,7 @@ program printed goes to a log file under the suite's directory, and neither the 
 `verified-by: bravebot_agent::usability::a_program_a_shell_line_starts_is_skipped_by_name_when_it_is_not_installed`
 `verified-by: bravebot_agent::usability::the_report_holds_no_program_output`
 `verified-by: bravebot_agent::usability::the_suite_will_not_run_under_the_temporary_directory`
+`verified-by: bravebot_agent::usability::the_suite_will_not_run_with_a_temporary_directory_inside_its_root`
 `verified-by: bravebot_agent::usability::a_login_the_sandbox_refuses_is_reported_as_a_login_failure`
 `verified-by: bravebot_agent::usability::a_login_the_sandbox_lets_through_passes`
 `verified-by: bravebot_agent::usability::a_login_file_on_the_allow_read_list_passes`
@@ -2759,6 +2841,10 @@ program printed goes to a log file under the suite's directory, and neither the 
 `verified-by: bravebot_agent::usability::a_setup_cargo_is_not_handed_a_per_target_compiler_archiver_or_flags`
 `verified-by: bravebot_agent::usability::the_plain_ranlib_nvcc_and_archiver_flag_names_the_cc_crate_reads_are_removed`
 `verified-by: bravebot_agent::usability::a_setup_python_venv_is_not_handed_a_sysconfig_module_name`
+`verified-by: bravebot_agent::usability::a_setup_python_is_not_handed_a_sax_parser_module_name`
+`verified-by: bravebot_agent::usability::a_setup_python_venv_is_not_handed_a_sysconfig_module_directory`
+`verified-by: bravebot_agent::usability::a_setup_npm_is_not_handed_a_python_for_node_gyp`
+`verified-by: bravebot_agent::usability::a_setup_go_is_not_handed_a_gccgo_compiler`
 `verified-by: bravebot_agent::usability::a_setup_make_is_not_handed_assembler_flags_that_name_an_assembler`
 `verified-by: bravebot_agent::usability::a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs`
 `verified-by: bravebot_agent::usability::a_setup_make_is_not_handed_gnumakeflags_that_name_a_makefile`
@@ -2786,6 +2872,15 @@ program printed goes to a log file under the suite's directory, and neither the 
 `verified-by: bravebot_agent::usability::a_setup_npm_does_not_read_an_npmrc_in_the_home`
 `verified-by: bravebot_agent::usability::a_setup_npm_does_not_run_an_init_script_from_the_home`
 `verified-by: bravebot_agent::usability::a_setup_go_does_not_switch_toolchain_from_an_environment_file_in_the_home`
+`verified-by: bravebot_agent::usability::a_setup_cargo_does_not_take_a_toolchain_from_a_file_in_its_directory`
+`verified-by: bravebot_agent::usability::a_setup_make_is_not_handed_gcc_compare_debug_options`
+`verified-by: bravebot_agent::usability::a_setup_go_is_not_handed_gcc_compare_debug_options`
+`verified-by: bravebot_agent::usability::a_setup_cargo_is_not_handed_gcc_compare_debug_options`
+`verified-by: bravebot_agent::usability::a_setup_make_is_not_handed_makeoverrides_that_name_a_shell`
+`verified-by: bravebot_agent::usability::a_setup_make_does_not_read_a_lowercase_makefile_in_its_directory`
+`verified-by: bravebot_agent::usability::a_setup_make_does_not_read_a_gnumakefile_in_a_directory_below_the_session`
+`verified-by: bravebot_agent::usability::a_setup_npm_does_not_read_an_npmrc_in_a_project_directory_below_the_session`
+`verified-by: bravebot_agent::usability::a_setup_python_does_not_run_a_pth_file_from_the_home`
 `verified-by: bravebot_agent::usability::a_confined_stage_writes_a_configuration_file_in_the_session_and_nowhere_a_start_reads_one`
 `verified-by: bravebot_agent::usability_loader::the_gh_the_login_row_starts_is_not_handed_a_dyld_variable`
 `verified-by: bravebot_agent::usability_loader::the_gh_the_login_row_starts_is_not_handed_an_ld_variable`
@@ -2900,8 +2995,13 @@ window has chosen a mode for the session with `session.sandbox`, which replaces 
 from the next turn. `off` is read there as `workspace-write`, because a window says a program is unconfined only on the card for one line asked to run with no sandbox ([SANDBOX-29](#SANDBOX-29)), and nothing it draws says that every program of a session is. A
 subagent's programs run under the mode of the session that started it, and the mode is not in the
 session record, so a resumed session takes the mode its start-up chose and not the one it was
-saved under. `/sandbox` alone says the mode in force and the flag or file that chose it, in the words `doctor`
-uses. `/sandbox strict`, `/sandbox read-only`, `/sandbox workspace-write` and `/sandbox off` set the mode for the rest of the
+saved under. `/sandbox` alone opens a list of the four modes, `off` among them, with the mode in
+force marked and the cursor on it, and the same list opens from a click on the Sandbox row of the
+info panel ([PANEL-9](info-panel.md#PANEL-9), [MOUSE-11](mouse.md#MOUSE-11)). Enter on a row is
+the same as typing `/sandbox` and its word, so the managed floor, the reply and the note to a
+running turn are those of the typed word, and Escape leaves the mode as it was. The list opens at
+rest and while a turn runs, as a picker of the session. The flag or file that chose the mode in
+force is read from `/status` and `doctor`. `/sandbox strict`, `/sandbox read-only`, `/sandbox workspace-write` and `/sandbox off` set the mode for the rest of the
 process, and only a person's typed word does ([CMD-1](commands.md#CMD-1)): no tool, skill, hook or
 `AGENTS.md` line sets it, and the planner is told the mode in force and nothing about the command.
 A mode named while a turn runs is set as it is typed, `off` included ([CMD-8](commands.md#CMD-8)), and the
@@ -3027,9 +3127,9 @@ directory, and the profile refuses it elsewhere.
 `verified-by: bravebot_sandbox::mode::strict_and_read_only_are_each_looser_than_the_other`
 `verified-by: bravebot_sandbox::mode::a_looser_mode_reads_more_writes_more_or_both`
 `verified-by: bravebot_sandbox::mode::on_windows_read_only_is_no_looser_than_strict`
-`verified-by: bravebot_agent::confine::under_read_only_a_toolchain_writes_no_cache`
-`verified-by: bravebot_agent::confine::where_the_lists_are_keyed_only_a_gh_stage_writes_ghs_cache`
-`verified-by: bravebot_agent::confine::read_only_lends_no_network_and_no_remote_scope`
+`verified-by: bravebot_agent::confine::tests::under_read_only_a_toolchain_writes_no_cache`
+`verified-by: bravebot_agent::confine::tests::where_the_lists_are_keyed_only_a_gh_stage_writes_ghs_cache`
+`verified-by: bravebot_agent::confine::tests::read_only_lends_no_network_and_no_remote_scope`
 `verified-by: bravebot_agent::turn::under_read_only_a_request_to_write_is_refused_and_one_to_read_is_not`
 `verified-by: bravebot_agent::turn::under_read_only_the_file_tools_write_nothing_in_any_permission_mode`
 `verified-by: bravebot_agent::manifest::under_read_only_a_plan_that_writes_is_refused_and_one_that_writes_nothing_runs`
@@ -3045,9 +3145,9 @@ directory, and the profile refuses it elsewhere.
 `verified-by: bravebot_config::settings::a_checkout_may_only_tighten_the_sandbox`
 `verified-by: bravebot_config::sandbox::the_temporary_directory_is_held_back_only_by_a_true`
 `verified-by: bravebot_config::settings::only_the_persons_own_files_hold_the_temporary_directory_back`
-`verified-by: bravebot_agent::confine::holding_the_temporary_directory_back_drops_its_write_row_alone`
-`verified-by: bravebot_agent::confine::a_bypass_stage_is_refused_the_temporary_directory_a_person_held_back`
-`verified-by: bravebot_agent::confine::the_planner_is_told_the_temporary_directory_a_person_held_back`
+`verified-by: bravebot_agent::confine::tests::holding_the_temporary_directory_back_drops_its_write_row_alone`
+`verified-by: bravebot_agent::confine::tests::a_bypass_stage_is_refused_the_temporary_directory_a_person_held_back`
+`verified-by: bravebot_agent::confine::tests::the_planner_is_told_the_temporary_directory_a_person_held_back`
 `verified-by: bravebot_agent::confine::holding_the_temporary_directory_back_refuses_a_write_there_and_nothing_else`
 `verified-by: bravebot_agent::held_back_temporary_directory::the_settled_setting_holds_the_temporary_directory_back_from_run_and_is_told_to_the_planner`
 `verified-by: bravebot_config::settings::a_checkouts_strict_does_not_lift_the_persons_read_only`
@@ -3057,14 +3157,14 @@ directory, and the profile refuses it elsewhere.
 `verified-by: bravebot_config::settings::the_flag_beats_the_files_and_the_default_is_workspace_write`
 `verified-by: bravebot_config::settings::a_managed_pin_refuses_a_looser_request_and_keeps_a_stricter_one`
 `verified-by: bravebot_config::settings::a_pin_of_strict_and_a_pin_of_read_only_each_refuse_the_other`
-`verified-by: bravebot_agent::confine::a_read_only_stage_reads_the_session_and_writes_neither_it_nor_the_scratch_directory_nor_a_cache`
+`verified-by: bravebot_agent::confine::tests::a_read_only_stage_reads_the_session_and_writes_neither_it_nor_the_scratch_directory_nor_a_cache`
 `verified-by: bravebot_agent::turn::a_run_under_read_only_reads_the_machine_and_cannot_write_the_session`
 `verified-by: bravebot_config::settings::a_pin_that_is_not_a_mode_pins_nothing`
 `verified-by: bravebot_config::settings::a_closed_network_pin_refuses_off_and_leaves_the_rest`
 `verified-by: bravebot_config::settings::a_network_pin_that_is_neither_word_refuses_off_as_a_closed_one_does`
 `verified-by: bravebot_config::settings::a_key_beside_the_sandbox_mode_is_reported_as_unread`
 `verified-by: bravebot_tui::logo::a_closed_network_is_not_claimed_for_programs_nothing_confines`
-`verified-by: bravebot_agent::confine::strict_and_read_only_are_refused_where_sockets_with_a_path_are_not_governed`
+`verified-by: bravebot_agent::confine::tests::strict_and_read_only_are_refused_where_sockets_with_a_path_are_not_governed`
 `verified-by: bravebot_cli::main::a_refused_mode_stops_what_runs_programs_and_not_what_does_not`
 `verified-by: bravebot_config::settings::a_window_never_runs_unconfined_and_keeps_the_pin`
 `verified-by: bravebot_cli::main::the_sandbox_flag_takes_one_of_four_words_and_the_last_wins`
@@ -3105,17 +3205,26 @@ directory, and the profile refuses it elsewhere.
 `verified-by: bravebot_agent::sandbox_reason::each_way_a_mode_is_looser_than_the_pin_has_its_own_sentence`
 `verified-by: bravebot_tui::sandbox_command::a_word_that_is_not_a_mode_changes_nothing_and_the_bare_word_only_reports`
 `verified-by: bravebot_tui::sandbox_command::the_report_names_what_chose_the_mode`
-`verified-by: bravebot_tui::app::the_sandbox_command_carries_its_word_unparsed`
-`verified-by: bravebot_tui::app::a_sandbox_mode_named_mid_turn_is_set_as_it_is_typed_and_the_turn_follows_it`
-`verified-by: bravebot_tui::app::moving_the_sandbox_to_off_mid_turn_is_carried_out_when_typed`
+`verified-by: bravebot_tui::sandbox_prompt::the_list_is_every_mode_in_the_order_they_are_listed`
+`verified-by: bravebot_tui::sandbox_prompt::the_picker_opens_on_the_mode_in_force`
+`verified-by: bravebot_tui::sandbox_prompt::the_mode_in_force_is_drawn_as_current_and_no_other`
+`verified-by: bravebot_tui::sandbox_prompt::the_picker_is_drawn_as_a_titled_panel_with_its_keys`
+`verified-by: bravebot_tui::app::tests::pickers::a_bare_sandbox_command_opens_the_picker_and_says_nothing`
+`verified-by: bravebot_tui::app::tests::pickers::a_row_taken_in_the_sandbox_picker_sets_the_mode_and_escape_leaves_it`
+`verified-by: bravebot_tui::app::tests::pickers::a_row_the_managed_file_refuses_is_refused_when_taken`
+`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_panels_sandbox_row_opens_the_sandbox_picker_at_rest_and_mid_turn`
+`verified-by: bravebot_tui::app::tests::commands_words::the_sandbox_command_carries_its_word_unparsed`
+`verified-by: bravebot_tui::app::tests::commands_mid_turn::a_sandbox_mode_named_mid_turn_is_set_as_it_is_typed_and_the_turn_follows_it`
+`verified-by: bravebot_tui::app::tests::commands_mid_turn::moving_the_sandbox_to_off_mid_turn_is_carried_out_when_typed`
 `verified-by: bravebot_agent::live_sandbox::a_mode_set_through_one_handle_is_read_through_its_clones`
 `verified-by: bravebot_agent::live_sandbox::handles_made_apart_do_not_share_a_mode`
 `verified-by: bravebot_agent::turn::a_sandbox_mode_chosen_during_a_turn_applies_to_the_calls_after_it`
 `verified-by: bravebot_agent::turn::a_delegate_follows_a_sandbox_mode_chosen_while_it_runs`
-`verified-by: bravebot_agent::confine::the_planner_is_told_of_a_sandbox_mode_chosen_while_its_turn_runs`
-`verified-by: bravebot_agent::confine::the_change_notice_for_a_move_to_off_says_request_path_is_refused`
+`verified-by: bravebot_agent::confine::tests::the_planner_is_told_of_a_sandbox_mode_chosen_while_its_turn_runs`
+`verified-by: bravebot_agent::confine::tests::the_change_notice_for_a_move_to_off_says_request_path_is_refused`
 `verified-by: bravebot_agent::turn::a_mode_change_to_off_names_request_path_only_where_the_turn_was_offered_it`
 `verified-by: bravebot_agent::permission_mode::a_confirmer_follows_the_sandbox_mode_chosen_after_it_was_made`
+`verified-by: bravebot_sandbox_rules::spec::off_is_the_loosest_mode_and_read_only_writes_the_least`
 
 <a id="SANDBOX-23"></a>
 ### SANDBOX-23: reach a person remembered for a command is attached to that command's stage, and nothing else makes it
@@ -3215,12 +3324,12 @@ is not: a directory grant stays on the directory-trust road.
 `verified-by: bravebot_agent::reach::a_scope_for_a_program_the_table_does_not_name_is_bound_to_the_checkout`
 `verified-by: bravebot_agent::reach::a_row_bound_to_another_directory_at_the_same_path_is_dropped`
 `verified-by: bravebot_agent::reach::remove_reaches_only_the_rows_of_this_checkout`
-`verified-by: bravebot_agent::confine::a_remembered_scope_reaches_the_command_it_was_made_for_and_no_other`
-`verified-by: bravebot_agent::confine::a_remembered_scope_is_not_attached_to_an_argv_the_table_refuses`
-`verified-by: bravebot_agent::confine::a_remembered_directory_is_read_and_written_only_where_the_grant_says`
-`verified-by: bravebot_agent::confine::a_remembered_reach_is_withheld_where_the_step_or_the_machine_has_changed`
-`verified-by: bravebot_agent::confine::the_plan_and_the_failure_line_name_a_remembered_scope`
-`verified-by: bravebot_agent::confine::a_remembered_scope_keeps_a_closed_network_and_a_remembered_directory_does_not`
+`verified-by: bravebot_agent::confine::tests::a_remembered_scope_reaches_the_command_it_was_made_for_and_no_other`
+`verified-by: bravebot_agent::confine::tests::a_remembered_scope_is_not_attached_to_an_argv_the_table_refuses`
+`verified-by: bravebot_agent::confine::tests::a_remembered_directory_is_read_and_written_only_where_the_grant_says`
+`verified-by: bravebot_agent::confine::tests::a_remembered_reach_is_withheld_where_the_step_or_the_machine_has_changed`
+`verified-by: bravebot_agent::confine::tests::the_plan_and_the_failure_line_name_a_remembered_scope`
+`verified-by: bravebot_agent::confine::tests::a_remembered_scope_keeps_a_closed_network_and_a_remembered_directory_does_not`
 `verified-by: bravebot_agent::tools::tests::arguments::remembered_reach_comes_from_the_state_directory_for_the_session_that_has_one`
 `verified-by: bravebot_agent::turn::a_refused_run_whose_stderr_names_a_path_adds_no_row`
 `verified-by: bravebot_agent::turn::a_remembered_reach_is_in_the_plan_and_the_failure_line_of_its_session_only`
@@ -3477,9 +3586,9 @@ says nothing about them.
 `verified-by: bravebot_sandbox::netns::the_forwarder_relays_to_no_socket_a_link_at_the_proxys_path_leads_to`
 `verified-by: bravebot_sandbox::linux::a_stage_that_replaces_the_proxys_socket_with_a_link_is_not_relayed_to_what_it_leads_to`
 `verified-by: bravebot_sandbox::proxy::the_socket_is_made_under_the_runtime_directory_and_the_temporary_one_is_the_fallback`
-`verified-by: bravebot_agent::confine::a_platform_that_cannot_hold_a_program_to_the_proxy_is_refused_naming_the_setting`
-`verified-by: bravebot_agent::confine::a_stage_under_a_host_list_is_prepared_limited_to_the_proxy_port`
-`verified-by: bravebot_agent::confine::the_profile_line_names_the_host_list_setting_and_no_host`
+`verified-by: bravebot_agent::confine::tests::a_platform_that_cannot_hold_a_program_to_the_proxy_is_refused_naming_the_setting`
+`verified-by: bravebot_agent::confine::tests::a_stage_under_a_host_list_is_prepared_limited_to_the_proxy_port`
+`verified-by: bravebot_agent::confine::tests::the_profile_line_names_the_host_list_setting_and_no_host`
 `verified-by: bravebot_agent::confine::a_stage_under_a_host_list_cannot_connect_around_the_proxy`
 `verified-by: bravebot_agent::confine::a_platform_that_cannot_hold_a_stage_to_the_proxy_refuses_it`
 `verified-by: bravebot_sandbox::hosts::an_exact_entry_covers_that_name_and_no_other`
@@ -3527,17 +3636,17 @@ says nothing about them.
 `verified-by: bravebot_agent::two_implementations_agree::an_ipv4_address_inside_an_ipv6_one_is_read_as_that_ipv4_address_by_core_and_by_the_host_list`
 `verified-by: bravebot_agent::two_implementations_agree::an_address_is_classified_as_the_address_it_carries`
 `verified-by: bravebot_agent::two_implementations_agree::a_number_written_another_way_is_an_address_to_core_and_a_name_to_the_host_list`
-`verified-by: bravebot_agent::confine::the_trail_names_the_hosts_asked_for_and_what_the_list_decided`
-`verified-by: bravebot_agent::confine::the_trail_carries_no_byte_of_a_name_that_is_not_a_host`
-`verified-by: bravebot_agent::confine::the_trail_names_the_entry_that_decided_and_a_session_without_a_list_records_nothing`
+`verified-by: bravebot_agent::confine::tests::the_trail_names_the_hosts_asked_for_and_what_the_list_decided`
+`verified-by: bravebot_agent::confine::tests::the_trail_carries_no_byte_of_a_name_that_is_not_a_host`
+`verified-by: bravebot_agent::confine::tests::the_trail_names_the_entry_that_decided_and_a_session_without_a_list_records_nothing`
 `verified-by: bravebot_cli::running::a_host_a_run_asked_for_is_recorded_with_what_the_list_decided`
 `verified-by: bravebot_tui::status::host_lists_are_reported_by_count_and_file_and_never_by_host`
 `verified-by: bravebot_config::sandbox_network::a_pinned_allowed_list_is_not_widened_by_the_persons_ask`
 `verified-by: bravebot_agent::workspace::host_answers_are_shared_remembered_and_lifted_by_a_yes`
 `verified-by: bravebot_agent::workspace::a_new_workspace_holds_no_host_answers`
-`verified-by: bravebot_agent::confine::only_a_host_refused_for_want_of_an_entry_is_put_to_the_person`
-`verified-by: bravebot_agent::confine::only_on_unlisted_ask_under_a_list_asks_about_hosts`
-`verified-by: bravebot_agent::confine::a_granted_host_changes_the_list_the_next_line_is_held_to`
+`verified-by: bravebot_agent::confine::tests::only_a_host_refused_for_want_of_an_entry_is_put_to_the_person`
+`verified-by: bravebot_agent::confine::tests::only_on_unlisted_ask_under_a_list_asks_about_hosts`
+`verified-by: bravebot_agent::confine::tests::a_granted_host_changes_the_list_the_next_line_is_held_to`
 `verified-by: bravebot_agent::confine::a_granted_host_is_carried_by_the_proxy_and_a_denied_one_still_is_not`
 `verified-by: bravebot_agent::tools::tests::confinement::hosts_put_to_the_person_are_asked_once_and_the_answer_is_kept`
 `verified-by: bravebot_agent::tools::tests::confinement::a_refused_host_is_put_to_the_person_under_ask_and_not_for_a_delegate_or_under_refuse`
@@ -3567,7 +3676,7 @@ says nothing about them.
 `verified-by: bravebot_agent::tools::tests::confinement::the_note_for_a_denied_host_that_is_no_host_name_shows_its_control_characters`
 `verified-by: bravebot_cli::doctor::doctor_names_a_denied_host_that_is_no_host_name_with_controls_visible`
 `verified-by: bravebot_agent::host_proxy::a_list_is_served_by_one_proxy_and_another_list_by_another`
-`verified-by: bravebot_agent::confine::only_a_stage_with_egress_is_pointed_at_the_proxy_and_only_under_a_list`
+`verified-by: bravebot_agent::confine::tests::only_a_stage_with_egress_is_pointed_at_the_proxy_and_only_under_a_list`
 `verified-by: bravebot_agent::confine::a_stage_with_a_host_list_is_pointed_at_the_proxy_that_applies_it`
 `verified-by: bravebot_agent::confine::an_assignment_in_the_line_cannot_point_a_stage_elsewhere`
 `verified-by: bravebot_agent::confine::no_allowed_list_means_no_proxy`
@@ -3757,7 +3866,7 @@ because the path it names is the one the person was protecting.
 `verified-by: bravebot_agent::reach::the_session_records_may_be_reached_for_reading_and_not_for_writing`
 `verified-by: bravebot_sandbox::rules::a_row_over_a_directory_holding_a_credential_location_is_refused_on_windows_only`
 `verified-by: bravebot_sandbox::rules::a_pattern_on_windows_leaves_out_the_matches_that_hold_a_credential_location`
-`verified-by: bravebot_agent::confine::an_allow_read_over_the_home_directory_is_not_a_row_on_windows`
+`verified-by: bravebot_agent::confine::tests::an_allow_read_over_the_home_directory_is_not_a_row_on_windows`
 `verified-by: bravebot_sandbox::rules::a_glob_is_expanded_by_listing_and_applies_to_reads`
 `verified-by: bravebot_sandbox::rules::a_glob_over_a_tree_deeper_than_the_walk_goes_is_refused_and_not_cut_short`
 `verified-by: bravebot_sandbox::rules::a_deny_glob_meets_a_name_in_any_case`
@@ -3800,11 +3909,11 @@ because the path it names is the one the person was protecting.
 `verified-by: bravebot_cli::doctor::doctor_reports_a_denial_the_backend_cannot_subtract_as_not_in_force`
 `verified-by: bravebot_cli::doctor::doctor_still_shows_the_text_of_an_entry_a_checkout_wrote`
 `verified-by: bravebot_ui_bridge::rules::the_window_still_lists_the_text_of_an_entry_a_checkout_wrote`
-`verified-by: bravebot_agent::confine::a_refusal_of_the_persons_is_not_lifted_by_the_scope_a_stage_carries`
-`verified-by: bravebot_agent::confine::what_the_default_leaves_every_stage_is_withheld_by_the_persons_lists`
-`verified-by: bravebot_agent::confine::every_kind_of_stage_holds_the_lists`
-`verified-by: bravebot_agent::confine::the_counts_reach_the_description_and_the_profile_and_no_path_does`
-`verified-by: bravebot_agent::confine::a_refusal_spelled_with_a_home_the_session_lacks_is_unapplied`
+`verified-by: bravebot_agent::confine::tests::a_refusal_of_the_persons_is_not_lifted_by_the_scope_a_stage_carries`
+`verified-by: bravebot_agent::confine::tests::what_the_default_leaves_every_stage_is_withheld_by_the_persons_lists`
+`verified-by: bravebot_agent::confine::tests::every_kind_of_stage_holds_the_lists`
+`verified-by: bravebot_agent::confine::tests::the_counts_reach_the_description_and_the_profile_and_no_path_does`
+`verified-by: bravebot_agent::confine::tests::a_refusal_spelled_with_a_home_the_session_lacks_is_unapplied`
 `verified-by: bravebot_agent::confirm::the_persons_filesystem_lists_are_said_once_and_only_where_they_exist`
 `verified-by: bravebot_config::settings::the_home_layer_may_write_every_filesystem_list`
 `verified-by: bravebot_config::settings::a_checkout_may_add_a_refusal_and_never_an_allowance`
@@ -3848,7 +3957,7 @@ because the path it names is the one the person was protecting.
 `verified-by: bravebot_agent::confine::a_bypass_stage_cannot_rename_the_directory_above_a_listed_refusal`
 
 <a id="SANDBOX-26"></a>
-### SANDBOX-26: a `run` call may ask for a credential scope, a toolchain list or loopback by name, and the person is asked every time
+### SANDBOX-26: a `run` call may ask for a credential scope, a toolchain list or loopback by name, and the person is asked every time a stage would be given the request
 
 `run` takes an optional `scopes`: an array of names from the fixed menu `remote`, `signing`, `aws`,
 `kubernetes`, `docker`, `cargo`, `node`, `python`, `go`, `maven`, `gradle`, `gh`, `jk`, `loopback` and `ssh-key`. It is
@@ -3871,14 +3980,20 @@ the scope or toolchain list of the same name, with the rows, the egress under a 
 ([SANDBOX-20](#SANDBOX-20)) and the ssh agent socket that scope has when a stage's argv names it
 (`remote` and `signing` both have one), and the places the environment moves its tool's configuration to
 ([SANDBOX-16](#SANDBOX-16)), each named in the prompt with its variable. It is added to every stage
-of the line that has no `NAME=value` in front of it. A name outside the menu, compared exactly, is an error and nothing runs: `root`,
+of the line that has no `NAME=value` in front of it, and a line where every stage has one is refused
+(below). The `scopes` entry of the tool says both. A name outside the menu, compared exactly, is an error and nothing runs: `root`,
 `Remote` and the empty string are not requests for less.
 
 - Asked about every time. A line that asks is put to a person before any vouched entry, remembered
   line or rule is read ([RUN-5](tools/run.md#RUN-5)), and the prompt shows the names and the stage
-  each was added to. It offers no `a` or `r`, records no entry and vouches for no program, since an
+  each was added to. For each stage it says only what the request adds there: listening and
+  connecting on macOS to a stage with no network access, listening alone to a stage with network
+  access, and on Linux and Windows that the stage gains nothing from it ([SANDBOX-3](#SANDBOX-3)).
+  It offers no `a` or `r`, records no entry and vouches for no program, since an
   entry is a program, its arguments and a tree, and holds none of what the line was lent. The only
   answers that last past the line are the two that remember the scope as reach ([SANDBOX-27](#SANDBOX-27)).
+  The one exception is a line where every stage has a `NAME=value` in front of its program: it is
+  refused before anyone is asked, since no stage would be given any name it asked for.
 - What it prints is not trusted on a vouch's account: a line that asked for a scope has its output
   quarantined as an unvouched line's is ([RUN-4](tools/run.md#RUN-4)).
 - Accepted in `strict`, `read-only` and `workspace-write` ([SANDBOX-22](#SANDBOX-22)). `workspace-write` reads the machine
@@ -3900,12 +4015,25 @@ of the line that has no `NAME=value` in front of it. A name outside the menu, co
   stays as it is; the two are written from the one list, so neither can name a cause the other does
   not. A run with nobody to ask refuses it, as it refuses any question; the mode that asks nothing
   approves it, as it approves any run.
-- A stage with a `NAME=value` in front of it gets no requested scope, for the reason it gets no
-  carried one. A person's deny rules still beat the rows it adds ([SANDBOX-25](#SANDBOX-25)).
+- A stage with a `NAME=value` in front of it gets no requested scope, toolchain list, `loopback`
+  or `ssh-key`, for the reason it gets no carried scope. A person's deny rules still beat the rows a
+  request adds ([SANDBOX-25](#SANDBOX-25)).
+- A line where every stage has a `NAME=value` in front of its program, in a session that accepts
+  the request, is refused before the person is asked, whichever names it asked for. The planner
+  reads one fixed sentence: that a name in `scopes` is not added to such a stage, that every stage
+  of this line has one, so the line did not run, and that git configuration is passed as
+  `git -c name=value` instead of `GIT_CONFIG_*` assignments, or the assignment is dropped. It
+  quotes nothing of the line. It does not name `env NAME=value <program>`. The decision reads the
+  compiled steps and the menu words, and no output. A line where some stage has no `NAME=value` in
+  front of it runs as any other line that asked, and the sentence after a failed step says that a
+  stage with one was not given the request ([SANDBOX-19](#SANDBOX-19)).
 - The trail records the names and the stage each was added to under `requested_scopes`, built from
   menu words and stage numbers and nothing the plan chose. The credential scopes a person kept at an
   earlier prompt that a stage is lent are recorded apart, under the gate `kept_scopes`, so the trail
-  never says the planner asked for what a person kept ([SANDBOX-27](#SANDBOX-27)). The desktop sends
+  never says the planner asked for what a person kept ([SANDBOX-27](#SANDBOX-27)). A line refused
+  because every stage has a `NAME=value` in front of its program records a refusal under `sandbox`
+  naming `scopes` and that cause ([TRACE-1](trace.md#TRACE-1)), and the person watching is told the
+  same cause in a note. The desktop sends
   the names as `requestedScopes`, beside the confinement it draws, and offers no standing answer for
   such a line, nor for a line lent a kept scope.
 - A delegate's `run` has the same argument, the same refusals and the same question.
@@ -3927,28 +4055,38 @@ connect, and that it is not asked for from a line that has network access
 `verified-by: bravebot_sandbox::scope::a_request_is_a_word_of_the_menu_and_nothing_near_it`
 `verified-by: bravebot_sandbox::scope::the_menu_is_every_scope_and_every_toolchain`
 `verified-by: bravebot_sandbox::scope::signing_can_be_requested_and_not_remembered`
-`verified-by: bravebot_agent::confine::a_request_for_ssh_key_asks_again_for_an_owner_already_chosen_and_for_no_entry`
+`verified-by: bravebot_agent::confine::tests::a_request_for_ssh_key_asks_again_for_an_owner_already_chosen_and_for_no_entry`
 `verified-by: bravebot_agent::turn::a_request_for_ssh_key_asks_again_and_the_new_answer_replaces_the_old_choice`
 `verified-by: bravebot_core::policy::a_vouched_line_that_asks_for_a_scope_is_asked_about_anyway`
 `verified-by: bravebot_core::policy::a_remembered_line_that_asks_for_a_scope_is_asked_about_anyway`
 `verified-by: bravebot_core::policy::a_requested_scope_leaves_a_trail`
 `verified-by: bravebot_agent::tools::tests::confinement::a_refused_scope_request_is_recorded_with_each_cause_that_held`
-`verified-by: bravebot_agent::confine::a_requested_scope_lifts_its_own_directory_for_a_stage_that_names_none`
-`verified-by: bravebot_agent::confine::a_requested_toolchain_brings_its_caches`
-`verified-by: bravebot_agent::confine::a_stage_with_an_assignment_gets_no_requested_scope`
-`verified-by: bravebot_agent::confine::a_requested_scope_or_toolchain_keeps_a_closed_network_for_its_stage`
-`verified-by: bravebot_agent::confine::a_requested_gh_lends_its_cache_and_keeps_a_closed_network_closed`
-`verified-by: bravebot_agent::confine::a_requested_loopback_lends_loopback_and_no_network`
-`verified-by: bravebot_agent::confine::a_requested_loopback_sorts_last_and_the_prompt_names_its_stage`
-`verified-by: bravebot_agent::confine::the_planner_is_told_on_macos_that_listening_needs_loopback`
-`verified-by: bravebot_agent::confine::the_planner_is_told_of_loopback_only_what_the_sandbox_does_on_its_platform`
+`verified-by: bravebot_agent::confine::tests::a_requested_scope_lifts_its_own_directory_for_a_stage_that_names_none`
+`verified-by: bravebot_agent::confine::tests::a_requested_toolchain_brings_its_caches`
+`verified-by: bravebot_agent::confine::tests::a_stage_with_an_assignment_gets_no_requested_scope`
+`verified-by: bravebot_agent::tools::tests::confinement::a_request_no_stage_would_be_given_is_refused_before_the_person_is_asked`
+`verified-by: bravebot_agent::confine::tests::a_request_an_assigned_stage_is_not_given_is_named_to_the_planner`
+`verified-by: bravebot_core::policy::a_refused_run_request_names_its_argument_and_every_cause_that_held`
+`verified-by: bravebot_agent::confine::tests::a_requested_scope_or_toolchain_keeps_a_closed_network_for_its_stage`
+`verified-by: bravebot_agent::confine::tests::a_requested_gh_lends_its_cache_and_keeps_a_closed_network_closed`
+`verified-by: bravebot_agent::confine::tests::a_requested_loopback_lends_loopback_and_no_network`
+`verified-by: bravebot_agent::confine::tests::a_requested_loopback_sorts_last_and_the_prompt_names_its_stage`
+`verified-by: bravebot_agent::confine::tests::the_prompt_says_a_requested_loopback_adds_listening_and_connecting_on_macos_with_no_egress`
+`verified-by: bravebot_agent::confine::tests::the_prompt_says_a_requested_loopback_adds_listening_only_on_macos_with_an_open_network`
+`verified-by: bravebot_agent::confine::tests::the_prompt_says_a_requested_loopback_adds_listening_only_to_a_stage_with_egress`
+`verified-by: bravebot_agent::confine::tests::the_prompt_says_a_requested_loopback_adds_nothing_on_linux_and_windows`
+`verified-by: bravebot_agent::confine::tests::the_prompt_says_each_stage_of_a_pipeline_what_a_requested_loopback_adds_to_it`
+`verified-by: bravebot_agent::confine::tests::the_prompt_and_the_failure_paragraph_agree_on_what_a_requested_loopback_adds`
+`verified-by: bravebot_agent::confirm::a_request_for_loopback_is_said_with_what_it_adds_to_that_stage`
+`verified-by: bravebot_agent::confine::tests::the_planner_is_told_on_macos_that_listening_needs_loopback`
+`verified-by: bravebot_agent::confine::tests::the_planner_is_told_of_loopback_only_what_the_sandbox_does_on_its_platform`
 `verified-by: bravebot_agent::turn::in_auto_a_line_that_only_connects_to_a_local_port_needs_no_loopback_and_one_that_asks_goes_to_the_person`
-`verified-by: bravebot_agent::confine::a_request_is_kept_once_in_the_menus_order`
-`verified-by: bravebot_agent::confine::the_description_names_each_requested_scope_and_the_stage_it_is_for`
+`verified-by: bravebot_agent::confine::tests::a_request_is_kept_once_in_the_menus_order`
+`verified-by: bravebot_agent::confine::tests::the_description_names_each_requested_scope_and_the_stage_it_is_for`
 `verified-by: bravebot_agent::confine::a_strict_stage_that_asked_for_a_scope_reads_that_credential_only`
-`verified-by: bravebot_agent::confine::a_stage_that_asked_for_signing_is_lent_the_key_and_the_agent`
-`verified-by: bravebot_agent::confine::a_request_for_signing_over_a_key_no_scope_reads_is_explained`
-`verified-by: bravebot_agent::tools::run_takes_one_command_line_and_nothing_else`
+`verified-by: bravebot_agent::confine::tests::a_stage_that_asked_for_signing_is_lent_the_key_and_the_agent`
+`verified-by: bravebot_agent::confine::tests::a_request_for_signing_over_a_key_no_scope_reads_is_explained`
+`verified-by: bravebot_agent::tools::tests::run_arguments::run_takes_one_command_line_and_nothing_else`
 `verified-by: bravebot_agent::turn::scopes_are_asked_about_on_a_vouched_line`
 `verified-by: bravebot_agent::turn::a_request_on_an_audited_line_quarantines_what_it_prints_and_the_trail_says_so`
 `verified-by: bravebot_core::policy::a_line_that_asked_for_a_request_is_untrusted_by_every_road_and_the_trail_says_so`
@@ -4024,10 +4162,10 @@ more than the person read.
 `verified-by: bravebot_agent::turn::a_kept_scope_asks_about_a_line_an_allow_rule_answers`
 `verified-by: bravebot_agent::turn::a_grant_that_is_not_lent_to_a_vouched_line_does_not_ask_about_it`
 `verified-by: bravebot_agent::turn::a_standing_answer_to_a_line_lent_a_kept_scope_remembers_nothing`
-`verified-by: bravebot_agent::confine::a_remembered_scope_is_listed_only_for_a_line_it_is_lent_to`
-`verified-by: bravebot_agent::confine::a_scope_kept_in_another_checkout_is_not_listed_for_this_one`
-`verified-by: bravebot_agent::confine::a_global_scope_is_not_listed_for_an_argv_the_table_refuses`
-`verified-by: bravebot_agent::confine::remembered_scopes_leave_the_refusal_of_a_stage_lent_a_grant_in_place`
+`verified-by: bravebot_agent::confine::tests::a_remembered_scope_is_listed_only_for_a_line_it_is_lent_to`
+`verified-by: bravebot_agent::confine::tests::a_scope_kept_in_another_checkout_is_not_listed_for_this_one`
+`verified-by: bravebot_agent::confine::tests::a_global_scope_is_not_listed_for_an_argv_the_table_refuses`
+`verified-by: bravebot_agent::confine::tests::remembered_scopes_leave_the_refusal_of_a_stage_lent_a_grant_in_place`
 `verified-by: bravebot_agent::confirm::a_line_lent_a_kept_scope_may_not_be_recorded_even_with_a_record_path`
 `verified-by: bravebot_core::policy::a_line_lent_a_kept_scope_is_asked_about_whatever_covers_the_line_without_it`
 `verified-by: bravebot_core::policy::the_approval_entry_for_a_kept_scope_names_the_menu_words_and_nothing_the_plan_chose`
@@ -4091,7 +4229,8 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   until the person asks again. The check is made when the policy is built, so a name changed after
   that and before the program opens it is not caught by this clause; the backend opens a row by the
   path it was given. On Linux that is a handle that follows links, so a row opened after its name
-  became a link is attached to the link's target, except a toolchain row (a cache, an install or a configuration file), which the policy
+  became a link is attached to the link's target, except a toolchain row (a cache, an install or a configuration file) and the directory
+  a local MCP server declared ([SERVERS-10](mcp-servers.md#SERVERS-10)), which the policy
   marks as judged and the backend opens without following a link in its last component
   ([SANDBOX-15](#SANDBOX-15)); a link above the last component is still followed. On macOS the profile matches the path a process
   ends up opening, so a row whose name became a link gives the target nothing. Both are recorded
@@ -4106,19 +4245,22 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   The comparison with the credential and persistence locations folds case where the platform's
   names are not case sensitive (macOS and Windows), so a name spelled `.SSH` is refused as `.ssh`
   is, and does not where they are (Linux).
-  `verified-by: bravebot_agent::confine::a_path_let_reach_is_given_no_row_once_its_name_leads_elsewhere`
-  `verified-by: bravebot_agent::confine::a_path_let_reach_is_compared_with_the_credential_locations_as_the_platform_does`
-  `verified-by: bravebot_agent::confine::a_path_let_reach_does_not_reach_its_parent_or_a_sibling`
-  `verified-by: bravebot_agent::confine::a_path_let_reach_made_before_it_existed_is_judged_when_a_stage_starts`
+  `verified-by: bravebot_agent::confine::tests::a_path_let_reach_is_given_no_row_once_its_name_leads_elsewhere`
+  `verified-by: bravebot_agent::confine::tests::a_path_let_reach_is_compared_with_the_credential_locations_as_the_platform_does`
+  `verified-by: bravebot_agent::confine::tests::a_path_let_reach_does_not_reach_its_parent_or_a_sibling`
+  `verified-by: bravebot_agent::confine::tests::a_path_let_reach_made_before_it_existed_is_judged_when_a_stage_starts`
   `verified-by: bravebot_sandbox::macos::a_granted_row_replaced_by_a_link_gives_its_target_nothing`
   `verified-by: bravebot_sandbox::linux::a_granted_row_replaced_by_a_link_is_attached_to_what_the_name_leads_to_when_opened`
   `verified-by: bravebot_sandbox::linux::a_judged_row_that_became_a_link_is_refused_and_one_not_judged_is_followed`
+  `verified-by: bravebot_sandbox::linux::opened_rows_refuses_a_declared_directory_that_became_a_link`
   `verified-by: bravebot_sandbox::policy::a_row_marked_as_judged_stays_marked_through_the_resolution`
-  `verified-by: bravebot_agent::confine::a_cache_relinked_to_a_credential_or_a_startup_file_is_given_no_row`
-  `verified-by: bravebot_agent::confine::a_cache_relinked_between_two_stages_is_judged_again_on_every_route_to_its_row`
+  `verified-by: bravebot_agent::confine::tests::a_cache_relinked_to_a_credential_or_a_startup_file_is_given_no_row`
+  `verified-by: bravebot_agent::confine::tests::a_cache_relinked_between_two_stages_is_judged_again_on_every_route_to_its_row`
   `verified-by: bravebot_sandbox::linux::a_cache_moved_aside_and_linked_to_the_keys_by_one_stage_reaches_nothing_in_the_next`
-- **Not delegated.** A delegate is offered no `request_path`, and one it names anyway is answered
-  as an unknown name ([DELEGATE-12](delegation.md#DELEGATE-12)), since a path asked for from inside
+- **Not delegated.** `request_path` is listed to a delegate, since its tool list is its parent's
+  ([AGENT-1](tools/spawn-agent.md#AGENT-1)), and a call to it from a delegate is refused by the
+  driver at dispatch, with an error that names the tool and says the kind may not call it
+  ([DELEGATE-12](delegation.md#DELEGATE-12)), since a path asked for from inside
   a sub-task is reach the person never set up.
 - The desktop shows no card for it and refuses, which grants nothing.
 - **Under bypass, nothing needs asking for.** Where the permission mode answers every question
@@ -4133,8 +4275,8 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   path the person's `denyRead` or `denyWrite` covers. Paths are judged where they lead,
   through links. The file tools are given the same reach by the mode itself
   ([PATHREQ-7](tools/request-path.md#PATHREQ-7)) and a `request_path` under bypass still opens a
-  directory for them. A delegate is lent the mode and is offered no `request_path`
-  ([DELEGATE-12](delegation.md#DELEGATE-12)), and its stages are given the rows as the lead
+  directory for them. A delegate is lent the mode and may not call `request_path`, which is refused
+  at dispatch ([DELEGATE-12](delegation.md#DELEGATE-12)), and its stages are given the rows as the lead
   session's are, less the directories its checkout holds it out of: a delegate in a checkout is given
   no row for the working directory or for another checkout ([CHECKOUT-7](checkouts.md#CHECKOUT-7)).
   Under `strict` each path is
@@ -4186,14 +4328,14 @@ back.
 `verified-by: bravebot_sandbox::rules::a_request_for_a_name_that_is_not_utf8_is_kept_as_those_bytes`
 `verified-by: bravebot_sandbox::rules::a_request_under_a_denial_of_the_person_is_refused`
 `verified-by: bravebot_sandbox::rules::granted_rules_add_rows_and_a_denial_of_the_person_still_wins`
-`verified-by: bravebot_agent::confine::a_path_the_person_let_programs_reach_is_held_and_their_own_deny_still_applies`
+`verified-by: bravebot_agent::confine::tests::a_path_the_person_let_programs_reach_is_held_and_their_own_deny_still_applies`
 `verified-by: bravebot_agent::workspace::path_reach_is_numbered_shared_upgraded_and_ended`
 `verified-by: bravebot_agent::workspace::a_new_workspace_holds_no_path_reach`
 `verified-by: bravebot_agent::workspace::a_session_ending_in_this_process_takes_its_reach_and_host_answers_with_it`
-`verified-by: bravebot_agent::confine::a_path_let_reach_does_not_reach_its_parent_or_a_sibling`
-`verified-by: bravebot_agent::confine::a_write_grant_held_before_read_only_writes_nothing_until_the_mode_returns`
+`verified-by: bravebot_agent::confine::tests::a_path_let_reach_does_not_reach_its_parent_or_a_sibling`
+`verified-by: bravebot_agent::confine::tests::a_write_grant_held_before_read_only_writes_nothing_until_the_mode_returns`
 `verified-by: bravebot_agent::reach::reach_paths_lists_ends_and_leaves_other_words_alone`
-`verified-by: bravebot_agent::tools::request_path_is_offered_with_run_and_takes_a_path_a_flag_and_a_reason`
+`verified-by: bravebot_agent::tools::tests::the_tool_table::request_path_is_offered_with_run_and_takes_a_path_a_flag_and_a_reason`
 `verified-by: bravebot_agent::tools::tests::confinement::a_delegate_that_names_request_path_is_told_no_such_tool_and_nobody_is_asked`
 `verified-by: bravebot_agent::turn::a_yes_to_a_path_lets_a_program_write_it_and_a_read_only_yes_does_not`
 `verified-by: bravebot_agent::turn::under_read_only_a_request_to_write_is_refused_and_one_to_read_is_not`
@@ -4201,12 +4343,12 @@ back.
 `verified-by: bravebot_sandbox::rules::what_is_written_without_a_request_leaves_out_where_a_write_runs_later`
 `verified-by: bravebot_sandbox::rules::what_is_written_without_a_request_gives_a_link_beside_the_home_no_row`
 `verified-by: bravebot_sandbox::rules::a_request_to_write_where_a_write_runs_later_is_refused_and_one_to_read_it_is_not`
-`verified-by: bravebot_agent::confine::a_bypass_stage_holds_the_rows_a_request_would_be_granted_and_not_the_home_directory`
-`verified-by: bravebot_agent::confine::a_stage_outside_workspace_write_bypass_on_the_lead_session_is_given_no_extra_row`
-`verified-by: bravebot_agent::confine::a_bypass_stage_keeps_the_persons_denied_write_and_says_what_it_writes`
-`verified-by: bravebot_agent::confine::a_bypass_stage_cannot_write_where_the_person_denied_a_read`
+`verified-by: bravebot_agent::confine::tests::a_bypass_stage_holds_the_rows_a_request_would_be_granted_and_not_the_home_directory`
+`verified-by: bravebot_agent::confine::tests::a_stage_outside_workspace_write_bypass_on_the_lead_session_is_given_no_extra_row`
+`verified-by: bravebot_agent::confine::tests::a_bypass_stage_keeps_the_persons_denied_write_and_says_what_it_writes`
+`verified-by: bravebot_agent::confine::tests::a_bypass_stage_cannot_write_where_the_person_denied_a_read`
 `verified-by: bravebot_agent::tools::tests::arguments::a_session_in_bypass_is_given_what_a_request_would_be_and_so_is_its_delegate`
-`verified-by: bravebot_agent::confine::a_bypass_stage_of_a_delegate_in_a_checkout_is_given_no_row_for_the_working_directory`
+`verified-by: bravebot_agent::confine::tests::a_bypass_stage_of_a_delegate_in_a_checkout_is_given_no_row_for_the_working_directory`
 `verified-by: bravebot_agent::turn::a_worker_of_a_bypass_turn_reaches_a_sibling_directory_and_one_of_an_asking_turn_does_not`
 `verified-by: bravebot_agent::confine::a_bypass_stage_writes_beside_the_working_directory_without_a_request`
 `verified-by: bravebot_agent::confine::a_bypass_stage_still_cannot_write_a_credential_a_file_run_later_or_a_new_entry_in_home`
@@ -4298,9 +4440,18 @@ none to add to.
   LaunchServices and Apple Events, so launching an application, opening a URL in one or scripting
   one needs the line run again with the argument. On every platform it is also the sentence after a
   failed git step in a linked worktree or a submodule, which says the git line can be run again
-  with the argument, in the same sessions ([SANDBOX-19](#SANDBOX-19)).
-- **Accepted after a failure.** The driver accepts the request only while a line has run with the
-  sandbox in this turn and exited non-zero (a step [RUN-13](tools/run.md#RUN-13) counts as closed is not a failure here), or a line whose program the platform could not confine
+  with the argument, in the same sessions ([SANDBOX-19](#SANDBOX-19)). The account of a line that
+  ran in the background, started with `background: true` or moved there, and failed, is built from
+  the same sentences, and where one of them names the argument it adds that a line in the
+  background earns no request, and that unless a line has already failed in the foreground with
+  the sandbox this turn, the same line is to be run again in the foreground with the sandbox
+  first, with a `deadline_seconds` long enough for it to end on its own, and the argument asked
+  for only if that run fails because the sandbox refused it access. The sentence is fixed when the
+  job starts, and a line may fail in the foreground before the job's end is read, so it covers
+  both cases. Whether it is added is decided by the conditions that chose those
+  sentences, not by reading the account.
+- **Accepted after a failure.** The driver accepts the request only while a line has run in the
+  foreground with the sandbox in this turn and exited non-zero (a step [RUN-13](tools/run.md#RUN-13) counts as closed is not a failure here), or a line whose program the platform could not confine
   ([SANDBOX-17](#SANDBOX-17)) was refused, in the foreground or the background, and each such
   failure earns one request: accepting one spends it, so a request the person declines, or a plan
   the policy then refuses, leaves it. Where that refusal is a closed `run.network` the platform
@@ -4308,13 +4459,23 @@ none to add to.
   line runs with the network open, since only the sandbox holds it closed. Under a managed
   `run.network` of `closed` the session accepts neither route, so neither is named. The failed line
   need not be the line the request names. A request with none earned is refused before anybody is
-  asked, with a sentence that says to run the line with the sandbox first and that a line which
-  failed with one, or was refused because its program could not be confined, earns the request,
-  and the trail records the refusal under `sandbox` naming that cause, which the person watching is
-  also told in a note beside the sentence. The count comes from exit codes, whether the deadline
+  asked, with a sentence that says to run the same line with the sandbox first, in the foreground,
+  and that a line which ran in the foreground with one and exited non-zero, or was refused because
+  its program could not be confined, earns the request. It also says that a line run in the
+  background, whether started with `background: true` or moved there, a line stopped at its
+  deadline or by the person, and a failure a delegate reported earn nothing, and that the line is
+  to be run without `background` and with a `deadline_seconds` long enough for it to end on its
+  own, so the planner's next confined attempt is one that can earn the request. The trail records
+  the refusal under `sandbox` naming that cause, which the person watching is also told in a note
+  beside the sentence. The count comes from exit codes, whether the deadline
   stopped the line and whether a program was refused for want of confinement, and nothing a program
-  printed is read. A line stopped at its deadline or by the person, a line that ran with no sandbox
-  and a line moved to the background after it started earn nothing. A program refused for want of
+  printed is read. A line stopped at its deadline or by the person, a line that ran with no sandbox,
+  a line started with `background: true` and a line moved to the background after it started earn
+  nothing by their exit code, so the count stays on the exit codes of lines that ended in the
+  foreground. Counting a background line that exits non-zero would let a job's end, learned between
+  rounds, change what the gate accepts, and the sentence tells the planner to run the same line in
+  the foreground instead. A failure a delegate's line had earns nothing in the turn that started
+  the delegate, since each turn keeps a count of its own. A program refused for want of
   confinement inside a `$(...)` earns a request the same as one outside it
   ([SANDBOX-17](#SANDBOX-17)). A line whose own redirection leaves the workspace is accepted
   without one, since the sandbox refuses it before anything runs and so no run can fail at it.
@@ -4337,24 +4498,29 @@ the file, and would leave a person who asks for `../hello.txt` with no route tha
 The planner is pointed at the argument because it has no other way to learn it when the file tools
 refuse the path.
 
-`verified-by: bravebot_agent::tools::an_unconfined_request_is_accepted_only_where_every_condition_holds`
+`verified-by: bravebot_agent::tools::tests::run_arguments::an_unconfined_request_is_accepted_only_where_every_condition_holds`
 `verified-by: bravebot_agent::tools::tests::confinement::a_refused_unconfined_request_is_recorded_with_each_cause_that_held`
 `verified-by: bravebot_agent::tools::tests::confinement::a_request_for_no_sandbox_is_accepted_only_after_a_confined_line_failed`
 `verified-by: bravebot_agent::tools::tests::confinement::each_confined_failure_earns_one_request_for_no_sandbox`
 `verified-by: bravebot_agent::tools::tests::confinement::a_program_that_could_not_be_confined_earns_one_request_for_no_sandbox`
 `verified-by: bravebot_agent::tools::tests::confinement::a_background_line_that_could_not_be_confined_is_told_as_the_foreground_one_is`
-`verified-by: bravebot_agent::tools::a_refused_closed_network_says_a_line_with_no_sandbox_has_the_network_open`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_refused_closed_network_says_a_line_with_no_sandbox_has_the_network_open`
 `verified-by: bravebot_agent::tools::tests::confinement::a_request_for_no_sandbox_the_person_did_not_accept_leaves_the_earned_one`
 `verified-by: bravebot_agent::tools::tests::confinement::a_redirection_out_of_the_workspace_is_accepted_with_no_failure_counted`
 `verified-by: bravebot_agent::turn::a_line_stopped_at_its_deadline_earns_no_request_for_no_sandbox`
+`verified-by: bravebot_agent::turn::a_request_for_no_sandbox_after_a_failed_background_line_is_told_a_foreground_line_must_fail`
+`verified-by: bravebot_agent::turn::a_failed_signing_job_names_the_unconfined_line_only_where_it_is_accepted`
+`verified-by: bravebot_agent::confine::tests::a_failed_background_line_naming_unconfined_is_told_to_fail_in_the_foreground_first`
+`verified-by: bravebot_agent::confine::tests::a_failed_background_line_whose_checkout_push_or_signing_names_unconfined_is_told_the_foreground_first`
+`verified-by: bravebot_agent::turn::a_failure_a_delegates_line_had_earns_no_request_for_no_sandbox_in_the_turn_that_started_it`
 `verified-by: bravebot_agent::turn::a_request_for_no_sandbox_before_a_confined_line_failed_is_refused_unasked`
-`verified-by: bravebot_agent::tools::only_a_managed_closed_network_refuses_an_unconfined_request`
-`verified-by: bravebot_agent::tools::run_takes_one_command_line_and_nothing_else`
-`verified-by: bravebot_agent::confine::a_failed_step_on_macos_names_the_unconfined_line_for_git_only_where_it_is_accepted`
-`verified-by: bravebot_agent::confine::a_failed_open_or_osascript_step_on_macos_names_the_unconfined_line_only_where_it_is_accepted`
-`verified-by: bravebot_agent::confine::each_failed_step_sentence_naming_unconfined_makes_it_the_second_attempt`
-`verified-by: bravebot_agent::confine::a_failed_git_step_in_a_linked_worktree_is_told_its_git_directory_is_outside_the_session`
-`verified-by: bravebot_agent::tools::a_redirection_may_leave_the_workspace_only_where_the_line_has_no_profile`
+`verified-by: bravebot_agent::tools::tests::run_arguments::only_a_managed_closed_network_refuses_an_unconfined_request`
+`verified-by: bravebot_agent::tools::tests::run_arguments::run_takes_one_command_line_and_nothing_else`
+`verified-by: bravebot_agent::confine::tests::a_failed_step_on_macos_names_the_unconfined_line_for_git_only_where_it_is_accepted`
+`verified-by: bravebot_agent::confine::tests::a_failed_open_or_osascript_step_on_macos_names_the_unconfined_line_only_where_it_is_accepted`
+`verified-by: bravebot_agent::confine::tests::each_failed_step_sentence_naming_unconfined_makes_it_the_second_attempt`
+`verified-by: bravebot_agent::confine::tests::a_failed_git_step_in_a_linked_worktree_is_told_its_git_directory_is_outside_the_session`
+`verified-by: bravebot_agent::tools::tests::run_arguments::a_redirection_may_leave_the_workspace_only_where_the_line_has_no_profile`
 `verified-by: bravebot_agent::turn::an_approved_unconfined_line_may_redirect_into_a_file_outside_the_workspace`
 `verified-by: bravebot_agent::turn::a_line_under_off_may_redirect_into_a_file_outside_the_workspace`
 `verified-by: bravebot_agent::turn::a_refused_write_outside_the_workspace_names_the_unconfined_line_only_where_it_is_accepted`
@@ -4364,8 +4530,6 @@ refuse the path.
 `verified-by: bravebot_agent::turn::an_unconfined_line_is_asked_about_on_a_vouched_line_and_remembers_nothing`
 `verified-by: bravebot_agent::turn::a_request_on_an_audited_line_quarantines_what_it_prints_and_the_trail_says_so`
 `verified-by: bravebot_core::policy::a_line_that_asked_for_a_request_is_untrusted_by_every_road_and_the_trail_says_so`
-`verified-by: bravebot_agent::confine::each_failed_step_sentence_naming_unconfined_makes_it_the_second_attempt`
-`verified-by: bravebot_agent::tools::run_takes_one_command_line_and_nothing_else`
 `verified-by: bravebot_agent::turn::the_mode_that_asks_nothing_does_not_approve_an_unconfined_line`
 `verified-by: bravebot_agent::turn::an_unconfined_line_is_refused_where_the_session_does_not_accept_it`
 `verified-by: bravebot_agent::turn::an_unconfined_value_that_is_not_a_boolean_is_an_error`
@@ -4478,7 +4642,7 @@ the session only; and whether a covered line is announced in the transcript befo
 
 The programs bravebot starts on its own account and looks up by name, unconfined and with the
 person's access to `~/.ssh`, `~/.aws` and `~/.bravebot`, are the AWS CLI (`aws`), the clipboard
-tools, `osascript`, the inhibitor `/caffeinate` starts, a hook's program, the `crontab`, `launchctl` and `systemctl` that `bravebot schedule` and `/schedule` run and the destination program of a scheduled entry ([SCHEDULE-7](schedule.md#SCHEDULE-7), [SCHEDULE-8](schedule.md#SCHEDULE-8)), a language server, the
+tools, `osascript`, the inhibitor `/caffeinate` starts, the shell a line typed at the `!` prompt runs through when `$SHELL` is a bare name ([SHELL-1](shell-mode.md#SHELL-1)), a hook's program, the `crontab`, `launchctl` and `systemctl` that `bravebot schedule` and `/schedule` run and the destination program of a scheduled entry ([SCHEDULE-7](schedule.md#SCHEDULE-7), [SCHEDULE-8](schedule.md#SCHEDULE-8)), a language server, the
 editor Ctrl-G opens, which `v` uses as well and a ctrl-click on a file path starts without this agent's own credentials ([CRED-14](credential-protection.md#CRED-14)), the browser opener that `auth login chatgpt` and a click on a link in the terminal
 interface start (`open`, `xdg-open` or `rundll32`, [CHATGPT-13](chatgpt-sign-in.md#CHATGPT-13)), the credential authority ([CONNECTOR-2](connectors.md#CONNECTOR-2)), the `ssh-keygen`, `ssh` and `git` that `doctor --push-identity` runs
 ([SANDBOX-16](#SANDBOX-16)), the `git` that `/plugin add` runs to fetch a plugin source
@@ -4494,6 +4658,11 @@ that passes it on. A program is started with `bravebot_sandbox::programs::start(
 path, selectors)`. `program` is a `Resolved` and not a path or a string. Only the lookup (`Resolved::find`,
 `Resolved::find_on`) and a named constructor build one, and each constructor says who chose the
 program: `own_executable`, `written_in_source`, `named_by_person`, `found_earlier` and `to_confine`.
+`named_by_person` and `found_earlier` return `None` for a value with no path separator, so a bare
+name is never started by the operating system's search of the inherited `PATH`: a caller that holds
+one resolves it with `Resolved::find` or `Resolved::find_on` first. The check reads the program
+path the person or the lookup supplied, as bytes on Unix, and decides nothing from content a stage
+or a service returned.
 `inherits` is `Inherits::All`, `Inherits::Without` the names
 [CRED-14](credential-protection.md#CRED-14) removes, or `Inherits::Only` the names it passes on, and
 `path` is `SearchPath::Reduced` or `SearchPath::Inherited`, and `selectors` is
@@ -4542,7 +4711,7 @@ file. A new spawn that looks a name up through
   it serves. The checkout
   holding a directory is left out in the process that opened the directory and is not appended with
   it. A command added later is covered without a call of its own, and `bravebot schedule`, `bravebot auth login chatgpt`,
-  `bravebot auth login bedrock`, `bravebot auth status` and both `doctor` commands start the
+  `bravebot auth login bedrock`, `bravebot auth login google`, `bravebot auth status` and both `doctor` commands start the
   programs they look up under that record. A deep link that moves the process to another directory
   records that directory as well. Where the working directory cannot be read nothing is recorded.
   The checkout is the nearest of the directory itself and its ancestors with a `.git`, a file
@@ -4637,7 +4806,7 @@ file. A new spawn that looks a name up through
 
   | Variable | Names |
   |---|---|
-  | `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`, `GCONV_PATH`, `LOCPATH`, `MUSL_LOCPATH`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, `PYTHONPATH`, `XDG_DATA_DIRS`, `PYENV_HOOK_PATH` | a list of directories (`Names::Directories`), split as `PATH` is |
+  | `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`, `GCONV_PATH`, `LOCPATH`, `MUSL_LOCPATH`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, `DYLD_VERSIONED_LIBRARY_PATH`, `DYLD_VERSIONED_FRAMEWORK_PATH`, `PYTHONPATH`, `XDG_DATA_DIRS`, `PYENV_HOOK_PATH` | a list of directories (`Names::Directories`), split as `PATH` is |
   | `LD_ORIGIN_PATH`, `PYTHONUSERBASE`, `PYTHONPYCACHEPREFIX`, `PYTHONHOME`, `DEVELOPER_DIR`, `GIT_EXEC_PATH`, `ASDF_DATA_DIR`, `PYENV_ROOT` | one directory (`Names::Directory`) |
   | `BASH_ENV`, `ASDF_CONFIG_FILE` | one file (`Names::File`) |
   | `NODE_OPTIONS`, `RUBYOPT`, `PERL5OPT`, `JAVA_TOOL_OPTIONS`, `CLOUDSDK_PYTHON_ARGS`, `NLSPATH`, `SHELLOPTS`, `PS4`, `PYENV_VERSION`, `PYTHONPLATLIBDIR`, every `GIT_CONFIG_` name, every `BASH_FUNC_` name and every `ASDF_<tool>_VERSION` name | options or configuration (`Names::Options`), which can name code whatever they hold |
@@ -4681,8 +4850,8 @@ file. A new spawn that looks a name up through
   The browser opener adds `BROWSER`, the four `XDG_` directories that `xdg-open` reads to choose
   the handler it runs (`XDG_DATA_DIRS` is also in the generic table), `XDG_CACHE_HOME` (the
   directory `kde-open` reads its service cache from when `KDESYCOCA` is not set),
-  `GIO_LAUNCH_DESKTOP`, `HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`
-  and the GIO, Qt, KDE and Windows names in its table below, 30 names in `CODE_SELECTORS` in
+  `GIO_LAUNCH_DESKTOP`, `HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
+  `DBUS_SYSTEM_BUS_ADDRESS` and the GIO, GVfs, Qt, KDE and Windows names in its table below, 32 names in `CODE_SELECTORS` in
   `crates/tui/src/opener.rs`. `GIO_LAUNCH_DESKTOP` is one file
   (`Names::File`): `gio open` executes the wrapper it names
   with the whole command line of the handler it starts (GLib 2.88.4, `gdesktopappinfo.c` line
@@ -4701,7 +4870,11 @@ file. A new spawn that looks a name up through
   path is not required to be a socket. A value that is not text is removed, since its path is
   not read from a lossy rendering; `XDG_RUNTIME_DIR` is judged by its bytes.
   An abstract socket, a `tcp:` or other transport, an unknown or repeated key and a `%` in a value
-  fail the whole value. `HOME` is a
+  fail the whole value. `DBUS_SYSTEM_BUS_ADDRESS` is a `Names::BusAddress` judged the same way.
+  `gio open` does not use the system bus for the call it makes, but libdbus runs the program that a
+  `unixexec:path=` entry names and no run shows that no process on the path of `gio open` links
+  libdbus, so the opener removes a value that leads into a directory a stage may write, and a
+  `unixexec:` value, which is a transport the judgment refuses. `HOME` is a
   directory: `gio open`, which `xdg-open` runs under a GNOME session, reads
   `$HOME/.config/mimeapps.list` and `$HOME/.local/share/applications` when `XDG_CONFIG_HOME` and
   `XDG_DATA_HOME` are not set. The opener removes `HOME` when it does not name an existing directory
@@ -4713,7 +4886,7 @@ file. A new spawn that looks a name up through
   because GLib reads the same directories without it (below), so what covers a session opened on
   `~/.config` is that a stage may not write
   `~/.config/mimeapps.list`, `~/.config/<desktop>-mimeapps.list` or `~/.local/share/applications`,
-  which are persistence locations ([SANDBOX-18](#SANDBOX-18)). A session opened on
+  which are persistence locations ([SANDBOX-18](#SANDBOX-18)). A session started in
   `~/.local/share/applications` itself holds a row on that location and is not covered, which
   SANDBOX-18 records as a known cost. The generic table does not list `HOME`. The AWS CLI lists it as a directory (below), and gcloud, `ssh`
   and `git` keep it. The AWS CLI, the gcloud launcher and the `ssh-keygen`, `ssh` and `git` of
@@ -4726,11 +4899,13 @@ file. A new spawn that looks a name up through
   Python's `webbrowser`, which runs each entry of `BROWSER` and then `xdg-open`, and a credential
   helper that git's configuration names can do the same. `xdg-open` itself reads `BROWSER` only in
   its generic path, so under GNOME with `gio` installed it is not read. The desktop application
-  deletes `BROWSER`, `GIO_LAUNCH_DESKTOP`, the four `XDG_` directories, `XDG_CACHE_HOME` and the GIO,
-  Qt and KDE names of the opener's table below from its own environment (`OPENER_SELECTORS`, 16
-  names: the opener's 30 without `HOME`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, which are
-  handled as described below, and without the eleven Windows names, as `APPLICATION_EXCEPTIONS` in
-  `contrib/check-code-selectors.py` records), and `XDG_CURRENT_DESKTOP` and
+  deletes `BROWSER`, `GIO_LAUNCH_DESKTOP`, the four `XDG_` directories, `XDG_CACHE_HOME`, the GIO,
+  GVfs, Qt and KDE names of the opener's table below and `DBUS_SYSTEM_BUS_ADDRESS` from its own
+  environment (`OPENER_SELECTORS`, 18 names: the opener's 32 without `HOME`, `XDG_RUNTIME_DIR` and
+  `DBUS_SESSION_BUS_ADDRESS`, which are handled as described below, and without the eleven Windows
+  names, which `WINDOWS_SELECTORS` holds and which are handled as described below).
+  `DBUS_SYSTEM_BUS_ADDRESS` is deleted whatever it holds and is not judged through the agent. The
+  application also deletes `XDG_CURRENT_DESKTOP` and
   `XDG_MENU_PREFIX` when the value contains a `/` (`FILE_NAME_PREFIXES` in
   `ui/src/main/external-open.ts`, tested by `a file-name prefix is deleted only when it has a slash,
   by the pure function and before each call` in `ui/scripts/external-open.test.mjs`, which fails on
@@ -4764,6 +4939,41 @@ file. A new spawn that looks a name up through
   directory falls back as stated, was not run. For a person whose runtime directory and bus are
   outside every directory a session
   may write, nothing is deleted.
+  On Windows Electron's own start of a handler (`shell.openExternal` and `shell.openPath`) expands each
+  `%name%` in the registered command from the application's environment, as the opener's
+  `rundll32` start does. The application holds the eleven Windows names in `WINDOWS_SELECTORS` and
+  does not delete them for good, since `SystemRoot` removed from the application stops Electron's
+  start and the agent and the file helper it starts need `SystemRoot` and `USERPROFILE`. Before each
+  call it sends the Windows names it holds to the agent in the same `opener.judge` request
+  (`WINDOWS_NAMES` in `crates/ui-bridge/src/opener_names.rs`, with the kind each has in
+  `CODE_SELECTORS`). The agent answers with the names that lead to a place a stage may write, and
+  with `PATHEXT` whatever it holds (`Names::Options`). A name that is not listed stays set. The
+  application removes each listed name from `process.env` (every spelling of it, since Windows
+  compares names whatever their case), calls Electron, and sets the name again, in the spelling and
+  with the value it had, when the call's promise has settled or `HOLD_MS` (ten seconds) has passed, or
+  when the call throws. The deletion and the call are made in the same turn of the event loop, with
+  nothing awaited between them. Calls are made one at a time, so a second call never finds a name
+  missing and a first call never sets a name again under a second. `agentEnvironment` in
+  `ui/src/main/external-open.ts` gives the agent (`bridge.ts`) and the file helper
+  (`project-files.ts`), which are the processes the application starts from Node, the names that
+  are off for a call, so they start with them wherever the start falls. When the agent cannot be
+  asked, or its answer is not a list of those names, every Windows name the application holds is
+  removed for that call, `SystemRoot` included, and the open fails (Electron reports `0x7E`), as it
+  does for the session bus names on Linux. A process Chromium starts while a call is waiting
+  inherits the environment as it is at that moment, without the listed names. The wait is a few
+  milliseconds for a handler that starts, and `HOLD_MS` for one whose promise does not settle.
+  Electron reads the names after `openExternal` and `openPath` have returned their promises, so a
+  name set again at the return of the call is read with its real value and the stage's helper runs
+  (observed with the removal restored at the return: the helper ran for `USERPROFILE` through
+  `external-open.ts`); `ui/scripts/external-open.test.mjs` rejects that with a stub that reads the environment after the
+  call has returned its promise. What was observed on Windows is under "What a checked start does
+  not cover".
+  `shell.showItemInFolder` on Windows is not covered by this removal. It returns no promise, so the
+  application has no moment at which to set a name again, and the call goes to Explorer and not to
+  the command of a registered handler. Neither what it reads nor whether a folder handler a person
+  registered with a `%name%` command runs there was read or observed. The application deletes the
+  Linux names before it, as before. Nothing observed shows that it reads a name, so no defect is
+  recorded for it; #3884 is the `kde-open` observation on Linux and does not cover Windows.
   For `HOME` there is a further reason. GLib takes the home directory from `HOME` and, when `HOME`
   is unset, from the account's passwd entry (`g_get_home_dir`, `g_get_user_data_dir` and
   `g_get_user_config_dir` of GLib 2.90.1 on macOS return the passwd home and its `.local/share` and
@@ -4785,7 +4995,7 @@ file. A new spawn that looks a name up through
   file manager on the bus is not observed.
   [#3904](https://github.com/brave/bravebot/issues/3904) is the issue for `HOME`. The names another program
   reads are added to its start when that program is audited. The usability suite's list
-  (`CODE_SELECTORS` in `crates/agent/src/usability.rs`, 85 names) adds the names `git`, `make`
+  (`CODE_SELECTORS` in `crates/agent/src/usability.rs`, 92 names) adds the names `git`, `make`
   (the programs and flags of its built-in rules, `MAKE_COMMAND`, `CPP`, `TARGET_MACH`, and `COMPILER_PATH` and
   `GCC_EXEC_PREFIX` of the compiler driver it starts), `cargo` (with `rustc`, `rustdoc`, `rustup`,
   the `BROWSER` and `CARGO_DOC_BROWSER` of `cargo doc --open`, the credential providers, and the
@@ -4800,11 +5010,15 @@ file. A new spawn that looks a name up through
   per-target names below, and every `npm_config_` name in any case. `python3` is also given the
   generic table, which holds
   `PYTHONPLATLIBDIR` and `PYTHONEXECUTABLE` beside `PYTHONHOME`. `CL`, `_CL_`, `LINK` and `_LINK_`, which the Visual C++
-  compiler and linker read, are not listed: the suite starts `make`, `cargo`, `go` and `python3`
-  only on Unix (`crates/agent/src/usability.rs` is compiled under `cfg(unix)`), the generic table
+  compiler and linker read, are not listed: the check starts `make`, `cargo`, `go` and `python3`
+  only on Unix (`crates/agent/src/usability.rs` is compiled under `cfg(unix)` and `doctor
+  --sandbox-check` runs nothing on Windows), the generic table
   applies to every checked start (`gcloud`, `aws`, `ssh` and `git` among them), none of which reads
-  them, and no list in `crates/sandbox/src/programs.rs` is selected by `cfg(windows)`. That row of
-  [#3811](https://github.com/brave/bravebot/issues/3811) stays open.
+  them, and no list in `crates/sandbox/src/programs.rs` is selected by `cfg(windows)`. `COMSPEC` and
+  `MAKESHELL` are not listed either, for the same reason; a Windows `make`'s use of them is unread
+  (SANDBOX-30 below). That row of
+  [#3811](https://github.com/brave/bravebot/issues/3811) stays open for a Windows run of the five
+  programs, which no code starts.
   `CC`, `CXX` and `PKG_CONFIG` are in this list and not in the generic table, because the generic
   table is applied to every checked start and only these starts compile or link. A run with a
   planted helper on the host recorded in the bullet that begins "The unconfined `make`, `cargo`, `npm`, `go` and `python3`" in "What a checked start does not cover"
@@ -4851,9 +5065,11 @@ file. A new spawn that looks a name up through
   `the_per_target_names_the_cc_crate_reads_are_removed_whatever_they_hold`. `TARGET_CC` and the
   other `TARGET_` names are read only for a cross compile; a build for the host reads the `HOST_`
   names. The three flag cases pass `-fno-integrated-as -B<dir>` on macOS and `-B<dir>` elsewhere,
-  because gcc rejects `-fno-integrated-as`. The test was run on macOS only. The `-B<dir>` form was
-  not run with gcc, so whether those three cases run the helper on Linux is not recorded; where
-  the control does not run it they print `skipped`.
+  because gcc rejects `-fno-integrated-as`. The test ran on macOS 26 (arm64) and on Linux (Ubuntu
+  25.10, x86_64) with cargo 1.101.0-nightly, gcc 15.2.0 and the locked `cc` from the account's
+  registry cache. On Linux all ten cases ran the helper in their control and none printed `skipped`,
+  including the three flag cases with `-B<dir>`. Where the control does not run the helper a case
+  prints `skipped`.
   `a_setup_cargo_is_not_handed_a_per_target_compiler_archiver_or_flags` builds such a
   package from the locked `cc`, `find-msvc-tools` and `shlex` in the account's registry cache as path
   dependencies, with `--offline`, and skips and says so where the cache lacks one; where it lacks
@@ -4867,6 +5083,10 @@ file. A new spawn that looks a name up through
   |---|---|---|
   | `ASFLAGS` | options | the flags make's built-in rule for a `.S` file gives the assembler; `-fno-integrated-as -B<dir>/` ran an `as` in the directory on macOS 26 (nothing for a `.s` file or a link) |
   | `_PYTHON_SYSCONFIGDATA_NAME` | options | the name of the module `sysconfig` imports for its build variables, from `sys.path`, which holds the working directory for `-c` and `-m`; it ran a file a stage wrote there for `python3 -c` and `python3 -m venv` |
+  | `_PYTHON_SYSCONFIGDATA_PATH` | a directory | the directory `sysconfig` loads that module from by path; python3 3.13.7 on Linux (`/usr/bin/python3` and a build under `target`) ran a module planted in it for `python3 -m venv` and `python3 -m sysconfig`, and ran nothing for `python3 -c pass` or without the variable. Found by reading `Lib/sysconfig/__init__.py` of the 3.13.7 source |
+  | `PY_SAX_PARSER` | options | the module names `xml.sax.make_parser` imports first, from `sys.path`; python3 3.13.7 on Linux ran a file in the working directory for `python3 -c "import xml.sax; xml.sax.make_parser()"`. Found by reading `Lib/xml/sax/__init__.py` |
+  | `PYTHON`, `NODE_GYP_FORCE_PYTHON` | a program | the interpreter `node-gyp` starts to read its version in `npm install` and `npm rebuild` of a package with a `binding.gyp`; npm 11.13.0 on Linux ran a planted program through each, in both commands, and ran nothing without them. No workflow of the suite builds such a package, so the names are listed for the class of commands a workflow may hold |
+  | `GCCGO` | a program | the compiler `go build -compiler=gccgo` starts; go 1.27.4 on Linux ran a planted program through it, and `GOTMPDIR`, `GOPACKAGESDRIVER`, `NETRC` and `GOWORK` ran nothing. No workflow passes `-compiler=gccgo` |
   | `COMPILER_PATH` | a list of directories | the directories gcc searches for the programs it runs (`cc1`, `as`, `ld`); Apple clang on macOS 26 ran a helper `ld` found through it |
   | `GCC_EXEC_PREFIX` | options | the prefix gcc searches first for the programs it runs, as `-B` does |
   | `CROSS_COMPILE` | options | the `cc` crate puts it in front of the names of the compiler, `ar` and `ranlib` it looks for, so a value with a directory in it picks the program. Read from the crate source |
@@ -5000,7 +5220,8 @@ file. A new spawn that looks a name up through
   | The browser opener | reduced to the entries the lookup searches, on every platform: an opener that is a script starts its interpreter by name |
   | The clipboard tools and `osascript` | reduced to the entries the lookup searches, on every platform: a tool that is a script or a launcher starts its interpreter by name |
   | The inhibitor `/caffeinate` starts | reduced to the entries the lookup searches, on every platform. On Linux the one name it is given, `cat`, is resolved first. `DBUS_SYSTEM_BUS_ADDRESS` is removed whatever it holds, so no program named by a `unixexec:` address is started. |
-  | A `run` stage or background job, a line typed at the `!` prompt and the client the host starts | not applicable: the program is the one the planner or the person named, and what it starts is theirs. A stage under the sandbox is given the `PATH` a session's stage is given. |
+  | A `run` stage or background job and the client the host starts | not applicable: the program is the one the planner or the person named, and what it starts is theirs. A stage under the sandbox is given the `PATH` a session's stage is given. |
+  | The shell a line typed at the `!` prompt runs through | bravebot's own, accepted: the shell is resolved to an absolute path first when `$SHELL` is a bare name ([SHELL-1](shell-mode.md#SHELL-1)), and the names inside the line the person typed are looked up by that shell on the person's `PATH`, which is theirs |
   | `xcode-select` and `sandbox-exec` | not applicable: each is an absolute path written in the source that starts no other program by name |
   | The background supervisor, the host and a bug report | not applicable: each starts this program's own executable or a path stored by it |
 
@@ -5039,6 +5260,12 @@ file. A new spawn that looks a name up through
   | `CLOUDSDK_CONTEXT_AWARE_CERTIFICATE_CONFIG_FILE_PATH`, `CLOUDSDK_CONTEXT_AWARE_AUTO_DISCOVERY_FILE_PATH` | a file | name a binary or a certificate provider command the CLI runs when client certificates are in use |
   | `BROWSER` | a program | the command `gcloud auth login` opens the sign-in page with |
   | `OPENSSL_CONF` | a file | configuration of the OpenSSL Python loads, which can load a provider module |
+
+  The `gcloud` start is made the same way for three fixed argument lists, each a constant in
+  `crates/agent/src/gcloud.rs`: `auth application-default print-access-token`, `auth application-default login`
+  and `auth application-default revoke --quiet`. The last runs only after a person typed a yes
+  ([BACKEND-75](backends.md#BACKEND-75)). All three take the list above and the generic names, and no value from
+  a settings file, a model or the workspace reaches any of them.
 
   The AWS CLI's list is:
 
@@ -5148,9 +5375,11 @@ file. A new spawn that looks a name up through
   | `XDG_CACHE_HOME` | a directory | where `kde-open` looks for the service cache when `KDESYCOCA` is not set (a relative value is ignored by Qt and removed here) |
   | `GIO_EXTRA_MODULES` | a list of directories | modules `gio` loads |
   | `GIO_MODULE_DIR` | a directory | the directory `gio` loads modules from |
+  | `GVFS_MOUNTABLE_DIR` | a directory | the directory `gvfsd` reads `.mount` files from and runs the `Exec` line of each. It reaches `gvfsd` only when `gio` starts the session bus with `dbus-launch` |
   | `GIO_LAUNCH_DESKTOP` | a file | the wrapper `gio open` executes with the command line of the handler it starts |
   | `XDG_RUNTIME_DIR` | a directory | holds the session bus socket `gio open` connects to when `DBUS_SESSION_BUS_ADDRESS` is not set |
   | `DBUS_SESSION_BUS_ADDRESS` | a D-Bus address | the session bus `gio open` connects to, which answers the calls that choose or start a handler |
+  | `DBUS_SYSTEM_BUS_ADDRESS` | a D-Bus address | the system bus. `gio open` does not use it for the call it makes. libdbus runs the program a `unixexec:path=` entry names, and no run shows that no process on the path of `gio open` links libdbus |
   | `QT_PLUGIN_PATH` | a list of directories | where Qt, and so `kde-open`, loads plug-ins from |
   | `QT_QPA_PLATFORM_PLUGIN_PATH` | a directory | where Qt loads the platform plug-in from |
   | `QT_QPA_PLATFORMTHEME`, `QT_QPA_GENERIC_PLUGINS`, `QT_QPA_PLATFORM`, `QT_STYLE_OVERRIDE` | options | name the plug-in Qt loads from the directories above |
@@ -5160,11 +5389,14 @@ file. A new spawn that looks a name up through
   | `PSModulePath` | a list of directories | with the name left set, a handler whose command is `%PSModulePath%\helper.cmd`, as a `REG_EXPAND_SZ` value, runs the helper in the directory the name is set to through the opener's start, which is why the opener removes it (the run under "What a checked start does not cover"). No source read shows this start reading it, and the opener does not start PowerShell |
   | `PATHEXT` | options | the extensions tried for a bare command name. No source read shows this start reading it. It is removed whatever it holds. The Windows CI runs removed it and `rundll32` exited with status 0; whether a page opened was not observed |
 
-  That is 30 names, the `CODE_SELECTORS` list in `crates/tui/src/opener.rs`. The desktop
+  That is 32 names, the `CODE_SELECTORS` list in `crates/tui/src/opener.rs`. The desktop
   application's `OPENER_SELECTORS` in `ui/src/main/external-open.ts` holds the same names without
-  `HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the eleven Windows names, 16, and
+  `HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the eleven Windows names, 18, and
   `make check-code-selectors` fails when the two differ in anything else. The application judges
-  `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` through the agent instead of listing them.
+  `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` through the agent instead of listing them. It
+  holds the eleven Windows names in `WINDOWS_SELECTORS`, and `WINDOWS_NAMES` in
+  `crates/ui-bridge/src/opener_names.rs` holds them with the kind each has here. The check fails
+  when either list differs from the Windows names of `CODE_SELECTORS` in a name or a kind.
 
   What was run and what was read for these names is in "What a checked start does not cover".
 
@@ -5256,7 +5488,7 @@ file. A new spawn that looks a name up through
   | File | Start | Names read | Basis |
   |---|---|---|---|
   | `crates/sandbox/src/macos.rs` | `xcode-select -p`, which `DEVELOPER_DIR` redirects | `DEVELOPER_DIR`, which is in the generic table and is also removed at the call | the binary's strings on macOS 26.6 hold no other upper-case variable name |
-  | `crates/schedule/src/schedule.rs` | `crontab -l` and `crontab -`, `launchctl load` and `unload` | `crontab` names `EDITOR` and `VISUAL` for `crontab -e`, which no start runs. `launchctl` names `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH` and `DYLD_FRAMEWORK_PATH` (all in the generic table) and `DYLD_IMAGE_SUFFIX` (not in it). `systemctl --user` is not an empty-list start. Its four starts (`--user daemon-reload` twice, `--user enable --now` and `--user disable --now`, each through `succeeds`, which sends stdin, stdout and stderr to `/dev/null`) are given `SYSTEMCTL_CODE_SELECTORS`: `DBUS_SESSION_BUS_ADDRESS` (`Names::Options`) and `SYSTEMD_UNIT_PATH` (`Names::Directories`). The bullet on `systemd-inhibit` and `systemctl --user` under "What a checked start does not cover" has the basis and the Linux run of `systemctl`. None of the four passes `edit`, `-H` or `-M` | the strings of the macOS binaries for `crontab` and `launchctl`. `DYLD_IMAGE_SUFFIX` is not in the generic table and was not shown to change what `launchctl` loads |
+  | `crates/schedule/src/schedule.rs` | `crontab -l` and `crontab -`, `launchctl load` and `unload` | `crontab` names `EDITOR` and `VISUAL` for `crontab -e`, which no start runs. `launchctl` names `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, `DYLD_VERSIONED_LIBRARY_PATH` and `DYLD_VERSIONED_FRAMEWORK_PATH` (all in the generic table) and `DYLD_IMAGE_SUFFIX` (not in it). `systemctl --user` is not an empty-list start. Its four starts (`--user daemon-reload` twice, `--user enable --now` and `--user disable --now`, each through `succeeds`, which sends stdin, stdout and stderr to `/dev/null`) are given `SYSTEMCTL_CODE_SELECTORS`: `DBUS_SESSION_BUS_ADDRESS` (`Names::Options`) and `SYSTEMD_UNIT_PATH` (`Names::Directories`). The bullet on `systemd-inhibit` and `systemctl --user` under "What a checked start does not cover" has the basis and the Linux run of `systemctl`. None of the four passes `edit`, `-H` or `-M` | the strings of the macOS binaries for `crontab` and `launchctl`. `DYLD_IMAGE_SUFFIX` is not in the generic table and was not shown to change what `launchctl` loads |
   | `crates/sandbox/src/openshell.rs` | the `openshell` CLI, for each `sandbox` subcommand and for `sandbox exec` | none. The start passes `Inherits::Only(["HOME"])`, so no other variable reaches the CLI | the start's own argument. A changed `HOME` is not checked |
   | `crates/tui/src/powershell.rs` | `xclip` and `xsel`, the clipboard tools that are not `powershell`, `osascript`, `systemd-inhibit` or `wl-copy`, with `pbcopy`, `clip` and `/usr/bin/caffeinate`, which are started through the same function | `xclip` 0.13 and `xsel` 1.2.1 read no variable of their own that selects code, and the libraries they use read names that select a socket, a credential file or data only (`DISPLAY`, `XAUTHORITY`, `XENVIRONMENT`, `XLOCALEDIR`, `XCOMPOSEFILE`). On macOS `pbcopy` and `caffeinate` hold no upper-case variable name in their strings. `systemd-inhibit` and `wl-copy` have lists of their own and are not empty-list starts. `xclip` was run on Linux under Xvfb and `xsel` was not | `xclip.c`, `xclib.c` of xclip 0.13, `xsel.c` of xsel 1.2.1, libX11 1.8.7, libxcb 1.16 and libXau 1.0.11, read for `getenv`, `exec*`, `dlopen` and `popen`; the strings of the macOS binaries for the other two |
   | `crates/agent/src/usability.rs` | the stored-login `gh auth token` | `GH_TOKEN` and the three other token names, which the start removes. Other variables `gh` reads were not looked for in the program | the call's own removals |
@@ -5349,6 +5581,11 @@ reconnect. A program named by an absolute path is not judged by any lookup and s
 caller lists, and a name nobody listed reaches the program. Each bullet says what was read from a
 program's documentation or launcher, what was read from source and what was run. These were not
 shown by running the program, or not entirely:
+
+- The starts classified here and not run are, by program: the Windows `powershell` starts of the
+  clipboard tool and of the inhibitor (below, #3808); `make`, `cargo`, `npm`, `go` and `python3` on
+  Windows, which the sandbox check does not start ([#3811](https://github.com/brave/bravebot/issues/3811));
+  and `systemctl --user enable --now` as the scheduler runs it, which was not traced (below).
 
 - The Windows `powershell` starts of the clipboard tool (`crates/tui/src/clipboard.rs`) and of the
   inhibitor (`crates/tui/src/caffeinate.rs`) are given the generic table and the list in
@@ -5579,7 +5816,13 @@ shown by running the program, or not entirely:
   itself reads `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `XDG_ACTIVATION_TOKEN` and
   `DESKTOP_STARTUP_ID`, which select a socket or are tokens. It does not read `WL_SEAT`; `--seat`
   is an argument. `GDBus` has no `unixexec:` transport (`gio/gdbusaddress.c`), so
-  `DBUS_SESSION_BUS_ADDRESS` is not a code selector for `gio info`. `XDG_CURRENT_DESKTOP`,
+  `DBUS_SESSION_BUS_ADDRESS` is not a code selector for `gio info`. `GVFS_MOUNTABLE_DIR` is in neither
+  `WL_COPY_CODE_SELECTORS` nor the generic list: the GVfs client module that `gio info` loads
+  returns before it calls `gvfsd` unless a session bus already exists (`gvfs_have_session_bus` in
+  `common/gvfsutils.c`, called at `client/gdaemonvfs.c` line 1494), so `gio info` does not
+  autolaunch a bus with `dbus-launch` and a `gvfsd` it reaches runs with the environment of a bus
+  that was already running, not `gio`'s. The opener differs because its own `gio open` can start the
+  bus once both bus names are removed. This was read from source and not run under `wl-copy`. `XDG_CURRENT_DESKTOP`,
   `DESKTOP_SESSION`, `KDE_SESSION_VERSION` and `GNOME_DESKTOP_SESSION_ID` choose which of those
   programs runs and are not code selectors, but a stage that sets them changes which of the names
   above matter. Passing `--type text/plain` so that `xdg-mime` never runs would remove the
@@ -5677,7 +5920,8 @@ shown by running the program, or not entirely:
   - **`aws` script**: the names, and the versions, are in the AWS table above. Run: Homebrew
     `awscli` 2.39.7 and pip `awscli` 1.46.3 (scripts), and the frozen 2.37.12 executable. Version
     2.39.7 was also read from source.
-  - **`DYLD_LIBRARY_PATH` and `DYLD_FRAMEWORK_PATH`, for the Homebrew `aws` script**. Run on macOS
+  - **The four `DYLD_` search path names**: `DYLD_LIBRARY_PATH` and `DYLD_FRAMEWORK_PATH` for the
+    Homebrew `aws` script, and the two `DYLD_VERSIONED_` names for a `cc` program. Run on macOS
     26.6, arm64, with the Homebrew `awscli` 2.39.7 bottle (Python 3.15.2, ad hoc signed, no
     hardened-runtime flag). `DYLD_LIBRARY_PATH` naming a scratch directory holding a
     `libssl.4.dylib` that re-exports the real one ran its constructor and wrote the marker, and
@@ -5685,15 +5929,32 @@ shown by running the program, or not entirely:
     planted `Python.framework/Versions/3.15/Python` also ran its constructor.
     `DYLD_FALLBACK_LIBRARY_PATH` did not run the same planted `libssl.4.dylib`, because dyld finds
     the library at its install name first and never falls back to the directory the name gives.
-    Both names are in the generic table (`Names::Directories`) so every checked start removes
+    `DYLD_VERSIONED_LIBRARY_PATH` and `DYLD_VERSIONED_FRAMEWORK_PATH` make dyld load a library or
+    framework from the directory when its `current_version` is higher than the one at the install
+    name. Run on macOS 26.6, arm64, with a program built by `cc` (ad hoc signed) and not against
+    the `aws` script: a program linked to a `libx.dylib` of `current_version` 1.0.0 printed
+    `ORIGINAL` with no variable and with `DYLD_FALLBACK_LIBRARY_PATH` naming a directory that held
+    a `libx.dylib` with the same install name and `current_version` 2.0.0, and printed `PLANTED`
+    with `DYLD_VERSIONED_LIBRARY_PATH` or `DYLD_LIBRARY_PATH` naming it. For a framework `X` of
+    `current_version` 1.0.0 linked with `-framework X`, `DYLD_VERSIONED_FRAMEWORK_PATH` naming a
+    directory with an `X.framework` of `current_version` 2.0.0 and the same install name printed
+    `PLANTED` when that framework held `X` directly, and when it held `Versions/A/X` with a
+    `Versions/Current` link and an `X` link. When it held only `Versions/A/X` with neither link,
+    the variable printed `ORIGINAL` and `DYLD_FRAMEWORK_PATH` printed `PLANTED`. The same program
+    printed `ORIGINAL` with no variable. `DYLD_VERSIONED_FRAMEWORK_PATH` was not run against the
+    `Python.framework` of the Homebrew `aws`, and `DYLD_VERSIONED_LIBRARY_PATH` was not run against
+    its `libssl.4.dylib`.
+    All four names are in the generic table (`Names::Directories`) so every checked start removes
     one that names a directory a stage may write, the same way `LD_LIBRARY_PATH` does for the
     Linux loader. The Developer ID release (`/usr/local/bin/bravebot`, team KL8N8XSYF4) is signed
     with the hardened runtime and no `com.apple.security.cs.allow-dyld-environment-variables`
     entitlement: a small program with that signature printed `getenv(DYLD_LIBRARY_PATH)=(null)`
     and no `DYLD_` entry in `environ`, where the same program signed ad hoc kept both, because
-    dyld strips every `DYLD_` name from a hardened-runtime process before `main` runs. A
-    `bravebot` built from source (`target/debug/bravebot`, ad hoc, linker-signed) keeps and
-    forwards the names, which is the build this check protects.
+    dyld strips every `DYLD_` name from a hardened-runtime process before `main` runs. That run
+    used `DYLD_LIBRARY_PATH`, and the two `DYLD_VERSIONED_` names were not run in a hardened-runtime
+    process. A `bravebot` built from source (`target/debug/bravebot`, ad hoc, linker-signed) keeps
+    and forwards the `DYLD_LIBRARY_PATH` and `DYLD_FRAMEWORK_PATH` names, which is the build this
+    check protects.
   - **`gio open`**. Run on macOS with Homebrew `gio` 2.90.1: a planted library whose constructor
     writes a marker ran under `GIO_EXTRA_MODULES` and under `GIO_MODULE_DIR`, for `gio open
     x-probe://a` and for `gio open /etc/hosts`, and did not run without them. Source, GLib 2.86.0
@@ -5777,11 +6038,14 @@ shown by running the program, or not entirely:
       code ([PATH-008](../best-practices/paths.md#PATH-008)).
     - **Not run**: the Homebrew `awscli` formula on Linux, `kde-open` in a KDE session (the run above
       was in no session: `XDG_CURRENT_DESKTOP=KDE` and `KDE_FULL_SESSION=true` were set by the test),
-      `kde-open5` and KIO 5, and a Frameworks release other than 6.4.5 by running. The release the
-      source was read at (6.29.0) is not the release that ran.
+      and a Frameworks release other than 6.4.5 by running. `kde-open5` (KIO 5) is covered by the
+      entry on Plasma 5 below. The release the source was read at (6.29.0) is not the release that ran.
     That is all of #3809.
   - **`kde-open`** cannot run to the point of a handler on macOS. On Linux (ubuntu-latest, under
-    `dbus-run-session`, the `ci.yml` step `Run kde-open with each name set to a marker handler`)
+    `dbus-run-session`, the `ci.yml` step `Run kde-open with each name set to a marker handler`; the
+    job `kde-open5-observation` runs the same test on ubuntu-24.04, where kde-cli-tools 5.27.12
+    ships `kde-open5` as a link to `kde-open`, and the job sets `BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5`
+    to select the program; the Plasma 6 package also ships a `kde-open5` link)
     the installed `kde-open` started with the baseline environment of the test and exited with
     status 1 while both configuration directories were empty:
     `/usr/bin/kde-open ended with exit status: 1; stdout: ""; stderr: "\"applications.menu\"  not
@@ -5822,8 +6086,8 @@ shown by running the program, or not entirely:
     `xdg-open`, which removes them when they contain a `/`), `KDE_SESSION_VERSION`, `KDEHOME` and `KDEDIRS`
     (read for the theme only when `KDE_SESSION_VERSION` is 4), `DEFAULT_BROWSER` and `SNAP` (the
     Qt fallback above), `DESKTOP_SESSION`, `KDE_FULL_SESSION` and `GNOME_DESKTOP_SESSION_ID`
-    (fallbacks when `XDG_CURRENT_DESKTOP` is empty; a `DESKTOP_SESSION` containing `/` makes Qt read a
-    file of that name; `xdg-open` and `xdg-mime` 1.2.1 only compare it with fixed names in a `case`
+    (fallbacks when `XDG_CURRENT_DESKTOP` is empty; a `DESKTOP_SESSION` containing `/` is read by Qt as a
+    file name in the source, which the runs of #4843 did not reproduce (the entry below); `xdg-open` and `xdg-mime` 1.2.1 only compare it with fixed names in a `case`
     in `xdg-utils-common.in` and read no file named by it), `QT_IM_MODULE` and `QT_IM_MODULES` (an
     input-context plug-in, not traced to
     `kde-open`'s start), and any variable a configuration value or `qt.conf` names as `$X` or `$(X)`.
@@ -5833,7 +6097,8 @@ shown by running the program, or not entirely:
     start, and no run shows otherwise. `DBUS_SESSION_BUS_ADDRESS` is read by libdbus, which was not
     read, and plasma-integration, `KStartupInfo` and a setuid check were not read. Plasma 5's
     `kde-open5` (`Plasma/5.27`, 6358bcf65828) also only creates an `OpenUrlJob` at
-    `kioclient.cpp` line 251; KIO 5 was not read. `QT_PLUGIN_PATH` (`qcoreapplication.cpp`) and
+    `kioclient.cpp` line 251; KIO 5 was not read. The entry on Plasma 5 below records a run of it.
+    `QT_PLUGIN_PATH` (`qcoreapplication.cpp`) and
     `QT_QPA_PLATFORM_PLUGIN_PATH` (`qguiapplication.cpp`) name directories plug-ins load from,
     `QT_QPA_PLATFORMTHEME`, `QT_QPA_GENERIC_PLUGINS` and `QT_QPA_PLATFORM` (`qguiapplication.cpp`)
     and `QT_STYLE_OVERRIDE` (`qapplication.cpp`) name the plug-in loaded from them, and
@@ -5859,7 +6124,7 @@ shown by running the program, or not entirely:
     (406), clears a relative `XDG_CACHE_HOME` and `XDG_DATA_HOME`, and drops relative entries of
     the lists. A search of `ksycoca.cpp`, `kmimeassociations.cpp` and `vfolder_menu.cpp` for
     `qgetenv`, `qEnvironmentVariable` and `getenv` found only `KDESYCOCA`, `XDG_CURRENT_DESKTOP`
-    and `XDG_MENU_PREFIX`. The `kde-open5` path (Plasma 5, KIO 5) was not read.
+    and `XDG_MENU_PREFIX`. The `kde-open5` path (Plasma 5, KIO 5) was not read; the entry below records a run.
     `XDG_CACHE_HOME` is in the opener's list for that reason. Handler selection was read at the
     default-branch commits kio ad78db8a, KService 2bd4461c and KConfig eb4dec9c, and qtbase `dev`
     7d402fc0: `KIO::OpenUrlJob` (`openurljob.cpp`) asks
@@ -5881,6 +6146,167 @@ shown by running the program, or not entirely:
     `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` unset. The `ci.yml` step that runs `kde-open`
     does so under `dbus-run-session`, so a bus exists there. A run of `kde-open` in a KDE session is
     tracked by #3884.
+- **`kde-open5` of Plasma 5, run** (#4844). Release and host: `kde-cli-tools` 4:5.27.12-0ubuntu0.1,
+  KIO 5.115.0-0ubuntu6 and Qt 5.15.13 (all from noble-updates), the package and its amd64
+  dependencies unpacked with `dpkg -x` on Ubuntu 25.10 (kernel 6.17). `kde-open5` was started
+  directly, offscreen (`QT_QPA_PLATFORM=offscreen`), under `dbus-run-session` and `strace`, with
+  `KDE_SESSION_VERSION=5`, `XDG_CURRENT_DESKTOP=KDE` and `KDE_FULL_SESSION=true`, in the environment
+  `kde_open_marker_outcome` builds. The Qt 5.15 sources were not read; the behaviour below is from
+  the run.
+  - Plasma 5 reads `menus/kf5-applications.menu`, not `menus/applications.menu`. With only
+    `applications.menu` in the empty configuration directory the first baseline run exited with
+    status 1 and `"kf5-applications.menu"  not found in`, and neither handler ran; that run is
+    recorded from the worker's log only and its output was not retained. With the menu written under
+    that name too, the baseline ran the genuine handler.
+  - The planted handler ran for `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `XDG_CONFIG_HOME`,
+    `XDG_CONFIG_DIRS` and `HOME` (with the three `XDG_` home names unset). All five are in the
+    opener's list. Only the genuine handler ran for `BROWSER`, `GIO_LAUNCH_DESKTOP`, `KDESYCOCA`,
+    `KDEHOME` and `KDEDIRS`. This is the split `kde-open` 6.4.5 showed. Each of the ten-name runs and
+    the baseline run retained ended with status 0 in under a second.
+  - `XDG_MENU_PREFIX` had no effect for the three values tried: `foo-`, `kf5-` and a value reaching a
+    stage-planted `x-applications.menu` through `../../` (`../../session/x-`). Each run used the
+    genuine handler, and `strace` shows `kf5-applications.menu` opened each time.
+  - The observation test `kde_open_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_opener_removes`
+    writes both menu files and sets `KDE_SESSION_VERSION` to `5` when the program found is named
+    `kde-open5` and to `6` otherwise. It ran locally with `BRAVEBOT_OBSERVE_KDE_OPEN=1` against
+    this `kde-open5` and passed, printing the ten results above. With one menu and version `6` the
+    first baseline run exited 1 with the stderr above (not retained). The test also passed against
+    `kde-open` 6.4.5. The `ci.yml` job `kde-open5-observation` runs it
+    on ubuntu-24.04 and selects the program with `BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5`.
+  - Names the program looks up. A second run of the same release and host, with an `LD_PRELOAD`
+    library that records every `getenv` and `secure_getenv` name, ran `kde-open5` to a started
+    handler (status 0, the genuine handler ran) under `dbus-run-session`, with the baseline
+    environment above, so the names are what it reads in that run and not every name it can read.
+    It looked up `HOME`, `PATH`, `LANG`, `XDG_CURRENT_DESKTOP`, `XDG_RUNTIME_DIR`,
+    `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS`,
+    `DBUS_SESSION_BUS_ADDRESS`, `QT_PLUGIN_PATH` and `QT_QPA_PLATFORM`, which are set in that run,
+    and found these unset: `XDG_MENU_PREFIX`, `KDESYCOCA`, `SNAP`, `QT_QPA_PLATFORMTHEME`,
+    `QT_QPA_PLATFORM_PLUGIN_PATH`, `QT_QPA_GENERIC_PLUGINS`, `QT_STYLE_OVERRIDE`, `QT_IM_MODULE`,
+    `FONTCONFIG_FILE`, `FONTCONFIG_PATH`, `ICU_DATA`, `LIBEXEC_PATH`, `DBUS_STARTER_ADDRESS`,
+    `DBUS_SYSTEM_BUS_ADDRESS`, `KDE_SKIP_KDERC`, `KDE_HOME_READONLY`, `QT_LOGGING_CONF`,
+    `NOTIFY_SOCKET` and dozens of debug, locale, colour and logging names. Of the names it looked up
+    and found unset, the opener's list holds `KDESYCOCA`, `QT_QPA_PLATFORMTHEME`,
+    `QT_QPA_PLATFORM_PLUGIN_PATH`, `QT_QPA_GENERIC_PLUGINS` and `QT_STYLE_OVERRIDE`. `XDG_MENU_PREFIX`
+    and `XDG_CURRENT_DESKTOP` are file-name prefixes judged by the `xdg-open` start and are covered
+    above.
+  - Names set to a path in a stage directory, one at a time, under `strace -f` with `execve`,
+    `openat`, `stat` and `access` (the same environment and `kf5-applications.menu`, the genuine
+    handler as the only handler): `LIBEXEC_PATH` (a directory holding planted `kioslave5`,
+    `kdeinit5`, `klauncher`, `kded5` and `kioexec`), `DBUS_SYSTEM_BUS_ADDRESS`,
+    `DBUS_STARTER_ADDRESS`, `QT_LOGGING_CONF`, `FONTCONFIG_FILE`, `FONTCONFIG_PATH`, `ICU_DATA`,
+    `QT_IM_MODULE`, `NOTIFY_SOCKET`, `KDE_SKIP_KDERC`, `KDE_HOME_READONLY`, `KDE_FORK_SLAVES`
+    and `QT_QPA_PLATFORM_PLUGIN_PATH`. The wrapper that started `kde-open5` exported
+    `LD_LIBRARY_PATH` and `QT_PLUGIN_PATH` itself, so `QT_PLUGIN_PATH` was not run as a name under
+    test. Each ended with status 0 and only the genuine
+    handler ran. No planted program ran and no `execve` other than the program's own and the handler
+    was traced. The reads that reached the stage directory were: `QT_LOGGING_CONF` opened as a file,
+    `FONTCONFIG_FILE` opened as a file and its `<dir>` and `<cachedir>` entries probed (no cache file
+    existed, nothing was written), `FONTCONFIG_PATH` probed for `fonts.conf` and `conf.d`, `ICU_DATA`
+    probed for `icudt74l/cnvalias.icu`, and `QT_QPA_PLATFORM_PLUGIN_PATH` listed as a directory with
+    the five planted files opened read-only and `platforms/` probed. None of these opened a planted
+    file as code. `QT_IM_MODULE` was set to a path and `strace` shows no read of it; no input-context
+    plug-in was unpacked, so a value that names one was not run.
+  - `SNAP` set to a stage path (`kde-open5` on the `offscreen` platform): exit status 1 with `This
+    plugin does not support QPlatformServices::openUrl()`, and no handler ran. On the `xcb` platform
+    under `Xvfb` with `SNAP=1` and an `xdg-open` stand-in first on `PATH`, `kde-open5` ended with
+    status 1, the stand-in did not run, and `dbus-daemon` activated `xdg-desktop-portal` and
+    `xdg-desktop-portal-gtk` (which aborted for want of GSettings schemas). So under `SNAP` Qt 5.15
+    asks the portal over the session bus and does not start `xdg-open`. This confirms for Plasma 5
+    that `SNAP` selects a different path in `kde-open5`, and it started `xdg-desktop-portal` from
+    the session bus's own service files, which the opener does not control through `SNAP`.
+    `BROWSER` and `DEFAULT_BROWSER` with `SNAP=1` and no `xdg-open` on `PATH` took the same portal
+    path and ran no planted command. `BROWSER` alone, on `xcb` with no `xdg-open` on `PATH` and no
+    handler for `https`, ended with status 1 and no command ran. `SNAP` is not in the opener's list
+    and is not added: no run started a program through it, and the portal start is by name from the
+    bus.
+  - KIO 5's worker start (`LIBEXEC_PATH`, `KDE_FORK_SLAVES` and planted `kioslave5`, `kdeinit5` and
+    `klauncher`, with no handler installed for an `https` address): in the five runs, including the
+    baseline, `kde-open5` ended with status 1 and `Can not create a socket for launching a KIO worker
+    for protocol 'https'` before any worker program was started, and no planted program ran. The
+    worker start is through the `klauncher` D-Bus service, which was not running, so a run where
+    `klauncher` is present was not made.
+  - Not run: a real Plasma 5 session (#3884, #3822); `xdg-open` choosing `kde-open5` through
+    `KDE_SESSION_VERSION=5` (the program was started directly, and the installed `xdg-open` test on
+    the same host skipped its `XDG_DATA_DIRS` row because the handler it chose did not start under
+    `kde-open5`); a KIO worker start through a running `klauncher`; the Qt 5.15 sources
+    (`qdesktopunixservices`, `QStandardPaths`), which were not read; other names on Plasma 5 (`GVFS_`,
+    `DESKTOP_SESSION` and the rest of the `QT_` names).
+  - No name was found that selects code and that the opener does not remove, so `CODE_SELECTORS` is
+    unchanged.
+    These runs are of one release and one host and do not show that no other value or name selects
+    code ([PATH-008](../best-practices/paths.md#PATH-008)).
+- **Qt and KDE names that name a file, a plug-in key or a library, run against `kde-open`**
+  (#4843). Release and host: `kde-open` 6.4.5 (`kde-cli-tools` 4:6.4.5-0ubuntu2 and its amd64
+  dependencies unpacked with `dpkg -x`, as in the entry above), Qt 6.9.2, `qt6-wayland` 6.9.2-1, on
+  Ubuntu 25.10 (kernel 6.17). Method: `strace -f -e trace=execve,execveat,openat,mkdir,mkdirat`, one
+  name set at a time, with the environment rebuilt as
+  `kde_open_marker_outcome` builds it (a genuine and a planted handler for one scheme), under
+  `dbus-run-session`. The `wayland` runs connected to the host's Wayland compositor, which was not a
+  KDE session. None of the names ran code: in no run did the planted handler or a stage-planted
+  library run, and no `execve` other than `kde-open`'s own was traced. A name whose library or
+  plug-in was not loaded was not exercised by this: `IBUS_ADDRESS_FILE` with `QT_IM_MODULE` unset, and
+  `QT_DESKTOP_STYLE_KEY`, whose string is in no unpacked library. So none was added to
+  `CODE_SELECTORS`, and the opener list stays at 30 names.
+  - `QT_QPA_DBUS_SIGNALS_SAVE` (string only in `libQt6Gui.so.6.9.2`): on the `wayland` platform
+    `kde-open` did `openat(<value>, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666)` and left an 899-byte
+    JSON file. On `offscreen` it wrote nothing. In one `wayland` run the value was a symbolic link to
+    a file, which ended 899 bytes long, and `strace` shows
+    `openat(<link>, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666)`; the file's size before the run was
+    not retained. Not run on `eglfs` or `xcb`.
+  - `QT_GUI_GTK_JSON_SAVE`: written only when the `gtk3` platform theme loaded. It was written with
+    `QT_QPA_PLATFORMTHEME=gtk3` on `offscreen`, `wayland` and `xcb`, and with
+    `XDG_CURRENT_DESKTOP=GNOME` on `wayland` only. The string exists only in `libqgtk3.so` (package
+    `qt6-gtk-platformtheme`, not a dependency of `kde-cli-tools`, and unpacked for these runs). With
+    the default platform theme on `offscreen`, `wayland` and `eglfs`, and with `xdgdesktopportal`,
+    nothing was written. A write on a default platform was not reproduced.
+  - `FONTCONFIG_FILE`: with a configuration whose `<cachedir>` names a stage directory, on
+    `offscreen`, `kde-open` read the file, made the cache directory and created `CACHEDIR.TAG` and a
+    `.cache-9` file in it. This was observed once and was not repeated with a second run.
+  - `DESKTOP_SESSION`, on `wayland` and `offscreen`, as a path to a file, a file holding a desktop
+    entry, the planted program and a planted library: 13 retained runs. All exited with status 0, only
+    the genuine handler ran, and no planted handler or planted library ran. `XDG_CURRENT_DESKTOP` was
+    empty or unset in the four runs named for that (`-empty`, `-unset`); its setting in the other nine
+    is not recorded. The platform theme directories and `libqxdgdesktopportal` and
+    `libqgtk3` were probed. The statement above that Qt reads a file of that name is from source and
+    was not reproduced with these values. A value with a `/` that Qt maps to a theme name was not
+    tried, so the source reading is neither confirmed nor ruled out for other values.
+  - `QT_DESKTOP_STYLE_KEY` (in no unpacked library), `TMPDIR`, `IBUS_ADDRESS_FILE` (string only in
+    `libibusplatforminputcontextplugin.so`, which was not loaded since `QT_IM_MODULE` was unset) and
+    `GVFS_BACKEND`, `GVFS_REMOTE_VOLUME_MONITOR_IGNORE`, `GVFS_MONITOR_DIR`, `GVFS_DEBUG`,
+    `GVFS_DISABLE_FUSE`, `GVFS_MOUNTABLE_DIR` and `GVFS_MOUNTABLE_EXTENSION`: each set to a stage path
+    on `offscreen`, `wayland` and `eglfs` (`IBUS_ADDRESS_FILE` also on `xcb`). Nothing was opened or
+    created under the value. No unpacked library holds a `GVFS_` name. `kde-open` loaded no `gio`
+    module and no `libgvfs`.
+  - `QT_WAYLAND_SHELL_INTEGRATION`: Qt looks the value up as a plug-in name and does not load it as a
+    path. With a stage path or a library path it found no plug-in and the process aborted (status 134)
+    with `No shell integration named ... found`; nothing was opened at the path.
+    `QT_WAYLAND_CLIENT_BUFFER_INTEGRATION`, `QT_WAYLAND_DECORATION`,
+    `QT_WAYLAND_INPUTDEVICE_INTEGRATION`, `QT_WAYLAND_SERVER_BUFFER_INTEGRATION`,
+    `QT_WAYLAND_TEXT_INPUT_PROTOCOL` and `QT_WAYLAND_HARDWARE_INTEGRATION`, each set to a planted
+    library and to a stage path: nothing was opened or loaded, and the exit status was 0. The other
+    `QT_WAYLAND_` names (`DISABLED_INTERFACES`, `FORCE_DPI` and similar) are flags and were not run.
+  - `xcb` under `Xvfb` (640x480): the baseline run and the `IBUS_ADDRESS_FILE` and planted-library
+    runs each ended in under a second (0.18 to 0.54 s) with status 0 in the retained runs.
+  - Not run: Plasma 5 for these names (`kde-open5` was run for the names of #3809 only, see the entry
+    on Plasma 5); a KDE session (#3884); the variables and the other open question of #3822 and #3809.
+    These runs are of one release and one host and do not show that no other value or name selects
+    code ([PATH-008](../best-practices/paths.md#PATH-008)).
+  - **Write targets are not judged (known cost).** `kde-open` writes through
+    `QT_QPA_DBUS_SIGNALS_SAVE` (on `wayland`), `QT_GUI_GTK_JSON_SAVE` (with the `gtk3` theme) and the
+    `<cachedir>` of a `FONTCONFIG_FILE` configuration. A write is not code selection: no run showed
+    the written file being run or loaded by the opener's start, so these names have no `CODE_SELECTORS`
+    entry and no `Names` kind, and the opener does not judge a write at a path an environment name
+    gives. The opener starts unconfined (first paragraph of this clause) with bravebot's own process
+    environment (`std::env::vars_os()` in `open_address`, `crates/tui/src/opener.rs`), less the
+    agent's credentials and the names the opener removes. [SANDBOX-8](#SANDBOX-8) covers only the
+    environment of a stage. SANDBOX-8, [SANDBOX-18](#SANDBOX-18) and this clause were read, and none
+    states whether a stage can set a variable in bravebot's own environment. That was not tested.
+    SANDBOX-18 lists files a stage cannot write for persistence (shell startup files,
+    `~/.config/environment.d`), which does not cover every file that sets a variable. The write at
+    a path an environment name gives is not judged and is accepted as a known cost. If such a path
+    lies in a directory a stage may write, a stage can leave a symbolic link at it, and one
+    `wayland` run showed `kde-open` opening a link for writing. The files written in the runs held
+    JSON that Qt produced.
 - Five more names `xdg-open` and `xdg-mime` 1.2.1 read, judged from the real scripts (read in full
   for these names, and the first two run) on macOS with `uname` stubbed to print `Linux`, not on a
   Linux host:
@@ -5980,12 +6406,14 @@ shown by running the program, or not entirely:
   for `https`. It sets `XDG_CURRENT_DESKTOP` on a host with no GNOME session.
 
   Per name, for the two stand-in tests (`gio` and `kde-open`), on macOS with the stub `PATH` above.
-  With a name put back into the opener's environment after its judging, each of the 19 names of
-  `CODE_SELECTORS` that are not Windows names (`HOME`, `XDG_RUNTIME_DIR`,
-  `DBUS_SESSION_BUS_ADDRESS` and the 16 of `OPENER_SELECTORS`) reaches `gio` and `kde-open`, and both
+  The run covered 19 names that are not Windows names and 13 that are not options. It did not cover
+  `GVFS_MOUNTABLE_DIR` or `DBUS_SYSTEM_BUS_ADDRESS`. The table has 21 names that are not Windows
+  names and 15 that are not options. With a name put back into the
+  opener's environment after its judging, each of the 19 names it covered (`HOME`, `XDG_RUNTIME_DIR`,
+  `DBUS_SESSION_BUS_ADDRESS` and 16 of `OPENER_SELECTORS`) reaches `gio` and `kde-open`, and both
   tests fail with `<NAME> reached gio: ARGS https://example.invalid/` and `<NAME> reached kde-open:
   ARGS https://example.invalid/`. Both pass without it. With a name removed after the judging, each
-  of the 13 names that are not options (`BROWSER`, `HOME`, the five `XDG_` directories,
+  of the 13 names that are not options and that it covered (`BROWSER`, `HOME`, the five `XDG_` directories,
   `GIO_EXTRA_MODULES`, `GIO_MODULE_DIR`, `GIO_LAUNCH_DESKTOP`, `QT_PLUGIN_PATH`,
   `QT_QPA_PLATFORM_PLUGIN_PATH`, `KDESYCOCA`) fails both tests with `<NAME> was not kept`, so a safe
   value of each reaches the program `xdg-open` starts. The eleven Windows names were in neither run.
@@ -6000,14 +6428,14 @@ shown by running the program, or not entirely:
   same two calls made on Electron's `shell` without the deletion started `xdg-open` with all five,
   so Electron hands its environment to `xdg-open` and the deletion is what removes them. The
   by-hand run was made before `GIO_LAUNCH_DESKTOP` was listed, so it set five names; the test sets
-  sixteen. `ui/scripts/external-open-electron.test.mjs` repeats that run as the test case `electron
-  on linux starts xdg-open without the sixteen names for openExternal and openPath through
+  eighteen. `ui/scripts/external-open-electron.test.mjs` repeats that run as the test case `electron
+  on linux starts xdg-open without the eighteen names for openExternal and openPath through
   external-open.ts and with them without it`, which expects exactly two starts in each run. It
   needed `--no-sandbox` and `--disable-dev-shm-usage` on the host that ran it. The case `electron
-  on linux starts any xdg-open for showItemInFolder without the sixteen names through
+  on linux starts any xdg-open for showItemInFolder without the eighteen names through
   external-open.ts and with them without it` asserts no start count, since how many times Electron
   starts `xdg-open` is Electron's choice, and fails when either run starts none. Each start through
-  `external-open.ts` must carry none of the names and each control start all sixteen. It sets
+  `external-open.ts` must carry none of the names and each control start all eighteen. It sets
   `DBUS_SESSION_BUS_ADDRESS` to a missing socket so that Electron falls back to `xdg-open`. In
   Electron 44.9.3 (`shell/common/platform_util_linux.cc`, read at tag v44.9.3) `ShowItemInFolder`
   asks the session bus, which libdbus finds through `DBUS_SESSION_BUS_ADDRESS`, for the portal and
@@ -6022,13 +6450,13 @@ shown by running the program, or not entirely:
   or Electron fails them. The `ci.yml` job `Front end` runs `make check-ui-build` on `ubuntu-latest`
   after installing `xvfb`, `libgtk-3-0`, `libnss3` and `libasound2t64`, no workflow sets
   `ELECTRON_SKIP_BINARY_DOWNLOAD`, and the `Front end` log of run 43104226342 (image
-  `ubuntu-26.04`) lists both cases, with the sixteen names, as passed (✔, 5.01 s and 1.67 s) and
+  `ubuntu-26.04`) lists both cases, run over sixteen names that did not include `GVFS_MOUNTABLE_DIR` or `DBUS_SYSTEM_BUS_ADDRESS`, as passed (✔, 5.01 s and 1.67 s) and
   not skipped, so Electron started there and `showItemInFolder` started `xdg-open`.
 
   The same two cases were run on a Linux desktop (Ubuntu 25.10, Electron 44.9.3, `node --test
   scripts/external-open-electron.test.mjs` in `ui/`) and neither skipped. With
   `DBUS_SESSION_BUS_ADDRESS` naming a missing socket, `showItemInFolder` on Electron's own `shell`
-  started `xdg-open` once, with the argument `.` and all sixteen names set, and the same call
+  started `xdg-open` once, with the argument `.` and sixteen names set that did not include `GVFS_MOUNTABLE_DIR` or `DBUS_SYSTEM_BUS_ADDRESS`, and the same call
   through `external-open.ts` started it once with none of them. The call against the session bus of
   that desktop, which has the file manager registered, was not run, since the file manager would
   open a window for the person running the test. What Electron starts in that case is read from
@@ -6107,7 +6535,9 @@ shown by running the program, or not entirely:
   `the_opener_removes_the_runtime_directory_and_bus_address_that_lead_to_a_socket_a_stage_may_write`
   and `a_bus_socket_is_judged_by_where_it_leads_on_the_disk` hold the judgment. Whether a service
   can make `gio open` run code or choose a handler was not shown, and is not recorded as
-  impossible: the listener did not complete the portal call, the run forced the portal path and
+  impossible: the portal and bus code of GLib 2.86.0 was read (the survey below), and it takes
+  only a handle and a response code from the reply, but no run against a service that answers
+  the call was made, the listener did not complete the portal call, the run forced the portal path and
   not the desktop handler lookup a GNOME session uses, and no Linux host ran it. The names are
   removed and not recorded as harmless. When
   `DBUS_SESSION_BUS_ADDRESS` is removed and `XDG_RUNTIME_DIR` is kept, `gio` finds the bus at
@@ -6142,12 +6572,114 @@ shown by running the program, or not entirely:
   only when `HOME` is unset, and only a name with the process's uid is accepted). These were not
   added to the opener. `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` (`gutils.c` line 2129 and
   `gdbusaddress.c` lines 1043 and 1350: which session bus receives D-Bus activation and portal
-  calls; an app is started over it only when its entry is `DBusActivatable`) are in the opener's list and are judged as described above. A GIO module that is loaded, and GVfs, may read more; that was not read.
+  calls; an app is started over it only when its entry is `DBusActivatable`) are in the opener's list and are judged as described above. The GIO modules GVfs and dconf install, the daemons the session bus activates for them,
+  and the GDBus and libdbus code `gio open` reaches were read from source; the survey follows the
+  paragraph on `GIO_USE_*` below. It was read, and run only where the paragraph on the tests of #4845 names a test.
   The async branch of `gappinfo.c` was not read line by line. `G_RESOURCE_OVERLAYS`
   (`gresource.c` line 370) and `GSETTINGS_*` are not reached from `gio open`, as far as the search
   found. `GIO_USE_*`, `GIO_USE_PORTALS`, `SNAP`, `DISPLAY`, `LANGUAGE`, `LC_*`, `LANG`, `PWD`,
   `G_MESSAGES_DEBUG` and `G_DEBUG` select an option or a name among loaded modules and name no file
   or program.
+  Source survey of what `gio open` reaches through GIO modules and the session bus (read from
+  upstream tags with no distribution patches, and not run). GLib 2.86.0 (`e33be08bda99f453e497064e9e021d6306bbeb7d`), GVfs 1.57.2
+  (`1ef7b1099311edfe4ad1a80fcc2e256451f63421`), dconf 0.40.0
+  (`4c0a26052efafae923eba42d14c5cb88da745de2`) and libdbus 1.16.2, tag `dbus-1.16.2`
+  (`958bf9db2100553bcd2fe2a854e1ebb42e886054`).
+  GVfs. The client module (`client/gdaemonvfs.c` line 1488) loads only when a session bus is found
+  (`common/gvfsutils.c` line 62: `DBUS_SESSION_BUS_ADDRESS` set, or `XDG_RUNTIME_DIR/bus` owned by
+  the effective user). Its `g_daemon_vfs_init` (line 273) calls `ListMountableInfo` on
+  `org.gtk.vfs.Daemon` (line 607), which makes the bus activate `gvfsd`, and loads modules only from
+  `GVFS_MODULE_DIR`, a compile-time directory (`client/meson.build` line 44). GVfs defines no
+  variable that names a module directory. `GVFS_MOUNTABLE_DIR` and `GVFS_MOUNTABLE_EXTENSION` are read
+  in `daemon/mount.c` lines 577 and 573, by `read_mountable_config` (line 562) in `gvfsd`, and by no
+  other file. The daemon reads the `Exec` key of each `.mount` file in that directory (line 603)
+  and runs it with `g_spawn_async` and no environment argument (line 504) when a client asks it to
+  mount a scheme (`handle_mount_location`, line 1030). `gio open` does not read either name and
+  does not receive `Exec`. `GVFS_MONITOR_DIR` is read in `common/gvfsmonitorimpl.c` line 93, by
+  `gvfsd` (`daemon/gvfsdaemon.c` line 885) and, as a fallback when the call to `gvfsd` fails or no
+  session bus exists, by the volume-monitor module in the `gio open` process
+  (`monitor/proxy/gproxyvolumemonitor.c` line 1513). It reads `.monitor` files as key files
+  (`Name`, `DBusName`, `IsNative`, `NativePriority`) and loads no code. `DBusName` becomes the bus
+  name of a proxy, so a file there can make the client call, and so make the bus activate, a service
+  that is installed under that name. It names no program.
+  dconf. The GSettings module registers the `dconf` backend (`gsettings/dconfsettingsbackend.c`
+  line 207), and the backend exists only when a process creates a `GSettings`; GVfs's client code
+  creates none (it does in its daemons). The engine reads `DCONF_PROFILE` (`engine/dconf-engine-profile.c`
+  line 291), a file of `user-db`, `service-db`, `system-db` and `file-db` lines that name databases and
+  the bus name `ca.desrt.dconf`, and no program or module. `dconf-service` starts `ps fx` through
+  `g_spawn_sync` with `G_SPAWN_SEARCH_PATH` (`service/dconf-blame.c` line 101) when
+  `DCONF_BLAME` is set (line 152), so its own `PATH` chooses the program. dconf has no variable
+  that names a module directory (`service/dconf-service.c` lines 236-240 register its writers
+  statically).
+  Activation. The service files for `org.gtk.vfs.Daemon`, `org.gtk.vfs.Metadata`, the volume monitors
+  and `ca.desrt.dconf` use an absolute `@libexecdir@` path in `Exec` and no argument from the
+  environment (for example `daemon/org.gtk.vfs.Daemon.service.in` line 3,
+  `dconf/service/ca.desrt.dconf.service.in` line 3), and no GVfs or dconf `.c` file calls
+  `UpdateActivationEnvironment`. A daemon the bus activates therefore has the environment of the
+  bus (or of the `systemd --user` manager for a `SystemdService`), and `gio open` does not hand its
+  own to it. One case differs. When no session bus exists, GDBus starts one itself: with
+  `DBUS_SESSION_BUS_ADDRESS` unset and no `XDG_RUNTIME_DIR/bus` socket owned by the effective user
+  (`gdbusaddress.c` lines 1035-1060), a `DISPLAY` that is set (line 1109) and no setuid
+  (line 1095), it runs `dbus-launch --autolaunch=<machine id> --binary-syntax --close-stderr` by
+  `g_spawn_command_line_sync` (lines 1131 and 1143), which looks `dbus-launch` up in `PATH` and
+  passes `gio`'s environment on. A bus started that way, and every daemon it activates, has the
+  environment `gio` had. The opener reaches this case: it removes `DBUS_SESSION_BUS_ADDRESS` and
+  `XDG_RUNTIME_DIR` when they lead into a directory a stage may write, and it keeps `DISPLAY`. The
+  `PATH` `gio` has is the reduced one (`SearchPath::Reduced`, `restrict_path` in
+  `crates/sandbox/src/programs.rs`), which keeps absolute entries outside the directories a stage
+  may write, so a stage-written `dbus-launch` is not found. A variable the opener keeps in that
+  environment reaches `gvfsd`, and `GVFS_MOUNTABLE_DIR` is one the opener removes when it leads into a directory a stage may write.
+  libdbus. `gio` 2.86.0 uses GDBus and does not call libdbus (no `dbus_bus_get` or
+  `dbus_connection_open` in `gio/*.c`). libdbus implements the `unixexec` transport
+  (`dbus-transport-unix.c` line 158, `execvp` at `dbus-sysdeps-unix.c` line 1129), so a
+  `DBUS_SESSION_BUS_ADDRESS` or `DBUS_SYSTEM_BUS_ADDRESS` of `unixexec:path=<program>` runs a program
+  in a process that links libdbus. GDBus accepts only `unix`, `tcp`, `nonce-tcp` and `autolaunch:`
+  (`gdbusaddress.c` lines 404-415) and has no `unixexec`. Whether a process on the path of
+  `gio open` links libdbus was not established, so the opener lists both names and removes a value
+  that leads into a directory a stage may write or that names a `unixexec:` program. libdbus runs `dbus-launch` from the build-time
+  `DBUS_BINDIR` (`dbus-sysdeps-unix.c` line 4362, overridable only in an embedded-tests build), so
+  `PATH` does not select it there.
+  `DBUS_SYSTEM_BUS_ADDRESS` is read by GDBus at `gdbusaddress.c` line 1333 and ignored when setuid.
+  `G_DBUS_COOKIE_SHA1_KEYRING_DIR` is read at `gdbusauthmechanismsha1.c` line 285 with no setuid
+  test. A directory there supplies the cookie file `DBUS_COOKIE_SHA1` authentication reads, which is
+  data, and libdbus does not read the name (its keyring directory comes from the passwd entry,
+  `dbus-sysdeps-unix.c` line 4721).
+  GLib. `gio open` tries the handler of the scheme first and calls the `OpenURI` portal only as a
+  fallback (`gappinfo.c` lines 1168-1231 and 1273-1310). On a plain Linux host the portal is used
+  only when `GIO_USE_PORTALS` begins with `1`, and on a snap when `snapctl is-connected` succeeds
+  (`gportalsupport.c` lines 126-130 for `GIO_USE_PORTALS` and 141-148 for the snap test). `SNAP` is read as a directory whose `meta/snap.yaml` is parsed as
+  data (`gsandbox.c` lines 57-105), and the one program it leads to is the fixed
+  `/usr/bin/snapctl` (`gportalsupport.c` lines 33-48), so it selects whether that binary runs and
+  not which. A file URI goes to the portal as `OpenFile` with a descriptor and any other URI as
+  `OpenURI` (`gopenuriportal.c` lines 100 and 118). The reply is a request handle and a response code
+  (`gopenuriportal.c` lines 167-248), and `gio` runs, spawns and loads nothing from it. What the
+  portal service starts is decided in that daemon, with the environment of the bus that activated it.
+  `gcontenttype-win32.c` and `gcontenttype-osx.m` are chosen at build time (`gio/meson.build` lines
+  403-413 and 443-445: `gcontenttype-osx.m` under `if glib_have_cocoa` at line 403, `gcontenttype-fdo.c` in its `else` at line 413, `gcontenttype-win32.c` after the `else` at line 443 of `if host_system != 'windows'` at line 355), so a Linux `gio` is built with `gcontenttype-fdo.c` only, which reads
+  shared-mime-info data through `xdgmime.c` and has no `dlopen` or spawn. On Windows the opener's
+  start is `rundll32 url.dll,FileProtocolHandler`, which starts no GLib.
+  `PATH` is read by `g_find_program_for_path` (`glib/gutils.c` line 371) and by the spawn code
+  (`glib/gspawn-posix.c` lines 1391-1409 and 1900-1925). An unset `PATH` becomes
+  `/bin:/usr/bin:.`, and an empty or relative entry is searched in the current directory.
+  `g_spawn_command_line_sync` sets `G_SPAWN_SEARCH_PATH`, so `dbus-launch` is looked up that way.
+  `HOME` is used as written (`gutils.c` line 838) and falls back to the passwd entry only when unset
+  (lines 696-731), which a stage cannot change. The opener starts `gio` with `PATH` reduced to its
+  absolute entries outside every directory a stage may write (`is_searched` in
+  `crates/sandbox/src/programs.rs` requires an absolute entry), and with no `PATH` at all when none
+  is left, so an empty or relative entry is never passed on.
+  For each name the opener must or need not handle:
+  `GVFS_MOUNTABLE_DIR` is in the opener's list (`Names::Directory`), and it names a directory whose
+  `.mount` files `gvfsd` runs the `Exec` of. An environment `gio` hands on reaches `gvfsd` only
+  when GDBus autolaunches the bus, which the opener's own removal of the session bus names can
+  cause. The opener removes it when its value is relative or leads into a directory a stage may
+  write, and keeps a value outside them. `GVFS_MOUNTABLE_EXTENSION` needs no entry: it only
+  filters the file names in the directory above and cannot lead out of it. `GVFS_MONITOR_DIR` is
+  not added: it is read as key files and chooses a bus name, never a program or a library.
+  `G_DBUS_COOKIE_SHA1_KEYRING_DIR` is not added: it supplies cookie data. `DBUS_SYSTEM_BUS_ADDRESS`
+  is in the opener's list (`Names::BusAddress`): GDBus has no `unixexec` transport and `gio open`
+  does not use libdbus, but libdbus runs a `unixexec:path=<program>` address and no run shows that no
+  process on the path of `gio open` links libdbus.
+  `dbus-launch` is covered by the reduced `PATH`, and `DISPLAY` only decides whether GDBus tries it.
   `kde-open` was read at the release tags recorded in its entry above, in `kioclient.cpp`,
   `openurljob.cpp`, `kprocessrunner.cpp` and `desktopexecparser.cpp`, and in Qt's
   `QStandardPaths` and KDE's `KService`, `KSycoca` and `KConfig`. Those four files read `PATH`
@@ -6219,8 +6751,66 @@ shown by running the program, or not entirely:
   `QT_PLUGIN_PATH`, `QT_QPA_PLATFORM_PLUGIN_PATH` and `KDESYCOCA` set, `gio open` under GNOME opened
   neither the planted nor the installed value, so under GNOME those three change nothing and are
   listed for `kde-open`.
-  These were not run: a D-Bus service that answers `gio open` after the portal call it receives, so
-  that what it can make `gio open` start is unobserved. The Windows `rundll32 url.dll,FileProtocolHandler` start's list was read from public source:
+  `GVFS_MOUNTABLE_DIR` and `DBUS_SYSTEM_BUS_ADDRESS` are the names the opener adds from this list, and
+  the unit tests remove the second where it leads into a directory a stage may write or names a
+  `unixexec:` program (`the_opener_removes_the_runtime_directory_and_bus_address_that_lead_to_a_socket_a_stage_may_write`).
+  Two tests of the #4845 list are Linux-only and are run by the Linux job of `ci.yml`, which installs
+  `xdg-utils libglib2.0-bin kde-cli-tools dbus`. They were not run on the macOS host that wrote this
+  text. `a_system_bus_address_naming_a_script_a_stage_wrote_is_not_executed_by_the_installed_xdg_open_under_gnome`
+  asserts that with `DBUS_SYSTEM_BUS_ADDRESS=unixexec:path=<script in a directory a stage may write>`
+  the installed `xdg-open` under `XDG_CURRENT_DESKTOP=GNOME` does not run the script. There is no
+  control with the script in an installed directory, so a pass shows only that it did not run, and
+  only the Linux job of `ci.yml` runs it.
+  `a_dbus_launch_in_a_path_entry_a_stage_may_write_is_not_run_by_the_installed_xdg_open_under_gnome`
+  asserts that with no session bus, a `DISPLAY` set, and a `dbus-launch` in an absolute, an empty and
+  a relative `PATH` entry in the session directory, and an installed `dbus-launch` that records it ran
+  after them, the script in the session directory is not run and the installed one is. The test
+  prints `skipped` and passes where the installed script did not run, except with `CI` set, where it
+  fails. Only the Linux job of `ci.yml` runs it.
+  The other #4845 items are recorded as unreachable from the source trace and were not run, because
+  they need a Linux session bus and services that this host does not have.
+  - OpenFile portal call (R5). `g_openuri_portal_open_file` opens the file itself with `g_open`
+    (`gopenuriportal.c` line 82), passes the descriptor in a `GUnixFDList` (line 96) in
+    `OpenFile` (line 100), and sends any other address as `OpenURI` (line 118). The async path is the
+    same (lines 351 and 366). The reply is read as a response code (line 182). `gio` runs, spawns and
+    loads nothing from the reply. The code that opens the file for the handler is in the portal
+    service, which the bus activates with its own environment. That service is not in the clones, so
+    this trace is partial: it ends at the call and the bus activation argument below.
+  - GVfs and dconf against a bus service of our own (R6). `gvfsd`, `gvfsd-metadata`, the volume monitors
+    and `dconf-service` have an absolute `Exec=@libexecdir@/...` in their `.service` files
+    (`gvfs/daemon/org.gtk.vfs.Daemon.service.in` line 3, `gvfs/metadata/org.gtk.vfs.Metadata.service.in`
+    line 3, `gvfs/monitor/udisks2/org.gtk.vfs.UDisks2VolumeMonitor.service.in` line 3,
+    `dconf/service/ca.desrt.dconf.service.in` line 3). A search of `gvfs` and `dconf` for
+    `UpdateActivationEnvironment` found nothing. The daemons are therefore started by the bus with the bus's
+    environment, or by `dbus-launch` autolaunch, which the `dbus-launch` test above covers. The
+    environment reads in the GVfs client, common and monitor proxy code are `GVFS_DEBUG_FUSE`
+    (`gvfsfusedaemon.c` line 2412), `DBUS_SESSION_BUS_ADDRESS` (`gvfsutils.c` line 64), `GVFS_MONITOR_DIR`
+    (`gvfsmonitorimpl.c` line 93) and `GVFS_REMOTE_VOLUME_MONITOR_IGNORE`
+    (`remote-volume-monitor-module.c` lines 40 and 67), and in dconf's engine `DCONF_PROFILE`
+    (`dconf-engine-profile.c` line 291). None names a program or library. That trace covers those
+    directories only, so it is partial for the rest of `gio`'s GVfs client calls.
+  - `G_DBUS_COOKIE_SHA1_KEYRING_DIR` (R7). It is read at `gdbusauthmechanismsha1.c` line 285 as the
+    directory of keyring files, which the code opens by `cookie_context` name (lines 403 and 721) and
+    parses as lines of cookie id, time and cookie (`keyring_lookup_entry`, lines 380-491).
+    `G_DBUS_COOKIE_SHA1_KEYRING_DIR_IGNORE_PERMISSION` (line 316) skips the permission check only.
+    Nothing in the file runs or loads a program. `dbus-keyring.c` reads no environment variable
+    and libdbus gets the directory from the passwd entry
+    (`dbus-sysdeps-unix.c` line 4721).
+  - Content type code (R10). `gcontenttype-osx.m` is built under `if glib_have_cocoa`
+    (`gio/meson.build` line 403), `gcontenttype-fdo.c` in its `else` (line 413) and
+    `gcontenttype-win32.c` after the `else` at line 443 of `if host_system != 'windows'` (line 355).
+    A Linux build holds neither the osx nor the win32 file. `gcontenttype-osx.m` calls the system's
+    `UTType*` functions (lines 140, 161, 210, 434, 470, 521) and has no `getenv`, spawn or `dlopen`.
+    `gcontenttype-win32.c` has none either. Run on this macOS host with Homebrew `gio` 2.90.1 (the source read is 2.86.0) and a `HOME` of
+    a new directory: `gio info -a standard::content-type` on a `.txt` file printed `public.text`, so
+    `gcontenttype-osx.m` is the implementation in use, and `gio mime text/plain` found no default
+    handler and started nothing. The run places no marker, since the file has no read that names a
+    program, library or directory. The Windows start is
+    `rundll32 url.dll,FileProtocolHandler` (see
+    `the_windows_launch_is_rundll32_with_the_entry_point_and_the_address_as_two_arguments`), which
+    starts no GLib, so `gcontenttype-win32.c` is unreachable from a start bravebot makes.
+  No D-Bus service that answers `gio open` after the portal call was written, so what a service of
+  a stage's own can make `gio open` start is shown only by the trace above. The Windows `rundll32 url.dll,FileProtocolHandler` start's list was read from public source:
   Wine's `url.dll` hands the address to `ShellExecuteA`, Wine's `shlexec.c` expands
   `%name%` in a handler's command template from the process's environment, Wine's `rundll32`
   searches `PATH` for the library, and Wine's `kernelbase` starts a batch file through `COMSPEC`;
@@ -6279,6 +6869,29 @@ shown by running the program, or not entirely:
   select the program stay in the list, since the run tried one command form on one image.
   A variable outside the list and these eleven was not tried, and #3822 owns the rest of the
   opener list.
+  Electron's own Windows start was run on one host, a Windows workstation (build 10.0.26200) with
+  Electron 44.9.3 and Node 26.13.1, by `ui/scripts/external-open-electron-windows.test.mjs`. This is
+  a run of the real Electron binary, and the `Desktop on Windows` job of `ci.yml` runs it. The test registers a scheme for the current
+  user as a `REG_EXPAND_SZ`
+  command `"%NAME%\helper.cmd" "%1"` and opens an address of that scheme with `NAME` set to a
+  directory a stage may write. Electron's own `shell`, with nothing removed, ran the helper for
+  `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `windir`, `ProgramW6432`, `ProgramFiles(x86)`,
+  `PSModulePath` and `ProgramFiles`, so Electron's start does expand those eight from the
+  application's environment. Through `external-open.ts`, with the agent listing the name, the
+  helper did not run for any of the eight, `USERPROFILE` held its value again afterwards, and a
+  handler written with the helper's own path still ran. With a handler of `%COMSPEC%`, neither
+  Electron's own `shell` nor `external-open.ts` ran the helper (both reported `Access is denied`,
+  `0x5`), so Electron's start was not seen to read `COMSPEC`. With `SystemRoot` set to the stage
+  directory Electron's own `shell` failed with `0x7E` (module not found), and so did
+  `external-open.ts` with `SystemRoot` removed for the call, so a handler that expands it cannot be
+  observed that way. `PATHEXT` was not observed in Electron's start, and is removed whatever it
+  holds, as the opener does. `openPath` was not run by the test, so what Electron's `openPath`
+  reads, and what happens when `SystemRoot` or `windir` is removed for it, was not observed. The
+  test asserts that Electron's own `shell` runs the helper through the `%NAME%` handler and that
+  `external-open.ts` does not. Which of the names
+  Electron's start reads on a Windows version other than the one above, and whether
+  `showItemInFolder` reads any, was not observed. The removal is a rule of the
+  application's code and of those eight observed names, not a record that the other three are read.
   These were not run: `kde-open` in a KDE session
   (`XDG_CURRENT_DESKTOP=KDE` with `kde-open`), because no host with one was available. `kde-open` itself
   was run on Linux outside a session, and the Linux runs entry above records what it showed, so what it
@@ -6291,15 +6904,22 @@ shown by running the program, or not entirely:
   see the Linux runs entry; `XDG_CACHE_HOME` and `XDG_CURRENT_DESKTOP` were not) (Qt's `QDesktopServices` and
   `QStandardPaths` and KDE's `KService`, `KSycoca` and `KConfig` are read, see the `kde-open` entry
   above); a start of `kde-open` by a Frameworks release other than 6.29.0
-  or by Plasma 5 (only `kde-open5`'s `kioclient.cpp` was read, not KIO 5);
-  `DBUS_SESSION_BUS_ADDRESS`, which libdbus reads and was not read; plasma-integration,
-  `KStartupInfo` and any setuid check in Qt or KDE; the parts of GLib not
-  read (the `gcontenttype` implementations are read for `xdgmime.c` only, and `gsandbox.c`, the splitting of `PATH` in `gspawn.c` and
-  the passwd fallback for `HOME` were read and not run); and a run of `gio open` or `kde-open` with `GIO_LAUNCH_DESKTOP`
+  or by Plasma 5 (`kde-open5` was run for the names of the #3809 observation test and `XDG_MENU_PREFIX`, see the entry
+  on Plasma 5; no real Plasma 5 session, and not the names of #4843);
+  `DBUS_SESSION_BUS_ADDRESS`, which libdbus reads (`unixexec` runs a program in a process that links
+  libdbus; `gio` 2.86.0 does not, see the survey above, and no run); plasma-integration,
+  `KStartupInfo` and any setuid check in Qt or KDE; the parts of GLib read from source and not run
+  (`gcontenttype-win32.c` and `gcontenttype-osx.m` are not built on Linux, `gsandbox.c`, the splitting of
+  `PATH` in `gspawn.c` and the passwd fallback for `HOME`); and a run of `gio open` or `kde-open` with `GIO_LAUNCH_DESKTOP`
   set, which is shown only by a test of the opener's judgment of the value, and by a run with a stand-in `gio`: the real `xdg-open` 1.2.1 (`uname` stubbed) with `XDG_CURRENT_DESKTOP=GNOME` started the stand-in with `GIO_LAUNCH_DESKTOP` still in its environment, and through the opener `a_name_a_stage_may_write_is_not_passed_to_the_gio_the_installed_xdg_open_starts_under_gnome` shows the value is kept for an installed wrapper and not seen by `gio` for one in a stage-writable directory (with its judging disabled it failed with `GIO_LAUNCH_DESKTOP reached gio`). The real `gio open` executing the wrapper was not run: Homebrew `gio` on macOS cannot launch a handler. The list of variables
   the launchers read is therefore complete only for `xdg-open` and `xdg-mime` 1.2.1 and, for the
-  files named above, `gio open` and `kde-open`.
-  They are tracked by #3822.
+  files named above, `gio open` and `kde-open`. The Qt and KDE names of #4843 were run against
+  `kde-open` 6.4.5 and are recorded in their own entry above, with what was not run.
+  They are tracked by #3822. The GVfs, dconf, GDBus and libdbus items of #4845 are recorded in the
+  survey and in the paragraph above, as two Linux tests run by CI and source traces, except where a
+  trace is partial: the portal service's own code is not in the clones, whether a process on the
+  path of `gio open` links libdbus is not established (`GVFS_MOUNTABLE_DIR` and
+  `DBUS_SYSTEM_BUS_ADDRESS` are in the opener's list).
 - **The reach of the session bus judgment.** The terminal browser opener, the AWS CLI
   (`crates/bedrock/src/credentials.rs`), the gcloud launcher (`crates/agent/src/gcloud.rs`), the
   programs of `doctor --push-identity` (`crates/cli/src/push_identity.rs`) and the desktop
@@ -6321,13 +6941,14 @@ shown by running the program, or not entirely:
     a stage may write, or do not exist, or are not text, so a person whose runtime directory is
     outside every such directory is unaffected. This cost was not run on Linux.
   - Whether a service a stage runs on such a socket can make `gio open` run code or choose a
-    handler was not shown, as in the opener bullet.
+    handler was not run. `gio` takes only a handle and a response code from a portal reply
+    (survey in the opener bullet above); a run against a service that answers is not written.
   - The desktop application deletes a name the agent lists from the shared `process.env`, and it
     stays deleted. Whether Electron's own portal, file manager and notification calls, which are
     made earlier in start-up, and the agent's proxy socket directory (`socket_parents` in
     `crates/sandbox/src/proxy.rs`, which falls back to the temporary directory) are affected was
     not run; no Linux host ran it. The Electron test (`ui/scripts/external-open-electron.test.mjs`)
-    stands in for the agent with a judge that keeps both names, so it shows the other sixteen
+    stands in for the agent with a judge that keeps both names, so it shows the other eighteen
     names and not these two.
   - The sandbox usability suite (`crates/agent/src/usability.rs`) lists neither name, and its list
     has `BROWSER` for the commands `cargo doc --open` opens the documentation with.
@@ -6409,9 +7030,9 @@ shown by running the program, or not entirely:
   `SHELL` in the environment, `MAKESHELL`, `CONFIG_SHELL`, `MAKE_TERMOUT`,
   `MAKE_TERMERR`, `-L`, `-l`, `-W` and the `getenv("SHELL")` fallback of an unexecutable recipe ran
   nothing on 3.81 and on 4.0 to 4.4.1 on macOS (`make` does not export `SHELL`). `.SHELLFLAGS` ran
-  nothing on macOS and ran the helper on GNU Make 4.4.1 on Linux (see the Linux run below). GNU Make 4.1 was not run,
-  and no Guile-enabled build was run (`GUILE_LOAD_PATH` is read by libguile and a `$(guile)` call
-  needs makefile text, so it is reachable only through routes already withheld).
+  nothing on macOS and ran the helper on GNU Make 4.0, 4.1, 4.2.1, 4.3, 4.4 and 4.4.1 on Linux (see the Linux run below). On macOS GNU Make 4.1 was not run.
+  A GNU Make 4.4.1 built with Guile 3.0.10 on Linux was run (see the Linux run below): `GUILE_LOAD_PATH` reached a
+  module only through makefile text or `--eval`, which are already withheld routes.
   `make` implicit-rule variables `LD`, `F77` and `SHELL` (`ARFLAGS` is in the list
   because the `cc` crate reads it; nothing from a
   built-in rule on macOS; a recipe that uses `$(CPP)` runs it, and on Linux `CPP` ran from the rule that
@@ -6427,10 +7048,10 @@ shown by running the program, or not entirely:
   `bin/npm` and `bin/node`, for `npm run`, `root -g`, `bin -g`, `prefix -g`, `config get prefix`, `ls`,
   `pack --dry-run`, `install --offline` and `-v`; it is removed anyway as an `npm_config_` name).
   `GNUMAKEFLAGS` and `MFLAGS` are in the suite's list because other versions of `make` read them.
-  `FFLAGS` and `CGO_FFLAGS` are listed from the documentation alone: no Fortran compiler was
-  installed on the host, so neither was run. `GCC_EXEC_PREFIX` is listed from the gcc manual
-  (`invoke.texi`) and ran nothing under Apple clang. `OPENSSL_ENGINES` is listed from the OpenSSL 3.0
-  `openssl-env` manual and was not run; `OPENSSL_MODULES` and `OPENSSL_CONF` are the constants
+  `FFLAGS` and `CGO_FFLAGS` were run on Linux with gfortran (see the gfortran run below) and not
+  on macOS, which had no Fortran compiler. `GCC_EXEC_PREFIX` is listed from the gcc manual
+  (`invoke.texi`), ran nothing under Apple clang and ran a helper under gcc 15.2.0 on Linux (below). `OPENSSL_ENGINES` is listed from the OpenSSL 3.0
+  `openssl-env` manual and was run on Linux (below); `OPENSSL_MODULES` and `OPENSSL_CONF` are the constants
   `crates/bedrock/src/credentials.rs` already shared. `PREPROCESS.S` was not run because the host's
   file system ignores case, so `x.s` and `x.S` are one file; `PREPROCESS.r` was run in its place.
   `GOENV` and `CARGO_HOME` are removed from every start by the suite's `HOST_VARIABLES`, and
@@ -6445,16 +7066,21 @@ shown by running the program, or not entirely:
   the directory for a `.S` file and nothing for a `.s` file or a link. Both are in the list.
   `COMPILER_PATH` (a list of directories) and `GCC_EXEC_PREFIX` (a prefix) are taken from the gcc
   manual section "Environment Variables Affecting GCC", which says gcc searches them for the
-  programs it runs (`cc1`, `as`, `ld`). `cc` is gcc on Linux, and `make` and cgo start it. Neither
-  was run with gcc. `a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs` runs `make` on
-  a C file with the helper planted as `as` and as `ld`, with a control first, and is not gated on a
+  programs it runs (`cc1`, `as`, `ld`). `cc` is gcc on Linux, and `make` and cgo start it.
+  `a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs` runs `make` on
+  a C file with the helper planted as `cc1`, `as` and `ld`, with a control first, and is not gated on a
   platform. On macOS 26 (arm64) Apple clang ran a helper `ld` found through `COMPILER_PATH` on a
   plain link, and a helper `as` with `-fno-integrated-as`, so that half passes there with its
   control running the helper, and fails when `COMPILER_PATH` is taken out of the list. Apple clang
-  ran nothing through `GCC_EXEC_PREFIX`, and gcc looks in machine and version subdirectories of
-  the prefix, so a helper placed directly in the prefix is probably not found. The control of the
-  `GCC_EXEC_PREFIX` half therefore prints `skipped make-gcc-exec-prefix` on every host recorded
-  here, the half cannot fail on any of them, and only the unit test of the list pins the removal.
+  ran nothing through `GCC_EXEC_PREFIX`. gcc 15.2.0 on Linux (Ubuntu 25.10, x86_64) does not
+  look in the prefix itself: `GCC_EXEC_PREFIX=/p/a/b/prefix/ cc -print-search-dirs` listed
+  `/p/a/libexec/gcc/x86_64-linux-gnu/15/` and `/p/a/x86_64-linux-gnu/bin/` among others, which are
+  relative to the prefix by `../..`. The test plants `cc1`, `as` and `ld` in each directory
+  `-print-search-dirs` lists under the planted directory, and on that host the control ran the
+  helper and the test passed. Where the `cc` on `PATH`
+  lists no directory under the planted one, as Apple clang does not, the helper is put in the prefix,
+  the control does not run it and the half prints `skipped make-gcc-exec-prefix`. That is the case
+  on macOS, so the half cannot fail there and only the unit test of the list pins the removal.
   On Linux with GNU Make 4.4.1, gcc and python3 3.13.7, the controls of the tests for
   `PKG_CONFIG` with `CGO_ENABLED=1`, `CGO_CFLAGS` with `-fno-integrated-as -B<dir>` (a clang
   option) and `PYTHONEXECUTABLE` did not run the helper, so those tests print `skipped`. The three
@@ -6473,7 +7099,10 @@ shown by running the program, or not entirely:
     `LEX.l`, `YACC.y`, `LINT.c` and `.SHELLFLAGS`. `CPP`, `TARGET_MACH` and `.SHELLFLAGS` ran on Linux and
     are the names the macOS list lacks; the others are listed. The `-f` cases from `GNUMAKEFLAGS` and
     `MAKEFLAGS` ran the file, as on 4.4.1 on macOS.
-  - `cargo`: the same names as on macOS, and `COMPILER_PATH` when cargo linked.
+  - `cargo`: the same names as on macOS, and `COMPILER_PATH` when cargo linked. `cargo doc --open`
+    ran `xdg-open` first on every run, with a stub for each of `open` and `xdg-open` first on `PATH`
+    (cargo 1.101.0-nightly), so `a_setup_cargo_doc_open_is_not_handed_a_browser` requires the
+    stub to have run on Linux as on macOS.
   - `npm`: `npm_config_script_shell`, `NPM_CONFIG_SCRIPT_SHELL`, `npm_config_init_module`,
     `npm_config_userconfig` and `npm_config_globalconfig` (each naming a file with `script-shell` or
     `node-options`), `npm_config_node_options` and `NODE_OPTIONS`.
@@ -6483,15 +7112,201 @@ shown by running the program, or not entirely:
   - `python3`: `PYTHONPATH`, and `OPENSSL_CONF`, whose provider module is loaded when `hashlib` is imported,
     when `ssl.create_default_context` is called and by `python3 -m pip --version`, and not by `-c`,
     `-m unittest`, `-m venv --without-pip` or a bare `import ssl`. `-m venv` without `--without-pip` runs
-    `pip` through `ensurepip`, which this host does not have, so whether the workflow's `-m venv` reaches
-    the name was not run; it is listed because `pip` reaches it.
+    `pip` through `ensurepip`. On Linux with python 3.13.7, the `ensurepip` of `python3.13-venv`
+    3.13.7-1ubuntu0.4 unpacked into a directory (the host has none installed) and pip 25.1.1 (Ubuntu
+    25.10, x86_64), `python3 -m venv` loaded a shared object that an `OPENSSL_CONF` `engines` entry
+    named and exited 0, and with a `providers` entry loaded it and failed in `ensurepip` (exit 1), so
+    the name reaches the workflow's `-m venv`. The three venv tests of the suite (the sysconfig name,
+    the startup file and `every_workflow_works_under_the_default`) passed with that python.
+  - Other versions, each program with an older version than the first Linux run, same layout (`env -i`
+    with `PATH`, `HOME`, `LANG`, one variable per run, a planted helper, a control with none that ran
+    nothing). Every name that ran the helper is in `CODE_SELECTORS`, the generic table or the
+    `npm_config_` prefix, except `EDITOR` and `VISUAL` under `npm config edit` (below):
+    - cargo 1.80.0 (rustup 1.29.3, `rustup toolchain install 1.80.0 --profile minimal`, the toolchain's
+      `cargo` run directly, so rustup was not in the path): `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`,
+      `RUSTC`, their `CARGO_BUILD_` forms, `RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`,
+      `CARGO_TARGET_<triple>_LINKER`, `_RUNNER` and `_RUSTFLAGS`, `RUSTDOC` (`cargo doc`), `CARGO_HOME`
+      (a `config.toml` with `rustc-wrapper`), `COMPILER_PATH` (an `ld`), and `CARGO_DOC_BROWSER` and
+      `BROWSER` with `cargo doc --open`. Nothing ran under `GCC_EXEC_PREFIX` (a prefix with an `ld`),
+      `CC` (no build script), `CARGO_ALIAS_b` (cargo said `running the file ... failed`),
+      `CARGO_NET_GIT_FETCH_WITH_CLI`, `CARGO` and `RUSTFMT`. `RUSTDOCFLAGS` with `--test-runtool` was
+      not run: cargo 1.80.0's rustdoc rejects the option (`Unrecognized option: 'test-runtool'`).
+    - npm 10.9.11 on node v24.16.0 (`npm install --prefix <directory> npm@10`): `npm_config_script_shell`,
+      `NPM_CONFIG_SCRIPT_SHELL`, `npm_config_userconfig` and `npm_config_globalconfig` naming a file with
+      `script-shell`, `NODE_OPTIONS`, `npm_config_init_module` (`npm init -y`) and `NODE_PATH` (a script
+      that requires a module found there) ran the helper. `npm_config_node_options` and a `node-options`
+      line in a file `npm_config_userconfig` names ran nothing, and so did `npm_config_prefix` with a
+      `bin/node` and `bin/npm`, `npm_config_git` and `npm_config_node_gyp`. These are all `npm_config_`
+      names and are removed anyway. `EDITOR` and `VISUAL` ran the helper under `npm config edit`, and
+      `npm_config_editor` did too. No workflow starts `npm config edit`, and they are not in any list
+      of these starts, so they are not claimed as removed. This is left unfixed and tracked in
+      [#3811](https://github.com/brave/bravebot/issues/3811).
+    - go 1.22.12 (the official tarball, sha256 4fa4f869...4d43 checked against go.dev's list): `GOFLAGS`
+      (`-toolexec=`, `-exec=` for `go run` and `go test`, `-vettool=`), `GOENV` (a file with `GOFLAGS`),
+      `GOTOOLCHAIN=go1.99.0+path`, `CC`, `PKG_CONFIG`, `CGO_CPPFLAGS`, `CGO_LDFLAGS` (`-B<dir>`) and
+      `COMPILER_PATH` ran the helper. `CGO_CFLAGS` with `-fno-integrated-as -B<dir>`, `GCC_EXEC_PREFIX`,
+      `GOCACHEPROG`, `GOAUTH`, `GODEBUG`, `GOBIN`, `GOPATH`, `GOWORK`, `GOMODCACHE` and `GOGCCFLAGS` ran nothing
+      (go 1.22's source was not read for why `GOCACHEPROG` and `GOAUTH` ran nothing)
+      (`CXX` was set for a package with no `.cc` file and so was not exercised).
+    - python3 3.10.19 (python-build-standalone installed with `uv python install 3.10`): `PYTHONPATH` and
+      `PYTHONUSERBASE` (a `sitecustomize` and a `usercustomize`), `PYTHONHOME` (a copy of the standard
+      library with a `sitecustomize`) and `_PYTHON_SYSCONFIGDATA_NAME` for `python3 -c` with
+      `sysconfig.get_config_vars()` ran a module. `PYTHONSTARTUP` with `-c` and `-m venv`,
+      `PYTHONINSPECT=1` with `PYTHONSTARTUP`, `PYTHONEXECUTABLE` (`-m venv --without-pip`),
+      `PYTHONBREAKPOINT`, `PYTHONPYCACHEPREFIX`, `PYTHONSAFEPATH`, `PYTHONDEVMODE`, `PYTHONMALLOC`,
+      `OPENSSL_CONF` (no engine or provider named) and `_PYTHON_SYSCONFIGDATA_NAME` with `-m venv`
+      ran nothing. `PYTHONWARNINGS=always::foo.Bar` with a `foo.py` in the working directory printed
+      `Invalid -W option ignored: invalid module name: 'foo'` and ran nothing on 3.10.19 and on
+      3.13.7 (the second run set `always::foo.Bar:`). A module found on `PYTHONPATH` was not tried.
+      `PYTHONWARNINGS` is in the `aws`
+      list of `crates/bedrock/src/credentials.rs` and not in the list of these starts.
+    - `make` was run on 3.81, 4.0, 4.1, 4.2.1, 4.3, 4.4 and 4.4.1 (above). Debian trixie's `make`
+      4.4.1-2 and `python3.13` 3.13.5-2+deb13u5 were unpacked with `dpkg -x` from `deb.debian.org`
+      under `target/debian/root` and run on the Ubuntu 25.10 host, which supplies their libc: the
+      make probe over `GCC_COMPARE_DEBUG`, `MAKEOVERRIDES`, `MAKEFLAGS`, `CPP`, `.SHELLFLAGS` and
+      `MAKE` ran the helper for each of them and not for the control, as the Ubuntu 4.4.1 does, and
+      `_PYTHON_SYSCONFIGDATA_PATH` (`-m venv`, `-m sysconfig`) and `PY_SAX_PARSER` ran the planted
+      module as they do under Ubuntu's python 3.13.7. A Debian system, with its own libc, shell and
+      gcc, was not run, and the Debian `make` did not run the other names of the list. No Linux
+      python with `ensurepip` other than 3.13.7 and no macOS older than 26 was run.
   - Every program: `LD_PRELOAD`, which is in the generic table.
+  - gcc plug-ins and Fortran, run on Linux with gcc 15.2.0 and `gfortran-15` 15.2.0-4ubuntu4 (the
+    `gcc-15-plugin-dev` headers and the gfortran packages unpacked with `dpkg -x` into a
+    directory), a plug-in whose `plugin_init` creates a marker file, and `-fplugin=<library>` in the
+    variable. `gcc -fplugin=<library> -c x.c` ran `plugin_init`, and a library that does not exist
+    stopped `cc1` with `cannot load plugin`. Under `make` 4.4.1 the marker was created by `CFLAGS`,
+    `CPPFLAGS` and `ASFLAGS` (a `.S` file), and by `FFLAGS` with `FC` naming `gfortran-15` and a
+    `.f` file (the `-B` directory of the unpacked `f951` also in `FFLAGS`). `OBJCFLAGS` made no
+    marker because gcc has no `cc1obj` on that host, and `FFLAGS` with the default `f77` stopped
+    with `f77: No such file or directory`. Under go 1.27.4 with `CGO_ENABLED=1`, a package with a
+    `.f` file and a `.cc` file, `FC` naming `gfortran-15` and `go build -x`, `CGO_FFLAGS` with
+    `-fplugin=<library>` made `go` run `gfortran-15 ... -fplugin=<library> -c f.f` and created the
+    marker, and `CGO_CXXFLAGS` with the same flag created it through the `.cc` file. A control with
+    no plug-in flag created none. `FFLAGS`, `ASFLAGS`, `CGO_CXXFLAGS` and `CGO_FFLAGS` are
+    removed from every start, so none of the five names is handed to a stage as the person set it.
+  - `OPENSSL_ENGINES` with python3 3.13.7 (OpenSSL 3.5.3): a directory holding `libfoo.so` and
+    `foo.so` whose constructor creates a marker was named. `ssl.create_default_context()`,
+    `hashlib.sha256`, `hashlib.new("md5")`, `hashlib.pbkdf2_hmac` and `import urllib.request` created
+    no marker, and `strace -e openat` of an `ssl` and `hashlib` run showed no open under the
+    directory. `ctypes` calling `ENGINE_load_builtin_engines()` and `ENGINE_by_id("foo")` in
+    `libcrypto.so.3` created the marker, so the library reads the name and python's `ssl` and
+    `hashlib` do not reach it. It stays in the list because the library reads it.
+  - `PYTHONPLATLIBDIR` with python3 3.13.7: a copy of `/usr/lib/python3.13` holding a
+    `sitecustomize.py` that creates a marker, placed under a directory `D` as `D/python3.13`,
+    created the marker when `PYTHONPLATLIBDIR` was `D` or a relative path that climbs from
+    `sys.prefix` to `D`, and no marker when it was `lib`. It is in the list of
+    `crates/sandbox/src/programs.rs`.
+  - `PYTHONINSPECT=1` with `PYTHONSTARTUP` naming a file that creates a marker, python3 3.13.7 on
+    Linux, `python3 -c pass`: no marker with stdin from `/dev/null`, with stdin a pipe that sends
+    `exit()`, and under `script(1)` (a pseudo-terminal), where the interpreter entered its
+    interactive prompt after the `-c` command and still did not read the startup file. The
+    control, `python3` with no `-c` on the pseudo-terminal, created the marker. `python3 -i -c
+    pass` on the pseudo-terminal created none. `PYTHONSTARTUP` is read only when the prompt is the
+    main interactive session without `-c`. It is not listed, and no workflow starts `python3` with
+    no `-c`, `-m` or script argument.
+  - Cache entries a stage wrote, with go 1.27.4 and node v24.16.0, a cache directory named in the
+    environment, and the helper being replaced code in the entry. Go: `go build` of source A
+    with a cache that held, under A's action name, the compiled archive of source B (taken from a
+    second cache that built B) linked and printed B's output, and the planted code created a marker
+    when the binary ran. `go build` of the same package with the largest cache output replaced by a script of the
+    same size ran nothing planted (the build produced a 1.9 MB binary and no marker; the sizes
+    were not compared with a rebuild, so whether `go` rebuilt or ignored the entry is not shown).
+    Node: `NODE_COMPILE_CACHE` holding, under A's file name, the cache entry B produced was
+    ignored, `node` printed A's output and no marker was created, and a random 200-byte entry was
+    also ignored. `GOCACHE`, `GOMODCACHE` and `NODE_COMPILE_CACHE` are not listed, and no probe
+    shows a stage-written entry reaching an unconfined start. The reason is in the code, not a
+    probe. `stage_command` sets `HOME` to the scratch home and removes `XDG_CACHE_HOME`, so the
+    default go directories (`$HOME/.cache/go-build`, `$HOME/go/pkg/mod`) are under the scratch
+    home; node's compile cache is read only where `NODE_COMPILE_CACHE` names a directory. Each attempt is made in places created afresh, and the
+    unconfined stages of an attempt run before its confined ones (`attempt` in
+    `crates/agent/src/usability.rs`), so no unconfined start reads a cache a confined stage of
+    that attempt wrote. A confined go stage can write the `go-build` and `go/pkg/mod` rows under
+    the scratch home (`Toolchain::grant_caches`) and no row elsewhere, so a variable that names a
+    directory outside the scratch home, the session and the temporary directory names one no stage
+    can write. The case this does not cover is a `GOCACHE`, `GOMODCACHE` or `NODE_COMPILE_CACHE`
+    the person's shell sets to a directory under the system temporary directory, which a confined
+    stage may write and a later workflow's unconfined stage would then read; that was not run. This
+    case is left unfixed and tracked in [#3811](https://github.com/brave/bravebot/issues/3811).
+    To reverse: list the names as `Names::Directory` in `CODE_SELECTORS` with a removal and a
+    safe-value test.
 
-  Not run on Linux: `rustup` (absent), `-m venv` with `pip` (no `ensurepip`), and the `CGO_CFLAGS`,
-  `CGO_CPPFLAGS` and `LDFLAGS` cases that need clang, which skip under gcc. Other Linux distributions
-  and other versions of the five programs were not
-  run, and Windows was not run: the suite runs nothing there. [#3811](https://github.com/brave/bravebot/issues/3811)
-  and [#3863](https://github.com/brave/bravebot/issues/3863) stay open for those.
+  - Further Linux runs for #3811, one variable per run under `env -i` with `PATH`, `HOME` and `LANG`,
+    one scenario per rule suffix and per workflow argv, and a control with no
+    variable that ran no helper. GNU Make 3.81, 4.0, 4.1, 4.2.1, 4.3, 4.4 and 4.4.1 were built from the
+    ftp.gnu.org tarballs with gcc 15.2.0; 3.81, 4.0, 4.1 and 4.2.1 needed
+    `CFLAGS="-std=gnu89 -w -D__alloca=alloca -D__stat=stat"`, since the default build fails in
+    `glob.c`, so they are working binaries and not a distribution build. The probe ran to the end for
+    3.81, 4.0, 4.1, 4.2.1, 4.3, 4.4 and 4.4.1. Across those, `GCC_COMPARE_DEBUG` (the options gcc reads, with
+    `-fno-integrated-as -B<directory>/`, ran an `as` in the directory on every version) and
+    `MAKEOVERRIDES` (`SHELL=<program>`: on 4.3 and 4.4 for the recipe lines of a recursive
+    `$(MAKE)`, the probe scenarios `wf-sub` and `plus-make`; on 4.4.1 for those and for the
+    scenarios `wf-all` and `wf-clean` and 38 more; on none of 3.81, 4.0, 4.1 and 4.2.1) ran the
+    helper and were in no list; both are now in `CODE_SELECTORS` as options, with
+    `a_setup_make_is_not_handed_gcc_compare_debug_options` and
+    `a_setup_make_is_not_handed_makeoverrides_that_name_a_shell`. `GCC_COMPARE_DEBUG` is read by
+    gcc, which cgo and the `cc` crate also start: with go 1.27.4 (`CGO_ENABLED=1`, a package with
+    `import "C"`) and with cargo 1.101.0-nightly (a build script using the locked `cc`) it ran the
+    planted `as`, and a control with no variable ran none. It stays in the suite's list and not in
+    the generic table of `crates/sandbox/src/programs.rs`, as `COMPILER_PATH` and `GCC_EXEC_PREFIX`
+    do: that table applies to every checked start, which includes `gcloud`, `aws`, `ssh` and
+    `git`, and the suite's list applies to all of `make`, `go` and `cargo`. Go and cargo have the
+    tests `a_setup_go_is_not_handed_gcc_compare_debug_options` and
+    `a_setup_cargo_is_not_handed_gcc_compare_debug_options`. The two make tests run the helper in
+    the control on the GNU Make 4.4.1 of the host.
+    `SHELL=` ran on 4.0 to 4.4.1 and not on 3.81; `.SHELLFLAGS`, `OBJC`, `OBJCFLAGS` and `COMPILE.m` ran
+    on 4.0 to 4.4.1 and not on 3.81; `CPP` ran on 4.4 and 4.4.1 only; `GCC_EXEC_PREFIX` ran on every version. A
+    value of `--eval=$(shell ...)` in the other variables make expands (`CFLAGS`, `VPATH`, `COFLAGS`,
+    `GFLAGS`, `LFLAGS`, `YFLAGS`, `LINTFLAGS`, `MODFLAGS`, `PFLAGS`, `RFLAGS`, `LOADLIBES`, `ARFLAGS`)
+    ran the shell function, since make expands those values, and is not a name of its own; no name
+    was added for it.
+  - GNU Make 4.4.1 built `--with-guile` against Guile 3.0.10 (the library files unpacked without
+    root): `$(guile (+ 1 2))` printed 3. With `GUILE_LOAD_PATH` naming a directory whose module wrote a
+    marker, a plain makefile and the argv of the workflows wrote none, and the module ran only when the
+    makefile or `--eval=` called `(use-modules ...)` through `$(guile)`.
+  - clang 19.1.7 (Ubuntu package, unpacked, first on `PATH`) with GNU Make 4.4.1: `ASFLAGS` (`.S`),
+    `CFLAGS`, `CPPFLAGS`, `LDFLAGS` and `OUTPUT_OPTION` with `-fno-integrated-as -B<directory>/`
+    ran the helper `as` or `ld`. The go test for `CGO_CFLAGS`, `CGO_CPPFLAGS` and `CGO_CXXFLAGS`
+    (`a_setup_go_is_not_handed_cgo_compiler_flags_that_name_an_assembler`) ran and passed, not skipped.
+    `a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs` passed with its `COMPILER_PATH` half
+    running the helper and its `GCC_EXEC_PREFIX` half printing `skipped`, since clang lists no program
+    directory under the prefix. The `ASFLAGS` test of the make rules printed `skipped` under clang:
+    on a host that is not macOS it passes `-B<directory>/` without `-fno-integrated-as`, so clang
+    did not run its `as`.
+  - rustup 1.29.3 (rustup-init, checksum verified) with cargo 1.100.1 on Linux x86_64 under `env -i`:
+    a planted toolchain ran under `RUSTUP_TOOLCHAIN=<path>`, under a `RUSTUP_HOME` holding a
+    toolchain and `settings.toml`, and under `CARGO_HOME` holding a `config.toml` with
+    `build.rustc-wrapper` or a `bin/cargo` (the last made `cargo` fail with "rustc -vV didn't have a
+    line for host" after it started); the first two names and `CARGO_HOME` are already removed. It ran
+    nothing under `RUSTUP_DIST_SERVER`, `RUSTUP_UPDATE_ROOT`, `RUSTUP_TERM_COLOR`, `RUSTUP_FORCE_ARG0`,
+    `RUSTUP_AUTO_INSTALL`, `RUSTUP_LOG`, `RUSTUP_SELF_UPDATE`, `RUSTUP_PERMIT_COPY_RENAME`,
+    `RUSTUP_USE_CURL`, `RUSTUP_NO_BACKTRACE`, `RUSTUP_TOOLCHAIN_SOURCE`, `RUSTUP_OVERRIDE_HOST`,
+    `RUSTUP_IO_THREADS`, `RUSTUP_UNPACK_RAM` or `RUSTUP_MAX_RETRIES`. A `RUSTUP_TOOLCHAIN` naming an
+    uninstalled channel, with `RUSTUP_DIST_SERVER` at a closed port, made the proxy try the network and
+    ran no helper. A file ran one: `rust-toolchain.toml` with a `path` toolchain (in the list of files above). With
+    `PATH` starting at the rustup `cargo` directory and `HOME` set to an account directory whose
+    `.rustup` and `.cargo` are links to that install, the rustup cases of the suite passed
+    (`a_setup_cargo_is_not_handed_a_toolchain_or_a_toolchain_directory` and the 16 `a_setup_cargo`
+    tests, one of which printed `skipped cc-target-dashes` because the registry cache lacked the
+    locked `cc`).
+
+  Versions that ran on Linux (Ubuntu 25.10, x86_64): GNU Make 3.81, 4.0, 4.1, 4.2.1, 4.3, 4.4 and
+  4.4.1; cargo 1.101.0-nightly, 1.80.0 and, through rustup 1.29.3, 1.100.1; npm 11.13.0 and 10.9.11;
+  go 1.27.4 and 1.22.12; python3 3.13.7 and 3.10.19. The probe of the variables ran on every one of
+  them. The probe of the configuration files ran on GNU Make 4.4.1, cargo 1.101.0-nightly, npm
+  11.13.0, go 1.27.4 and python3 3.13.7 only, and the toolchain files also on cargo 1.100.1 through
+  rustup.
+
+  Not run on Linux: the go `CGO_LDFLAGS` case under clang on its own, a Linux system other
+  than Ubuntu 25.10 (Debian trixie's `make` and `python3.13` packages were unpacked and run on the
+  Ubuntu host for the names recorded above, which does not run a Debian system), any version of the five programs not listed above, the configuration files
+  with the older versions, and Windows (the suite runs nothing there). The `python3` that ran
+  `-m venv` is a copy of the installed python 3.13.7 and its standard library with the `ensurepip`
+  directory of `python3.13-venv` added and its wheel directory pointed at the `pip` wheel of
+  `python3-pip-whl` 25.1.1; the installed `python3` has no `ensurepip`, so the three tests that run
+  `-m venv` still fail on a host with only that package set. A Linux distribution other than
+  Ubuntu 25.10, the versions of the five programs not listed above and Windows were not run: the
+  suite runs nothing on Windows. [#3811](https://github.com/brave/bravebot/issues/3811)
+  stays open for those.
   Each test runs the program with the variable as the person set it first. Where the program does
   not run the helper, the test prints that it skipped and why, and asserts nothing further: a helper
   the program never reaches proves nothing. Where the control passes, the strict check runs on every
@@ -6505,7 +7320,7 @@ shown by running the program, or not entirely:
   `lib/python3.<minor>/site-packages` for other builds. A skipped name stays in the lists and is
   removed on every host. The tests of `OBJC` and `OBJCFLAGS` print `skipped` where the `make` on
   `PATH` is 3.81, which has no Objective-C rule. No test covers `FFLAGS`, `CGO_FFLAGS`,
-  `GCC_EXEC_PREFIX`, `PYTHONPLATLIBDIR` through a start or `OPENSSL_ENGINES`: unit tests pin their
+  `PYTHONPLATLIBDIR` through a start or `OPENSSL_ENGINES`: unit tests pin their
   kind and value rules. The results for the `cc` and `pkg-config`
   crates, for GNU Make 3.81, and for the names that ran nothing (`GOPATH`, `GOBIN`, `GOWORK`,
   `GOPROXY`, `CARGO_PROFILE_*`, `CARGO_ALIAS_*`,
@@ -6565,23 +7380,55 @@ shown by running the program, or not entirely:
   Windows machine outside CI. Off Unix a directory is compared by name only and the account is taken
   to own and be able to write every path, so the comparison by device and inode, a link into a
   directory left out and the ownership check of a row under bypass have no Windows test.
-  [#3901](https://github.com/brave/bravebot/issues/3901) tracks it.
 - A checkout marked by something other than a `.git`, such as `.hg` or `.jj`, is not found by
   `with_checkout`, and neither is a layout with no `.git` above the working directory. The directory
   itself is still recorded, so only a `bin` above it is searched.
 - Names and effects of the make, cargo, npm, go and python3 starts that are not settled, each with the
   run that would settle it:
-  - Whether a `-fplugin=<library>` value in `FFLAGS`, `ASFLAGS`, `OBJCFLAGS`, `CGO_CXXFLAGS` or
-    `CGO_FFLAGS` loads the library. The five are removed whatever they hold, so the question is
-    whether the removal was needed. A Linux host with gcc and a `.f` rule or a cgo package with a
-    `.cc` file would settle it.
-  - `GCC_EXEC_PREFIX` with a prefix holding a fake `cc1`, on a Linux gcc.
-  - `PYTHONINSPECT=1` with `PYTHONSTARTUP`. With python3 3.15.2, stdin from `/dev/null` and no
-    terminal the startup file did not run. That is weak evidence, since the interpreter had no
-    terminal. It is not listed.
-  - How far node trusts a cache entry a stage wrote under `NODE_COMPILE_CACHE`, and how far go
-    trusts one under `GOCACHE` or `GOMODCACHE`. None is listed. That is a question about the
-    integrity checks of those caches, which a probe of one host does not settle.
+  - `OBJCFLAGS` with `-fplugin=<library>` was not run: the host's gcc 15.2.0 has no `cc1obj`, so a
+    `.m` rule stopped with `cannot execute 'cc1obj'`. It is removed whatever it holds.
+  - `PYTHONINSPECT=1` with `PYTHONSTARTUP` was run with python3 3.13.7 on Linux and did not run
+    the startup file (above). Python 3.15 and a terminal on macOS were not run with it.
+  - How far node trusts a cache entry a stage wrote under `NODE_COMPILE_CACHE` and how far go
+    trusts one under `GOMODCACHE` were not run. Go's `GOCACHE` was run, and the three cache names
+    are decided in the cache-entry bullet above.
+  - Names read from source that are in none of the suite's lists (`CODE_SELECTORS`, the generic
+    table and the prefixes), each with the result of running it on Linux (Ubuntu 25.10, x86_64):
+    - GNU Make 4.4.1 (`getenv` in `src/*.c` of the tarball): `GNU_MAKE_NO_CUSTOMS`,
+      `POSIXLY_CORRECT`, `SHELL` and `UNIXROOT`. Each was set, one name per run, to the six values of
+      the probe (a helper path, `-fno-integrated-as -B<dir>/`, `-f <makefile>`, `SHELL=<helper>`,
+      `--eval=` text, and `-B` with `-o x.o`) over its rule scenarios (a rule for each language,
+      `$(MAKE)` and `-j2`) on `/usr/bin/make` 4.4.1 on Linux, and the only line the probe printed
+      was its control (`CONTROL none`), so none ran the helper. They are not listed. `SHELL` is the shell make runs, and make ignores the environment
+      value for recipes.
+    - npm 11.13.0 (`process.env` in the `lib` of the installed npm): `PYTHON` and
+      `NODE_GYP_FORCE_PYTHON` ran a planted program under `npm install` and `npm rebuild` of a
+      package with a `binding.gyp`, and nothing ran without them; `SHELL` and `EDITOR` ran nothing
+      there. The two that ran are in `CODE_SELECTORS` as programs. Removing `PYTHON` reaches every
+      stage, so a stage that needs an interpreter for `node-gyp` finds it through `PATH`, and a
+      `PYTHON` that names a program outside every directory a stage may write is kept. No workflow
+      or test of the suite passes `PYTHON` (the only use in the tree is the `PYTHON` variable of
+      `.github/workflows/test-determinism.yml`, which is not a stage).
+    - go 1.27.4 (`os.Getenv`, `cfg.Getenv` in `cmd/go`): of `GCCGO`, `GOPACKAGESDRIVER`, `GOTMPDIR`,
+      `NETRC` and `GOWORK`, only `GCCGO` ran the planted program, under `go build
+      -compiler=gccgo`. It is in `CODE_SELECTORS` as a program, although no workflow passes
+      `-compiler=gccgo`, since an argument vector of the same kind of command can.
+    - CPython 3.13.7 (`Python-3.13.7.tgz` from python.org, sha256
+      `6c9d80839cfa20024f34d9a6dd31ae2a9cd97ff5e980e969209746037a5153b2`, not checked against a
+      published value): the names after `getenv`, `Py_GETENV`, `os.environ` and `os.getenv` in the `.c`, `.h`
+      and `.py` files outside the tests, 82 of them in none of the lists. Of those, `_PYTHON_SYSCONFIGDATA_PATH` ran a planted
+      module under `python3 -m venv` and `-m sysconfig`, and `PY_SAX_PARSER` ran a file from the
+      working directory under `xml.sax.make_parser()`; both are listed. `PYTHON_DOM` (the same
+      kind of name for `xml.dom.getDOMImplementation`), `_PYTHON_PROJECT_BASE`, `PYTHONSTARTUP` and
+      `PYTHONINSPECT` (decided above) ran nothing. The other names the script printed (colour and
+      terminal settings, `wsgiref` and CGI request variables, Windows account variables,
+      debugging and tuning options of `initconfig.c`, `PYTHONHASHSEED`, `PYTHONTZPATH`,
+      `PYTHONDOCS`, `SSLKEYLOGFILE`, `PYTHON_HISTORY`, `PIP_CONFIG_FILE`, `ARCHFLAGS`, and the rest)
+      were not run and not each read to the line, so they are not settled. The `pip.conf` and
+      `PIP_CONFIG_FILE` start is recorded above, and no stage runs `pip`.
+    - The source of cargo, rustc and the `cc` crate 1.4.3 was not compared for the environment
+      names it reads beyond the per-target names above; the cargo documentation was not on this
+      host.
   - Other `npm` names besides `npm_config_`: the public page of npm's configuration could not be
     retrieved, so the list for npm is `npm_config_` and `NODE_OPTIONS` and `NODE_PATH` only.
   - On Windows, `CL`, `_CL_` (which the MSVC compiler prepends and appends to its command line, and
@@ -6589,7 +7436,7 @@ shown by running the program, or not entirely:
     `VSCMD_ARG_VCVARS_SPECTRE` that the `cc` crate reads to locate a toolset, are not listed and
     were not run. make's use of `COMSPEC` and `MAKESHELL` on Windows is unread. The `ComSpec` of
     Python's `subprocess` is used only with `shell=True`.
-  - A GNU Make built with Guile, and GNU Make 4.1.
+  - A GNU Make 4.1 on macOS.
 - The configuration files of `make`, `cargo`, `npm`, `go` and `python3` were each planted with a
   helper that only creates a marker file, under `env -i` with `HOME` set to a scratch directory,
   and the workflows' own commands were run, on macOS 26 (arm64) with GNU Make 3.81, cargo 1.99.0,
@@ -6612,9 +7459,15 @@ shown by running the program, or not entirely:
   - pip: `python =` in `pip.conf` under `$HOME/.config/pip`, `$HOME/.pip`,
     `$HOME/Library/Application Support/pip` and in `PIP_CONFIG_FILE`, when `python3 -m pip` is run.
     No stage of the suite runs pip.
+  - `cargo` through rustup 1.29.3 on Linux x86_64 (cargo 1.100.1): `rust-toolchain.toml` with
+    `[toolchain] path = "<directory>"` in the working directory or in its parent, and the same
+    text in a file named `rust-toolchain`. `cargo` started the `bin/cargo` and `bin/rustc` of that
+    directory. It was not run on macOS. An empty
+    `RUSTUP_TOOLCHAIN` is ignored by rustup and a set one wins over the file, so the test
+    `a_setup_cargo_does_not_take_a_toolchain_from_a_file_in_its_directory` sets it empty.
 
-  The suite removes `GNUmakefile`, `makefile`, `.cargo/config.toml`, `.cargo/config`, `.npmrc`
-  and `.npm-init.js` from the scratch home, the session directory and the directory of each file
+  The suite removes `GNUmakefile`, `makefile`, `.cargo/config.toml`, `.cargo/config`, `.npmrc`,
+  `.npm-init.js`, `rust-toolchain.toml` and `rust-toolchain` from the scratch home, the session directory and the directory of each file
   a workflow writes, before every unconfined start (the setup stages and every stage of the control
   re-run). It decides from the names it chose and never reads a file. A removal that fails for any
   reason but the file being absent stops the start with the error, so a directory named `.npmrc`
@@ -6646,26 +7499,152 @@ shown by running the program, or not entirely:
   - `python3`: `sitecustomize.py` in the user site; `sitecustomize.py`, `usercustomize.py` and
     `.pth` files in the working directory or its parent; `pyvenv.cfg` in the working directory,
     and a `home =` line in a venv's `pyvenv.cfg`.
-  - pip through `python3 -m venv`: none of the files above. `ensurepip` removes every `PIP_`
-    variable and sets `PIP_CONFIG_FILE` to the null device.
+  - pip through `python3 -m venv`: none of the files above. On Linux (python 3.13.7, pip 25.1.1),
+    `python3 -m venv` with a `pip.conf` whose `python =` names a program, in `$HOME/.config/pip`
+    and in `$HOME/.pip` or in `PIP_CONFIG_FILE`, installed pip and did not start the program. The
+    same `pip.conf` files made `python3 -m pip list` in the venv start it, so the files were read
+    by pip and not by `ensurepip`. `ensurepip` removes every `PIP_` variable and sets
+    `PIP_CONFIG_FILE` to the null device, from its source.
 
   `cargo` reads `.cargo/config.toml` in every parent of its working directory up to `/`. The
   working directory is the session directory, and a confined stage writes nothing above it, so the
-  suite does not clean the parents.
+  suite does not clean the parents. On Linux cargo 1.101.0-nightly ran `build.rustc-wrapper` and
+  `build.rustflags` from `.cargo/config.toml` in the parent and in the grandparent of the session
+  directory, as on macOS. No confined stage can write an ancestor of the session in a layout the
+  suite accepts. A write row allows writes in the directory it names and below it, and never above
+  it, so an ancestor of the session is written only if a row names it or an ancestor of it. The
+  rows of a suite stage are the session directory, the system temporary directory, `/dev/null` and
+  the toolchain cache directories named under the scratch home (`~/.cargo/registry` and the like),
+  which are beside the session and not above it. The suite refuses a root that is the system
+  temporary directory or below it (`the_suite_will_not_run_under_the_temporary_directory`), and a
+  root that holds the system temporary directory
+  (`the_suite_will_not_run_with_a_temporary_directory_inside_its_root`). With both refusals, no
+  layout the suite accepts puts a write row above the session. A `TMPDIR` naming a directory inside
+  the root would make the temporary row a directory above a session, so that a confined stage could
+  write the parent's `.cargo/config.toml`, which a later unconfined `cargo` reads.
+  On Linux with Landlock,
+  `a_confined_stage_writes_a_configuration_file_in_the_session_and_nowhere_a_start_reads_one`
+  refuses a stage's write of `.cargo/config.toml`, `.npmrc`, `GNUmakefile`, `rust-toolchain.toml`
+  and `rust-toolchain` in the parent of the session. The claim that no accepted layout has a
+  writable ancestor rests on the rows listed here (`Confinement::composed` and
+  `Toolchain::grant_caches`) and on those refusals. No run has a stage write an ancestor in a
+  layout the suite refuses to start in. A
+  setup stage runs without confinement and can write any ancestor the account can, which is why the
+  parents are named as a gap here and are not cleaned.
   `npm_config_userconfig` and `npm_config_globalconfig` are removed with the other
   `npm_config_` names and not set: the default user file is `$HOME/.npmrc`, which is removed, and
-  the default global file is under the prefix npm is installed in, which no stage writes.
-  The Linux file names for `make`, `cargo` and `npm` are the same, from their documentation and not from a run. `go` reads
-  `$XDG_CONFIG_HOME/go/env` or `$HOME/.config/go/env`, and `python3` reads the user site
-  `~/.local/lib/python3.<minor>/site-packages`; `GOENV=off`, `PYTHONNOUSERSITE=1` and the removal of
-  `XDG_CONFIG_HOME` leave neither read. `a_setup_go_does_not_read_an_environment_file_in_the_home`
-  plants both go paths and `a_setup_python_does_not_import_a_usercustomize_from_the_home` takes
-  the user site from `site.getusersitepackages()`, so they run against the Linux locations on
-  Linux. No Linux run was made of any of this: the Linux versions of these programs are not
-  recorded, GNU Make 4.x was not run, and that is tracked by #3811 and #3863. The suite runs
-  nothing on Windows.
+  the default global file is under the prefix npm is installed in, which no stage writes. On Linux
+  npm 11.13.0 ran `<prefix>/etc/npmrc` when the prefix was a scratch directory, and the default
+  prefix of the host (`~/.nvm/versions/node/v24.16.0`) is not a place a stage writes.
+
+  The same files were planted on Linux with the same method (`env -i` with `PATH`, `HOME` and `LANG`,
+  one planted file per run, a control with nothing planted that ran no helper). The host was Ubuntu
+  25.10, kernel 6.17 on x86_64, with GNU Make 4.4.1, cargo 1.101.0-nightly, npm 11.13.0 (node 24.16.0),
+  go 1.27.4 (the official tarball, its checksum compared with go.dev's), python3 3.13.7 and pip
+  25.1.1. The helper ran from these files:
+  - `make`: `GNUmakefile` and `makefile` in the working directory and in the directory of a `make -C`,
+    ahead of the workflow's `Makefile`. The file system was case sensitive, so `makefile` is a file
+    of its own.
+  - `cargo`: the same locations and keys as on macOS, including `.cargo/config` in the working
+    directory and in `$HOME/.cargo`, and the `[env]` table with `PATH` and `force = true`, which
+    makes cargo run another `cc` to link. The same files hold that key, so the removal covers it.
+    `CARGO_HOME` named a directory with a `config.toml` that ran, and is in `HOST_VARIABLES`.
+  - `npm`: `.npmrc` in the project directory and in `$HOME`, naming `script-shell` (`npm run`,
+    `npm test`), `node-options` (the same) and `init-module` (`npm init`), `.npm-init.js` in `$HOME`,
+    and a `.npmrc` in a parent that holds a `package.json`, which is the project directory.
+  - `go`: the file `go env GOENV` names, which is `$HOME/.config/go/env` or
+    `$XDG_CONFIG_HOME/go/env` on Linux, with `GOFLAGS=-toolexec=`, `-exec=`, `GOCACHEPROG`, `CC` and
+    `PKG_CONFIG`, and `GOTOOLCHAIN=go1.99.0+path`, which ran a `go1.99.0` found on `PATH` when
+    `GOTOOLCHAIN` was not set. With `GOENV=off` neither file was read, and with `GOTOOLCHAIN=local` in
+    the environment the toolchain line was not read.
+  - `python3`: `usercustomize.py` and a `.pth` file with an `import` line in
+    `~/.local/lib/python3.13/site-packages`, at `python3 -c`, `-m unittest` and `-m venv`. With
+    `PYTHONNOUSERSITE=1` neither ran.
+  - pip: `python =` in `pip.conf` under `$HOME/.config/pip`, `$HOME/.pip`, `$XDG_CONFIG_HOME/pip`
+    and `$XDG_CONFIG_DIRS/pip`, and in `PIP_CONFIG_FILE`, when `python3 -m pip` is run. With
+    `PIP_CONFIG_FILE=/dev/null`, which `ensurepip` sets, the file under `$HOME/.config/pip` did not
+    run. `/etc/pip.conf` was not present on the host and `/etc` is not a place a stage writes. No
+    stage of the suite runs pip, so the pip files are not removed. `XDG_CONFIG_DIRS` is in no list of
+    the suite. If a stage starts to run pip, the same probe is needed on every platform it runs on,
+    with a test, and the Windows names (`%APPDATA%\pip\pip.ini`, `%PROGRAMDATA%\pip\pip.ini`) are
+    from pip's documentation and were not run.
+
+  These ran nothing on Linux either, as on macOS: `GNUmakefile` and `makefile` in the parent, the
+  grandparent and `HOME`; `.makerc`, `.make`, `.makefile`, `makefile.mk` and `Makefile.in`; an
+  `include` of a file that exists only in the parent; `.cargo/config.toml` below the working
+  directory, so `demo/.cargo/config.toml` is not read by `cargo --manifest-path demo/Cargo.toml`,
+  since cargo looks for configuration from the working directory and not from the manifest;
+  `$HOME/.config/cargo/config.toml` and `$XDG_CONFIG_HOME/cargo/config.toml`; `.npmrc` in a session, a parent or a grandparent
+  with no `package.json` or `node_modules`; `.npmrc` during `npm pack`, `npm install` of a tarball and
+  `node -e`; `go.work` in a parent, with and without a `toolchain` line; `go.mod` with a `toolchain`
+  line, which go rejects; `sitecustomize.py` in the user site; `usercustomize.py`, `sitecustomize.py`
+  and `.pth` files in the working directory or its parent; `pyvenv.cfg` in the working directory and
+  a `home =` line in a venv's `pyvenv.cfg`. The go environment file ran from `$HOME/.config/go/env`
+  and `$XDG_CONFIG_HOME/go/env`, and ran nothing from `$HOME/go/env` or from the macOS path.
+  `CXX` was set in the go environment file and ran nothing because the package had no C++ file,
+  which is not evidence either way.
+
+  For the configuration files, GNU Make was run as 3.81 on macOS and as 4.4.1 on Linux, and no other
+  version. For the variables, GNU Make 4.0, 4.2.1, 4.3, 4.4 and 4.4.1 were built from tarballs and
+  run on macOS beside 3.81 ([SANDBOX-30](#SANDBOX-30) above). GNU Make 3.81, 4.0, 4.1, 4.2.1, 4.3,
+  4.4 and 4.4.1 were also built on Linux, and the probe of the variables ran to the end for each of them; a 4.4.1 built with Guile 3.0.10 was run too. Versions of GNU Make not named here,
+  the versions of cargo, npm, go and python3 not listed above, Linux distributions other than Ubuntu 25.10 and Windows were not run.
+  rustup 1.29.3 and clang 19.1.7 were run on Linux (SANDBOX-30 above). `python3 -m venv` with `pip` was run on
+  Linux with the `ensurepip` of `python3.13-venv` 3.13.7-1ubuntu0.4 unpacked beside the installed
+  python 3.13.7 (SANDBOX-30 above), and not on macOS. Runs were made
+  on macOS and on Linux only. The suite runs nothing on Windows: `crates/agent/src/usability.rs` is
+  compiled under `cfg(unix)`, and `doctor --sandbox-check` prints `doctor-sandbox-not-here` on a
+  platform that is not Unix (`crates/cli/src/sandbox_check.rs`). No `make`, `cargo`, `npm`, `go` or
+  `python3` is started there by the check, so none of `CL`, `_CL_`, `LINK`, `_LINK_`, `COMSPEC` and
+  `MAKESHELL` is read by a start the check makes on Windows. None of the six is in `CODE_SELECTORS` or in the
+  generic table (`COMSPEC` is in the browser opener's own list, `crates/tui/src/opener.rs`, which is
+  not a start of the check). The file names the five programs
+  read on Windows were not observed, and no pip file was run there. The Windows names for pip
+  (`%APPDATA%\pip\pip.ini`, `%PROGRAMDATA%\pip\pip.ini`) are from pip's documentation. A pip probe
+  on a platform is required only if a stage of the suite starts to run pip on that platform.
+  [#3811](https://github.com/brave/bravebot/issues/3811) stays open for Windows,
+  other Linux distributions and other versions of the programs.
+
+  Each file that ran a helper on Linux is covered by one of these tests, which plant it and run the
+  same program: `GNUmakefile` in the working directory by
+  `a_setup_make_does_not_read_a_gnumakefile_in_its_directory`; `makefile` by
+  `a_setup_make_does_not_read_a_lowercase_makefile_in_its_directory`, which prints `skipped` and
+  returns on a volume that ignores case, a CI machine included, since `makefile` and `Makefile` are
+  one file there; `GNUmakefile` in the directory of a `make -C` by
+  `a_setup_make_does_not_read_a_gnumakefile_in_a_directory_below_the_session`; `.cargo/config.toml` and
+  `.cargo/config` by `a_setup_cargo_does_not_read_a_cargo_configuration_in_its_directory` and
+  `a_setup_cargo_does_not_read_a_cargo_configuration_in_the_home`; `.npmrc` by
+  `a_setup_npm_does_not_read_an_npmrc_in_its_directory`,
+  `a_setup_npm_does_not_read_an_npmrc_in_a_project_directory_below_the_session` and
+  `a_setup_npm_does_not_read_an_npmrc_in_the_home`; `.npm-init.js` by
+  `a_setup_npm_does_not_run_an_init_script_from_the_home`; the go environment file by
+  `a_setup_go_does_not_read_an_environment_file_in_the_home`; `usercustomize.py` by
+  `a_setup_python_does_not_import_a_usercustomize_from_the_home`; a `.pth` file with an `import`
+  line in the user site by `a_setup_python_does_not_run_a_pth_file_from_the_home`. Each has a
+  control that runs the program with the file in place and skips where the helper does not run.
+  `stage_command` sets `PYTHONNOUSERSITE=1`, which both Python tests depend on. A go found under the
+  system temporary directory is never found by the suite, so the go tests need a go outside it and
+  skip without one. On Linux with go 1.27.4 installed in the checkout's `target` directory, every
+  `a_setup_go_` test passed, and four cases (`CGO_LDFLAGS`, `CGO_CFLAGS`, `CGO_CPPFLAGS`,
+  `CGO_CXXFLAGS`) printed `skipped`, since their controls did not run the helper under gcc.
+  `rust-toolchain.toml` and `rust-toolchain` are in `CONFIGURATION_FILES`, with
+  `a_setup_cargo_does_not_take_a_toolchain_from_a_file_in_its_directory`; no file needed a change
+  to `stage_command`.
+  On Linux the confined-write test also refused `GNUmakefile`, `.config/cargo/config.toml` and
+  `usercustomize.py` in the Python user site of the scratch home, and allowed `makefile` in the
+  session.
+  The `a_setup_python_venv_is_not_handed_a_sysconfig_module_name`,
+  `a_setup_python_the_workflows_start_does_not_read_a_startup_file` and
+  `every_workflow_works_under_the_default` tests fail on a host without `python3-venv`, which
+  includes this one, because `python3 -m venv` cannot run there. With the `ensurepip` of
+  `python3.13-venv` unpacked beside a copy of the installed python (SANDBOX-30 above), the three
+  passed together with the other eight `python` tests of the suite.
 
 `verified-by: bravebot_sandbox::programs::a_program_in_a_directory_a_stage_may_write_is_not_found`
+`verified-by: bravebot_sandbox::programs::a_bare_name_is_refused_and_a_value_with_a_separator_is_kept`
+`verified-by: bravebot_sandbox::programs::a_bare_name_that_is_not_text_is_refused_and_a_path_that_is_not_text_is_kept`
+`verified-by: bravebot_agent::gcloud::a_bare_name_is_not_started_and_is_reported_as_not_installed`
+`verified-by: bravebot_tui::opener::a_bare_opener_name_is_not_a_resolved_program`
 `verified-by: bravebot_sandbox::programs::the_program_behind_a_writable_directory_is_the_one_found`
 `verified-by: bravebot_sandbox::programs::a_program_is_found_when_no_writable_directory_is_involved`
 `verified-by: bravebot_sandbox::programs::a_relative_path_entry_is_never_searched`
@@ -6746,6 +7725,11 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_agent::hooks::a_hook_named_bare_never_starts_a_file_found_only_where_a_stage_may_write`
 `verified-by: bravebot_agent::hooks::a_hook_named_by_a_path_is_not_looked_up`
 `verified-by: bravebot_agent::hooks::a_hook_that_starts_another_program_by_name_never_runs_one_a_stage_may_have_written`
+`verified-by: bravebot_agent::shell_path::a_bare_shell_is_never_the_file_found_only_where_a_stage_may_write`
+`verified-by: bravebot_agent::shell_path::a_bare_shell_found_only_where_a_stage_may_write_is_not_started`
+`verified-by: bravebot_agent::shell_path::a_shell_given_as_an_absolute_path_starts_as_given`
+`verified-by: bravebot_agent::shell_path::a_shell_given_as_a_relative_path_starts_as_given`
+`verified-by: bravebot_agent::shell_path::a_blank_shell_runs_the_system_shell_and_not_a_planted_sh`
 `verified-by: bravebot_cli::push_identity::a_program_ssh_starts_by_name_is_never_one_a_stage_may_have_written`
 `verified-by: bravebot_cli::push_identity::the_ssh_keygen_ssh_and_git_starts_all_go_through_started`
 `verified-by: bravebot_cli::push_identity::an_askpass_program_is_never_handed_to_the_start`
@@ -6829,6 +7813,8 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_tui::opener::a_home_is_judged_with_the_paths_the_opener_reads_under_it_on_the_disk`
 `verified-by: bravebot_tui::opener::gio_launch_desktop_is_removed_for_a_wrapper_a_stage_may_write_and_kept_for_an_installed_one`
 `verified-by: bravebot_tui::opener::a_gio_wrapper_or_library_a_stage_may_write_is_not_run_by_the_installed_xdg_open_under_gnome`
+`verified-by: bravebot_tui::opener::a_system_bus_address_naming_a_script_a_stage_wrote_is_not_executed_by_the_installed_xdg_open_under_gnome`
+`verified-by: bravebot_tui::opener::a_dbus_launch_in_a_path_entry_a_stage_may_write_is_not_run_by_the_installed_xdg_open_under_gnome`
 `verified-by: bravebot_tui::opener::xdg_data_dirs_a_stage_may_write_is_not_passed_by_the_opener_in_generic_mode`
 `verified-by: bravebot_tui::opener::a_name_a_stage_may_write_is_not_passed_to_the_kde_open_the_installed_xdg_open_starts`
 `verified-by: bravebot_tui::opener::the_windows_launch_is_rundll32_with_the_entry_point_and_the_address_as_two_arguments`
@@ -6843,7 +7829,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_tui::opener::a_windows_name_is_removed_in_whatever_case_it_is_set`
 `verified-by: bravebot_tui::opener::the_windows_start_given_names_that_point_at_a_stage_written_helper_does_not_run_it`
 `verified-by: bravebot_tui::opener::a_handler_that_expands_a_name_the_opener_removed_does_not_run_a_stage_written_helper`
-`verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so ui/scripts/external-open-electron.test.mjs starts Electron under xvfb-run with a logging xdg-open first on PATH and asserts that openExternal and openPath of external-open.ts start it with none of the sixteen names set and the same calls on Electron's shell start it with all sixteen; it runs only on Linux with Electron and xvfb-run installed and prints skipped elsewhere; make check-ui-build runs it; make check-code-selectors holds its list and OPENER_SELECTORS to the opener's apart from HOME, XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS and the ten Windows names, which the application keeps; the run stands in for the agent with a judge that keeps both session bus names, so it does not cover them)`
+`verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so ui/scripts/external-open-electron.test.mjs starts Electron under xvfb-run with a logging xdg-open first on PATH and asserts that openExternal and openPath of external-open.ts start it with none of the eighteen names set and the same calls on Electron's shell start it with all eighteen; it runs only on Linux with Electron and xvfb-run installed and prints skipped elsewhere; make check-ui-build runs it; make check-code-selectors holds its list and OPENER_SELECTORS to the opener's apart from HOME, XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS and the eleven Windows names, which the application keeps; the run stands in for the agent with a judge that keeps both session bus names, so it does not cover them)`
 `verified-by: bravebot_tui::opener::a_browser_or_xdg_name_a_stage_may_write_is_not_read_by_the_program_xdg_open_hands_the_address_to_under_kde`
 `verified-by: bravebot_tui::opener::kde_open_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_opener_removes`
 `verified-by: bravebot_tui::powershell::a_module_path_with_a_directory_a_stage_may_write_is_removed_whole_and_a_safe_one_is_kept`
@@ -6875,6 +7861,10 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_ui_bridge::opener_names::a_runtime_directory_and_bus_address_outside_every_directory_a_stage_may_write_are_kept`
 `verified-by: bravebot_ui_bridge::opener_names::a_value_holding_a_replacement_character_is_deleted_whatever_it_spells`
 `verified-by: bravebot_ui_bridge::opener_names::the_directories_a_session_here_may_write_are_the_ones_judged`
+`verified-by: bravebot_ui_bridge::opener_names::a_windows_name_is_deleted_when_it_leads_to_a_place_a_stage_may_write_and_kept_otherwise`
+`verified-by: bravebot_ui_bridge::opener_names::the_windows_names_are_the_eleven_the_terminal_opener_removes`
+`verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so ui/scripts/external-open.test.mjs, with the platform set to win32, asserts that the eleven Windows names are the ones the opener removes, that each name the agent lists is off while a stub of shell reads the environment after it has returned its promise and is set again, in its own case and spelling, once the promise has settled or the hold has passed or the call throws, that a name the agent does not list stays set, that every name held is off when the agent cannot be asked, that two calls made together do not overlap, that agentEnvironment gives a child the names that are off, and that no other platform is asked about or loses a Windows name; make check-ui runs it)`
+`verified-by: by-construction (Electron's own start on Windows is pinned by ui/scripts/external-open-electron-windows.test.mjs, which registers a REG_EXPAND_SZ handler that expands one name and asserts that Electron's own shell runs a helper in the directory the name holds and external-open.ts does not, for eight names, that USERPROFILE is set again, and that a handler written with the helper's own path still runs; it runs only on Windows with Electron installed and prints skipped elsewhere; it was run on Windows build 10.0.26200, and the Desktop on Windows job runs it)`
 `verified-by: bravebot_cli::push_identity::a_browser_entry_that_is_not_text_is_removed_from_the_programs_started_here`
 `verified-by: bravebot_cli::push_identity::a_list_of_xdg_directories_outside_every_directory_a_stage_may_write_is_kept_for_the_programs_started_here`
 `verified-by: bravebot_bedrock::credentials::an_aws_xdg_list_of_directories_outside_every_directory_a_stage_may_write_is_kept`
@@ -6886,11 +7876,15 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_bedrock::credentials::the_aws_start_turns_off_the_user_site_when_dot_local_leads_into_a_stage_directory`
 `verified-by: bravebot_agent::gcloud::the_gcloud_start_turns_off_the_user_site_only_where_a_stage_may_write_it`
 `verified-by: bravebot_agent::gcloud::the_gcloud_start_turns_off_the_user_site_when_dot_local_leads_into_a_stage_directory`
-`verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so the deletion of the sixteen names before each call of electron shell is pinned instead by ui/scripts/external-open.test.mjs, which asserts that the sixteen names are the ones the opener scripts read, that each of openExternal, openPath and showItemInFolder reaches electron with them already deleted, that PATH, EDITOR and HOME are left alone, and that no other file in ui/src/main calls the opening functions of shell; make check-ui runs it)`
-`verified-by: by-construction (the same deletion is pinned against Electron itself on Linux by ui/scripts/external-open-electron.test.mjs, which asserts that openExternal, openPath and showItemInFolder each start xdg-open without the sixteen names where Electron's own shell starts it with all sixteen; its showItemInFolder case is a test case of its own, asserts a start of xdg-open and passed on Linux in CI run 43104226342; the ui job of CI runs it through make check-ui-build on ubuntu-latest and fails on Linux when Electron or xvfb-run is missing)`
+`verified-by: bravebot_agent::gcloud::the_revoke_is_the_application_default_credentials_command_and_reports_only_its_exit_status`
+`verified-by: bravebot_agent::gcloud::a_started_gcloud_has_this_agents_credentials_removed`
+`verified-by: bravebot_agent::gcloud::a_started_gcloud_has_the_generic_code_selectors_removed_as_well`
+`verified-by: bravebot_agent::gcloud::a_started_gcloud_is_given_a_path_the_lookup_has_reduced`
+`verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so the deletion of the eighteen names before each call of electron shell is pinned instead by ui/scripts/external-open.test.mjs, which asserts that the eighteen names are the ones the opener scripts read, that each of openExternal, openPath and showItemInFolder reaches electron with them already deleted, that PATH, EDITOR and HOME are left alone, and that no other file in ui/src/main calls the opening functions of shell; make check-ui runs it)`
+`verified-by: by-construction (the same deletion is pinned against Electron itself on Linux by ui/scripts/external-open-electron.test.mjs, which asserts that openExternal, openPath and showItemInFolder each start xdg-open without the eighteen names where Electron's own shell starts it with all eighteen; its showItemInFolder case is a test case of its own, asserts a start of xdg-open and passed on Linux in CI run 43104226342; the ui job of CI runs it through make check-ui-build on ubuntu-latest and fails on Linux when Electron or xvfb-run is missing)`
 `verified-by: bravebot_agent::workspace::each_alias_in_the_table_that_spells_a_directory_is_removed_from_a_browser_or_xdg_value_unless_it_is_a_listed_gap`
-`verified-by: bravebot_agent::confine::a_directory_a_policy_grants_writes_in_is_kept_out_of_the_search_for_programs`
-`verified-by: bravebot_agent::confine::describing_a_line_keeps_nothing_out_of_the_search_for_programs`
+`verified-by: bravebot_agent::confine::tests::a_directory_a_policy_grants_writes_in_is_kept_out_of_the_search_for_programs`
+`verified-by: bravebot_agent::confine::tests::describing_a_line_keeps_nothing_out_of_the_search_for_programs`
 `verified-by: bravebot_tui::clipboard::a_copy_tool_found_only_in_a_directory_a_stage_may_write_is_not_started`
 `verified-by: bravebot_tui::clipboard::a_copy_tool_installed_outside_every_writable_directory_is_started`
 `verified-by: bravebot_tui::clipboard::a_paste_tool_found_only_in_a_directory_a_stage_may_write_is_not_started`
@@ -6918,6 +7912,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_cli::running::schedule_remove_starts_no_crontab_from_the_checkout_it_runs_in`
 `verified-by: bravebot_cli::running::auth_login_bedrock_starts_no_aws_from_the_checkout_it_runs_in`
 `verified-by: bravebot_cli::running::auth_status_bedrock_starts_no_aws_from_the_checkout_it_runs_in`
+`verified-by: bravebot_cli::running::auth_status_google_starts_no_gcloud_from_the_checkout_it_runs_in`
 `verified-by: bravebot_cli::chatgpt_account::auth_login_chatgpt_opens_the_address_with_no_program_from_the_checkout_it_runs_in`
 `verified-by: bravebot_cli::running::schedule_add_and_list_start_no_crontab_from_the_checkout_it_runs_in`
 `verified-by: bravebot_cli::running::a_command_run_in_the_checkouts_root_starts_no_program_from_its_bin`
@@ -6972,15 +7967,15 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_agent::stage_record::a_directory_that_is_or_holds_the_home_is_not_appended`
 `verified-by: bravebot_agent::stage_record_incognito::an_incognito_session_reads_the_record_and_adds_nothing_to_it`
 `verified-by: bravebot_cli::running::doctor_starts_no_aws_from_a_directory_an_earlier_process_granted`
-`verified-by: bravebot_agent::confine::the_checkout_above_the_session_directory_is_a_place_the_plan_could_have_written`
-`verified-by: bravebot_agent::confine::a_git_in_the_checkout_above_the_session_directory_does_not_write_a_git_directory`
+`verified-by: bravebot_agent::confine::tests::the_checkout_above_the_session_directory_is_a_place_the_plan_could_have_written`
+`verified-by: bravebot_agent::confine::tests::a_git_in_the_checkout_above_the_session_directory_does_not_write_a_git_directory`
 `verified-by: bravebot_agent::confine::a_stage_in_a_subdirectory_reads_the_enclosing_git_directory_and_writes_none_of_it`
 `verified-by: bravebot_agent::confine::a_program_the_enclosing_git_directory_names_runs_confined_and_writes_nothing_outside_the_session`
 `verified-by: bravebot_agent::confine::a_strict_stage_in_a_subdirectory_runs_no_program_the_enclosing_git_directory_names`
 `verified-by: bravebot_agent::confine::a_bypass_stage_in_a_subdirectory_lets_a_program_the_enclosing_git_directory_names_write_that_directory_and_no_credential`
 `verified-by: bravebot_sandbox::checkout_in_search::a_directory_value_naming_the_bin_of_the_checkout_holding_a_recorded_directory_is_withheld`
-`verified-by: bravebot_agent::confine::a_program_in_the_checkout_above_the_session_carries_no_scope_by_its_name`
-`verified-by: bravebot_agent::confine::a_program_in_the_checkout_above_the_session_does_not_keep_a_closed_network_by_its_name`
+`verified-by: bravebot_agent::confine::tests::a_program_in_the_checkout_above_the_session_carries_no_scope_by_its_name`
+`verified-by: bravebot_agent::confine::tests::a_program_in_the_checkout_above_the_session_does_not_keep_a_closed_network_by_its_name`
 `verified-by: bravebot_agent::proof_road_checkout::a_program_in_a_relative_path_entry_is_judged_under_the_directory_the_stage_runs_in`
 `verified-by: bravebot_agent::usability_path::a_program_found_only_in_a_directory_a_stage_may_write_is_skipped_as_not_installed`
 `verified-by: bravebot_agent::usability_path::a_setup_stage_starts_the_program_behind_a_directory_a_stage_may_write`
@@ -6991,6 +7986,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::process_start_lint::a_start_is_refused_whatever_names_its_program`
 `verified-by: bravebot_sandbox::process_start_lint::the_same_starts_with_a_mark_and_a_reason_pass`
 `verified-by: by-construction (make check, make check-linux and make check-windows run clippy over every target, so a start with no mark fails them; make check-security fails a clippy.toml that no longer lists std::process::Command::new, a second clippy configuration inside a crate, which clippy reads in place of the root one, and a mark with no reason, and its selftest pins each)`
+`verified-by: by-construction (make check-security runs agents/skills/security-audit/security-audit.py over the merged tree, and it fails a program lookup, in any spelling, in a file that LOOKUPS_LISTED does not list or beyond the count it gives, a PATH walk of a file's own that WALKS_LISTED does not list or count, and a call in main before the record that PRE_RECORD_CALLS does not allow, so a lookup placed before the working directory and its checkout are recorded is found; agents/skills/security-audit/selftest.py pins each with a case that fails without it)`
 
 <a id="SANDBOX-31"></a>
 ### SANDBOX-31: on macOS a confined process looks up a fixed list of Mach services and no others
@@ -7027,6 +8023,7 @@ fetch on macOS.
 
 `verified-by: bravebot_sandbox::macos::the_profile_allows_a_lookup_of_named_services_and_not_of_every_service`
 `verified-by: bravebot_sandbox::macos::the_trust_services_are_looked_up_only_where_the_network_is_allowed`
+`verified-by: bravebot_sandbox_rules::spec::a_seatbelt_profile_refuses_first_and_grants_only_what_its_parts_allow`
 `verified-by: bravebot_sandbox::macos::a_confined_process_finds_the_services_programs_need_and_none_that_act_for_the_person`
 
 <a id="SANDBOX-33"></a>
@@ -7053,6 +8050,33 @@ than `PATH` and `HOME` is refused before anything is created, since nothing of t
 environment goes into the sandbox. The program's standard streams are carried by `openshell sandbox
 exec`, so a long-lived MCP connection runs over them as it does over a local child's pipes.
 
+The policy `openshell` is given with `--policy`, for the create and again for the rule set, is a file
+this process writes in a directory under the state directory, `openshell-policies`,
+which a confined stage cannot write ([SANDBOX-12](#SANDBOX-12)), so a stage cannot replace the
+file before `openshell` opens it. The directory is created with mode 0700 and narrowed to it where
+it exists, and is refused where it is a link or belongs to another account. The file is created
+new with mode 0600 and a name of 32 hexadecimal digits read from the operating system's random
+source, so no name is one a stage could plant. Each file is removed when its owner is dropped. The
+file for the create is held until the preparation of the sandbox returns, which is after the sandbox
+reports `Ready` and, where hosts are allowed, after the rule set is applied, or at the step that
+refuses the start. The file for the rule set is removed when `policy set` returns. A file
+left by a process ended by a signal stays in the directory, which
+[STATE-4](state-directory.md#STATE-4) does not sweep. The system temporary directory, which a
+stage may write, is never used in its place. Where the session has no state directory to write, as
+in an incognito session, the start is refused before the sandbox is created and nothing is run.
+
+**A known cost.** A session with no writable state directory cannot start a server in an OpenShell
+sandbox, and that is the specified behaviour. `openshell` reads `--policy` only from a regular file:
+`parse_document_file` in the `openshell-policy-schema` crate of NVIDIA/OpenShell takes the path's
+metadata and refuses the source with "sandbox policy source is not a regular file" unless it is
+one, and only then opens it. That requirement is upstream behaviour that no test here pins. The
+path is used as given, so `-` names a file that does not exist, and
+standard input or a descriptor such as `/dev/fd/N` that leads to a pipe is refused. A file elsewhere
+than in the state directory is in a place a stage may write, which is what this clause rules out.
+An anonymous regular file, such as a Linux `memfd` or an unlinked file reached through `/dev/fd/N`,
+is a regular file and a stage cannot replace it. It is not used; the start is refused instead where
+there is no state directory.
+
 OpenShell inspects the TLS of what the program sends, through a certificate authority the sandbox
 trusts by `SSL_CERT_FILE` and the variables like it. That is how its rules see the host of an HTTPS
 request. It differs from the proxy of [SANDBOX-24](#SANDBOX-24), which never decrypts, and a program
@@ -7073,6 +8097,17 @@ such as `/usr/local/bin/python3` matches nothing, since OpenShell matches the bi
 `verified-by: bravebot_sandbox::openshell::a_start_whose_sandbox_or_policy_cannot_be_confirmed_is_refused_and_the_sandbox_deleted`
 `verified-by: bravebot_sandbox::openshell::a_program_name_that_is_not_utf8_reaches_sandbox_exec_as_its_bytes`
 `verified-by: bravebot_sandbox::openshell::a_real_path_that_is_not_utf8_is_refused_before_any_rule_is_set`
+`verified-by: bravebot_sandbox::openshell::a_start_with_no_directory_for_the_policy_is_refused_and_runs_nothing`
+`verified-by: bravebot_sandbox::openshell::the_host_rules_are_set_with_wait`
+`verified-by: bravebot_sandbox::openshell::a_policy_file_is_never_one_a_stage_planted_under_a_name_it_could_predict`
+`verified-by: bravebot_sandbox::openshell::a_stage_overwriting_the_temporary_directory_does_not_change_the_policy_openshell_reads`
+`verified-by: bravebot_sandbox::openshell::the_policy_directory_is_made_owner_only`
+`verified-by: bravebot_sandbox::openshell::an_existing_policy_directory_with_a_wider_mode_is_narrowed`
+`verified-by: bravebot_sandbox::openshell::a_link_in_place_of_the_policy_directory_is_refused_and_nothing_is_run`
+`verified-by: bravebot_sandbox::openshell::a_policy_directory_another_account_owns_is_refused`
+`verified-by: bravebot_sandbox::private::a_directory_another_account_owns_is_refused`
+`verified-by: bravebot_sandbox::openshell::a_policy_file_is_owner_only_and_holds_the_document`
+`verified-by: bravebot_sandbox::openshell::a_policy_file_is_named_from_thirty_two_lower_case_hexadecimal_digits`
 `verified-by: bravebot_mcp::openshell::a_server_in_an_openshell_sandbox_answers_over_stdio_and_reaches_only_its_host`
 `verified-by: bravebot_mcp::openshell::a_program_missing_from_the_image_is_refused_and_the_sandbox_removed`
 `verified-by: bravebot_mcp::openshell::a_long_lived_connection_carries_many_calls_a_pause_and_a_long_reply`
@@ -7510,9 +8545,12 @@ reported as what it is.
   denied. (os error 5)`, and the test prints `junction not made by a stage by either route` and
   returns before the observation. Neither `junction grant crossed` nor `junction grant did not
   cross` is printed, so whether a grant crosses a junction a stage made is unobserved, and no clause
-  is claimed from it. The probe's output does not say which of its calls is refused. Where the grant
-  crosses, `set_entry` has to skip reparse points; it is not changed, because the grant has not been
-  seen to cross. The session's own `temp` directory, which a stage can replace by a
+  is claimed from it. The probe's output does not say which of its calls is refused. The case is
+  recorded as refused in a stage by both routes on the Windows runner, so no stage-made junction
+  exists there for a grant to cross, and nothing is left to run on that host. A host where a stage
+  can make a junction would show whether the grant crosses it, and the test prints which on such a
+  host. Where the grant crosses, `set_entry` has to skip reparse points; it is not changed, because
+  the grant has not been seen to cross. The session's own `temp` directory, which a stage can replace by a
   link, is checked by name as the scratch directory is, and the junction case of that check is
   reasoned and not run on Windows.
 - A stage started with a named environment of `SystemRoot` and one more variable fails to start

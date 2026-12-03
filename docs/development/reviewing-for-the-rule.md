@@ -74,16 +74,17 @@ data, so it is used everywhere legitimately, and only a reader can say which is 
 that count and `make check-spec` fails until somebody records it, which puts the question in front
 of a reviewer without answering it.
 
-Ten places do branch on untrusted bytes, deliberately. Three are in the kernel, the fourth is
+Eleven places do branch on untrusted bytes, deliberately. Three are in the kernel, the fourth is
 the search in `bravebot-agent`, the fifth is the wording of the `lsp` diagnostics sentence from
 the counts a server computed, in `crates/agent/src/lsp.rs`, the sixth is `read_git`, also in
 `bravebot-agent`, the seventh is the text-or-binary sniff and decoding of a read of an unvouched
 file, in `Workspace::survey`, `Workspace::read` and `Workspace::page`, the eighth is the
 choice of which parts of a tool result are taken, in `ToolResult::output` and `ContentBlock::picture`
 in `crates/mcp/src/protocol.rs`, the ninth is the read of a processor's answer for one number or
-for an `apply` step's rows, in `crates/choice/src/number.rs` and `rows.rs`, and the tenth is the trigger
+for an `apply` step's rows, in `crates/choice/src/number.rs` and `rows.rs`, the tenth is the trigger
 listener's reading of a request's framing, path, signature and body length, in
-`crates/cli/src/trigger.rs`. All ten are named under
+`crates/cli/src/trigger.rs`, and the eleventh is the device listener's reading of a connection
+before it is a device, in `crates/listener/`. All eleven are named under
 Known costs in [specs/labels.md](../specs/labels.md), because an unlisted exception is
 indistinguishable from a violation. A further one that mints a witness of its own moves a pinned count and so cannot arrive
 quietly. One added inside a function that already holds a counted `declassify` moves nothing: the
@@ -96,8 +97,11 @@ with `Regex::matches`, and no pinned symbol counts that, so a second comparison 
 elsewhere is found by reading the diff. What the comparison decides reaches the planner through
 the `search` function in `crates/agent/src/tools.rs`, whose releases are counted gates. The sixth
 is the same shape in `crates/agent/src/git/`: `Repository::search_blob` and `Repository::patch`
-compare a blob's bytes, and `Workspace::read_git` labels the answer from the paths shown, so a
-comparison added to a third file there is found by reading the diff as well.
+compare a blob's bytes, `Repository::show_blob` counts a blob's lines to decide where a show of a
+file stops and whether its `offset` is past the end, and `Workspace::read_git` labels the answer from the paths shown, each asked
+under every name its file has ([TRUST-4](../specs/trust-map.md#TRUST-4)). The shown path names choose
+which files are looked up and no blob byte does, and a lookup only adds a name, which can only lower
+the label. A comparison added to a fourth file there is found by reading the diff as well.
 The seventh is the same shape: `bravebot_filetype::looks_binary` and `decode_text` hold no
 `declassify`, so a second sniff or decoding of untrusted bytes elsewhere is found by reading the
 diff. The eighth is the same shape in `bravebot-mcp`, which is not the driver: it holds no
@@ -147,7 +151,18 @@ signature against the person's secret. The body is carried to the run's standard
 nothing, so a branch on any byte of the body, or a header or path suffix that selects a trigger, an
 event, a flag, a directory or a limit, is a violation of shape 1.
 
-A count that comes from file-type metadata is not one of the ten. A listing or a search tells the
+The eleventh is the device listener in `crates/listener/`, which is not the driver and holds no
+`declassify`. It decides from the key a connection showed, its first line, and a proof and a code:
+`public_key_hash` reads the one place a P-256 key is in a certificate, `first_line` and `begin_of`
+read at most 4,096 bytes as a request to pair, and the proof and the code are checked by the
+library's equal-time comparison. The label a phone gives itself is carried to the person's screen
+escaped and compared with nothing. A paired device's lines reach a service that holds no way to a
+session. That service reads a line by method, as a client's is read. A line it can read as a
+request asks to read or to control as its method says, and every other line asks to control. A
+branch on any other byte of a connection, or a way from that service to a session before the scope
+check and the destination policy exist, is a violation of shape 1.
+
+A count that comes from file-type metadata is not one of the eleven. A listing or a search tells the
 planner how many symbolic links its walk did not enter. The walk reads each directory entry's file
 type, which is not file content, and counts the links. The planner is given a number with no name
 and nothing to branch on, and nothing in the driver branches on it: the count is released beside
@@ -200,12 +215,28 @@ order above, no name is in any of these conditions. A change that put the direct
 sentence, or chose which directories to cut or how to word the sentence from a name, would be a
 violation of shape 1 or 3 and is not covered by this paragraph.
 
+A listing's walk is also stopped by a clock and does not open a subdirectory a pattern cannot match
+beneath, and neither is one of the eleven. `Workspace::list` gives the walk a deadline,
+`search.maxSeconds` from the time of the call (LIST-4), and `walk_filtered` asks it before each file
+and each subdirectory. That compares the time with the deadline and no name, decides where the walk
+stops and never which names it keeps, and is recorded as one flag released inside the existing
+release in `list_files`, which reaches the planner as one fixed sentence with no name. A search's walk
+and a repository map's have no clock. The prune is `Wanted::could_hold_an_admitted_path`, which
+compares the expanded pattern with the subdirectory's relative name by `glob::could_match_beneath`,
+read the two ways `Wanted::admits` reads a file's path (LIST-3). It runs after the rules and after
+the 200-subdirectory count and the depth stop, so what a bounded walk takes, names and leaves out is
+the same as with no pattern, and it only skips the descent. It reads no file's bytes and no entry the walk did
+not meet, and its one condition is on the include pattern and the directory's name, which the
+sentence above already lists. A name in a sentence, or a choice of what the walk keeps made from a
+name other than the pattern's comparison with it, would be a violation of shape 1 or 3 and is not
+covered by this paragraph.
+
 The reason in the sentence for a checkout's refused filesystem entry (SANDBOX-25) is chosen from
 the entry's spelling by `resolve` in `bravebot-sandbox`, which already decides from that spelling
 whether the entry is refused. It is a branch on bytes a checkout wrote whose result reaches the
 planner. It is one of five sentences the driver wrote, it carries no byte of the entry, and it
 changes no effect, so it is recorded under Known costs in
-[specs/labels.md](../specs/labels.md) and is not counted among the ten. A sentence that put any part of the
+[specs/labels.md](../specs/labels.md) and is not counted among the eleven. A sentence that put any part of the
 spelling in it, a reason outside the closed set, or a choice made from the spelling for another
 purpose is a violation of shape 1.
 
@@ -215,6 +246,11 @@ count above. The failure sentence for a git step (`crates/agent/src/confine.rs`,
 or a submodule. It never opens the `.git` file: the `gitdir:` line it holds is the checkout's
 content, and a change that read it, or named the directory it points to, would be a violation of
 shape 1.
+
+`Workspace::landing` answering `NotText` for a name that lands on a name that is not UTF-8, and the
+`hard_links()` arm that answers `None`, decide from file-system metadata (link status and whether a
+file name is UTF-8). They only add a refusal or a question, and neither reads file bytes. A change
+that read a file's content to decide either one would be a violation of shape 1.
 
 The same holds for whether a `run` line is refused for standing for more than 100 names, or for
 reading more than 4,096 directories (CMDLINE-4). The compile compares how many names the patterns
@@ -250,11 +286,33 @@ or altered, and the result is one bounded fact: how many of the oldest rows to d
 connection is too far behind. A label, a kind or any part of a payload in that comparison would be a
 violation of shape 1 or 3 and is not covered by this paragraph.
 
+The size bound on a written file's text in the editor bridge (`fits` and `WRITTEN_TEXT_BYTES` in
+`crates/ui-bridge/src/wire.rs`, ACP-12) is a measurement of the same kind. Whether the diff of a
+landed write is sent depends on the length of file content nobody may have vouched for: the
+bridge adds `String::len` of the old and new text and compares each with a fixed budget. The text
+is moved into the item and is not read, searched or altered, and the result is one bounded fact:
+whether a diff is sent. A reviewer who sees the texts compared, matched or searched, or the item
+chosen from anything but the two lengths, has found a violation of shape 1 or 3. The same holds
+for the count of lines of a command's output, which the agent's release cuts to a fixed figure.
+
 `load_skill` also names the directory a project skill's link lands on inside the workspace. That
 path is file-name content, so the rules and the trust map are asked about it first, and only a path
 they let the planner read is examined further: it is dropped when it equals the name the skill is
 found under or holds a control character, the same filter `files_beside` applies to each file name
-before it is offered. Nothing is compared or searched in a path they refuse.
+before it is offered. Nothing is compared or searched in a path they refuse. A landing that is
+refused, outside the workspace or not text leaves the skill with no listed file, because the files
+are listed from that landing. Whether a link is on the way is read from the file type of each
+component of the skill's path, with no name or content in a condition.
+
+`turn::goal` (`crates/agent/src/turn.rs`) is the goal gate, and it has more than one consumer: the
+goal judge of a session (`crates/cli/src/goal_run.rs`, the TUI and the UI bridge) and the rubric
+judge of `skill eval` (`judge_rubrics` in `crates/cli/src/skill_eval.rs`, SKILLEVAL-7). Both put
+the judge's reply through `Policy::present` and read it only as a `Verdict` the gate released. A
+consumer that branches on the text of the reply, or on a verdict the gate did not release, is a
+violation of shape 1, and a path that releases the reply's text around `Policy::present` is one of
+shape 3. The skill eval branches only on the released `Verdict` variants and on the `Rubric` enum
+built from them. It counts a withheld verdict and a request that was denied or failed apart, and
+reads the text of neither.
 
 ## The inverse mistake: inventing a violation
 

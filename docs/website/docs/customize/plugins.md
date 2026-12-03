@@ -1,7 +1,7 @@
 ---
 sidebar_position: 9
 title: Plugins
-description: Install a bundle of skills, agent definitions, hooks and MCP servers from a folder on this machine or a git URL with /plugin add, see what it shows you first, the question a plugin hook and a plugin server each ask, what stops them when the plugin's folder changes, and what a plugin can never carry.
+description: Install a bundle of skills, agent definitions, hooks and MCP servers from a folder on this machine or a git URL with /plugin add or the desktop app's Plugins settings, see what it shows you first, the question a plugin hook and a plugin server each ask, what stops them when the plugin's folder changes, and what a plugin can never carry.
 ---
 
 # Plugins
@@ -10,7 +10,8 @@ A plugin is a folder with a `plugin.toml` at its root that bundles skills, agent
 and MCP servers under one name. `/plugin add <path>` installs one from a folder on this machine, and
 `/plugin add <git url>` or `/plugin add <git url>#<ref>` installs one from a git repository. You type
 the command, and you are shown every skill, definition, hook and server in the plugin before anything
-is copied.
+is copied. In the desktop app, the Plugins page in Settings does the same
+(see [In the desktop app](#in-the-desktop-app)).
 
 A plugin's hooks and servers are installed with it, and each
 asks its own question before it first runs or starts. `/plugin update <name>` fetches the source again
@@ -28,13 +29,45 @@ and puts what changed to you, and nothing updates on its own.
 | `/plugin disable <name>` | Keeps the plugin installed and stops it offering anything: no hook fires and no server starts |
 | `/plugin enable <name>` | Turns a disabled plugin back on, and asks nothing new for a folder that has not changed |
 
-These are commands you type and nothing else runs them. No tool the model is offered installs or
+These are commands you type, and the desktop Plugins page is the only other way to run them. No tool the model is offered installs or
 changes a plugin, and a `/plugin add` line that arrives inside pasted text is text in the box, not
 the command. A one-shot run has no `/plugin` command and installs nothing, since nobody can be
 asked there. See [`/plugin`](../reference/commands.md) for the forms.
 
 A relative `<path>` is read from the session's workspace folder. An installed plugin is yours and
 is offered in every project.
+
+## In the desktop app
+
+Open Settings and choose **Plugins**. The page lists each installed plugin with its name, version,
+source, ref and commit for a git source, digest, and a switch that turns it on and off. It reads
+only the records, as `/plugin list` does.
+
+- **Install** reads the source in the field above the button. Type an absolute folder path or a git
+  URL, or use **Choose folder…** to pick a folder. A relative path is refused, because the app has
+  no workspace folder to read it from.
+- The switch disables or enables the plugin, as `/plugin disable` and `/plugin enable` do, and asks
+  nothing.
+- **Update** runs `/plugin update` for that plugin, and **Remove** runs `/plugin remove`.
+
+Install and Update put the same questions as the commands, in the window:
+
+- For a git source you are first asked about the host, with the host on its own row. No connection is
+  made until you choose **Yes, fetch from this host**.
+- The install sheet and the update sheet list the same rows as the boxes described below, with the
+  plugin's own text inside the untrusted content margin. A long description is cut, with
+  **Show more** beside it, and no word of a hook's or server's program and arguments is cut.
+- **Yes, install** and **Yes, update** are enabled only once every row has been on screen. Only those
+  buttons install or update. **Don't install**, **Keep it as it is**, `Esc`, closing the sheet and
+  leaving the page each answer no.
+- The app has no open session for the page, so a skill or definition is marked as shadowed only by
+  one in your home directory, and the sheet says so.
+- The app asks before a plugin's hook first runs in a conversation
+  (see [A plugin's hooks](#a-plugins-hooks)). For a plugin that carries hooks, the sheet says that a
+  `file-changed` hook does not run in the app.
+
+Only the app's own window can do any of this. A client of the local host cannot install, update,
+remove, enable or disable a plugin, and nothing in a conversation or a link can start an install.
 
 ## Installing from a git URL
 
@@ -177,7 +210,14 @@ and its arguments, told only the moment, and they decide nothing.
 
 The question is asked at the first moment the hook would fire, in a session you are watching. It
 names the plugin, the moment and the full program and arguments, each word behind the untrusted
-content margin, and it is asked at most once per session.
+content margin, and it is asked at most once per session. A character in the plugin's name or in a
+word that draws as nothing, such as a right-to-left override or a zero-width space, is written out
+as `‹U+XXXX›`, and a sentence above the words says how many were written out. The hook starts with
+the words as they are.
+
+In the desktop app the question is a card in the conversation, with **Allow and save** for yes, or
+**Allow for this conversation** in an incognito session. The app and the terminal share the saved
+answers, so a saved yes in one is not asked again in the other.
 
 - `y` runs the hook and writes one line to `~/.bravebot/hooks-approved`: a digest of the plugin
   name, the moment, the program and arguments (with `${PLUGIN_ROOT}` already replaced) and the
@@ -187,17 +227,19 @@ content margin, and it is asked at most once per session.
 No permission mode answers this question, `--dangerously-skip-permissions` included. In an
 [incognito session](../using/incognito.md) it is asked, and a yes lasts only until the session
 ends, since nothing is written. Where nobody can be asked, no plugin hook fires. That is a one-shot
-run (`-p`), the desktop app, an editor over ACP and the local host. `--safe` reads no plugin hook.
+run (`-p`), an editor over ACP and the local host. `--safe` reads no plugin hook.
 
 These moments fire a plugin's hook:
 
 | Moment | For a plugin hook |
 |---|---|
 | `turn-started`, `turn-finished`, `checkout-made`, `tool-finished`, `compacted` | after the question |
-| `session-started` | in the full-screen interface and in lines (`--plain`), after the question |
+| `session-started` | after the question, which the desktop app asks when you send the first message |
 | `file-changed` | in the full-screen interface only, after the question |
 | `prompt-shown` | only for a hook you already answered yes to |
 | `session-ended` | only for a hook you already answered yes to, and it never asks |
+
+The desktop app covers every row except `file-changed`.
 
 A `file-changed` entry whose `path` is absolute, holds `..`, is empty or has a drive prefix is not
 watched. A `file-changed` question waits while you have a draft in the input box, so a key you
@@ -316,7 +358,7 @@ the script they name, before you answer its question.
   never asks, so the hook needs an answer given at another moment or in an earlier session.
 - **A `file-changed` question waits while you have a draft.** The hook does not run until the input
   box is empty.
-- **The desktop app and ACP cannot approve a plugin hook.** No plugin hook runs there.
+- **An editor over ACP and the local host cannot approve a plugin hook.** No plugin hook runs there.
 - **A notice is a plain sentence.** It names the plugin and is not drawn behind the untrusted
   content margin.
 - **A changed plugin folder stops its hooks and servers until it is updated.** Run

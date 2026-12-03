@@ -30,8 +30,18 @@ export type Waiting = Phase | 'starting-servers'
 /** A hook holding the turn open: the moment's word and the program as the person's file spells it. */
 export type Hook = { moment: string; program: string }
 export type Checking = { lines: number } | { file: 'picture' | 'pdf' }
-/** One agent in the `agents` event. `id` is the driver's spelling of the delegate's number (VIEW-35). */
-export type AgentEntry = { id: string; kind: string; task: string; state: 'working' | 'finished' | 'failed' }
+/**
+ * One agent in the `agents` event. `id` is the driver's spelling of the delegate's number. `note` is
+ * the driver's note on an agent that finished, with its command and write counts, drawn as given,
+ * or null (VIEW-35, GROUND-3).
+ */
+export type AgentEntry = {
+  id: string
+  kind: string
+  task: string
+  state: 'working' | 'finished' | 'failed'
+  note: string | null
+}
 export type Reach = 'not_the_planner' | 'no_model'
 export type Landing = 'context' | 'quarantined' | 'reserved'
 export type TodoStatus = 'pending' | 'active' | 'waiting' | 'done' | 'cancelled'
@@ -100,6 +110,12 @@ export type Said =
        * anything after it is refused.
        */
       prompt?: number
+      /**
+       * The definition the driver recorded this prompt's turn as addressed to, where it was
+       * addressed (`wire::addressed_to`). `standing` is true for a definition the conversation
+       * keeps, such as a bot's own, and false for one that answered this turn alone.
+       */
+      address?: { definition: string; standing: boolean; at?: number } | null
     }
   | { kind: 'assistant'; text: string }
   | { kind: 'tool'; text: string; why: string }
@@ -444,6 +460,16 @@ export interface BtwParams {
 export interface RecapParams { session: string; model: string | null }
 /** `session.aside.cancel`: stops the question that is out, if any. Answered with `{}`. */
 export interface AsideCancelParams { session: string }
+/**
+ * `session.goal`: a typed `/goal` line's argument (CMD-1, GOAL-1). Answered with `GoalAnswer`.
+ * `files` are text files dropped on the line, each put back into the argument as its name (DROP-4).
+ */
+export interface GoalParams { session: string; argument: string; files?: { marker: string; name: string }[] }
+/**
+ * `session.goal.continue`: the goal's next step, asked once a turn has ended and the queued prompts
+ * have gone, or once a check sent the work back. Answered with `GoalContinued`.
+ */
+export interface GoalContinueParams { session: string }
 
 export interface OpenedSession extends SessionSettled {
   /** Absent from an older bridge, which kept no rewind points. Newest first. */
@@ -466,6 +492,11 @@ export interface OpenedSession extends SessionSettled {
   buildNote: string | null
   /** Said when the other front end wrote the transcript above: it drew it, and this one will not draw it the same way. */
   frontNote: string | null
+  /**
+   * What the session left open, worked out again from the record and the disk (OPEN-6), as one
+   * translated line: `open: …`. Null when nothing is open. Absent from an older bridge.
+   */
+  openLoops?: string | null
   /**
    * How many messages compaction has taken out of this conversation, in total.
    *
@@ -641,11 +672,6 @@ export interface UsagePingReport {
   reason: UsagePingReason | null
 }
 
-/** `usage_ping.set`: the report after the change, and whether the switch file was written. */
-export interface UsagePingSaved extends UsagePingReport {
-  saved: boolean
-}
-
 /** What keeps crash reports off where their switch cannot: `variable` is set for `environment`. */
 export interface CrashReportsReason {
   code: 'environment' | 'admin' | 'incognito'
@@ -657,11 +683,6 @@ export interface CrashReportsReport {
   enabled: boolean
   changeable: boolean
   reason: CrashReportsReason | null
-}
-
-/** `crash_reports.set`: the report after the change, and whether `crashReports` was written. */
-export interface CrashReportsSaved extends CrashReportsReport {
-  saved: boolean
 }
 
 /** A diagnostic log level, as `bravebot-rpc --log-level` and `diagnostic_log.set` take it. */
@@ -864,6 +885,24 @@ export interface TurnError {
    * names none. Beside the sentence so nothing reads the sentence to find them.
    */
   accountCommand?: string | null
+  /**
+   * The agent's own line for a failure it has one for beyond the account's, and `null` otherwise: the
+   * line the terminal shows, in sentence case with a full stop and no backticks, made from closed
+   * names and the person's own settings and holding nothing a reply said. Drawn as sent, as text,
+   * under the category's title.
+   */
+  failureMessage?: string | null
+  /**
+   * The words of `failureMessage` that are a setting's name, in the order the sentence holds them,
+   * drawn as code, and `null` where `failureMessage` is. Beside the sentence so nothing reads it.
+   */
+  failureCodes?: string[] | null
+  /**
+   * Which part of the request a transport failure ended, beside `failureMessage`: `connection`,
+   * `begin` or `idle-gap`, and `null` where no cause is known or the failure is of another kind. A
+   * closed name, so the card's title is chosen from it and never from the sentence.
+   */
+  failureCause?: string | null
   attempts?: number | null
   status?: number | null
   /** Where the output ceiling ended the turn, and `null` otherwise. */
@@ -1029,6 +1068,12 @@ export interface ManifestError {
   accountMessage?: string | null
   /** As on `TurnError`. */
   accountCommand?: string | null
+  /** As on `TurnError`. */
+  failureMessage?: string | null
+  /** As on `TurnError`. */
+  failureCodes?: string[] | null
+  /** As on `TurnError`. */
+  failureCause?: string | null
   attempts?: number | null
   status?: number | null
   /** Whether the person stopped it. A stopped run is not recorded. */
@@ -1165,6 +1210,24 @@ export interface McpMoveRequest {
 export interface HostRequest {
   request: number
   hosts: string[]
+}
+
+/**
+ * A hook a plugin carries, about to run for the first time in this session (HOOK-11). `plugin` and
+ * each word of `argv` are the plugin's text, to be drawn as text in a marked container. They are
+ * display copies with each character that draws as nothing written out; `hidden` counts those and
+ * `hiddenNote` says so. `moment` is the app's own word. `records` says whether a yes is saved or
+ * lasts until the session ends.
+ */
+export interface PluginHookRequest {
+  request: number
+  plugin: string
+  moment: string
+  /** One entry for each word, never joined. */
+  argv: string[]
+  records: boolean
+  hidden: number
+  hiddenNote: string | null
 }
 
 /** What starting a session's MCP servers came to: the ones started, and why each other was not. */
@@ -1374,7 +1437,10 @@ export interface EventMap {
   'agent.ready': { build: string; version: string; home: string | null }
   /** `shownDirectory` and `shownKeeping` are `directory` and `keeping` spelled as `ConfirmRequest.shownPath` is. Draw those. */
   'trust.request': { directory: string; shownDirectory: string; keeping?: string | null; shownKeeping?: string | null; confinedLines?: string | null }
-  'turn.started': { turn: number; sandbox?: SandboxMode }
+  /** `mode` is the permission mode the turn begins in. Older fixtures leave it out. */
+  'turn.started': { turn: number; mode?: PermissionMode; sandbox?: SandboxMode }
+  /** The session's permission mode changed while a turn ran, for example when a plan was approved (MODE-14). */
+  'session.mode': { permissionMode: PermissionMode }
   /** The planner has read the oldest line sent with `turn.interject`. `prompt` is the words it was given. */
   'turn.interjected': { prompt: string }
   /**
@@ -1400,8 +1466,30 @@ export interface EventMap {
   'watch.ended': { number: number; reason: string; message?: string }
   /** The result of a `/schedule run-now` the window started (SCHEDULE-8). Shown, never sent to the model. */
   'schedule.ran': import('./schedule').ScheduleAnswer
+  /** A loop's line is being sent again as a turn (LOOP-13). The turn's own events follow. */
+  'loop.tick': import('./loop').LoopTick
+  /** A loop ended, or a stop ended several (LOOP-11). Shown, never sent to the model. */
+  'loop.ended': import('./loop').LoopEnded
+  /** A turn asked to look again and its typed line became a loop (LOOP-14). */
+  'loop.armed': import('./loop').LoopArmed
   /** What a `session.btw` or `session.recap` came back with (CMD-8, CMD-16). Shown, never sent to the model. */
   'aside.done': import('./aside').AsideDone
+  /** The goal as it now stands after a change, or `null` once none is set. */
+  'goal.changed': { goal: import('./goal').GoalSnapshot | null }
+  /** The goal has been put to the judge, and the chat takes no turn until `goal.judged` (GOAL-3). */
+  'goal.checking': Record<string, never>
+  /** What the check came to (GOAL-6). Not sent for a check that was stopped or whose goal changed. */
+  'goal.judged': import('./goal').GoalJudged
+  /** The driver's sentence that starts the next turn under the goal (GOAL-7), sent before that turn's `turn.started`. Drawn as the driver's, never as the person's. */
+  'goal.carried': { prompt: string }
+  /**
+   * A question a `plugins.add` or `plugins.update` job puts: the host of a git source, the install
+   * listing or the update difference (PLUGIN-3, PLUGIN-4, PLUGIN-9). Sent with no `session`. Read
+   * through `parsePluginQuestion`, which refuses a payload it cannot draw whole.
+   */
+  'plugins.question': import('./plugins').PluginQuestion
+  /** The end of a plugin job and what is installed after it. Read through `parsePluginsEnded`. */
+  'plugins.ended': import('./plugins').PluginsEnded
   /** `retry` is set only on `reconnecting`, while the request waits, and `null` once its attempt is out. */
   phase: { phase: Phase; retry?: RetryEvent | null }
   composing: { call: string | null }
@@ -1418,8 +1506,9 @@ export interface EventMap {
   /**
    * Every agent the session has started, in the order started, sent whenever a delegate starts or
    * ends and when a turn or run ends with one still working. `id` is the driver's spelling of the
-   * delegate's number and may repeat. `started` and `working` are the counts. Nothing the delegate
-   * printed, its note or its report is sent (VIEW-35).
+   * delegate's number and may repeat. `started` and `working` are the counts. Each entry carries the
+   * driver's note once its agent has finished. Nothing the delegate printed and none of its report
+   * is sent (VIEW-35).
    */
   agents: { agents: AgentEntry[]; started: number; working: number }
   /** `call` is the id of the call whose result this places, the same as on its `tool.started`; `null` where no dispatch made the line. */
@@ -1446,6 +1535,7 @@ export interface EventMap {
   'mcp-call.request': McpCallRequest
   'mcp-move.request': McpMoveRequest
   'host.request': HostRequest
+  'plugin-hook.request': PluginHookRequest
   /** Sent as a session's first turn starts the MCP servers its project requests. */
   'mcp.starting': { servers: string[] }
   'mcp.started': McpStarted

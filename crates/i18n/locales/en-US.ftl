@@ -153,6 +153,7 @@ mode-accept-edits = ⏵ accept edits on
 mode-plan = ⏸ plan mode on
 mode-bypass = ⏵⏵ bypass permissions on
 mode-auto = ⏵⏵ auto mode on
+mode-accept-runs = ⏵⏵ accept edits and runs on
 
 cli-options-heading = Options:
 cli-option-file = Include a workspace file as context (repeatable)
@@ -574,6 +575,8 @@ doctor-ends-chatgpt-account =
     a ChatGPT sign-in: issued by OpenAI to the account that signed in, and the refresh token replaces the access token without asking anybody, so the access token's expiry ends that copy rather than this program's access; ended at OpenAI by signing out of the account or removing this program's access in its settings, since `bravebot auth logout chatgpt` ends this machine's custody and leaves the tokens live there
 doctor-ends-xai-account =
     an xAI sign-in: issued by xAI to the account that signed in, and the refresh token replaces the access token without asking anybody. The access token was issued for 21600 seconds, observed once, and what xAI answers it past that was not observed, so its expiry is taken to end that copy rather than this program's access. The refresh token ends when xAI revokes it, which its revocation endpoint did once on 2026-10-26, a call this program does not make, since `bravebot auth logout xai` ends this machine's custody and ends nothing there
+doctor-ends-google-account =
+    a Google sign-in: issued by Google to the account that signed in, through the OAuth client that person created, and the refresh token replaces the access token without asking anybody, so the access token's expiry ends that copy rather than this program's access; ended at Google by removing this program's access on the Google account's permissions page, since `bravebot auth logout google` removes the stored file from this machine and ends nothing there
 # Which tier the gate walk left a credential on, shown under the account of what would end it. One
 # sentence per tier rather than per credential: the tier is where the walk stopped, and what is
 # particular to a credential is the line above this one. Delegated is here although nothing stands
@@ -603,6 +606,8 @@ doctor-outlives-chatgpt-account =
     an access token OpenAI already issued from the refresh token: it was refused within seconds after the refresh token was revoked at OpenAI's revocation endpoint (one account, one revocation, a call this program does not make), and whether signing out of the account or removing this program's access in its settings ends it has not been observed
 doctor-outlives-xai-account =
     an access token xAI already issued from the refresh token: one request made right after the refresh token was revoked at xAI's revocation endpoint, a call this program does not make, was accepted with an access token issued before it (one account, once, on 2026-10-26), and how long such a token keeps working was not observed, so it may work until it expires
+doctor-outlives-google-account =
+    the refresh token: it keeps working after the stored file is removed from this machine, for whoever holds a copy of it, until this program's access is removed on the Google account's permissions page
 # Whether a derived credential is bound to the party that presents it. Shown only for the
 # credentials minted from something else. A bearer secret is usable by whatever holds a copy, and the
 # two bearer sentences keep apart an issuer that offers no bound form from one nobody has asked.
@@ -671,6 +676,12 @@ doctor-dropped-xai-account-no-bound-fixed-before-issue =
     gate { $gate }, { $answer }: no bound on what the sign-in may do is fixed before it is issued, since nothing here asks xAI to narrow it to this run
 doctor-dropped-xai-account-renewable-without-authority =
     gate { $gate }, { $answer }: the agent renews it without further authority, since the refresh token xAI issued replaces the access token without asking anybody
+doctor-dropped-google-account-nothing-decides-each-use =
+    gate { $gate }, { $answer }: nothing the agent cannot impersonate decides each use, since this program presents the access token to Google itself and nothing is asked to authorise a use of it
+doctor-dropped-google-account-no-bound-fixed-before-issue =
+    gate { $gate }, { $answer }: no bound on what the sign-in may do is fixed before it is issued, since nothing here asks Google to narrow it to this run
+doctor-dropped-google-account-renewable-without-authority =
+    gate { $gate }, { $answer }: the agent renews it without further authority, since the refresh token Google issued replaces the access token without asking anybody
 # The ChatGPT sign-in, shown only where one is stored. A sign-in that cannot be read is shown on the
 # same line with the sentence that names its remedy. The instant is the one the access token expires,
 # written as 2026-10-22T21:05:27Z, and is the only part of the file shown: the file also holds the
@@ -854,6 +865,11 @@ doctor-settings-ask-idle-ignored =
 # wrote it there believes it binds.
 doctor-settings-start-in-auto-ignored =
     permissions.startInAuto in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+# Which commands an editor may use is the person's to say, so a checkout's file or the managed file
+# cannot turn them on. The managed file is named here as well, since an administrator who wrote it
+# there believes it binds.
+doctor-settings-slash-commands-ignored =
+    acp.slashCommands in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 # A name in run.scrubEnv can keep a restriction off a program as well as a secret from it, so a
 # checkout's list is not read and the names in it withhold nothing.
 doctor-settings-scrub-env-ignored =
@@ -1187,6 +1203,10 @@ ceiling-stop-in-call = the model reached its output limit of { $tokens } tokens 
 ceiling-stop-in-a-call = the model reached its output limit of { $tokens } tokens while writing a tool call, so the call was not made; asking it to do the work in smaller parts
 ceiling-stop-thinking = the model reached its output limit of { $tokens } tokens while thinking, before it wrote anything; asking it again
 ceiling-stop-silent = the model reached its output limit of { $tokens } tokens before it wrote anything; asking it again
+# Said instead of ceiling-stop-thinking where the request asking again goes out at a lower effort
+# level than the turn's, for that one request. $level and $lower are the words a level is chosen
+# by (low, medium, high, xhigh, max), as /effort takes them.
+ceiling-stop-thinking-lower = the model reached its output limit of { $tokens } tokens while thinking, before it wrote anything; asking it again at effort { $lower } in place of { $level }, for one request
 # What a limit counts, as the noun the sentences below fill in.
 limit-unit-tokens = tokens
 limit-unit-credits = credits
@@ -1334,16 +1354,97 @@ auth-ways-heading = Ways to sign in to a model service:
 auth-way-brave = Brave's premium service, with a key typed here and kept by bravebot
 auth-way-bedrock = An AWS account, for Amazon Bedrock
 auth-way-import = A model service Claude Code, opencode, Ollama, LM Studio or llama-server has, imported into settings
-# The services are the ids bravebot knows an endpoint for, such as openrouter, comma separated.
+# The services are the ids bravebot knows an endpoint for, such as openrouter, comma separated, and
+# google-vertex with the name a person looking for Gemini knows it by.
 auth-way-gateway = A key for { $services } or a gateway a provider block in settings names, typed here and kept by bravebot
 auth-way-chatgpt = A ChatGPT Plus or Pro account, signed in to in a browser
 auth-way-xai = An xAI SuperGrok subscription, signed in to with a code entered on any device
+# The way that signs in to Google with the Google Cloud CLI and keeps no key.
+auth-way-google = Google, for Gemini on Vertex AI, signed in to in a browser with an OAuth client of your own or with the Google Cloud CLI, and a project named here, with no API key kept by bravebot
 # The status of the gateway way where keys are stored. The ids are provider ids.
 auth-gateway-held = a key stored for { $ids }
 auth-gateway-held-unreadable = the file of gateway keys cannot be read
 # A way that is already signed in, with what it holds.
 auth-way-held = { $description } ({ $status })
 auth-signed-in = signed in
+# Said by bravebot auth login google. Each is one sentence and names nothing the Google Cloud CLI wrote.
+auth-google-not-while-incognito =
+    an incognito session writes nothing to disk, and signing in to Google records the project in settings: run bravebot auth login google without --incognito
+# The path is the machine-level settings file an administrator writes, which names the gateways.
+auth-google-managed =
+    { $path } names the gateways for every user of this machine and none of them is google-vertex, so a project recorded in your settings would not be read
+auth-google-needs-a-terminal =
+    the project is typed at a terminal, so bravebot auth login google needs a terminal
+auth-google-not-installed =
+    the Google Cloud CLI (gcloud) was not found: install it from https://cloud.google.com/sdk/docs/install and run bravebot auth login google again, or use a Google API key with bravebot auth login gateway google-vertex
+auth-google-project-question = Google Cloud project that has the Vertex AI API enabled, or nothing to stop:
+auth-google-project-refused =
+    that is not a Google Cloud project id: it holds letters, digits, _, ., : and -, and starts with a letter or a digit; the Google Cloud CLI was not started and nothing was recorded
+# The problem is one sentence about the settings file.
+auth-google-cannot-record =
+    the project cannot be recorded, so the Google Cloud CLI was not started: { $problem }
+auth-google-signed-in = signed in to Google with the Google Cloud CLI
+auth-google-already-signed-in = the Google Cloud CLI already gives an access token, so no browser was opened
+auth-google-failed =
+    the sign-in with the Google Cloud CLI did not complete, so nothing was recorded; run bravebot auth login google again
+# The file is the person's own settings file, the host is the one the project and location build, and the project
+# is the one typed.
+auth-google-recorded =
+    { $file } names { $project } under provider.google-vertex now, so sessions started from now on reach { $host } with the Google Cloud CLI's access token and no key
+# Said where a block or a variable configures google-vertex so that a session sends it the Google Cloud CLI's
+# token. No project is asked for then, since that configuration names its own.
+auth-google-already-recorded =
+    google-vertex is already configured by a provider block or a variable and takes the Google Cloud CLI's access token, so nothing was recorded and a session uses the project that configuration names
+# Said where a block or a variable configures google-vertex another way, such as with a key.
+auth-google-left =
+    google-vertex is already configured by a provider block or a variable, and not to take the Google Cloud CLI's token, so it was left as it is and a session uses what that configuration names
+# The entry is the text to add under provider by hand, and the problem is one sentence about the file.
+auth-google-not-recorded =
+    the sign-in worked, and no session uses it until a provider block names the project: add { $entry } to { $file } ({ $problem })
+# Said by bravebot auth login google where the person's own OAuth client is used. The client is typed here and
+# is never read from a setting, a variable or a file.
+auth-google-client-question = OAuth client id of your own (a Desktop client in your own Google Cloud project):
+# Said where a sign-in of bravebot's own is stored, before the question that offers its client. The id is the stored
+# client id, which is not a secret.
+auth-google-client-held =
+    a Google sign-in is stored that was made under the OAuth client { $id }, and the client secret kept with it stays
+auth-google-client-held-no-secret =
+    a Google sign-in is stored that was made under the OAuth client { $id }, which has no client secret
+auth-google-client-keep-question = OAuth client id to sign in under instead (a Desktop client in your own Google Cloud project), or nothing to sign in again under the stored client:
+auth-google-file-needs-client =
+    the stored Google sign-in cannot be read, so sessions do not use the Google Cloud CLI while it is there: run bravebot auth login google again and type an OAuth client id of your own, or run bravebot auth logout google to forget it
+auth-google-secret-question = Client secret, or nothing if the client has none (not shown as you type):
+# The error is what the operating system said about reading the terminal.
+auth-google-secret-not-read = the client secret could not be read from the terminal: { $error }
+auth-google-client-id-refused =
+    that is not an OAuth client id: it is one word of at most 256 printable characters; nothing was started and nothing was recorded
+auth-google-client-secret-refused =
+    that is not a client secret: it is one word of at most 256 printable characters; nothing was started and nothing was recorded
+auth-google-no-client-no-cli =
+    no client id was given and the Google Cloud CLI (gcloud) was not found: signing in with bravebot needs an OAuth client id of your own, a Desktop client created in your own Google Cloud project, or the Google Cloud CLI from https://cloud.google.com/sdk/docs/install; a Google API key with bravebot auth login gateway google-vertex is the other route
+auth-google-open-this = Open this address in a browser to sign in to Google:
+# The expiry is an instant and the path is where the sign-in is stored.
+auth-google-own-signed-in = signed in to Google with the OAuth client you gave; the access token expires { $expires }. The sign-in and the client are stored in { $path }
+auth-google-own-already-recorded =
+    google-vertex is already configured by a provider block or a variable that takes the Google Cloud CLI's access token, so nothing was recorded and a session uses the project that configuration names
+auth-google-own-failed-no-code =
+    the browser returned no authorization code, so the sign-in stopped and nothing was stored; run bravebot auth login google to try again
+auth-google-own-failed-exchange = the sign-in could not be completed: { $reason }; nothing was stored
+auth-google-own-failed-no-scope =
+    the sign-in did not allow the Vertex AI scope, so nothing was stored; run bravebot auth login google and allow it
+auth-google-own-failed-no-refresh-token =
+    Google returned no refresh token, so the sign-in could not be renewed and nothing was stored; run bravebot auth login google to try again
+auth-google-own-failed-clock =
+    the clock of this computer is set before 1970, so the sign-in cannot tell when the access token expires and nothing was stored; set the clock, then run bravebot auth login google to try again
+# The detail is a path and what the operating system said about it.
+google-account-nowhere = there is nowhere to keep a Google sign-in: { $detail }
+google-account-unusable =
+    the stored Google sign-in could not be read: { $detail }; run bravebot auth login google to sign in again, or bravebot auth logout google to forget it
+google-account-malformed =
+    the stored Google sign-in is unusable: { $defect }; run bravebot auth login google to sign in again, or bravebot auth logout google to forget it
+google-account-unwritable = the Google sign-in could not be stored: { $detail }; nothing was changed
+google-account-forgotten =
+    forgot the stored Google sign-in and the OAuth client kept with it. This removes the copy kept here and ends nothing at Google
 auth-which-way = Which one? Type its number or its name, or nothing to stop:
 # Said where the answer to auth-which-way names none of the ways listed.
 auth-not-a-listed-way = { $answer } is not one of the ways listed
@@ -1380,6 +1481,25 @@ auth-logout-bedrock =
     bravebot keeps no AWS session of its own: the AWS CLI keeps it, and aws sso logout ends it
 auth-logout-import =
     an import keeps no credential of its own: it wrote entries to the settings file, and removing them there undoes it
+# Said by bravebot auth logout google. Each says that the Google Cloud CLI's own sign-in is not ended here.
+auth-logout-google-removed =
+    { $file } no longer names a google-vertex project, so sessions stop using the Google Cloud CLI's access token; the CLI's sign-in still works until it is ended with gcloud auth application-default revoke
+auth-logout-google-nothing =
+    no google-vertex block that bravebot auth login google recorded is there, so nothing was removed; the Google Cloud CLI's sign-in is not ended here, and gcloud auth application-default revoke ends it
+auth-logout-google-not-ours =
+    the google-vertex block in { $file } is not the one bravebot auth login google writes, so it was left as it is; the Google Cloud CLI's sign-in is not ended here, and gcloud auth application-default revoke ends it
+auth-logout-google-key-stored =
+    a key is stored for google-vertex and the block is where a session sends it, so the block was left as it is; bravebot auth logout gateway google-vertex forgets the key
+# Asked after the block is dealt with, at a terminal only. The credentials are the Application Default
+# Credentials the Google Cloud CLI keeps, which other programs on the machine read too.
+auth-logout-google-revoke-question =
+    End the Google Cloud CLI's sign-in as well? Every program on this machine that uses its Application Default Credentials stops working until gcloud auth application-default login is run again.
+auth-logout-google-revoked =
+    the Google Cloud CLI's Application Default Credentials were revoked; bravebot auth login google signs in again
+auth-logout-google-revoke-declined =
+    the Google Cloud CLI's sign-in was left in place
+auth-logout-google-revoke-failed =
+    gcloud auth application-default revoke did not complete, so the Google Cloud CLI's sign-in may still be in place; run bravebot auth status google to check
 # The id is the word typed after gateway. The word after it is not repeated, because it is most
 # likely the key.
 auth-gateway-key-argument =
@@ -1410,6 +1530,22 @@ auth-gateways-heading-managed =
     The gateways { $path } names for every user of this machine, which are the only ones a key can be stored for:
 # Beside a gateway in the list under auth-gateways-heading.
 auth-gateway-key-stored = a key stored
+# The name Google gives the service the google-vertex id reaches, which a person looking for Gemini
+# knows it by. Said beside the id.
+auth-service-google-vertex = Gemini on Google Vertex AI
+# Asked once google-vertex is picked and no provider block names it. Answering nothing is Vertex AI
+# express mode, which a key alone reaches.
+auth-vertex-project-question = Google Cloud project to use, or nothing for express mode, which needs only a key:
+# Asked only where a project was given. Answering nothing is the global location.
+auth-vertex-location-question = Location, such as us-central1, or nothing for global:
+# Said where the project typed is not one a Vertex AI endpoint can be built from. The value is not
+# repeated: it is free text.
+auth-vertex-project-refused =
+    that is not a Google Cloud project id: it holds letters, digits, _, ., : and -, and starts with a letter or a digit; nothing was stored
+# Said where the location typed is not one a Vertex AI host can be built from. The value is not
+# repeated: it is free text.
+auth-vertex-location-refused =
+    that is not a location: it holds lowercase letters, digits and -; nothing was stored
 auth-which-gateway = Which one? Type its number or its id, or nothing to stop:
 auth-not-a-listed-gateway = { $answer } is not one of the gateways listed
 auth-gateway-key-held = A key is already stored for { $id }.
@@ -1429,6 +1565,11 @@ auth-gateway-stored =
 # The file is the person's own settings file, and the host is the one compiled in for the id.
 auth-gateway-recorded =
     { $file } names { $id } under provider now, so sessions started from now on send the key stored for it to { $host }
+# Said once the key is stored for a service only the environment names: no provider block is recorded,
+# because one would replace what the environment configures. The variable is the one the service
+# reads its key from, which a session reads before a stored key.
+auth-gateway-stored-from-environment =
+    the key for { $id } is stored in { $path }. No provider block names { $id }; the environment configures it, and a session reads { $variable } before the stored key, so it sends the stored key to { $host } only while { $variable } is not exported and { $project } or the env block of settings names the service
 # Said where no provider block named the id, once its key is stored and the block recorded.
 auth-gateway-stored-and-recorded =
     the key for { $id } is stored in { $path }, and { $file } names { $id } under provider now, so sessions started from now on send it to { $host }
@@ -1467,14 +1608,15 @@ auth-status-not-all-usable = a sign-in asked about is not usable
 auth-status-brave-held = a premium key is stored and is sent to Brave's premium service alone
 auth-status-brave-none = no premium key is stored; run bravebot auth login brave
 auth-status-brave-nowhere = this machine has nowhere to keep a key, so none is stored
-auth-status-import = bravebot auth login import writes settings and keeps no sign-in of its own, so there is nothing to ask about: name brave, bedrock, gateway, chatgpt or xai
+auth-status-import = bravebot auth login import writes settings and keeps no sign-in of its own, so there is nothing to ask about: name brave, bedrock, gateway, chatgpt, xai or google
 # Said of a gateway when no key is stored for any service and no provider block names a gateway.
 auth-status-gateway-none = no gateway key is stored; run bravebot auth login gateway
 # The file the block's `options.keyFile` names gives no key. A stored key is read before the file, so
 # storing one makes the gateway usable. The path is not said.
 auth-status-gateway-key-file-unusable =
     the file options.keyFile names { $reason }; fix it, or run bravebot auth login gateway { $id }, since a stored key is read before the file
-# The id is a service bravebot knows that no provider block names, so no session sends a key to it.
+# The id is a service bravebot knows, or google-vertex, that no provider block names, so no session sends
+# a key to it; or a google-vertex express block that has no key stored for it.
 auth-status-gateway-none-stored = no key is stored for { $id }; run bravebot auth login gateway { $id }
 auth-status-gateway-unrecorded =
     a key is stored for { $id } and no provider block names it, so no session sends it; run bravebot auth login gateway { $id } to record the block
@@ -1495,6 +1637,13 @@ auth-status-bedrock-lapsed = the AWS session has lapsed: run `bravebot auth logi
 auth-status-bedrock-no-profile = the AWS CLI has no profile by this name: name one it has in settings
 auth-status-bedrock-no-cli = the AWS CLI is not installed, and Bedrock credentials come from it
 auth-status-bedrock-undecodable = the AWS CLI answered with something that is not a credential
+# Said of the Google Cloud CLI's sign-in. Fixed sentences: the CLI's own text can name an account or a
+# path, so none of it is copied.
+auth-status-google-good = the Google Cloud CLI gives an access token, which a session sends to the Vertex AI host of the project google-vertex names and to no other host
+auth-status-google-no-project = no google-vertex block names a project for the Google Cloud CLI to sign in to; run bravebot auth login google
+auth-status-google-lapsed = the Google Cloud CLI gives no access token; run bravebot auth login google
+auth-status-google-no-cli = the Google Cloud CLI (gcloud) is not installed, and the access token for the project comes from it
+auth-status-google-timed-out = the Google Cloud CLI did not answer in time
 
 
 ## Signing in with a ChatGPT account
@@ -1615,6 +1764,9 @@ xai-needs-a-terminal =
 xai-name-is-a-gateway =
     a provider block named xai is a gateway, and one name cannot select two services: rename the block, then run bravebot auth login xai again
 xai-held-unusable = a stored sign-in cannot be read
+# Said on the Google line of the list where google-account.json cannot be read, which a turn does not fall back
+# from to the Google Cloud CLI.
+google-held-unusable = a stored sign-in cannot be read
 # Said in four lines as the code arrives: this, the address, the code and the wait. The address and the
 # code are the ones xAI's reply gave, shown only where they are printable and the address is https.
 xai-open-this = Open this address on any device to sign in to xAI:
@@ -1737,6 +1889,14 @@ mcp-dir-not-text = { $path } cannot be written into mcp.json, which holds text
 mcp-dir-in-a-repository =
     { $path } is in the git repository at { $repository }, and a server may write its directory,
     where git finds commands to run: give it a directory outside any repository
+# The directory a server was declared in is judged where it leads, and is the place it is started in.
+servers-directory-not-found = { $path } is not a directory that exists now
+servers-directory-linked =
+    { $path } leads to { $resolved }, and a server is given the place itself: declare { $resolved } instead
+servers-directory-credentials =
+    { $path } is in { $location }, where credentials are kept, and a server may write its directory: give it a directory elsewhere
+servers-directory-moved =
+    { $path } is not the directory it was when it was checked: a link may have been put in its place
 mcp-not-added = { $alias } was not declared: { $problem }
 mcp-not-declared = no MCP server is declared as { $alias }
 # What is wrong with a declaration, from a flag or from mcp.json. None of these repeats a value: the
@@ -2023,6 +2183,11 @@ servers-prompts-refused = { $count ->
 # person reading it cannot write the file that refused, so the file is the only actionable thing in
 # it, and a refusal at the moment of the request says nothing about where to look.
 managed-model-refused = no request is made for { $model }: { $reason }
+# The model in force, or a model a flag names, is written for a service bravebot knows and no
+# `provider` block has that id, so Brave's endpoint is not asked for it (BACKEND-3). The model is
+# from the person's own settings or command line.
+model-service-unconfigured =
+    no request is made for { $model }: no provider block named { $id } is configured. Add one under "provider" in ~/.bravebot/settings.json (https://github.com/brave/bravebot/blob/main/docs/getting-started.md#choosing-a-model-service), or run `bravebot doctor` to see the configuration.
 managed-model-not-allowed =
     { $path }, which this machine's administrator manages, allows only the models its models.allow
     names
@@ -2055,6 +2220,79 @@ delegate-rounds-narration = { $rounds ->
     [one] that is { $rounds } round of tool calls without an answer, so this turn has to finish with what it has
    *[other] that is { $rounds } rounds of tool calls without an answer, so this turn has to finish with what it has
     }
+
+# The note a person reads under a delegate that ended without handing a report back. The first
+# four say how it ended: the closed name of the failure (`why`, such as `unavailable`, which is
+# an identifier and stays as written), which part of the request ended where that is known, a stop
+# a person asked for, and a run that left no record of how it ended.
+delegate-unfinished = the delegate could not finish
+delegate-unfinished-why = the delegate could not finish ({ $why })
+delegate-unfinished-why-cause = the delegate could not finish ({ $why }: { $cause })
+delegate-stopped = the delegate was stopped
+
+# Which part of a request ended, said after the failure's name in the note above.
+delegate-cause-connection = the connection failed
+delegate-cause-begin = the reply did not begin
+delegate-cause-idle-gap = the reply went quiet
+
+# Added to the note above where the delegate had made as many rounds as its limit allowed. `note`
+# is the note above and `rounds` is the limit, a count of rounds.
+delegate-unfinished-at-limit = { $rounds ->
+    [one] { $note }, having spent its limit of { $rounds } round
+   *[other] { $note }, having spent its limit of { $rounds } rounds
+    }
+
+# The rest of what the person reads under a delegate that has ended, whether or not it handed a
+# report back. The first three say how a delegate that answered ended, from the kind of delegate
+# (`kind`, such as `reader`, which is an identifier and stays as written) and the rounds it made.
+delegate-answered-stopped = { $rounds ->
+    [one] the person stopped a { $kind } delegate after { $rounds } round and it answered with what it had
+   *[other] the person stopped a { $kind } delegate after { $rounds } rounds and it answered with what it had
+    }
+delegate-answered-at-limit = { $rounds ->
+    [one] a { $kind } delegate reached its limit of { $rounds } round and answered with what it had, so it may not be finished
+   *[other] a { $kind } delegate reached its limit of { $rounds } rounds and answered with what it had, so it may not be finished
+    }
+delegate-answered = { $rounds ->
+    [one] a { $kind } delegate answered after { $rounds } round
+   *[other] a { $kind } delegate answered after { $rounds } rounds
+    }
+
+# Added to the note where the delegate spent the token budget its definition or the call set. The
+# first is for a delegate that answered, the second for one that did not. The figure is a count of
+# tokens.
+delegate-budget-answered = it spent its budget of { $budget } tokens, so it may not be finished
+delegate-budget-spent = having spent its budget of { $budget } tokens
+
+# What the delegate did. `commands` and `writes` are the two counts below, `place` is one of the
+# two places after them, and `work` in the last is the sentence made of those, to which the number
+# of writes that landed in the session's own directory is added.
+delegate-work = it ran { $commands } and made { $writes } { $place }
+delegate-work-commands = { $count ->
+    [one] { $count } command
+   *[other] { $count } commands
+    }
+delegate-work-writes = { $count ->
+    [one] { $count } write
+   *[other] { $count } writes
+    }
+delegate-work-in-checkout = in its own checkout
+delegate-work-in-project = in the project
+delegate-work-and-session = { $work } and { $session } in the session directory
+
+# What the note says of the checkout a delegate worked in once it ended. The size is a number of
+# kilobytes, megabytes or gigabytes, and is a lower bound in the partial one.
+delegate-checkout-removed-mark = its checkout was removed
+delegate-checkout-kept-mark = its checkout { $id } was kept
+delegate-checkout-kept-size-mark = its checkout { $id } was kept, taking { $size } on disk
+delegate-checkout-kept-size-partial-mark =
+    its checkout { $id } was kept, taking at least { $size } on disk
+delegate-checkout-stuck-mark = its checkout could not be removed
+
+# How the parts of the note are joined: a clause after the note, and a part after what the note
+# already says. Each language writes its own punctuation and spacing.
+delegate-note-comma = { $note }, { $clause }
+delegate-note-semicolon = { $note }; { $clause }
 
 ## The tools an MCP server offers, read by the person before any of them is offered to the model
 
@@ -2203,6 +2441,9 @@ plugin-disabled = Turned { $name } off
 plugin-not-a-name = { $name } is not the name of a plugin
 plugin-not-installed = No plugin named { $name } is installed
 plugin-manage-failed = { $name } could not be changed
+plugin-manage-not-writable = Plugins cannot be changed while nothing is being written
+desktop-plugin-add-not-absolute = Nothing was installed from { $path }: choose the plugin's folder, or type its full path
+desktop-plugin-job-running = A plugin is already being added or updated
 plugin-install-title = Install plugin
 plugin-install-name = Name
 plugin-install-version = Version
@@ -2281,6 +2522,13 @@ plugin-hook-plugin = Plugin
 plugin-hook-moment = Moment
 plugin-hook-argv = Starts, one word to a row
 plugin-hook-explained = This hook starts a program the plugin carries, with your own access, each time that moment comes in a session. It has not been answered about yet.
+# Said above the question about a plugin's hook, in a session in lines and in the full-screen
+# interface, where some characters in the plugin's name or in the words of its argv draw as
+# nothing. The name and the words are written out below, and the hook starts with them as they are.
+plugin-hook-hidden-characters = { $count ->
+    [one] 1 character in this plugin's name or hook words draws as nothing. It is written out below as ‹U+XXXX›, and a tag character also as the letter it stands for. The hook starts with it as it is.
+   *[other] { $count } characters in this plugin's name or hook words draw as nothing. Each is written out below as ‹U+XXXX›, and a tag character also as the letter it stands for. The hook starts with them as they are.
+    }
 plugin-hook-recorded = A yes is written to { $file }, so it is not asked again for this exact hook and plugin files. A no is not written, and the question comes again in a later session.
 plugin-hook-session-only = A yes is not written anywhere and lasts until this session ends.
 plugin-hook-yes = Yes, run it
@@ -2510,6 +2758,14 @@ effort-hint-max = the most thinking, cost aside
 # names are the words the setting is spelled with, so they are not translated; only what each one is for is.
 config-picker-title = settings
 config-picker-keys = ↑↓ choose  ·  Enter select  ·  Esc keep current
+# The /sandbox panel. The mode names are the words /sandbox takes, so they are not translated; only
+# what each one is for is.
+sandbox-picker-title = sandbox mode
+sandbox-picker-keys = ↑↓ choose  ·  Enter select  ·  Esc keep current
+sandbox-hint-strict = the machine is not read; the session's directories are written
+sandbox-hint-read-only = the machine is read; nothing is written
+sandbox-hint-workspace-write = the machine is read; the session's directories are written
+sandbox-hint-off = no confinement: programs run with your own access
 config-editing-hint-ordinary = arrows and the readline chords
 config-editing-hint-vi = modal editing, with hjkl and the operators
 # Choosing which sections the info panel draws. The names of the sections are the panel's headings.
@@ -2712,6 +2968,8 @@ run-confined-machine-git = it can read this machine except the places that hold 
 run-carries-known-hosts = { $program } also adds to your ssh known hosts and can reach your ssh agent
 run-carries-toolchain = { $program } also reaches the install and the cache of the { $toolchain } toolchain
 run-carries-loopback = { $program } can also listen on, and connect to, ports of this machine
+run-carries-loopback-listen = { $program } can also listen on ports of this machine
+run-carries-loopback-nothing = { $program } gains nothing from this request on this platform
 run-carries-ssh-key = the planner asked that you choose again which ssh key { $program } offers first, where more than one could be offered, and nothing more is lent
 run-carries-remote = { $program } also reads your git and gh logins, your ssh configuration and public keys, never a private key, and adds to your ssh known hosts
 run-carries-aws = { $program } also reads your aws credentials in ~/.aws
@@ -2815,8 +3073,11 @@ run-remember-every-session = every session started in this directory reads it, n
 # Said only for a line the program's table lists, under the record's own rows. The name under the
 # first row is the scope in words, and the two rows after it say what it covers and what stays fixed.
 run-remember-scope-explained = s: stop asking about this, in this directory, from now on:
-run-remember-scope-read-covers = it covers viewing a pull request or an issue and reading a pull request's diff and checks, each with any number
-run-remember-scope-read-fixed = everything else is still asked about: another repository, another flag, and anything that writes
+run-remember-scope-read-covers = it covers viewing and listing pull requests and issues, reading a pull request's diff, checks, files, reviews, comments and review threads and an issue's comments, each with any number, and the options --json, --limit, --state, --comments, --label and --author in any order; a --label or --author name stops being covered once the model has read anything private
+run-remember-scope-runs-covers = it covers listing the repository's workflow runs, releases and labels, and viewing a run and its failed steps' log, with the options --json, --limit, --status and --branch in any order; a --branch name stops being covered once the model has read anything private
+run-remember-scope-triage-covers = it covers closing and reopening a pull request or an issue, with any number
+run-remember-scope-read-fixed = everything else is still asked about: another repository, any other option such as --jq, --search or --web, and anything that writes
+run-remember-scope-triage-fixed = everything else is still asked about: another repository, any other option, commenting, reviewing, editing and merging
 run-remember-scope-one-entry = it is saved as one entry in the same file, and deleting that line takes all of it back
 # Said where the person has already answered a prompt for this binary under other arguments, which
 # is the only thing a prompt can establish about a line that will be asked about however it is
@@ -2830,6 +3091,8 @@ run-yes = run it
 run-always = always this session
 run-remember = remember it
 run-remember-scope-read-pull-requests-and-issues = read pull requests and issues in { $repository }
+run-remember-scope-read-runs-and-releases = read runs and releases in { $repository }
+run-remember-scope-triage-pull-requests-and-issues = close and reopen pull requests and issues in { $repository }
 run-no = don't
 # Said above the keys while a row of the plan has not been on the screen. It counts rows, which is
 # what the arrows move by, and the count comes first so a narrow box does not cut it off.
@@ -3157,6 +3420,8 @@ status-confinement = Confinement
 status-confinement-nothing-confined = this session confines nothing
 # Where the session started MCP servers, the level is in force over them and over nothing else.
 status-confinement-servers = this session confines the MCP servers it started, and nothing else it runs
+# The mode and what chose it: the flag, the file or `/sandbox`, which no other row says.
+status-sandbox-mode = Sandbox mode
 status-mcp-servers = MCP servers
 status-mcp-servers-none = none
 # How one started server's tools stand. A list nobody has read yet is put to the person at the
@@ -3277,7 +3542,10 @@ status-time-stalled = waiting on you
 # only. Counted apart from the tool figure so a slow tool and a queue for the boundary are not the
 # same number.
 status-time-file-wait = waiting on file access
-status-time-overhead = unaccounted for
+# The remainder, with its share of the whole so the reader need not divide it. A turn that
+# delegated reads delegate work that was not a model request here, so a large share is a reason to
+# look at what the delegates ran.
+status-time-overhead = unaccounted for, { $percent }% of the time
 # How much of the last turn's prompt the service did not have to read. Two figures because they are
 # priced differently: a read is a fraction of what a fresh token costs and a write is above it, so a
 # breakpoint on a prefix nothing reads back is a loss that only the second figure shows.
@@ -3292,7 +3560,7 @@ status-cache-written = written to it for the next turn
 status-cache-lifetime = lifetime asked of the service
 status-cache-lifetime-five-minutes = 5 minutes
 status-cache-lifetime-one-hour = 1 hour
-status-cache-lifetime-service-default = none, the service's own
+status-cache-lifetime-service-default = 1 hour for the tools and system prompt, the service's own for the conversation
 # Shown in place of the figures when the model has refused the cache breakpoints on two requests, so
 # that requests to it carry none and the whole prompt is read at the full rate every turn. Nothing
 # else says so: a prompt that is not cached draws no figure.
@@ -3311,6 +3579,8 @@ status-trusted-commands = Trusted commands
 status-trusted-commands-note = run unasked, and their output is trusted
 status-command-in = in { $directory }
 scope-read-pull-requests-and-issues = Read pull requests and issues in { $repository }
+scope-read-runs-and-releases = Read runs and releases in { $repository }
+scope-triage-pull-requests-and-issues = Close and reopen pull requests and issues in { $repository }
 status-remembered = Remembered lines
 status-remembered-note = run unasked in this directory, and their output stays quarantined
 status-remembered-this-session = remembered in this session
@@ -3461,6 +3731,9 @@ turn-cancelled = turn { $turn } cancelled
 ## Picking up a session that ran somewhere, or on something, else
 
 session-reopen-failed = could not reopen { $directory }: { $problem }
+# The reason given when a name a session added now leads to a different directory than the one it
+# added, or the record holds no identity to compare. The directory is not opened and gets no row.
+session-reopen-not-the-recorded-directory = it no longer leads to the directory this session added, so it was not opened
 session-checkout-not-restored =
     { $count ->
         [one] checkout { $ids } was kept by this session but is not where it was made, so it is not listed
@@ -3721,7 +3994,9 @@ open-takes =
     opens one, and /open edit <number> or /open edit <path> opens a file in your editor
 # The info panel's section headings.
 panel-session = Session
+panel-worktree = Worktree
 panel-model = Model
+panel-sandbox = Sandbox
 panel-goal = Goal
 panel-goal-paused = paused
 panel-context = Context
@@ -3795,6 +4070,10 @@ open-loops-jobs = { $count ->
     [one] { $count } job running
    *[other] { $count } jobs running
     }
+# The same counts as one sentence, which the desktop window shows above a resumed session's
+# transcript (OPEN-6). The planner's kinds come first with no owner named, then the person's.
+open-loops-left-open = Left open from earlier: { $groups }.
+open-loops-left-open-person = { $items }, for you to act on
 # What /unfinished says, to the person only (OPEN-5).
 unfinished-nothing = nothing is open
 unfinished-unbuilt = changes not built, in the files written since the last command:
@@ -3963,7 +4242,7 @@ command-language = Choose the interface language for the next start, or drop the
 command-crash-reports = Say whether crash reports are on and why, or switch them for the next start
 command-add-dir = Open another directory and trust it for this session, or close one
 command-reach = Remember a directory or credential for a command, or list and remove them
-command-sandbox = Show the sandbox mode, or change it
+command-sandbox = Choose the sandbox mode from a list, or name one to change it
 command-cd = Work in another directory from now on, and trust it for this session
 command-rename = Call this conversation something else
 command-note = Note something on this session's record, without putting it in the conversation
@@ -4248,8 +4527,12 @@ session-cd-needs-a-path = /cd needs a directory, as in /cd ~/projects/other
 session-directory-changed = now working in { $directory }, and trusting it for this session
 # The mode the person was in, taken away by a settings layer of the directory they moved into.
 session-bypass-made-unreachable = permissions.bypassUnreachable is set here, so bypassing is off and the session is asking again
+# Said when /sandbox moved away from off while the session was accepting runs, which answers only
+# lines the sandbox does not confine.
+session-accept-runs-left-for-the-sandbox = programs are confined again, so the session stopped accepting runs and is asking again
 session-bg-auto = /bg is refused in auto, because a session nobody is watching has no one to put a question to when the classifier does not allow it. Switch to another mode first, or use a one-shot run.
 session-bg-bypass = /bg is refused in bypass, because a session nobody is watching does not run in a mode that answers every question. Switch to another mode first, or use a one-shot run.
+session-bg-accept-runs = /bg is refused while accepting runs, because nobody would see the commands a session nobody is watching ran without asking. Switch to another mode first, or use a one-shot run.
 session-bg-option-lost = /bg is refused because this session was started with { $flag }, which a background session does not receive. Start a session without that option to use /bg.
 session-bg-sandbox-moved = /bg is refused because /sandbox moved this session to { $mode }, and a background session starts in { $settled }. Run /sandbox { $settled } first to use /bg.
 session-bg-keeps-nothing-running = /bg is refused while a loop, a goal or a watch is running, because the background session would not run it. Stop it first.
@@ -4380,6 +4663,8 @@ session-advisor-none = no advisor; try /advisor followed by a model name
 session-advisor-dropped = advisor dropped
 session-advisor-dropped-setting-remains = advisor dropped; the advisorModel setting still names { $model }
 session-advisor-nothing-serves = nothing is configured to answer { $model }, so it cannot advise
+# The advisor named for a service bravebot knows, where no `provider` block has that id.
+session-advisor-unconfigured = no provider block named { $id } is configured, so { $model } cannot advise. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
 session-advisor-needs-sign-in = { $model } needs a sign-in first, so it cannot advise
 session-style-set = answering in the { $style } style from the next turn
 session-style-in-force = style: { $style }; available: { $styles }
@@ -4467,6 +4752,11 @@ crash-reports-notice =
     operating system and the line of bravebot's source that failed, and never your prompts, files
     or keys. To turn this off, run /crash-reports off, set crashReports to false in your settings
     file, or set BRAVEBOT_CRASH_REPORTS=0.
+# The descriptions an editor shows beside the two commands the agent advertises when
+# `acp.slashCommands` is on (ACP-13). The command names are not words and are not here.
+acp-command-compact = shortens the conversation
+acp-command-compact-hint = what to keep in focus (optional)
+acp-command-status = shows the session status
 # Said once, before the first usage ping is sent: on the startup screen, or on standard error for a
 # run without one. The command, the key and the variable are the ways of turning it off, and are not a
 # translator's to reword.
@@ -4545,16 +4835,45 @@ failure-conceded-ceiling = the assumed reply limit (BRAVEBOT_OUTPUT_BUDGET)
 failure-conceded-arguments = streamed tool arguments
 failure-conceded-thinking = shown thinking
 failure-transport = the request did not get through
+# A transport failure by which part of the request it ended (BACKEND-37). Chosen from the kind of
+# error the transport raised, never from its text. The gap is the figure in force for the backend:
+# the one the person stated, or the default.
+failure-transport-connection = the request could not connect
+failure-transport-begin = the reply did not begin within the time it was given
+failure-transport-idle-milliseconds = the reply went quiet for longer than the { $milliseconds } millisecond gap allowed
+failure-transport-idle-seconds = the reply went quiet for longer than the { $seconds } second gap allowed
+failure-transport-idle-minutes = the reply went quiet for longer than the { $minutes } minute gap allowed
+# Said last after a transport failure, naming the settings that change it. The first two are for a
+# request to a provider entry, the last two for an AWS account reached through the tier variables,
+# which has no setting for the window a failed connection is tried again in. The setting names are
+# not a translator's to reword.
+failure-transport-connection-entry-next = Raise `retryWindowMs` or `maxRetries` in the options of this provider entry to keep trying a failed connection for longer
+failure-transport-idle-entry-next = Raise `idleTimeoutMs` in the options of this provider entry to wait longer on a quiet reply, or `maxRetries` to send the request again more times
+failure-transport-connection-variable-next = Raise `BRAVEBOT_BEDROCK_MAX_RETRIES` to try a failed connection more times
+failure-transport-idle-variable-next = Raise `BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS` to wait longer on a quiet reply, or `BRAVEBOT_BEDROCK_MAX_RETRIES` to send the request again more times
+# The same two, for a reply that went quiet on a request the client never sends again, so no retry
+# count changes it and only the gap is named.
+failure-transport-idle-entry-gap-next = Raise `idleTimeoutMs` in the options of this provider entry to wait longer on a quiet reply. This request is not sent again, so the retry count does not change it
+failure-transport-idle-variable-gap-next = Raise `BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS` to wait longer on a quiet reply. This request is not sent again, so the retry count does not change it
+# Said last after a transport failure. What the turn did stays in the conversation and nothing carries
+# the turn on, so the next message the person sends starts from there (TURN-13).
+failure-transport-continue = A new message continues from what was already done
 failure-incomplete = the reply stopped before it was finished
 failure-undecodable = the reply could not be read
 # A failure the service reported that this build has no name for (BACKEND-37). Said with the next
 # step of failure-refused-next, and holds nothing the service wrote.
 failure-unrecognised = the service answered with a failure this build does not recognise
-failure-too-long = the model reached its output limit
-failure-too-long-at = the model reached its output limit of { $tokens } tokens, which BRAVEBOT_OUTPUT_BUDGET raises
-failure-too-long-in-call = the model reached its output limit of { $tokens } tokens, which BRAVEBOT_OUTPUT_BUDGET raises, part way through a call to { $tool }, so the call was not made
-failure-too-long-in-a-call = the model reached its output limit of { $tokens } tokens, which BRAVEBOT_OUTPUT_BUDGET raises, part way through a tool call, so the call was not made
-failure-too-long-thinking = the model reached its output limit of { $tokens } tokens, which BRAVEBOT_OUTPUT_BUDGET raises, while it was still thinking
+# A reply that spent its output ceiling (BACKEND-37, BACKEND-42). Each line says the limit is on one
+# reply and not on the context window, since a person who reads it as the context filling up expects
+# compaction to have prevented it.
+failure-too-long = the model reached its output limit, which `BRAVEBOT_OUTPUT_BUDGET` raises; the limit is on one reply and not on the context window, so compaction does not change it
+failure-too-long-at = the model reached its output limit of { $tokens } tokens, which `BRAVEBOT_OUTPUT_BUDGET` raises; the limit is on one reply and not on the context window, so compaction does not change it
+failure-too-long-in-call = the model reached its output limit of { $tokens } tokens, which `BRAVEBOT_OUTPUT_BUDGET` raises, part way through a call to { $tool }, so the call was not made; the limit is on one reply and not on the context window, so compaction does not change it
+failure-too-long-in-a-call = the model reached its output limit of { $tokens } tokens, which `BRAVEBOT_OUTPUT_BUDGET` raises, part way through a tool call, so the call was not made; the limit is on one reply and not on the context window, so compaction does not change it
+failure-too-long-thinking = the model reached its output limit of { $tokens } tokens, which `BRAVEBOT_OUTPUT_BUDGET` raises, while it was still thinking; the limit is on one reply and not on the context window, so compaction does not change it
+# Said last after a too-long failure, in the terminal and in the desktop window. The setting name
+# in the lines above is not a translator's to reword.
+failure-too-long-next = Ask for the work in smaller parts, or raise the limit in the env block of ~/.bravebot/settings.json
 failure-unconfigured = nothing here was configured to send the request
 failure-blocked = a gate here would not let the request out
 failure-workspace = the workspace could not be used
@@ -4566,6 +4885,9 @@ failure-with-attempts = { $what }, after { $attempts } attempts
 # Said after the status and the count of an unauthorized failure, so the commands come last. The
 # first is for every credential but the premium key, and the second for a request that carried it.
 failure-with-next = { $what }. { $next }
+# The same steps joined into one sentence, for the desktop window's error card, which says a failure
+# in one sentence. The step begins in lower case here.
+failure-with-next-in-one = { $what }; { $next }
 failure-unauthorized-next = Run `bravebot auth status` to see the sign-in or key in use, and `bravebot doctor` to see the endpoint
 failure-premium-key-next = Run `bravebot auth login brave` to replace the premium key, or `bravebot auth logout brave` to send requests to the free endpoint instead. `bravebot auth status` shows the key in use
 # Said last after a rate limit. The first is for a request to a provider entry, which can state
@@ -4731,6 +5053,9 @@ desktop-accounts-key-brave-unreadable = The stored premium key could not be read
 desktop-accounts-key-misconfigured = The settings could not be read, so no key can be stored.
 desktop-accounts-key-not-offered = These settings offer no gateway by this name to store a key for.
 desktop-accounts-key-cannot-record = A key for this service is sent only once your settings name it, and they cannot be changed to name it, so no key was asked for.
+# Said of Google Vertex AI where no settings entry names it: its entry states a project and a location,
+# which this window does not ask for.
+desktop-accounts-key-needs-project = A key for Google Vertex AI is stored with the project and location it is used with, which this window does not ask for. Run bravebot auth login gateway google-vertex in a terminal, so no key was asked for.
 desktop-accounts-key-empty = No key was typed, so nothing was stored.
 desktop-accounts-key-stored-already = A key is stored already, so it was left as it is.
 desktop-accounts-key-not-stored = The key could not be stored on this computer.
@@ -4819,6 +5144,43 @@ after-hint-next = sending in { $next }
 after-delay-raised = the delay was raised to { $delay }, which is as short as /after goes
 after-delay-capped = the delay was capped at { $delay }, which is as long as /after waits
 
+# The same answers as the desktop window draws them: rows of the transcript, in sentence case, and
+# naming the window's own controls. There, a turn is stopped with Stop, and a session ends when its
+# chat is closed.
+desktop-loop-needs-a-prompt =
+    /loop needs something to repeat, as in /loop 5m check the deploy, or /loop watch the build to
+    let each turn say when to run again.
+desktop-loop-started-every =
+    Loop { $number } repeats every { $every }. /loop stop { $number } ends it, and so does Stop or closing the chat.
+desktop-loop-started-self-paced =
+    Loop { $number } repeats at a pace each turn sets. /loop stop { $number } ends it, and so does Stop or closing the chat.
+desktop-loop-active = Loop { $number }: { $pace } · { $when } · { $prompt }
+desktop-after-active = Loop { $number }: sent once · { $when } · { $prompt }
+desktop-loop-ends-with =
+    /loop stop <number> ends one, /loop stop alone ends the only one, and Stop or closing the chat ends them all.
+desktop-loop-none =
+    Nothing is repeating. /loop 5m check the deploy sends a line every five minutes, /loop watch the
+    build lets each turn say when to run again, and /loop stop <number> ends one of them.
+desktop-loop-interval-raised = The interval was raised to { $every }, which is as fast as a loop goes.
+desktop-loop-interval-capped = The interval was capped at { $every }, which is as long as a loop lives.
+desktop-loop-full = { $count } loops are already running, which is as many as a session holds. Type /loop stop <number> to end one.
+# `which` is every stop that would work, as in "/loop stop 1 or /loop stop 2".
+desktop-loop-stop-which = { $count ->
+    [2] Two loops are running. Type { $which } to end one, or /loop to list them.
+    [3] Three loops are running. Type { $which } to end one, or /loop to list them.
+    [4] Four loops are running. Type { $which } to end one, or /loop to list them.
+    [5] Five loops are running. Type { $which } to end one, or /loop to list them.
+   *[other] { $count } loops are running. Type { $which } to end one, or /loop to list them.
+    }
+desktop-loop-stop-or = { $some } or { $last }
+desktop-loop-no-such = No loop is numbered { $number }. Type /loop to list what is running.
+desktop-loop-stopped-numbered = Loop { $number } stopped.
+desktop-after-needs-a-delay = /after needs a delay and something to send, as in /after 5m check the deploy.
+desktop-after-started =
+    Sending once in { $delay } as loop { $number }. /loop stop { $number } cancels it, and so does Stop or closing the chat.
+desktop-after-delay-raised = The delay was raised to { $delay }, which is as short as /after goes.
+desktop-after-delay-capped = The delay was capped at { $delay }, which is as long as /after waits.
+
 
 ## Working towards a condition
 
@@ -4861,6 +5223,55 @@ goal-failed = the goal could not be checked ({ $problem }), so it is cleared
 goal-ended-unexpectedly = the goal check ended unexpectedly
 goal-replaces-loop =
     the loop that was running has been stopped: a session works towards one thing at a time
+
+
+## What the desktop window says of /goal
+
+desktop-goal-set =
+    Working towards: { $condition }. Nothing runs until you send something. From then on each turn
+    is judged against it, and /goal clear takes it off.
+desktop-goal-replaced = The goal that was set has been replaced.
+desktop-goal-replaces-watches =
+    The watches that were running have been stopped, because a chat works towards one thing at a
+    time.
+desktop-goal-replaces-loops =
+    Every loop that was running has been stopped, because a chat works towards one thing at a
+    time.
+desktop-loop-replaces-goal =
+    The goal that was set has been cleared, because a chat works towards one thing at a time.
+desktop-goal-cleared = The goal is cleared.
+desktop-goal-paused =
+    The goal is paused. Turns are not judged against it until /goal resume, and /goal clear still
+    takes it off.
+desktop-goal-already-paused = The goal is already paused. /goal resume arms it again.
+desktop-goal-resumed = The goal is resumed. The next turn is judged against it again.
+desktop-goal-not-paused = The goal is not paused.
+desktop-goal-none =
+    No goal is set. /goal <condition> sets one, as in /goal cargo test exits 0, and /goal clear
+    takes it off again.
+desktop-goal-active = Working towards: { $condition }
+desktop-goal-last-check = The last check said: { $reason }
+desktop-goal-usage = It ran for { $elapsed } and the chat spent { $tokens } since it was set.
+desktop-goal-never-checked = Nothing has been judged against it yet.
+desktop-goal-not-met = The goal is not met yet: { $reason }
+desktop-goal-not-met-unsaid = The goal is not met yet, and the check did not say what is missing.
+desktop-goal-met = The goal is met: { $reason }
+desktop-goal-met-unsaid = The goal is met.
+desktop-goal-impossible = The goal cannot be met, so it is cleared: { $reason }
+desktop-goal-unreadable =
+    The check did not answer with a verdict, so there is nothing to act on and the goal is
+    cleared.
+desktop-goal-quarantined =
+    This chat has met untrusted content, so a verdict about it is not something this program may
+    act on. The goal is cleared.
+desktop-goal-spent =
+    The goal has sent the work back { $rounds } times without being met, and has stopped rather
+    than carrying on.
+desktop-goal-stalled =
+    The goal has sent the work back without a turn making a tool call, and has stopped sending it.
+    It is still set, and your next message is judged against it.
+desktop-goal-failed = The goal could not be checked ({ $problem }), so it is cleared.
+desktop-goal-ended-unexpectedly = The goal check ended unexpectedly.
 
 
 ## Being told when a file changes
@@ -4971,6 +5382,10 @@ checkouts-kept = checkout { $id } is kept
 ## The memory each definition keeps
 
 memory-none = no definition loaded here keeps a memory
+# The definitions that keep no memory because the working directory is the home directory or
+# inside it, for the terminal client's /memory. The names are the definitions' own, joined with a
+# comma.
+memory-left-in-home = Definitions that keep no memory because this session's working directory is your home directory, or is ~/.bravebot or inside it: { $names }. Start bravebot in a project directory to give them one
 # The path is where the memory is kept, and is left as it is.
 memory-withheld = { $name }: { $path }, withheld, since the map does not trust that path
 memory-withheld-recorded =
@@ -5346,6 +5761,11 @@ delegate-more-calls = { $count } calls so far
 # The definition's name and the model as its file wrote it, both from a vouched-for file.
 delegate-model-needs-sign-in =
     { $definition } asked for { $model }, which needs a sign-in first, so it did not run
+# A definition naming a model qualified with the id of a service bravebot knows, where no `provider`
+# block has that id. The definition's name, the model as its file wrote it and the id are from the
+# person's own files. Refused before any request, since no configured service serves the name.
+delegate-model-unconfigured =
+    { $definition } asked for { $model }, but no provider block named { $id } is configured, so nothing was sent. Add one under "provider" in ~/.bravebot/settings.json (https://github.com/brave/bravebot/blob/main/docs/getting-started.md#choosing-a-model-service), or run `bravebot doctor` to see the configuration.
 # The endpoint substitutes a model it will not serve rather than refusing. The name it answered
 # with is left out, because a notice is the driver's own words.
 delegate-model-substituted = { $definition } asked for { $model } and was answered by a different model
@@ -5366,6 +5786,10 @@ summary-model-refused =
 # a judge or a summariser answering without the exchange reads as a verdict rather than a failure.
 summary-model-not-served =
     { $model } is set as the summary model and no configured service answers for it, so nothing was sent
+# The same setting naming a model written for a service bravebot knows, where no `provider` block
+# has that id. The model and the id are from the person's own settings.
+summary-model-unconfigured =
+    { $model } is set as the summary model, but no provider block named { $id } is configured, so nothing was sent. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
 # The model `processorModel` or `--processor-model` named, both the person's own. A processor call is
 # refused rather than sent to the turn's model, since the name is a cost boundary.
 processor-model-needs-sign-in =
@@ -5376,6 +5800,9 @@ processor-model-refused =
 # The same name for a model no configured service answers for.
 processor-model-not-served =
     { $model } is set as the processor model and no configured service answers for it, so nothing was sent
+# The same name written for a service bravebot knows, where no `provider` block has that id.
+processor-model-unconfigured =
+    { $model } is set as the processor model, but no provider block named { $id } is configured, so nothing was sent. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
 # The endpoint substitutes a model it will not serve rather than refusing. The name it answered
 # with is left out, because a notice is the driver's own words. The model is the one the person named.
 processor-model-substituted = A processor asked for { $model } and was answered by a different model
@@ -5472,10 +5899,16 @@ delegate-memory-not-kept = { $definition } keeps no memory: its memory line says
 # A definition asked to keep a memory and its name is not one its memory file can be named after.
 # The definition is its file's path.
 delegate-memory-not-a-slug = { $definition } keeps no memory: a definition keeping one needs a name of lowercase letters and digits in runs joined by single hyphens, 64 characters at most
-# A definition asked to keep a memory in a working directory where the memory would fall inside the
-# person's own ~/.bravebot, as it does for a session in the home directory. The definition is its
-# file's path, and ~/.bravebot stays as it is.
-delegate-memory-in-home = { $definition } keeps no memory here: in this directory its memory would be inside ~/.bravebot, which no write can leave untrusted
+# Definitions asked to keep a memory in a working directory where the memory would fall inside the
+# person's own ~/.bravebot, as it does for a session in the home directory or in ~/.bravebot
+# itself. One message for all of them, and $count is how many. The cause is said as the working
+# directory being the home directory or ~/.bravebot or inside it, and the remedy as starting in a
+# project directory.
+delegate-memory-in-home =
+    { $count ->
+        [one] 1 agent definition keeps no memory because this session's working directory is your home directory, or is ~/.bravebot or inside it. Start bravebot in a project directory to give it one
+       *[other] { $count } agent definitions keep no memory because this session's working directory is your home directory, or is ~/.bravebot or inside it. Start bravebot in a project directory to give them one
+    }
 # A definition's isolation line named a value other than checkout or worktree, so the definition
 # loads and its delegate works in the working directory. The definition is its file's path and the
 # value is that file's own words, both from a vouched-for file. "isolation", "checkout" and
@@ -5529,6 +5962,10 @@ skill-person-only-not-a-boolean = { $skill } sets disable-model-invocation to { 
 # put its instructions in front of the planner. Said because nothing else on the screen shows a skill
 # was loaded: no tool call is drawn for it. The skill is its file's name, from a vouched-for source.
 skill-named-by-the-person = { $skill } is loaded because you named it
+# A line the person typed holds the name of a skill only the person may have loaded, without the
+# slash, so the skill was not loaded and the turn goes on without it. Said so the person can send the
+# line again with /name. The skill is its file's name, from a vouched-for source; "/" is typed as is.
+skill-named-without-its-slash = { $skill } was not loaded: that skill loads only when you type /{ $skill }
 # A skill the person named could not be shown to the planner, which a skill passing the trusted-content
 # gate cannot be. The turn stops rather than goes on without a skill the person asked for. The skill
 # is its file's name, from a vouched-for source.
@@ -5547,6 +5984,10 @@ skill-model-needs-sign-in = { $skill } asks for { $model }, which needs a sign-i
 # The layer refuses the model, so the skill loads and the turn goes on as it was, for the reason the
 # sign-in line above does.
 skill-model-refused = { $skill } asks for { $model }, which this machine does not request, so its rounds keep this session's model: { $reason }
+# The skill names a model written for a service bravebot knows, where no `provider` block has that
+# id, so Brave's endpoint is not asked for it (BACKEND-3). The skill loads and the turn goes on as it
+# was, for the reason the sign-in line above does. The skill and the model are its file's own words.
+skill-model-unconfigured = { $skill } asks for { $model }, but no provider block named { $id } is configured, so its rounds keep this session's model. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
 # The turn runs on a model an addressed or delegate definition named, which a skill does not
 # replace. The definition is its name as the person or the planner wrote it.
 skill-model-kept-for-definition = { $skill } asks for { $model }, but this turn stays on the model { $definition } named
@@ -5579,6 +6020,10 @@ doctor-skills-shared-not-read = { $directory } exists and is not read: name it i
 # The person's own ~/.bravebot/AGENTS.md when it was not read, because the way to the file goes
 # through the working directory or a directory opened beside it, where a turn can write.
 home-agents-file-reached-through-the-workspace = ~/.bravebot/AGENTS.md was not read: the way to it goes through a directory this session can write to
+# The same file when the working directory is the person's home directory, so the way to the file
+# goes through a directory a turn can write. The cause and the remedy are those of
+# delegate-memory-in-home.
+home-agents-file-in-working-directory = ~/.bravebot/AGENTS.md was not read because this session's working directory is your home directory. Start bravebot in a project directory to have it read
 # The person's rules for this project when they were not read, for the same reason.
 project-rules-reached-through-the-workspace = The rules kept in ~/.bravebot for this project were not read: the way to them goes through a directory this session can write to
 # The person's rules for this project when the file exists and could not be read.
@@ -5759,7 +6204,7 @@ skill-eval-no-score = no score
 skill-eval-with = with the skill
 skill-eval-without = without it
 skill-eval-case = { $case }: WITH { $with }, W/OUT { $without }, difference { $difference }
-skill-eval-arm-counts = { $arm }: { $runs } runs, { $searched } searched for skills, { $loaded } loaded the skill, { $capped } stopped at a limit, { $failed } failed, { $refused } refused calls, { $withheld } with a rubric verdict withheld
+skill-eval-arm-counts = { $arm }: { $runs } runs, { $searched } searched for skills, { $loaded } loaded the skill, { $capped } stopped at a limit, { $failed } failed, { $refused } refused calls, { $withheld } with a rubric verdict withheld, { $unobtained } with no rubric verdict because the judge was denied or failed
 skill-eval-overall = All cases: WITH { $with }, W/OUT { $without }, difference { $difference }
 stats-scope-everything = Every recorded session, in every project
 stats-scope-days = { $days ->
@@ -5780,6 +6225,32 @@ stats-column-written = Written
 # Tokens a record holds that its split into read and written does not cover: every token of a
 # session written before the split was kept.
 stats-column-unsplit = Unsplit
+# Tokens the service answered out of its own cache, and tokens it wrote into the cache, added over
+# the sessions whose record carries those figures.
+stats-column-cache-read = Cache read
+stats-column-cache-written = Cache written
+# Cache read over the tokens read by the sessions whose record carries cache figures, as a
+# percentage, or a dash where those sessions read nothing.
+stats-column-hit-rate = Hit rate
+# A hit rate under that heading. $rate is the figure to a tenth, with the catalog's decimal
+# separator.
+stats-hit-rate = { $rate }%
+# The service that answered the sessions of a row, one fixed word for each kind of backend.
+stats-column-service = Service
+stats-service-aichat = brave
+stats-service-bedrock = bedrock
+stats-service-gateway = gateway
+stats-service-chatgpt = chatgpt
+stats-service-xai = xai
+# A session whose record names no service: one written before the service was kept.
+stats-service-unknown = unknown
+# How many sessions carry no cache figures, so the hit rate leaves them out; how many of those ran
+# on a service that states no cache figure; and how many name no service, whose records may be older
+# than the cache figures.
+stats-without-cache = { $count ->
+    [one] 1 session carries no cache figures and is left out of the hit rate. On a service that states none: { $silent }. Naming no service, so possibly older than the cache figures: { $older }.
+   *[other] { $count } sessions carry no cache figures and are left out of the hit rate. On a service that states none: { $silent }. Naming no service, so possibly older than the cache figures: { $older }.
+    }
 stats-row-total = Total
 # A session whose record names no model: one written before the model was kept, one whose turns
 # never reached a server, and one copied in from another program.
@@ -6004,7 +6475,7 @@ cli-doctor-sandbox-takes-nothing-else = doctor --sandbox-check takes no other ar
 doctor-sandbox-not-here = doctor --sandbox-check runs programs under the sandbox on Linux and macOS. This platform confines programs another way, and the workflows are not run here.
 doctor-sandbox-cannot-confine = This machine cannot confine a program, so there is nothing to check. bravebot doctor reports the confinement it can apply.
 doctor-sandbox-no-place = There is no state directory to run the workflows in. bravebot doctor says which variables name one.
-doctor-sandbox-temporary = The state directory { $path } is under the temporary directory, which the sandbox lets every program write, so a refused write could not be told from a permitted one. Move the state directory.
+doctor-sandbox-temporary = The state directory { $path } is the temporary directory, is under it, or contains it. The sandbox lets every program write the temporary directory, so a refused write there could not be told from a permitted one. Move the state directory or the temporary directory.
 doctor-sandbox-io = Could not prepare { $path }: { $detail }
 doctor-sandbox-passed = passed
 doctor-sandbox-failed = FAILED
@@ -6029,7 +6500,7 @@ doctor-sandbox-counts = { $passed } passed, { $failed } failed, { $skipped } ski
 session-sandbox-report = sandbox mode: { $detail }
 session-sandbox-from-command = { $mode } from /sandbox
 session-sandbox-from-flag = { $mode } from --sandbox
-session-sandbox-needs-a-mode = /sandbox takes one of { $names }, or nothing to report the mode in force
+session-sandbox-needs-a-mode = /sandbox takes one of { $names }
 session-sandbox-already = The sandbox mode is already { $mode }.
 session-sandbox-set = The sandbox mode is { $mode } for the rest of this session.
 session-sandbox-turn-follows-it = The turn running now uses it for each program it starts from now on. A program already started keeps its profile.
@@ -6144,6 +6615,7 @@ hover-address = ctrl-click to open this address in the browser
 hover-path = click to show this file, ctrl-click to open it in the editor
 hover-path-edit = ctrl-click to open this file in the editor
 hover-panel-model = click to choose the model
+hover-panel-sandbox = click to choose the sandbox mode
 hover-panel-effort = click to choose the effort
 hover-panel-context = click to see how full the context is
 hover-panel-servers = click to list the MCP servers
@@ -6424,6 +6896,19 @@ gcloud-refused = The Google Cloud CLI gave no access token ({ $detail }). Run `g
 gcloud-no-token = the reply was not a token
 gcloud-no-reason = the Google Cloud CLI gave no reason
 gcloud-login-incomplete = the sign-in did not complete
+gcloud-revoke-incomplete = the revoke did not complete
+google-class-refused = Google refused the request
+google-class-rate-limited = Google is limiting requests; try again later
+google-class-unavailable = Google is unavailable; try again later
+google-class-incomplete = Google's reply could not be read
+google-class-transport = Google could not be reached
+google-not-signed-in = not signed in to Google. Run `bravebot auth login google` to sign in
+google-ended = the Google sign-in has ended. Run `bravebot auth login google` to sign in again
+google-renewal-failed = the Google sign-in could not be renewed: { $reason }
+google-unusable = the stored Google sign-in could not be read. Run `bravebot auth status google` to see why
+auth-status-google-account-expires = signed in to Google with bravebot's own sign-in; the access token expires { $expires }
+auth-status-google-account-nowhere = there is nowhere to keep a Google sign-in on this machine
+auth-status-google-account-none = no Google sign-in of bravebot's own is stored
 doctor-gateway-token-google-cloud = none needed (the Google Cloud CLI is asked for an access token)
 schedule-usage = schedule takes add, list, remove, pause, resume, clear and a number, pending with or without a number, run-now and a number, or history with or without a number
 schedule-add-usage = schedule add takes --cron and five fields in quotes, --prompt and the text, and may add --dir and a directory, --scheduler and crontab, launchd or systemd, --deliver-to and the absolute path of a program, and --accept-edits or --dangerously-skip-permissions

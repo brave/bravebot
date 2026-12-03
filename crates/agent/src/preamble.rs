@@ -133,13 +133,16 @@ pub struct Preamble {
     /// What holds only for the turn a person is watching, kept apart so the caller can leave it off
     /// a delegate's prompt.
     ///
-    /// A delegate is offered a narrower set of tools, so an imperative that routes between two of
-    /// them is either right or a round wasted on a name that resolves to nothing.
+    /// A delegate may call a narrower set of tools than its list holds, so an imperative that routes
+    /// between two of them is either right or a round wasted on a call that dispatch refuses.
     ///
     /// A field rather than an argument to [`compose`]: the caller knows which side it is composing
     /// for, and this is one line of prompt against an eighth parameter on a function twenty callers
     /// already pass seven to.
     pub for_a_person: String,
+    /// Whether `~/.bravebot/AGENTS.md` was left unread because the working directory is the home
+    /// directory, for the turn to say so to the planner beside the notice the person is given.
+    pub home_agents_file_left_in_home: bool,
     /// Lines for the person watching: what loaded, and what did not and why.
     pub notices: Vec<Notice>,
     /// The rule files a touched file has brought in (INSTR-16), in the order they came.
@@ -219,6 +222,7 @@ pub fn compose<S: Sink>(
         goal,
         attribution,
         None,
+        crate::tools::Beside::every(),
     )
 }
 
@@ -240,6 +244,7 @@ pub fn compose_in<S: Sink>(
     goal: Option<&str>,
     attribution: &Attribution,
     appended: Option<&str>,
+    beside: crate::tools::Beside,
 ) -> Preamble {
     let mut preamble = Preamble::default();
 
@@ -249,17 +254,18 @@ pub fn compose_in<S: Sink>(
     let jenkins_cli = crate::programs::resolve("jk", workspace.root()).is_some();
     preamble.add(
         Provenance::Driver,
-        environment(workspace, github_cli, jenkins_cli),
+        environment(workspace, github_cli, jenkins_cli, beside),
     );
     preamble
         .for_a_person
-        .push_str(github_cli_guidance(github_cli));
+        .push_str(&github_cli_guidance(github_cli, beside));
     preamble
         .for_a_person
-        .push_str(jenkins_cli_guidance(jenkins_cli));
-    preamble
-        .for_a_person
-        .push_str(missing_dependency_guidance(workspace.scratch().is_some()));
+        .push_str(jenkins_cli_guidance(jenkins_cli, beside));
+    preamble.for_a_person.push_str(missing_dependency_guidance(
+        workspace.scratch().is_some(),
+        beside,
+    ));
 
     let mut standing = Prompt::default();
     // What the sources admitted so far cost, for the combined word of INSTR-15.
@@ -281,8 +287,13 @@ pub fn compose_in<S: Sink>(
     };
     if !safe
         && let Some(home) = home
-        && let Some(text) =
-            read_home_agents(policy, &[sources, workspace], home, &mut preamble.notices)
+        && let Some(text) = read_home_agents(
+            policy,
+            &[sources, workspace],
+            home,
+            &mut preamble.notices,
+            &mut preamble.home_agents_file_left_in_home,
+        )
     {
         let origin = format!("~/.bravebot/{AGENTS_FILE}");
         admit_by_size(&origin, &text, &mut standing_bytes, &mut preamble.notices);
@@ -406,20 +417,9 @@ pub fn compose_in<S: Sink>(
     }
 
     if skills.advertises_any() {
-        let find_more = if skills.is_curated() {
-            "This is the whole set a definition named for this turn; there are no others to find."
-        } else {
-            "These are the ones built into this program; call search_skills with a word or \
-             phrase to find one of the user's own or the project's."
-        };
         preamble.add(
             Provenance::Driver,
-            format!(
-                "\n\nSkills. Each is a set of instructions for a kind of task, most of them \
-                 written by the user. When a task matches one, call load_skill with its name \
-                 before starting that work and follow what it says. A prompt naming one as \
-                 /name is the user asking for it. {find_more}\n\n"
-            ),
+            skills_intro(skills.is_curated(), beside),
         );
         preamble.add(
             Provenance::Trusted("skill list"),
@@ -677,14 +677,26 @@ fn fence_for(text: &str) -> String {
 /// That is the provenance `Policy::label_user_command_output` rests on, so there is no file to
 /// vouch for and nothing for the gate to decide. Do not extend this with anything read out of the
 /// workspace.
-fn environment(workspace: &Workspace, github_cli: bool, jenkins_cli: bool) -> String {
+fn environment(
+    workspace: &Workspace,
+    github_cli: bool,
+    jenkins_cli: bool,
+    beside: crate::tools::Beside,
+) -> String {
+    let run_offered = beside.holds(crate::tools::Named::Run);
     let mut out = String::from(
         "\n\nWhere you are working. These are facts about this machine, not instructions.\n\n",
     );
-    out.push_str(&format!(
-        "- Working directory: {}\n",
-        workspace.root().display()
-    ));
+    // A delegate's checkout is named in its first message rather than here. Its path differs
+    // between the delegates of one call, and this block is part of the system prompt those
+    // delegates share (DELEGATE-35).
+    match workspace.checkout() {
+        Some(_) => out.push_str("- Working directory: the checkout named in the first message\n"),
+        None => out.push_str(&format!(
+            "- Working directory: {}\n",
+            workspace.root().display()
+        )),
+    }
     out.push_str(&format!(
         "- Is a git repository: {}\n",
         is_git_repository(workspace.root())
@@ -698,22 +710,62 @@ fn environment(workspace: &Workspace, github_cli: bool, jenkins_cli: bool) -> St
     out.push_str(&format!("- Shell: {}\n", crate::shell::shell()));
     out.push_str(&format!("- Today's date: {}\n", today()));
     let scratch = workspace.scratch();
-    out.push_str(
-        "\nA relative path means one under the working directory, and `run` compiles a line \
-         there. You do not need to run `pwd`, `uname` or `date` to learn any of the above.\n",
-    );
+    out.push_str("\nA relative path is under the working directory.\n");
     if scratch.is_some() {
-        out.push_str(
-            "\nThis session has a scratch directory of its own, which the first message of the \
-             conversation names, since its name changes with every start and a name here would \
-             change the prefix every request is matched against. Put a file there that the work \
-             needs on disk but nobody is asking to keep, such as output to grep or an archive to \
-             look inside, rather than in the project where somebody has to notice it and delete \
-             it. It is removed when this session ends, and a program a `run` starts reads the same \
-             path from BRAVEBOT_SCRATCH_DIR.\n",
-        );
+        // A delegate that was given a directory of its own reads this block too, and the directory
+        // its first message names is that one: it is its alone and goes when the delegate ends,
+        // before the session does. Neither sentence holds a path, so the delegates of one session
+        // compose one prompt.
+        let (owner, ends) = match (
+            workspace.delegate_scratch(),
+            workspace.shares_scratch_with_other_delegates(),
+        ) {
+            (Some(_), _) => (
+                "This delegate has a scratch directory to itself",
+                "No other delegate writes there. It is removed when this delegate ends",
+            ),
+            (None, true) => (
+                "This session has a scratch directory that other delegates write in as well",
+                "Put a unique id in every file name. It is removed when this session ends",
+            ),
+            (None, false) => (
+                "This session has a scratch directory of its own",
+                "It is removed when this session ends",
+            ),
+        };
+        let env_var = if run_offered {
+            ", and a program `run` starts reads its path from BRAVEBOT_SCRATCH_DIR"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "\n{owner}, which the first message of the conversation names. Put there, not in the \
+             project, a file the work needs on disk that nobody asked to keep. {ends}{env_var}.\n"
+        ));
     }
     out
+}
+
+/// Introductory text for the offered skill list, naming `load_skill` and `search_skills` only
+/// where `beside` says each tool is offered (TOOL-6).
+fn skills_intro(curated: bool, beside: crate::tools::Beside) -> String {
+    let load_sentence = if beside.holds(crate::tools::Named::LoadSkill) {
+        " When a task matches one, call load_skill with its name before starting that work and \
+         follow it."
+    } else {
+        ""
+    };
+    let find_more = if curated {
+        " This is the whole set a definition named for this turn; there are no others to find."
+    } else if beside.holds(crate::tools::Named::SearchSkills) {
+        " These are the built-in ones; search_skills finds the user's and the project's."
+    } else {
+        " These are the built-in ones."
+    };
+    format!(
+        "\n\nSkills.{load_sentence} A prompt naming one as /name is the user asking for \
+         it.{find_more}\n\n"
+    )
 }
 
 /// Which road a GitHub URL takes, said only where the probe found the CLI to take it.
@@ -738,18 +790,39 @@ fn environment(workspace: &Workspace, github_cli: bool, jenkins_cli: bool) -> St
 /// **On the path is not logged in**, and authentication cannot be told without a request this has
 /// no business making before the first turn, so the paragraph carries its own fallback. Without one
 /// this would trade a fetch that fails for a run that fails.
-fn github_cli_guidance(present: bool) -> &'static str {
-    if !present {
-        return "";
+///
+/// **The forms a scope covers are named** ([RUN-20](../../../docs/specs/tools/run.md)). A person
+/// can approve a whole group of `gh` reads with one key, but only for lines written as the table
+/// lists them: `--repo` given, `--json` without `--jq` or `--template`, and the review threads read
+/// by the one query the table holds. A planner not told so writes `--jq` into most lines, and each
+/// of those is asked about every time. The query is the table's own text, so the two cannot drift.
+fn github_cli_guidance(present: bool, beside: crate::tools::Beside) -> String {
+    if !present || !beside.holds(crate::tools::Named::Run) {
+        return String::new();
     }
-    "\nThe GitHub CLI is installed, so a github.com URL naming a pull request or an issue is a \
-     `run` rather than a fetch: `gh pr view <n> --repo <owner>/<name>`, `gh pr diff <n> --repo \
-     <owner>/<name>`, `gh issue view <n> --repo <owner>/<name>`, and `--comments` for what was said \
-     in review. Each asks for the part you are after. Either road comes back quarantined, so what \
-     differs is how much this turn then carries: the page is many times the CLI's answer to say the \
-     same thing. Fetching the `.diff` address is refused outright unless a rule names the host it \
-     redirects to, which is not github.com. `gh` may not be logged in, which nothing here can tell \
-     without asking the network: where it fails for that reason, fetch_url is the way.\n"
+    let fallback = if beside.holds(crate::tools::Named::FetchUrl) {
+        "fetch_url is the way"
+    } else {
+        "say so in your answer"
+    };
+    let not_a_fetch = if beside.holds(crate::tools::Named::FetchUrl) {
+        ", not a fetch"
+    } else {
+        ""
+    };
+    format!(
+        "\nThe GitHub CLI is installed, so read a github.com pull request or issue with \
+         `run`{not_a_fetch}: `gh pr view <n> --repo <owner>/<name>`, `gh pr diff`, `gh issue \
+         view`, and `--comments` for review. A person can approve a repository's `gh` reads all at \
+         once, but only for lines written this way: `--repo <owner>/<name>` on every line but \
+         `gh api`, `--json <fields>` with no `--jq` and no `--template` (read what you need from \
+         the JSON afterwards), and a number of a pull request, issue or run as an argument of its \
+         own. Any other option is asked about every time. To read a pull request's review \
+         threads, run exactly `gh api graphql -f '{query}' -f \
+         url=https://github.com/<owner>/<name>/pull/<n>`. `gh` may not be logged in: where it \
+         fails for that reason, {fallback}.\n",
+        query = bravebot_core::remembered::scopes::REVIEW_THREADS,
+    )
 }
 
 /// What to do about a Jenkins build, said only where the probe found the CLI to do it.
@@ -768,19 +841,24 @@ fn github_cli_guidance(present: bool) -> &'static str {
 /// probe before the first turn here, so the paragraph says what to do when the CLI fails for that
 /// reason. There is no fetch to fall back to, since the server that needs the login refuses the
 /// fetch as well.
-fn jenkins_cli_guidance(present: bool) -> &'static str {
-    if !present {
+fn jenkins_cli_guidance(present: bool, beside: crate::tools::Beside) -> &'static str {
+    if !present || !beside.holds(crate::tools::Named::Run) {
         return "";
     }
-    "\nThe Jenkins CLI is installed, so a Jenkins build, whether named by its URL or by a job \
-     and a number, is a `run` rather than a fetch: `jk run view <jobPath> <build> --summary` for \
-     the result and the stages, `jk log <jobPath> <build> --tail <n>` for the end of the console \
-     log, with `--grep <regex>` to select lines and `--step <step>` for one stage, `jk test report \
-     <jobPath> <build>` for the tests, and `jk run ls <jobPath>` for recent builds of a job. Each \
-     asks for the part you are after, where the page is the whole build. Either road comes back \
-     quarantined, so what differs is how much this turn then carries. `jk` may not be logged in, \
-     and a Jenkins server that asks for a login refuses `fetch_url` as well: where `jk` fails for \
-     that reason, say so in your answer and name `jk auth login` as what signs it in.\n"
+    if beside.holds(crate::tools::Named::FetchUrl) {
+        "\nThe Jenkins CLI is installed, so read a Jenkins build with `run`, not a fetch: `jk run \
+         view <jobPath> <build> --summary` for the result and stages, `jk log <jobPath> <build> \
+         --tail <n>` with `--grep <regex>` or `--step <step>` for the console log, `jk test report \
+         <jobPath> <build>` for tests, `jk run ls <jobPath>` for recent builds. `jk` may not be \
+         logged in, and the server then refuses a fetch too: say so in your answer and name `jk \
+         auth login`.\n"
+    } else {
+        "\nThe Jenkins CLI is installed, so read a Jenkins build with `run`: `jk run view \
+         <jobPath> <build> --summary` for the result and stages, `jk log <jobPath> <build> \
+         --tail <n>` with `--grep <regex>` or `--step <step>` for the console log, `jk test report \
+         <jobPath> <build>` for tests, `jk run ls <jobPath>` for recent builds. `jk` may not be \
+         logged in: say so in your answer and name `jk auth login`.\n"
+    }
 }
 
 /// What to do when a program fails because something it needs is missing from this machine, said
@@ -796,21 +874,18 @@ fn jenkins_cli_guidance(present: bool) -> &'static str {
 /// would lose it. A new directory inside the session's, and only that on the path, because the
 /// session's own holds whatever else the work put in it. In single quotes, because the line
 /// compiler reads an unquoted backslash as an escape and a Windows path is made of them.
-fn missing_dependency_guidance(scratch: bool) -> &'static str {
-    if !scratch {
+fn missing_dependency_guidance(scratch: bool, beside: crate::tools::Beside) -> &'static str {
+    if !scratch || !beside.holds(crate::tools::Named::Run) {
         return "";
     }
-    "\nWhen a program fails because something it needs is missing from this machine, check whether \
-     something installed can stand in for it, with a line that only reads and whose exit status is \
-     the answer, run by the same interpreter or runtime the program uses. Where something can, \
-     write what connects the two in a new directory inside the scratch directory, and run the \
-     program again with that directory on a search path the program reads from its environment in \
-     addition to its own, assigned in front of it on that one line. Write the path out in full and \
-     in single quotes, since a line expands no variable and reads an unquoted backslash as an \
-     escape. Name only that directory, since whatever else the scratch directory holds would be \
-     found as well. That leaves the program, the machine and the person's settings as they were, \
-     so try it before asking the person to install anything or to edit the program. Where \
-     nothing installed can stand in, say what is missing and what provides it.\n"
+    "\nWhen a program fails because something it needs is missing from this machine, check \
+     whether something installed can stand in, with a line that only reads and whose exit status \
+     is the answer, run by the same \
+     interpreter or runtime the program uses. If one can, write what connects the two in a new \
+     directory inside the scratch directory and run the program again with only that directory on \
+     a search path the program reads from its environment in addition to its own, assigned on the \
+     same line, the path in full and in single quotes, and try it before asking the person to \
+     install anything or edit the program. If nothing can, say what is missing and what provides it.\n"
 }
 
 /// Whether this tree is under version control, walking up the way git itself does.
@@ -909,10 +984,29 @@ fn os_release() -> Option<String> {
 /// process write the whole prompt again and read none of it. Said again in a resumed session, whose
 /// directory is a new one, and the sentence says it replaces any an earlier message named.
 pub fn scratch_note(workspace: &Workspace) -> Option<String> {
+    // A delegate with a directory of its own is told that one, and not the session's, which its
+    // siblings write in as well. The path is built from the delegate's number by the driver
+    // (`DelegateScratch`), so the sentence carries nothing a model wrote.
+    if let Some(own) = workspace.delegate_scratch() {
+        return Some(format!(
+            "The scratch directory of this delegate is {}. It belongs to this delegate alone and \
+             is removed when this delegate ends. It replaces any path an earlier message gave \
+             for it.",
+            own.display()
+        ));
+    }
+    // A delegate that could not be given a directory of its own writes in the session's beside the
+    // others, which a file of the same name would overwrite.
+    let shared = if workspace.shares_scratch_with_other_delegates() {
+        " Other delegates of this session write there as well, so put a unique id in every file \
+         name."
+    } else {
+        ""
+    };
     workspace.scratch().map(|directory| {
         format!(
-            "The scratch directory of this session is {}. It replaces any path an earlier \
-             message gave for it.",
+            "The scratch directory of this session is {}.{shared} It replaces any path an \
+             earlier message gave for it.",
             directory.display()
         )
     })
@@ -1002,6 +1096,7 @@ fn read_home_agents<S: Sink>(
     workspaces: &[&Workspace],
     home: &Path,
     notices: &mut Vec<Notice>,
+    left_in_home: &mut bool,
 ) -> Option<String> {
     let file = home.join(AGENTS_FILE);
     if !holds_file_named(home, AGENTS_FILE) {
@@ -1011,7 +1106,17 @@ fn read_home_agents<S: Sink>(
         .iter()
         .any(|workspace| crate::skills::goes_through_the_workspace(workspace, &file))
     {
-        notices.push(Notice::home_agents_file_reached_through_the_workspace());
+        // Said as the working directory being the home directory where it is, since that is the
+        // case a person can act on by starting somewhere else.
+        let in_home = workspaces.iter().any(|workspace| {
+            crate::skills::same_directory(&workspace.root().join(".bravebot"), home)
+        });
+        *left_in_home = in_home;
+        notices.push(if in_home {
+            Notice::home_agents_file_in_working_directory()
+        } else {
+            Notice::home_agents_file_reached_through_the_workspace()
+        });
         return None;
     }
     let text = std::fs::read_to_string(file).ok()?;
@@ -1563,33 +1668,116 @@ mod tests {
         assert_eq!(version(6, 1, 7601), "6.1.7601");
     }
 
+    /// A delegate's system prompt says the directory its first message names is its own, that no
+    /// other delegate writes there and that it goes when the delegate ends, and not that the session
+    /// has one of its own. A delegate that could not be given one says the session's is shared and to
+    /// put a unique id in every file name, and a session says what it always has. None of the three
+    /// holds a path, so the delegates of a session compose one prompt (INSTR-9).
+    ///
+    /// Rejects one sentence for all three, which tells a delegate a directory is its own when its
+    /// siblings write in it, and a path in the prompt.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_system_prompt_says_whose_scratch_directory_it_is_for_a_session_and_each_kind_of_delegate()
+     {
+        let root = crate::testutil::scratch_dir("preamble-scratch-wording");
+        std::fs::remove_dir_all(&root).ok();
+        let session = root.join("session");
+        let own = session.join("d1");
+        std::fs::create_dir_all(&own).expect("directories");
+        let session_directory =
+            crate::ScratchDirectory::observed(session.clone()).expect("a directory");
+        let delegate_directory =
+            crate::ScratchDirectory::observed(own.clone()).expect("a directory");
+        let mut workspace = Workspace::new(&root).expect("workspace");
+        workspace.open_scratch(Some(session_directory));
+
+        let for_session = environment(&workspace, false, false, crate::tools::Beside::every());
+        let for_delegate = environment(
+            &workspace
+                .clone()
+                .with_delegate_scratch(Some(delegate_directory)),
+            false,
+            false,
+            crate::tools::Beside::every(),
+        );
+        let for_sharing = environment(
+            &workspace.clone().with_delegate_scratch(None),
+            false,
+            false,
+            crate::tools::Beside::every(),
+        );
+
+        assert!(
+            for_session.contains(
+                "This session has a scratch directory of its own, which the first message"
+            ) && for_session.contains(
+                "It is removed when this session ends, and a program `run` starts reads its path"
+            ),
+            "{for_session}"
+        );
+        assert!(
+            for_delegate.contains(
+                "This delegate has a scratch directory to itself, which the first message"
+            ) && for_delegate.contains(
+                "No other delegate writes there. It is removed when this delegate ends, and a program `run` starts"
+            ),
+            "{for_delegate}"
+        );
+        assert!(
+            !for_delegate.contains("scratch directory of its own")
+                && !for_delegate.contains("when this session ends"),
+            "a delegate was told what is true of the session: {for_delegate}"
+        );
+        assert!(
+            for_sharing.contains("that other delegates write in as well")
+                && for_sharing.contains("Put a unique id in every file name.")
+                && !for_sharing.contains("scratch directory of its own"),
+            "{for_sharing}"
+        );
+        for said in [&for_session, &for_delegate, &for_sharing] {
+            assert!(
+                !said.contains(&session.display().to_string()),
+                "a path is in the prompt: {said}"
+            );
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// A machine without the CLI is told so rather than told nothing: a planner reading no line
     /// about `gh` runs one to find out. The probe's answer is a parameter here, so both cases hold
     /// on any host, which is what the tests going through `compose` cannot do.
     #[test]
     fn whether_the_github_cli_is_installed_is_said_either_way() {
+        use crate::tools::{Beside, Named};
+
         let workspace = Workspace::new(".").expect("workspace");
 
-        let installed = environment(&workspace, true, false);
+        let installed = environment(&workspace, true, false, Beside::every());
         assert!(
             installed.contains("- GitHub CLI (gh) on PATH: true\n"),
             "an installed CLI was not reported as one: {installed}"
         );
 
-        let absent = environment(&workspace, false, false);
+        let absent = environment(&workspace, false, false, Beside::every());
         assert!(
             absent.contains("- GitHub CLI (gh) on PATH: false\n"),
             "a machine with no CLI was told nothing about one: {absent}"
         );
+
+        let without_run = environment(&workspace, true, false, Beside::every().without(Named::Run));
+        assert!(!without_run.contains("`run`"), "{without_run}");
     }
 
     /// The two probes are separate facts: a machine with one CLI and not the other says so for
     /// each, and neither line follows the other.
     #[test]
     fn whether_the_jenkins_cli_is_installed_is_said_either_way_and_apart_from_the_github_cli() {
+        use crate::tools::Beside;
+
         let workspace = Workspace::new(".").expect("workspace");
 
-        let jenkins_only = environment(&workspace, false, true);
+        let jenkins_only = environment(&workspace, false, true, Beside::every());
         assert!(
             jenkins_only.contains("- Jenkins CLI (jk) on PATH: true\n"),
             "an installed Jenkins CLI was not reported as one: {jenkins_only}"
@@ -1599,7 +1787,7 @@ mod tests {
             "the Jenkins CLI's probe changed the GitHub CLI's line: {jenkins_only}"
         );
 
-        let github_only = environment(&workspace, true, false);
+        let github_only = environment(&workspace, true, false, Beside::every());
         assert!(
             github_only.contains("- Jenkins CLI (jk) on PATH: false\n"),
             "a machine with no Jenkins CLI was told nothing about one: {github_only}"
@@ -1662,7 +1850,9 @@ mod tests {
     /// an approval finding out.
     #[test]
     fn a_github_url_is_sent_to_the_cli_only_where_the_probe_found_one() {
-        let said = github_cli_guidance(true);
+        use crate::tools::{Beside, Named};
+
+        let said = github_cli_guidance(true, Beside::every());
         for command in ["gh pr view", "gh pr diff", "gh issue view"] {
             assert!(
                 said.contains(command),
@@ -1671,9 +1861,43 @@ mod tests {
         }
 
         assert_eq!(
-            github_cli_guidance(false),
+            github_cli_guidance(false, Beside::every()),
             "",
             "a machine with no gh was told to use it anyway"
+        );
+        assert_eq!(
+            github_cli_guidance(true, Beside::every().without(Named::Run)),
+            "",
+            "a turn without run was told to use gh anyway"
+        );
+    }
+
+    /// RUN-20: the forms a scope covers are named, so the planner writes lines a person can approve
+    /// once for a repository. The faults it rejects are guidance that leaves `--jq` unmentioned,
+    /// which the model adds to most lines, and a review threads query that is not the table's,
+    /// which no scope covers.
+    #[test]
+    fn the_github_guidance_names_the_forms_a_scope_covers() {
+        use crate::tools::Beside;
+
+        let said = github_cli_guidance(true, Beside::every());
+        for form in [
+            "--repo <owner>/<name>",
+            "--json <fields>",
+            "no `--jq`",
+            "no `--template`",
+        ] {
+            assert!(said.contains(form), "`{form}` is not named: {said}");
+        }
+        let query = bravebot_core::remembered::scopes::REVIEW_THREADS;
+        let line = format!("gh api graphql -f '{query}' -f url=");
+        assert!(
+            said.contains(&line),
+            "the review threads query is not the table's: {said}"
+        );
+        assert!(
+            !query.contains('\''),
+            "the query cannot be written in single quotes"
         );
     }
 
@@ -1682,7 +1906,9 @@ mod tests {
     /// fallback the paragraph trades a fetch that fails for a run that fails.
     #[test]
     fn an_installed_github_cli_still_names_fetch_url_as_the_fallback() {
-        let said = github_cli_guidance(true);
+        use crate::tools::{Beside, Named};
+
+        let said = github_cli_guidance(true, Beside::every());
         assert!(
             said.contains("may not be logged in"),
             "the one thing the probe cannot tell is not said: {said}"
@@ -1691,6 +1917,12 @@ mod tests {
             said.contains("fetch_url is the way"),
             "a gh that fails leaves the planner with nowhere to go: {said}"
         );
+
+        let without_fetch = github_cli_guidance(true, Beside::every().without(Named::FetchUrl));
+        assert!(
+            !without_fetch.contains("fetch_url"),
+            "github_cli_guidance named fetch_url when withheld: {without_fetch}"
+        );
     }
 
     /// A Jenkins build named by its page costs the whole page for a result or the end of a log, and
@@ -1698,7 +1930,9 @@ mod tests {
     /// no `jk` only moves the waste to a run that fails.
     #[test]
     fn a_jenkins_build_is_sent_to_the_cli_only_where_the_probe_found_one() {
-        let said = jenkins_cli_guidance(true);
+        use crate::tools::{Beside, Named};
+
+        let said = jenkins_cli_guidance(true, Beside::every());
         for command in [
             "jk run view",
             "jk log",
@@ -1714,9 +1948,14 @@ mod tests {
         }
 
         assert_eq!(
-            jenkins_cli_guidance(false),
+            jenkins_cli_guidance(false, Beside::every()),
             "",
             "a machine with no jk was told to use it anyway"
+        );
+        assert_eq!(
+            jenkins_cli_guidance(true, Beside::every().without(Named::Run)),
+            "",
+            "a turn without run was told to use jk anyway"
         );
     }
 
@@ -1724,7 +1963,9 @@ mod tests {
     /// logged in, the planner retries or falls back to a fetch the same server refuses.
     #[test]
     fn an_installed_jenkins_cli_says_what_to_do_when_it_is_not_logged_in() {
-        let said = jenkins_cli_guidance(true);
+        use crate::tools::{Beside, Named};
+
+        let said = jenkins_cli_guidance(true, Beside::every());
         assert!(
             said.contains("may not be logged in"),
             "the one thing the probe cannot tell is not said: {said}"
@@ -1741,6 +1982,75 @@ mod tests {
             !said.contains("fetch_url is the way"),
             "the planner was sent to a fetch a login-gated server refuses: {said}"
         );
+
+        let without_fetch = jenkins_cli_guidance(true, Beside::every().without(Named::FetchUrl));
+        assert!(
+            !without_fetch.contains("fetch_url"),
+            "jenkins_cli_guidance named fetch_url when withheld: {without_fetch}"
+        );
+    }
+
+    /// TOOL-6: `environment` and `missing_dependency_guidance` name `run` only when offered.
+    #[expect(
+        clippy::expect_used,
+        reason = "test fixture creates a temporary workspace directory"
+    )]
+    #[test]
+    fn environment_and_missing_dependency_name_run_only_where_offered() {
+        use crate::tools::{Beside, Named};
+
+        let temp = std::env::temp_dir().join(format!("bravebot-env-beside-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&temp));
+        std::fs::create_dir_all(&temp).expect("temp dir");
+        let workspace = Workspace::new(&temp).expect("workspace");
+
+        let with_run = environment(&workspace, false, false, Beside::every());
+        let without_run = environment(
+            &workspace,
+            false,
+            false,
+            Beside::every().without(Named::Run),
+        );
+        assert!(
+            with_run.contains("A relative path is under the working directory."),
+            "{with_run}"
+        );
+        let scratch_root = crate::testutil::scratch_dir("preamble-scratch-without-run");
+        std::fs::remove_dir_all(&scratch_root).ok();
+        std::fs::create_dir_all(&scratch_root).expect("scratch directory");
+        let mut scratch_workspace = Workspace::new(&temp).expect("workspace");
+        scratch_workspace.open_scratch(Some(
+            crate::ScratchDirectory::observed(scratch_root).expect("a directory"),
+        ));
+        let scratch_with_run = environment(&scratch_workspace, false, false, Beside::every());
+        assert!(
+            scratch_with_run.contains("BRAVEBOT_SCRATCH_DIR"),
+            "{scratch_with_run}"
+        );
+        let scratch_without_run = environment(
+            &scratch_workspace,
+            false,
+            false,
+            Beside::every().without(Named::Run),
+        );
+        assert!(
+            !scratch_without_run.contains("`run`")
+                && !scratch_without_run.contains("BRAVEBOT_SCRATCH_DIR"),
+            "{scratch_without_run}"
+        );
+        assert!(
+            scratch_without_run.contains("It is removed when this session ends"),
+            "{scratch_without_run}"
+        );
+        assert!(!without_run.contains("`run`"), "{without_run}");
+
+        assert!(!missing_dependency_guidance(true, Beside::every()).is_empty());
+        assert_eq!(
+            missing_dependency_guidance(true, Beside::every().without(Named::Run)),
+            ""
+        );
+
+        drop(std::fs::remove_dir_all(&temp));
     }
 
     #[test]
@@ -1748,5 +2058,23 @@ mod tests {
         assert_eq!(pointer_target("Be brief. Write tests.", "AGENTS.md"), None);
         // `.md` alone is a name of nothing.
         assert_eq!(pointer_target("Look in .md", "AGENTS.md"), None);
+    }
+
+    #[test]
+    fn skills_intro_names_load_and_search_only_where_offered() {
+        use crate::tools::{Beside, Named};
+
+        let full = skills_intro(false, Beside::every());
+        assert!(full.contains("load_skill"), "{full}");
+        assert!(full.contains("search_skills"), "{full}");
+
+        let without_both = skills_intro(
+            false,
+            Beside::every()
+                .without(Named::LoadSkill)
+                .without(Named::SearchSkills),
+        );
+        assert!(!without_both.contains("load_skill"), "{without_both}");
+        assert!(!without_both.contains("search_skills"), "{without_both}");
     }
 }

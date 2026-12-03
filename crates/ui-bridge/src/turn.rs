@@ -17,9 +17,9 @@ use crate::protocol::Event;
 use crate::wire;
 use bravebot_agent::aside::Fork;
 use bravebot_agent::confirm::{
-    CallDecision, Confirmer, Decision, ExposureRequest, FetchRequest, HostRequest, ManifestRequest,
-    McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest, ServerRequest,
-    ToolListRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
+    CallDecision, Confirmer, Decision, ExposureRequest, FetchRequest, HookRequest, HostRequest,
+    ManifestRequest, McpCallRequest, MoveRequest, OutputRequest, RunDecision, RunRequest,
+    ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
 };
 use bravebot_agent::report::{self, Activity, CallId, Landing, Phase, Reporter, Shown, Why};
 use bravebot_core::ask::{Answer, AnswerMemo, Asking};
@@ -64,6 +64,8 @@ pub enum Kind {
     McpMove,
     /// Whether programs may reach more hosts through the session proxy for this session (SANDBOX-24).
     Host,
+    /// Whether a hook a plugin carries may run, asked before it first does (HOOK-11).
+    PluginHook,
     Ask,
 }
 
@@ -72,6 +74,9 @@ pub enum Kind {
 pub struct Question {
     pub id: u64,
     pub kind: Kind,
+    /// Whether only a connection that is not a device may answer it, because a device is not
+    /// offered it ([`crate::device_view`]).
+    pub local_only: bool,
 }
 
 /// What is waiting, if anything.
@@ -118,7 +123,8 @@ impl ActorNotes {
 /// Not `Copy`, because [`Reply::Ask`] carries one answer per question.
 #[derive(Debug, Clone)]
 pub enum Reply {
-    Write(Decision),
+    /// A yes or a no, with the note typed beside it where there is one (PROMPT-12).
+    Write(WriteDecision),
     Run(RunDecision),
     Output(Decision),
     Vouch(Decision),
@@ -134,6 +140,7 @@ pub enum Reply {
     McpCall(CallDecision),
     McpMove(Decision),
     Host(Decision),
+    PluginHook(Decision),
     /// One answer per question, in the order they were asked. Empty means nobody could be
     /// asked — see [`Confirmer::ask_user`].
     Ask(Vec<Answer>),
@@ -156,6 +163,7 @@ impl Reply {
             Reply::McpCall(_) => Kind::McpCall,
             Reply::McpMove(_) => Kind::McpMove,
             Reply::Host(_) => Kind::Host,
+            Reply::PluginHook(_) => Kind::PluginHook,
             Reply::Ask(_) => Kind::Ask,
         }
     }
@@ -168,8 +176,8 @@ impl Reply {
     /// makes it the answer it is, so none has one here.
     pub fn decision(&self) -> Option<Decision> {
         match self {
-            Reply::Write(decision)
-            | Reply::Output(decision)
+            Reply::Write(write) => Some(write.decision),
+            Reply::Output(decision)
             | Reply::Vouch(decision)
             | Reply::Vet(decision)
             | Reply::Fetch(decision)
@@ -178,7 +186,8 @@ impl Reply {
             | Reply::Exposure(decision)
             | Reply::McpTools(decision)
             | Reply::McpMove(decision)
-            | Reply::Host(decision) => Some(*decision),
+            | Reply::Host(decision)
+            | Reply::PluginHook(decision) => Some(*decision),
             Reply::Run(_) | Reply::McpServer(_) | Reply::McpCall(_) | Reply::Ask(_) => None,
         }
     }
@@ -195,7 +204,7 @@ impl Kind {
     /// has said what refusing it looks like.
     pub fn refusal(self) -> Reply {
         match self {
-            Kind::Write => Reply::Write(Decision::Reject),
+            Kind::Write => Reply::Write(WriteDecision::reject()),
             Kind::Run => Reply::Run(RunDecision::reject()),
             Kind::Output => Reply::Output(Decision::Reject),
             Kind::Vouch => Reply::Vouch(Decision::Reject),
@@ -209,6 +218,7 @@ impl Kind {
             Kind::McpCall => Reply::McpCall(CallDecision::reject()),
             Kind::McpMove => Reply::McpMove(Decision::Reject),
             Kind::Host => Reply::Host(Decision::Reject),
+            Kind::PluginHook => Reply::PluginHook(Decision::Reject),
             // No answers at all, which is how this question says nobody was asked.
             Kind::Ask => Reply::Ask(Vec::new()),
         }
@@ -312,6 +322,11 @@ pub struct BridgeReporter {
     /// Where the exchange is kept at each round for a question asked beside the turn (CMD-8), or
     /// `None` where nothing asks one, so no fork is built.
     published: Option<ExchangeSlot>,
+    /// How many tool calls the turn's own planner started. See [`BridgeReporter::tool_calls`].
+    tool_calls: usize,
+    /// The session's mode handle and the mode the window was last told, or `None` for a reporter
+    /// that does not watch one. See [`BridgeReporter::watching_mode`].
+    mode: Option<(bravebot_agent::LiveMode, bravebot_agent::PermissionMode)>,
 }
 
 impl BridgeReporter {
@@ -329,7 +344,44 @@ impl BridgeReporter {
             roster: Arc::default(),
             reports: None,
             published: None,
+            tool_calls: 0,
+            mode: None,
         }
+    }
+
+    /// Tell the window when the turn changes the session's mode, as approving a plan does
+    /// (MODE-14). The mode the handle holds now is taken as the one the window already has, which
+    /// is the one `turn.started` sent.
+    pub fn watching_mode(mut self, mode: bravebot_agent::LiveMode) -> Self {
+        let now = mode.get();
+        self.mode = Some((mode, now));
+        self
+    }
+
+    /// Send `session.mode` if the watched mode differs from the one last sent. The payload has the
+    /// shape of the reply to a `session.mode` request, so the window applies both the same way.
+    /// The handle is the session's, and a delegate does not change it, so this does not look at
+    /// whom the report is for.
+    fn tell_mode_if_changed(&mut self) {
+        let Some((handle, told)) = &mut self.mode else {
+            return;
+        };
+        let now = handle.get();
+        if now == *told {
+            return;
+        }
+        *told = now;
+        self.say(
+            "session.mode",
+            json!({ "permissionMode": wire::permission_mode_name(now) }),
+        );
+    }
+
+    /// How many tool calls the turn's own planner started, which a goal's check counts towards a
+    /// stall (GOAL-20). A delegate's calls are left out, as they are of the turn's own tool rows
+    /// in the terminal.
+    pub fn tool_calls(&self) -> usize {
+        self.tool_calls
     }
 
     /// Keep the exchange each round's request is built over in `slot`, replacing the one before.
@@ -357,6 +409,7 @@ impl BridgeReporter {
     /// Called before the event that ends the turn or the run, whichever way it ended, so a window
     /// has the list it is to draw when it hears the end (VIEW-35).
     pub fn turn_ended(&mut self) {
+        self.tell_mode_if_changed();
         let mut roster = self
             .roster
             .lock()
@@ -367,7 +420,8 @@ impl BridgeReporter {
     }
 
     /// The whole list and its counts, for a window to store and draw. The kind and the task are
-    /// carried as the driver was given them and nothing here reads them (VIEW-35).
+    /// carried as the driver was given them and nothing here reads them. `note` is the driver's
+    /// note on a finished agent, with the counts GROUND-3 asks for, or null (VIEW-35).
     fn announce_agents(&self, roster: &bravebot_agent::roster::Roster) {
         use bravebot_agent::roster::AgentState;
         let listed: Vec<Value> = roster
@@ -383,6 +437,7 @@ impl BridgeReporter {
                         AgentState::Finished => "finished",
                         AgentState::Failed => "failed",
                     },
+                    "note": agent.note,
                 })
             })
             .collect();
@@ -504,6 +559,7 @@ impl Reporter for BridgeReporter {
     }
 
     fn phase(&mut self, phase: Phase) {
+        self.tell_mode_if_changed();
         self.say(
             "phase",
             json!({ "phase": wire::phase(phase), "retry": wire::retry(phase) }),
@@ -642,12 +698,14 @@ impl Reporter for BridgeReporter {
 
     /// A delegate has finished, named by its number because several run at once.
     ///
-    /// Whether it failed is the driver's own word. The note and what the delegate reported are not
-    /// sent: they are the delegate's findings, and the window has no screen for them (VIEW-35).
+    /// Whether it failed is the driver's own word. The note is the driver's own sentence, with the
+    /// commands and writes it counted (GROUND-3, GROUND-6), and is kept on the agent that finished
+    /// so the list carries it. What the delegate reported is not sent: it is the delegate's
+    /// findings, and the window has no screen for them (VIEW-35).
     fn delegate_finished(
         &mut self,
         delegate: DelegateId,
-        _note: String,
+        note: String,
         failed: bool,
         _reported: Option<bravebot_agent::report::Reported>,
     ) {
@@ -655,7 +713,8 @@ impl Reporter for BridgeReporter {
             .roster
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if roster.finish(delegate, failed).is_some() {
+        if let Some(at) = roster.finish(delegate, failed) {
+            roster.noted(at, note);
             self.announce_agents(&roster);
         }
     }
@@ -672,6 +731,9 @@ impl Reporter for BridgeReporter {
     }
 
     fn tool_started(&mut self, activity: Activity) {
+        if self.reporting_for.is_none() {
+            self.tool_calls += 1;
+        }
         self.say("tool.started", wire::activity(&activity));
     }
 
@@ -685,6 +747,9 @@ impl Reporter for BridgeReporter {
         {
             self.written.push(written.landed);
         }
+        // `propose_plan` sets the mode an approval chose just before it finishes, so the window
+        // hears it before the next round and before any write the new mode answers (MODE-14).
+        self.tell_mode_if_changed();
     }
 }
 
@@ -855,6 +920,12 @@ pub struct BridgeConfirmer {
     reused: Vec<String>,
     /// The words a plan question names its task by. See [`Self::titling_plans`].
     plan_title: Option<String>,
+    /// Told when the person approves a grant no ceiling holds. See [`Self::watched_by`].
+    scope_watch: Option<crate::widening::ScopeWatch>,
+    /// Whether a connection that is not a device can answer. See [`Self::answered_locally_by`].
+    locally: Option<crate::device_view::Locally>,
+    /// Whether a plugin's hook may be asked about. See [`Self::asking_about_hooks`].
+    asks_about_hooks: bool,
 }
 
 impl BridgeConfirmer {
@@ -879,7 +950,57 @@ impl BridgeConfirmer {
             answered: Arc::default(),
             reused: Vec::new(),
             plan_title: None,
+            scope_watch: None,
+            locally: None,
+            asks_about_hooks: false,
         }
+    }
+
+    /// Ask `locally`, before a question devices are not offered is put, whether a connection that
+    /// is not a device can answer it, and refuse it unasked where none can, so it does not wait on a
+    /// device that is not shown it (decision 19).
+    pub(crate) fn answered_locally_by(
+        mut self,
+        locally: Option<crate::device_view::Locally>,
+    ) -> Self {
+        self.locally = locally;
+        self
+    }
+
+    /// Ask about a plugin's hooks where `asking` is set (HOOK-11). Off until this is called. When it
+    /// is set, a hook is still asked about only where one client answers everything
+    /// ([`crate::answerers::Answerers::draws_plugin_hooks`]).
+    pub fn asking_about_hooks(mut self, asking: bool) -> Self {
+        self.asks_about_hooks = asking;
+        self
+    }
+
+    /// Tell `watch` when the person approves a fetch or a line run with no sandbox, before the
+    /// answer is acted on, and narrow who can answer to what it answers. A ceiling has no field for
+    /// either, so no ceiling covers one (decision 18).
+    pub(crate) fn watched_by(mut self, watch: Option<crate::widening::ScopeWatch>) -> Self {
+        self.scope_watch = watch;
+        self
+    }
+
+    /// The person approved `grant` for this turn in answer to the question numbered `question`:
+    /// tell the scope watch, before anything that follows from it is sent.
+    fn granted(&mut self, grant: crate::widening::Grant, question: Option<u64>) {
+        let Some(watch) = &self.scope_watch else {
+            return;
+        };
+        let session = &self.session;
+        // Worked out while who can answer is held, so a client that leaves or is approved on the
+        // host's thread meanwhile is not overwritten. A set that cannot be written is left as it
+        // was; the host refuses an answer from a connection it stopped either way.
+        self.answerers
+            .set_by(|| {
+                watch(
+                    session,
+                    &crate::widening::Widening::Granted(grant, question),
+                )
+            })
+            .ok();
     }
 
     /// Send `title` with each plan question as the task's `title`: the task with each dropped
@@ -953,6 +1074,19 @@ impl BridgeConfirmer {
         event: &'static str,
         data: impl FnOnce(u64) -> Value,
     ) -> Option<Reply> {
+        self.ask_where(kind, false, event, data)
+    }
+
+    /// As [`Self::ask`], for a question that only a connection that is not a device may answer
+    /// where `local_only` is set: it is refused unasked where none can, checked under the same lock
+    /// that registers it, and registered so that the loss of the last one refuses it.
+    fn ask_where(
+        &mut self,
+        kind: Kind,
+        local_only: bool,
+        event: &'static str,
+        data: impl FnOnce(u64) -> Value,
+    ) -> Option<Reply> {
         if self.cancel.is_cancelled() {
             return None;
         }
@@ -969,10 +1103,22 @@ impl BridgeConfirmer {
         if !self.answerers.can_answer(kind) {
             return None;
         }
+        if local_only
+            && self
+                .locally
+                .as_ref()
+                .is_some_and(|locally| !locally(&self.session, kind))
+        {
+            return None;
+        }
         // From the session's own counter, so a later turn does not reuse a number. A counter with
         // nothing left refuses the question, like every other way of not asking.
         let id = next_question(&self.ids)?;
-        *pending = Some(Question { id, kind });
+        *pending = Some(Question {
+            id,
+            kind,
+            local_only,
+        });
         self.emitter
             .send(Event::new(event, &self.session, data(id)));
         // Answering cannot consume a question before its display is published.
@@ -1043,9 +1189,26 @@ impl Confirmer for BridgeConfirmer {
     /// consent to that one request: what comes back stays quarantined whatever is answered, and
     /// nothing is remembered, so the next fetch asks again (FETCH-1, FETCH-3).
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
-        self.yes_or_no(Kind::Fetch, "fetch.request", |id| {
-            wire::fetch_request(id, request)
-        })
+        // A redirect's address is a remote server's choice, which a device is not shown, so the
+        // question waits only on a connection that is not one.
+        let mut asked = None;
+        let decision = self
+            .ask_where(
+                Kind::Fetch,
+                request.redirected_from.is_some(),
+                "fetch.request",
+                |id| {
+                    asked = Some(id);
+                    wire::fetch_request(id, request)
+                },
+            )
+            .filter(|reply| reply.kind() == Kind::Fetch)
+            .and_then(|reply| reply.decision())
+            .unwrap_or(Decision::Reject);
+        if decision == Decision::Approve {
+            self.granted(crate::widening::Grant::Fetch, asked);
+        }
+        decision
     }
 
     /// Ask whether the planner may read a vouched file the scan found a credential in (CRED-15).
@@ -1108,6 +1271,26 @@ impl Confirmer for BridgeConfirmer {
     fn confirm_host(&mut self, request: &HostRequest) -> Decision {
         self.yes_or_no(Kind::Host, "host.request", |id| {
             wire::host_request(id, request)
+        })
+    }
+
+    /// Whether a plugin's hook can be asked about: the session asks about hooks, and one client
+    /// answers everything. An editor over ACP is such a client too, and the local host's sessions
+    /// count as desktop ones, so neither check alone is enough (HOOK-11).
+    fn can_ask_about_a_hook(&self) -> bool {
+        self.asks_about_hooks && self.answerers.draws_plugin_hooks()
+    }
+
+    /// Ask whether a hook a plugin carries may run (HOOK-11).
+    ///
+    /// Refused unasked where [`Confirmer::can_ask_about_a_hook`] is false. The agent records a yes
+    /// against the words it holds: the window's reply carries a decision and nothing else.
+    fn confirm_hook(&mut self, request: &HookRequest) -> Decision {
+        if !self.can_ask_about_a_hook() {
+            return Decision::Reject;
+        }
+        self.yes_or_no(Kind::PluginHook, "plugin-hook.request", |id| {
+            wire::plugin_hook_request(id, request)
         })
     }
 
@@ -1183,10 +1366,13 @@ impl Confirmer for BridgeConfirmer {
     }
 
     fn confirm_write(&mut self, request: &WriteRequest) -> WriteDecision {
-        match self.ask(Kind::Write, "confirm.request", |id| {
+        // A body nobody vouched for, or an isolated processor's remark, is not shown to a device,
+        // so the question waits only on a connection that is not one.
+        let local_only = request.untrusted || request.remark.is_some();
+        match self.ask_where(Kind::Write, local_only, "confirm.request", |id| {
             wire::write_request(id, request)
         }) {
-            Some(Reply::Write(decision)) => decision.into(),
+            Some(Reply::Write(decision)) => decision,
             _ => WriteDecision::reject(),
         }
     }
@@ -1205,13 +1391,16 @@ impl Confirmer for BridgeConfirmer {
         if request.unconfined && !self.answerers.draws_unconfined_runs() {
             return RunDecision::reject();
         }
+        let mut asked = None;
         match self.ask(Kind::Run, "run.request", |id| {
+            asked = Some(id);
             wire::run_request(id, request)
         }) {
             // Rebuilt from whether it approved, so no standing answer survives and a no stays a no.
             // A note is kept where the answer could carry one.
             Some(Reply::Run(decision)) if request.unconfined => {
                 let once = if decision.approved() {
+                    self.granted(crate::widening::Grant::UnconfinedRun, asked);
                     RunDecision::approve()
                 } else {
                     RunDecision::reject()
@@ -1356,3 +1545,7 @@ mod notice_tests;
 #[cfg(test)]
 #[path = "written_tests.rs"]
 mod written_tests;
+
+#[cfg(test)]
+#[path = "mode_event_tests.rs"]
+mod mode_event_tests;

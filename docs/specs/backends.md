@@ -25,6 +25,8 @@ governs:
   - crates/cli/src/plain.rs
   - crates/bedrock/src/credentials.rs
   - crates/agent/src/gcloud.rs
+  - crates/agent/src/key_entry.rs
+  - crates/agent/src/accounts.rs
   - crates/tui/src/app.rs
   - crates/tui/src/app/turns.rs
   - crates/tui/src/app/models.rs
@@ -166,6 +168,39 @@ service and not from anything else: the account is always spoken to in the Respo
 **Note.** The name is not content. It comes from a configured default or from a person picking off a
 list they read, and a model's own output never reaches it.
 
+**A name qualified with a service that has no block is served by none.** A name written
+`<id>/<name>` where `<id>` is one of the ids bravebot recognises (`openrouter`, `openai`, `anthropic`,
+`ollama`, `lmstudio`, `llama-server`, `google-vertex`, the two Cloudflare ids and `amazon-bedrock`)
+and no `provider` entry has that id is not left to the aichat endpoint, because no configured service
+serves it. Every route that picks a model by name refuses it before a request is sent: the session's
+model, `--model`, a recorded pick (which gives way to a served default), the advisor, the summary and
+processor models, a turn the desktop window starts, and a definition's model when it is addressed and
+when it is spawned as a delegate.
+The refusal says that no provider block named `<id>` exists, where to add one, and that
+`bravebot doctor` shows the configuration. A skill's `model:` is reported and ignored with the same
+words and the turn keeps the session's model, as [SKILL-16](skills.md#SKILL-16) says for a model that
+needs a sign-in. A `fallbackModel` written that way is not used and no notice is given. An entry with
+the id that states no endpoint and is no known name counts as no block. The accounts' ids `chatgpt`
+and `xai` are not in the list, and a bare name or a leading segment that is not in it
+(`z-ai/glm-4.6`) is not refused and reaches the service that recognises it, as before. Whether
+Brave's own roster lists a name written that way is not known here, and
+[Known costs](#known-costs) records what the refusal costs if it does.
+
+`verified-by: bravebot_config::lib::a_name_qualified_with_a_known_service_that_has_no_block_is_flagged`
+`verified-by: bravebot_config::lib::the_brave_roster_names_compiled_in_are_not_flagged_without_a_block`
+`verified-by: bravebot_agent::backend::a_model_written_for_a_known_service_with_no_block_is_unconfigured_on_every_endpoint`
+`verified-by: bravebot_agent::turn::an_addressed_definition_naming_a_service_with_no_block_sends_nothing_and_names_it`
+`verified-by: bravebot_agent::turn::a_delegate_whose_model_names_a_service_with_no_block_does_not_run_and_says_so`
+`verified-by: bravebot_agent::compact::a_summary_model_written_for_a_service_with_no_block_is_refused_naming_it`
+`verified-by: bravebot_cli::running::a_model_for_a_service_with_no_block_is_refused_by_a_run_and_reported_by_doctor`
+`verified-by: bravebot_config::lib::a_fallback_written_for_a_known_service_with_no_block_is_not_used`
+`verified-by: bravebot_ui_bridge::models::the_window_refuses_a_model_for_a_known_service_that_has_no_block`
+`verified-by: bravebot_agent::turn::a_skill_whose_model_names_a_service_with_no_block_keeps_the_sessions_model_and_names_it`
+`verified-by: bravebot_tui::app::tests::instructions::an_advisor_written_for_a_service_with_no_block_is_refused_naming_it_and_the_held_one_stays`
+`verified-by: bravebot_agent::turn::an_advisor_the_settings_name_for_a_service_with_no_block_is_answered_per_call_and_stops_nothing`
+`verified-by: bravebot_cli::running::a_processor_model_for_a_service_with_no_block_is_refused_before_the_run`
+`verified-by: bravebot_tui::app::tests::naming::a_definition_whose_model_names_a_service_with_no_block_runs_nothing_and_says_so`
+
 `verified-by: bravebot_agent::backend::a_configured_bedrock_model_selects_the_bedrock_backend`
 `verified-by: bravebot_agent::backend::a_brave_model_still_reaches_aichat_while_bedrock_is_configured`
 `verified-by: bravebot_agent::backend::without_bedrock_configured_the_aichat_backend_is_selected`
@@ -192,11 +227,11 @@ clause describes.
 offering exactly one model and no way back to the ones every build has. Reaching more models is not
 a reason to stop reaching the existing ones.
 
-`verified-by: bravebot_tui::app::configured_tiers_are_offered_alongside_the_brave_roster`
-`verified-by: bravebot_tui::app::gateway_models_are_offered_alongside_the_other_rosters`
+`verified-by: bravebot_tui::app::tests::backends_models::configured_tiers_are_offered_alongside_the_brave_roster`
+`verified-by: bravebot_tui::app::tests::backends_models::gateway_models_are_offered_alongside_the_other_rosters`
 `verified-by: bravebot_agent::backend::a_gateway_does_not_take_the_other_rosters_away`
 `verified-by: bravebot_ui_bridge::models::the_accounts_models_join_the_roster_and_a_failed_listing_adds_the_compiled_list_and_a_warning`
-`verified-by: bravebot_tui::app::the_accounts_rows_are_met_in_reading_order_listed_or_compiled_and_nothing_else_adds_one`
+`verified-by: bravebot_tui::app::tests::backends_accounts::the_accounts_rows_are_met_in_reading_order_listed_or_compiled_and_nothing_else_adds_one`
 
 <a id="BACKEND-5"></a>
 ### BACKEND-5: only models that can actually be reached are offered
@@ -214,14 +249,14 @@ model name, so an entry guessed for an unnamed tier is a choice that fails remot
 pointed only at AWS has no Brave credentials, so offering that roster would list models whose every
 request fails unsigned.
 
-`verified-by: bravebot_tui::app::a_tier_with_no_model_configured_is_not_offered`
+`verified-by: bravebot_tui::app::tests::backends_models::a_tier_with_no_model_configured_is_not_offered`
 `verified-by: bravebot_config::lib::without_brave_credentials_the_default_is_the_strongest_bedrock_tier`
-`verified-by: bravebot_tui::app::only_the_gateway_models_the_file_named_are_offered`
+`verified-by: bravebot_tui::app::tests::backends_models::only_the_gateway_models_the_file_named_are_offered`
 `verified-by: bravebot_config::provider::a_provider_may_offer_no_models`
 `verified-by: bravebot_config::provider::a_provider_without_a_base_url_is_not_offered`
-`verified-by: bravebot_tui::app::the_brave_roster_is_offered_only_where_this_build_can_sign_for_it`
-`verified-by: bravebot_tui::app::a_gateway_whose_credential_nothing_holds_is_not_asked_for_its_models`
-`verified-by: bravebot_tui::app::an_aws_provider_entrys_models_are_offered_under_names_bedrock_answers_to`
+`verified-by: bravebot_tui::app::tests::backends_models::the_brave_roster_is_offered_only_where_this_build_can_sign_for_it`
+`verified-by: bravebot_tui::app::tests::backends_models::a_gateway_whose_credential_nothing_holds_is_not_asked_for_its_models`
+`verified-by: bravebot_tui::app::tests::backends_models::an_aws_provider_entrys_models_are_offered_under_names_bedrock_answers_to`
 `verified-by: bravebot_ui_bridge::models::the_window_asks_for_no_brave_roster_this_build_cannot_sign_for`
 `verified-by: bravebot_ui_bridge::models::the_window_asks_no_gateway_whose_credential_nothing_holds`
 `verified-by: bravebot_ui_bridge::models::the_window_offers_an_aws_provider_entry_under_its_bare_id`
@@ -248,10 +283,10 @@ list and distinguished nothing. Carried beside the name rather than composed int
 roster of several services is read as sections, and a service composed into every name is that name
 repeated down a hundred rows.
 
-`verified-by: bravebot_tui::app::a_configured_tier_is_not_confusable_with_a_brave_model_served_through_bedrock`
-`verified-by: bravebot_tui::app::a_tier_with_no_profile_configured_still_names_the_account`
-`verified-by: bravebot_tui::app::a_gateway_row_says_which_service_answers_it`
-`verified-by: bravebot_tui::app::the_note_left_on_choosing_a_model_names_its_service`
+`verified-by: bravebot_tui::app::tests::backends_models::a_configured_tier_is_not_confusable_with_a_brave_model_served_through_bedrock`
+`verified-by: bravebot_tui::app::tests::backends_models::a_tier_with_no_profile_configured_still_names_the_account`
+`verified-by: bravebot_tui::app::tests::backends_models::a_gateway_row_says_which_service_answers_it`
+`verified-by: bravebot_tui::app::tests::backends_models::the_note_left_on_choosing_a_model_names_its_service`
 `verified-by: bravebot_aichat::models::a_fetched_row_carries_the_gateway_that_serves_it`
 `verified-by: bravebot_aichat::models::only_a_row_the_account_lists_and_takes_in_the_api_is_offered_under_the_accounts_identifier`
 `verified-by: bravebot_aichat::models::the_models_an_entry_names_are_rows_under_the_accounts_identifier_with_the_window_it_states`
@@ -267,9 +302,9 @@ answer it, at the moment that model is chosen.
 at all, silently: every round asks, no round qualifies, and the session runs to exhaustion looking
 like one with nothing to summarise.
 
-`verified-by: bravebot_tui::app::a_bedrock_entry_carries_the_window_the_budget_is_taken_from`
-`verified-by: bravebot_tui::app::the_window_of_a_model_chosen_earlier_is_found_in_the_listing`
-`verified-by: bravebot_tui::app::a_gateway_entry_carries_the_window_the_budget_is_taken_from`
+`verified-by: bravebot_tui::app::tests::backends_models::a_bedrock_entry_carries_the_window_the_budget_is_taken_from`
+`verified-by: bravebot_tui::app::tests::backends_models::the_window_of_a_model_chosen_earlier_is_found_in_the_listing`
+`verified-by: bravebot_tui::app::tests::backends_models::a_gateway_entry_carries_the_window_the_budget_is_taken_from`
 
 <a id="BACKEND-8"></a>
 ### BACKEND-8: an unreachable listing costs only what it described
@@ -281,9 +316,9 @@ choice is refused only when there is nothing left that could be chosen.
 unreachable would leave the only models this configuration can definitely reach unpickable, which is
 the position somebody offline is most likely to be in.
 
-`verified-by: bravebot_tui::app::an_unreachable_listing_still_offers_the_configured_tiers`
-`verified-by: bravebot_tui::app::an_unreachable_listing_with_no_tiers_configured_is_still_a_failure`
-`verified-by: bravebot_tui::app::an_unreachable_listing_still_offers_the_gateway_models`
+`verified-by: bravebot_tui::app::tests::backends_models::an_unreachable_listing_still_offers_the_configured_tiers`
+`verified-by: bravebot_tui::app::tests::backends_models::an_unreachable_listing_with_no_tiers_configured_is_still_a_failure`
+`verified-by: bravebot_tui::app::tests::backends_models::an_unreachable_listing_still_offers_the_gateway_models`
 
 <a id="BACKEND-9"></a>
 ### BACKEND-9: a sign-in is asked for before work starts, by the model about to answer
@@ -314,6 +349,10 @@ sign-in is answered in a dialog its main process draws ([XAI-7](xai-sign-in.md#X
 on it that finds no usable sign-in ends before a request is sent, naming the command
 ([XAI-17](xai-sign-in.md#XAI-17)).
 
+The Google Cloud sign-in is run by a person as well: `bravebot auth login google` runs the sign-in of
+[BACKEND-65](#BACKEND-65) when it is typed, and shows each line the CLI writes as it arrives, drawn so that
+no control character reaches the terminal ([BACKEND-74](#BACKEND-74)).
+
 `verified-by: bravebot_agent::backend::a_brave_model_never_needs_an_aws_sign_in`
 `verified-by: bravebot_agent::backend::without_bedrock_configured_nothing_needs_a_sign_in`
 `verified-by: bravebot_agent::backend::signing_in_for_a_model_no_aws_account_serves_does_nothing`
@@ -326,6 +365,8 @@ on it that finds no usable sign-in ends before a request is sent, naming the com
 `verified-by: bravebot_cli::layering::the_xai_sign_in_is_started_by_the_command_and_nothing_else`
 `verified-by: bravebot_agent::backend::a_turn_on_an_xai_model_with_no_usable_sign_in_ends_before_a_request_naming_the_command`
 `verified-by: bravebot_cli::running::a_turn_on_a_chatgpt_model_with_no_sign_in_ends_naming_the_command_and_stores_nothing`
+`verified-by: bravebot_cli::auth::each_line_the_google_cli_writes_is_shown_with_its_control_characters_drawn`
+`verified-by: bravebot_agent::gcloud::a_sign_in_asked_for_opens_no_browser_for_a_token_already_given_and_checks_one_after_the_login`
 
 <a id="BACKEND-10"></a>
 ### BACKEND-10: asking whether a session is good costs nothing once it is known to be
@@ -430,15 +471,15 @@ and the pick is the later of the two.
 `verified-by: bravebot_tui::persist::a_recorded_model_answers_over_a_checkouts_file_and_the_persons_own`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_recorded_model_ignoring_a_checkouts`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_settings_model_over_an_exported_default`
-`verified-by: bravebot_tui::app::a_session_only_pick_is_asked_for_over_every_other_source_and_the_next_session_ignores_it`
-`verified-by: bravebot_tui::app::a_session_only_pick_is_outranked_by_the_plan_model_and_a_definitions_as_a_recorded_one_is`
-`verified-by: bravebot_tui::app::a_resume_after_a_session_only_pick_opens_on_the_recorded_pick`
+`verified-by: bravebot_tui::app::tests::backends_models::a_session_only_pick_is_asked_for_over_every_other_source_and_the_next_session_ignores_it`
+`verified-by: bravebot_tui::app::tests::backends_models::a_session_only_pick_is_outranked_by_the_plan_model_and_a_definitions_as_a_recorded_one_is`
+`verified-by: bravebot_tui::app::tests::backends_models::a_resume_after_a_session_only_pick_opens_on_the_recorded_pick`
 `verified-by: bravebot_cli::running::a_run_asks_for_an_exported_default_where_no_file_names_a_model`
 `verified-by: bravebot_cli::running::doctor_names_the_pick_a_checkouts_model_cannot_displace`
-`verified-by: bravebot_tui::app::the_picker_marks_the_model_in_force_which_is_the_default_where_nothing_is_picked`
-`verified-by: bravebot_tui::app::the_list_the_model_command_opens_marks_the_model_in_force_and_a_row_picked_is_put_in_force`
-`verified-by: bravebot_tui::app::the_refusal_of_a_level_is_asked_of_the_model_in_force_and_its_answer_is_returned`
-`verified-by: bravebot_tui::app::the_inputs_the_roster_lists_are_those_of_the_model_in_force_which_is_the_default_unpicked`
+`verified-by: bravebot_tui::app::tests::backends_accounts::the_picker_marks_the_model_in_force_which_is_the_default_where_nothing_is_picked`
+`verified-by: bravebot_tui::app::tests::backends_models::the_list_the_model_command_opens_marks_the_model_in_force_and_a_row_picked_is_put_in_force`
+`verified-by: bravebot_tui::app::tests::backends_effort::the_refusal_of_a_level_is_asked_of_the_model_in_force_and_its_answer_is_returned`
+`verified-by: bravebot_tui::app::tests::backends_models::the_inputs_the_roster_lists_are_those_of_the_model_in_force_which_is_the_default_unpicked`
 
 <a id="BACKEND-12"></a>
 ### BACKEND-12: a tier word names a model some reachable service serves
@@ -550,8 +591,8 @@ a window the roster reports. A value that is not a whole number above zero state
 `verified-by: bravebot_aichat::models::a_provider_window_is_taken_for_fetched_models`
 `verified-by: bravebot_config::provider::a_model_without_a_stated_window_gets_the_assumed_one`
 `verified-by: bravebot_config::provider::a_stated_window_is_read`
-`verified-by: bravebot_tui::app::a_gateway_entry_carries_the_window_the_budget_is_taken_from`
-`verified-by: bravebot_tui::app::a_gateway_model_with_no_stated_window_still_carries_one`
+`verified-by: bravebot_tui::app::tests::backends_models::a_gateway_entry_carries_the_window_the_budget_is_taken_from`
+`verified-by: bravebot_tui::app::tests::backends_models::a_gateway_model_with_no_stated_window_still_carries_one`
 
 <a id="BACKEND-15"></a>
 ### BACKEND-15: what a gateway block adds to a request is carried, never interpreted
@@ -654,8 +695,8 @@ a file from deciding what was asked, and keeping the choice a person's is what k
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_google_express_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_ollama_tool_keys`
 `verified-by: bravebot_agent::turn::a_chosen_variant_is_merged_into_the_planners_request`
-`verified-by: bravebot_tui::app::a_variant_the_model_offers_is_picked_and_reaches_the_next_turn`
-`verified-by: bravebot_tui::app::a_model_offering_no_variants_takes_no_pick`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_variant_the_model_offers_is_picked_and_reaches_the_next_turn`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_model_offering_no_variants_takes_no_pick`
 `verified-by: bravebot_ui_bridge::variant::session_variant_lists_picks_refuses_and_drops`
 `verified-by: bravebot_ui_bridge::variant::a_picked_variant_reaches_the_next_turns_request_and_none_adds_nothing`
 `verified-by: bravebot_ui_bridge::variant::a_new_or_forked_session_starts_with_no_variant`
@@ -811,10 +852,22 @@ The set of known names is compiled in: `openrouter`, reached at `https://openrou
 `https://api.anthropic.com/v1` in the protocol [BACKEND-57](#BACKEND-57) states. Nothing is fetched to
 resolve one, and no service is asked what its own endpoint is.
 
+An entry that states no endpoint and is no known name configures no service, and so does not count as
+a block for [BACKEND-3](#BACKEND-3): a model written for its id (`ollama: {}` with `ollama/x`) is refused
+with the message that no provider block named that id is configured, and is not sent to the aichat
+endpoint. An AWS account configured only through the tier variables is no `provider` entry either, so
+`amazon-bedrock/<name>` is refused the same way unless a tier variable names that exact string, since
+those variables name models by their bare id.
+
 `bravebot auth login gateway` offers a key for exactly these names where no block names them, and
 for none of them where the machine-level layer names the gateways. It shows each with the endpoint
 its entry would reach: a known name asked for alone is read as an entry that holds no field is, so
-the host it shows is the one a session sends the key to.
+the host it shows is the one a session sends the key to. It offers `google-vertex` as well, which is
+not a known name because its endpoint is built from a project and a location and not compiled in.
+Where no block or variable names it, it is offered as the entry that states no field, which is express
+mode ([BACKEND-58](#BACKEND-58)), and a project and location the person types replace that entry
+before anything is stored ([BACKEND-49](#BACKEND-49), [cli.md](cli.md)). It is offered under no managed
+list, as the known names are not.
 
 A known name supplies an endpoint and no credential. An `openai` entry is reached as any other
 gateway is, with its key as a bearer token in `authorization`, and names where that key lives as
@@ -873,6 +926,8 @@ what keeps a known name usable against a proxy or a private deployment.
 `verified-by: bravebot_config::provider::an_entry_naming_the_openai_sdk_is_reached_through_the_responses_api`
 `verified-by: bravebot_config::provider::only_a_chatgpt_entry_that_states_no_endpoint_names_the_accounts_models`
 `verified-by: bravebot_config::lib::a_provider_entry_named_chatgpt_keeps_the_name_and_no_model_is_the_accounts`
+`verified-by: bravebot_config::lib::a_name_qualified_with_a_known_service_that_has_no_block_is_flagged`
+`verified-by: bravebot_config::lib::a_name_for_amazon_bedrock_is_flagged_where_only_the_tier_variables_configure_the_account`
 
 <a id="BACKEND-18"></a>
 ### BACKEND-18: a model name may say which gateway is meant, and only the rest of it is sent
@@ -880,7 +935,8 @@ what keeps a known name usable against a proxy or a private deployment.
 A name selecting a gateway model may carry the gateway's own identifier ahead of the name that
 gateway knows the model by, separated once. The identifier selects the service; only the remainder is
 sent to it, and it is also what a reply's name is compared against. A name no configured gateway
-claims reaches the service that does recognise it, as before.
+claims reaches the service that does recognise it, as before, except a name written for a service
+bravebot recognises that has no `provider` entry, which is refused ([BACKEND-3](#BACKEND-3)).
 
 The ChatGPT account of [CHATGPT-9](chatgpt-sign-in.md#CHATGPT-9) is named the same way, by the identifier
 `chatgpt`, and a `provider` entry with that id that states an endpoint keeps it: the entry's models go to its
@@ -926,6 +982,7 @@ qualified name at all, which is what keeps the other rosters' spellings out of t
 `verified-by: bravebot_config::lib::a_provider_entry_named_xai_keeps_the_name_and_no_model_is_the_accounts`
 `verified-by: bravebot_config::lib::an_entry_named_xai_that_states_no_endpoint_holds_nothing_and_its_models_are_not_read`
 `verified-by: bravebot_config::lib::a_gateway_listing_a_name_that_begins_with_xai_is_reached_by_its_qualified_name_alone`
+`verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
 
 <a id="BACKEND-19"></a>
 ### BACKEND-19: a gateway that was told no models is asked what it serves
@@ -1147,11 +1204,11 @@ token is not renewed for it.
 `verified-by: bravebot_aichat::client::a_gateway_needing_no_credential_is_asked_for_its_roster_unauthenticated`
 `verified-by: bravebot_aichat::client::a_gateway_that_cannot_answer_the_account_question_is_asked_for_its_whole_roster`
 `verified-by: bravebot_aichat::client::a_responses_entry_is_asked_what_its_key_may_reach_before_its_whole_roster`
-`verified-by: bravebot_tui::app::a_fetched_roster_leads_with_the_model_in_force`
-`verified-by: bravebot_tui::app::a_fetched_roster_nobody_has_chosen_from_is_still_sorted`
+`verified-by: bravebot_tui::app::tests::backends_models::a_fetched_roster_leads_with_the_model_in_force`
+`verified-by: bravebot_tui::app::tests::backends_models::a_fetched_roster_nobody_has_chosen_from_is_still_sorted`
 `verified-by: bravebot_agent::chatgpt::a_signed_in_account_is_offered_what_the_service_lists_under_its_own_identifier`
-`verified-by: bravebot_tui::app::the_accounts_rows_are_met_in_reading_order_listed_or_compiled_and_nothing_else_adds_one`
-`verified-by: bravebot_tui::app::the_picker_says_which_gateway_could_not_be_listed_and_says_nothing_of_the_rest`
+`verified-by: bravebot_tui::app::tests::backends_accounts::the_accounts_rows_are_met_in_reading_order_listed_or_compiled_and_nothing_else_adds_one`
+`verified-by: bravebot_tui::app::tests::backends_models::the_picker_says_which_gateway_could_not_be_listed_and_says_nothing_of_the_rest`
 `verified-by: bravebot_ui_bridge::models::the_window_says_which_gateway_could_not_be_listed`
 `verified-by: bravebot_ui_bridge::models::the_window_lists_an_openai_entry_with_its_key_and_offers_every_row_under_openai`
 `verified-by: bravebot_agent::chatgpt::an_unreadable_listing_is_told_apart_from_an_empty_one`
@@ -1189,7 +1246,7 @@ began with, and no later request carries a level to that model.
 `verified-by: bravebot_bedrock::protocol::a_request_nobody_asked_a_level_of_carries_no_output_config`
 `verified-by: bravebot_agent::turn::without_a_chosen_effort_no_level_is_requested`
 `verified-by: bravebot_aichat::client::a_session_held_to_the_level_it_began_with_sends_that_level_whatever_a_request_asks_for`
-`verified-by: bravebot_tui::app::a_chatgpt_session_keeps_the_level_it_began_with_and_says_so_when_another_is_chosen`
+`verified-by: bravebot_tui::app::tests::backends_accounts::a_chatgpt_session_keeps_the_level_it_began_with_and_says_so_when_another_is_chosen`
 `verified-by: bravebot_aichat::client::an_account_request_carries_the_level_it_was_given_as_reasoning_effort_and_none_it_was_not`
 
 
@@ -1341,9 +1398,9 @@ the level, the assumed ceiling of [BACKEND-41](#BACKEND-41) and the ask for argu
 status, so they are given up in that order, each only where the request is refused again without the
 one before. Each is given up only by a request that carried it, so a request that carried no level
 never records the model as refusing one, and a stated ceiling is never given up. The order keeps
-what a model does read, measured: Claude Sonnet 5 refuses the ask to show thinking and reads the
-level, so the ask goes first, where the other order would cost Sonnet its level and still be
-refused; Claude Haiku 4.5 refuses both and takes the ask for arguments, and giving that up first
+what a model does read, measured: Claude Sonnet 5 refuses a `thinking` field that carries only a
+display, 400 `thinking.type: Field required`, and reads the level, so the ask goes first, where the
+other order would cost a model like it its level and still be refused; Claude Haiku 4.5 refuses both and takes the ask for arguments, and giving that up first
 would cost it the field that keeps a long argument from being cut off and still be refused. The
 ceiling goes before the ask for arguments because, given up wrongly, it costs a model its replies
 longer than the fallback, where the ask costs it every long argument, written into a silence the
@@ -1411,13 +1468,13 @@ it, and a settings file cannot state what its author does not know either.
 `verified-by: bravebot_agent::backend::a_model_bedrock_serves_is_asked_of_bedrock_and_not_of_a_gateway_with_the_same_name`
 `verified-by: bravebot_agent::backend::a_level_the_account_refused_is_reported_for_its_model_only`
 `verified-by: bravebot_agent::backend::a_level_a_bedrock_model_refused_is_reported_for_that_model_only`
-`verified-by: bravebot_tui::app::a_level_is_withheld_from_a_model_that_reads_none`
-`verified-by: bravebot_tui::app::a_level_a_model_cannot_use_is_kept_rather_than_forgotten`
-`verified-by: bravebot_tui::app::asking_for_a_level_a_model_cannot_use_says_so`
-`verified-by: bravebot_tui::app::a_model_the_listing_did_not_describe_still_takes_a_level`
-`verified-by: bravebot_tui::app::a_default_model_the_roster_says_reads_no_level_is_withheld_one_when_nothing_is_picked`
-`verified-by: bravebot_tui::app::a_level_the_service_refused_stops_being_reported_as_in_force`
-`verified-by: bravebot_tui::app::a_turn_that_refused_nothing_does_not_restore_a_level_the_roster_says_is_unread`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_level_is_withheld_from_a_model_that_reads_none`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_level_a_model_cannot_use_is_kept_rather_than_forgotten`
+`verified-by: bravebot_tui::app::tests::backends_effort::asking_for_a_level_a_model_cannot_use_says_so`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_model_the_listing_did_not_describe_still_takes_a_level`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_default_model_the_roster_says_reads_no_level_is_withheld_one_when_nothing_is_picked`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_level_the_service_refused_stops_being_reported_as_in_force`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_turn_that_refused_nothing_does_not_restore_a_level_the_roster_says_is_unread`
 `verified-by: bravebot_tui::status::a_level_the_model_does_not_read_is_reported_as_unread`
 `verified-by: bravebot_agent::backend::the_xai_account_reads_no_level_is_one_service_and_is_asked_for_the_name_after_its_identifier`
 `verified-by: bravebot_tui::app::models::a_model_that_refused_a_level_is_listed_as_reading_none`
@@ -1480,7 +1537,7 @@ read as the table says.
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
 | `language`, `retentionDays` | home layer alone; any other layer naming one is ignored and reported the same way |
-| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto`, and `doctor` says so where it names it ([AUTO-1](auto-mode.md#AUTO-1)) |
+| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)) or for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)), and `doctor` says so where it names either |
 | `webSearch.keyFile`, `webSearch.env` | home layer, and the file `--settings` names; a project or local layer naming either is ignored and reported, and the rest of that layer's `webSearch` block is read as before ([WEBSEARCH-6](tools/web-search.md#WEBSEARCH-6)) |
 | `limit` | home layer, and the file `--settings` names, decide it as they would any key; a project or local layer may only narrow what they settled on (below) |
 | `updateCheck` | the same as `limit`: a project or local layer may turn it off and may not turn it on over the person's `false` |
@@ -1578,7 +1635,9 @@ to this in turn, so the local file cannot raise what the project file lowered.
 For `promptCacheTtl`, a layer states a value when it holds the string `5m` or `1h`, ignoring
 surrounding space and spelled in lower case. Any other string, a number, a boolean and `null` state
 nothing. `5m` is the narrower value, since the longer lifetime is charged at a higher write rate
-([BACKEND-27](#BACKEND-27)). The key has a default bound, which is no lifetime, so where the
+([BACKEND-27](#BACKEND-27)). The key has a default bound, which states no lifetime: requests then
+carry an hour on the schemas and the prompt and none on the conversation (BACKEND-27), which a
+checkout's `5m` narrows and a checkout's `1h` widens. So where the
 person's own files state nothing a checkout's `5m` is obeyed and its `1h` is not. Where they state
 `5m`, a checkout's `1h` is not obeyed, and where they state `1h` a checkout's `5m` is obeyed. A
 checkout's `1h` over the person's `1h` changes nothing and is not reported. A checkout value that
@@ -1864,12 +1923,18 @@ wire format, which marks a prefix a different way and marks less of one: the sys
 last thing the user said, never a result. That is BACKEND-32, and it turns on the same trade, that
 asking a service which refuses costs one round trip while not asking costs every request.
 
-**How long the service keeps it is a person's choice.** A `promptCacheTtl` of `5m` or `1h` in the
-settings puts a `ttl` of that word on each breakpoint, the schemas', the prompt's and the
-conversation's alike.
-Absent, or any other word, nothing is added and the service keeps its own default, so a build nobody
-has configured sends breakpoints with no `ttl` field. The longer lifetime is charged at a higher write rate, which
-is why the default is no lifetime rather than the longest. The setting is read from the person's own
+**How long the service keeps it is a person's choice, and the fixed prefix asks for an hour where
+nobody chose.** A `promptCacheTtl` of `5m` or `1h` in the settings puts a `ttl` of that word on each
+breakpoint, the schemas', the prompt's and the conversation's alike. Absent, or any other word, the
+breakpoint after the last tool schema and the one on the system prompt carry a `ttl` of `1h` and the
+conversation's carries none, so the service keeps it for its own default. The schemas and the prompt
+are the same bytes on every request of every session, and a request after a pause of more than five
+minutes reads them back instead of writing them again. The conversation's breakpoint moves every
+round, so an hour on it would raise the rate of every round's write and be read back only after a
+pause. The longer lifetime is charged at a higher write rate, which is why a person's choice applies
+to every breakpoint and the default puts the hour on the fixed prefix alone. The service requires a
+longer lifetime to come before a shorter one in the order tools, system, messages, and the default
+keeps that order. The setting is read from the person's own
 file and from the file `--settings` names. A project or local layer may state `5m` and may not state
 `1h`, which is dropped and reported ([BACKEND-24](#BACKEND-24)), so a repository cannot make every
 request in it carry the dearer lifetime. The value comes from the settings and
@@ -1880,20 +1945,24 @@ writes the whole conversation again and reads none of it, so the longest wait th
 seconds under the lifetime in force: 270 seconds where the setting is `5m` or absent, 600 where it
 is `1h` ([RUN-17](tools/run.md#RUN-17)). Absent is treated as `5m`, whichever service answers,
 including the Brave endpoint and `api.openai.com`, which cache without being asked and whose
-lifetime is not stated here: the shorter bound is the one that cannot cost a rewrite where the
-lifetime is five minutes, and costs only an extra call where it is longer.
+lifetime is not stated here: the conversation's breakpoint carries no lifetime where the setting is
+absent, so the conversation is kept for the service's default of five minutes even where the
+schemas and the prompt are kept for an hour. The shorter bound is the one that cannot cost a
+rewrite where the lifetime is five minutes, and costs only an extra call where it is longer.
 
 **A model that refuses the lifetime keeps its breakpoints.** A model that reads a breakpoint and not
 a lifetime on it refuses the request in the same way a model without caching does. A refusal of a
-request carrying a lifetime is therefore sent once more with the lifetime removed and the breakpoints
-kept, ahead of the retry that removes the breakpoints, and where that answers no later request in the
-process sends that model a lifetime. A request carrying no lifetime is not affected.
+request carrying a lifetime, the default hour on the schemas and the prompt included, is therefore
+sent once more with the lifetime removed from every breakpoint and the breakpoints kept, ahead of
+the retry that removes the breakpoints, and where that answers no later request in the process sends
+that model a lifetime. A request carrying no lifetime is not affected.
 
 **A request to an `anthropic` entry marks the same two prefixes.** The breakpoint is a `cache_control`
 field on the block it follows, and not a block of its own, the shape that API states: on the last text
 block of the system prompt, and on the last block of the conversation where that is text or a tool
 result. The conversation's comes off where the caller says no later request sends it, the lifetime
-is a `ttl` on each, and a model that refuses a lifetime keeps its breakpoints, while one that refuses
+is a `ttl` on each as the settings and the default above say, and a model that refuses a lifetime
+keeps its breakpoints, while one that refuses
 a breakpoint is not sent one again. What a model refused is remembered against the service and the
 name the model goes out under, so two services serving one slug are asked separately, and
 [BACKEND-57](#BACKEND-57) says in what order a refused request gives its fields up.
@@ -1907,9 +1976,12 @@ for one that does not.
 `verified-by: bravebot_bedrock::protocol::the_system_prompt_carries_a_breakpoint`
 `verified-by: bravebot_bedrock::protocol::the_tool_list_ends_in_one_cache_point`
 `verified-by: bravebot_bedrock::protocol::a_chosen_lifetime_is_stated_on_every_breakpoint`
+`verified-by: bravebot_bedrock::protocol::the_default_asks_an_hour_for_the_tools_and_the_prompt_and_nothing_for_the_conversation`
+`verified-by: bravebot_config::lib::an_unset_cache_lifetime_asks_an_hour_of_the_prefix_and_nothing_of_the_conversation`
 `verified-by: bravebot_bedrock::protocol::no_lifetime_is_sent_where_none_was_chosen`
 `verified-by: bravebot_bedrock::lib::the_chosen_lifetime_is_sent_until_the_model_refuses_it`
 `verified-by: bravebot_bedrock::lib::a_refused_lifetime_is_given_up_before_the_breakpoints_and_remembered`
+`verified-by: bravebot_bedrock::lib::a_refused_default_hour_is_given_up_before_the_breakpoints`
 `verified-by: bravebot_bedrock::lib::one_refused_request_does_not_stop_later_requests_carrying_the_breakpoints`
 `verified-by: bravebot_bedrock::lib::a_model_that_refuses_on_a_second_request_is_sent_no_breakpoints_after_it`
 `verified-by: bravebot_bedrock::lib::refusals_by_requests_that_began_together_count_once`
@@ -1919,7 +1991,7 @@ for one that does not.
 `verified-by: bravebot_tui::panel::the_panel_says_when_the_breakpoints_were_given_up`
 `verified-by: bravebot_bedrock::lib::a_streamed_answer_that_carried_the_breakpoints_clears_the_doubt`
 `verified-by: bravebot_agent::backend::breakpoints_given_up_is_true_for_a_recorded_bedrock_model_only`
-`verified-by: bravebot_agent::tools::the_wait_refusal_quotes_the_bound_of_the_lifetime_in_force`
+`verified-by: bravebot_agent::tools::tests::job_output_waits::the_wait_refusal_quotes_the_bound_of_the_lifetime_in_force`
 `verified-by: bravebot_bedrock::protocol::a_cached_round_is_told_apart_from_one_that_read_the_whole_prompt`
 `verified-by: bravebot_config::settings::only_five_minutes_or_an_hour_names_a_cache_lifetime`
 `verified-by: bravebot_config::lib::the_cache_lifetime_setting_reaches_every_account`
@@ -1948,12 +2020,17 @@ for one that does not.
 `verified-by: bravebot_aichat::anthropic::protocol::a_conversation_ending_in_a_picture_or_a_document_is_marked_nowhere_but_the_prompt`
 `verified-by: bravebot_aichat::anthropic::protocol::a_request_giving_up_its_conversation_keeps_the_prompts_breakpoint_alone`
 `verified-by: bravebot_aichat::anthropic::protocol::a_chosen_lifetime_is_stated_on_every_breakpoint_and_none_is_added`
+`verified-by: bravebot_aichat::anthropic::protocol::the_default_asks_an_hour_for_the_tools_and_the_prompt_and_nothing_for_the_conversation`
 `verified-by: bravebot_aichat::anthropic::protocol::the_last_tool_definition_carries_a_breakpoint_and_no_other_does`
 `verified-by: bravebot_aichat::anthropic::protocol::a_request_without_breakpoints_keeps_everything_that_was_asked_for`
 `verified-by: bravebot_aichat::client::an_anthropic_request_refused_on_its_contents_is_asked_again_without_what_nobody_asked_for`
 `verified-by: bravebot_aichat::client::an_anthropic_entry_that_refused_a_breakpoint_is_not_sent_one_again_per_service`
 `verified-by: bravebot_aichat::client::an_anthropic_request_giving_up_its_conversation_is_sent_without_the_breakpoint_on_it`
 `verified-by: bravebot_aichat::client::an_anthropic_refused_lifetime_is_given_up_before_the_breakpoints`
+`verified-by: bravebot_aichat::client::an_anthropic_request_asks_an_hour_for_its_prefix_by_default_and_none_once_refused`
+`verified-by: bravebot_aichat::client::both_requests_of_an_anthropic_turn_send_the_same_tools_and_prompt_with_the_same_marks`
+`verified-by: bravebot_bedrock::lib::both_requests_of_a_bedrock_turn_send_the_same_tools_and_prompt_with_the_same_marks`
+`verified-by: bravebot_cli::running::both_requests_of_a_one_read_turn_send_the_same_tools_and_system_message_in_either_mode`
 `verified-by: bravebot_aichat::client::a_probe_that_failed_as_well_leaves_what_was_known_alone`
 
 <a id="BACKEND-28"></a>
@@ -2022,8 +2099,8 @@ reads, which is why this is worth stating rather than left to fall out of the id
 `verified-by: bravebot_config::lib::a_model_an_aws_block_named_reaches_bedrock_rather_than_a_gateway`
 `verified-by: bravebot_config::lib::a_name_qualified_by_the_aws_id_is_not_a_gateway_either`
 `verified-by: bravebot_agent::backend::a_model_an_aws_block_named_selects_the_bedrock_backend`
-`verified-by: bravebot_tui::app::a_bedrock_model_a_block_named_is_shown_under_that_name`
-`verified-by: bravebot_tui::app::an_aws_provider_entrys_models_are_offered_under_names_bedrock_answers_to`
+`verified-by: bravebot_tui::app::tests::backends_models::a_bedrock_model_a_block_named_is_shown_under_that_name`
+`verified-by: bravebot_tui::app::tests::backends_models::an_aws_provider_entrys_models_are_offered_under_names_bedrock_answers_to`
 `verified-by: bravebot_ui_bridge::models::the_window_offers_an_aws_provider_entry_under_its_bare_id`
 `verified-by: bravebot_config::lib::a_refused_region_in_the_provider_entry_is_recorded_as_the_entry`
 `verified-by: bravebot_config::lib::a_provider_entry_the_machine_replaced_is_not_reported_as_refused`
@@ -2091,11 +2168,46 @@ completions route, and what has been seen of them, is under "What OpenAI's own A
 Responses API states the read in `input_tokens_details.cached_tokens` and the write in
 `input_tokens_details.cache_write_tokens`, both counted inside `input_tokens`, and the ChatGPT account is
 read as the Responses API is ([CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10)). A service stating neither
-leaves both at zero, and a figure Anthropic states as `null` is one it did not state.
+leaves both at zero, and a figure Anthropic states as `null` is one it did not state. The usage also
+says whether the reply stated either figure as a number, which each protocol's reader decides from
+whether the numeric field is present and from nothing else in the reply, so a round that stated a
+read of zero is told from a service that stated nothing; a session record keeps the figures for the
+first and not the second ([SESSION-11](sessions.md#SESSION-11)).
+
+**DeepSeek's counts are a fallback.** Any OpenAI-compatible chat reply, whole or streamed, may state
+`prompt_cache_hit_tokens` and `prompt_cache_miss_tokens` at the top of `usage`, with no provider-specific
+backend. Each is read only for what the standard fields left absent, and a standard field that is present
+is never replaced, whatever it holds.
+
+- The cached read is `prompt_cache_hit_tokens` where `prompt_tokens_details.cached_tokens` is absent. A
+  `cached_tokens` of zero or `null`, and a `prompt_tokens_details` of `null`, are present, so the hit is not
+  read for them. A `prompt_tokens_details` of `{}` or one that holds no `cached_tokens` is absent for this
+  purpose, and the hit is read.
+- The prompt total is the hit plus the miss where `prompt_tokens` is absent. A `prompt_tokens` that is
+  present wins, including `0` and including a value that disagrees with the sum. A hit alone, or a miss
+  alone, states no total and the prompt stays zero. A sum that does not fit in an unsigned 64-bit number
+  leaves the prompt at zero and the hit is still read. The rebuilt total is the prompt, and the cache read
+  stays a part of it.
+- A hit that is a valid unsigned integer, zero included, is a numeric cache figure, so the usage is
+  stated. A miss alone, or a hit that is not a valid unsigned integer, is not.
+- A count that is `null`, text, negative, fractional (`80.5`, `80.0`, `8e1`), not a number, or past the
+  largest unsigned 64-bit number is unavailable, as a malformed `cache_write_tokens` is, and costs that
+  figure and not the reply.
+- The standard fields are checked: a `cached_tokens` that is not an unsigned integer or `null`
+  fails the reply, and so does a `prompt_tokens` or `completion_tokens` that is `null` or not an unsigned
+  integer. The counts of DeepSeek beside such a field do not rescue it.
+- A stream's last usage object replaces an earlier one whole, so a field of the first is not carried into
+  the second. The call's own total of usage reads the same shapes, so a reply whose only prompt figures
+  are the two counts is recorded with the prompt they sum to. A reply with no `prompt_tokens` and no
+  total to rebuild (a hit alone, a miss alone, a count that is not an unsigned integer, or a sum that
+  does not fit) records no usage for the call, and the reply is still returned.
 
 A turn sums them over its rounds, as it sums the total, and a delegate's are added to the turn that
-spawned it. A sum of the two figures stops at the largest number a count holds, since a gateway states them and
-one may state that number.
+spawned it, and the sum is stated where any of them was. A sum of the two figures stops at the largest
+number a count holds, since a gateway states them and one may state that number. The same holds for the prompt and completion counts of a usage when two
+are added, for the total of those two, and in the Bedrock reader for the prompt, which is the sum of
+the input, cache read and cache written figures, and for the output figure shown while a reply is
+still streaming. A sum that passes the largest number neither wraps nor stops the program.
 
 **What OpenAI's own API reports.**
 
@@ -2173,9 +2285,12 @@ prompt and differ about tenfold in money and in latency. Without the split, BACK
 requirement whose effect nothing can observe, and a regression in it costs an order of magnitude
 while every figure reported stays where it was.
 
-**Summed rather than kept per round.** A turn's first round writes the prefix that its later rounds
-read back, so the round that pays and the rounds that profit are different rounds. One round's
-figure reports one or the other.
+**Summed in the totals, and stated per request in the stream.** A turn's first round writes the
+prefix that its later rounds read back, so the round that pays and the rounds that profit are
+different rounds, and one round's figure reports one or the other. The session record and the
+status panel hold the totals. The `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)) also
+holds each finished request's own input, output, cache read and cache written figures, which a
+caller reads to tell the request that wrote a prefix from the requests that read it back.
 
 **Zero is silence, not a miss.** Both figures at zero says a service that reports nothing about a
 cache exactly as much as it says a round whose cache missed, and nothing here distinguishes them.
@@ -2201,7 +2316,8 @@ before it read, and a turn that failed or was stopped reports nothing rather tha
 before it on the panel.
 
 **The lifetime asked for is reported beside them.** The status panel's cache lines end with the
-`promptCacheTtl` the settings chose, or say none was and the service's own applies. That is the
+`promptCacheTtl` the settings chose, or, where none was, say the tool definitions and the system
+prompt ask for an hour and the conversation the service's own. That is the
 setting and not a reading: no reply says how long a service kept a prefix, and a model that refuses
 the field is sent the request without it (BACKEND-27, BACKEND-32). The line is drawn from the setting
 whichever service answered ([Known costs](#known-costs)). It sits there because a read of
@@ -2227,12 +2343,32 @@ says which turn it speaks for, the counts beside it being the session's.
 `verified-by: bravebot_aichat::protocol::a_cache_write_is_read_with_no_cached_figure_beside_it`
 `verified-by: bravebot_aichat::protocol::a_cache_write_not_written_as_an_unsigned_integer_reads_as_silence_and_does_not_fail_the_reply`
 `verified-by: bravebot_aichat::protocol::cache_figures_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_aichat::protocol::prompt_counts_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_aichat::protocol::completion_counts_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_aichat::protocol::a_total_of_counts_stated_at_the_largest_number_saturates`
+`verified-by: bravebot_core::spec::a_held_sum_is_never_below_a_count`
+`verified-by: bravebot_bedrock::protocol::prompt_figures_stated_at_the_largest_number_saturate_when_summed`
+`verified-by: bravebot_bedrock::lib::live_output_figure_at_the_largest_number_saturates`
 `verified-by: bravebot_aichat::protocol::a_cache_write_in_the_usage_chunk_is_what_the_stream_reports`
 `verified-by: bravebot_aichat::protocol::a_whole_reply_as_openai_sends_it_reports_the_cache_figures_it_states`
 `verified-by: bravebot_aichat::protocol::the_usage_chunk_with_no_choices_after_the_finish_reason_is_the_usage_the_stream_reports`
 `verified-by: bravebot_aichat::client::a_reply_as_openai_sends_it_reports_its_cache_figures_whole_and_streamed`
+`verified-by: bravebot_aichat::protocol::deepseek_hit_and_miss_counts_are_read_as_the_cache_read_and_the_prompt`
+`verified-by: bravebot_aichat::protocol::a_hit_alone_gives_the_read_and_no_total_and_a_miss_alone_gives_nothing`
+`verified-by: bravebot_aichat::protocol::a_standard_field_that_is_present_is_never_replaced_by_deepseeks`
+`verified-by: bravebot_aichat::protocol::a_details_object_without_a_read_leaves_the_hit_to_be_read`
+`verified-by: bravebot_aichat::protocol::a_deepseek_count_that_is_not_an_unsigned_integer_costs_the_figure_and_not_the_reply`
+`verified-by: bravebot_aichat::protocol::validation_of_the_standard_fields_is_unchanged`
+`verified-by: bravebot_aichat::protocol::deepseek_counts_in_the_final_usage_chunk_are_what_the_stream_reports`
+`verified-by: bravebot_aichat::client::a_reply_stating_deepseeks_cache_counts_reports_them_whole_and_streamed`
+`verified-by: bravebot_aichat::client::a_reply_that_states_no_prompt_total_from_which_one_can_be_rebuilt_records_no_usage`
+`verified-by: bravebot_cli::running::a_one_shot_run_records_the_cache_counts_a_deepseek_gateway_states`
+`verified-by: bravebot_tui::app::tests::panel::a_prompt_reported_as_hit_and_miss_counts_draws_an_eighty_percent_hit_rate`
 `verified-by: bravebot_aichat::protocol::a_usage_object_without_cache_figures_still_parses`
 `verified-by: bravebot_aichat::protocol::a_null_cache_figure_reads_as_silence_rather_than_failing_the_reply`
+`verified-by: bravebot_aichat::protocol::a_stated_zero_is_a_cache_figure_and_an_absent_or_null_one_is_not`
+`verified-by: bravebot_aichat::responses::protocol::a_stated_zero_is_a_cache_figure_and_an_absent_or_null_one_is_not`
+`verified-by: bravebot_aichat::generate_content::protocol::a_stated_zero_is_a_cache_figure_and_an_absent_or_null_one_is_not`
 `verified-by: bravebot_agent::turn::a_turn_sums_what_its_rounds_read_out_of_the_cache`
 `verified-by: bravebot_agent::turn::a_turn_against_a_server_that_says_nothing_about_a_cache_reports_nothing`
 `verified-by: bravebot_agent::turn::a_turn_counts_what_its_delegates_read_out_of_the_cache`
@@ -2242,14 +2378,14 @@ says which turn it speaks for, the counts beside it being the session's.
 `verified-by: bravebot_tui::status::a_turn_that_only_wrote_to_the_cache_does_not_report_a_read_of_zero`
 `verified-by: bravebot_tui::panel::a_zero_cache_figure_is_not_drawn`
 `verified-by: bravebot_tui::panel::a_turn_ended_before_any_request_reports_no_cache_figures`
-`verified-by: bravebot_tui::render::the_hint_line_shows_the_last_turns_cache_hit_rate`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_for_a_write_only_cache_turn`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_where_the_backend_reported_nothing`
-`verified-by: bravebot_tui::state::clearing_forgets_what_the_last_turn_read_out_of_the_cache`
-`verified-by: bravebot_tui::state::the_cache_figure_follows_which_turn_is_the_last_one`
+`verified-by: bravebot_tui::render::tests::the_hint_line_shows_the_last_turns_cache_hit_rate`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_for_a_write_only_cache_turn`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_where_the_backend_reported_nothing`
+`verified-by: bravebot_tui::state::tests::clearing_forgets_what_the_last_turn_read_out_of_the_cache`
+`verified-by: bravebot_tui::state::tests::the_cache_figure_follows_which_turn_is_the_last_one`
 `verified-by: bravebot_tui::sessions::a_rewind_point_keeps_no_cache_figure_in_the_record`
 `verified-by: bravebot_aichat::client::an_account_reply_is_read_from_its_events_and_its_cost_from_the_final_one`
-`verified-by: bravebot_tui::state::a_resumed_session_counts_the_cache_totals_of_its_record_and_leaves_the_panel_empty`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_counts_the_cache_totals_of_its_record_and_leaves_the_panel_empty`
 `verified-by: bravebot_tui::status::the_panel_says_when_the_breakpoints_were_given_up`
 `verified-by: bravebot_tui::panel::the_panel_says_when_the_breakpoints_were_given_up`
 
@@ -2349,11 +2485,15 @@ it: two gateways can offer the same name, and one of them can be the name Brave'
 answers to. A refusal recorded against the id alone would stop the asking everywhere one appeared.
 
 **A gateway may be asked how long to keep it.** With a `promptCacheTtl` setting, `cache_control`
-becomes `{"type": "ephemeral", "ttl": "1h"}` (or `"5m"`) on a request to a gateway, and is unchanged
-on a request to Brave's own endpoint, which reads no such field. A request to `api.openai.com` carries no
+becomes `{"type": "ephemeral", "ttl": "1h"}` (or `"5m"`) on every mark of a request to a gateway.
+Without one, the marks on the last tool definition and on the system prompt carry `"ttl": "1h"` and
+the mark on the last thing the user said carries none, for the reason BACKEND-27 gives. A request to
+Brave's own endpoint, which reads no such field, carries no lifetime either way. A request to
+`api.openai.com` carries no
 `cache_control`, so it carries no lifetime. The refusal rule is BACKEND-27's: a
-gateway that refuses a request carrying a lifetime is sent it again without the lifetime and with the
-breakpoints, and is not sent one again for that model on that service.
+gateway that refuses a request carrying a lifetime, the default hour included, is sent it again
+without any lifetime and with the breakpoints, and is not sent one again for that model on that
+service.
 
 **Nothing here claims a service reads it.** What is established is that the request asks and that a
 service refusing it with an invalid-request status does not cost the turn. A service that objects
@@ -2370,6 +2510,8 @@ sent.
 `verified-by: bravebot_aichat::protocol::the_system_prompt_and_the_last_thing_the_user_said_are_marked`
 `verified-by: bravebot_aichat::protocol::the_last_tool_definition_carries_a_breakpoint_with_the_lifetime_asked_for`
 `verified-by: bravebot_aichat::lib::a_chosen_lifetime_goes_to_a_gateway_and_to_nothing_else`
+`verified-by: bravebot_aichat::client::a_gateway_is_asked_an_hour_for_its_prefix_by_default_and_none_once_refused`
+`verified-by: bravebot_aichat::client::both_requests_of_a_gateway_turn_send_the_same_tools_and_prompt_with_the_same_marks`
 `verified-by: bravebot_aichat::lib::a_request_to_openais_own_api_is_sent_no_breakpoints_and_one_to_a_proxy_is`
 `verified-by: bravebot_config::provider::openais_own_api_follows_the_host_a_request_goes_to_whatever_the_entry_is_called`
 `verified-by: bravebot_config::provider::the_spellings_of_openais_host_are_its_own_api_and_another_host_or_port_is_not`
@@ -2711,9 +2853,9 @@ servers are reached ([mcp-servers.md](mcp-servers.md)).
 `verified-by: bravebot_cli::plain::the_opening_names_each_dropped_key_once_in_doctors_sentences_and_no_value`
 `verified-by: bravebot_cli::plain::the_opening_says_nothing_about_dropped_keys_where_every_key_was_read`
 `verified-by: bravebot_cli::plain::the_opening_draws_a_dropped_key_with_an_escape_in_it_as_pictures`
-`verified-by: bravebot_tui::app::the_startup_notes_name_each_dropped_key_once_in_doctors_sentences_and_no_value`
-`verified-by: bravebot_tui::app::the_startup_notes_say_nothing_about_dropped_keys_where_every_key_was_read`
-`verified-by: bravebot_tui::app::a_session_begun_says_what_its_managed_layer_dropped`
+`verified-by: bravebot_tui::app::tests::backends_models::the_startup_notes_name_each_dropped_key_once_in_doctors_sentences_and_no_value`
+`verified-by: bravebot_tui::app::tests::backends_models::the_startup_notes_say_nothing_about_dropped_keys_where_every_key_was_read`
+`verified-by: bravebot_tui::app::tests::backends_models::a_session_begun_says_what_its_managed_layer_dropped`
 `verified-by: bravebot_cli::plain::a_hosted_start_says_what_its_managed_layer_dropped`
 `verified-by: bravebot_cli::finish::a_one_shot_run_says_what_its_managed_layer_dropped`
 `verified-by: bravebot_cli::running::a_one_shot_run_names_the_keys_its_settings_dropped_on_stderr`
@@ -2739,9 +2881,14 @@ told so in a sentence this driver writes for each of the four categories. The fi
 starting the same delegate again meets the same limit. The other two say that no refusal came from
 the service, that starting the same delegate again on the same task may meet the same silence or
 stop, and that the task should be split so that each delegate makes smaller replies or writes
-([DELEGATE-26](delegation.md#DELEGATE-26)). The sentence is chosen from the
-closed category name the trail records, so no word of the service's answer is carried, and every
-other category is still not named to the planner. A delegate ends transport when a request did not
+([DELEGATE-26](delegation.md#DELEGATE-26)). A transport ending also says which part of the request
+ended: the connection could not be made or failed, the reply did not begin within the time it was
+given, or the reply went quiet for longer than the gap allowed. One that ended on the connection is
+not told to split the task, since smaller replies do not help a connection that failed. An
+incomplete ending whose reply began and then went quiet past the gap says so. The sentence is
+chosen from the closed category name the trail records and the closed name of the cause, which the
+trail does not record ([TRACE-8](trace.md#TRACE-8)), so no word of the service's answer is carried,
+and every other category is still not named to the planner. A delegate ends transport when a request did not
 reach the service, when the connection was dropped or went silent before any of the reply's body
 arrived (including the Bedrock case below), when the time to begin a reply that was streamed ran
 out, and when a redirect chain did not end or named no location. It ends incomplete when any of the
@@ -2776,9 +2923,62 @@ character that draws as nothing or moves the cursor as a visible picture or code
 line is stored or shown, and every front end gets the same safe text. A turn with no model name
 says no model. Only the refused category names the model and the backend.
 
-The note to the planner after a failed turn holds the category and the count only. The desktop
-bridge stores a failed turn's reason through the same line, with the configured model, so the
-desktop's stored reason names the model and the backend of a refused turn as the line above says.
+A failure of the category transport says which part of the request it ended, chosen by the network
+layer from the kind of error the transport raised (the variant of the transport's timeout, or the
+kind of an I/O error) and never from its text, which is the same for every timeout: the request
+could not connect, the reply did not begin within the time it was given, or the reply went quiet for
+longer than the gap allowed. The last names the gap in force for the backend that sent the request:
+the `idleTimeoutMs` of its `provider` entry or `BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS` where the person
+stated one, and the network layer's default otherwise ([BACKEND-55](#BACKEND-55)), in milliseconds
+under a second, in whole seconds under two minutes and in whole minutes from there, each rounded down,
+since the line says the reply went quiet for longer than it. The line then names the settings that
+change it, chosen
+as for a rate limit by where the backend states its retry count. A request to a `provider` entry
+that could not connect is told `retryWindowMs` and `maxRetries`, and one whose reply went quiet is
+told `idleTimeoutMs` and `maxRetries`. A request to an AWS account reached through the tier
+variables is told `BRAVEBOT_BEDROCK_MAX_RETRIES`, and `BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS` where the
+reply went quiet, and no window, since it has no setting for one. A request to any other backend is
+told no setting. A reply that did not begin is told no setting and no gap, because neither setting
+lengthens that wait. A request the client does not send again whatever its retry count says is told
+no retry count: a failure the network layer marked as not worth another attempt, and a Bedrock reply
+that went quiet while the service may have been holding a tool's arguments back. A reply of either
+that went quiet is told the gap's setting alone (`idleTimeoutMs`, or
+`BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS`) and that the request is not sent again, and a connection that
+failed that way is told no setting. A transport failure that ended none of the three parts (a reply
+larger than a reply is read to, a request whose thread ended without a reply, a redirect chain that
+did not end) carries no cause, and its line says that the request did not get through and names no
+setting. The line ends by saying that a new message continues from what was already
+done. An incomplete reply that began and then went quiet past the gap is told the same cause, gap
+and settings, and keeps its category. A stream to this machine that asked to be waited on is held
+to no gap ([NET-10](network-egress.md#NET-10)), so it is never told it went quiet past one. The
+cause, the gap and the settings come from the kind of error, the person's own configuration and the
+variant that sent the request, never from a reply, a header or an address.
+
+Both the line and the note to the planner take the settings they name from one choice in
+`bravebot-agent` (`Diagnosis::transport_remedy`), so the two cannot name different settings for the
+same failure.
+
+The note to the planner after a failed turn holds the category and the count. For a transport
+failure, and for an incomplete reply that went quiet past the gap, it also holds the cause, the gap
+in force and the settings named above, and for a transport failure the sentence that a new message
+from the person continues from what was already done ([TURN-13](turns.md#TURN-13)). These are the
+driver's words: a closed cause, a figure from the person's settings or the network layer's default,
+and fixed setting names. The status, the backend, the model and the fields a refused call left out
+are not in it. The desktop bridge stores a failed turn's reason through the same line, with the
+configured model, so the desktop's stored reason names the model and the backend of a refused turn,
+and the cause, gap and settings of a transport failure, as the line above says. The bridge also
+sends the window that line for a transport failure, and for an incomplete reply that went quiet past
+the gap, in a field of its own beside the category, and the window's error card and the card of a
+plan run that stopped draw it as the description. The closed name of the cause is sent beside it,
+and the card's title is chosen from that name: a reply that did not begin and a reply that went
+quiet each have a title of their own, since the category's title says the service could not be
+reached and it was. The window does not read the line to choose the title. Each step is joined
+after a semicolon, so it is one sentence, in sentence case, with no backticks. The setting names the
+line holds arrive beside it, in the order it holds them, and the card draws them as code without
+reading the line to find them. The words are made by the same function as the terminal's, from the
+closed cause, the gap in force and the fixed setting names, so the window keeps no table of them and
+nothing the service sent is in them. A failure the bridge sends no line for is described from the
+window's own words for its category.
 
 Cancellation is distinct from failure. A processor carries cancellation and its attempt count
 separately from its tool-result text, so the parent can report the stop without parsing that text.
@@ -2856,7 +3056,16 @@ afterwards, so it never depends on the type the service wrote.
 
 A reply stopped at its output ceiling reports that ceiling alongside the category. It is this
 program's own configured figure rather than anything a service said, so it is not a detail taken
-from a reply, and without it the report names a limit and no way to change it.
+from a reply, and without it the report names a limit and no way to change it. The line names
+`BRAVEBOT_OUTPUT_BUDGET` as what raises the limit, whether or not the ceiling is known, and says the
+limit is on one reply and not on the context window, so compaction does not change it. A person who
+reads a too-long failure as the context filling up otherwise asks why compaction did not prevent it.
+It ends with what to do: ask for the work in smaller parts, or raise the limit in the `env` block of
+`~/.bravebot/settings.json`. The setting name is written as code, so the desktop window draws it as
+one. The desktop window is sent the same line for it, in the same field and joined the same way as a
+transport failure's, and its card draws that line in place of its own words for the ceiling. Where
+no line arrives, the card's words for the category name `BRAVEBOT_OUTPUT_BUDGET` and say the limit is
+on one reply and not on the context window, whether or not the ceiling is known.
 
 A failure of a ChatGPT account reports which one it was beside its category
 ([CHATGPT-8](chatgpt-sign-in.md#CHATGPT-8)): the step of the sign-in that failed, the refusal that
@@ -2867,7 +3076,8 @@ of the model is read apart from the closed list and is not a refusal of the sign
 other kind reports none. A refusal that names the account also reports the status of the reply that
 refused and, at a 429, the wait its `Retry-After` asked for, as any other refusal does, and one reported
 in an event of a stream reports neither. A refusal of the model reports neither. The planner is told the
-category and the request count and no more, as for every failure.
+category and the request count and no more, as for every failure that is neither a transport failure
+nor an incomplete reply that went quiet past the gap ([TURN-13](turns.md#TURN-13)).
 
 A failure of the category unauthorized is said with the commands to run after its status and its count
 of tries: `bravebot auth status` shows the sign-in or key in use and `bravebot doctor` shows the
@@ -2916,7 +3126,7 @@ planner.
 `verified-by: bravebot_session::sessions::an_unrecognised_failure_is_said_in_its_own_sentence_with_the_refused_next_step`
 `verified-by: bravebot_aichat::client::an_unlisted_failure_in_a_responses_stream_is_written_once_and_not_asked_for_again`
 `verified-by: bravebot_tui::sessions::a_rejected_turn_names_the_configured_model_and_none_of_the_services_words`
-`verified-by: bravebot_tui::app::a_rejected_request_is_said_with_the_configured_model_in_the_transcript`
+`verified-by: bravebot_tui::app::tests::backends_models::a_rejected_request_is_said_with_the_configured_model_in_the_transcript`
 `verified-by: bravebot_ui_bridge::history::a_rejected_turn_is_recorded_with_the_configured_model_and_none_of_the_services_words`
 `verified-by: bravebot_bedrock::lib::the_client_reports_the_fields_the_last_call_gave_up`
 `verified-by: bravebot_aichat::call::the_fields_a_call_gave_up_are_kept_in_order_and_start_afresh`
@@ -2927,14 +3137,36 @@ planner.
 `verified-by: bravebot_agent::backend::what_is_kept_about_a_failure_carries_nothing_the_service_or_the_setting_said`
 `verified-by: bravebot_agent::backend::a_reply_stopped_at_the_ceiling_reports_which_ceiling`
 `verified-by: bravebot_session::sessions::a_reply_stopped_at_a_ceiling_says_which_ceiling`
+`verified-by: bravebot_session::sessions::a_too_long_failure_says_the_limit_is_one_replys_and_not_the_context_window`
 `verified-by: bravebot_agent::backend::a_diagnosis_carries_which_failure_of_the_account_it_was`
 `verified-by: bravebot_agent::backend::a_failure_with_no_account_in_it_carries_no_account_value`
 `verified-by: bravebot_agent::chatgpt_compaction::a_summary_that_failed_on_the_account_is_narrated_in_the_accounts_sentence`
 `verified-by: bravebot_agent::report::a_failed_summary_says_the_accounts_sentence_where_it_was_the_account_and_the_category_otherwise`
-`verified-by: bravebot_tui::app::a_compact_that_failed_on_the_chatgpt_account_says_its_own_sentence`
+`verified-by: bravebot_tui::app::tests::backends_accounts::a_compact_that_failed_on_the_chatgpt_account_says_its_own_sentence`
 `verified-by: bravebot_agent::backend::a_refusal_that_names_the_account_keeps_its_status_and_wait_in_the_diagnosis`
 `verified-by: bravebot_aichat::client::a_refusal_that_names_the_account_keeps_the_status_and_the_wait_it_came_with`
 `verified-by: bravebot_agent::conversation::the_note_about_a_failed_turn_holds_the_category_and_request_count_and_nothing_else`
+`verified-by: bravebot_agent::conversation::the_note_about_a_failed_turn_says_why_the_transport_failed_and_what_changes_it`
+`verified-by: bravebot_agent::conversation::the_note_names_exactly_the_settings_of_the_remedy`
+`verified-by: bravebot_agent::outcome::the_settings_named_follow_the_cause_the_place_and_whether_the_request_is_sent_again`
+`verified-by: bravebot_agent::outcome::a_gap_is_said_in_milliseconds_seconds_or_minutes_each_rounded_down`
+`verified-by: bravebot_agent::backend::a_reply_that_stopped_arriving_is_reported_as_unfinished_and_not_as_unreachable`
+`verified-by: bravebot_agent::backend::the_gap_in_force_is_the_stated_one_and_otherwise_the_egress_layers_own`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/ux-state.test.mjs folds a turn.error carrying the agent's line and a failureCause through the window's own reducer and draws the real row, holding that a reply that went quiet and one that did not begin are titled by their cause, and that a connection, no cause or an unknown name keep the category's title; bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_a_transport_failure holds that the bridge sends the cause's closed name)`
+`verified-by: bravebot_net::lib::a_transport_failure_is_told_by_the_kind_of_error_the_transport_raised`
+`verified-by: bravebot_net::lib::a_body_that_went_quiet_is_worth_another_attempt`
+`verified-by: bravebot_net::egress::a_stated_gap_does_not_end_a_stream_from_this_machine_that_asks_to_be_waited_on`
+`verified-by: bravebot_agent::backend::a_reply_gone_quiet_past_a_stated_gap_is_diagnosed_with_that_gap`
+`verified-by: bravebot_aichat::client::a_gateway_stating_a_shorter_idle_gap_gives_up_on_a_quiet_reply_sooner`
+`verified-by: bravebot_session::sessions::a_transport_failure_says_its_cause_the_gap_in_force_and_the_setting_that_changes_it`
+`verified-by: bravebot_session::sessions::a_transport_failure_says_last_that_a_new_message_continues_the_turn`
+`verified-by: bravebot_ui_bridge::failure_tests::a_transport_failure_is_stored_with_the_terminals_line_naming_its_cause`
+`verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_a_transport_failure`
+`verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_a_reply_that_went_quiet_past_the_gap`
+`verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_a_reply_that_reached_its_output_limit`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/ux-state.test.mjs folds a turn.error carrying the agent's line through the window's own reducer and draws the real row, holding that the card's description is the line with each setting it names in a code element, that the window's own words for the category are not said beside it, that markup in the line or a setting name is drawn as characters, and that without a line the card says its category's words, which for a reply that reached its output limit name BRAVEBOT_OUTPUT_BUDGET and say the limit is not on the context window; ui/scripts/marking.test.mjs draws the card of a plan run that stopped with the line; make check-ui runs both)`
+`verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_part_of_a_request_a_delegate_s_transport_failure_ended`
+`verified-by: bravebot_agent::turn::delegate_end::how_a_delegate_ended_carries_the_cause_of_a_transport_failure`
 `verified-by: bravebot_agent::turn::a_service_that_kept_refusing_is_reported_with_its_status_and_the_attempts_made`
 `verified-by: bravebot_agent::turn::a_reply_that_stopped_early_is_reported_as_unfinished_with_no_status`
 `verified-by: bravebot_agent::turn::a_refusal_counts_the_cache_probe_as_a_second_request`
@@ -3288,7 +3520,7 @@ refusal exists because one does not.
 `verified-by: bravebot_cli::model::an_xai_sign_in_that_cannot_be_read_configures_nothing_and_the_routes_stay`
 `verified-by: bravebot_cli::model::a_start_asks_the_accounts_that_are_stored_and_nothing_else`
 `verified-by: bravebot_cli::model::an_xai_listing_that_gave_no_row_says_which_way_and_the_heading_names_the_accounts_that_offered`
-`verified-by: bravebot_tui::app::a_start_is_offered_what_the_xai_account_listed_in_the_pickers_order_and_nothing_else`
+`verified-by: bravebot_tui::app::tests::backends_models::a_start_is_offered_what_the_xai_account_listed_in_the_pickers_order_and_nothing_else`
 `verified-by: bravebot_cli::xai_sign_in::a_start_with_only_an_xai_sign_in_asks_which_model_and_the_pick_is_what_the_session_and_the_next_start_open_on`
 `verified-by: bravebot_cli::xai_sign_in::the_interface_that_draws_asks_the_same_question_for_an_xai_sign_in_and_draws_once_a_row_is_picked`
 `verified-by: bravebot_cli::xai_sign_in::a_start_with_both_accounts_signed_in_asks_over_both_lists_and_records_the_pick_of_either`
@@ -3303,9 +3535,9 @@ refusal exists because one does not.
 `verified-by: bravebot_cli::xai_sign_in::every_command_the_xai_refusal_names_works_as_typed`
 `verified-by: bravebot_cli::xai_sign_in::doctor_says_an_xai_sign_in_is_stored_where_a_start_would_and_asks_the_account_nothing`
 `verified-by: bravebot_cli::xai_sign_in::an_xai_sign_in_that_cannot_be_read_is_said_before_the_routes_and_the_report_says_it_once`
-`verified-by: bravebot_tui::app::a_start_is_offered_what_the_account_listed_in_the_pickers_order_and_nothing_else`
-`verified-by: bravebot_tui::app::a_start_is_not_offered_a_model_the_machine_level_layer_refuses`
-`verified-by: bravebot_tui::app::a_start_is_not_offered_an_xai_model_the_machine_level_layer_refuses`
+`verified-by: bravebot_tui::app::tests::backends_models::a_start_is_offered_what_the_account_listed_in_the_pickers_order_and_nothing_else`
+`verified-by: bravebot_tui::app::tests::backends_models::a_start_is_not_offered_a_model_the_machine_level_layer_refuses`
+`verified-by: bravebot_tui::app::tests::backends_models::a_start_is_not_offered_an_xai_model_the_machine_level_layer_refuses`
 
 <a id="BACKEND-40"></a>
 ### BACKEND-40: completed replies keep reported usage even when their content is unusable
@@ -3436,8 +3668,8 @@ the ones a `provider` block already named.
 A reply that reaches its ceiling having written something is returned as a reply, marked as having
 stopped short, with its reported usage. Its tool calls are not returned: a reply cut off carries
 none, whatever the service sent, so no call from it is made; the turn tells the planner why and
-asks once for less ([TURN-7](turns.md#TURN-7)). A reply that reaches the ceiling having written
-nothing is a failure, and the failure names the ceiling.
+asks again once for each kind of stop ([TURN-7](turns.md#TURN-7)). A reply that reaches the
+ceiling having written nothing is a failure, and the failure names the ceiling.
 
 Either way what the reply was doing when it stopped travels with it: the call it was part way
 through, where its last block was one, with how many bytes of its arguments had arrived, and
@@ -3557,13 +3789,13 @@ what drifting costs is a word no service defines in a request field.
 `verified-by: bravebot_session::store::a_settings_file_naming_no_level_asks_for_none`
 `verified-by: bravebot_tui::persist::a_recorded_level_answers_between_a_checkouts_file_and_the_persons_own`
 `verified-by: bravebot_tui::persist::a_level_chosen_for_this_session_is_recorded_nowhere_and_the_next_session_ignores_it`
-`verified-by: bravebot_tui::app::a_session_only_level_is_asked_for_over_the_record_and_the_files_and_the_next_session_ignores_it`
-`verified-by: bravebot_tui::app::a_resume_after_a_session_only_level_opens_on_the_recorded_level`
-`verified-by: bravebot_tui::app::a_turn_begun_after_effort_session_is_asked_for_that_level`
-`verified-by: bravebot_tui::app::a_session_only_level_survives_a_clear_and_a_handoff`
-`verified-by: bravebot_tui::app::a_branch_keeps_a_session_only_level_chosen_after_the_last_turn_and_records_it_nowhere`
-`verified-by: bravebot_tui::app::the_record_and_a_branch_hold_the_level_in_force_when_the_last_turn_finished`
-`verified-by: bravebot_tui::app::an_incognito_session_takes_a_session_only_level_and_writes_nothing`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_is_asked_for_over_the_record_and_the_files_and_the_next_session_ignores_it`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_resume_after_a_session_only_level_opens_on_the_recorded_level`
+`verified-by: bravebot_tui::app::tests::commands_effort::a_turn_begun_after_effort_session_is_asked_for_that_level`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_survives_a_clear_and_a_handoff`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_branch_keeps_a_session_only_level_chosen_after_the_last_turn_and_records_it_nowhere`
+`verified-by: bravebot_tui::app::tests::sessions_records::the_record_and_a_branch_hold_the_level_in_force_when_the_last_turn_finished`
+`verified-by: bravebot_tui::app::tests::backends_effort::an_incognito_session_takes_a_session_only_level_and_writes_nothing`
 `verified-by: bravebot_cli::running::a_run_sends_the_level_a_settings_file_named_where_nothing_is_recorded`
 `verified-by: bravebot_cli::running::a_run_sends_a_checkouts_level_over_the_recorded_one`
 `verified-by: bravebot_cli::running::a_run_sends_the_level_the_command_line_named_over_every_other`
@@ -3601,7 +3833,8 @@ An argument that arrives this way is handed to the turn loop exactly as the mode
 does not parse is a failed call the planner is told about, and it never runs: nothing repairs it or
 closes it on the way to being dispatched. The conversation sent on the next round carries that call
 with an empty object for its arguments, this service taking nothing but an object there, beside the
-result saying it failed.
+result saying it failed. That result quotes what was received and says the call was not empty
+([TOOL-7](tools/tool-surface.md#TOOL-7)).
 
 **Why.** Without the ask the service holds an argument back until the model has finished writing it,
 so a `write_file` whose contents are a whole program is the tool's name and then silence for as long
@@ -3660,8 +3893,9 @@ figure costs a person, which is a question about the estimate and not about the 
 ### BACKEND-46: a streamed Bedrock request asks for the model's thinking as it happens
 
 A streamed Bedrock request asks for the model's thinking to be sent as it thinks, in the field that
-service hands to the model without reading, saying how thinking is shown and never whether the model
-thinks, which stays the model's own default. A whole-reply request does not ask. The thinking that
+service hands to the model without reading, as `thinking: {"type": "adaptive", "display":
+"summarized"}`: adaptive thinking, where the model decides how much to think, shown as it goes. A
+whole-reply request does not ask. The thinking that
 arrives is handed to the caller as it arrives, for a screen to draw on request
 ([VIEW-33](terminal-transcript.md#VIEW-33)) and for nothing else: none of it becomes the reply's
 words or its record in the conversation, and a reply that carried it is as readable as one that did
@@ -3680,6 +3914,17 @@ reply only after 11.5 seconds of silence, with an empty block where the thinking
 round that sends back a tool call without the thinking before it is answered, so the thinking read
 past costs the next round nothing. Streamed only, because a whole reply arrives at once however it
 was thought.
+
+The ask names the type because a field naming only the display is refused by Claude Sonnet 5.5.
+Measured on Bedrock on 2026-12-02, one streamed request each at the level `high`: Sonnet 5.5 answered
+`thinking: {"display": "summarized"}` with 400 `thinking.type: Field required`; asked for adaptive
+thinking it sent its thinking, the first byte after 2.8 seconds and the longest gap 4.7 seconds; asked
+nothing it sent its first byte after 88.1 seconds, with a gap of 87.4 seconds. Claude Opus 5.5 took
+both forms, the longest gap 3.5 seconds without the type and 4.5 seconds with it. Claude Haiku 4.5
+refused both, the adaptive one with 400 `adaptive thinking is not supported on this model`, and is
+sent its requests without the field once it has refused. Asking every model for adaptive thinking
+makes one ask and one fallback cover all three. Asking first without the type would cost each
+Sonnet 5.5 session a refused request.
 
 `verified-by: bravebot_bedrock::protocol::the_level_and_the_ask_for_arguments_as_written_travel_together`
 `verified-by: bravebot_bedrock::lib::only_a_streamed_request_asks_to_show_thinking`
@@ -3807,8 +4052,8 @@ models, and the goal judge.
 `verified-by: bravebot_cli::import::a_start_on_a_model_the_managed_layer_refuses_is_ended`
 `verified-by: bravebot_cli::plain::a_hosted_start_on_a_model_the_managed_layer_refuses_is_ended`
 `verified-by: bravebot_cli::plain::a_hosted_start_in_a_managed_layer_that_refuses_the_model_ends_before_any_question`
-`verified-by: bravebot_tui::app::the_picker_does_not_offer_a_model_this_machine_may_not_request`
-`verified-by: bravebot_tui::app::a_definition_naming_a_model_this_machine_may_not_request_is_refused`
+`verified-by: bravebot_tui::app::tests::backends_models::the_picker_does_not_offer_a_model_this_machine_may_not_request`
+`verified-by: bravebot_tui::app::tests::backends_models::a_definition_naming_a_model_this_machine_may_not_request_is_refused`
 `verified-by: bravebot_tui::persist::a_pick_the_managed_layer_refuses_is_set_aside_and_names_the_file`
 `verified-by: bravebot_ui_bridge::models::the_window_neither_offers_nor_requests_a_model_this_machine_refuses`
 `verified-by: bravebot_ui_bridge::models::the_window_refuses_a_model_that_searches_the_web_without_naming_a_file`
@@ -3842,6 +4087,10 @@ for any other. An `options.baseURL` the entry states is where its requests go re
 An entry whose project or location holds a character outside the ones Google allows in it
 configures no service, and is not read as express mode for having a project: a project is letters, digits, `_`, `.`, `:` and `-`
 and starts with a letter or a digit, and a location is lowercase letters, digits and `-`.
+`bravebot auth login gateway google-vertex` holds the project and location it is given to the same
+rules before it stores a key, and records an entry that states both, with `global` for a location
+none was given ([CLI-18](cli.md#CLI-18)). `bravebot auth login google` records an entry that states
+the project and `global` and names no key ([BACKEND-74](#BACKEND-74)).
 
 The entry is not asked for a roster, since the endpoint has no model listing a key can call. In
 place of [BACKEND-19](#BACKEND-19)'s request, an entry that lists no models is offered a list
@@ -3882,13 +4131,20 @@ exactly what is offered, as for any other gateway.
 `verified-by: bravebot_config::provider::the_compiled_vertex_list_is_the_four_answered_ids_and_no_preview`
 `verified-by: bravebot_config::provider::a_project_and_location_holding_only_allowed_characters_are_accepted`
 `verified-by: bravebot_config::provider::a_stated_endpoint_beats_the_google_vertex_host`
+`verified-by: bravebot_config::provider::a_project_or_location_the_endpoint_refuses_names_no_service_and_no_entry`
+`verified-by: bravebot_config::provider::the_entry_a_sign_in_records_reaches_the_host_it_names`
+`verified-by: bravebot_cli::auth::google_vertex_with_a_project_is_recorded_with_its_project_and_location`
+`verified-by: bravebot_cli::auth::a_project_or_location_vertex_ai_cannot_be_reached_with_is_refused_before_the_key`
 `verified-by: bravebot_aichat::client::a_google_vertex_entry_offers_the_compiled_models_without_asking`
-`verified-by: bravebot_tui::app::the_picker_offers_the_compiled_models_for_a_google_vertex_service_naming_none`
-`verified-by: bravebot_tui::app::a_google_vertex_block_naming_models_is_offered_those_alone`
+`verified-by: bravebot_tui::app::tests::backends_models::the_picker_offers_the_compiled_models_for_a_google_vertex_service_naming_none`
+`verified-by: bravebot_tui::app::tests::backends_models::a_google_vertex_block_naming_models_is_offered_those_alone`
 `verified-by: bravebot_ui_bridge::models::the_window_offers_the_compiled_models_for_a_google_vertex_service_naming_none`
 `verified-by: bravebot_ui_bridge::models::the_window_offers_a_google_vertex_block_its_own_models_alone`
 `verified-by: bravebot_cli::doctor::doctor_names_the_compiled_models_a_google_vertex_service_is_offered`
 `verified-by: bravebot_config::lib::a_name_qualified_by_the_google_vertex_id_names_that_service_and_the_rest_is_sent`
+`verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
+`verified-by: bravebot_cli::auth::a_project_an_endpoint_cannot_be_built_from_is_refused_before_the_cli_starts`
+`verified-by: bravebot_agent::key_entry::a_google_cloud_offer_needs_a_project_the_endpoint_can_be_built_from`
 
 <a id="BACKEND-50"></a>
 ### BACKEND-50: the environment names a Google Vertex service when no block does
@@ -3913,6 +4169,16 @@ A `provider.google-vertex` entry that configures a service replaces this route, 
 gateways is not given another by a variable. The block names its own project and location and reads
 neither variable for them. Configuring the service changes no model that is in force: nothing is
 sent to Google until a model named `google-vertex/...` is selected ([BACKEND-13](#BACKEND-13)).
+
+A key stored with `bravebot auth login gateway google-vertex` while the environment names the service
+and no block does is read after an exported `GOOGLE_API_KEY` and before one set in the `env` block of the
+settings, so it is sent only while `GOOGLE_API_KEY` is not exported. Where an exported `GOOGLE_API_KEY`
+is the only thing that names the service, the service ends with the export and the stored key is never
+sent. The sign-in records no block, since a block replaces this route. The sign-in says so and names
+both variables ([CLI-18](cli.md#CLI-18)). `bravebot auth login google` records no block in that case
+either. The command says the configuration takes the CLI's token and names its own project where
+`GOOGLE_CLOUD_PROJECT` names the project and no key resolves, and says the service is left as it is where
+a key resolves ([BACKEND-74](#BACKEND-74)), and it asks for no project.
 
 **Why.** `GOOGLE_API_KEY` is a name other Google clients read, and a key exported for one of them
 may be scoped to a service other than this one. What limits that is where the key goes and when: only
@@ -3939,7 +4205,10 @@ project, is dropped as any such entry is, and leaves the route open. A managed l
 `verified-by: bravebot_config::lib::a_google_vertex_block_replaces_the_environment_route`
 `verified-by: bravebot_config::lib::a_managed_gateway_list_takes_no_google_vertex_from_the_environment`
 `verified-by: bravebot_config::lib::a_google_vertex_service_from_the_environment_leaves_the_model_in_force_alone`
+`verified-by: bravebot_cli::auth::google_vertex_the_environment_configures_is_stored_a_key_and_given_no_block`
 `verified-by: bravebot_config::lib::a_google_vertex_service_holds_a_credential_the_record_names_by_host`
+`verified-by: bravebot_cli::auth::a_google_vertex_block_already_there_is_left_as_it_is`
+`verified-by: bravebot_cli::auth::a_google_vertex_configuration_already_there_is_signed_in_with_no_project_asked`
 
 <a id="BACKEND-51"></a>
 ### BACKEND-51: a Vertex key is sent in `x-goog-api-key` and nowhere else
@@ -4281,9 +4550,9 @@ the service that serves it, as the `model` key is.
 `verified-by: bravebot_agent::turn::a_turn_begins_in_the_mode_it_was_told_and_not_the_one_held_when_it_opens`
 `verified-by: bravebot_agent::turn::the_model_answering_is_the_model_the_turn_is_sent_to`
 `verified-by: bravebot_agent::turn::a_more_specific_model_outranks_the_plan_model_in_every_mode`
-`verified-by: bravebot_tui::app::a_plan_turn_takes_the_plan_models_window_and_no_other_turn_does`
-`verified-by: bravebot_tui::app::a_mode_pressed_after_a_turn_is_settled_leaves_it_in_the_mode_its_window_was_sized_for`
-`verified-by: bravebot_tui::app::the_model_a_window_is_read_for_follows_the_order_the_agent_settles`
+`verified-by: bravebot_tui::app::tests::backends_models::a_plan_turn_takes_the_plan_models_window_and_no_other_turn_does`
+`verified-by: bravebot_tui::app::tests::backends_models::a_mode_pressed_after_a_turn_is_settled_leaves_it_in_the_mode_its_window_was_sized_for`
+`verified-by: bravebot_tui::app::tests::backends_models::the_model_a_window_is_read_for_follows_the_order_the_agent_settles`
 `verified-by: bravebot_cli::running::doctor_says_a_checkouts_plan_model_is_not_obeyed`
 
 <a id="BACKEND-57"></a>
@@ -4441,7 +4710,10 @@ Google's native `generateContent` API at `https://aiplatform.googleapis.com/v1`,
 no project. An entry that states a project is reached through the OpenAI-compatible endpoint
 ([BACKEND-49](#BACKEND-49)), so the project is what picks the route. No region is part of the
 address, and Google chooses where a request is served, so neither `options.location` nor
-`VERTEX_LOCATION` is read here. An entry that states an `options.baseURL` and no project keeps the
+`VERTEX_LOCATION` is read here. `bravebot auth status`, the window and `bravebot doctor` report an entry of this route that holds no key
+as not signed in or as having no key, since the service refuses a request with none, where they report a block of another
+gateway naming no credential as signed in or as needing none ([CLI-23](cli.md#CLI-23)). An entry that carries an
+`authorization` or `x-goog-api-key` header of its own authenticates by that header and is reported as any block naming no credential is. An entry that states an `options.baseURL` and no project keeps the
 OpenAI-compatible route at that endpoint ([BACKEND-17](#BACKEND-17)) unless it names the SDK
 `@ai-sdk/google-vertex`, which says the endpoint takes Vertex's own API: the route below then
 follows the endpoint it states in place of the host and the `/v1` path.
@@ -4517,6 +4789,10 @@ value, while which models read a budget at all is learned from a refusal as BACK
 `verified-by: bravebot_config::provider::a_stated_endpoint_is_where_an_express_entry_is_reached`
 `verified-by: bravebot_config::provider::a_stated_endpoint_with_no_project_keeps_chat_completions_unless_the_sdk_says_otherwise`
 `verified-by: bravebot_config::lib::a_key_alone_names_the_express_service_and_a_blank_project_is_no_project`
+`verified-by: bravebot_cli::auth::google_vertex_with_no_project_is_stored_with_the_express_block`
+`verified-by: bravebot_agent::accounts::google_vertex_stands_as_its_key_is_found`
+`verified-by: bravebot_config::provider::an_express_entry_is_reported_missing_a_key_unless_a_header_of_its_own_authenticates_it`
+`verified-by: bravebot_cli::doctor::doctor_reports_a_bare_express_block_as_missing_a_key_as_status_does`
 `verified-by: bravebot_aichat::client::a_google_express_request_carries_its_key_in_x_goog_api_key_and_nowhere_else`
 `verified-by: bravebot_aichat::client::a_google_express_request_without_a_key_sends_no_credential_header`
 `verified-by: bravebot_aichat::client::a_refused_google_express_request_does_not_repeat_the_key`
@@ -4892,9 +5168,11 @@ says nothing about the port. Refusing where the url is read puts the fault on th
 
 Where a streamed request to a Bedrock model was refused for carrying the ask to show thinking
 ([BACKEND-46](#BACKEND-46)) and the same request without it was answered, the model's name is kept
-with the time of the finding in `bedrock-refusals.json` in the state directory. The first streamed
-request to that model in a later session leaves the ask out, as a request after the finding in the
-same session does.
+with the time of the finding in `bedrock-refusals.json` in the state directory, under the key
+`adaptive_thinking_shown`. The first streamed request to that model in a later session leaves the
+ask out, as a request after the finding in the same session does. The file may also hold the key
+`thinking_shown`, which is not read, so an entry under it keeps no model off the ask, and the rest of
+the file is read as usual. The next write drops it.
 
 An entry is believed while it is less than thirty days from now, in either direction. After that the
 model is asked again, and a model that refuses again is kept again from that time. A stamp far in the
@@ -4921,10 +5199,13 @@ written readable by its user only, like the rest of the directory ([STATE-1](sta
 or waiting out the period.
 
 **Why.** An inference-profile ARN does not name the model behind it, so a model is told from another
-only by asking. Measured on Bedrock on 2026-10-28 with the field alone: Claude Opus 5.5 takes
-`thinking: {"display": "summarized"}`, and Claude Sonnet 5.5 and Claude Haiku 4.5 answer 400
-`thinking.type: Field required`. No `type` suits all three: `adaptive` turns thinking on for Sonnet,
-which BACKEND-46 never does, and Haiku refuses it. A refusal kept only for the process is paid for
+only by asking. Measured on Bedrock on 2026-12-02: Claude Opus 5.5 and Claude Sonnet 5.5 take
+`thinking: {"type": "adaptive", "display": "summarized"}`, and Claude Haiku 4.5 answers 400
+`adaptive thinking is not supported on this model`. Sonnet 5.5 refuses a `thinking` field that
+carries only a display, 400 `thinking.type: Field required`, and takes the adaptive one, so a
+refusal of a display-only field is not a reason to withhold this ask: believed, it would keep Sonnet
+off the ask for up to thirty days, and Sonnet then sends nothing while it thinks, 88 seconds in one
+measured request. That is why the key is `adaptive_thinking_shown` and `thinking_shown` is not read. A refusal kept only for the process is paid for
 again in every new process, as a refused request at the start of the session and a diagnostic log for a
 one-shot run that otherwise worked. Thirty days bounds how long a model that starts reading the ask
 goes without it, which costs the silence BACKEND-46 describes only for a model that thinks before it
@@ -4934,6 +5215,7 @@ writes.
 `verified-by: bravebot_agent::bedrock_refusals::a_refusal_is_believed_for_thirty_days_and_not_after`
 `verified-by: bravebot_agent::bedrock_refusals::a_stamp_in_the_future_is_believed_for_the_period_and_no_longer`
 `verified-by: bravebot_agent::bedrock_refusals::a_file_that_is_not_this_record_holds_nothing_and_is_replaced_by_the_next_finding`
+`verified-by: bravebot_agent::bedrock_refusals::an_entry_under_thinking_shown_keeps_no_model_off_the_adaptive_ask`
 `verified-by: bravebot_agent::bedrock_refusals::the_file_keeps_the_newest_sixty_four_models_and_none_that_expired`
 `verified-by: bravebot_bedrock::lib::a_model_an_earlier_session_found_refusing_the_ask_is_not_sent_it`
 `verified-by: bravebot_agent::bedrock_refusals::what_an_earlier_session_kept_is_put_back_before_the_request_and_not_written_again`
@@ -5005,12 +5287,12 @@ service ([BACKEND-3](#BACKEND-3)), so a lookup about one model has no use for th
 others.
 
 `verified-by: bravebot_config::lib::a_roster_for_a_model_asks_the_service_that_answers_it_and_no_other`
-`verified-by: bravebot_tui::app::a_lookup_for_one_models_row_asks_only_the_gateway_that_serves_it`
-`verified-by: bravebot_tui::app::a_lookup_asks_brave_only_for_a_model_brave_answers`
+`verified-by: bravebot_tui::app::tests::backends_models::a_lookup_for_one_models_row_asks_only_the_gateway_that_serves_it`
+`verified-by: bravebot_tui::app::tests::backends_models::a_lookup_asks_brave_only_for_a_model_brave_answers`
 `verified-by: bravebot_ui_bridge::models::a_turn_in_the_window_asks_only_the_gateway_that_serves_its_model`
 `verified-by: bravebot_aichat::models::the_asks_of_a_roster_are_in_flight_together_and_answered_in_the_order_given`
 `verified-by: bravebot_aichat::models::a_panic_in_an_ask_is_raised_to_the_caller`
-`verified-by: bravebot_tui::app::the_picker_asks_every_gateway_at_once_and_lists_them_in_the_configurations_order`
+`verified-by: bravebot_tui::app::tests::backends_models::the_picker_asks_every_gateway_at_once_and_lists_them_in_the_configurations_order`
 `verified-by: bravebot_ui_bridge::models::the_window_asks_every_gateway_at_once_and_lists_them_in_the_configurations_order`
 `verified-by: bravebot_aichat::models::a_request_for_a_roster_is_given_up_on_in_seconds_and_not_minutes`
 `verified-by: bravebot_aichat::roster::a_roster_gives_up_on_a_gateway_that_takes_the_connection_and_never_answers`
@@ -5018,20 +5300,29 @@ others.
 `verified-by: bravebot_aichat::roster::a_key_file_that_gives_no_key_sends_no_credential_and_shows_no_key_text`
 `verified-by: bravebot_cli::window_lookup::a_session_draws_while_its_window_is_asked_for_and_takes_it_when_it_comes`
 `verified-by: bravebot_cli::window_lookup::a_turn_sent_before_the_window_arrives_waits_for_it`
-`verified-by: bravebot_tui::app::asking_for_the_window_at_start_adopts_it_only_when_the_answer_is_taken`
-`verified-by: bravebot_tui::app::a_start_adopts_an_advertised_window_without_a_note_and_a_pick_says_it`
-`verified-by: bravebot_tui::app::a_pass_of_the_loop_takes_an_arrived_window_once_and_does_not_wait_for_one_that_has_not`
-`verified-by: bravebot_tui::app::a_lookup_about_a_model_that_is_no_longer_in_force_is_dropped_and_not_waited_for`
-`verified-by: bravebot_tui::app::a_turn_waits_for_a_lookup_once_and_the_loop_still_takes_its_late_answer`
-`verified-by: bravebot_tui::app::a_turn_waits_for_the_window_it_is_sized_against_for_a_bounded_time`
+`verified-by: bravebot_tui::app::tests::backends_models::asking_for_the_window_at_start_adopts_it_only_when_the_answer_is_taken`
+`verified-by: bravebot_tui::app::tests::backends_models::a_start_adopts_an_advertised_window_without_a_note_and_a_pick_says_it`
+`verified-by: bravebot_tui::app::tests::backends_models::a_pass_of_the_loop_takes_an_arrived_window_once_and_does_not_wait_for_one_that_has_not`
+`verified-by: bravebot_tui::app::tests::backends_models::a_lookup_about_a_model_that_is_no_longer_in_force_is_dropped_and_not_waited_for`
+`verified-by: bravebot_tui::app::tests::backends_models::a_turn_waits_for_a_lookup_once_and_the_loop_still_takes_its_late_answer`
+`verified-by: bravebot_tui::app::tests::backends_models::a_turn_waits_for_the_window_it_is_sized_against_for_a_bounded_time`
 
 <a id="BACKEND-65"></a>
-### BACKEND-65: a Vertex AI project with no key is signed in by the Google Cloud CLI
+### BACKEND-65: a Vertex AI project with no key is signed in by a Google sign-in held by bravebot, or by the Google Cloud CLI
 
 Where a request goes to a `google-vertex` service that a project builds ([BACKEND-49](#BACKEND-49)), at
 a Google Vertex host over `https`, and no key resolves ([BACKEND-50](#BACKEND-50)) and the block states no
-`authorization` header, bravebot asks the Google Cloud CLI for an access token with
-`gcloud auth application-default print-access-token` and sends it as `authorization: Bearer <token>`.
+`authorization` header, bravebot sends an access token as `authorization: Bearer <token>`. Where a
+Google sign-in of bravebot's own is held, which `bravebot auth login google` stores with an OAuth
+client the person gave (the Google sign-in spec, [google-sign-in.md](google-sign-in.md)), the token is
+that sign-in's access token, renewed with its refresh token before it expires, and the CLI is not
+asked. Where none is held, bravebot asks the Google Cloud CLI for a token with
+`gcloud auth application-default print-access-token`. The file decides which: a sign-in file that is
+there and cannot be read ends the request naming the sign-in and does not fall back to the CLI, since
+that would hide a damaged file behind another account. No byte of a token takes part in the choice.
+The held sign-in's token goes only where the CLI's would: the host test above is the same, so an entry
+whose `baseURL` is not a Google Vertex host, or that carries its own `authorization` header, is never
+sent it.
 A key resolves from a variable the block's `env` names, from a key stored for the block's id, from the
 file `options.keyFile` names, or from `options.apiKey`, in that order ([BACKEND-16](#BACKEND-16)). A
 key file that gives no key is no key resolving here, as an unset variable is, so the CLI token is used
@@ -5070,10 +5361,14 @@ environment is left as it is. A person whose credential file or interpreter live
 stage may write has it taken off, and `gcloud` then signs in as it would with none set.
 
 The sign-in is asked for before work starts, and only for a model this service answers
-([BACKEND-9](#BACKEND-9)): where the CLI gives no token, `gcloud auth application-default login` is run and
-each line it writes is shown as it arrives. A CLI that is missing, or that gives no token, ends the request before
-anything is sent, naming `gcloud auth application-default login`, and the output it printed is not quoted.
-The token is in no trace, no error and no session record.
+([BACKEND-9](#BACKEND-9)): where no sign-in of bravebot's own is held and the CLI gives no token,
+`gcloud auth application-default login` is run and each line it writes is shown as it arrives. A person can run
+a sign-in by typing `bravebot auth login google` ([BACKEND-74](#BACKEND-74)). Where none is held, a CLI that is
+missing, or that gives no token, ends the request before anything is sent, naming
+`gcloud auth application-default login`, and the output it printed is not quoted. Where one is held, a renewal
+that fails ends the request with a fixed sentence chosen from the step and the class of the status, which names
+`bravebot auth login google` where signing in again is the remedy, and quotes nothing Google wrote. The token is
+in no trace, no error and no session record.
 
 **Why.** An organisation can disallow API keys for a project, and a person who is signed in with `gcloud`
 has no key to give. The CLI resolves the credential file, impersonation and refresh, which are Google's to
@@ -5096,6 +5391,7 @@ check before a turn is one more run of the program.
 `verified-by: bravebot_agent::backend::only_a_vertex_project_at_a_google_host_with_no_other_credential_is_given_the_cli_token`
 `verified-by: bravebot_agent::backend::the_cli_sign_in_is_due_only_for_a_vertex_project_with_no_key`
 `verified-by: bravebot_cli::doctor::a_vertex_project_with_no_key_is_reported_as_signed_in_by_the_google_cloud_cli`
+`verified-by: bravebot_agent::accounts::google_vertex_stands_as_its_key_is_found`
 `verified-by: bravebot_agent::gcloud::the_token_is_asked_for_with_the_application_default_credentials_command`
 `verified-by: bravebot_agent::gcloud::the_program_is_given_the_application_default_credentials_arguments`
 `verified-by: bravebot_agent::gcloud::a_token_the_cli_prints_is_returned_without_its_newline`
@@ -5119,6 +5415,167 @@ check before a turn is one more run of the program.
 `verified-by: bravebot_agent::gcloud::python_options_are_not_passed_to_gcloud_whatever_they_hold`
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_has_the_generic_code_selectors_removed_as_well`
 `verified-by: bravebot_agent::gcloud::the_sign_in_reports_each_line_the_cli_writes_and_its_failure`
+`verified-by: bravebot_agent::google::a_stored_sign_in_is_used_and_the_cli_is_not_asked`
+`verified-by: bravebot_agent::google::with_no_stored_sign_in_the_cli_is_asked_as_before`
+`verified-by: bravebot_agent::google::an_unreadable_file_is_the_sign_ins_failure_and_no_source_is_asked`
+`verified-by: bravebot_agent::google::the_file_decides_the_route_and_not_the_token`
+`verified-by: bravebot_agent::google::each_failure_is_one_closed_value_and_the_remedy_names_the_command`
+`verified-by: bravebot_agent::backend::the_held_google_token_goes_to_the_vertex_host_the_project_and_location_build`
+`verified-by: bravebot_agent::backend::the_held_google_token_never_goes_to_another_host_or_past_a_header_of_the_entrys_own`
+`verified-by: bravebot_cli::google_bearer::a_turn_takes_its_google_token_from_the_stored_sign_in_and_otherwise_from_the_cli`
+
+<a id="BACKEND-74"></a>
+### BACKEND-74: `auth login google` signs in with an OAuth client the person gives, or with the Google Cloud CLI, and records the project, and no key
+
+`bravebot auth login google`, or the way picked by its number from `bravebot auth login`, signs a
+person in to Gemini on Vertex AI and records the project a session then reaches. It signs in with an
+OAuth client the person gives at the prompt (the Google sign-in spec,
+[google-sign-in.md](google-sign-in.md)), or with the Google Cloud CLI where the person gives none and
+the CLI is installed. It is a way of its own, separate from the key typed for `google-vertex`
+([CLI-18](cli.md#CLI-18)), and it stores no key.
+
+Every check that needs no answer is made before anything is asked, in this order, and each refusal starts no
+program and writes nothing: an incognito session is refused with the failure status, because the
+project is recorded in the person's settings ([INCOG-7](incognito.md#INCOG-7)); a machine-level layer that
+names the gateways and does not name `google-vertex` is refused with the configuration status, because a
+block recorded in the person's file would not be read; no terminal on standard input and standard error
+is refused with the argument status, as is a word after the way; and no state directory to write is refused
+with the failure status. A missing `gcloud` is not among them, since the CLI is only one of the two ways.
+
+The OAuth client id is then asked for, at the terminal and nowhere else: no setting, environment variable,
+model or workspace names a client, and the program ships none. The person creates a Desktop-type OAuth client
+in their own Google Cloud project and types its id. Whether it is asked for depends on two facts about the
+machine, and on nothing a reply, a page or a model said: whether `gcloud` is on the usable part of `PATH`, and
+whether `google-account.json` is held. Where `gcloud` is on `PATH` and no file is held, no client is asked for
+and the Google Cloud CLI sign-in below runs. Where `gcloud` is not on `PATH` and no file is held, the id is asked
+first, and an empty id is refused with the failure status, saying that a client of the person's own or the CLI is
+needed and that a key is the other route. Where a file is held, the client it was made under is said (its id, and
+that the secret kept with it stays) and offered: an empty answer signs in again under it with no secret asked for,
+and another id replaces it. A file that cannot be read has no client to offer, so the id is asked for and an empty
+answer is refused. A person with `gcloud` on `PATH` and no file held therefore cannot reach the own-client sign-in
+through this command. A client secret is asked for next, where an id was typed, with nothing drawn as
+it is typed, and nothing typed means none. The end of the input at the id question ends the command successfully
+having run nothing. An id or secret that is not one printable word of bounded length is refused with the
+argument status before anything is started or recorded.
+
+The project is asked for at the terminal where no block or variable configures `google-vertex`, whichever way
+signs in. Nothing typed, or the end of the input, ends the command successfully having run nothing. The project
+is held to the rule [BACKEND-49](#BACKEND-49) states, and one
+that configures no service ends the command with the argument status before the sign-in starts. The
+refusal does not repeat it. No location is asked for, and the block states `global`, which is where a
+block with none is reached. The settings file is checked to be able to take the block before the sign-in
+starts, so a person does not finish a browser sign-in to learn that it cannot. Where a block or
+`GOOGLE_CLOUD_PROJECT` already configures the service no project is asked for, since that configuration
+names its own and nothing would write or use the one typed, and the command goes to the sign-in.
+
+The sign-in with the person's client is OAuth with a PKCE challenge on a loopback redirect, and stores the
+access token, the refresh token and the client in `google-account.json` in the state directory, as the Google
+sign-in spec says. It prints the authorization address and the port it waits on, asks the browser opener to
+open the address, and ends at the failure status with a fixed sentence where the callback does not arrive,
+the exchange is refused, the grant lacks the scope or no refresh token comes with it.
+
+The sign-in with the CLI is the one of [BACKEND-65](#BACKEND-65), started by the same function with the same fixed
+arguments and environment. Where the CLI already gives a token no login is run and no browser opens, and
+the command says so. Otherwise `gcloud auth application-default login` runs, each line it writes is shown as
+it arrives with control characters drawn ([BACKEND-9](#BACKEND-9)), and a token is asked for again when it
+ends, so a login that ends well for an account that gives no token is a failure. A failure, a cancel and
+any other end that gives no token exit with the failure status, say so in a fixed sentence, record
+nothing and quote nothing the CLI wrote beyond the lines already shown. The token and the account are
+in no output.
+
+Once the sign-in is made, the person's own settings gain `provider.google-vertex` with `options.project`
+and `options.location` and no `env`, `apiKey`, `keyFile` or `baseURL`, kept as the settings file is kept
+when any other entry is recorded: what the file says stays, it is flushed, and it is refused where it changed
+while the command ran. Where a block or `GOOGLE_CLOUD_PROJECT` already configures the service, the file is
+not written and the project is not asked for: a configuration where nothing resolves a key and the block
+states no `authorization` or `x-goog-api-key` header, so that a session sends the held sign-in's token or the
+CLI's, is said to name its own project and to be recorded already, and any other configuration, such as one that
+names a key, is left as it is and said to be. The next session answers a `google-vertex/google/...` model with
+the token of the sign-in as a bearer, as [BACKEND-65](#BACKEND-65) says, and no key is stored.
+
+**Why.** A person whose organisation disallows API keys, or who has `gcloud` and no key, would otherwise
+install the CLI, sign in, find the settings and write the block by hand. Sign-in and the record are one
+command so the person does not stop between them. The checks and the project come first because the
+sign-in opens a browser and waits, and a sign-in that cannot be recorded is the work a person has to repeat.
+The client is the person's because the program ships no OAuth client of Google's or of Brave's. The project
+is the one value a request needs that the sign-in does not know, and a location is left at
+`global` because a block with no location is already reached there, so asking for one would add a
+question and change nothing about where requests go. A block already there is the person's own, so this
+command reads it as configuration and does not rewrite it, and does not ask for a project it would not
+use, as the gateway way asks no question where a block configures the service ([CLI-18](cli.md#CLI-18)).
+The decision whether a CLI login is needed is the one place the output of the CLI is looked at: the
+standard output of `print-access-token` is read for whether it is one line holding no whitespace, which is
+what `decode` in `crates/agent/src/gcloud.rs` checks, and that one bit chooses between "already signed in", a
+login, and a fixed failure sentence. The bytes are cleared, never shown, never sent to a model and never
+used to choose anything else, and the exit status is the other input. This is a branch on bytes a program
+wrote, in `bravebot-agent`, that [reviewing-for-the-rule.md](../development/reviewing-for-the-rule.md) does
+not list among its eleven exceptions, and it has the shape of the check [BACKEND-65](#BACKEND-65) already
+makes on the same output before a request.
+
+`verified-by: bravebot_cli::auth::the_google_way_is_listed_by_number_and_word_and_names_gemini_and_the_cli`
+`verified-by: bravebot_cli::auth::the_google_sign_in_records_the_project_block_after_the_login_and_keeps_no_key`
+`verified-by: bravebot_cli::auth::a_failed_google_sign_in_records_nothing_and_quotes_nothing_the_cli_wrote`
+`verified-by: bravebot_cli::auth::each_line_the_google_cli_writes_is_shown_with_its_control_characters_drawn`
+`verified-by: bravebot_cli::auth::a_project_an_endpoint_cannot_be_built_from_is_refused_before_the_cli_starts`
+`verified-by: bravebot_cli::auth::the_google_sign_in_refuses_before_asking_or_starting_anything`
+`verified-by: bravebot_cli::auth::a_google_cli_that_already_gives_a_token_opens_no_browser_and_still_records`
+`verified-by: bravebot_cli::auth::a_google_vertex_block_already_there_is_left_as_it_is`
+`verified-by: bravebot_cli::auth::a_google_vertex_configuration_already_there_is_signed_in_with_no_project_asked`
+`verified-by: bravebot_cli::auth::a_settings_file_that_cannot_take_the_block_is_found_before_the_cli_starts`
+`verified-by: bravebot_cli::running::auth_login_google_signs_in_with_the_cli_and_records_the_project_and_no_key`
+`verified-by: bravebot_cli::running::auth_login_google_records_nothing_when_the_login_fails_or_the_project_is_refused`
+`verified-by: bravebot_cli::running::auth_login_google_is_refused_without_a_terminal_and_while_incognito_before_the_cli_starts`
+`verified-by: bravebot_cli::google_sign_in::a_sign_in_with_a_client_of_the_persons_own_is_stored_with_the_client`
+`verified-by: bravebot_cli::google_sign_in::no_client_and_no_cli_is_refused_with_nothing_started`
+`verified-by: bravebot_ui_bridge::accounts_tests::the_window_draws_no_row_for_the_google_cloud_cli_sign_in_whatever_its_standing`
+`verified-by: bravebot_agent::gcloud::a_sign_in_asked_for_opens_no_browser_for_a_token_already_given_and_checks_one_after_the_login`
+`verified-by: bravebot_agent::key_entry::a_google_cloud_offer_needs_a_project_the_endpoint_can_be_built_from`
+`verified-by: bravebot_agent::backend::the_block_a_google_sign_in_records_is_answered_with_the_cli_token_and_no_key`
+
+<a id="BACKEND-75"></a>
+### BACKEND-75: `auth logout google` removes the stored Google sign-in and the block the sign-in recorded, and ends the Google Cloud CLI's sign-in only on a typed yes
+
+`bravebot auth logout google` first removes the Google sign-in file `google-account.json` where one is held,
+with the OAuth client and the client secret kept in it, and says it did. This removes the copy kept here and
+ends nothing at Google: the refresh token stays valid there until the person revokes it in their Google
+account. A file that cannot be read or removed is reported in a fixed sentence and left as it is. Where no
+file is held the command says nothing was there. It then takes `provider.google-vertex` out of the person's own settings where it is
+exactly what [BACKEND-74](#BACKEND-74) writes: a project that is a valid id, `global`, and nothing else.
+Any other block is left byte for byte and the command says so. A key stored for `google-vertex` also leaves
+the block, since a session sends that key to it, and the command names `auth logout gateway google-vertex`.
+Where no such block is there the command says nothing was removed and exits successfully. A word after the
+way is refused with the argument status. It is allowed in an incognito session, since it removes what an
+earlier sign-in recorded and adds nothing. The block is removed whichever way the sign-in was made, since
+the block is the same.
+
+The Google Cloud CLI's credentials are the Application Default Credentials every program on the machine
+that uses them reads, so they are not ended by default and every sentence this command says about the
+block says that they are still in place. At a terminal on standard input and standard error, where `gcloud`
+is found, the command then asks whether to end them, naming what stops working. Only a typed yes runs
+`gcloud auth application-default revoke --quiet`. Nothing typed, the end of the input and any other word
+leave them in place. Without a terminal nothing is asked and nothing is run. The arguments are fixed, the
+start is the checked start of [BACKEND-65](#BACKEND-65) and [SANDBOX-30](sandboxing.md#SANDBOX-30), and
+nothing it writes is shown. A revoke that fails exits with the failure status in a fixed sentence and says
+the credentials may still be in place, since a non-zero exit can follow a partial revoke.
+
+**Why.** Signing out of bravebot is bravebot's own record. The file is bravebot's to remove, and a person
+who signs out expects the refresh token and the client secret to leave the machine, so they are removed first
+and before anything that can fail. Google's record of the grant is not bravebot's to end, so the sentence says
+so. A person who signed in to Google once for the
+CLI's other uses would lose them to a logout that revoked by default, and the credentials are not
+bravebot's to end without being told to. A typed answer is the choice because the person is at the
+terminal that asked, and a word that revoked on a script's say would end credentials no turn wrote.
+A block that is not exactly what the sign-in writes is the person's own configuration, and a key stored for
+the id is sent to it, so removing it would break a sign-in this command did not make.
+
+`verified-by: bravebot_cli::auth::logging_out_of_google_removes_the_recorded_block_and_says_the_cli_sign_in_stays`
+`verified-by: bravebot_agent::key_entry::the_block_google_sign_in_recorded_is_taken_out_only_where_it_is_still_as_recorded`
+`verified-by: bravebot_cli::auth::the_cli_sign_in_is_ended_only_on_a_yes_typed_at_a_terminal`
+`verified-by: bravebot_agent::gcloud::the_revoke_is_the_application_default_credentials_command_and_reports_only_its_exit_status`
+`verified-by: bravebot_cli::running::auth_logout_google_removes_the_recorded_block_and_leaves_the_cli_sign_in`
+`verified-by: bravebot_cli::running::auth_logout_google_ends_the_cli_sign_in_only_on_a_yes`
+`verified-by: bravebot_cli::google_sign_in::status_reports_the_held_sign_in_and_logout_removes_it`
+`verified-by: bravebot_cli::running::a_sign_in_that_cannot_be_forgotten_draws_its_path_as_pictures`
 
 <a id="BACKEND-68"></a>
 ### BACKEND-68: a provider entry may narrow a fetched roster with a whitelist and a blacklist
@@ -5153,7 +5610,7 @@ wrote against the ids the gateway listed, and the result is only which rows a pi
 `verified-by: bravebot_config::import::only_the_fields_bravebot_reads_are_written`
 
 <a id="BACKEND-69"></a>
-### BACKEND-69: a gateway block may set `options.setCacheKey` so its requests carry a `prompt_cache_key`
+### BACKEND-69: a gateway block may set `options.setCacheKey` so its requests carry a `prompt_cache_key`, and a `session_id` at OpenRouter
 
 A provider entry may carry `options.setCacheKey: true`. A chat-completions request to that entry then
 carries a top-level `prompt_cache_key` whose value is the identifier of the session the request is in:
@@ -5162,12 +5619,22 @@ session. A request in no session gets a value of its own. A block without the se
 other than `true`, sends no field. The Messages, Generate Content and Responses protocols send none, and
 neither does Bedrock, the aichat endpoint or an account.
 
+A request whose entry reaches OpenRouter also carries a top-level `session_id` with the same value as the
+`prompt_cache_key`. An entry reaches OpenRouter when the host and port of its `baseURL` are those of the
+endpoint compiled in for `openrouter`, whatever the entry's id is. The host is compared without regard to
+case and with one trailing dot ignored, the default port 443 and an explicit `443` are the same port, a
+userinfo before the host is ignored, and the scheme has to be `https`. The path, the query and the fragment
+are not read. A port that is not 443, a plain `http` scheme, a `baseURL` with no scheme, a host that only
+contains or ends in `openrouter.ai`, and a path, query, fragment or userinfo that names it while the host is
+another are another service, which gets no `session_id`. Another gateway gets the `prompt_cache_key` alone.
+
 The value is the one [CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10) makes for a session: a random
 identifier from the operating system when the session begins, made for this purpose and not the name of
 the session's record. It is not derived from the conversation, a path, a reply or anything a model wrote,
 and it is in no session record. It is carried the way [BACKEND-15](#BACKEND-15) carries a block's
 options, but it is put on the body before a model's `options` are merged, so an `options.prompt_cache_key`
-of a model does not replace it.
+or `options.session_id` of a model does not replace it. The `session_id` has no source of its own, so it
+is not derived from anything the key is not.
 
 **Why.** OpenAI's chat-completions API documents `prompt_cache_key` as the value that groups requests for
 cache routing, and a service that routes by it has nothing else to keep a session's turns on one cache.
@@ -5175,10 +5642,19 @@ The setting is opt-in because the value lets the host tie a session's requests t
 configuration that sends nothing else of the kind has not agreed to. The identifier is separate from the
 session id because that id names a record on disk and this value is sent to a host.
 
+OpenRouter documents `session_id` as the value that groups a session's requests, which it shows in its
+Sessions view, and the `prompt_cache_key` is the field OpenAI documents. The `session_id` is sent only to
+OpenRouter, the service that documents it, and another gateway gets the key alone. It is sent
+only with the setting on because it carries the same linkability as the key, which the setting is the
+person's agreement to. Whether a second request of a session then reads from the cache depends on how
+OpenRouter routes it and is not something a test of the request can show.
+
 A cache read the service reports is shown as [BACKEND-31](#BACKEND-31) says; this clause adds no figure.
 
 `verified-by: bravebot_config::provider::only_a_true_set_cache_key_turns_the_key_on`
 `verified-by: bravebot_aichat::lib::a_gateway_that_set_a_cache_key_sends_the_key_and_one_that_did_not_sends_none`
+`verified-by: bravebot_aichat::lib::a_session_id_goes_to_openrouter_alone_with_the_cache_key_and_only_where_the_block_set_it`
+`verified-by: bravebot_config::provider::the_spellings_of_openrouters_host_are_openrouter_and_another_host_or_port_is_not`
 `verified-by: bravebot_agent::backend::a_cache_key_is_the_identifier_of_the_session_and_only_where_the_block_set_it`
 
 <a id="BACKEND-73"></a>
@@ -5209,7 +5685,7 @@ with a window this machine cannot hold, and the block's own figures outrank it s
 `verified-by: bravebot_aichat::models::an_ollama_model_that_cannot_call_tools_is_not_offered`
 `verified-by: bravebot_aichat::client::an_ollama_roster_reads_each_models_window_from_show`
 `verified-by: bravebot_config::provider::a_model_an_ollama_entry_lists_without_a_window_is_held_to_ollamas_own_assumed_one`
-`verified-by: bravebot_tui::app::a_run_adopts_the_window_a_provider_block_states_for_its_models`
+`verified-by: bravebot_tui::app::tests::remainder::a_run_adopts_the_window_a_provider_block_states_for_its_models`
 `verified-by: bravebot_ui_bridge::models::a_turn_in_the_window_takes_the_window_a_provider_block_states`
 
 <a id="BACKEND-72"></a>
@@ -5384,7 +5860,23 @@ cancel kills it rather than asking it to stop.
   account, the aichat endpoint is the service that would answer for it, as it is for any such name
   (BACKEND-3), so a mistyped `fallbackModel` passes BACKEND-53's same-service test. The turn moves to
   it, the endpoint refuses it, and the failure that ends the turn is that refusal rather than the
-  overload that preceded it.
+  overload that preceded it. A name written `<id>/<name>` with an `<id>` bravebot recognises and no
+  `provider` block of that id is not one of these: `Config::fallback` returns none for it, so the
+  turn stays on the model that failed.
+
+- **A name Brave's roster might list under a recognised service id is refused.** BACKEND-3 refuses
+  `<id>/<name>` for each id it lists where no `provider` block has that id, on Brave's endpoint as
+  on any other. The roster belongs to the service and this repository holds no copy of it: the
+  names compiled in are `automatic-bravebot` and the three tier names of `Tier::brave_model`, and
+  the roster fixtures in `crates/aichat/src/models.rs` use bare names, so nothing here shows a
+  qualified one. If the endpoint lists a model named `openai/<name>`, `anthropic/<name>` or
+  `openrouter/<name>`, that model cannot be requested without a block of that id, and a name
+  picked from `/model` is refused at the next start. Anyone who can reach the endpoint with the
+  `Brave-Product: bravebot` header can check, by listing `GET /v1/models` and looking for a key that
+  starts with one of the ten ids and a slash. Reversing it means removing the three ids with a
+  compiled endpoint (`provider::known_ids`) from `provider::service_ids`, which changes the tests
+  BACKEND-3 names for those ids, or asking the listing before a session opens, which BACKEND-12
+  declines for the cost of a request in front of every run.
 
 - **A Bedrock model that starts reading the ask to show thinking is not asked for up to thirty
   days.** BACKEND-63 keeps a refusal by the model's name, and nothing tells the program that a
@@ -5394,7 +5886,7 @@ cancel kills it rather than asking it to stop.
   inference-profile ARN, which includes the AWS account number, in a file only its user can read.
 
 - **Every other concession is learned again by each process.** BACKEND-63 keeps the ask to show
-  thinking, the one refusal a request to a Sonnet or Haiku model meets without anyone having chosen
+  thinking, the one refusal a request to Claude Haiku 4.5 meets without anyone having chosen
   anything. A Bedrock model that refuses the effort level, the caching or the assumed ceiling costs a
   refused request in each process, as does a refusal learned by any other client, all of which are
   kept for the process only (BACKEND-22). The level is a choice a person made and is reported as not
@@ -5413,6 +5905,30 @@ cancel kills it rather than asking it to stop.
   model, where they are not. Two tier variables naming the same ARN record the first tier in
   Opus, Sonnet, Haiku order, whichever row was picked. A pick recorded before the tier word was
   written is an ARN, and is set aside once nothing serves it.
+
+- **The Google way is not offered in the desktop window, and asks for no location.** The window's
+  Accounts settings draw no row for it and name no command for it, since the project is typed at a
+  terminal and the sign-in waits on a browser it cannot show ([BACKEND-74](#BACKEND-74)). The command
+  records `global`, so a person who wants another location edits
+  `options.location` in the block by hand, and `auth logout google` then leaves that block as it is,
+  because it is not what the sign-in writes. A list of ways that is drawn while a block names a
+  project asks the Google Cloud CLI for a token, which costs the CLI's start each time and at most five
+  seconds where it does not answer.
+
+- **Ending the Google Cloud CLI's sign-in ends it for every program that reads it.** The Application
+  Default Credentials are the CLI's and not bravebot's, so `auth logout google` revokes them only on a
+  typed yes ([BACKEND-75](#BACKEND-75)) and names what stops working. A script has no way to ask for the
+  revoke, which is `gcloud auth application-default revoke`.
+
+- **The Google sign-in of bravebot's own has three open costs.** It needs no Google Cloud CLI, and its
+  behaviour is in the Google sign-in spec, [google-sign-in.md](google-sign-in.md); the reasoning is in
+  [google-sign-in.md](../design/google-sign-in.md). (1) Whether Google's terms allow a program to use an OAuth
+  client that a person created in their own Google Cloud project is unconfirmed, and nobody has read them for
+  this. (2) The desktop window draws no Google row, so a person signs in, checks and signs out of this way
+  with the command line only. (3) The client secret, where the client has one, is kept in
+  `google-account.json` beside the tokens, since the renewal presents it again. The file is private to the
+  account as the other sign-in files are, and `auth logout google` removes it. The work is tracked by
+  [#4706](https://github.com/brave/bravebot/issues/4706).
 
 - **A pick that is set aside is named at every start.** The record is kept (BACKEND-47), so each
   start says it set the pick aside until another model is picked with `/model`. Somebody who only
@@ -5486,15 +6002,14 @@ cancel kills it rather than asking it to stop.
   including the ones that read them.
 
 - **A model that refuses the ask to show thinking and thinks for more than two minutes before it
-  writes is cut off as a request that did not get through.** Claude Sonnet 5 and Claude Haiku 4.5
-  refuse the ask (BACKEND-46), measured on Bedrock, wanting to be told whether to think as well as
-  how, and asked nothing Sonnet at the level `high` sent nothing for 22 seconds before the start of
-  its message. The egress layer's gap bound ([NET-5](network-egress.md#NET-5)) ends such a silence
-  at two minutes, or at the gap the account's block states ([BACKEND-55](#BACKEND-55)), and a
-  reply ended before any of its body arrived is not sent again
-  ([BACKEND-37](#BACKEND-37)). Telling those models whether to think would close it, and would
-  decide for them something that is now their own default; Haiku refuses being told to decide for
-  itself. A model that refuses only a later concession, the level, the ceiling or the ask for
+  writes is cut off as a request that did not get through.** Claude Haiku 4.5 refuses the adaptive
+  ask (BACKEND-46), measured on Bedrock, and is sent no thinking field. A model asked nothing sends
+  nothing while it thinks: Claude Sonnet 5.5 at the level `high`, asked nothing, sent its first byte
+  after 88.1 seconds. The egress layer's gap bound ([NET-5](network-egress.md#NET-5)) ends such a
+  silence at two minutes, or at the gap the account's block states ([BACKEND-55](#BACKEND-55)), and
+  a reply ended before any of its body arrived is not sent again ([BACKEND-37](#BACKEND-37)). Haiku
+  refuses both forms of the ask measured, with and without the type, so no field that shows its
+  thinking is known. A model that refuses only a later concession, the level, the ceiling or the ask for
   arguments, gives up the ask to show thinking with it, since it goes first; none measured does.
   And a model that does show its thinking holds its output count still while it thinks, the
   thinking being read past rather than tallied, so the count BACKEND-45 moves stands still for as
@@ -5604,17 +6119,24 @@ cancel kills it rather than asking it to stop.
   that: BACKEND-31's figures are per turn, and the turn that compacted is charged for the write in
   the same figure as the rounds that profited from it.
 
-- **An ephemeral cache entry expires on inactivity, and nothing here tracks it.** The lifetime is
-  the provider's default of a few minutes unless the `promptCacheTtl` setting chooses one (BACKEND-27,
-  BACKEND-32), and the longer one is charged at a higher write rate, which is why nothing is sent until
-  a person chooses. A wait the tool offers is bounded under the lifetime in force (BACKEND-27), so
+- **An ephemeral cache entry expires on inactivity, and nothing here tracks it.** Unless the
+  `promptCacheTtl` setting chooses a lifetime, the conversation's breakpoint is kept for the
+  provider's default of a few minutes and the schemas and the prompt for an hour (BACKEND-27,
+  BACKEND-32). The longer lifetime is charged at a higher write rate, which is why it is not put on
+  the conversation until a person chooses. A wait the tool offers is bounded under the lifetime in force (BACKEND-27), so
   that cost is not paid by a `job_output` wait, and a `run` deadline of five minutes or more is
   not bounded and its description names the cost. A person who thinks between turns misses more
   often than the token arithmetic
   suggests, and a miss looks identical to a service that reports nothing: the reply carries a zero
   read either way.
   Neither figure says when the last request was, so nothing can distinguish a prefix that expired
-  from one that was never established.
+  from one that was never established. A request does not record the time since the previous one,
+  and nothing a request does depends on it. A request's own cache read and write figures are in the
+  `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)).
+
+  The tools entry can miss inside its lifetime for a reason that is not found. The usage event
+  holds each request's own read and write, so the request that missed is found, and no field
+  records the time since the previous request.
 
 - **The aichat endpoint Brave runs reports nothing about a cache, so BACKEND-31 measures nothing
   there.** That server does not answer `include_usage` with an OpenAI `usage` block at all: it sends
@@ -5622,8 +6144,9 @@ cancel kills it rather than asking it to stop.
   whether any of the prompt was served from a cache. Whether the service caches, and whether asking
   it to would be worth anything, is therefore not a question this code can answer from a reply, and
   both figures stay at the zero BACKEND-31 defines as silence. The field
-  `prompt_tokens_details.cached_tokens` is read for the gateway case, where a server states it,
-  which costs a field and settles nothing about Brave's own endpoint. What BACKEND-32 sends that
+  `prompt_tokens_details.cached_tokens`, and DeepSeek's `prompt_cache_hit_tokens` and
+  `prompt_cache_miss_tokens` where it states none, are read for the gateway case, where a server
+  states them, which costs a field and settles nothing about Brave's own endpoint. What BACKEND-32 sends that
   endpoint is inert rather than merely unmeasurable: its request model declares no `cache_control`
   field and it rebuilds every message from the one it parsed, so a breakpoint arrives and is dropped
   before anything upstream could read it, and the service places checkpoints of its own on the
@@ -5763,7 +6286,8 @@ cancel kills it rather than asking it to stop.
 - **A Vertex project with no key is listed as not signed in.** `bravebot auth status` and the
   window list a `google-vertex` block whose `env` variable holds nothing, or whose `options.keyFile`
   gives no key, as not signed in, although a request to a Google Vertex host is sent the Google Cloud
-  CLI token ([BACKEND-65](#BACKEND-65)), because the account listing does not ask the CLI.
+  CLI token ([BACKEND-65](#BACKEND-65)), because the account listing does not ask the CLI. A project
+  the environment names alone is listed the same way.
 
 - **A managed block that names only a key file names no credential.** The layer drops
   `options.keyFile` where it drops `options.apiKey`, so a managed block that names only a key file is,
@@ -5840,6 +6364,13 @@ cancel kills it rather than asking it to stop.
   ([BACKEND-17](#BACKEND-17)), and nothing has been observed of what that route answers for the rows of
   embedding, speech, transcription, realtime, moderation, audio, image and video models, which the listing holds
   as well. A block naming `models` offers only the ones it names.
+
+- **A cache read larger than the prompt draws a hit rate above 100%.** The footer divides the cache read
+  by the prompt total of the turn and does not limit the result. A reply that states a hit and no miss
+  has a prompt of zero, which draws no rate, but a `prompt_tokens` that is present and smaller than the
+  hit (`0` is such a value, and `7` beside a hit of `80`) is kept as stated, so the rate is above 100%.
+  A service that states `cached_tokens` larger than `prompt_tokens` has always drawn the same. The
+  figures are drawn as the service stated them.
 
 - **A cache write figure is stated by some of OpenAI's models and not by others.** BACKEND-31 reads
   `prompt_tokens_details.cache_write_tokens` where a reply states it. On 2026-10-27 eight of the 40 ids that answered 200 to

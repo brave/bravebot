@@ -147,7 +147,9 @@ Stated plainly, because an unlisted exception is indistinguishable from a violat
   the line has network access. A line with an open network and no host list connects to a port of
   the machine without it. A line held to a host list connects to the list's proxy port alone, with
   or without it. A line with no network access connects to a port of the machine only with it, and
-  then to no other address. On Linux and Windows nothing reads that request. Also on macOS, only `git`
+  then to no other address. On Linux and Windows nothing reads that request, and the approval
+  prompt says so. On macOS the prompt says listening and connecting for a stage with no network
+  access and listening alone for a stage with it. Also on macOS, only `git`
   itself writes a `.git`, so a script, `make`, `npm` or `gh` that runs git to commit, check out or
   clone is refused. In a linked worktree or a submodule, whose `.git` is a file naming a git directory
   outside the session directory, even `git commit` is refused unless a write grant covers that
@@ -170,14 +172,16 @@ Stated plainly, because an unlisted exception is indistinguishable from a violat
   that searches and is not on the list is not detected. Which models search on every request is taken
   from OpenAI's documentation and was not exercised against the service.
 
-## Ten deliberate exceptions
+## Eleven deliberate exceptions
 
-Brave Bot looks at untrusted bytes to decide something in ten places, three in the policy layer,
+Brave Bot looks at untrusted bytes to decide something in eleven places, three in the policy layer,
 four in the agent, the search, the diagnostics sentence, reading a repository's history and telling
 a text file from a binary one, one in the MCP client, the choice of which parts of a tool
-result are taken, one in the crate that reads a processor's answer for the number it chose, and one
+result are taken, one in the crate that reads a processor's answer for the number it chose, one
 in the listener `bravebot trigger serve` starts, which decides from a request's line and headers
-and never from its body, all written down rather than left to be found.
+and never from its body, and one in the listener a paired phone connects to, which decides from the
+key a connection shows, its first line, a proof and a code, and gives a phone no way to a session,
+all written down rather than left to be found.
 
 **Splitting a processor's answer.** A processor returns one piece of text holding two things: a remark
 for the person watching, and the document to be written. It marks where the document begins, and the
@@ -470,6 +474,8 @@ services are in the list only for a stage allowed to reach the network. A stage 
 has them, and macOS fetches a certificate's issuer from its own process, so the host list does not
 bound that one request.
 
+## Processes and environment under confinement
+
 **On macOS a stage cannot list processes.** `pgrep`, `pkill`, `killall`, `lsof` and `ps` fail under
 the sandbox whether or not the program they look for is running, so their failure says nothing
 about that program. They fail for different reasons, and the refusal stays: the sandbox keeps other
@@ -552,6 +558,8 @@ a bare program name). `gcloud` is held to the same rule for its own list, which 
 [Google Vertex page](../customize/providers/google-vertex.md). `bravebot doctor --push-identity` starts
 `ssh-keygen`, `ssh` and `git` without `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `SSH_SK_PROVIDER` and
 `SSH_SK_HELPER`, with `SHELL` set to `/bin/sh`, and with `DEVELOPER_DIR` kept only if it passes that rule.
+
+## Signing, write grants and Windows
 
 **The remote scope can write `~/.ssh/known_hosts`.** A stage that carries it can add a host key or a
 `@cert-authority` line to that file, and your own ssh trusts the line afterwards. Read the
@@ -727,7 +735,7 @@ deleted. The service sees the network address a request came from, as any server
 
 Reports are on in a released build and off in a build from source that was not given an address.
 `BRAVEBOT_CRASH_REPORTS=0` or `"crashReports": false` in your own `~/.bravebot/settings.json` turns
-them off, as does **Settings → General → Privacy** in the desktop app, which writes that key. A
+them off, as does **Settings → General → Privacy** in the desktop app, which writes that key, and `/crash-reports off` in the terminal, which also says what is holding reports off. A choice saved in either applies from the next start. A
 checkout's settings file is not consulted, and an incognito session leaves and sends none. Nothing
 asks you before the first report: the terminal, the desktop app and the editor integration each say
 once that reports are sent, and what a report holds, at the first launch that is reporting. See

@@ -3,7 +3,7 @@
 //! Only the fields this client uses are modelled. Unknown response fields are ignored
 //! rather than rejected, so a server-side addition does not break the client.
 
-use bravebot_config::CacheTtl;
+use bravebot_config::{CacheLifetimes, CacheTtl};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -506,8 +506,10 @@ impl ChatRequest {
     /// every project while the system prompt is not, so without it a session in another directory
     /// writes the schemas again along with the prompt (BACKEND-32).
     ///
-    /// `ttl` is the lifetime each breakpoint asks for, or `None` for the service's own default.
-    pub fn marked_body(&self, ttl: Option<CacheTtl>) -> Result<Value, serde_json::Error> {
+    /// `lifetimes` says what each breakpoint asks for: `prefix` on the last tool and the system
+    /// prompt, `conversation` on the last thing the user said, `None` being the service's own
+    /// default.
+    pub fn marked_body(&self, lifetimes: CacheLifetimes) -> Result<Value, serde_json::Error> {
         let mut body = serde_json::to_value(self)?;
         if let Some(last) = body
             .get_mut("tools")
@@ -518,7 +520,7 @@ impl ChatRequest {
             last.insert(
                 "cache_control".to_string(),
                 serde_json::to_value(CacheControl::Ephemeral {
-                    ttl: ttl.map(CacheTtl::wire),
+                    ttl: lifetimes.prefix.map(CacheTtl::wire),
                 })?,
             );
         }
@@ -526,12 +528,34 @@ impl ChatRequest {
             return Ok(body);
         };
         for at in breakpoints(&self.messages, self.conversation_is_sent_again) {
+            let ttl = match self.messages[at].role {
+                Role::System => lifetimes.prefix,
+                _ => lifetimes.conversation,
+            };
             let content = serde_json::to_value(marked(&self.messages[at].content, ttl))?;
             if let Some(message) = messages.get_mut(at).and_then(Value::as_object_mut) {
                 message.insert("content".to_string(), content);
             }
         }
         Ok(body)
+    }
+
+    /// Whether the body [`ChatRequest::marked_body`] builds with `lifetimes` states a lifetime on
+    /// any breakpoint, which is what a refusal of a lifetime could be about.
+    ///
+    /// Decided from where the breakpoints go, which is the tool list and the roles and the last
+    /// block of the marked messages, and never from what the words say.
+    pub fn states_a_lifetime(&self, lifetimes: CacheLifetimes) -> bool {
+        let marked = breakpoints(&self.messages, self.conversation_is_sent_again);
+        let on_the_prompt = marked
+            .iter()
+            .any(|&at| matches!(self.messages[at].role, Role::System));
+        let on_the_conversation = marked
+            .iter()
+            .any(|&at| !matches!(self.messages[at].role, Role::System));
+        let on_the_prefix = self.tools.is_some() || on_the_prompt;
+        (on_the_prefix && lifetimes.prefix.is_some())
+            || (on_the_conversation && lifetimes.conversation.is_some())
     }
 }
 
@@ -711,15 +735,124 @@ pub struct ChatResponse {
 ///
 /// Reported rather than estimated: a local guess would drift from what the user is actually
 /// billed for, and the point of showing it is to be honest about cost.
+///
+/// Read through [`RawUsage`], which keeps which fields the reply held, so that a standard field
+/// that is absent is told from one that is `null` or zero ([BACKEND-31]).
+///
+/// [BACKEND-31]: ../../../docs/specs/backends.md#BACKEND-31
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(from = "RawUsage")]
 pub struct Usage {
-    #[serde(default)]
     pub prompt_tokens: u64,
-    #[serde(default)]
     pub completion_tokens: u64,
     /// Of the prompt, how much of it the service did not have to read again.
-    #[serde(default, rename = "prompt_tokens_details", deserialize_with = "cached")]
     pub cached: Cached,
+}
+
+/// A usage object as a reply wrote it, with a field's presence kept.
+///
+/// A standard field is `Some` where the reply held its key, whatever the value, so that
+/// DeepSeek's `prompt_cache_hit_tokens` and `prompt_cache_miss_tokens` are read only where the
+/// standard field is absent. A standard field that is present is validated:
+/// `prompt_tokens` and `completion_tokens` are unsigned integers, `cached_tokens` is an unsigned
+/// integer or `null`, and a reply that writes anything else fails.
+#[derive(Deserialize)]
+struct RawUsage {
+    #[serde(default, deserialize_with = "when_present")]
+    prompt_tokens: Option<u64>,
+    #[serde(default)]
+    completion_tokens: u64,
+    /// `Some(None)` is a details object written as `null`.
+    #[serde(default, deserialize_with = "when_present")]
+    prompt_tokens_details: Option<Option<RawDetails>>,
+    /// Read as JSON values and then as unsigned integers, so that a figure that is not one costs
+    /// the figure and not the reply.
+    #[serde(default)]
+    prompt_cache_hit_tokens: Option<serde_json::Value>,
+    #[serde(default)]
+    prompt_cache_miss_tokens: Option<serde_json::Value>,
+}
+
+/// The figures a usage object nests under `prompt_tokens_details`, read by [`Usage::from`] so that
+/// the rest of the agent reads one shape however a service stated them.
+///
+/// The read is `cached_tokens` and the write is `cache_write_tokens`, the two figures OpenAI's
+/// published description of the usage block gives `prompt_tokens_details` ([BACKEND-31]). A service
+/// that states no write, or states one that JSON does not write as an unsigned integer, reports a
+/// write of zero. A service that charges for a cache write may report it in a shape of its own.
+///
+/// Every level is optional because a server may state the field and put `null` in it, which
+/// `serde(default)` does not cover: that only answers for a field nobody sent. Refusing such a
+/// reply would fail the whole turn over a figure this reads for information. The write is taken as
+/// a JSON value and read as an unsigned integer afterwards for the same reason, so a gateway that
+/// states it as text, a negative number, or a number written with a fraction or an exponent, such
+/// as `90.0` or `9e1`, costs the figure and not the reply.
+///
+/// [BACKEND-31]: ../../../docs/specs/backends.md#BACKEND-31
+#[derive(Deserialize)]
+struct RawDetails {
+    /// `Some(None)` is a figure written as `null`.
+    #[serde(default, deserialize_with = "when_present")]
+    cached_tokens: Option<Option<u64>>,
+    #[serde(default)]
+    cache_write_tokens: Option<serde_json::Value>,
+}
+
+/// Deserialize a field that is present, wrapping the value in `Some`.
+///
+/// `serde(default)` answers for a key nobody sent and this runs only for a key that was sent, so
+/// `None` means absent and `null` is whatever `T` makes of it: a failure for `u64`, `None` for an
+/// `Option`.
+fn when_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+impl From<RawUsage> for Usage {
+    /// Standard fields decide wherever the reply held them. DeepSeek's two top-level counts are
+    /// read for what the standard fields left absent: the hit as the cached read, where
+    /// `prompt_tokens_details.cached_tokens` is absent, and the hit plus the miss as the prompt
+    /// total, where `prompt_tokens` is absent and the sum does not overflow.
+    fn from(raw: RawUsage) -> Self {
+        let hit = raw
+            .prompt_cache_hit_tokens
+            .as_ref()
+            .and_then(serde_json::Value::as_u64);
+        let miss = raw
+            .prompt_cache_miss_tokens
+            .as_ref()
+            .and_then(serde_json::Value::as_u64);
+        let standard_read_present = match &raw.prompt_tokens_details {
+            None => false,
+            Some(None) => true,
+            Some(Some(details)) => details.cached_tokens.is_some(),
+        };
+        let details = raw.prompt_tokens_details.flatten();
+        let read = details
+            .as_ref()
+            .and_then(|details| details.cached_tokens)
+            .flatten();
+        let written = details
+            .and_then(|details| details.cache_write_tokens)
+            .and_then(|figure| figure.as_u64());
+        let fallback = if standard_read_present { None } else { hit };
+        let prompt_tokens = raw.prompt_tokens.unwrap_or_else(|| match (hit, miss) {
+            (Some(hit), Some(miss)) => hit.checked_add(miss).unwrap_or_default(),
+            _ => 0,
+        });
+        Usage {
+            prompt_tokens,
+            completion_tokens: raw.completion_tokens,
+            cached: Cached {
+                read_tokens: read.or(fallback).unwrap_or_default(),
+                written_tokens: written.unwrap_or_default(),
+                stated: read.is_some() || written.is_some() || fallback.is_some(),
+            },
+        }
+    }
 }
 
 /// How much of a prompt a service answered out of its own cache.
@@ -732,7 +865,8 @@ pub struct Usage {
 /// money and in latency.
 ///
 /// Both zero means a service that said nothing about a cache as much as it means a round that
-/// missed, and nothing here distinguishes the two.
+/// missed. [`Cached::stated`] tells the two apart: it is set where the reply held a cache figure,
+/// zero or not.
 ///
 /// A session record keeps the sum of these figures over the session, in its token split, for a
 /// reader of the file. The status panel does not read them back: a resumed session reports nothing
@@ -745,15 +879,25 @@ pub struct Cached {
     pub read_tokens: u64,
     /// Written into the cache on the way past, for the next request to read back.
     pub written_tokens: u64,
+    /// Whether the reply held either figure as a number, so that a round whose cache missed is
+    /// told from a service that states no cache figure. Set by the reader of each protocol from the
+    /// presence of the numeric fields it parses, and never from any other text of the reply.
+    ///
+    /// Not written with the figures: a session record says it by keeping the figures at all
+    /// ([SESSION-11](../../../docs/specs/sessions.md#SESSION-11)).
+    #[serde(skip)]
+    pub stated: bool,
 }
 
 impl Cached {
     /// Add another request's figures, for a total over a turn or a session.
     ///
     /// Saturates at `u64::MAX`, since a gateway can state the largest number for either figure.
+    /// The total is stated where either part was.
     pub fn add(&mut self, other: Cached) {
         self.read_tokens = self.read_tokens.saturating_add(other.read_tokens);
         self.written_tokens = self.written_tokens.saturating_add(other.written_tokens);
+        self.stated |= other.stated;
     }
 
     /// Whether either figure has anything in it.
@@ -762,57 +906,23 @@ impl Cached {
     }
 }
 
-/// Read the cache figure out of the object this protocol nests it in.
-///
-/// The nesting stops here, so the rest of the agent reads one shape however a service stated it.
-/// The read is `cached_tokens` and the write is `cache_write_tokens`, the two figures OpenAI's
-/// published description of the usage block gives `prompt_tokens_details` ([BACKEND-31]). A service
-/// that states no write, or states one that JSON does not write as an unsigned integer, reports a
-/// write of zero. A service that charges for a cache write may report it in a shape of its own.
-///
-/// [BACKEND-31]: ../../../docs/specs/backends.md#BACKEND-31
-///
-/// Every level is optional because a server may state the field and put `null` in it, which
-/// `serde(default)` does not cover: that only answers for a field nobody sent. Refusing such a
-/// reply would fail the whole turn over a figure this reads for information. The write is taken as
-/// a JSON value and read as an unsigned integer afterwards for the same reason, so a gateway that
-/// states it as text, a negative number, or a number written with a fraction or an exponent, such
-/// as `90.0` or `9e1`, costs the figure and not the reply.
-fn cached<'de, D>(deserializer: D) -> Result<Cached, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    struct Details {
-        #[serde(default)]
-        cached_tokens: Option<u64>,
-        #[serde(default)]
-        cache_write_tokens: Option<serde_json::Value>,
-    }
-    let details = Option::<Details>::deserialize(deserializer)?;
-    Ok(Cached {
-        read_tokens: details
-            .as_ref()
-            .and_then(|details| details.cached_tokens)
-            .unwrap_or_default(),
-        written_tokens: details
-            .and_then(|details| details.cache_write_tokens)
-            .and_then(|figure| figure.as_u64())
-            .unwrap_or_default(),
-    })
-}
-
 impl Usage {
     /// Add another request's cost without treating the sum as a prompt measurement.
+    ///
+    /// Every sum saturates at `u64::MAX`, since a gateway states the counts and can state the
+    /// largest number for any of them. A sum that wrapped would be a small wrong figure, and one
+    /// that panicked would end the program over a figure that only feeds accounting.
     pub fn add(&mut self, other: Self) {
-        self.prompt_tokens += other.prompt_tokens;
-        self.completion_tokens += other.completion_tokens;
+        self.prompt_tokens =
+            bravebot_core::saturating_token_sum(self.prompt_tokens, other.prompt_tokens);
+        self.completion_tokens =
+            bravebot_core::saturating_token_sum(self.completion_tokens, other.completion_tokens);
         self.cached.add(other.cached);
     }
 
-    /// Everything this request cost, in and out.
+    /// Everything this request cost, in and out. Saturates at `u64::MAX`, as `add` does.
     pub fn total(&self) -> u64 {
-        self.prompt_tokens + self.completion_tokens
+        bravebot_core::saturating_token_sum(self.prompt_tokens, self.completion_tokens)
     }
 }
 
@@ -1480,7 +1590,42 @@ mod tests {
                 usage.cached,
                 Cached {
                     read_tokens: 1100,
-                    written_tokens: 90
+                    written_tokens: 90,
+                    stated: true
+                }
+            );
+        }
+
+        /// A stream whose final usage object states DeepSeek's counts reports the same figures a
+        /// whole reply does, and a later usage object replaces an earlier one whole, with no field
+        /// of the first carried into the second.
+        #[test]
+        fn deepseek_counts_in_the_final_usage_chunk_are_what_the_stream_reports() {
+            let mut accumulated = StreamAccumulator::new();
+            accumulated.push(
+                serde_json::from_str(
+                    r#"{"choices":[],"usage":{"completion_tokens":2,
+                        "prompt_cache_hit_tokens":5,"prompt_cache_miss_tokens":5}}"#,
+                )
+                .unwrap(),
+            );
+            accumulated.push(
+                serde_json::from_str(
+                    r#"{"choices":[],"usage":{"completion_tokens":1,
+                        "prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}}"#,
+                )
+                .unwrap(),
+            );
+
+            let (_, _, _, usage) = accumulated.finish();
+            assert_eq!(usage.prompt_tokens, 100);
+            assert_eq!(usage.completion_tokens, 1);
+            assert_eq!(
+                usage.cached,
+                Cached {
+                    read_tokens: 80,
+                    written_tokens: 0,
+                    stated: true
                 }
             );
         }
@@ -1529,7 +1674,8 @@ mod tests {
                     usage.cached,
                     Cached {
                         read_tokens: shape.read_tokens,
-                        written_tokens: shape.written_tokens
+                        written_tokens: shape.written_tokens,
+                        stated: true
                     },
                     "{}",
                     shape.what
@@ -2254,7 +2400,8 @@ mod tests {
             parsed.usage().cached,
             Cached {
                 read_tokens: 1100,
-                written_tokens: 90
+                written_tokens: 90,
+                stated: true
             }
         );
         assert_eq!(parsed.usage().prompt_tokens, 1200);
@@ -2279,7 +2426,8 @@ mod tests {
                 parsed.usage().cached,
                 Cached {
                     read_tokens: shape.read_tokens,
-                    written_tokens: shape.written_tokens
+                    written_tokens: shape.written_tokens,
+                    stated: true
                 },
                 "{}",
                 shape.what
@@ -2324,7 +2472,8 @@ mod tests {
                 parsed.usage().cached,
                 Cached {
                     read_tokens: 0,
-                    written_tokens: 90
+                    written_tokens: 90,
+                    stated: true
                 },
                 "{details}"
             );
@@ -2364,7 +2513,8 @@ mod tests {
                 parsed.usage().cached,
                 Cached {
                     read_tokens: 1100,
-                    written_tokens: 0
+                    written_tokens: 0,
+                    stated: true
                 },
                 "{write}"
             );
@@ -2384,9 +2534,32 @@ mod tests {
         assert!(!parsed.usage().cached.any());
     }
 
+    /// A reply that states a cache read of zero is a round that missed, and one whose details hold
+    /// no cache figure, or a `null` one, is a service that said nothing. A session record keeps a
+    /// block for the first and none for the second, so the reader has to tell them apart.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_stated_zero_is_a_cache_figure_and_an_absent_or_null_one_is_not() {
+        for (details, stated) in [
+            (r#"{"cached_tokens":0}"#, true),
+            (r#"{"cache_write_tokens":0}"#, true),
+            (r#"{"audio_tokens":0}"#, false),
+            (r#"{"cached_tokens":null}"#, false),
+            (r#"{"cached_tokens":null,"cache_write_tokens":"90"}"#, false),
+            ("null", false),
+        ] {
+            let raw = format!(
+                r#"{{"model":"m","usage":{{"prompt_tokens":9,"prompt_tokens_details":{details}}},
+                "choices":[{{"message":{{"content":"hi"}}}}]}}"#
+            );
+            let parsed: ChatResponse = serde_json::from_str(&raw).expect("a reply");
+            assert_eq!(parsed.usage().cached.stated, stated, "{details}");
+        }
+    }
+
     /// A gateway states both cache figures and may state the largest number. Both figures
     /// saturate when summed, whether `Cached` or the `Usage` that carries it is added. The prompt
-    /// and completion counts of `Usage` are summed as before, which this test does not reach.
+    /// and completion counts of `Usage` saturate too, and the tests below reach them.
     #[test]
     fn cache_figures_stated_at_the_largest_number_saturate_when_summed() {
         let raw = r#"{"model":"m","usage":{"prompt_tokens":10,"completion_tokens":1,
@@ -2397,6 +2570,7 @@ mod tests {
         let largest = Cached {
             read_tokens: u64::MAX,
             written_tokens: u64::MAX,
+            stated: true,
         };
         assert_eq!(stated.usage().cached, largest);
 
@@ -2404,6 +2578,7 @@ mod tests {
         cached.add(Cached {
             read_tokens: 1,
             written_tokens: 1,
+            stated: true,
         });
         assert_eq!(cached, largest);
 
@@ -2411,6 +2586,56 @@ mod tests {
         usage.add(stated.usage());
         assert_eq!(usage.cached, largest);
         assert_eq!(usage.prompt_tokens, 20);
+    }
+
+    /// A gateway states the prompt count and may state the largest number. Summing it with
+    /// another request's count stops at that number, so the debug build does not panic and the
+    /// release build does not hold a wrapped figure.
+    #[test]
+    fn prompt_counts_stated_at_the_largest_number_saturate_when_summed() {
+        let largest = Usage {
+            prompt_tokens: u64::MAX,
+            ..Usage::default()
+        };
+        let one = Usage {
+            prompt_tokens: 1,
+            ..Usage::default()
+        };
+        let mut sum = largest;
+        sum.add(one);
+        assert_eq!(sum.prompt_tokens, u64::MAX);
+        assert_eq!(sum.completion_tokens, 0);
+        assert_eq!(sum.total(), u64::MAX);
+    }
+
+    /// The same for the completion count, which a gateway also states.
+    #[test]
+    fn completion_counts_stated_at_the_largest_number_saturate_when_summed() {
+        let largest = Usage {
+            completion_tokens: u64::MAX,
+            ..Usage::default()
+        };
+        let one = Usage {
+            completion_tokens: 1,
+            ..Usage::default()
+        };
+        let mut sum = largest;
+        sum.add(one);
+        assert_eq!(sum.completion_tokens, u64::MAX);
+        assert_eq!(sum.prompt_tokens, 0);
+        assert_eq!(sum.total(), u64::MAX);
+    }
+
+    /// Both counts at the largest number add to more than a count holds, so the total stops
+    /// at the largest number instead of wrapping to a small one.
+    #[test]
+    fn a_total_of_counts_stated_at_the_largest_number_saturates() {
+        let usage = Usage {
+            prompt_tokens: u64::MAX,
+            completion_tokens: u64::MAX,
+            ..Usage::default()
+        };
+        assert_eq!(usage.total(), u64::MAX);
     }
 
     /// A server may state the field and put `null` in it, at either level. Reading the figure is
@@ -2431,6 +2656,203 @@ mod tests {
             // The reply is still read for everything else it stated.
             assert_eq!(parsed.usage().prompt_tokens, 9);
         }
+    }
+
+    /// A gateway that states DeepSeek's two top-level counts and none of the standard ones: the hit
+    /// is the cached read and the hit plus the miss is the prompt (BACKEND-31).
+    #[test]
+    fn deepseek_hit_and_miss_counts_are_read_as_the_cache_read_and_the_prompt() {
+        let raw = r#"{"model":"m","usage":{"completion_tokens":1,
+            "prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.usage().prompt_tokens, 100);
+        assert_eq!(parsed.usage().completion_tokens, 1);
+        assert_eq!(
+            parsed.usage().cached,
+            Cached {
+                read_tokens: 80,
+                written_tokens: 0,
+                stated: true
+            }
+        );
+    }
+
+    /// The read is a number the reply stated, and the total is not guessed from it. A miss alone
+    /// states no read and no total.
+    #[test]
+    fn a_hit_alone_gives_the_read_and_no_total_and_a_miss_alone_gives_nothing() {
+        // Each case is the counts, then the cache read, whether a figure was stated and the prompt.
+        for (counts, read, stated, prompt) in [
+            (r#""prompt_cache_hit_tokens":80"#, 80, true, 0),
+            (r#""prompt_cache_hit_tokens":0"#, 0, true, 0),
+            (r#""prompt_cache_miss_tokens":20"#, 0, false, 0),
+            (
+                r#""prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":20"#,
+                0,
+                true,
+                20,
+            ),
+        ] {
+            let raw = format!(r#"{{"model":"m","usage":{{"completion_tokens":1,{counts}}}}}"#);
+            let parsed: ChatResponse = serde_json::from_str(&raw).unwrap();
+            let usage = parsed.usage();
+            assert_eq!(usage.cached.read_tokens, read, "{counts}");
+            assert_eq!(usage.cached.stated, stated, "{counts}");
+            assert_eq!(usage.prompt_tokens, prompt, "{counts}");
+        }
+    }
+
+    /// A standard field that is present decides, whatever it holds: an explicit zero, a `null`, a
+    /// details object written as `null`, a prompt total of zero, and a total that disagrees with
+    /// the sum of the two counts.
+    #[test]
+    fn a_standard_field_that_is_present_is_never_replaced_by_deepseeks() {
+        for (usage, read, stated, prompt) in [
+            (
+                r#"{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":0},
+                "prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}"#,
+                0,
+                true,
+                100,
+            ),
+            (
+                r#"{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":null},
+                "prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}"#,
+                0,
+                false,
+                100,
+            ),
+            (
+                r#"{"prompt_tokens":100,"prompt_tokens_details":null,
+                "prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}"#,
+                0,
+                false,
+                100,
+            ),
+            (
+                r#"{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":5},
+                "prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}"#,
+                5,
+                true,
+                100,
+            ),
+            (
+                r#"{"prompt_tokens":0,"prompt_cache_hit_tokens":80,
+                "prompt_cache_miss_tokens":20}"#,
+                80,
+                true,
+                0,
+            ),
+            (
+                r#"{"prompt_tokens":7,"prompt_cache_hit_tokens":80,
+                "prompt_cache_miss_tokens":20}"#,
+                80,
+                true,
+                7,
+            ),
+        ] {
+            let raw = format!(r#"{{"model":"m","usage":{usage}}}"#);
+            let parsed: ChatResponse = serde_json::from_str(&raw).unwrap();
+            assert_eq!(parsed.usage().cached.read_tokens, read, "{usage}");
+            assert_eq!(parsed.usage().cached.stated, stated, "{usage}");
+            assert_eq!(parsed.usage().prompt_tokens, prompt, "{usage}");
+        }
+    }
+
+    /// A details object with no `cached_tokens` states no standard read, so the hit is read, and the
+    /// write beside it is kept.
+    #[test]
+    fn a_details_object_without_a_read_leaves_the_hit_to_be_read() {
+        for details in [r#"{}"#, r#"{"cache_write_tokens":3,"audio_tokens":0}"#] {
+            let raw = format!(
+                r#"{{"model":"m","usage":{{"prompt_tokens_details":{details},
+                "prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}}}}"#
+            );
+            let parsed: ChatResponse = serde_json::from_str(&raw).unwrap();
+            let cached = parsed.usage().cached;
+            assert_eq!(cached.read_tokens, 80, "{details}");
+            assert!(cached.stated, "{details}");
+            assert_eq!(parsed.usage().prompt_tokens, 100, "{details}");
+        }
+    }
+
+    /// A count that is text, negative, fractional, `null` or past `u64` is unavailable and costs
+    /// that figure only. It never replaces a standard value, and an unavailable hit or miss leaves
+    /// the total unavailable. Two valid counts that overflow when added leave the total at zero and
+    /// the hit still read.
+    #[test]
+    fn a_deepseek_count_that_is_not_an_unsigned_integer_costs_the_figure_and_not_the_reply() {
+        for bad in [
+            "null",
+            r#""80""#,
+            "-80",
+            "80.5",
+            "80.0",
+            "8e1",
+            "true",
+            "[80]",
+            "18446744073709551616",
+        ] {
+            let raw = format!(
+                r#"{{"model":"m","usage":{{"completion_tokens":1,
+                "prompt_cache_hit_tokens":{bad},"prompt_cache_miss_tokens":20}}}}"#
+            );
+            let parsed: ChatResponse = serde_json::from_str(&raw)
+                .map_err(|e| format!("{bad} was refused: {e}"))
+                .unwrap();
+            assert_eq!(parsed.usage().cached, Cached::default(), "{bad}");
+            assert_eq!(parsed.usage().prompt_tokens, 0, "{bad}");
+            assert_eq!(parsed.usage().completion_tokens, 1, "{bad}");
+
+            let raw = format!(
+                r#"{{"model":"m","usage":{{"prompt_tokens_details":{{"cached_tokens":null}},
+                "prompt_cache_hit_tokens":{bad}}}}}"#
+            );
+            let parsed: ChatResponse = serde_json::from_str(&raw)
+                .map_err(|e| format!("{bad} was refused: {e}"))
+                .unwrap();
+            assert_eq!(parsed.usage().cached, Cached::default(), "{bad}");
+        }
+
+        let raw = r#"{"model":"m","usage":{"prompt_cache_hit_tokens":80,
+            "prompt_cache_miss_tokens":"20"}}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.usage().cached.read_tokens, 80);
+        assert_eq!(parsed.usage().prompt_tokens, 0);
+
+        let raw = r#"{"model":"m","usage":{"prompt_cache_hit_tokens":18446744073709551615,
+            "prompt_cache_miss_tokens":2}}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.usage().prompt_tokens, 0, "the sum wrapped");
+        assert_eq!(parsed.usage().cached.read_tokens, u64::MAX);
+    }
+
+    /// What a standard field was refused for stays refused: a `cached_tokens` that is not an
+    /// unsigned integer or `null`, and a `null` or non-integer prompt or completion count, fail the
+    /// reply as they did before DeepSeek's counts were read, and DeepSeek's counts beside them do
+    /// not rescue it.
+    #[test]
+    fn validation_of_the_standard_fields_is_unchanged() {
+        for usage in [
+            r#"{"prompt_tokens_details":{"cached_tokens":"80"},"prompt_cache_hit_tokens":80}"#,
+            r#"{"prompt_tokens_details":{"cached_tokens":-1},"prompt_cache_hit_tokens":80}"#,
+            r#"{"prompt_tokens":null,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}"#,
+            r#"{"prompt_tokens":"9","prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}"#,
+            r#"{"completion_tokens":null,"prompt_cache_hit_tokens":80}"#,
+        ] {
+            let raw = format!(r#"{{"model":"m","usage":{usage}}}"#);
+            assert!(
+                serde_json::from_str::<ChatResponse>(&raw).is_err(),
+                "{usage} was read"
+            );
+        }
+        // A malformed write still reads as zero and leaves the reply.
+        let raw = r#"{"model":"m","usage":{"prompt_tokens":9,
+            "prompt_tokens_details":{"cached_tokens":4,"cache_write_tokens":"x"}}}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.usage().cached.written_tokens, 0);
+        assert_eq!(parsed.usage().cached.read_tokens, 4);
     }
 
     /// Sessions on disk record `content` as a bare string. Reading one back has to keep working,
@@ -2526,7 +2948,7 @@ mod tests {
                 ],
             );
 
-            let messages = &request.marked_body(None).unwrap()["messages"];
+            let messages = &request.marked_body(CacheLifetimes::NONE).unwrap()["messages"];
 
             assert_eq!(
                 messages[0]["content"],
@@ -2558,7 +2980,7 @@ mod tests {
             )
             .giving_up_its_conversation();
 
-            let messages = &request.marked_body(None).unwrap()["messages"];
+            let messages = &request.marked_body(CacheLifetimes::NONE).unwrap()["messages"];
 
             assert_eq!(
                 messages[0]["content"][0]["cache_control"],
@@ -2584,7 +3006,7 @@ mod tests {
                 ],
             );
 
-            let messages = &request.marked_body(None).unwrap()["messages"];
+            let messages = &request.marked_body(CacheLifetimes::NONE).unwrap()["messages"];
 
             assert_eq!(
                 messages[0]["content"][0]["cache_control"],
@@ -2618,7 +3040,7 @@ mod tests {
                 ],
             );
 
-            let messages = &request.marked_body(None).unwrap()["messages"];
+            let messages = &request.marked_body(CacheLifetimes::NONE).unwrap()["messages"];
 
             assert_eq!(messages[1]["content"], json!("first question"));
             assert_eq!(
@@ -2644,7 +3066,7 @@ mod tests {
                 ])],
             );
 
-            let messages = &request.marked_body(None).unwrap()["messages"];
+            let messages = &request.marked_body(CacheLifetimes::NONE).unwrap()["messages"];
 
             assert_eq!(
                 messages[0]["content"],
@@ -2669,7 +3091,7 @@ mod tests {
                 ])],
             );
 
-            let messages = &request.marked_body(None).unwrap()["messages"];
+            let messages = &request.marked_body(CacheLifetimes::NONE).unwrap()["messages"];
 
             assert_eq!(
                 messages[0]["content"][1]["cache_control"],
@@ -2690,7 +3112,7 @@ mod tests {
                 .streamed();
 
             let plain = serde_json::to_value(&request).unwrap();
-            let marked = request.marked_body(None).unwrap();
+            let marked = request.marked_body(CacheLifetimes::NONE).unwrap();
 
             let plain = plain.as_object().unwrap();
             let marked = marked.as_object().unwrap();
@@ -2730,7 +3152,7 @@ mod tests {
                     Tool::function("write", "writes", json!({})),
                 ]);
 
-            let body = request.marked_body(None).unwrap();
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
             assert_eq!(body["tools"][0].get("cache_control"), None, "{body}");
             assert_eq!(
                 body["tools"][1]["cache_control"],
@@ -2738,14 +3160,44 @@ mod tests {
                 "{body}"
             );
 
-            let hour = request.marked_body(Some(CacheTtl::OneHour)).unwrap();
+            let hour = request
+                .marked_body(CacheLifetimes::for_setting(Some(CacheTtl::OneHour)))
+                .unwrap();
             assert_eq!(
                 hour["tools"][1]["cache_control"],
                 json!({"type": "ephemeral", "ttl": "1h"})
             );
 
+            // With no lifetime chosen the schemas ask for an hour, as the system prompt does,
+            // and the last thing the user said asks for nothing.
+            let defaulted = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![Message::system("be brief"), Message::user("hi")],
+            )
+            .with_tools(vec![
+                Tool::function("read", "reads", json!({})),
+                Tool::function("write", "writes", json!({})),
+            ])
+            .marked_body(CacheLifetimes::for_setting(None))
+            .unwrap();
+            assert_eq!(
+                defaulted["tools"][1]["cache_control"],
+                json!({"type": "ephemeral", "ttl": "1h"}),
+                "{defaulted}"
+            );
+            assert_eq!(
+                defaulted["messages"][0]["content"][0]["cache_control"],
+                json!({"type": "ephemeral", "ttl": "1h"}),
+                "{defaulted}"
+            );
+            assert_eq!(
+                defaulted["messages"][1]["content"][0]["cache_control"],
+                json!({"type": "ephemeral"}),
+                "{defaulted}"
+            );
+
             let toolless = ChatRequest::new(DEFAULT_MODEL, vec![Message::user("hi")]);
-            let body = toolless.marked_body(None).unwrap();
+            let body = toolless.marked_body(CacheLifetimes::NONE).unwrap();
             assert_eq!(body.get("tools"), None, "{body}");
         }
 
@@ -2772,7 +3224,7 @@ mod tests {
                 json!({"type": "ephemeral"});
 
             assert_eq!(
-                request.marked_body(None).unwrap()["messages"][0]["content"],
+                request.marked_body(CacheLifetimes::NONE).unwrap()["messages"][0]["content"],
                 expected
             );
         }
@@ -2782,7 +3234,7 @@ mod tests {
         #[test]
         fn an_empty_turn_is_left_alone() {
             let request = ChatRequest::new(DEFAULT_MODEL, vec![Message::user("")]);
-            let messages = &request.marked_body(None).unwrap()["messages"];
+            let messages = &request.marked_body(CacheLifetimes::NONE).unwrap()["messages"];
             assert_eq!(messages[0]["content"], json!(""));
         }
     }

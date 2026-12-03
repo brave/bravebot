@@ -868,17 +868,52 @@ fn begin(
         let said = moments.started_asking(&mut asking);
         crate::finish::say_notices(&mut std::io::stderr().lock(), &said);
     }
+    // The files a person asked to have a command run for, looked at from here until the input ends,
+    // so a change is noticed while the session waits on the next prompt as well as during a turn
+    // (HOOK-2). Read from the directory the session opened in, as the session moments are. A
+    // background session's process has no interface a person opened, so it looks at none.
+    let looking = (!hosted)
+        .then(|| looking_beside(running.home.as_deref(), workspace.root(), std::io::stderr()))
+        .flatten();
     // The streams themselves rather than a lock on each. A lock held for the length of the session
     // is a lock a delegate's thread waits on for ever: a turn lends its reporter to the delegates
     // it spawns, they write progress from threads of their own, and the first of those writes would
     // block on a lock this thread does not give back until the session ends. Each write takes the
     // lock for its own line, which is what the one-shot run does with the same two streams.
     lines(&mut asking, &mut reply, &mut running, &mut beside);
+    // The looks are asked to stop before `session-ended` runs. A pass already under way may
+    // finish, and a hook already running ends at its bound (HOOK-7).
+    drop(looking);
     if let Some(moments) = &mut moments {
         let said = moments.ended();
         crate::finish::say_notices(&mut std::io::stderr().lock(), &said);
     }
     ExitCode::SUCCESS
+}
+
+/// The `file-changed` entries of a session in lines, looked at on a thread of their own while the
+/// session waits for input (HOOK-2).
+///
+/// [`bravebot_agent::hooks::Looking`] does the looking, runs the commands and collects what they
+/// said. This only carries what a hook said when it went wrong to `beside`, as the notices of a
+/// turn are, a moment after it was said and not at the next prompt. It decides nothing from a
+/// hook's output (HOOK-6): the sentences are the driver's own and are written as they are.
+///
+/// Dropping the result asks the looks to stop and waits for the thread that collects what the hooks
+/// said, which writes what was left. It does not wait for a hook that is running: that ends at its
+/// own bound (HOOK-7), and a pass already under way may finish.
+fn looking_beside<W: Write + Send + 'static>(
+    home: Option<&std::path::Path>,
+    directory: &std::path::Path,
+    mut beside: W,
+) -> Option<bravebot_agent::hooks::Looking> {
+    bravebot_agent::hooks::Looking::begin(
+        bravebot_agent::hooks::FileChanged::read(home, directory, std::time::Instant::now()),
+        move |said| {
+            crate::finish::say_notices(&mut beside, &said);
+            drop(beside.flush());
+        },
+    )
 }
 
 /// Read a prompt, run it, write what it left, until the input ends.
@@ -1138,16 +1173,20 @@ impl Kept {
         programs: &TrustedPrograms,
     ) {
         self.turns += 1;
-        self.tokens += outcome.tokens;
+        self.tokens = self.tokens.saturating_add(outcome.tokens);
         self.split
             .add(bravebot_session::sessions::Split::of_outcome(outcome));
-        *self.spend.entry(self.turns).or_insert(0) += outcome.tokens;
+        let spent = self.spend.entry(self.turns).or_insert(0);
+        *spent = spent.saturating_add(outcome.tokens);
         self.timing
             .entry(self.turns)
             .or_default()
             .add(outcome.timing);
         if !outcome.model.is_empty() {
             self.model = Some(outcome.model.clone());
+        }
+        if let Some(service) = outcome.backend {
+            self.handle.set_service(service);
         }
         self.write(prompt, conversation, trust, programs);
     }
@@ -2967,6 +3006,49 @@ mod tests {
         }
     }
 
+    /// PROMPT-13, PLUGIN-7 in lines: the question draws the plugin's name and argv with each character
+    /// that draws as nothing written out, says how many, and a yes approves.
+    ///
+    /// Rejects: a lines question that writes a bidirectional, zero-width or tag character to the
+    /// terminal as it is, whether in an argv word or in the plugin's name, one that leaves out the
+    /// count sentence, one that counts the name's character wrongly, and one that does not approve
+    /// on a yes.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_plugin_hook_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them() {
+        use bravebot_agent::confirm::{Confirmer, HookRequest};
+        let request = HookRequest {
+            plugin: "de\u{200d}mo".to_string(),
+            moment: "turn-started",
+            argv: vec![
+                "/bin/echo".to_string(),
+                "\u{202e}gnirts".to_string(),
+                "a\u{200b}b".to_string(),
+                "c\u{e0041}d".to_string(),
+            ],
+            records: true,
+        };
+        let mut asking = Prompting::new(
+            std::io::BufReader::new(std::io::Cursor::new(b"y\n".to_vec())),
+            Vec::new(),
+        );
+        assert_eq!(asking.confirm_hook(&request), Decision::Approve);
+        let said = String::from_utf8(asking.output).expect("utf-8");
+        assert!(
+            !said.contains(['\u{202e}', '\u{200b}', '\u{200d}', '\u{e0041}']),
+            "{said:?}"
+        );
+        for written in [
+            "de‹U+200D›mo",
+            "2. ‹U+202E›gnirts",
+            "3. a‹U+200B›b",
+            "4. c‹U+E0041 A›d",
+            &t!(plugin_hook_hidden_characters, count = 4usize).to_string(),
+        ] {
+            assert!(said.contains(written), "{written} in {said:?}");
+        }
+    }
+
     /// PLUGIN-7, S10, S11 at `session-started` in lines: the start of the session asks through the
     /// lines confirmer, and the hook runs after a typed yes and not after a no or the end of the
     /// input. The question was printed with the plugin's name, and a no is not recorded.
@@ -3024,6 +3106,161 @@ mod tests {
                 "{said}"
             );
         }
+    }
+
+    /// The state directory of `scratch`, holding a hooks file with `entries`, and a looking at
+    /// them from `scratch` that looks every 20 milliseconds, with what it writes kept.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn looking_at(
+        scratch: &crate::test_support::Scratch,
+        entries: &str,
+    ) -> (Option<bravebot_agent::hooks::Looking>, Written) {
+        let home = scratch.directory("state");
+        std::fs::write(
+            home.join("hooks.json"),
+            format!(r#"{{"hooks": [{entries}]}}"#),
+        )
+        .expect("a hooks file");
+        let written = Written::default();
+        let mut written_to = written.clone();
+        let looking = bravebot_agent::hooks::Looking::begin(
+            bravebot_agent::hooks::FileChanged::read(
+                Some(&home),
+                &scratch.path,
+                std::time::Instant::now(),
+            )
+            .looking_every(std::time::Duration::from_millis(20)),
+            move |said| {
+                crate::finish::say_notices(&mut written_to, &said);
+                drop(written_to.flush());
+            },
+        );
+        (looking, written)
+    }
+
+    /// An entry that appends a line to `log` when `name` changes.
+    #[cfg(unix)]
+    fn an_entry_logging(name: &str, log: &std::path::Path) -> String {
+        format!(
+            r#"{{"on": "file-changed", "path": "{name}", "run": ["/bin/sh", "-c", "echo changed >> '{}'"]}}"#,
+            log.display()
+        )
+    }
+
+    /// Whether `ready` holds within twenty seconds, asked every twenty milliseconds.
+    fn within_a_bound(ready: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !ready() {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        true
+    }
+
+    /// HOOK-2: a `file-changed` hook runs for a change made while nothing else is going on, with no
+    /// turn to carry it. The regression it rejects is a lines session that keeps no entry looked at
+    /// of its own, which leaves the hook to a turn that is not running while the session waits for
+    /// the next prompt.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_file_changed_hook_runs_with_no_turn_to_carry_it() {
+        let scratch = crate::test_support::Scratch::new("plain-file-changed-runs");
+        let log = scratch.path.join("changes.txt");
+        std::fs::write(scratch.path.join("watched.txt"), "a").expect("a watched file");
+        let (looking, _written) = looking_at(&scratch, &an_entry_logging("watched.txt", &log));
+        let looking = looking.expect("one entry is kept, so something looks");
+
+        std::fs::write(scratch.path.join("watched.txt"), "changed").expect("change it");
+
+        assert!(
+            within_a_bound(|| log.exists()),
+            "the hook did not run for a change to the file it names"
+        );
+        drop(looking);
+    }
+
+    /// HOOK-7: a `file-changed` hook that could not start is said on the writer the lines session
+    /// writes its notices to, naming the moment and the program, while the session is still looking
+    /// and not only when it ends. The regressions it rejects are a thread that drops what the hooks
+    /// said, and one that writes it only when the looks stop.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_file_changed_hook_that_could_not_start_is_said_while_the_session_waits() {
+        let scratch = crate::test_support::Scratch::new("plain-file-changed-said");
+        std::fs::write(scratch.path.join("watched.txt"), "a").expect("a watched file");
+        let (looking, written) = looking_at(
+            &scratch,
+            r#"{"on": "file-changed", "path": "watched.txt", "run": ["/no/such/program"]}"#,
+        );
+        let looking = looking.expect("one entry is kept, so something looks");
+
+        std::fs::write(scratch.path.join("watched.txt"), "changed").expect("change it");
+
+        assert!(
+            within_a_bound(|| written.text().contains("/no/such/program")),
+            "nothing was said while the session looked: {:?}",
+            written.text()
+        );
+        let said = written.text();
+        assert!(said.contains("file-changed"), "{said:?}");
+        assert_eq!(said.lines().count(), 1, "one failure, one notice: {said:?}");
+        drop(looking);
+    }
+
+    /// HOOK-2, HOOK-10: once the looks have stopped, a change runs no hook, and the thread that
+    /// carried what the hooks said has ended. The regressions it rejects are looks that outlive the
+    /// input, and a stop that does not wait for that thread.
+    /// No hook is running when the looks stop here, so it does not show what becomes of one that is.
+    ///
+    /// The file the entry names is changed only after the looks stop, and its entry has not run
+    /// before, so the floor between two runs of an entry cannot be why nothing ran.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn no_file_changed_hook_runs_once_the_looks_have_stopped() {
+        let scratch = crate::test_support::Scratch::new("plain-file-changed-stops");
+        let log = scratch.path.join("changes.txt");
+        std::fs::write(scratch.path.join("later.txt"), "a").expect("a watched file");
+        let (looking, written) = looking_at(&scratch, &an_entry_logging("later.txt", &log));
+        let looking = looking.expect("one entry is kept, so something looks");
+        assert_eq!(
+            std::sync::Arc::strong_count(&written.0),
+            2,
+            "the thread holds the writer while it looks"
+        );
+
+        drop(looking);
+
+        assert_eq!(
+            std::sync::Arc::strong_count(&written.0),
+            1,
+            "the thread was still running when the looks stopped"
+        );
+        std::fs::write(scratch.path.join("later.txt"), "changed").expect("change it");
+        // No signal exists for a hook that does not run, so this wait is a bound: several looks of
+        // 20 milliseconds, after which a hook that was going to run has run (TS-005).
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(
+            !log.exists(),
+            "a hook ran for a change made after the looks stopped"
+        );
+    }
+
+    /// HOOK-2: nothing kept is nothing to look at, so a session whose hooks file has no
+    /// `file-changed` entry starts no thread.
+    #[test]
+    fn no_thread_looks_where_the_hooks_file_has_no_file_changed_entry() {
+        let scratch = crate::test_support::Scratch::new("plain-file-changed-none");
+        let (looking, written) = looking_at(
+            &scratch,
+            r#"{"on": "turn-finished", "path": "watched.txt", "run": ["/no/such/program"]}"#,
+        );
+
+        assert!(looking.is_none());
+        assert_eq!(std::sync::Arc::strong_count(&written.0), 1);
     }
 
     /// SERVERS-11 in lines: the declaration, the destination and what it reaches are put to the

@@ -1,5 +1,5 @@
 // Pasting a picture into the desktop composer (docs/specs/pasting.md, PASTE-2, PASTE-3, PASTE-6,
-// PASTE-7 and PASTE-9), and folding a long text paste behind a marker (PASTE-1).
+// PASTE-7, PASTE-9 and PASTE-11), scaling one over the cap through the bridge, and folding a long text paste behind a marker (PASTE-1).
 //
 // The real app and the real bridge, against a model service this script serves itself, so nothing
 // is paid for. The picture is put on the operating system's clipboard by the main process
@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { COMPOSER_NAME, COMPOSER_SEND, approveTrust, SHOTS_DIR } from './drive-support.mjs'
+import { COMPOSER_NAME, COMPOSER_SEND, approveTrust, SHOTS_DIR, copyImage, dragFiles, menuPaste, picture } from './drive-support.mjs'
 
 // Each answer waits a moment, so a message can be queued behind a turn that is still running.
 const { service, rounds: requests } = await startModelService(async () => {
@@ -40,28 +40,12 @@ const restoreClipboard = (on) => on.evaluate(async ({ clipboard }, text) => {
 }, '')
 try {
 
-  /** A solid picture of `size` pixels, or noise, which no PNG encoder can shrink, as base64 PNG. */
-  const picture = (size, colour, noise = false) => app.evaluate(({ nativeImage }, [size, colour, noise]) => {
-    const pixels = Buffer.alloc(size * size * 4)
-    for (let i = 0; i < size * size; i++) {
-      pixels.set(noise ? [Math.random() * 256, Math.random() * 256, Math.random() * 256, 0xff] : colour, i * 4)
-    }
-    return nativeImage.createFromBitmap(pixels, { width: size, height: size }).toPNG().toString('base64')
-  }, [size, colour, noise])
-  /** Put a PNG, and optionally text beside it, on the operating system's clipboard. */
-  const copy = (png, text) => app.evaluate(async ({ clipboard, ClipboardItem }, [png, text]) => {
-    const entry = { 'image/png': new Blob([Buffer.from(png, 'base64')], { type: 'image/png' }) }
-    if (text) entry['text/plain'] = text
-    await clipboard.write([new ClipboardItem(entry)])
-  }, [png, text])
   const copyText = (text) => app.evaluate(({ clipboard }, text) => clipboard.writeText(text), text)
-  /** The menu's Paste: `webContents.paste()` on the focused window. */
-  const menuPaste = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.paste())
 
-  const blue = await picture(64, [0x20, 0x60, 0xd0, 0xff])
-  const green = await picture(64, [0x20, 0xb0, 0x60, 0xff])
+  const blue = await picture(app, 64, [0x20, 0x60, 0xd0, 0xff])
+  const green = await picture(app, 64, [0x20, 0xb0, 0x60, 0xff])
   const dropped = join(desktop, 'shot.png')
-  writeFileSync(dropped, Buffer.from(await picture(48, [0xd0, 0x60, 0x20, 0xff]), 'base64'))
+  writeFileSync(dropped, Buffer.from(await picture(app, 48, [0xd0, 0x60, 0x20, 0xff]), 'base64'))
 
   await openProject(page, app, project)
 
@@ -76,25 +60,14 @@ try {
     await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
   }
-  const drag = async (files) => {
-    const box = await page.locator('.composer textarea').first().boundingBox()
-    const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2)
-    const data = { items: [], files, dragOperationsMask: 1 }
-    await cdp.send('Input.dispatchDragEvent', { type: 'dragEnter', x, y, data })
-    for (let i = 0; i < 3; i++) {
-      await cdp.send('Input.dispatchDragEvent', { type: 'dragOver', x, y, data })
-      await page.waitForTimeout(100)
-    }
-    await cdp.send('Input.dispatchDragEvent', { type: 'drop', x, y, data })
-  }
 
   // ---- a drop and then a paste, in one draft, share the counter -------------------------------
   await composer.fill('Compare ')
-  await drag([dropped])
+  await dragFiles(page, [dropped])
   await droppedChips.first().waitFor()
-  await copy(blue, 'https://example.com/the-page-the-picture-was-on')
+  await copyImage(app, blue, 'https://example.com/the-page-the-picture-was-on')
   await composer.focus()
-  await menuPaste()
+  await menuPaste(app)
   await pastedChips.first().waitFor()
   assert.equal(await composer.inputValue(), 'Compare [Image #1] [Image #2] ', 'the paste is numbered after the drop, at the caret, and the text beside the picture did not land')
   assert.equal(await page.locator('[data-test="pasted-chip"] img.attachment-thumb').count(), 1, 'the pasted picture has a thumbnail')
@@ -108,7 +81,7 @@ try {
   await page.emulateMedia({ colorScheme: 'light' })
 
   // ---- the keyboard's paste command takes the same path, and both come off two ways ------------
-  await copy(green)
+  await copyImage(app, green)
   await keyPaste()
   await pastedChips.nth(1).waitFor()
   assert.equal(await composer.inputValue(), 'Compare [Image #1] [Image #2] [Image #3] ')
@@ -124,7 +97,7 @@ try {
   const hiddenNote = page.locator('[data-test="status-toast"]').filter({ hasText: 'Paste cleaned' })
   await copyText('plain words')
   await composer.press('End')
-  await menuPaste()
+  await menuPaste(app)
   await page.waitForTimeout(500)
   assert.equal(await composer.inputValue(), 'Compare [Image #1] [Image #2] plain words', 'a text paste lands as text and stages nothing')
   assert.equal(await pastedChips.count(), 1)
@@ -181,7 +154,7 @@ try {
   await unclean.waitFor({ state: 'hidden' })
 
   // ---- a paste the page made up does nothing ---------------------------------------------------
-  await copy(green)
+  await copyImage(app, green)
   const forged = await page.evaluate(async () => {
     const transfer = new DataTransfer()
     transfer.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'forged.png', { type: 'image/png' }))
@@ -197,10 +170,11 @@ try {
   assert.equal(await composer.inputValue(), 'Compare [Image #1] [Image #2] ', 'an untrusted paste event stages nothing')
   assert.equal(await pastedChips.count(), 1)
 
-  // ---- a picture over 10 MiB is refused with the bridge's note, its size and the limit ----------
-  await copy(await picture(2000, null, true))
+  // ---- a picture still over 10 MiB once scaled is refused with the bridge's note, its size and the
+  // limit. Its 2000 pixels are under 2048, so scaling leaves it as large. -------------------------
+  await copyImage(app, await picture(app, 2000, null, true))
   await composer.focus()
-  await menuPaste()
+  await menuPaste(app)
   const note = page.locator('[data-test="status-toast"]').filter({ hasText: 'Too large to paste' })
   await note.waitFor()
   assert.match(await note.innerText(), /^that picture is 1\d\.\d MB, and a paste carries at most 10\.0 MB$/m)
@@ -213,9 +187,9 @@ try {
   await page.locator(COMPOSER_SEND).click()
   await stop.waitFor({ state: 'visible' })
   assert.equal(await pastedChips.count() + await droppedChips.count(), 0, 'sending clears what was staged')
-  await copy(blue)
+  await copyImage(app, blue)
   await composer.focus()
-  await menuPaste()
+  await menuPaste(app)
   await pastedChips.first().waitFor()
   assert.match(await composer.inputValue(), /^\[Image #5\] $/)
   await composer.fill('Queued look at [Image #5] ')
@@ -282,7 +256,7 @@ try {
   const textChips = page.locator('[data-test="pasted-text-chip"]')
   await copyWords('first line\nsecond line')
   await reopened.focus()
-  await menuPaste()
+  await menuPaste(app)
   // The paste resolves in the main process before the renderer has handled it: wait for the field.
   const shortBy = Date.now() + 10000
   while ((await reopened.inputValue()) !== 'first line\nsecond line' && Date.now() < shortBy) await new Promise((resolve) => setTimeout(resolve, 50))
@@ -295,7 +269,7 @@ try {
   // Clearing the two lines shrinks the box with a transition; let it end so the screenshot below
   // shows the height the fold leaves.
   await page.waitForTimeout(400)
-  await menuPaste()
+  await menuPaste(app)
   await textChips.first().waitFor()
   assert.equal(await reopened.inputValue(), '[Pasted text #1 +5 lines] ', 'a five-line paste folds to its marker')
   assert.match(await textChips.innerText(), /^\s*Pasted text #1\s*5 lines\s*$/, 'the chip names the paste and its lines once')
@@ -311,7 +285,7 @@ try {
   assert.equal(await textChips.count(), 0, 'deleting the marker takes the chip off')
   await reopened.fill('Read this: ')
   await reopened.press('End')
-  await menuPaste()
+  await menuPaste(app)
   await textChips.first().waitFor()
   assert.equal(await reopened.inputValue(), 'Read this: [Pasted text #2 +5 lines] ')
 
@@ -394,7 +368,7 @@ try {
   assert.equal(await textChips.count(), 0, 'sending clears the folded paste')
   // While the turn runs, a new paste folds and opens the same way.
   await reopened.focus()
-  await menuPaste()
+  await menuPaste(app)
   await textChips.first().waitFor()
   assert.equal(await reopened.inputValue(), '[Pasted text #3 +5 lines] ')
   await peekAndClose(3, (dialog) => dialog.getByRole('button', { name: 'Done', exact: true }).click())
@@ -412,9 +386,9 @@ try {
   assert.match(foldedRows, /Read this: line one\s+line two\s+line three\s+line four\s+line five/, 'the transcript row shows the words')
   assert.ok(!foldedRows.includes('[Pasted text #'), 'and not the marker')
   // A picture's marker is not a folded paste, so Alt-V on it opens nothing.
-  await copy(green)
+  await copyImage(app, green)
   await reopened.focus()
-  await menuPaste()
+  await menuPaste(app)
   await page.locator('[data-test="pasted-chip"]').first().waitFor()
   const pictured = await reopened.inputValue()
   assert.match(pictured, /^\[Image #\d+\] $/)
@@ -438,7 +412,7 @@ try {
   await page.waitForTimeout(400)
   const oneLine = await fieldHeight()
   await copyWords(five)
-  await menuPaste()
+  await menuPaste(app)
   await textChips.first().waitFor()
   await page.waitForTimeout(400)
   const wrapped = await fieldHeight()
@@ -450,7 +424,90 @@ try {
   await reopened.fill('')
   assert.deepEqual(errors, [])
 
-  console.log(`PASS: a trusted paste stages a marker and a chip numbered with drops, a forged paste does nothing, an oversized one is refused with the bridge's note, the send carries the picture as PNG data, and a long text paste folds to a marker, opens whole from its chip or with Alt-V on its marker without changing the draft, and sends its words. Screenshots in ${output}/paste-*.png`)
+  // ---- a picture over 10 MiB that scales under it is staged and sent at 2048 pixels (PASTE-6) ---
+  // Eight coloured blocks, four across and two down, each with low-entropy noise from a fixed
+  // generator on top, as the bridge's own tests use. The noise puts it over the cap as PNG and
+  // under it once its longest side is 2048; the blocks make its thumbnail recognisable. The bridge
+  // scales it; this process never decodes it.
+  const oversized = await app.evaluate(({ nativeImage }, [width, height]) => {
+    // Each channel stays at or under 0xc0, so adding noise up to 0x3f cannot overflow.
+    const blocks = [
+      [0xc0, 0x40, 0x30], [0xc0, 0x90, 0x10], [0x30, 0xa0, 0x50], [0x20, 0x70, 0xc0],
+      [0x80, 0x40, 0xb0], [0x10, 0xa0, 0xa0], [0xc0, 0xc0, 0xc0], [0xc0, 0x60, 0x90],
+    ]
+    // nativeImage bitmaps are BGRA.
+    const pixels = Buffer.alloc(width * height * 4)
+    let state = 0x2545f491
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x
+        const [r, g, b] = blocks[Math.floor(y * 2 / height) * 4 + Math.floor(x * 4 / width)]
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+        pixels[i * 4] = b + ((state >>> 4) & 0x3f)
+        pixels[i * 4 + 1] = g + ((state >>> 12) & 0x3f)
+        pixels[i * 4 + 2] = r + ((state >>> 20) & 0x3f)
+        pixels[i * 4 + 3] = 0xff
+      }
+    }
+    return nativeImage.createFromBitmap(pixels, { width, height }).toPNG().toString('base64')
+  }, [5120, 2880])
+  const LIMIT = 10 * 1024 * 1024
+  assert.ok(Buffer.from(oversized, 'base64').length > LIMIT, 'the copied picture is over the cap as PNG')
+  // One counter numbers pictures and folded text: the wrapping fold above took the number after
+  // `pictured`, so this paste takes the one after that.
+  const lastMarker = Number(/\[Image #(\d+)\]/.exec(pictured)[1]) + 1
+  // This window was opened again above, so the chips are looked for in it.
+  const scaledChips = page.locator('[data-test="pasted-chip"]')
+  await copyImage(app, oversized)
+  await reopened.focus()
+  await menuPaste(app)
+  await scaledChips.first().waitFor({ timeout: 60000 })
+  assert.equal(await reopened.inputValue(), `[Image #${lastMarker + 1}] `, 'the scaled paste takes the next marker')
+  assert.match(await scaledChips.first().innerText(), new RegExp(`Pasted image[\\s\\S]*\\[Image #${lastMarker + 1}\\]`))
+  assert.equal(await page.locator('[data-test="pasted-chip"] img.attachment-thumb').count(), 1, 'the scaled picture has a thumbnail')
+  assert.equal(await page.locator('[data-test="status-toast"]').filter({ hasText: 'Too large to paste' }).count(), 0, 'and is not refused')
+  // The thumbnail shows the blocks: its top-left corner is red and its bottom-right is pink, not black.
+  const corners = await page.locator('[data-test="pasted-chip"] img.attachment-thumb').evaluate(async (img) => {
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const context = canvas.getContext('2d')
+    context.drawImage(img, 0, 0)
+    const at = (x, y) => [...context.getImageData(x, y, 1, 1).data.subarray(0, 3)]
+    return { topLeft: at(2, 2), bottomRight: at(canvas.width - 3, canvas.height - 3) }
+  })
+  const [red, pink] = [corners.topLeft, corners.bottomRight]
+  assert.ok(red[0] > 0xb0 && red[1] < 0x90 && red[2] < 0x80, `the thumbnail's top-left block is red (${red})`)
+  assert.ok(pink[0] > 0xb0 && pink[1] < 0xb0 && pink[2] > 0x80, `the thumbnail's bottom-right block is pink (${pink})`)
+  await page.screenshot({ path: join(output, 'paste-scaled-light.png') })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: join(output, 'paste-scaled-dark.png') })
+  await page.emulateMedia({ colorScheme: 'light' })
+  const scaledBefore = requests.length
+  await reopened.press('End')
+  await reopened.pressSequentially('Look at this')
+  await page.locator(COMPOSER_SEND).click()
+  await page.locator('.composer .stop').waitFor({ state: 'visible' })
+  assert.equal(await scaledChips.count(), 0, 'sending clears the scaled paste')
+  await page.locator('.composer .stop').waitFor({ state: 'hidden', timeout: 60000 })
+  const scaledSent = requests.slice(scaledBefore).map((body) => userPart(body, 'Look at this')).find(Boolean)
+  assert.ok(scaledSent, 'the prompt with the scaled picture reached the model')
+  const scaledUrls = urls(scaledSent)
+  assert.equal(scaledUrls.length, 1, 'with the one picture')
+  // The bridge passes turn.send's bytes to the model as they came, so this is what turn.send carried.
+  const prefix = 'data:image/png;base64,'
+  assert.ok(scaledUrls[0].startsWith(prefix), 'as PNG')
+  const scaledBytes = Buffer.from(scaledUrls[0].slice(prefix.length), 'base64')
+  assert.ok(scaledBytes.length <= LIMIT, `within the cap (${scaledBytes.length} bytes)`)
+  const scaledSize = await app.evaluate(({ nativeImage }, data) => nativeImage.createFromBuffer(Buffer.from(data, 'base64')).getSize(),
+    scaledBytes.toString('base64'))
+  assert.equal(Math.max(scaledSize.width, scaledSize.height), 2048, `its longest side is 2048 (${scaledSize.width}x${scaledSize.height})`)
+  assert.deepEqual(scaledSize, { width: 2048, height: 1152 }, 'and its shape is kept')
+  assert.deepEqual(errors, [])
+
+  console.log(`PASS: a trusted paste stages a marker and a chip numbered with drops, a forged paste does nothing, a picture still over 10 MiB once scaled is refused with the bridge's note, one over 10 MiB that scales under it is scaled by the bridge to 2048 pixels, staged and sent as PNG within the cap, the send carries the picture as PNG data, and a long text paste folds to a marker, opens whole from its chip or with Alt-V on its marker without changing the draft, and sends its words. Screenshots in ${output}/paste-*.png`)
 } catch (error) {
   if (page) await page.screenshot({ path: join(output, 'paste-failure.png') }).catch(() => undefined)
   throw error

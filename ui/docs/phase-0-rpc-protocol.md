@@ -545,13 +545,18 @@ plain text.
 { "id": 11, "ok": {
   "directory": "/Users/me/repos/thing", "days": 7,
   "total": { "sessions": 3, "turns": 12, "tokens": 90000,
-             "read": 70000, "written": 8000, "unsplit": 12000 },
+             "read": 70000, "written": 8000, "unsplit": 12000,
+             "cacheRead": 52000, "cacheWritten": 6000, "hitRatePermille": 742, "hitRate": "74.2%" },
   "models": [
-    { "model": "claude-opus-5-5", "sessions": 2, "turns": 10, "tokens": 88000,
-      "read": 70000, "written": 8000, "unsplit": 10000 },
-    { "model": null, "sessions": 1, "turns": 2, "tokens": 2000,
-      "read": 0, "written": 0, "unsplit": 2000 } ],
-  "unreadable": 0 } }
+    { "model": "claude-opus-5-5", "service": "bedrock", "serviceWord": "bedrock",
+      "sessions": 2, "turns": 10, "tokens": 88000, "read": 70000, "written": 8000, "unsplit": 10000,
+      "cacheRead": 52000, "cacheWritten": 6000, "hitRatePermille": 742, "hitRate": "74.2%" },
+    { "model": null, "service": null, "serviceWord": "unknown", "sessions": 1, "turns": 2, "tokens": 2000,
+      "read": 0, "written": 0, "unsplit": 2000,
+      "cacheRead": 0, "cacheWritten": 0, "hitRatePermille": null, "hitRate": "-" } ],
+  "unreadable": 0,
+  "withoutCache": { "sessions": 1, "silent": 0, "older": 1,
+    "note": "1 session carries no cache figures and is left out of the hit rate. On a service that states none: 0. Naming no service, so possibly older than the cache figures: 1." } } }
 ```
 
 Totals what the recorded sessions spent, as `bravebot stats --models` does (CLI-37), by calling
@@ -563,12 +568,24 @@ would act on, and `null` when not given.
 
 `total` and each row of `models` carry `sessions`, `turns`, `tokens`, `read`, `written` and
 `unsplit`, which is the tokens of sessions that kept no split, so `read + written + unsplit` is
-`tokens`. `models` comes from `Totals::by_shown_model`, the grouping the terminal uses: names are
-cleaned and cut to 60 characters, names that read alike are one row, and rows are ordered by
-tokens, then sessions, then name. `model` is `null` for the sessions whose record names no model,
-or a name with nothing left after cleaning; the client labels it `unknown`. `unreadable` counts the
-entries under the sessions directory that could not be read as a record; they add to no figure and
-are never named. No figure is in money.
+`tokens`. They also carry `cacheRead` and `cacheWritten`, added over the sessions whose record
+carries cache figures, and `hitRatePermille`, cache read over the tokens those sessions read in
+tenths of a percent, `null` where they read nothing. `hitRate` is the same figure as `bravebot
+stats` prints it, `-` where it is `null`. `models` comes from
+`Totals::by_shown_model_and_service`, the grouping the terminal uses: a row is a model and the
+service that answered it, names are cleaned and cut to 60 characters, names that read alike are one
+row, and rows are ordered by tokens, then sessions, then name, then service. `model` is `null` for
+the sessions whose record names no model, or a name with nothing left after cleaning; the client
+labels it `unknown`. `service` is one of the record's fixed words `aichat`, `bedrock`, `gateway`,
+`chatgpt` and `xai`, or `null` for a record that names none or names another word, and
+`serviceWord` is the word the terminal shows for it, `unknown` for `null`. `unreadable` counts the entries under the
+sessions directory that could not be read as a record; they add to no figure and are never named.
+`withoutCache` counts the sessions that carry no cache figures, of those the ones that name a
+service (`silent`) and the ones that name none (`older`), and `note` is the terminal's note on
+them, `null` where there are none. The bridge words `hitRate`, `serviceWord` and `note` with the
+same functions the command does, in the `en-US` catalog `bravebot-rpc` chose (LOCALE-7), and the
+client lays them out without wording any of them again. No figure is
+in money.
 
 The method writes nothing, needs no open session, and answers the same under incognito, where no
 session adds a record.
@@ -991,6 +1008,32 @@ The files a prompt names with `@`, surveyed as `turn.send` surveys them, or the 
 `bad_request` that `turn.send` would answer. For drawing the **Read** rows before a send and
 refusing it early; `turn.send` reads the prompt again, and that is the check that decides.
 
+#### `mentions.take`
+
+```json
+{ "id": 9, "method": "mentions.take", "params": { "session": "s1", "draft": "Summarise @src/ma now", "caret": 17,
+  "pick": { "kind": "reference", "path": "src/main.rs", "directory": false } } }
+→ { "draft": "Summarise @src/main.rs now", "caret": 23 }
+{ "id": 10, "method": "mentions.take", "params": { "session": "s1", "draft": "ask @rev", "caret": 8,
+  "pick": { "kind": "definition", "marker": "[@reviewer]", "earlier": null } } }
+→ { "draft": "ask [@reviewer] ", "caret": 16 }
+```
+
+The draft after a picked row is written into it (NAME-14), from the `bravebot-mentions` splice the
+terminal uses, so the window writes nothing into the draft itself. `caret` is in UTF-16 units, as
+the text box counts, and so is the answer's. The word that ends at `caret` replaces the `@` word:
+a `reference` pick writes `@` and `path` escaped as `written` is, a file or session with the space
+that closes it and a directory (`directory: true`) with the caret directly after its `/`; a
+`definition` pick writes `marker` and a space, and removes the marker `earlier` from the draft
+where it stands. The text after the caret is kept byte for byte, with one space between it and the
+word where it does not start with whitespace.
+
+The answer is `null` where nothing may be taken: `caret` is past the draft or between the two
+units of a surrogate pair, the text before it does not end in a word beginning with `@`, or the
+pick is malformed, has an empty `path` or `marker`, holds a line break or a NUL, or is over 4096
+bytes. A missing `draft`, `caret` or `session` is `bad_request`. The pick is not checked against
+`mentions.offer`: it is written into the person's own draft and no effect follows from it.
+
 #### `drops.classify`
 
 ```json
@@ -1040,6 +1083,28 @@ window shows it as it stands. `bytes` that is not a whole number is `bad_request
 process calls it when it stages a paste, once for the picture as it came off the clipboard and
 again once it is re-encoded, and the renderer cannot.
 
+#### `pastes.scale`
+
+```json
+{ "id": 14, "method": "pastes.scale", "params": { "data": "iVBORw0KGgo…" } }
+→ { "ok": true, "media": "image/png", "noun": "Image", "data": "iVBORw0KGgo…", "bytes": 1843201 }
+
+{ "id": 15, "method": "pastes.scale", "params": { "data": "iVBORw0KGgo…" } }
+→ { "ok": false, "note": "that picture is 23.1 MB, and a paste carries at most 10.0 MB" }
+```
+
+A pasted picture over the cap `pastes.check` holds a paste to, scaled down the way the terminal
+scales one (PASTE-6). `data` is the picture as it came off the clipboard, as standard base64. The
+bridge calls `bravebot_agent::picture::pasted_within_cap`, the function the terminal's clipboard
+reader calls: the picture is decoded within the agent's decode limits, scaled so its longest side
+is at most 2048 pixels and re-encoded as PNG. When the result is within the cap the answer is
+`ok: true` with `media` and `noun` as `pastes.check` gives them, `data` the scaled PNG as standard
+base64 and `bytes` its length. When the picture will not decode or is still over the cap, `note` is
+the terminal's note at the size the picture was pasted at, in `en-US`. Data that would decode to
+more than 64 MiB (`MAX_SCALABLE_PICTURE_BYTES`, the ceiling a dropped picture is read to) is
+answered with that note without being decoded. `data` that is missing, not a string, not base64 or
+empty is `bad_request`. It is for clipboard bytes that `pastes.check` says are over the cap.
+
 #### `pastes.clean`
 
 ```json
@@ -1069,15 +1134,15 @@ See §8. Returns `{}`. An unknown or already-answered `request` errors
 
 `run.reply`, `output.reply`, `vouch.reply`, `fetch.reply`, `server.reply`,
 `manifest.reply`, `exposure.reply`, `mcp-server.reply`, `mcp-tools.reply`, `mcp-call.reply`,
-`mcp-move.reply`, `host.reply` and `ask.reply` all require `session` and `request`, and
+`mcp-move.reply`, `host.reply`, `plugin-hook.reply` and `ask.reply` all require `session` and `request`, and
 must match the pending question's kind as well as its ID. `run.reply` accepts `decision` and `remember`; only an approval with literal
 `remember: true` records a command grant. Output, vouch, fetch, server, manifest and
 exposure replies accept `decision`. A fetch reply has no `remember`: an approval covers the one URL it was given
 for. A server reply has none either: an approval lasts as long as the session does.
 `mcp-server.reply` and `mcp-call.reply` accept `decision` and `remember`, read as a run's are:
 `remember: true` with an approval is the third answer, every future server in this project for
-the first and no more questions about this tool in this project for the second. `mcp-tools.reply`
-and `mcp-move.reply` accept `decision`.
+the first and no more questions about this tool in this project for the second. `mcp-tools.reply`,
+`mcp-move.reply` and `plugin-hook.reply` accept `decision`.
 `ask.reply` accepts an `answers` array, whose entries contain `typed` text or `chosen`
 indices; unreadable entries decline. Choices are fitted to the question before use. The entries
 answer the `prompts` of the request by position. A question the person answered earlier in the
@@ -1143,6 +1208,28 @@ session record is edited. The alternative is to match a rendering of the tree, w
 revoke for one tree remove the entry for another that renders alike
 ([RUN-9](../../docs/specs/tools/run.md#RUN-9)).
 
+#### Memories
+
+`memory.list` takes `session` and returns `{ memories, left }`, the listing the terminal's
+`/memory` draws ([MEMORY-12](../../docs/specs/definition-memory.md#MEMORY-12)), from the same
+function, `bravebot_agent::agents::memories_with_left`. The definitions are resolved as a turn
+starting now resolves them, and the map is the session's with the untrusted-memory record applied.
+No memory file is read.
+- Each `memories` entry is `{ name, path, standing, recorded }` for a definition that keeps a
+  memory. `path` is absolute, under the resolved working directory, spelled as `permissions.list`
+  spells a path, with no `~` for the home directory.
+- `standing` is `withheld` where the map does not trust the path, whatever is on disk; `notRead`
+  where the path is trusted and is a link, is reached through one or is not a file; `empty` where
+  it is trusted and nothing is there; and `kept` where it is trusted and a file is there.
+- `recorded` is true where the record of memories a write left untrusted names the path, which is
+  then the reason a `withheld` memory is withheld.
+- `left` names the definitions that keep no memory because the working directory is the home
+  directory, so their memory would be under the state directory.
+
+It refuses with `no_such_session` for an unknown handle, and with `turn_in_flight` while a turn
+holds the session's state. It reads, writes, grants and revokes nothing. A client of the host may
+not call it.
+
 ### 7.3 Trust and diagnostics
 
 #### Connectors
@@ -1167,6 +1254,32 @@ except `connectors.preview` returns what `connectors.list` returns.
   no longer resolves to that fingerprint.
 - `connectors.disconnect` takes `alias` and takes the request out of the home settings file,
   keeping the declaration and its approval. `connectors.remove` also deletes those.
+
+#### Plugins
+
+The plugins installed under `~/.bravebot/plugins`, managed from the window's settings
+(docs/specs/plugins.md). The bridge refuses every `plugins.*` method to a host client. With no
+state directory each answers `no_home`. `ui/src/shared/plugins.ts` parses every answer and event
+below, and refuses a payload of the wrong shape whole.
+
+- `plugins.list` takes nothing and returns `{ state, writable, plugins }`. Each plugin is
+  `{ name, version, source, requestedRef, commit, digest, enabled }` from its record, with
+  `requestedRef` and `commit` null for a local source. Nothing is hashed (PLUGIN-9).
+- `plugins.enable` and `plugins.disable` take `name` and set the record's `enabled`.
+  `plugins.remove` takes `name` and deletes the plugin and its record. Each returns what
+  `plugins.list` returns, asks nothing (PLUGIN-11), and refuses a bad or unknown name with
+  `bad_request` and the sentence `/plugin` says.
+- `plugins.add` takes `source`, an absolute path or a git URL with an optional `#ref`, and
+  `plugins.update` takes `name`. Each returns `{ job }` at once and runs the shared install or
+  update in the background, one job at a time. A relative path, and a second job while one runs,
+  are refused with `bad_request`. In the app, `source` is what the person typed into the add form,
+  or the folder the main process's native picker returned (`bravebot:plugins:choose-folder`, which
+  calls `plugins.add` itself), so nothing in a transcript can name it (PLUGIN-1).
+- Each question a job puts is a `plugins.question` event. `plugins.reply` takes
+  `{ job, question, yes }` and answers it. Only `yes: true` with the number of the open question
+  is a yes. A reply to another number, `plugins.cancel { job }`, the window closing and the bridge
+  ending are each a no. A reply to a job that has ended answers `{}`.
+- A job ends with one `plugins.ended` event.
 
 #### `trust.reply`
 
@@ -1251,7 +1364,9 @@ instead. The flag exists so the client can be written once against both.
 `{ "build": "…", "version": "0.1.0", "home": "/Users/me/.bravebot",
 "configured": true, "defaultModel": "…" }`. `version` is the bridge package
 version; `home` and `defaultModel` may be null. Sent as the
-`agent.ready` event at startup and also available as a request.
+`agent.ready` event at startup and also available as a request. The event is sent once, and the
+desktop app can start the agent before its page has a listener, so the page takes `build` and
+`configured` from the `agent.info` answer it asks for at start as well as from the event.
 
 #### `schedule.command`
 
@@ -1297,10 +1412,13 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 |---|---|---|
 | `agent.ready` | `{ build, version, home, configured, defaultModel }` | startup, no `session` |
 | `turn.started` | `{ turn, mode }` | `turn.send` accepted |
+| `session.mode` | `{ permissionMode }` | a running turn changed the session's mode, for example when a plan was approved (MODE-14) |
 | `turn.interjected` | `{ prompt }` | the planner was given the oldest line sent with `turn.interject` |
 | `enhance.done` | `{ status, text?, removed?, limit?, message? }` | what a `session.enhance` came back with: `ready` (`text`, and `removed` characters that draw as nothing taken out), `untrusted`, `unusable` (empty or past `limit` characters), `stopped`, or `failed` (`message`) |
 | `aside.done` | `{ status, question, recap, answer?, kept?, message? }` | what a `session.btw` or `session.recap` came back with: `answered` (`answer`, and `kept`, whether the record keeps it), `stopped`, or `failed` (`message`). `question` is the row's label: the person's question, or `/recap` for a recap |
 | `schedule.ran` | `{ lines, refused, running }`, as `schedule.command` answers | the end of a `/schedule run-now` started by `schedule.command`: the line saying how the run ended, never the run's captured result |
+| `plugins.question` | `{ job, question, kind, listing }`, `question` numbered from 1 within the job, `kind` one of `host` (`listing` is `{ host, url }`), `install` (the install listing) or `update` (the update difference); every string the plugin wrote sits under an `untrusted` key and is drawn inside the untrusted margin | a `plugins.add` or `plugins.update` job asking the person (PLUGIN-3, PLUGIN-4, PLUGIN-9), no `session` |
+| `plugins.ended` | `{ job, outcome, sentence, plugins }`, `outcome` one of `installed`, `updated`, `unchanged`, `declined`, `nobody`, `refused`, and `plugins` as `plugins.list` lists them | the end of a plugin job, no `session` |
 | `phase` | `{ phase, retry }`, where `retry` is `{ attempt, in_ms, gives_up_in_ms }` while a failed request waits to be sent again and `null` otherwise | `Reporter::phase` |
 | `composing` | `{ call }`, a verb word or `null` | `Reporter::composing`, **a delegate's dropped** |
 | `thinking` | `{ text }`, the words that arrived since the last | `Reporter::thinking`, **a delegate's and an empty one dropped** |
@@ -1335,6 +1453,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `mcp-call.request` | `{ request, alias, tool, name, arguments, description, mayStand, askedForPrivateArguments, also }` | call a server's tool (SERVERS-7) |
 | `mcp-move.request` | `{ request, alias, declared, destination, authority, mayRecord }` | a remote server's reply pointed elsewhere (SERVERS-11) |
 | `host.request` | `{ request, hosts }` | let programs reach hosts `sandbox.network.allowedHosts` does not list (SANDBOX-24) |
+| `plugin-hook.request` | `{ request, plugin, moment, argv, records, hidden, hiddenNote }` | run a hook a plugin carries (HOOK-11) |
 | `ask.request` | `{ request, prompts }` | user questions |
 | `trust.request` | `{ directory, shownDirectory, keeping, shownKeeping, confinedLines }` | initial project trust; `keeping` as §9 |
 | `rules.request` | `{ request, rules, grantedBefore, keeping, shownKeeping }` | grant the checkout's proposed `allow` rules, §9.1 |
@@ -1375,6 +1494,21 @@ call that asked none, which is nearly every call: only a confined check and a pr
 own round ask one. A client has no clock on a tool call, so without it a call that was slow
 because a model was slow is indistinguishable from a slow program. A wait under a second
 arrives as `0` and is not worth drawing.
+
+`writtenText` is `{ "old": …, "new": … }`, the whole text of the file a write landed on and the text
+it left (`old` is `null` for a file the write created). It is on a `tool.finished` only, only for a
+write that landed, and is absent where the write failed, was refused or changed nothing, where the
+file it replaced was not valid UTF-8 and where
+either side is over 262144 bytes. It is released for the screen with `changes`, and is the whole
+file where `changes` is the condensed hunks, so it is more than a terminal draws. A client that
+draws a diff of the file draws it. The session view does not keep it in the row of the call, and
+nothing is released to the model by it.
+
+`output` is `{ "lines": […], "total": N }`, what a command printed: the lines the engine kept (at
+most 2000, each cut to 400 characters, the last ones) and how many there were. It is on the
+`tool.finished` of a call a command produced, for a failed command as well, and is absent for
+every other call. It is released for the screen by the release that gives the terminal its lines
+and is not what the model is told. The session view does not keep it in the row of the call.
 
 `check.started` and `check.finished` bracket a confined check that runs *inside* a call
 already reported, over `lines` of quarantined content, or over one `file` that is a
@@ -1518,6 +1652,8 @@ a client that reloads on receipt sees the same thing on disk.
 { "event": "turn.error", "session": "s1", "data": {
   "turn": 5, "kind": "cancelled"|"precommit"|"workspace"|"chat", "message": "…",
   "category": "too-long", "account": null, "accountMessage": null, "accountCommand": null,
+  "failureMessage": "The model reached its output limit of 32000 tokens, which BRAVEBOT_OUTPUT_BUDGET raises, part way through a call to write_file, so the call was not made; the limit is on one reply and not on the context window, so compaction does not change it; ask for the work in smaller parts, or raise the limit in the env block of ~/.bravebot/settings.json.",
+  "failureCodes": ["BRAVEBOT_OUTPUT_BUDGET"],
   "cutOff": { "ceiling": 32000, "call": { "tool": "write_file" }, "thought": false },
   "notices": ["hook turn-finished: /usr/bin/fmt could not be started"],
   "prompt": 4, "id": "saved-session-id-or-null" } }
@@ -1544,6 +1680,24 @@ event of the stream; a wait the usage limit asked for at a 429 is in `accountMes
 is the service refusing the model of the turn because the account does not offer it: `accountMessage` says
 so and that another model can be chosen, `accountCommand` and `status` are `null`, and the sign-in is
 untouched.
+
+`failureMessage` is the agent's own line for a request that did not get through, for a reply that went
+quiet past the gap, and for a reply that reached its output limit, and `null` for every other failure and
+for a failure of an account: the line the terminal shows, made by the same function, joined into one
+sentence in sentence case with no backticks. It says the cause, the gap in force, the setting that changes
+it and that a new message continues, or the limit, the call it stopped in, `BRAVEBOT_OUTPUT_BUDGET`,
+that the limit is not on the context window, and to ask for the work in smaller parts or raise the
+limit in the `env` block of `~/.bravebot/settings.json`. `failureCodes` is the setting names it holds, in order, and
+`null` where `failureMessage` is. A client draws the line as the description under the card's title, which `failureCause` or else the category chooses, with each
+code in a code element, and words the failure from its category only where no line arrived. Neither holds
+text from a reply. `manifest.error` carries both, as it carries `accountMessage`.
+
+`failureCause` is the closed name of which part of the request a transport failure ended, sent beside
+`failureMessage` for a request that did not get through and for a reply that went quiet past the gap:
+`connection`, `begin` or `idle-gap`. It is `null` for every other failure and where no cause is known. A
+client titles the card from it, since the category's title says the service could not be reached and a
+reply that did not begin or went quiet came from a service that was reached, and does not read the line
+to choose the title. It holds nothing from a reply. `manifest.error` carries it too.
 
 `cutOff` is set where a reply stopped at the output ceiling is what failed, and `null`
 otherwise. That is `category: "too-long"`, or `"internal"` where the stop was in a plan's
@@ -1700,9 +1854,9 @@ be opened is. The local host and the ACP server put none of these questions.
 - MCP configuration (declaring, approving ahead of time, enabling and forgetting), subscription
   import and skills authoring have no dedicated UI. `bravebot mcp` in a terminal does the first.
 - File browsing, previews and attachments are Electron IPC features, not RPC methods. `@`
-  completion is `mentions.offer` and `mentions.named`, what a dropped file is comes from
-  `drops.classify`, whether a paste fits from `pastes.check`, and pasted text with its hidden
-  characters removed from `pastes.clean`.
+  completion is `mentions.offer`, `mentions.take` and `mentions.named`, what a dropped file is comes from
+  `drops.classify`, whether a paste fits from `pastes.check`, a paste over the cap scaled down
+  from `pastes.scale`, and pasted text with its hidden characters removed from `pastes.clean`.
 - One `bravebot-rpc` process has one client. There is no multi-client transport.
 
 ---
@@ -2026,6 +2180,15 @@ Still open:
   bypass mode, as in the terminal.
 - An approval covers the file for the session, as the agent keeps it. It is not written to the
   record, so a reopened or new session asks again.
+- `plugin-hook.request` asks whether a plugin's hook may run, before it first does
+  ([HOOK-11](../../docs/specs/hooks.md#HOOK-11)). A desktop session sends it during a
+  turn. An editor's session and the local host's never do. `plugin` is the plugin's name and `argv` is the command, one string for each word. A
+  client does not join the words. The name and the words are the plugin's text, drawn as plain text
+  in a marked container. Characters that draw as nothing arrive written out in them; `hidden` counts
+  those and `hiddenNote` is the sentence saying so, or null where there are none. `moment` is the
+  application's own word. `records` is true where a yes is saved in `~/.bravebot/hooks-approved`,
+  and false where it lasts until the session ends. `plugin-hook.reply` carries the session, request
+  and explicit decision, and none of the words. A phone is shown a placeholder and cannot answer.
 - A session's first turn or first plan run, whichever comes first, starts the MCP servers its
   settings request, after the trust question, and sends `mcp.starting` and then `mcp.started`.
   The questions it puts while it does are `mcp-server.request` and `mcp-move.request`, through
@@ -2091,7 +2254,14 @@ Still open:
   and a fork does not take its parent's (MODE-10). The key from auto goes to `ask`, since a window has
   no bypassing. The bridge behind ACP and the one behind the local host open every session in `ask`,
   so a `session.new` reply from either says `ask` as `permissionMode` (ACP-7, HOST-2).
-- `turn.started` and `manifest.started` carry `mode`, the mode the turn or run started in.
+- `turn.started` and `manifest.started` carry `mode`, the mode the turn or run started in. The window
+  takes `turn.started`'s `mode` as the session's mode.
+- The `session.mode` event, `{ permissionMode }`, is sent whenever a running turn's mode changes, for
+  example when a plan is approved (MODE-14). It has the shape of the `session.mode` reply, and the
+  window applies it the same way. It is sent once for each change: after the `tool.finished` of the
+  call that made it, otherwise before the next `phase`, and at the latest before `turn.done` or
+  `turn.error`. A delegate's plan approval changes no mode, so it sends nothing. A `session.mode`
+  request made while a turn runs is followed by this event with the value the reply named.
 - `session.sandbox` takes `session` and `mode`, one of `strict`, `read-only` or `workspace-write`, and answers
   `{ sandboxMode }`. `off`, and any other word, is `bad_request`: a window has no line that shows
   its programs are unconfined (SANDBOX-22). A mode looser than the managed file's `sandbox.mode` pin

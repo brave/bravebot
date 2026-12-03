@@ -305,11 +305,12 @@ pub struct BedrockUsage {
     pub output_tokens: u64,
     /// Tokens served out of the cache, which this API reports apart from `inputTokens` rather
     /// than inside it. Counted here so a cached round does not read as a shrinking conversation.
+    /// `None` where the reply did not state it.
     #[serde(default)]
-    pub cache_read_input_tokens: u64,
+    pub cache_read_input_tokens: Option<u64>,
     /// Tokens written into the cache on the way past, reported apart for the same reason.
     #[serde(default)]
-    pub cache_write_input_tokens: u64,
+    pub cache_write_input_tokens: Option<u64>,
 }
 
 /// One frame of a streamed reply.
@@ -481,12 +482,15 @@ impl ConverseRequest {
 
     /// Ask for the model's thinking to be sent as it thinks, rather than kept back.
     ///
-    /// Says how thinking is shown and never whether the model thinks, which stays the model's own
-    /// default: Claude Opus 5.5 asked nothing sent an empty thinking block after 11 seconds of
-    /// silence, and asked this sent the thinking as it went, the longest gap 7.6 seconds.
+    /// Asks for adaptive thinking, which leaves the model to decide how much to think, shown as it
+    /// goes. Claude Sonnet 5.5 refuses a field that says only how thinking is shown (400
+    /// `thinking.type: Field required`) and with this one sent its thinking, the first byte after
+    /// 2.8 seconds; asked nothing it sent nothing for 88 seconds. Claude Opus 5.5 takes either.
     pub fn with_thinking_shown(mut self) -> Self {
-        self.passthrough()
-            .insert("thinking".to_string(), json!({ "display": "summarized" }));
+        self.passthrough().insert(
+            "thinking".to_string(),
+            json!({ "type": "adaptive", "display": "summarized" }),
+        );
         self
     }
 
@@ -517,34 +521,58 @@ impl ConverseRequest {
         self
     }
 
-    /// The same request with every breakpoint asking the service to keep its prefix for `ttl`.
+    /// The same request with each breakpoint asking the service to keep its prefix for the
+    /// lifetime `lifetimes` gives it: the tools' and the system prompt's for `prefix`, the
+    /// conversation's for `conversation`.
     ///
     /// Not every model reads a lifetime, and one that does not refuses the request, so this is
-    /// something a refusal is worth trying without before the breakpoints are given up. `None`
-    /// leaves each breakpoint as the service's default.
-    pub fn with_cache_ttl(mut self, ttl: Option<bravebot_config::CacheTtl>) -> Self {
-        let Some(ttl) = ttl else {
-            return self;
+    /// something a refusal is worth trying without before the breakpoints are given up. A `None`
+    /// leaves those breakpoints at the service's default, and no breakpoint is added.
+    pub fn with_cache_ttl(mut self, lifetimes: bravebot_config::CacheLifetimes) -> Self {
+        let point = |ttl: Option<bravebot_config::CacheTtl>| match ttl {
+            Some(ttl) => CachePoint::lasting(ttl),
+            None => CachePoint::new(),
         };
-        let point = CachePoint::lasting(ttl);
+        let prefix = point(lifetimes.prefix);
+        let conversation = point(lifetimes.conversation);
         for entry in self.tool_config.iter_mut().flat_map(|c| &mut c.tools) {
             if let ToolEntry::CachePoint(held) = entry {
-                *held = point;
+                *held = prefix;
             }
         }
         for block in self.system.iter_mut().flatten() {
             if let SystemBlock::CachePoint(held) = block {
-                *held = point;
+                *held = prefix;
             }
         }
         for message in &mut self.messages {
             for block in &mut message.content {
                 if let Block::CachePoint(held) = block {
-                    *held = point;
+                    *held = conversation;
                 }
             }
         }
         self
+    }
+
+    /// Whether any breakpoint this request carries states a lifetime, which is what a refusal of a
+    /// lifetime could be about.
+    pub fn states_a_lifetime(&self) -> bool {
+        let lasting = |point: &CachePoint| point.ttl.is_some();
+        self.tool_config
+            .iter()
+            .flat_map(|c| &c.tools)
+            .any(|entry| matches!(entry, ToolEntry::CachePoint(p) if lasting(p)))
+            || self
+                .system
+                .iter()
+                .flatten()
+                .any(|block| matches!(block, SystemBlock::CachePoint(p) if lasting(p)))
+            || self
+                .messages
+                .iter()
+                .flat_map(|message| &message.content)
+                .any(|block| matches!(block, Block::CachePoint(p) if lasting(p)))
     }
 
     /// The same request without the breakpoint on the end of its conversation, the prompt's kept.
@@ -734,21 +762,29 @@ pub fn parts_of(blocks: &[ReplyBlock]) -> (String, Vec<bravebot_aichat::protocol
 
 impl From<BedrockUsage> for bravebot_aichat::protocol::Usage {
     fn from(usage: BedrockUsage) -> Self {
+        let read = usage.cache_read_input_tokens.unwrap_or(0);
+        let written = usage.cache_write_input_tokens.unwrap_or(0);
         Self {
             // Everything the request carried, whoever read it. This API states `inputTokens`
             // net of the cache, so a round that hit it reports a fraction of the prompt it
             // actually sent, and a context gauge fed that figure would show a conversation
             // shrinking as it grew. What the three add up to is the prompt.
-            prompt_tokens: usage.input_tokens
-                + usage.cache_read_input_tokens
-                + usage.cache_write_input_tokens,
+            //
+            // Saturating, because the three are the service's figures and a sum that wrapped
+            // would report a tiny prompt to the gauge that decides when a conversation is cut.
+            prompt_tokens: usage
+                .input_tokens
+                .saturating_add(read)
+                .saturating_add(written),
             completion_tokens: usage.output_tokens,
             // Carried as well as added in. Summed alone they say what the round sent and nothing
             // about what it cost, and those differ by roughly ten times: a session where every
             // breakpoint missed reports the same figures as one where every one of them hit.
             cached: Cached {
-                read_tokens: usage.cache_read_input_tokens,
-                written_tokens: usage.cache_write_input_tokens,
+                read_tokens: read,
+                written_tokens: written,
+                stated: usage.cache_read_input_tokens.is_some()
+                    || usage.cache_write_input_tokens.is_some(),
             },
         }
     }
@@ -897,8 +933,8 @@ mod tests {
                 json!({
                     "output_config": { "effort": "max" },
                     "anthropic_beta": [ARGUMENTS_AS_WRITTEN],
-                    // How thinking is shown, and no type: whether the model thinks is its own.
-                    "thinking": { "display": "summarized" },
+                    // The type as well as the display: Sonnet 5.5 refuses the display alone.
+                    "thinking": { "type": "adaptive", "display": "summarized" },
                 }),
                 "set in the order {order:?}"
             );
@@ -1212,8 +1248,8 @@ mod tests {
         let usage: bravebot_aichat::protocol::Usage = BedrockUsage {
             input_tokens: 12,
             output_tokens: 40,
-            cache_read_input_tokens: 900,
-            cache_write_input_tokens: 88,
+            cache_read_input_tokens: Some(900),
+            cache_write_input_tokens: Some(88),
         }
         .into();
         assert_eq!(
@@ -1223,22 +1259,73 @@ mod tests {
         assert_eq!(usage.completion_tokens, 40);
     }
 
+    /// The three figures are the service's, so a sum that wrapped would report a tiny prompt to
+    /// the gauge that decides when a conversation is cut, and one that panicked would end the
+    /// program over accounting.
+    #[test]
+    fn prompt_figures_stated_at_the_largest_number_saturate_when_summed() {
+        let largest = u64::MAX;
+        let from_input: bravebot_aichat::protocol::Usage = BedrockUsage {
+            input_tokens: largest,
+            output_tokens: 40,
+            cache_read_input_tokens: Some(900),
+            cache_write_input_tokens: Some(88),
+        }
+        .into();
+        assert_eq!(
+            from_input.prompt_tokens, largest,
+            "an input count at the largest number did not stay there"
+        );
+        let from_read: bravebot_aichat::protocol::Usage = BedrockUsage {
+            input_tokens: 12,
+            output_tokens: 40,
+            cache_read_input_tokens: Some(largest),
+            cache_write_input_tokens: Some(88),
+        }
+        .into();
+        assert_eq!(
+            from_read.prompt_tokens, largest,
+            "a cache read count at the largest number did not stay there"
+        );
+        let from_written: bravebot_aichat::protocol::Usage = BedrockUsage {
+            input_tokens: 12,
+            output_tokens: 40,
+            cache_read_input_tokens: Some(900),
+            cache_write_input_tokens: Some(largest),
+        }
+        .into();
+        assert_eq!(
+            from_written.prompt_tokens, largest,
+            "a cache write count at the largest number did not stay there"
+        );
+        assert_eq!(
+            (
+                from_written.cached.read_tokens,
+                from_written.cached.written_tokens
+            ),
+            (900, largest),
+            "the cache figures were changed on the way in"
+        );
+        assert_eq!(from_written.completion_tokens, 40);
+    }
+
     /// A round served out of the cache and one that read the whole prompt cost about ten times
     /// different, so a figure that cannot tell them apart cannot say whether caching is working.
+    /// A round that states zeros missed, and one that states no figure said nothing.
     #[test]
     fn a_cached_round_is_told_apart_from_one_that_read_the_whole_prompt() {
         let cached: bravebot_aichat::protocol::Usage = BedrockUsage {
             input_tokens: 12,
             output_tokens: 40,
-            cache_read_input_tokens: 900,
-            cache_write_input_tokens: 88,
+            cache_read_input_tokens: Some(900),
+            cache_write_input_tokens: Some(88),
         }
         .into();
         let fresh: bravebot_aichat::protocol::Usage = BedrockUsage {
             input_tokens: 1000,
             output_tokens: 40,
-            cache_read_input_tokens: 0,
-            cache_write_input_tokens: 0,
+            cache_read_input_tokens: Some(0),
+            cache_write_input_tokens: Some(0),
         }
         .into();
 
@@ -1259,6 +1346,20 @@ mod tests {
             (fresh.cached.read_tokens, fresh.cached.written_tokens),
             (0, 0),
             "an uncached round reported cache figures"
+        );
+        assert!(
+            fresh.cached.stated,
+            "a round that stated zeros read as silent"
+        );
+        let silent: bravebot_aichat::protocol::Usage = BedrockUsage {
+            input_tokens: 1000,
+            output_tokens: 40,
+            ..BedrockUsage::default()
+        }
+        .into();
+        assert!(
+            !silent.cached.stated,
+            "a round that stated no cache figure read as a miss"
         );
     }
 
@@ -1635,8 +1736,8 @@ mod tests {
         let usage: bravebot_aichat::protocol::Usage = BedrockUsage {
             input_tokens: 100,
             output_tokens: 20,
-            cache_read_input_tokens: 0,
-            cache_write_input_tokens: 0,
+            cache_read_input_tokens: Some(0),
+            cache_write_input_tokens: Some(0),
         }
         .into();
         assert_eq!(usage.prompt_tokens, 100);
@@ -1839,7 +1940,7 @@ mod tests {
         assert_eq!(reply.stop_reason.as_deref(), Some("end_turn"));
     }
 
-    /// Every breakpoint carries the lifetime asked for, the tools', the prompt's and the
+    /// Every breakpoint carries the lifetime a person chose, the tools', the prompt's and the
     /// conversation's alike, and each lifetime is its own word, so a request cannot pass by sending
     /// the same one for all.
     #[test]
@@ -1850,7 +1951,7 @@ mod tests {
                 &[Message::system("be helpful"), Message::user("hello")],
                 Some(&tools),
             )
-            .with_cache_ttl(Some(ttl));
+            .with_cache_ttl(bravebot_config::CacheLifetimes::for_setting(Some(ttl)));
             let body = serde_json::to_value(&request).expect("a body");
             let point = serde_json::json!({"type": "default", "ttl": ttl.wire()});
             assert_eq!(
@@ -1865,14 +1966,40 @@ mod tests {
         }
     }
 
-    /// Nothing chosen, nothing sent: the request is the one that went before the setting existed.
+    /// With no lifetime chosen, the tools' and the prompt's breakpoints ask for an hour and the
+    /// conversation's asks for nothing. Rejects an hour on the conversation as well, which raises
+    /// the write rate of every round, and an hour on only one of the two prefix breakpoints.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_default_asks_an_hour_for_the_tools_and_the_prompt_and_nothing_for_the_conversation() {
+        let tools = vec![Tool::function("read_file", "Read a file", json!({}))];
+        let request = request_from(
+            &[Message::system("be helpful"), Message::user("hello")],
+            Some(&tools),
+        )
+        .with_cache_ttl(bravebot_config::CacheLifetimes::for_setting(None));
+        let body = serde_json::to_value(&request).expect("a body");
+        let hour = serde_json::json!({"type": "default", "ttl": "1h"});
+        assert_eq!(
+            body["toolConfig"]["tools"][1]["cachePoint"], hour,
+            "the tools"
+        );
+        assert_eq!(body["system"][1]["cachePoint"], hour, "the prompt");
+        assert_eq!(
+            body["messages"][0]["content"][1]["cachePoint"],
+            serde_json::json!({"type": "default"}),
+            "the end of the conversation"
+        );
+    }
+
+    /// A request whose lifetime was refused states none on any breakpoint.
     #[test]
     fn no_lifetime_is_sent_where_none_was_chosen() {
         let request = request_from(
             &[Message::system("be helpful"), Message::user("hello")],
             None,
         )
-        .with_cache_ttl(None);
+        .with_cache_ttl(bravebot_config::CacheLifetimes::NONE);
         let body = serde_json::to_string(&request).expect("a body");
         assert!(
             body.contains(r#"{"cachePoint":{"type":"default"}}"#),

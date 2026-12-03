@@ -12,7 +12,7 @@
 
 #![forbid(unsafe_code)]
 
-use bravebot_agent::confirm::{printable, shown_argument};
+use bravebot_agent::confirm::{hidden_in, printable, printable_spelled, shown_argument};
 use bravebot_agent::diff::Change;
 use bravebot_i18n::t;
 
@@ -56,6 +56,24 @@ pub fn quarantined(content: &str) -> Vec<String> {
 /// Quarantined content as rows, each behind a margin, and none of it left out.
 fn quarantined_in_full(content: &str) -> Vec<String> {
     content.lines().map(behind_the_margin).collect()
+}
+
+/// What a finished command printed, as rows for a client that draws it under the call: each of
+/// `lines` behind the margin with its control characters pictured, then a sentence saying how many
+/// of the `total` lines are not there, where some are not.
+///
+/// The one function that puts a finished run's output behind the margin for a front end that has
+/// no panel of its own to lay it out in, so the editor's text is the rows the output prompt
+/// ([`output_lines`]) draws for the same bytes. The lines are the agent's, already bounded and
+/// released for a screen; this maps each to a row and subtracts two counts, and makes no decision
+/// from what a line says.
+pub fn printed_rows(lines: &[String], total: usize) -> Vec<String> {
+    let mut rows: Vec<String> = lines.iter().map(|line| behind_the_margin(line)).collect();
+    let left_out = total.saturating_sub(lines.len());
+    if left_out > 0 {
+        rows.push(t!(watching_output_more, count = left_out));
+    }
+    rows
 }
 
 fn behind_the_margin(line: &str) -> String {
@@ -836,16 +854,23 @@ pub struct Hook<'a> {
 }
 
 /// The plugin's name and every word of the argv, each behind the margin and uncut, between the
-/// moment and what a yes does. The plugin wrote the name and the words, so each is pictured and
-/// marked; the moment is the driver's.
+/// moment and what a yes does. The plugin wrote the name and the words, so each is pictured, has
+/// each character that draws as nothing written out, and is marked; the moment is the driver's.
+/// A sentence above the rows says how many characters were written out, and is absent where none
+/// were (PROMPT-13). The approval is over the words as they are.
 pub fn hook_lines(hook: &Hook<'_>) -> Vec<String> {
-    let mut lines = vec![t!(plugin_hook_plugin).to_string()];
-    lines.push(behind_the_margin(hook.plugin));
+    let mut lines = Vec::new();
+    lines.extend(hook_hidden_note(hook));
+    lines.push(t!(plugin_hook_plugin).to_string());
+    lines.push(spelled_behind_the_margin("", hook.plugin));
     lines.push(t!(plugin_hook_moment).to_string());
     lines.push(printable(hook.moment));
     lines.push(t!(plugin_hook_argv).to_string());
     for (number, word) in hook.argv.iter().enumerate() {
-        lines.push(behind_the_margin(&format!("{}. {word}", number + 1)));
+        lines.push(spelled_behind_the_margin(
+            &format!("{}. ", number + 1),
+            word,
+        ));
     }
     lines.push(t!(plugin_hook_explained).to_string());
     lines.push(match hook.records {
@@ -853,6 +878,19 @@ pub fn hook_lines(hook: &Hook<'_>) -> Vec<String> {
         false => t!(plugin_hook_session_only).to_string(),
     });
     lines
+}
+
+/// The sentence over a hook's rows in which some characters of the plugin's name or argv draw as
+/// nothing, or none where none do, in the catalog's words so a front end that draws it carries no
+/// copy of its own (SHARE-001).
+pub fn hook_hidden_note(hook: &Hook<'_>) -> Option<String> {
+    let hidden =
+        hidden_in(std::iter::once(hook.plugin).chain(hook.argv.iter().map(String::as_str)));
+    (hidden > 0).then(|| t!(plugin_hook_hidden_characters, count = hidden))
+}
+
+fn spelled_behind_the_margin(number: &str, word: &str) -> String {
+    format!("{QUARANTINE_BAR} {number}{}", printable_spelled(word))
 }
 
 /// The plan before anything has run.
@@ -921,6 +959,105 @@ mod tests {
         })
         .join("\n");
         assert!(!session_only.contains("hooks-approved"), "{session_only}");
+    }
+
+    /// PROMPT-13, PLUGIN-7: the question in lines writes out each character of the plugin's name and
+    /// argv words that draws as nothing (a bidirectional control, a zero-width character, a tag
+    /// character, with its letter), so none reaches the terminal, and says how many it wrote out. A
+    /// plugin whose words have none has no such sentence.
+    ///
+    /// Rejects: rows drawn through `printable`, which pictures control characters only and leaves
+    /// these to reorder or hide text; a count that leaves out the plugin's name or one of the words;
+    /// and a sentence said for a clean argv.
+    #[test]
+    fn the_hook_question_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them() {
+        let argv = vec![
+            "/bin/echo".to_string(),
+            "a\u{202e}b\u{200b}c\u{e0041}".to_string(),
+        ];
+        let lines = hook_lines(&Hook {
+            plugin: "de\u{200d}mo",
+            moment: "turn-started",
+            argv: &argv,
+            records: true,
+        });
+        let text = lines.join("\n");
+        assert!(
+            !text.contains(['\u{202e}', '\u{200b}', '\u{200d}', '\u{e0041}']),
+            "{text:?}"
+        );
+        for written in ["‹U+202E›", "‹U+200B›", "‹U+E0041 A›", "de‹U+200D›mo"] {
+            assert!(text.contains(written), "{written} in {text:?}");
+        }
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == &format!("{QUARANTINE_BAR} 2. a‹U+202E›b‹U+200B›c‹U+E0041 A›")),
+            "{lines:?}"
+        );
+        let said = t!(plugin_hook_hidden_characters, count = 4usize).to_string();
+        assert!(lines.contains(&said), "{said}\n{lines:?}");
+        // The plugin and argv that the full-screen question's
+        // `both_front_ends_give_the_same_words_and_the_same_count` is asserted to draw. The two
+        // tests carry the same literals, since `bravebot-tui` does not depend on this crate, and
+        // nothing compares the two front ends directly.
+        let shared = [
+            "/bin/echo",
+            "\u{202e}gnirts \u{7}",
+            "a\u{200b}b",
+            "c\u{e0041}d",
+        ]
+        .map(str::to_string);
+        let shared_lines = hook_lines(&Hook {
+            plugin: "de\u{200d}mo",
+            moment: "turn-started",
+            argv: &shared,
+            records: true,
+        });
+        for row in [
+            "de‹U+200D›mo",
+            "1. /bin/echo",
+            "2. ‹U+202E›gnirts \u{2407}",
+            "3. a‹U+200B›b",
+            "4. c‹U+E0041 A›d",
+        ] {
+            assert!(
+                shared_lines
+                    .iter()
+                    .any(|line| line == &format!("{QUARANTINE_BAR} {row}")),
+                "{row} in {shared_lines:?}"
+            );
+        }
+        assert!(shared_lines.contains(&said), "{said}\n{shared_lines:?}");
+        let clean = hook_lines(&Hook {
+            plugin: "demo",
+            moment: "turn-started",
+            argv: &["/bin/echo".to_string(), "a b".to_string()],
+            records: true,
+        });
+        assert_eq!(
+            hook_hidden_note(&Hook {
+                plugin: "demo",
+                moment: "turn-started",
+                argv: &["/bin/echo".to_string(), "a b".to_string()],
+                records: true,
+            }),
+            None
+        );
+        assert!(
+            !clean.iter().any(|line| line
+                .contains(&t!(plugin_hook_hidden_characters, count = 1usize).to_string())),
+            "{clean:?}"
+        );
+        assert_eq!(
+            hook_hidden_note(&Hook {
+                plugin: "demo",
+                moment: "turn-started",
+                argv: &["a\u{200b}".to_string()],
+                records: true,
+            }),
+            Some(t!(plugin_hook_hidden_characters, count = 1usize).to_string())
+        );
     }
 
     /// A call to a server is approved by its alias, its tool and its arguments, so the plain prompt

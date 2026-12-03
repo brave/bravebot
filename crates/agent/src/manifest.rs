@@ -232,10 +232,16 @@ file's contents, read it into a slot and TRANSFORM that slot: the transform is a
 that does see the text. To answer the user, ANSWER a slot a transform produced. Only use \
 FILE_WRITE with contents for a file whose whole body you can write from the task alone.
 
+A slot that FILE_READ fills holds the text that read returned, the whole file unless offset or \
+limit pages it, and FILE_WRITE from_slot can write that slot to any workspace path. So to copy a \
+file, read the whole of it into a slot and write that slot to the new path, with no TRANSFORM \
+between the two. Do not give the copy's body as contents, since you cannot know it.
+
 A transform's answer belongs to the document it was given, and FILE_WRITE from_slot writes it \
-back to that file and to no other. So to rewrite a file, read the whole of that one file into a \
-slot and transform that slot alone. A transform over several slots, or over anything but a whole \
-file, answers for no document: ANSWER can show what it produced, and no write can take it.";
+back to that file and to no other workspace path. So to rewrite a file, read the whole of that one \
+file into a slot and transform that slot alone. A transform over several slots, or over anything \
+but a whole file, answers for no document: ANSWER can show what it produced, and no write can take \
+it.";
 
 /// How the planner is told about one capability.
 ///
@@ -755,6 +761,8 @@ pub fn run_recording<S: Sink, C: Confirmer, R: Reporter>(
 struct Accounting {
     spent: crate::Spent,
     elapsed: crate::timing::Elapsed,
+    /// The backend the planning calls were sent to, set by the client that sent them.
+    answered_by: Option<crate::BackendKind>,
 }
 
 impl Accounting {
@@ -1349,8 +1357,9 @@ fn ask<S: Sink, R: Reporter>(
         if let Some(subscription) = subscription {
             client = client.with_subscription(subscription);
         }
+        accounting.answered_by = Some(client.kind());
         client.complete_streaming(policy, &request, |progress| {
-            reporter.output_tokens(written_before + progress.output_tokens);
+            reporter.output_tokens(written_before.saturating_add(progress.output_tokens));
         })
     };
     let took = asked_at.elapsed();
@@ -1612,6 +1621,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
                     activity
                         .with_changes(done.changes)
                         .with_written(done.written)
+                        .with_texts(done.texts)
                         .done(done.note),
                 );
             }
@@ -1669,6 +1679,8 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
         addressed: None,
         compared_the_model_itself: false,
         model,
+        // The backend both planning calls were sent to, as the client that sent them reported it.
+        backend: accounting.answered_by,
         steps: plan.len(),
         standing_refusals: policy.refusals().to_vec(),
         worked_around: 0,
@@ -1702,6 +1714,8 @@ struct Done {
     changes: Vec<crate::diff::Change>,
     /// What the kernel counted for the diff behind `changes`, where the step wrote a file.
     written: Option<crate::report::Written>,
+    /// The whole old and new text, where `written` is set.
+    texts: Option<crate::report::WrittenText>,
     /// What this step answered the user with, where it was the one that answered.
     answer: Option<Answered>,
 }
@@ -1854,7 +1868,17 @@ fn run_step<S: Sink, C: Confirmer, R: Reporter>(
                 .map_err(|e| e.to_string())?;
             let rendered = policy.render_in_place("list_files", &listing, |l| l.files.join("\n"));
             let note = policy.render_in_place("list_files", &listing, |l| {
-                crate::tools::tally(l.files.len(), "file", "files")
+                // Said on the line the person reads, since a slot holds no sentence of its own: a
+                // listing the clock stopped is the head of the walk and not the whole tree (LIST-4).
+                let incomplete = if l.timed_out {
+                    "; ran out of time, so the list is incomplete"
+                } else {
+                    ""
+                };
+                format!(
+                    "{}{incomplete}",
+                    crate::tools::tally(l.files.len(), "file", "files")
+                )
             });
             Ok((rendered, note, directory))
         }),
@@ -2501,14 +2525,15 @@ fn write<S: Sink, C: Confirmer>(
     // The pre-image and the version it was read at, taken together, exactly as a turn's write
     // takes them: prior bytes a sibling effect left untrusted cannot answer for a credential in
     // this body, and the approval minted below is spent only on the version shown here.
-    let (existing, pre_image, other_encoding, replaces, approved_at) =
-        policy.capture_files(|policy, capture| {
+    let (existing, pre_image, other_encoding, old_was_text, replaces, approved_at) = policy
+        .capture_files(|policy, capture| {
             let key = workspace.trust_key(&path);
             let peeks = workspace.peek_labelled_for_write(policy, &path);
             (
                 peeks.0,
                 peeks.1,
                 peeks.2,
+                peeks.3,
                 workspace.names_a_file(&path),
                 capture.stamp_of(&key),
             )
@@ -2575,11 +2600,13 @@ fn write<S: Sink, C: Confirmer>(
         "write_file",
         intent,
         &replaced,
+        &old_was_text,
         &body,
         replaced_age,
         &landed,
     );
 
+    let mut person_asked = false;
     if crate::tools::write_needs_approval(policy, workspace, &path, body_label, Destination::Named)
         || !to_approve.is_empty()
     {
@@ -2612,11 +2639,13 @@ fn write<S: Sink, C: Confirmer>(
         };
         // Read as the question is put, exactly as a turn's write reads it.
         let mode = permission_mode.get();
-        let answer = confirmer.confirm_write(&request);
-        policy.record_answer(
+        let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
+        let answered_by = crate::confirm::answered_by(who, || {
             mode.answers_a_write_unasked(!request.credentials.is_empty(), request.protected)
-                .then(|| mode.name()),
-        );
+                .then(|| mode.name())
+        });
+        person_asked = answered_by.is_none();
+        policy.record_answer(answered_by);
         if !answer.approved() {
             policy.refuse_unapproved_write(&format!("step {}: write_file", index + 1));
             return Err(format!("the user did not approve writing {path}"));
@@ -2630,21 +2659,34 @@ fn write<S: Sink, C: Confirmer>(
             policy,
             &Labelled::trusted(path.clone()),
             &body,
-            Some(approved_at),
+            Some(crate::workspace::Prepared::new(approved_at, person_asked)),
             Some(&reach),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            match e {
+                crate::workspace::WorkspaceError::Stale { .. } => {
+                    policy.refuse_stale_write(&format!("step {}: write_file", index + 1), true)
+                }
+                crate::workspace::WorkspaceError::StaleUnasked { .. } => {
+                    policy.refuse_stale_write(&format!("step {}: write_file", index + 1), false)
+                }
+                _ => {}
+            }
+            e.to_string()
+        })?;
 
     let crate::tools::Reviewed {
         note,
         changes,
         written,
+        texts,
         ..
     } = reviewed;
     Ok(Done {
         note: crate::tools::carried_note(note, &scanned),
         changes,
         written,
+        texts,
         ..Done::default()
     })
 }
@@ -3171,8 +3213,17 @@ mod tests {
         /// Runs a planned write over `a.txt`, which nobody vouched for, with a person who says
         /// yes. Returns what the file holds afterwards and the step's error, if it had one.
         fn write_step(starts_a_program: bool) -> (String, Option<String>) {
-            let (kept, _other, error) = planned_write(
-                &format!("bravebot-manifest-write-{starts_a_program}"),
+            write_step_under(crate::PermissionMode::Ask, starts_a_program)
+        }
+
+        /// [`write_step`] in `mode`, which decides whether the person who says yes was asked.
+        fn write_step_under(
+            mode: crate::PermissionMode,
+            starts_a_program: bool,
+        ) -> (String, Option<String>) {
+            let (kept, _other, error) = planned_write_under(
+                &format!("bravebot-manifest-write-{starts_a_program}-{mode:?}"),
+                mode,
                 starts_a_program,
                 None,
             );
@@ -3182,8 +3233,24 @@ mod tests {
         /// [`write_step`] where `a.txt` and `other.txt` both exist and `when_asked`, given the
         /// directory, changes the files while the person is asked. Returns what `a.txt` holds, what
         /// `other.txt` holds and the step's error, if it had one.
+        #[cfg(unix)]
         fn planned_write(
             name: &str,
+            starts_a_program: bool,
+            when_asked: Option<fn(&std::path::Path)>,
+        ) -> (String, String, Option<String>) {
+            planned_write_under(
+                name,
+                crate::PermissionMode::Ask,
+                starts_a_program,
+                when_asked,
+            )
+        }
+
+        /// [`planned_write`] with the run in `mode`.
+        fn planned_write_under(
+            name: &str,
+            mode: crate::PermissionMode,
             starts_a_program: bool,
             when_asked: Option<fn(&std::path::Path)>,
         ) -> (String, String, Option<String>) {
@@ -3238,7 +3305,7 @@ mod tests {
                 crate::findings::Recording::default(),
                 &SlotStore::new(),
                 &mut person,
-                &crate::LiveMode::new(crate::PermissionMode::Ask),
+                &crate::LiveMode::new(mode),
                 0,
                 &plan.steps()[0],
             );
@@ -3261,6 +3328,23 @@ mod tests {
                 error.is_some_and(|error| error.contains("may have changed")),
                 "the step did not say the yes was voided"
             );
+        }
+
+        /// TRUST-4 at a planned write the mode answers: nobody was shown a preview, so a `run` line
+        /// a delegate started beside the run, between the stamp and the write, does not void it.
+        /// Rejects a step that compares the whole stamp whatever answered, which refuses the write
+        /// after "the user was being asked" although nobody was. Bypass and accept-edits both answer
+        /// this write.
+        #[test]
+        fn a_run_that_started_while_the_mode_answered_a_planned_write_does_not_void_it() {
+            for mode in [
+                crate::PermissionMode::Bypass,
+                crate::PermissionMode::AcceptEdits,
+            ] {
+                let (kept, error) = write_step_under(mode, true);
+                assert_eq!(error, None, "{mode:?}");
+                assert_eq!(kept, "replaced\n", "{mode:?}: the unasked step was refused");
+            }
         }
 
         /// TRUST-10 at a planned write: a link put at the destination while the person was asked
@@ -3374,6 +3458,12 @@ mod tests {
             decoy: &Manifest,
         ) -> String {
             let workspace = Workspace::new(root).expect("workspace");
+            note_in(&workspace, run, decoy)
+        }
+
+        /// [`note_under_the_lock_of`] over a workspace the caller built.
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn note_in(workspace: &Workspace, run: &Manifest, decoy: &Manifest) -> String {
             let config = Config::from_lookup(|key| {
                 match key {
                     bravebot_config::env_var::SIGNING_KEY => Some("test-signing-key"),
@@ -3401,7 +3491,7 @@ mod tests {
                 &egress,
                 None,
                 &mut policy,
-                &workspace,
+                workspace,
                 crate::findings::Recording::default(),
                 &mut SlotStore::new(),
                 &mut chat,
@@ -3472,6 +3562,33 @@ mod tests {
             let note = note_under_the_lock_of(&root, &listing("x", "*.rs"), &listing("y", "*.md"));
             let _ = std::fs::remove_dir_all(&root);
             assert_eq!(note, "2 files");
+        }
+
+        /// LIST-4: a list step whose walk ran out of time says on its line that the list is
+        /// incomplete, as the planner is told everywhere else. The regression it rejects: a plan
+        /// step that returns the head of a timed out walk with nothing to say so, which the person
+        /// reads as the whole directory.
+        #[test]
+        fn a_listing_step_that_ran_out_of_time_says_the_list_is_incomplete() {
+            let root = scratch("bravebot-manifest-list-clock");
+            std::fs::write(root.join("a.txt"), "a\n").unwrap();
+            std::fs::write(root.join("b.txt"), "b\n").unwrap();
+            let step = adopted(Draft::new(vec![
+                DraftStep::new("list_files")
+                    .with_text("directory", ".")
+                    .with_text("pattern", "")
+                    .with_text("out_slot", "files"),
+            ]));
+            let finished = Workspace::new(&root).unwrap();
+            let stopped = Workspace::new(&root).unwrap();
+            stopped.stop_listings_after(1);
+
+            let whole = note_in(&finished, &step, &step);
+            let cut = note_in(&stopped, &step, &step);
+            std::fs::remove_dir_all(&root).unwrap();
+
+            assert_eq!(whole, "2 files");
+            assert_eq!(cut, "1 file; ran out of time, so the list is incomplete");
         }
 
         /// Rejects a search that takes its pattern, directory or include from the step. The lock

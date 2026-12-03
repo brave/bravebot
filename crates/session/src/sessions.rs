@@ -136,15 +136,33 @@ pub struct Split {
     /// Of [`Split::read`], the tokens the service served out of its prompt cache and the tokens it
     /// wrote into the cache. The cache hit rate of the session is `cache.read_tokens / read`.
     ///
-    /// Zero for a charge whose service stated no cache figure, which reads the same as a charge
-    /// whose cache missed ([`bravebot_aichat::protocol::Cached`]). Left out of the record while
-    /// both are zero, and zero for a record written before it was kept.
-    #[serde(default, skip_serializing_if = "no_cache_figure")]
+    /// Zero for a charge whose service stated no cache figure, and zero with
+    /// [`Cached::stated`](bravebot_aichat::protocol::Cached::stated) set for one whose cache missed.
+    /// Written whenever a charge of the session stated a figure, zeros included, and left out of
+    /// the record where none did, so a record without it is a service that stated nothing or a
+    /// record written before it was kept. A block read back is stated, so a resume keeps writing it.
+    #[serde(
+        default,
+        skip_serializing_if = "no_cache_figure",
+        deserialize_with = "cache_figures_kept"
+    )]
     pub cache: Cached,
 }
 
 fn no_cache_figure(cache: &Cached) -> bool {
-    !cache.any()
+    !cache.stated
+}
+
+/// The cache figures a record holds, which were written because a reply stated them.
+fn cache_figures_kept<'de, D>(deserializer: D) -> Result<Cached, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let kept = Cached::deserialize(deserializer)?;
+    Ok(Cached {
+        stated: true,
+        ..kept
+    })
 }
 
 impl Split {
@@ -352,6 +370,43 @@ impl Front {
     }
 }
 
+/// The device and inode of one directory the session added, under the name it was added by.
+///
+/// The person's own earlier `/add-dir`, read back: never content from a file or a model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredIdentity {
+    /// The name in [`Record::directories`] this is the identity of.
+    pub directory: String,
+    pub device: u64,
+    pub inode: u64,
+}
+
+/// An added directory as a record holds it: the name and the device and inode it had, which is
+/// None for a record written before these were kept and on a platform that reads none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordedDirectory<'a> {
+    pub name: &'a str,
+    pub identity: Option<(u64, u64)>,
+}
+
+impl RecordedDirectory<'_> {
+    /// Whether the name still leads to the directory the record holds, by the comparison
+    /// [`Workspace::reopen_directory`] makes: false for a name that is gone, that is now a link or
+    /// a file, that leads to another directory, or that has no recorded identity where this
+    /// platform reads one.
+    pub fn leads_there(&self) -> bool {
+        self.found().is_some()
+    }
+
+    /// The directory the name leads to now, where it is the one the record holds, as one reading
+    /// of the name. A client that opens the directories itself keeps this, so what it holds is
+    /// the identity the record vouched for and not whatever the name leads to later.
+    pub fn found(&self) -> Option<bravebot_agent::ScratchDirectory> {
+        bravebot_agent::ScratchDirectory::observed(PathBuf::from(self.name))
+            .filter(|found| found.stands_as_recorded(self.identity))
+    }
+}
+
 /// A session as it is written down.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Record {
@@ -414,6 +469,15 @@ pub struct Record {
     /// server.
     #[serde(default)]
     pub model: Option<String>,
+    /// Which backend answered the last turn that reached one, as the word of
+    /// [`bravebot_agent::BackendKind::as_str`]: a closed set this program chooses from the backend
+    /// it sent the request to, never a word the service wrote.
+    ///
+    /// `None` for a record written before this was kept, or one whose turns never reached a
+    /// server. A reader takes the word through [`bravebot_agent::BackendKind::named`], so a word
+    /// that names no backend reads as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
     /// The reasoning effort the last turn was sent with, as the word of [`Effort::as_str`].
     ///
     /// The level in force when the turn ran, which is nothing where the model reads none. Kept as
@@ -497,6 +561,17 @@ pub struct Record {
     /// resumes with the rules it recorded and nothing open, exactly as it did before.
     #[serde(default)]
     pub directories: Vec<String>,
+    /// The device and inode each of `directories` had when the session wrote this record, so a
+    /// resume reopens a name only where it still leads to that directory (SANDBOX-18).
+    ///
+    /// Beside `directories` and not in place of it, so a reader that wants the names reads them as
+    /// it did. A name with no entry here has no recorded identity: a record written before these
+    /// were kept, or a platform that reads none, as Windows does.
+    ///
+    /// Empty for a record written before this was kept, which restores no directory on a platform
+    /// that reads an identity (see [`Record::reopen_added_directories`]).
+    #[serde(default)]
+    pub directory_identities: Vec<StoredIdentity>,
     /// Which build wrote this record: the version, the commit, and whether the tree was
     /// modified, as the front end that wrote it stamps itself.
     ///
@@ -912,16 +987,56 @@ pub fn failure_reason_with_model(
     cut_off: Option<&bravebot_aichat::CutOff>,
     model: Option<&str>,
 ) -> String {
+    t!(
+        session_error,
+        problem = failure_words(diagnosis, cut_off, model, Joined::Sentences)
+    )
+}
+
+/// How the steps a failure line names are joined to what happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joined {
+    /// Each step a sentence of its own, as the terminal says it.
+    Sentences,
+    /// Each step after a semicolon, so the line is one sentence, as the desktop window's error card
+    /// says a failure.
+    OneSentence,
+}
+
+impl Joined {
+    fn next(self, what: String, next: &str) -> String {
+        match self {
+            Self::Sentences => t!(failure_with_next, what = what, next = next),
+            Self::OneSentence => {
+                let mut chars = next.chars();
+                let next = match chars.next() {
+                    Some(first) => format!("{}{}", first.to_lowercase(), chars.as_str()),
+                    None => String::new(),
+                };
+                t!(failure_with_next_in_one, what = what, next = next)
+            }
+        }
+    }
+}
+
+/// The words of [`failure_reason_with_model`] without the `error:` the terminal puts before them,
+/// for a front end that marks a failure in its own way, with the steps joined as `joined` says. The
+/// desktop bridge sends them to the window as one sentence
+/// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)), so both say one failure in the same
+/// words.
+pub fn failure_words(
+    diagnosis: bravebot_agent::Diagnosis,
+    cut_off: Option<&bravebot_aichat::CutOff>,
+    model: Option<&str>,
+    joined: Joined,
+) -> String {
     use bravebot_agent::Category;
     // A failure of a ChatGPT account is said in the sentence of its own step (CHATGPT-8), with the
     // status of a refusal that came with one after it, as the one-shot run says it: from the one
     // function both call. No count of tries follows, since the sentence says what to do and the
     // category beside it says only what class the failure was.
     if let Some(account) = diagnosis.account {
-        return t!(
-            session_error,
-            problem = bravebot_agent::chatgpt::told_of_failure(account)
-        );
+        return bravebot_agent::chatgpt::told_of_failure(account);
     }
     let what: std::borrow::Cow<'_, str> = match diagnosis.category {
         Category::Unauthorized => t!(failure_unauthorized).into(),
@@ -937,7 +1052,10 @@ pub fn failure_reason_with_model(
         },
         Category::Unavailable => t!(failure_unavailable).into(),
         Category::Refused => t!(failure_refused).into(),
-        Category::Transport => t!(failure_transport).into(),
+        Category::Transport => transport_words(diagnosis),
+        // A reply that began and then went quiet past the gap says the gap, as a transport
+        // failure does, since the gap and its setting are what a person can change (BACKEND-37).
+        Category::Incomplete if went_quiet_past_the_gap(diagnosis) => transport_words(diagnosis),
         Category::Incomplete => t!(failure_incomplete).into(),
         Category::Undecodable => t!(failure_undecodable).into(),
         Category::Unrecognised => t!(failure_unrecognised).into(),
@@ -997,11 +1115,7 @@ pub fn failure_reason_with_model(
         diagnosis.category,
         Category::Refused | Category::Unrecognised
     ) {
-        said = t!(
-            failure_with_next,
-            what = said,
-            next = t!(failure_refused_next)
-        );
+        said = joined.next(said, t!(failure_refused_next));
     }
     // A rate limit ends with the settings that lengthen the wait or move the turn to another model.
     // Which of the three sentences is chosen by where the backend that sent the request lets a person
@@ -1022,7 +1136,31 @@ pub fn failure_reason_with_model(
             }
             _ => t!(failure_rate_limited_next),
         };
-        said = t!(failure_with_next, what = said, next = next);
+        said = joined.next(said, next);
+    }
+    // A transport failure ends with the settings that change it, chosen by which part of the
+    // request it ended (a kind of error the transport raised) and by where the backend lets a
+    // person state them, both facts the driver set. Nothing the service wrote is in any of them
+    // (BACKEND-37). A backend with no place for the figures, and a reply that did not begin, which
+    // no setting lengthens, name none.
+    if (diagnosis.category == Category::Transport || went_quiet_past_the_gap(diagnosis))
+        && let Some(next) = transport_next(diagnosis)
+    {
+        said = joined.next(said, next);
+    }
+    // Then that a new message continues the turn, since what it did stays in the conversation and
+    // nothing carries it on (TURN-13). The prompt is in the conversation before the turn sends a
+    // request that can fail this way (`push_from` in `bravebot_agent::turn::one_turn` comes before
+    // the first round, and a summary made inside the turn comes after it), and a summary asked for
+    // with `/compact` is not a turn and is not said with this line, so a transport failure always
+    // leaves something to continue from.
+    if diagnosis.category == Category::Transport {
+        said = joined.next(said, t!(failure_transport_continue));
+    }
+    // A reply that reached its output limit ends with what to do about it: ask for less in one
+    // reply, or raise the limit where the setting is kept (BACKEND-37). Chosen by the category.
+    if diagnosis.category == Category::TooLong {
+        said = joined.next(said, t!(failure_too_long_next));
     }
     // After the status and the count, so a refused credential says what was refused first and
     // what to do about it last. The commands are this program's own words, chosen by the category
@@ -1034,9 +1172,53 @@ pub fn failure_reason_with_model(
         } else {
             t!(failure_unauthorized_next).into()
         };
-        said = t!(failure_with_next, what = said, next = next);
+        said = joined.next(said, &next);
     }
-    t!(session_error, problem = said)
+    said
+}
+
+/// Whether an incomplete reply ended because it went quiet past the gap, with the gap in force
+/// known. The cause is the kind of error the transport raised and the gap is the person's setting
+/// or the default, so nothing the service wrote decides it.
+pub fn went_quiet_past_the_gap(diagnosis: bravebot_agent::Diagnosis) -> bool {
+    diagnosis.category == bravebot_agent::Category::Incomplete
+        && diagnosis.cause == Some(bravebot_agent::outcome::TransportCause::IdleGap)
+        && diagnosis.idle_gap.is_some()
+}
+
+/// The sentence for a transport failure: which part of the request it ended, with the gap in force
+/// where the reply went quiet past it. See [`failure_reason_with_model`].
+fn transport_words(diagnosis: bravebot_agent::Diagnosis) -> std::borrow::Cow<'static, str> {
+    use bravebot_agent::outcome::{Span, TransportCause, span_of};
+    match (diagnosis.cause, diagnosis.idle_gap) {
+        (Some(TransportCause::Connection), _) => t!(failure_transport_connection).into(),
+        (Some(TransportCause::Begin), _) => t!(failure_transport_begin).into(),
+        (Some(TransportCause::IdleGap), Some(gap)) => match span_of(gap) {
+            Span::Milliseconds(milliseconds) => t!(
+                failure_transport_idle_milliseconds,
+                milliseconds = milliseconds
+            )
+            .into(),
+            Span::Seconds(seconds) => t!(failure_transport_idle_seconds, seconds = seconds).into(),
+            Span::Minutes(minutes) => t!(failure_transport_idle_minutes, minutes = minutes).into(),
+        },
+        _ => t!(failure_transport).into(),
+    }
+}
+
+/// The settings that change a transport failure, where the backend that sent the request has a
+/// place for them, as [`bravebot_agent::Diagnosis::transport_remedy`] chooses them for the
+/// planner's note too. See [`failure_reason_with_model`].
+fn transport_next(diagnosis: bravebot_agent::Diagnosis) -> Option<&'static str> {
+    use bravebot_agent::outcome::Remedy;
+    Some(match diagnosis.transport_remedy()? {
+        Remedy::EntryWindowOrRetries => t!(failure_transport_connection_entry_next),
+        Remedy::EntryGapOrRetries => t!(failure_transport_idle_entry_next),
+        Remedy::EntryGap => t!(failure_transport_idle_entry_gap_next),
+        Remedy::VariableRetries => t!(failure_transport_connection_variable_next),
+        Remedy::VariableGapOrRetries => t!(failure_transport_idle_variable_next),
+        Remedy::VariableGap => t!(failure_transport_idle_variable_gap_next),
+    })
 }
 
 /// The sentence for a reply that spent its ceiling, naming the ceiling where it is known and what
@@ -1470,6 +1652,10 @@ impl StoredRewind {
                             (was, true)
                         }
                         true => (Before::NotKept, false),
+                        // A path that climbs lands on a file whose trust the spelling does not
+                        // name, so what it held is not put back (TRUST-2). A turn records the
+                        // path a write resolved to and never one with a `..`.
+                        false if climbs(&path) => (Before::NotKept, false),
                         false => (was, false),
                     };
                     Backup {
@@ -1512,6 +1698,13 @@ fn may_record_kept(state: Option<&Path>, path: &Path, held: &[u8]) -> bool {
             bravebot_agent::recall::fact::Fact::parse("", text).label
                 == bravebot_core::label::Confidentiality::Public
         })
+}
+
+/// Whether `path` has a `..` component, so that the file it names is not the one its spelling
+/// reads as.
+fn climbs(path: &Path) -> bool {
+    path.components()
+        .any(|step| matches!(step, std::path::Component::ParentDir))
 }
 
 /// Whether `path` is in the person's fact or rule stores under `state`, or is `<state>/AGENTS.md`:
@@ -1847,6 +2040,9 @@ pub fn record_manifest_run(
         .map(|timing| BTreeMap::from([(1, timing)]))
         .unwrap_or_default();
     let mut handle = Handle::begin(project, front, build);
+    if let Some(service) = outcome.as_ref().ok().and_then(|o| o.backend) {
+        handle.set_service(service);
+    }
     handle.save(
         prompt,
         Standing {
@@ -2087,6 +2283,14 @@ impl Record {
     /// renamed: the rules still mean the same files. A rule outside the project is recorded in
     /// full and comes back as it was written.
     ///
+    /// A rule beneath an added directory that a resume will not reopen is not restored: the name
+    /// was moved, is gone, now leads to another directory, or the record holds no identity for it
+    /// ([`RecordedDirectory::leads_there`], the comparison [`Record::reopen_added_directories`]
+    /// makes). It would vouch for files nothing can open, and for whatever the name leads to if it
+    /// were added again later (TRUST-9, SANDBOX-18). A rule that distrusts a path stays, and so
+    /// does every rule when the project root is at or beneath the directory, since those are the
+    /// project's own.
+    ///
     /// None where the sitting had bypass on: the flag answered for it, and a map that outlives the
     /// flag would be a standing trust no person gave (MODE-4, TRUST-6).
     pub fn trust_map(&self, root: impl AsRef<std::path::Path>) -> Option<TrustStore> {
@@ -2095,6 +2299,12 @@ impl Record {
         }
         let rules = self.trust.as_ref()?;
         let mut trust = restored_rules(root.as_ref(), rules);
+        for recorded in self.restorable_directories() {
+            if !recorded.leads_there() && !root.as_ref().starts_with(recorded.name) {
+                trust
+                    .withdraw_beneath(&bravebot_agent::workspace::key_of(Path::new(recorded.name)));
+            }
+        }
         trust.restore_confined_lines(self.confined_lines_in.as_deref());
         Some(trust)
     }
@@ -2171,15 +2381,26 @@ impl Record {
     pub fn reopen_added_directories(&self, workspace: &mut Workspace) -> Vec<String> {
         self.restorable_directories()
             .iter()
-            .filter_map(|directory| match workspace.add_directory(directory) {
-                Ok(_) => None,
-                Err(error) => Some(t!(
-                    session_reopen_failed,
-                    directory = directory,
-                    problem = error
-                )),
+            .filter_map(|recorded| {
+                match workspace.reopen_directory(recorded.name, recorded.identity) {
+                    Ok(_) => None,
+                    Err(error) => Some(t!(
+                        session_reopen_failed,
+                        directory = recorded.name,
+                        problem = error
+                    )),
+                }
             })
             .collect()
+    }
+
+    /// The device and inode the record holds for the added directory `name`, or None where it
+    /// holds none (an older record, or a platform that reads no identity).
+    pub fn recorded_identity(&self, name: &str) -> Option<(u64, u64)> {
+        self.directory_identities
+            .iter()
+            .find(|stored| stored.directory == name)
+            .map(|stored| (stored.device, stored.inode))
     }
 
     /// The added directories a resume gives back: none where the sitting had bypass on.
@@ -2187,10 +2408,21 @@ impl Record {
     /// The rule that vouched for them is not restored (see [`Record::trust_map`]), and a
     /// directory opened with none refuses every path under it. Every client takes the list from
     /// here, so the rule is written once.
-    pub fn restorable_directories(&self) -> &[String] {
+    ///
+    /// Each carries the identity the record holds for it, so a client that opens them itself
+    /// (the desktop) keeps only the ones [`RecordedDirectory::leads_there`] and the terminal's
+    /// [`Record::reopen_added_directories`] refuses the same ones (SANDBOX-18).
+    pub fn restorable_directories(&self) -> Vec<RecordedDirectory<'_>> {
         match self.trust_answered_by_mode {
-            true => &[],
-            false => &self.directories,
+            true => Vec::new(),
+            false => self
+                .directories
+                .iter()
+                .map(|name| RecordedDirectory {
+                    name,
+                    identity: self.recorded_identity(name),
+                })
+                .collect(),
         }
     }
 
@@ -2283,9 +2515,10 @@ pub fn charge_failed_turn(
     if spent.tokens == 0 {
         return false;
     }
-    *tokens += spent.tokens;
+    *tokens = tokens.saturating_add(spent.tokens);
     split.add(Split::of_spent(spent));
-    *spend.entry(turn).or_insert(0) += spent.tokens;
+    let row = spend.entry(turn).or_insert(0);
+    *row = row.saturating_add(spent.tokens);
     let timing = timing.entry(turn).or_default();
     timing.wall_ms += u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
     timing.add_measured(spent.timing);
@@ -2315,7 +2548,11 @@ pub struct Standing<'a> {
     pub asides: &'a [Aside],
     pub trust: &'a TrustStore,
     pub programs: &'a TrustedPrograms,
-    pub directories: &'a [PathBuf],
+    /// The directories added with `/add-dir`, each as the directory it was when the session
+    /// recorded it, which the record keeps by device and inode (SANDBOX-18). A workspace's
+    /// [`Workspace::added_session_directories`] gives them; a client that keeps names itself reads
+    /// each with `ScratchDirectory::observed`.
+    pub directories: &'a [bravebot_agent::ScratchDirectory],
     /// What a manifest run produced. `None` for a turn session, which is every session the
     /// interactive interface writes.
     pub manifest: Option<&'a StoredManifest>,
@@ -2438,6 +2675,8 @@ pub struct Handle {
     skill_mode: Option<String>,
     /// The level the last turn was sent with, for the record to carry.
     effort: Option<Effort>,
+    /// The backend that answered the last turn that reached one, for the record to carry.
+    service: Option<bravebot_agent::BackendKind>,
     /// What the session's file tools reached as of the last save that gave it, written again by a
     /// save that gives none (INSTR-14, INSTR-16).
     touched: bravebot_agent::workspace::TouchedRecord,
@@ -2623,6 +2862,7 @@ impl Handle {
             agent: None,
             skill_mode: None,
             effort: None,
+            service: None,
             touched: bravebot_agent::workspace::TouchedRecord::default(),
             references: Vec::new(),
             wrote: false,
@@ -2700,6 +2940,10 @@ impl Handle {
             agent: record.agent.clone(),
             skill_mode: record.skill_mode.clone(),
             effort: record.effort.as_deref().and_then(Effort::named),
+            service: record
+                .service
+                .as_deref()
+                .and_then(bravebot_agent::BackendKind::named),
             touched: record.touched.clone(),
             references: read_references(&record.references),
             // The record it came from is the one being written back to.
@@ -2886,6 +3130,17 @@ impl Handle {
         self.effort
     }
 
+    /// Record which backend answered the turn just finished. Written with the next save, and kept
+    /// by a resume until a turn that reaches a backend replaces it, as the model is.
+    pub fn set_service(&mut self, service: bravebot_agent::BackendKind) {
+        self.service = Some(service);
+    }
+
+    /// The backend the next save names, or `None` where no turn has reached one.
+    pub fn service(&self) -> Option<bravebot_agent::BackendKind> {
+        self.service
+    }
+
     /// Record what the session's file tools have reached, for the next save to write when it
     /// gives none of its own (INSTR-14, INSTR-16).
     pub fn set_touched(&mut self, touched: bravebot_agent::workspace::TouchedRecord) {
@@ -3039,10 +3294,7 @@ impl Handle {
             return;
         };
         // Beside and renamed, as `save` does, so an interrupted rename leaves the record it had.
-        let temporary = directory.join(format!("{}.tmp", self.id));
-        if bravebot_agent::home::write_file(&temporary, &body).is_ok()
-            && std::fs::rename(&temporary, path).is_ok()
-        {
+        if replace_record(&directory, &self.id, &path, &body).is_ok() {
             self.revision = record.revision;
         }
     }
@@ -3110,6 +3362,7 @@ impl Handle {
             tokens: standing.tokens,
             split: standing.split,
             model: standing.model.map(str::to_string),
+            service: self.service.map(|kind| kind.as_str().to_string()),
             effort: self.effort.map(|level| level.as_str().to_string()),
             spend: standing.spend.clone(),
             timing: standing.timing.clone(),
@@ -3124,7 +3377,18 @@ impl Handle {
             directories: standing
                 .directories
                 .iter()
-                .map(|d| d.display().to_string())
+                .map(|d| d.path().display().to_string())
+                .collect(),
+            directory_identities: standing
+                .directories
+                .iter()
+                .filter_map(|d| {
+                    d.identity().map(|(device, inode)| StoredIdentity {
+                        directory: d.path().display().to_string(),
+                        device,
+                        inode,
+                    })
+                })
                 .collect(),
             build: Some(self.build.clone()),
             front: Some(self.front.recorded().to_string()),
@@ -3184,9 +3448,7 @@ impl Handle {
 
         // Written beside and renamed, so a session killed mid-write leaves the last good record
         // rather than half of a new one.
-        let temporary = directory.join(format!("{}.tmp", self.id));
-        let written = bravebot_agent::home::write_file(&temporary, &body).is_ok()
-            && std::fs::rename(&temporary, path).is_ok();
+        let written = replace_record(directory, &self.id, &path, &body).is_ok();
         if written {
             self.wrote = true;
             self.revision = record.revision;
@@ -3227,9 +3489,10 @@ impl Handle {
             ));
         }
         record.turns = number;
-        record.tokens += next.tokens;
+        record.tokens = record.tokens.saturating_add(next.tokens);
         record.split.add(next.split);
-        *record.spend.entry(number).or_insert(0) += next.tokens;
+        let row = record.spend.entry(number).or_insert(0);
+        *row = row.saturating_add(next.tokens);
         record.timing.insert(number, next.timing);
         record.model = Some(next.model.to_string());
         record.conversation = next.conversation.clone();
@@ -3250,6 +3513,7 @@ impl Handle {
         record.agent = self.agent.clone();
         record.skill_mode = self.skill_mode.clone();
         record.effort = self.effort.map(|level| level.as_str().to_string());
+        record.service = self.service.map(|kind| kind.as_str().to_string());
         record.touched = self.touched.clone();
         // The handle holds every note typed on this session, including ones added after the record
         // this continuation was read from.
@@ -3621,6 +3885,38 @@ pub fn is_a_session_name(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Replace the record `path` of the session `id` with `body`, through a temporary file beside it.
+///
+/// The temporary file is made by [`bravebot_agent::home::replace_through`] for the stem `<id>`: it
+/// is created exclusively, readable only by this user, under `<id>.<32 hex digits>.tmp`, and
+/// removed when the write or the rename fails. A link another process planted at a name it could
+/// guess is therefore not written through. [`temporary_owner`] recognises the name, so a delete
+/// and the retention sweep find a temporary an interrupted write left.
+fn replace_record(directory: &Path, id: &str, path: &Path, body: &[u8]) -> std::io::Result<()> {
+    bravebot_agent::home::replace_through(&directory.join(id), path, body)
+}
+
+/// The session id a file `name` in a project's directory is the temporary file of, where it is one.
+///
+/// A temporary file is `<id>.<32 lowercase hex digits>.tmp`, or `<id>.tmp` as builds before the
+/// name carried a random part wrote it. An id is letters, digits, `-` and `_`, so the last `.`
+/// before `.tmp` ends the id. The name is all this reads.
+fn temporary_owner(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(".tmp")?;
+    let id = match stem.rsplit_once('.') {
+        Some((id, random))
+            if random.len() == 32
+                && random
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            id
+        }
+        _ => stem,
+    };
+    is_a_session_name(id).then_some(id)
+}
+
 /// Why a stored session was not renamed.
 #[derive(Debug)]
 pub enum Renaming {
@@ -3664,9 +3960,7 @@ pub(crate) fn rename_in(directory: &Path, id: &str, name: &str) -> Result<String
     let body = serde_json::to_vec_pretty(&record)
         .map_err(|error| Renaming::Failed(std::io::Error::other(error)))?;
     // Beside and renamed, as a save does, so an interrupted rename leaves the record it had.
-    let temporary = directory.join(format!("{id}.tmp"));
-    bravebot_agent::home::write_file(&temporary, &body).map_err(Renaming::Failed)?;
-    std::fs::rename(&temporary, &path).map_err(Renaming::Failed)?;
+    replace_record(directory, id, &path, &body).map_err(Renaming::Failed)?;
     Ok(title)
 }
 
@@ -3697,7 +3991,6 @@ pub(crate) fn delete_in(directory: &Path, id: &str) -> Result<(), Deletion> {
         directory.join(format!("{id}.audit.jsonl")),
         directory.join(format!("{id}.{}", crate::search::INDEX_EXTENSION)),
         vectors.clone(),
-        directory.join(format!("{id}.tmp")),
     ] {
         let removed = if beside == vectors {
             crate::vectors::remove(&beside)
@@ -3710,8 +4003,29 @@ pub(crate) fn delete_in(directory: &Path, id: &str) -> Result<(), Deletion> {
             Err(error) => return Err(Deletion::Failed(error)),
         }
     }
+    remove_temporaries(directory, id)?;
     remove_lock(directory, id);
     std::fs::remove_file(&record).map_err(Deletion::Failed)
+}
+
+/// Remove every temporary file of the session `id` in `directory`, whichever name it was written
+/// under ([`temporary_owner`]). A link is removed as a link and never followed.
+fn remove_temporaries(directory: &Path, id: &str) -> Result<(), Deletion> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_str().and_then(temporary_owner) != Some(id) {
+            continue;
+        }
+        match std::fs::remove_file(entry.path()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(Deletion::Failed(error)),
+        }
+    }
+    Ok(())
 }
 
 /// Remove the lock beside the record `id` of `directory`, unless a process holds it.
@@ -3799,7 +4113,7 @@ fn remove_project_records_unwritten_since(
             }
         } else if let Some(id) = name
             .strip_suffix(".audit.jsonl")
-            .or_else(|| name.strip_suffix(".tmp"))
+            .or_else(|| temporary_owner(name))
             .or_else(|| name.strip_suffix(&format!(".{}", crate::vectors::EXTENSION)))
         {
             let no_record = std::fs::symlink_metadata(directory.join(format!("{id}.json")))
@@ -3935,7 +4249,9 @@ pub fn audit_of(project: &Path, id: &str) -> BTreeMap<usize, Vec<crate::audit::T
 /// The reading answer, which is what the list and the resume picker want: an incognito session can
 /// still show and reopen the sessions that came before it. What it will not do is add to them.
 pub fn project_directory(project: &Path) -> Option<PathBuf> {
-    Some(sessions_root()?.join(key_for(project)))
+    let root = sessions_root()?;
+    bravebot_agent::home::adopt_earlier_key(&root, project, "");
+    Some(root.join(key_for(project)))
 }
 
 /// The directory holding every project's sessions, for reading.
@@ -3960,11 +4276,12 @@ pub fn sessions_root() -> Option<PathBuf> {
 /// tightens on write and a writer that resolved the location for itself would satisfy the mode on
 /// the file it wrote and leave the directory holding it listable by every other account.
 pub(crate) fn writable_project_directory(project: &Path) -> Option<PathBuf> {
-    let directory = sessions_directory(
+    let root = sessions_directory(
         bravebot_agent::home::writable(),
         CHOSEN_ROOT.get().map(PathBuf::as_path),
-    )?
-    .join(key_for(project));
+    )?;
+    bravebot_agent::home::adopt_earlier_key(&root, project, "");
+    let directory = root.join(key_for(project));
     bravebot_agent::home::create_directory(&directory).ok()?;
     Some(directory)
 }
@@ -4451,6 +4768,7 @@ mod tests {
             cached: Cached {
                 read_tokens: 60,
                 written_tokens: 10,
+                stated: true,
             },
             timing: Timing {
                 wall_ms: 999_999,
@@ -4495,6 +4813,7 @@ mod tests {
                 cache: Cached {
                     read_tokens: 60,
                     written_tokens: 10,
+                    stated: true,
                 },
             },
             "the failed turn's split was not charged with its total and its cache figures"
@@ -4511,6 +4830,30 @@ mod tests {
                 ..Default::default()
             })
         );
+    }
+
+    /// A gateway can state a token figure at the largest number; charging a failed turn on top of
+    /// a session already at that number keeps it there and does not panic or wrap.
+    #[test]
+    fn charging_a_failed_turn_at_the_largest_figure_saturates_the_totals() {
+        let (mut split, mut timing) = Default::default();
+        let mut tokens = u64::MAX;
+        let mut spend = std::collections::BTreeMap::from([(1, u64::MAX)]);
+        let spent = bravebot_agent::Spent {
+            tokens: 5,
+            ..Default::default()
+        };
+        assert!(charge_failed_turn(
+            &mut tokens,
+            &mut split,
+            &mut spend,
+            &mut timing,
+            1,
+            spent,
+            std::time::Duration::ZERO
+        ));
+        assert_eq!(tokens, u64::MAX);
+        assert_eq!(spend.get(&1), Some(&u64::MAX));
     }
 
     /// A failed or stopped turn keeps no messages of its own, so the counts of what it did before
@@ -4534,6 +4877,7 @@ mod tests {
             cached: Cached {
                 read_tokens: 60,
                 written_tokens: 10,
+                stated: true,
             },
             requests: 3,
             timing: Timing {
@@ -4622,6 +4966,11 @@ mod tests {
             !vague.contains("8192") && !vague.contains("8,192"),
             "a ceiling nobody measured was named anyway: {vague}"
         );
+        // With no figure known the setting is still the remedy, so it is named all the same.
+        assert!(
+            vague.contains(bravebot_config::env_var::OUTPUT_BUDGET),
+            "the setting that raises the limit is not in {vague}"
+        );
 
         // Two different ceilings, because a sentence that hard-coded one would pass with either.
         for ceiling in [8_192_u64, 64_000] {
@@ -4633,6 +4982,51 @@ mod tests {
             assert!(
                 said.contains(bravebot_config::env_var::OUTPUT_BUDGET),
                 "the setting that raises it is not in {said}"
+            );
+        }
+    }
+
+    /// A person who read a too-long failure as the context window filling up asked why compaction
+    /// had not prevented it. Every line of the category, with or without a ceiling and whatever the
+    /// reply was writing, says the limit is on one reply and not on the context window, so
+    /// compaction does not change it. The fault this rejects is a line that names only the output
+    /// limit, or one variant left saying less than the others.
+    #[test]
+    fn a_too_long_failure_says_the_limit_is_one_replys_and_not_the_context_window() {
+        use bravebot_agent::{Category, Diagnosis};
+        use bravebot_aichat::{CutOff, OpenCall};
+
+        let stopped = |call: Option<Option<&str>>, thought: bool| CutOff {
+            ceiling: 64_000,
+            call: call.map(|tool| OpenCall {
+                tool: tool.map(str::to_owned),
+                arguments: 0,
+            }),
+            thought,
+        };
+        let at = Diagnosis::of(Category::TooLong).at_ceiling(64_000);
+        let lines = [
+            failure_reason(Diagnosis::of(Category::TooLong), None),
+            failure_reason(at, None),
+            failure_reason(at, Some(&stopped(Some(Some("write_file")), false))),
+            failure_reason(at, Some(&stopped(Some(None), false))),
+            failure_reason(at, Some(&stopped(None, true))),
+        ];
+        for said in lines {
+            assert!(said.contains("one reply"), "{said}");
+            assert!(said.contains("not on the context window"), "{said}");
+            assert!(said.contains("compaction does not change it"), "{said}");
+            // The terminal ends the line with the next step the desktop window shows.
+            assert!(
+                said.ends_with(
+                    ". Ask for the work in smaller parts, or raise the limit in the env block of \
+                     ~/.bravebot/settings.json"
+                ),
+                "{said}"
+            );
+            assert!(
+                said.contains(bravebot_config::env_var::OUTPUT_BUDGET),
+                "{said}"
             );
         }
     }
@@ -4716,6 +5110,257 @@ mod tests {
             None,
         );
         assert!(!unavailable.contains("MAX_RETRIES"), "{unavailable}");
+    }
+
+    /// BACKEND-37, BACKEND-55: a transport failure says which part of the request it ended. A
+    /// connection error names `retryWindowMs` and `maxRetries` and no gap; a reply that went quiet
+    /// names the gap in force for the backend, `idleTimeoutMs` and `maxRetries`. A tier-variable AWS
+    /// account is told the two variables and no window, and a backend with no place for the figures
+    /// is told no setting.
+    ///
+    /// The faults this rejects: one sentence for every transport failure, the default gap said when
+    /// another was in force, `idleTimeoutMs` named for a refused connection, and a setting named for
+    /// the Brave endpoint.
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+    fn a_transport_failure_says_its_cause_the_gap_in_force_and_the_setting_that_changes_it() {
+        use bravebot_agent::outcome::TransportCause;
+        use bravebot_agent::{Category, Diagnosis, RetrySetting};
+        use std::time::Duration;
+
+        let failed = |cause| {
+            Diagnosis::of(Category::Transport)
+                .with_cause(cause)
+                .after(3)
+        };
+
+        let quiet = failure_reason(
+            failed(TransportCause::IdleGap)
+                .with_idle_gap(Duration::from_secs(300))
+                .with_retry_setting(RetrySetting::Entry),
+            None,
+        );
+        assert!(quiet.contains("went quiet"), "{quiet}");
+        assert!(quiet.contains("5 minute gap"), "{quiet}");
+        assert!(quiet.contains("`idleTimeoutMs`"), "{quiet}");
+        assert!(quiet.contains("`maxRetries`"), "{quiet}");
+        assert!(!quiet.contains("retryWindowMs"), "{quiet}");
+        assert!(quiet.contains("after 3 attempts"), "{quiet}");
+
+        let short = failure_reason(
+            failed(TransportCause::IdleGap).with_idle_gap(Duration::from_millis(30_400)),
+            None,
+        );
+        assert!(short.contains("30 second gap"), "{short}");
+        // Below a second the gap is said in milliseconds, not rounded to a second.
+        let shorter = failure_reason(
+            failed(TransportCause::IdleGap).with_idle_gap(Duration::from_millis(300)),
+            None,
+        );
+        assert!(shorter.contains("300 millisecond gap"), "{shorter}");
+
+        // A Bedrock reply that went quiet while the service may have been holding a tool's
+        // arguments back is never sent again, so the line names the gap's setting and no count.
+        for (setting, gap, count) in [
+            (RetrySetting::Entry, "`idleTimeoutMs`", "maxRetries"),
+            (
+                RetrySetting::Variable,
+                "`BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS`",
+                "MAX_RETRIES",
+            ),
+        ] {
+            let stalled = failure_reason(
+                Diagnosis::of(Category::Incomplete)
+                    .with_cause(TransportCause::IdleGap)
+                    .with_idle_gap(Duration::from_secs(300))
+                    .with_retry_setting(setting)
+                    .not_sent_again()
+                    .after(1),
+                None,
+            );
+            assert!(stalled.contains("5 minute gap"), "{stalled}");
+            assert!(stalled.contains(gap), "{stalled}");
+            assert!(!stalled.contains(count), "{stalled}");
+        }
+        // A connection that failed in a way no client sends again is told no count either.
+        let once = failure_reason(
+            failed(TransportCause::Connection)
+                .with_retry_setting(RetrySetting::Entry)
+                .not_sent_again(),
+            None,
+        );
+        assert!(once.contains("could not connect"), "{once}");
+        assert!(
+            !once.contains("maxRetries") && !once.contains("retryWindowMs"),
+            "{once}"
+        );
+        // A transport failure with no cause known says no cause and no setting.
+        let unknown = failure_reason(
+            Diagnosis::of(Category::Transport)
+                .with_retry_setting(RetrySetting::Entry)
+                .after(1),
+            None,
+        );
+        assert!(unknown.contains("did not get through"), "{unknown}");
+        assert!(
+            !unknown.contains("connect") && !unknown.contains("maxRetries"),
+            "{unknown}"
+        );
+
+        let refused = failure_reason(
+            failed(TransportCause::Connection)
+                .with_idle_gap(Duration::from_secs(300))
+                .with_retry_setting(RetrySetting::Entry),
+            None,
+        );
+        assert!(refused.contains("could not connect"), "{refused}");
+        assert!(refused.contains("`retryWindowMs`"), "{refused}");
+        assert!(refused.contains("`maxRetries`"), "{refused}");
+        assert!(!refused.contains("idleTimeoutMs"), "{refused}");
+        assert!(!refused.contains("gap"), "{refused}");
+
+        let variable = failure_reason(
+            failed(TransportCause::IdleGap)
+                .with_idle_gap(Duration::from_secs(120))
+                .with_retry_setting(RetrySetting::Variable),
+            None,
+        );
+        assert!(variable.contains("2 minute gap"), "{variable}");
+        assert!(
+            variable.contains("`BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS`"),
+            "{variable}"
+        );
+        assert!(
+            variable.contains("`BRAVEBOT_BEDROCK_MAX_RETRIES`"),
+            "{variable}"
+        );
+        assert!(!variable.contains("`idleTimeoutMs`"), "{variable}");
+        let variable = failure_reason(
+            failed(TransportCause::Connection).with_retry_setting(RetrySetting::Variable),
+            None,
+        );
+        assert!(!variable.contains("retryWindowMs"), "{variable}");
+        assert!(
+            variable.contains("`BRAVEBOT_BEDROCK_MAX_RETRIES`"),
+            "{variable}"
+        );
+
+        for cause in [TransportCause::IdleGap, TransportCause::Connection] {
+            let nowhere =
+                failure_reason(failed(cause).with_idle_gap(Duration::from_secs(120)), None);
+            for setting in ["idleTimeoutMs", "maxRetries", "retryWindowMs", "BRAVEBOT_"] {
+                assert!(!nowhere.contains(setting), "{nowhere}");
+            }
+        }
+
+        let begin = failure_reason(
+            failed(TransportCause::Begin).with_retry_setting(RetrySetting::Entry),
+            None,
+        );
+        assert!(begin.contains("did not begin"), "{begin}");
+        assert!(!begin.contains("gap"), "{begin}");
+
+        // A reply that began and then went quiet past the gap is incomplete, and names the gap and
+        // its settings as a transport failure does. One that stopped another way names neither.
+        let began_then_quiet = failure_reason(
+            Diagnosis::of(Category::Incomplete)
+                .with_cause(TransportCause::IdleGap)
+                .with_idle_gap(Duration::from_secs(300))
+                .with_retry_setting(RetrySetting::Entry)
+                .after(3),
+            None,
+        );
+        assert!(
+            began_then_quiet.contains("went quiet for longer than the 5 minute gap"),
+            "{began_then_quiet}"
+        );
+        assert!(
+            began_then_quiet.contains("`idleTimeoutMs`"),
+            "{began_then_quiet}"
+        );
+        assert!(
+            !began_then_quiet.contains("continues from"),
+            "{began_then_quiet}"
+        );
+        let stopped = failure_reason(
+            Diagnosis::of(Category::Incomplete)
+                .with_retry_setting(RetrySetting::Entry)
+                .after(3),
+            None,
+        );
+        assert!(
+            stopped.contains("stopped before it was finished"),
+            "{stopped}"
+        );
+        assert!(!stopped.contains("idleTimeoutMs"), "{stopped}");
+    }
+
+    /// TURN-13, BACKEND-37: a transport failure ends with the sentence that a new message continues
+    /// from what was already done, after the settings that change it, whatever its cause and whether
+    /// or not the backend has a place for the settings. No other category says it.
+    ///
+    /// The faults this rejects: the sentence left out, said before the settings, said only for one
+    /// cause or one backend, and said for a failure that is not a transport failure.
+    #[test]
+    fn a_transport_failure_says_last_that_a_new_message_continues_the_turn() {
+        use bravebot_agent::outcome::TransportCause;
+        use bravebot_agent::{Category, Diagnosis, RetrySetting};
+        use std::time::Duration;
+
+        let continues = ". A new message continues from what was already done";
+        for cause in [
+            None,
+            Some(TransportCause::Connection),
+            Some(TransportCause::Begin),
+            Some(TransportCause::IdleGap),
+        ] {
+            for setting in [
+                RetrySetting::None,
+                RetrySetting::Entry,
+                RetrySetting::Variable,
+            ] {
+                let diagnosis = Diagnosis::of(Category::Transport).after(4);
+                let diagnosis = match cause {
+                    Some(cause) => diagnosis.with_cause(cause),
+                    None => diagnosis,
+                };
+                let said = failure_reason(
+                    diagnosis
+                        .with_idle_gap(Duration::from_secs(300))
+                        .with_retry_setting(setting),
+                    None,
+                );
+                assert!(said.ends_with(continues), "{cause:?} {setting:?}: {said}");
+                assert_eq!(
+                    said.matches("continues from").count(),
+                    1,
+                    "{cause:?} {setting:?}: {said}"
+                );
+            }
+        }
+        for category in [
+            Category::Unauthorized,
+            Category::RateLimited,
+            Category::Unavailable,
+            Category::Refused,
+            Category::Incomplete,
+            Category::Undecodable,
+            Category::Unrecognised,
+            Category::TooLong,
+            Category::Unconfigured,
+            Category::Blocked,
+            Category::Workspace,
+            Category::Internal,
+        ] {
+            let said = failure_reason(
+                Diagnosis::of(category)
+                    .with_cause(TransportCause::Connection)
+                    .with_retry_setting(RetrySetting::Entry)
+                    .after(4),
+                None,
+            );
+            assert!(!said.contains("continues from"), "{category:?}: {said}");
+        }
     }
 
     /// BACKEND-37, BACKEND-54: a 429 that asked for a wait past the longest one the client sits
@@ -4934,6 +5579,7 @@ mod tests {
                 conceded: Default::default(),
                 backend: None,
                 retry_setting: bravebot_agent::RetrySetting::None,
+                idle_gap: None,
                 cause: Box::new(BackendError::from(ChatError::Account(failure))),
             };
             failure_reason(error.diagnosis(), None)
@@ -5046,7 +5692,8 @@ mod tests {
         );
         assert_eq!(
             failure_reason(Diagnosis::of(Category::Transport).after(0), None),
-            "error: the request did not get through"
+            "error: the request did not get through. A new message continues from what was already \
+             done"
         );
     }
 
@@ -5201,7 +5848,11 @@ mod tests {
         assert!(!generic.contains("auth login brave"), "{generic}");
         // A premium key on a failure of another category adds nothing.
         let other = failure_reason(Diagnosis::of(Category::Transport).with_premium_key(), None);
-        assert_eq!(other, "error: the request did not get through");
+        assert_eq!(
+            other,
+            "error: the request did not get through. A new message continues from what was \
+             already done"
+        );
     }
 
     /// A reply stopped part way through a call and one stopped while it was thinking want
@@ -5500,6 +6151,66 @@ mod tests {
         let record: Record = serde_json::from_str(&body).expect("an older record still parses");
         assert!(record.timing.is_empty(), "a breakdown was invented");
         assert_eq!(record.tokens, 3_400, "the figures that were kept were lost");
+    }
+
+    /// SANDBOX-18. The device and inode of an added directory are written with the record and read
+    /// back, and the directory reopens where its name still leads there.
+    ///
+    /// Rejects: a record that keeps the name alone, which has no identity to compare on resume.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_keeps_the_identity_of_each_added_directory_and_reopens_it() {
+        let project = tempfile::tempdir().unwrap();
+        let beside = tempfile::tempdir().unwrap();
+        let beside_path = beside.path().canonicalize().unwrap();
+        let made = bravebot_agent::ScratchDirectory::observed(beside_path.clone()).unwrap();
+        let identity = made.identity().unwrap();
+        let name = beside_path.display().to_string();
+
+        let mut record = a_record();
+        record.directories = vec![name.clone()];
+        record.directory_identities = vec![StoredIdentity {
+            directory: name.clone(),
+            device: identity.0,
+            inode: identity.1,
+        }];
+        let json = serde_json::to_string(&record).unwrap();
+        let read: Record = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(read.recorded_identity(&name), Some(identity));
+        assert!(read.restorable_directories()[0].leads_there());
+        let mut workspace = Workspace::new(project.path()).unwrap();
+        assert!(read.reopen_added_directories(&mut workspace).is_empty());
+        assert_eq!(workspace.added_directories(), [beside_path]);
+    }
+
+    /// SANDBOX-18. A record written before identities were kept has none, loads, and is not
+    /// reopened: a resume asks nothing, so a name it cannot compare is reported and left closed.
+    ///
+    /// Rejects: a resume that opens a recorded name with nothing to compare it with.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_written_before_directory_identities_loads_and_is_not_reopened() {
+        let project = tempfile::tempdir().unwrap();
+        let beside = tempfile::tempdir().unwrap();
+        let name = beside.path().canonicalize().unwrap().display().to_string();
+
+        let mut value = serde_json::to_value(a_record()).unwrap();
+        value["directories"] = serde_json::json!([name]);
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("directory_identities");
+        let read: Record = serde_json::from_value(value).unwrap();
+
+        assert_eq!(read.directories, std::slice::from_ref(&name));
+        assert_eq!(read.recorded_identity(&name), None);
+        assert!(!read.restorable_directories()[0].leads_there());
+        let mut workspace = Workspace::new(project.path()).unwrap();
+        let said = read.reopen_added_directories(&mut workspace);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains(&name), "{said:?}");
+        assert!(workspace.added_directories().is_empty());
     }
 
     /// A clock that has gone backwards since the session was written must not produce an age in
@@ -7116,6 +7827,7 @@ mod tests {
             Cached {
                 read_tokens: 60,
                 written_tokens: 10,
+                stated: true,
             },
         );
         assert_eq!(
@@ -7125,7 +7837,8 @@ mod tests {
                 written: 30,
                 cache: Cached {
                     read_tokens: 60,
-                    written_tokens: 10
+                    written_tokens: 10,
+                    stated: true
                 },
             }
         );
@@ -7136,6 +7849,7 @@ mod tests {
             Cached {
                 read_tokens: 25,
                 written_tokens: 5,
+                stated: true,
             },
         );
         assert_eq!(second.tokens, 130);
@@ -7146,7 +7860,8 @@ mod tests {
                 written: 50,
                 cache: Cached {
                     read_tokens: 85,
-                    written_tokens: 15
+                    written_tokens: 15,
+                    stated: true
                 },
             },
             "the second turn's split did not add to the first's"
@@ -7166,6 +7881,7 @@ mod tests {
             cache: Cached {
                 read_tokens: 45,
                 written_tokens: 5,
+                stated: true,
             },
         };
         let mut record = a_record();
@@ -7182,7 +7898,8 @@ mod tests {
                 written: 20,
                 cache: Cached {
                     read_tokens: 45,
-                    written_tokens: 5
+                    written_tokens: 5,
+                    stated: true
                 },
             }
         );
@@ -7233,6 +7950,7 @@ mod tests {
             cached: Cached {
                 read_tokens: 40,
                 written_tokens: 8,
+                stated: true,
             },
             ..Default::default()
         });
@@ -7254,18 +7972,59 @@ mod tests {
                 written: 25,
                 cache: Cached {
                     read_tokens: 40,
-                    written_tokens: 8
+                    written_tokens: 8,
+                    stated: true
                 },
             }
         );
     }
 
-    /// The cache figures are written inside the split, and only when the split has some. A split
-    /// written with the key always would change every record whose service states no cache, and one
-    /// that never wrote it would lose the figures this field exists to keep. The names are what
-    /// somebody reading the file looks for.
+    /// The record keeps the service as the fixed word of the backend that answered, beside the
+    /// model, and reads it back into the handle on a resume so a later save keeps it. A record
+    /// from before it was kept has none and writes none, and a word that names no backend reads as
+    /// none rather than as text a later save would copy forward.
     #[test]
-    fn a_split_writes_its_cache_figures_only_when_it_has_some() {
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_service_is_kept_as_a_fixed_word_and_an_unknown_word_reads_as_none() {
+        use bravebot_agent::BackendKind;
+
+        let mut record = a_record();
+        assert_eq!(
+            serde_json::to_value(&record).expect("serialises")["service"],
+            serde_json::Value::Null,
+            "a record with no service wrote the key"
+        );
+        assert!(
+            !serde_json::to_string(&record)
+                .expect("serialises")
+                .contains("\"service\""),
+            "a record with no service wrote the key"
+        );
+
+        record.service = Some(BackendKind::Bedrock.as_str().to_string());
+        let written = serde_json::to_value(&record).expect("serialises");
+        assert_eq!(written["service"], "bedrock");
+        let back: Record = serde_json::from_value(written).expect("reads back");
+        let handle = Handle::resumed_unlocked(Path::new("/w"), &back, Front::Terminal, "0");
+        assert_eq!(handle.service, Some(BackendKind::Bedrock));
+
+        record.service = Some("evil\u{1b}[2J".to_string());
+        let handle = Handle::resumed_unlocked(Path::new("/w"), &record, Front::Terminal, "0");
+        assert_eq!(handle.service, None);
+
+        for kind in BackendKind::ALL {
+            assert_eq!(BackendKind::named(kind.as_str()), Some(kind));
+        }
+    }
+
+    /// The cache figures are written inside the split whenever a reply stated them, zeros included,
+    /// and left out where none did. A split that left out a stated zero would read as a service that
+    /// states nothing, and one written with the key always would read a silent service as a miss.
+    /// A block read back is stated, so a resume writes it again. The names are what somebody
+    /// reading the file looks for.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_split_writes_its_cache_figures_whenever_the_service_stated_them() {
         let without = Split {
             read: 600,
             written: 300,
@@ -7276,9 +8035,26 @@ mod tests {
             serde_json::json!({"read": 600, "written": 300})
         );
 
+        let missed = without.with_cache(Cached {
+            stated: true,
+            ..Cached::default()
+        });
+        let written = serde_json::to_value(missed).expect("serialises");
+        assert_eq!(
+            written["cache"],
+            serde_json::json!({"read_tokens": 0, "written_tokens": 0}),
+            "a stated miss was left out of the record"
+        );
+        assert_eq!(
+            serde_json::from_value::<Split>(written).expect("reads back"),
+            missed,
+            "a block read back was not stated"
+        );
+
         let with = without.with_cache(Cached {
             read_tokens: 500,
             written_tokens: 40,
+            stated: true,
         });
         let written = serde_json::to_value(with).expect("serialises");
         assert_eq!(
@@ -7304,6 +8080,7 @@ mod tests {
             cache: Cached {
                 read_tokens: 500,
                 written_tokens: 40,
+                stated: true,
             },
         };
         let mut written = serde_json::to_value(record).expect("serialises");
@@ -7331,7 +8108,8 @@ mod tests {
             split.cache,
             Cached {
                 read_tokens: 7,
-                written_tokens: 0
+                written_tokens: 0,
+                stated: true
             }
         );
     }
@@ -7344,29 +8122,34 @@ mod tests {
         let mut total = Split::of(100, 30).with_cache(Cached {
             read_tokens: 40,
             written_tokens: 5,
+            stated: true,
         });
         total.add(Split::of(50, 10).with_cache(Cached {
             read_tokens: 25,
             written_tokens: 0,
+            stated: true,
         }));
         assert_eq!((total.read, total.written), (110, 40));
         assert_eq!(
             total.cache,
             Cached {
                 read_tokens: 65,
-                written_tokens: 5
+                written_tokens: 5,
+                stated: true
             }
         );
 
         total.add(Split::default().with_cache(Cached {
             read_tokens: u64::MAX,
             written_tokens: u64::MAX,
+            stated: true,
         }));
         assert_eq!(
             total.cache,
             Cached {
                 read_tokens: u64::MAX,
-                written_tokens: u64::MAX
+                written_tokens: u64::MAX,
+                stated: true
             }
         );
     }
@@ -7381,6 +8164,7 @@ mod tests {
             cache: Cached {
                 read_tokens: 3,
                 written_tokens: 1,
+                stated: true,
             },
         }
         .within(100);
@@ -7390,7 +8174,8 @@ mod tests {
             cut.cache,
             Cached {
                 read_tokens: 3,
-                written_tokens: 1
+                written_tokens: 1,
+                stated: true
             }
         );
     }
@@ -8002,6 +8787,39 @@ mod tests {
         assert!(!old.into_point(Path::new("/work")).backups[0].kept);
     }
 
+    /// TRUST-2, RECALL-5. A backup that is not marked kept but names a path with a `..` is not
+    /// put back: the trust map keys a rule under the spelling, and the file the path lands on
+    /// would keep its trust. The same file named without the `..` goes back. The fault this
+    /// rejects is `root.join(path)` taken as it is for every backup that is not kept.
+    #[test]
+    fn a_backup_path_with_a_dotdot_read_from_a_record_is_not_put_back() {
+        for (path, back) in [
+            ("sub/../target.txt", false),
+            ("../outside.txt", false),
+            ("sub/deeper/../../target.txt", false),
+            ("sub/target.txt", true),
+            ("target.txt", true),
+        ] {
+            let stored = a_stored_point(vec![StoredBackup {
+                kept: false,
+                path: path.into(),
+                before: BYTES.into(),
+                bytes: Some("b3JpZ2luYWw=".into()),
+                captured_trust: Some(UNTRUSTED.into()),
+            }]);
+            let point = stored.into_point_with_state(Path::new("/work"), Some(Path::new("/state")));
+            assert_eq!(
+                point.backups[0].was,
+                if back {
+                    bravebot_agent::workspace::Before::Bytes(b"original".to_vec())
+                } else {
+                    bravebot_agent::workspace::Before::NotKept
+                },
+                "{path}"
+            );
+        }
+    }
+
     /// RECALL-5. A backup marked as kept that names a path outside the fact and rule stores is not
     /// believed: what it held is dropped and it is an ordinary backup that was not kept. The fault
     /// this rejects is a hand-edited record carrying bytes for a workspace file past the trust map.
@@ -8249,6 +9067,7 @@ mod tests {
             tokens: 0,
             split: Default::default(),
             model: None,
+            service: None,
             effort: None,
             spend: BTreeMap::new(),
             timing: BTreeMap::new(),
@@ -8257,6 +9076,7 @@ mod tests {
             confined_lines_in: None,
             programs: Vec::new(),
             directories: Vec::new(),
+            directory_identities: Vec::new(),
             build: None,
             front: None,
             asides: Vec::new(),
@@ -9493,6 +10313,37 @@ mod tests {
         assert!(load(&there, in_there.id()).is_some());
     }
 
+    /// A session an earlier Windows version filed under the key of the `\\?\` spelling of its
+    /// directory is listed and loaded from the spelling the shell uses, and is not left behind.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the project's sessions are removed on a best-effort basis after the check"
+    )]
+    #[test]
+    fn a_session_filed_under_the_prefixed_key_is_found_from_the_plain_spelling() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let plain = PathBuf::from(r"C:\bravebot-prefixed-key-test\work");
+        let mut handle = Handle::begin(&plain, Front::Terminal, A_BUILD);
+        save_a_turn_session(&mut handle);
+        let id = handle.id().to_string();
+        let now = project_directory(&plain).unwrap();
+        assert!(now.join(format!("{id}.json")).is_file());
+
+        // The prefix is four characters, each of which an earlier key spelled as a dash.
+        let earlier = now
+            .parent()
+            .unwrap()
+            .join(format!("----{}", key_for(&plain)));
+        std::fs::rename(&now, &earlier).unwrap();
+        assert!(load(&plain, &id).is_some(), "the session was not found");
+        assert_eq!(list(&plain).len(), 1);
+        assert!(!earlier.exists(), "the earlier directory was left behind");
+
+        let _ = std::fs::remove_dir_all(project_directory(&plain).unwrap());
+    }
+
     /// A purge is the delete over every record a directory wrote, so what it must not do is take
     /// a neighbour's: another project's session, and a record that sits in this project's store
     /// but says it was written somewhere else, which is how two directories sharing a store look.
@@ -10215,6 +11066,28 @@ mod tests {
         assert_eq!(copy.notes[0].text, "carry me");
     }
 
+    /// SESSION-11: a fork in the terminal starts with the service that answered the session it was
+    /// cut from, written into its own record, until a turn of its own replaces it. A fork whose
+    /// record named no service would be counted by `bravebot stats` under the `unknown` service and
+    /// as a record that may be older than the cache figures.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_fork_keeps_the_service_that_answered_its_source() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-service-fork");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.set_service(bravebot_agent::BackendKind::Bedrock);
+        save_a_turn_session(&mut handle);
+
+        let copy = fork(&root, handle.id()).expect("a fork");
+
+        assert_eq!(copy.service.as_deref(), Some("bedrock"));
+        let written = load(&root, &copy.id).expect("the fork's own record");
+        assert_eq!(written.service.as_deref(), Some("bedrock"));
+    }
+
     /// SESSION-36: a record written before notes were kept has no field for them, and reads as
     /// having none rather than failing.
     #[test]
@@ -10693,6 +11566,7 @@ mod tests {
     /// SCREEN-9. A session nothing holds is renamed in its record, and nothing else in the record
     /// changes but the points a rename gives up.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_stored_session_is_renamed_and_the_rest_of_its_record_is_left() {
         if !in_isolated_profile() {
             return;
@@ -10714,12 +11588,15 @@ mod tests {
             (before.directory, before.turns, before.started),
             "a field the rename does not know was changed"
         );
+        let leftovers: Vec<String> =
+            std::fs::read_dir(project_directory(&root).expect("a sessions directory"))
+                .expect("read the directory")
+                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .filter(|name| name.ends_with(".tmp"))
+                .collect();
         assert!(
-            !project_directory(&root)
-                .expect("a sessions directory")
-                .join(format!("{}.tmp", before.id))
-                .exists(),
-            "the file the record was written beside is still there"
+            leftovers.is_empty(),
+            "the file the record was written beside is still there: {leftovers:?}"
         );
     }
 
@@ -10756,6 +11633,185 @@ mod tests {
             load(&root, &id).expect("still there").title,
             title,
             "a held record was renamed"
+        );
+    }
+
+    /// Calls `write` twice, once with a link to a file outside the store and once with a dangling
+    /// link standing at `<id>.tmp`, the name the record's temporary file had, and shows neither was
+    /// written through and no temporary file is left in `directory`.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn writing_through_no_link_at_the_old_temporary_name(
+        directory: &Path,
+        id: &str,
+        mut write: impl FnMut(),
+    ) {
+        let outside = tempfile::tempdir().expect("a scratch directory");
+        let victim = outside.path().join("victim");
+        std::fs::write(&victim, "keep").expect("write");
+        let absent = outside.path().join("absent");
+        let old_name = directory.join(format!("{id}.tmp"));
+
+        std::os::unix::fs::symlink(&victim, &old_name).expect("a link");
+        write();
+        assert_eq!(
+            std::fs::read_to_string(&victim).expect("read"),
+            "keep",
+            "a link at the old temporary name was written through"
+        );
+        std::fs::remove_file(&old_name).expect("remove the link");
+
+        std::os::unix::fs::symlink(&absent, &old_name).expect("a link");
+        write();
+        assert!(!absent.exists(), "a dangling link was followed");
+        std::fs::remove_file(&old_name).expect("remove the link");
+
+        let left: Vec<String> = std::fs::read_dir(directory)
+            .expect("read the directory")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "a temporary file was left: {left:?}");
+    }
+
+    /// STATE-1. `Handle::save` writes the record through a temporary file it creates, so a link
+    /// planted where the temporary file used to be named is not written through and the save still
+    /// lands.
+    ///
+    /// Rejects: a temporary opened with create and truncate, which empties the file the link leads
+    /// to, and one created exclusively under the old fixed name, which makes every save fail.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_save_is_not_written_through_a_link_at_the_old_temporary_name() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-save-link");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        let trust = a_vouched_root(&root);
+        save_a_turn_with(&mut handle, 1, "seed", &trust);
+        let directory = project_directory(&root).expect("a sessions directory");
+        let before = load(&root, handle.id()).expect("written").revision;
+
+        let mut turns = 1;
+        let id = handle.id().to_string();
+        writing_through_no_link_at_the_old_temporary_name(&directory, &id, || {
+            turns += 1;
+            save_a_turn_with(&mut handle, turns, "again", &trust);
+        });
+
+        let after = load(&root, handle.id()).expect("written");
+        assert_eq!(after.revision, before + 2, "a save was lost");
+        assert_eq!(after.turns, 3);
+    }
+
+    /// STATE-1. `Handle::rename` amends the record through a temporary file it creates, so a link
+    /// at the old name is not written through and the amendment lands.
+    ///
+    /// Rejects: as `a_save_is_not_written_through_a_link_at_the_old_temporary_name` does, for the
+    /// writer an amendment uses.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_amendment_is_not_written_through_a_link_at_the_old_temporary_name() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-amend-link");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        save_a_turn_with(&mut handle, 1, "seed", &a_vouched_root(&root));
+        let directory = project_directory(&root).expect("a sessions directory");
+        let before = load(&root, handle.id()).expect("written").revision;
+
+        let mut names = ["first name", "second name"].into_iter();
+        let id = handle.id().to_string();
+        writing_through_no_link_at_the_old_temporary_name(&directory, &id, || {
+            assert!(handle.rename(names.next().expect("two writes")));
+        });
+
+        let after = load(&root, handle.id()).expect("written");
+        assert_eq!(after.title, "second name");
+        assert_eq!(after.revision, before + 2, "an amendment was lost");
+    }
+
+    /// STATE-1. `rename_stored` writes the record through a temporary file it creates, so a link at
+    /// the old name is not written through and the rename lands.
+    ///
+    /// Rejects: as `a_save_is_not_written_through_a_link_at_the_old_temporary_name` does, for the
+    /// writer a rename of a stored session uses.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_stored_rename_is_not_written_through_a_link_at_the_old_temporary_name() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-rename-link");
+        let record = a_record_left_by_a_session(&root);
+        let directory = project_directory(&root).expect("a sessions directory");
+
+        let mut names = ["first name", "second name"].into_iter();
+        writing_through_no_link_at_the_old_temporary_name(&directory, &record.id, || {
+            rename_stored(&root, &record.id, names.next().expect("two writes")).expect("renamed");
+        });
+
+        let after = load(&root, &record.id).expect("written");
+        assert_eq!(after.title, "second name");
+        assert_eq!(after.revision, record.revision + 2, "a rename was lost");
+    }
+
+    /// STATE-4. The temporary file a save leaves under its new name when the process is killed
+    /// between creating it and renaming it is removed with its session, and a sweep removes it when
+    /// the session has no record and it is old, and keeps it beside a record that is recent.
+    ///
+    /// Rejects: a `delete_in` or a sweep that still looks for `<id>.tmp`, which leaves the file a
+    /// session wrote its record to behind for ever, and one that reads `<id>.<hex>` as the id of
+    /// another session and so deletes a live session's record file when asked about its temporary.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_leftover_temporary_file_goes_with_its_session_and_by_its_own_age() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-leftover-temporary");
+        let record = a_record_left_by_a_session(&root);
+        let directory = project_directory(&root).expect("a sessions directory");
+        let leftover = directory.join(format!("{}.{:032x}.tmp", record.id, 0x5eed_u128));
+        std::fs::write(&leftover, "words").expect("write");
+        let another = directory.join(format!("{}.{:032x}.tmp", "another-session", 7u128));
+        std::fs::write(&another, "words").expect("write");
+        assert!(!is_a_session_name(&format!(
+            "{}.{:032x}",
+            record.id, 0x5eed_u128
+        )));
+
+        delete(&root, &record.id).expect("delete");
+        assert!(
+            !leftover.exists(),
+            "the temporary file outlived its session"
+        );
+
+        assert!(
+            another.exists(),
+            "another session's temporary file was removed"
+        );
+
+        let orphan = directory.join(format!(
+            "{}.{:032x}.tmp",
+            "0a1b2c3d-0000-4000-8000-0000000000bb", 1u128
+        ));
+        std::fs::write(&orphan, "words").expect("write");
+        let removed = remove_project_records_unwritten_since(
+            &directory,
+            std::time::SystemTime::now() + std::time::Duration::from_secs(60),
+            &|_| false,
+            true,
+        );
+        assert_eq!(removed, 0, "an orphan is not a record");
+        assert!(
+            !orphan.exists(),
+            "an old temporary file with no record stayed"
         );
     }
 

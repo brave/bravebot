@@ -28,6 +28,7 @@
 use crate::workspace::Workspace;
 use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
+use bravebot_core::trust::CaseSource;
 use std::borrow::Cow;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -81,37 +82,45 @@ pub fn relative(name: &str) -> String {
 /// session's own directory, so a write into a subdirectory's memory is recorded against the
 /// directory a session there reads it from.
 ///
-/// Where `folds` says the volume holds two spellings differing only in case as one file, the
-/// `.bravebot` and `memory` directories and the file name are compared with case folded, as the
-/// map folds them. There `.Bravebot/memory/NOTES.md` opens the memory `notes`.
-fn memory_at(key: &str, folds: bool) -> Option<(&str, String)> {
-    kept_at(key, folds, ".bravebot", "memory")
+/// Each of the `.bravebot` and `memory` directories and the file name is compared with case
+/// folded where the answer of `case` for the directory it is looked up in restricts, as the map
+/// folds them (TRUST-2). There `.Bravebot/memory/NOTES.md` opens the memory `notes`, and where
+/// that directory keeps case it does not.
+fn memory_at<'a>(key: &'a str, case: &CaseSource) -> Option<(&'a str, String)> {
+    kept_at(key, case, ".bravebot", "memory")
 }
 
 /// The desktop's old memory the map key `key` is, where it is one: the directory it is kept under
 /// and the bot's slug. A key spelled `<directory>/.bravebot-ui/bots/<slug>.md`, compared as
 /// [`memory_at`] compares.
-fn legacy_at(key: &str, folds: bool) -> Option<(&str, String)> {
-    kept_at(key, folds, ".bravebot-ui", "bots")
+fn legacy_at<'a>(key: &'a str, case: &CaseSource) -> Option<(&'a str, String)> {
+    kept_at(key, case, ".bravebot-ui", "bots")
 }
 
 /// A key spelled `<directory>/<first>/<second>/<slug>.md`, as [`memory_at`] reads one.
-fn kept_at<'a>(key: &'a str, folds: bool, first: &str, second: &str) -> Option<(&'a str, String)> {
-    let (rest, file) = key.rsplit_once('/')?;
-    let (rest, memory) = rest.rsplit_once('/')?;
-    let (directory, bravebot) = rest.rsplit_once('/')?;
-    if spelled(bravebot, folds) != first || spelled(memory, folds) != second {
+fn kept_at<'a>(
+    key: &'a str,
+    case: &CaseSource,
+    first: &str,
+    second: &str,
+) -> Option<(&'a str, String)> {
+    let (in_second, file) = key.rsplit_once('/')?;
+    let (in_first, memory) = in_second.rsplit_once('/')?;
+    let (directory, bravebot) = in_first.rsplit_once('/')?;
+    let directory = if directory.is_empty() { "/" } else { directory };
+    // Each name is read under the answer for the directory it is looked up in, as the key spells it.
+    if spelled(bravebot, case, directory) != first || spelled(memory, case, in_first) != second {
         return None;
     }
-    let file = spelled(file, folds);
+    let file = spelled(file, case, in_second);
     let slug = file.strip_suffix(".md").filter(|name| is_a_slug(name))?;
-    let directory = if directory.is_empty() { "/" } else { directory };
     Some((directory, slug.to_string()))
 }
 
-/// `written` as the map compares it on a volume that folds case where `folds` says this one does.
-fn spelled(written: &str, folds: bool) -> Cow<'_, str> {
-    match folds {
+/// `written`, looked up in `directory`, as the map compares it: folded where the answer of `case`
+/// for `directory` restricts.
+fn spelled<'a>(written: &'a str, case: &CaseSource, directory: &str) -> Cow<'a, str> {
+    match case.folding_in(directory).restricts() {
         true => Cow::Owned(bravebot_core::trust::fold_case(written)),
         false => Cow::Borrowed(written),
     }
@@ -196,14 +205,14 @@ pub(crate) fn kept_in_home(root: &Path, home: Option<&Path>) -> bool {
 /// land: with no state directory, or one the record cannot be written to, the next session would
 /// read the bytes as trusted.
 ///
-/// `folds` here and in the functions below is the answer of
-/// [`crate::workspace::volume_folds_case`] for the working directory.
+/// `case` here and in the functions below is [`crate::workspace::volume_case`] for the working
+/// directory: the answer is asked for the directory each name is looked up in.
 pub(crate) fn record_before_write(
     home: Option<&Path>,
     key: &str,
-    folds: bool,
+    case: &CaseSource,
 ) -> std::io::Result<()> {
-    let Some((directory, name)) = memory_at(key, folds) else {
+    let Some((directory, name)) = memory_at(key, case) else {
         return Ok(());
     };
     let Some(home) = home else {
@@ -223,13 +232,13 @@ pub(crate) fn record_before_write(
 ///
 /// Best effort: a line left behind distrusts the path on the next turn, which is the direction
 /// that trusts nothing.
-pub(crate) fn trusted_again(home: Option<&Path>, key: &str, folds: bool) {
+pub(crate) fn trusted_again(home: Option<&Path>, key: &str, case: &CaseSource) {
     let Some(home) = home else {
         return;
     };
-    let Some((directory, kept)) = memory_at(key, folds)
+    let Some((directory, kept)) = memory_at(key, case)
         .map(|(directory, name)| (directory, relative(&name)))
-        .or_else(|| legacy_at(key, folds).map(|(d, slug)| (d, legacy_relative(&slug))))
+        .or_else(|| legacy_at(key, case).map(|(d, slug)| (d, legacy_relative(&slug))))
     else {
         return;
     };
@@ -251,9 +260,9 @@ pub(crate) fn after_write<S: Sink>(
     policy: &Policy<'_, S>,
     home: Option<&Path>,
     key: &str,
-    folds: bool,
+    case: &CaseSource,
 ) {
-    settle(home, key, !policy.read_is_quarantined(key), folds);
+    settle(home, key, !policy.read_is_quarantined(key), case);
 }
 
 /// Vouch for `path`, which the person named, dropped or attached, and bring the record into line.
@@ -271,7 +280,7 @@ pub(crate) fn vouch_for_named<S: Sink>(
         policy,
         workspace.memories(),
         &policy.file_authority().key(&named),
-        crate::workspace::volume_case_folding(workspace.root()).restricts(),
+        &crate::workspace::volume_case(workspace.root()),
     );
 }
 
@@ -301,25 +310,25 @@ pub(crate) fn after_rewind(
     home: Option<&Path>,
     current: &bravebot_core::trust::TrustStore,
     restored: &[String],
-    folds: bool,
+    case: &CaseSource,
 ) {
     for key in restored {
-        settle(home, key, current.is_trusted(key), folds);
+        settle(home, key, current.is_trusted(key), case);
     }
     for (key, integrity) in current.keyed() {
         if integrity == Some(bravebot_core::label::Integrity::Untrusted) {
-            settle(home, key, false, folds);
+            settle(home, key, false, case);
         }
     }
 }
 
 /// Record the memory at `key`, or take it out, as the map now trusts it or not. Best effort, and
 /// nothing where `key` is no memory's.
-fn settle(home: Option<&Path>, key: &str, trusted: bool, folds: bool) {
+fn settle(home: Option<&Path>, key: &str, trusted: bool, case: &CaseSource) {
     if trusted {
-        trusted_again(home, key, folds);
+        trusted_again(home, key, case);
     } else {
-        let _ = record_before_write(home, key, folds);
+        record_before_write(home, key, case).ok();
     }
 }
 
@@ -474,6 +483,7 @@ pub struct Record {
 impl Record {
     /// The record for the directory whose map key is `directory`, inside `home`.
     pub fn new(home: &Path, directory: &str) -> Self {
+        crate::home::adopt_earlier_key(&home.join(UNTRUSTED), Path::new(directory), ".jsonl");
         Self {
             path: home.join(UNTRUSTED).join(format!(
                 "{}.jsonl",
@@ -581,6 +591,11 @@ impl Record {
 mod tests {
     use super::*;
 
+    /// One answer for every directory, as a map made with a bool has.
+    fn fixed(folds: bool) -> CaseSource {
+        CaseSource::fixed(folds.into())
+    }
+
     /// A state directory of this test's own, removed with it.
     struct Scratch {
         path: PathBuf,
@@ -636,7 +651,7 @@ mod tests {
         record.keep("/work/.bravebot-ui/bots/other.md").unwrap();
         record.keep("/work/.bravebot/memory/rev.md").unwrap();
 
-        trusted_again(home, "/work/.bravebot-ui/bots/rev.md", false);
+        trusted_again(home, "/work/.bravebot-ui/bots/rev.md", &fixed(false));
 
         assert_eq!(
             record.paths(),
@@ -646,7 +661,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            legacy_at("/work/.bravebot-ui/bots/rev.md", false),
+            legacy_at("/work/.bravebot-ui/bots/rev.md", &fixed(false)),
             Some(("/work", "rev".to_string()))
         );
         for not in [
@@ -655,7 +670,7 @@ mod tests {
             "/work/.bravebot/bots/rev.md",
             "/work/.bravebot-ui/bots/sub/rev.md",
         ] {
-            assert_eq!(legacy_at(not, false), None, "{not}");
+            assert_eq!(legacy_at(not, &fixed(false)), None, "{not}");
         }
     }
 
@@ -671,7 +686,7 @@ mod tests {
             ("/.bravebot/memory/notes.md", "/"),
         ] {
             assert_eq!(
-                memory_at(key, false),
+                memory_at(key, &fixed(false)),
                 Some((directory, "notes".to_string())),
                 "{key}"
             );
@@ -686,7 +701,11 @@ mod tests {
             "/work/notes.md",
             ".bravebot/memory/notes.md",
         ] {
-            assert_eq!(memory_at(not, false), None, "{not} is no memory's path");
+            assert_eq!(
+                memory_at(not, &fixed(false)),
+                None,
+                "{not} is no memory's path"
+            );
         }
     }
 
@@ -704,13 +723,13 @@ mod tests {
             "/work/.bravebot/memory/note\u{17f}.md",
         ] {
             assert_eq!(
-                memory_at(key, true),
+                memory_at(key, &fixed(true)),
                 Some(("/work", "notes".to_string())),
                 "{key}"
             );
         }
         assert_eq!(
-            memory_at("/.Bravebot/memory/notes.md", true),
+            memory_at("/.Bravebot/memory/notes.md", &fixed(true)),
             Some(("/", "notes".to_string()))
         );
         for not in [
@@ -721,7 +740,11 @@ mod tests {
             "/work/.bravebot/memory/N\u{f6}tes.md",
             ".Bravebot/memory/notes.md",
         ] {
-            assert_eq!(memory_at(not, true), None, "{not} is no memory's path");
+            assert_eq!(
+                memory_at(not, &fixed(true)),
+                None,
+                "{not} is no memory's path"
+            );
         }
     }
 
@@ -736,13 +759,13 @@ mod tests {
             "/work/.Bravebot/memory/notes.md",
             "/work/.bravebot/memory/NOTES.md",
         ] {
-            record_before_write(home, written, true).unwrap();
+            record_before_write(home, written, &fixed(true)).unwrap();
             assert_eq!(
                 record.paths(),
                 vec!["/work/.bravebot/memory/notes.md".to_string()],
                 "{written}"
             );
-            trusted_again(home, "/work/.bravebot/memory/notes.md", true);
+            trusted_again(home, "/work/.bravebot/memory/notes.md", &fixed(true));
             assert!(record.paths().is_empty(), "{written}");
         }
     }
@@ -755,12 +778,12 @@ mod tests {
         let scratch = Scratch::new("memory-record-folded-apart");
         let home = Some(scratch.path.as_path());
         let record = Record::new(&scratch.path, "/work");
-        record_before_write(home, "/work/.bravebot/memory/class.md", true).unwrap();
+        record_before_write(home, "/work/.bravebot/memory/class.md", &fixed(true)).unwrap();
         for other in [
             "/work/.bravebot/memory/cla\u{df}.md",
             "/work/.Bravebot/memory/CLASS.md",
         ] {
-            trusted_again(home, other, true);
+            trusted_again(home, other, &fixed(true));
             assert_eq!(
                 record.paths(),
                 vec!["/work/.bravebot/memory/class.md".to_string()],
@@ -775,9 +798,9 @@ mod tests {
     fn a_recorded_memory_is_read_back_for_its_directory_alone() {
         let scratch = Scratch::new("memory-record-read-back");
         let home = Some(scratch.path.as_path());
-        record_before_write(home, "/work/.bravebot/memory/notes.md", false).unwrap();
-        record_before_write(home, "/work/.bravebot/memory/notes.md", false).unwrap();
-        record_before_write(home, "/other/.bravebot/memory/notes.md", false).unwrap();
+        record_before_write(home, "/work/.bravebot/memory/notes.md", &fixed(false)).unwrap();
+        record_before_write(home, "/work/.bravebot/memory/notes.md", &fixed(false)).unwrap();
+        record_before_write(home, "/other/.bravebot/memory/notes.md", &fixed(false)).unwrap();
 
         assert_eq!(
             Record::new(&scratch.path, "/work").paths(),
@@ -808,8 +831,10 @@ mod tests {
     /// asks nothing of the record.
     #[test]
     fn an_untrusted_memory_write_with_nowhere_to_record_it_is_refused() {
-        assert!(record_before_write(None, "/work/.bravebot/memory/notes.md", false).is_err());
-        assert!(record_before_write(None, "/work/notes.md", false).is_ok());
+        assert!(
+            record_before_write(None, "/work/.bravebot/memory/notes.md", &fixed(false)).is_err()
+        );
+        assert!(record_before_write(None, "/work/notes.md", &fixed(false)).is_ok());
     }
 
     /// MEMORY-5: the record is a file under the state directory, and one that cannot be written
@@ -826,7 +851,7 @@ mod tests {
             record_before_write(
                 Some(&scratch.path),
                 "/work/.bravebot/memory/notes.md",
-                false
+                &fixed(false)
             )
             .is_err()
         );
@@ -838,14 +863,14 @@ mod tests {
     fn a_path_trusted_again_leaves_the_record_and_the_rest_stays() {
         let scratch = Scratch::new("memory-record-forget");
         let home = Some(scratch.path.as_path());
-        record_before_write(home, "/work/.bravebot/memory/notes.md", false).unwrap();
-        record_before_write(home, "/work/.bravebot/memory/plans.md", false).unwrap();
+        record_before_write(home, "/work/.bravebot/memory/notes.md", &fixed(false)).unwrap();
+        record_before_write(home, "/work/.bravebot/memory/plans.md", &fixed(false)).unwrap();
         let record = Record::new(&scratch.path, "/work");
         let mut written = std::fs::read(record.path()).unwrap();
         written.extend_from_slice(b"not an entry\n");
         std::fs::write(record.path(), &written).unwrap();
 
-        trusted_again(home, "/work/.bravebot/memory/notes.md", false);
+        trusted_again(home, "/work/.bravebot/memory/notes.md", &fixed(false));
 
         assert_eq!(
             record.paths(),
@@ -860,8 +885,8 @@ mod tests {
     fn trusting_the_last_recorded_path_again_removes_the_record() {
         let scratch = Scratch::new("memory-record-forget-last");
         let home = Some(scratch.path.as_path());
-        record_before_write(home, "/work/.bravebot/memory/notes.md", false).unwrap();
-        trusted_again(home, "/work/.bravebot/memory/notes.md", false);
+        record_before_write(home, "/work/.bravebot/memory/notes.md", &fixed(false)).unwrap();
+        trusted_again(home, "/work/.bravebot/memory/notes.md", &fixed(false));
         assert!(!Record::new(&scratch.path, "/work").path().exists());
     }
 
@@ -1202,7 +1227,7 @@ mod tests {
             "a file the map does not trust"
         );
 
-        record_before_write(Some(&home), &crate::workspace::key_of(&path), false).unwrap();
+        record_before_write(Some(&home), &crate::workspace::key_of(&path), &fixed(false)).unwrap();
         assert_eq!(
             only(listed_in(&root, &home, false)),
             (Standing::Withheld, true),

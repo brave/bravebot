@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check the report
-        run: python3 contrib/measure-mutants.py --selftest
+        run: python3 -I contrib/measure-mutants.py --selftest
 
   # bravebot-core is the crate whose tests are the evidence for the rule this repository exists for:
   # labels, the policy that reads them, and the gates. A missed change in it is a behaviour no test
@@ -89,7 +89,7 @@ jobs:
           PACKAGE: ${{ inputs.package || 'bravebot-core' }}
           SHARD: ${{ matrix.shard }}
         run: |
-          python3 contrib/measure-mutants.py run --package "$PACKAGE" --shard "$SHARD/$SHARDS" --jobs 2 \
+          python3 -I contrib/measure-mutants.py run --package "$PACKAGE" --shard "$SHARD/$SHARDS" --jobs 2 \
             --save "$RUNNER_TEMP/outcomes-$SHARD.json"
 
       - name: Keep what was measured
@@ -122,5 +122,5 @@ jobs:
 
       - name: Report
         run: |
-          python3 contrib/measure-mutants.py report "$RUNNER_TEMP"/shards/*.json --shards "$SHARDS" \
+          python3 -I contrib/measure-mutants.py report "$RUNNER_TEMP"/shards/*.json --shards "$SHARDS" \
             --summary "$GITHUB_STEP_SUMMARY"

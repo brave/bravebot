@@ -688,6 +688,48 @@ fn the_line_gives_way_to_a_note_a_banner_the_files_line_and_a_search_being_typed
     assert_eq!(with, without, "the line was written beside a search");
 }
 
+/// Whether any cell of `buffer` is drawn in a 24-bit colour.
+fn holds_a_shade(buffer: &ratatui::buffer::Buffer) -> bool {
+    use ratatui::style::Color;
+    buffer.content().iter().any(|cell| {
+        [cell.fg, cell.bg, cell.underline_color]
+            .iter()
+            .any(|color| matches!(color, Color::Rgb(..)))
+    })
+}
+
+/// Rejects: a frame drawn for Apple's Terminal that still holds a 24-bit colour, which is what
+/// `draw` not reducing it, or reducing it before the overlays drawn last, leaves. The line saying
+/// what a click does is the last thing `draw` puts on the frame and is drawn in a shade, so it is
+/// reduced only where the reduction comes after it. Without the reduction the same frame holds
+/// shades, so the test cannot pass on a frame that never had any.
+#[test]
+fn a_frame_drawn_for_apple_terminal_holds_no_shade_including_the_line_for_a_hover() {
+    let _theme = crate::theme::exclusive();
+    crate::theme::apply_brave();
+    let (mut session, buffer) = panel_with_a_model();
+    let (row, column) = find_on(&buffer, "claude-sonnet");
+    handle_mouse(&mut session, moved(row, column));
+
+    let plain = drawn_again(&mut session);
+    let said = t!(hover_panel_model);
+    assert!(
+        the_hint_row(&session, &plain).0.contains(said),
+        "the line for the hover was not drawn, so the frame says nothing of its order"
+    );
+    assert!(holds_a_shade(&plain), "the frame had no shade to reduce");
+
+    let reduced = crate::depth::reducing(|| drawn_again(&mut session));
+    assert!(
+        the_hint_row(&session, &reduced).0.contains(said),
+        "the reduction changed what the row says"
+    );
+    assert!(
+        !holds_a_shade(&reduced),
+        "a shade reached the terminal that cannot draw it"
+    );
+}
+
 /// MOUSE-51. Rejects: the shorthand a row of the info panel draws for a pull request or an issue
 /// being what the line shows, where the address that opens is what a person is endorsing by the click
 /// ([MOUSE-41]).

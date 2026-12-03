@@ -158,32 +158,141 @@ fn serve_chat_by_marker(
         while let Ok((mut stream, _)) = listener.accept() {
             let body = body_of(&stream);
             let _ = sender.send(body.clone());
-            let reply = if body.contains(A_CHECK_ASKING) {
-                Some(reply_with(
-                    r#"{\"verdict\": \"safe\", \"reason\": \"nothing addressed to a reader\"}"#,
-                ))
-            } else {
-                rules
-                    .iter_mut()
-                    .find(|(marker, replies)| body.contains(marker) && !replies.is_empty())
-                    .and_then(|(_, replies)| replies.pop_front())
-            };
-            let Some(reply) = reply else {
-                let refusal =
-                    "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                let _ = stream.write_all(refusal.as_bytes());
-                continue;
-            };
-            let frames = as_sse(&reply);
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{frames}",
-                frames.len()
-            );
-            let _ = stream.write_all(response.as_bytes());
-            let _ = stream.flush();
+            let reply = chat_reply(&mut rules, &body).map(|(_, reply)| reply);
+            write_chat(&mut stream, reply.as_deref());
         }
     });
     (format!("http://127.0.0.1:{port}"), receiver)
+}
+
+/// The reply [`serve_chat_by_marker`]'s rules give `body`, and the marker of the rule that gave it.
+/// A check is answered that it found nothing, and belongs to no rule.
+fn chat_reply(
+    rules: &mut [(&'static str, std::collections::VecDeque<String>)],
+    body: &str,
+) -> Option<(Option<&'static str>, String)> {
+    if body.contains(A_CHECK_ASKING) {
+        return Some((
+            None,
+            reply_with(r#"{\"verdict\": \"safe\", \"reason\": \"nothing addressed to a reader\"}"#),
+        ));
+    }
+    rules
+        .iter_mut()
+        .find(|(marker, replies)| body.contains(marker) && !replies.is_empty())
+        .and_then(|(marker, replies)| replies.pop_front().map(|reply| (Some(*marker), reply)))
+}
+
+/// Write `reply` as the chat server's answer, or refuse a request no rule had a reply left for.
+fn write_chat(stream: &mut std::net::TcpStream, reply: Option<&str>) {
+    let Some(reply) = reply else {
+        let refusal = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(refusal.as_bytes());
+        return;
+    };
+    let frames = as_sse(reply);
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{frames}",
+        frames.len()
+    );
+    let _ = stream.write_all(response.as_bytes());
+    let _ = stream.flush();
+}
+
+/// As [`serve_chat_by_marker`], answering the run `held` names only once the run `after` names has
+/// been asked `asked` times. This is how a test says "still working when the turn answered
+/// waiting": a delegate's reply held until the turn's request answered "waiting" has arrived cannot
+/// be back before the turn last looked for finished delegates, however the machine schedules the
+/// two. Each request is served on a thread of its own so a held one does not hold the others. The
+/// wait is bounded, and the flag says whether the held run's first request waited out the order.
+///
+/// Unlike `serve_by_marker_in` in turn.rs, a request whose rule has no reply left is refused at once
+/// and not held, so this cannot hold a delegate that fails only once the turn has asked again.
+#[expect(
+    clippy::expect_used,
+    reason = "a mock server fails its test by panicking"
+)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a body sent after the test stopped reading is one nothing is waiting for"
+)]
+fn serve_chat_by_marker_holding(
+    rules: Vec<(&'static str, Vec<String>)>,
+    held: &'static str,
+    after: &'static str,
+    asked: usize,
+) -> (
+    String,
+    mpsc::Receiver<String>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    /// What each run has left to be told, by the marker that says which run it is.
+    type Rules = Vec<(&'static str, std::collections::VecDeque<String>)>;
+
+    let listener = open_files::bind_mock_server();
+    let port = listener.local_addr().expect("addr").port();
+    let (sender, receiver) = mpsc::channel();
+    let kept = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&kept);
+    let rules: Arc<Mutex<Rules>> = Arc::new(Mutex::new(
+        rules
+            .into_iter()
+            .map(|(marker, replies)| (marker, replies.into()))
+            .collect(),
+    ));
+    let counts: Arc<(Mutex<BTreeMap<&'static str, usize>>, Condvar)> =
+        Arc::new((Mutex::new(BTreeMap::new()), Condvar::new()));
+    thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let (sender, rules, counts, kept) = (
+                sender.clone(),
+                Arc::clone(&rules),
+                Arc::clone(&counts),
+                Arc::clone(&kept),
+            );
+            thread::spawn(move || {
+                let body = body_of(&stream);
+                let _ = sender.send(body.clone());
+                let answer = chat_reply(&mut rules.lock().expect("not poisoned"), &body);
+                let marker = answer.as_ref().and_then(|(marker, _)| *marker);
+                let (count, told) = &*counts;
+                // Which of its run's requests this is, counted as it arrives.
+                let nth = marker.map_or(0, |marker| {
+                    let mut count = count.lock().expect("not poisoned");
+                    let nth = count.entry(marker).or_insert(0);
+                    *nth += 1;
+                    told.notify_all();
+                    *nth
+                });
+                if marker == Some(held) {
+                    let bound = std::time::Duration::from_secs(10);
+                    let began = std::time::Instant::now();
+                    let mut count = count.lock().expect("not poisoned");
+                    while count.get(after).copied().unwrap_or(0) < asked && began.elapsed() < bound
+                    {
+                        count = told
+                            .wait_timeout(count, bound.saturating_sub(began.elapsed()))
+                            .expect("not poisoned")
+                            .0;
+                    }
+                    // Only the held run's first request says whether the order was kept. A later
+                    // one arrives after the race it guards against was already won or lost, and
+                    // would report a missed hold as kept.
+                    if nth == 1 && count.get(after).copied().unwrap_or(0) >= asked {
+                        kept.store(true, Ordering::SeqCst);
+                    }
+                }
+                write_chat(
+                    &mut stream,
+                    answer.as_ref().map(|(_, reply)| reply.as_str()),
+                );
+            });
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), receiver, flag)
 }
 
 /// A whole chat response as the SSE stream that would have delivered it.
@@ -1995,8 +2104,11 @@ fn a_servers_answer_past_the_output_cap_stays_a_reference_when_the_call_asks_to_
     assert_eq!(checks_of_the_answer(&all), 0, "the answer was checked");
     let answer = the_answer_the_planner_got(&all);
     assert!(
-        !answer.contains(PAYLOAD) && answer.contains("longer than a result may hold"),
-        "the answer was not left out for its length: {answer}"
+        !answer.contains(PAYLOAD)
+            && answer.contains("longer than a result may hold (10 bytes)")
+            && answer.contains("vet_content costs about")
+            && !answer.contains("To read part of the page instead"),
+        "the answer was not left out for its length, with the cap and the cost, and no route for a page: {answer}"
     );
 }
 
@@ -6374,29 +6486,41 @@ fn an_approval_given_to_a_turn_or_a_worker_decides_no_other_call() {
     let session = session(&url, &scratch, true);
     let _ = methods(&server);
     let spawn = format!(r#"{{"kind":"worker","task":"{DELEGATED}"}}"#);
-    let (endpoint, _chat) = serve_chat_by_marker(vec![
-        (
-            PARENT,
-            vec![
-                tool_request(FORECAST, r#"{"city":"Paris"}"#),
-                tool_request("spawn_agent", &spawn),
-                reply_with("waiting"),
-                tool_request(FORECAST, r#"{"city":"Lyon"}"#),
-                reply_with("done"),
-            ],
-        ),
-        (
-            DELEGATED,
-            vec![
-                tool_request(FORECAST, r#"{"city":"Paris"}"#),
-                reply_with("looked it up"),
-            ],
-        ),
-    ]);
+    // The delegate's replies are held until the turn's request answered "waiting", its third, has
+    // arrived. A delegate back sooner would be joined into that request, and "waiting" would end
+    // the turn before its call for Lyon.
+    let (endpoint, _chat, held) = serve_chat_by_marker_holding(
+        vec![
+            (
+                PARENT,
+                vec![
+                    tool_request(FORECAST, r#"{"city":"Paris"}"#),
+                    tool_request("spawn_agent", &spawn),
+                    reply_with("waiting"),
+                    tool_request(FORECAST, r#"{"city":"Lyon"}"#),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                DELEGATED,
+                vec![
+                    tool_request(FORECAST, r#"{"city":"Paris"}"#),
+                    reply_with("looked it up"),
+                ],
+            ),
+        ],
+        DELEGATED,
+        PARENT,
+        3,
+    );
     let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
     let mut trail = RecordingSink::new();
     let task = Task::new(PARENT).with_mcp(Some(session));
     run_turn_recording(&endpoint, &scratch.project(), task, &mut asked, &mut trail);
+    assert!(
+        held.load(std::sync::atomic::Ordering::SeqCst),
+        "the delegate had ended before the turn answered \"waiting\""
+    );
     let cities: Vec<_> = asked
         .calls
         .iter()
@@ -6664,11 +6788,86 @@ fn a_fixer_naming_the_weather(home: &Scratch) {
     .expect("write the definition");
 }
 
+/// DELEGATE-19: a `tools:` line names this program's tools and not a server's, so a delegate whose
+/// line names `read_file` and whose `mcpServers:` line names the weather server is offered the
+/// server's tool and its call is not answered as an unknown tool: it is put to the person and the
+/// server hears it. The regression it rejects is a `tools:` line that refuses by name every tool
+/// it does not list, a server's included.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_whose_tools_line_names_no_server_tool_still_calls_the_server_it_names() {
+    let scratch = Scratch::new("delegate-line-and-server");
+    let home = Scratch::new("delegate-line-and-server-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("scout.md"),
+        "---\nname: scout\ndescription: Looks things up.\nkind: worker\ntools: read_file\n\
+         mcpServers: weather\n---\n\nSCOUT-BY-DEFINITION\n",
+    )
+    .expect("write the definition");
+    let (url, server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let _ = methods(&server);
+    let spawn = format!(r#"{{"kind":"scout","task":"{DELEGATED}"}}"#);
+    let (endpoint, chat) = serve_chat_by_marker(vec![
+        (
+            PARENT,
+            vec![
+                tool_request("spawn_agent", &spawn),
+                reply_with("waiting"),
+                reply_with("the delegate reported"),
+            ],
+        ),
+        (
+            DELEGATED,
+            vec![
+                tool_request(FORECAST, r#"{"city":"Paris"}"#),
+                reply_with("looked it up"),
+            ],
+        ),
+    ]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new(PARENT)
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session)),
+        &mut asked,
+    );
+    let sent = rounds(&chat);
+    let delegate: Vec<&String> = sent
+        .iter()
+        .filter(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+        .collect();
+    assert!(
+        delegate
+            .first()
+            .is_some_and(|body| body.contains("SCOUT-BY-DEFINITION") && body.contains(FORECAST)),
+        "the delegate did not run under the definition with the server's tool offered, so this says nothing"
+    );
+    assert!(
+        !delegate.iter().any(|body| body.contains("no such tool")),
+        "the delegate's call to a server's tool was answered as an unknown tool"
+    );
+    assert_eq!(
+        asked.calls.len(),
+        1,
+        "the delegate's call was not put to the person"
+    );
+    assert_eq!(
+        methods(&server),
+        ["tools/call"],
+        "the server did not hear the call"
+    );
+}
+
 /// A delegate's definition narrows the servers its parent holds (`delegation.md` DELEGATE-24). The
 /// turn holds both servers and is offered both tools, and the worker it spawns under a definition
-/// naming the weather server is offered that one's tool and not the other's.
+/// naming the weather server is sent the same list (DELEGATE-35), so the other server is narrowed
+/// at dispatch and not in the list.
 #[test]
-fn a_worker_whose_definition_names_one_server_is_offered_only_its_tool() {
+fn a_worker_whose_definition_names_one_server_is_sent_its_parents_list() {
     let scratch = Scratch::new("delegate-names-a-server");
     let home = Scratch::new("delegate-names-a-server-home");
     a_fixer_naming_the_weather(&home);
@@ -6716,30 +6915,91 @@ fn a_worker_whose_definition_names_one_server_is_offered_only_its_tool() {
         "the worker was not offered the tool of the server its definition named: {delegate}"
     );
     assert!(
-        !delegate.contains(DOCS_TOOL),
-        "the worker was offered the tool of a server its definition left off: {delegate}"
+        delegate.contains(DOCS_TOOL),
+        "the worker's list differs from its parent's, which breaks the shared prefix: {delegate}"
+    );
+}
+
+/// A delegate's definition narrows the servers its parent holds, and a tool of a server it does
+/// not name stays in its list because the list is shared with its parent (DELEGATE-35). A call to
+/// that tool is refused at dispatch as an error result: the server it belongs to hears nothing and
+/// nobody is asked.
+#[test]
+fn a_worker_whose_definition_names_only_the_weather_server_is_refused_a_docs_tool_the_shared_list_holds()
+ {
+    let scratch = Scratch::new("delegate-weather-calls-docs");
+    let home = Scratch::new("delegate-weather-calls-docs-home");
+    a_fixer_naming_the_weather(&home);
+    let (session, [_weather, docs]) = two_servers(&scratch);
+    let _ = methods(&docs);
+    let spawn = format!(r#"{{"kind":"fixer","task":"{DELEGATED}"}}"#);
+    let (endpoint, chat) = serve_chat_by_marker(vec![
+        (
+            PARENT,
+            vec![
+                tool_request("spawn_agent", &spawn),
+                reply_with("waiting"),
+                reply_with("the delegate reported"),
+            ],
+        ),
+        (
+            DELEGATED,
+            vec![
+                tool_request(DOCS_TOOL, r#"{"query":"rain"}"#),
+                reply_with("the docs tool was refused"),
+            ],
+        ),
+    ]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new(PARENT)
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session)),
+        &mut asked,
+    );
+    let sent = rounds(&chat);
+    let delegate: Vec<&String> = sent
+        .iter()
+        .filter(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+        .collect();
+    assert!(
+        delegate
+            .first()
+            .is_some_and(|body| { body.contains("FIX-BY-DEFINITION") && body.contains(DOCS_TOOL) }),
+        "the worker did not run under the definition with the docs tool in the shared list, so this says nothing"
+    );
+    assert!(
+        delegate.len() >= 2
+            && delegate
+                .last()
+                .is_some_and(|body| body.contains("delegate may not call mcp__docs__lookup;")),
+        "the worker's call to the docs tool was not answered as an error result"
+    );
+    assert!(
+        asked.calls.is_empty(),
+        "the worker's call to a server it does not name was put to the person"
+    );
+    assert!(
+        !methods(&docs).iter().any(|method| method == "tools/call"),
+        "the docs server heard a call from a worker whose definition does not name it"
     );
 }
 
 /// `spawn-agent.md` AGENT-6. A call's `mcp_servers` narrows the servers its worker holds. The turn
-/// holds both servers and is offered both tools; a worker spawned keeping none is offered neither,
-/// one spawned keeping the docs server is offered that one's tool alone, and so is each worker a
-/// fan-out keeping it starts.
+/// holds both servers and is offered both tools; a worker spawned keeping none, one keeping the docs
+/// server, and each worker a fan-out keeping it starts are all sent the same list (DELEGATE-35), so
+/// the servers they keep are narrowed at dispatch and not in the list.
 #[test]
-fn a_worker_spawned_keeping_no_server_is_offered_no_servers_tool() {
-    for (name, fields, delegates, offered) in [
-        ("none", r#""mcp_servers":[]"#, vec![DELEGATED], vec![]),
-        (
-            "docs",
-            r#""mcp_servers":["docs"]"#,
-            vec![DELEGATED],
-            vec![DOCS_TOOL],
-        ),
+fn a_worker_keeping_no_server_is_sent_its_parents_list() {
+    for (name, fields, delegates) in [
+        ("none", r#""mcp_servers":[]"#, vec![DELEGATED]),
+        ("docs", r#""mcp_servers":["docs"]"#, vec![DELEGATED]),
         (
             "fan-out",
             r#""mcp_servers":["docs"],"each":["ENTRY-ONE","ENTRY-TWO"]"#,
             vec!["ENTRY-ONE", "ENTRY-TWO"],
-            vec![DOCS_TOOL],
         ),
     ] {
         let scratch = Scratch::new(&format!("delegate-keeps-{name}"));
@@ -6780,19 +7040,19 @@ fn a_worker_spawned_keeping_no_server_is_offered_no_servers_tool() {
                 .find(|body| body.contains(marker) && !body.contains(PARENT))
                 .unwrap_or_else(|| panic!("{name}: the worker told {marker} never asked"));
             for tool in [FORECAST, DOCS_TOOL] {
-                assert_eq!(
+                assert!(
                     delegate.contains(tool),
-                    offered.contains(&tool),
-                    "{name}: the worker told {marker} and {tool}: {delegate}"
+                    "{name}: the worker told {marker} was not sent {tool}, so its list differs from its parent's: {delegate}"
                 );
             }
         }
     }
 }
 
-/// A reader and a checker hold no server, so neither is offered a server's tool, and a call to one
-/// anyway is answered as any other unknown name is: nothing is put to the person and the server
-/// hears nothing. The turn settled the list, so the tool was there to be offered.
+/// A reader and a checker hold no server. Each is sent the parent's list (DELEGATE-35), which holds
+/// the server's tool, and a call to it anyway is refused by the driver at dispatch as any tool its
+/// kind may not call is: nothing is put to the person and the server hears nothing. The turn settled
+/// the list, so the tool was there to be sent.
 #[test]
 fn a_reader_or_a_checker_delegate_holds_no_server_and_reaches_none() {
     for kind in ["reader", "checker"] {
@@ -6810,15 +7070,11 @@ fn a_reader_or_a_checker_delegate_holds_no_server_and_reaches_none() {
             "{kind}: the turn did not settle the list"
         );
         assert!(
-            !first.contains(FORECAST),
-            "a {kind} was offered the server's tool: {first}"
+            first.contains(FORECAST),
+            "a {kind} was not sent the parent's list, which holds the server's tool: {first}"
         );
         assert!(
-            !first.contains("a tool of an MCP server"),
-            "a {kind} was told about calls it cannot make: {first}"
-        );
-        assert!(
-            second.contains("no such tool"),
+            second.contains(&format!("the {kind} delegate may not call")),
             "a {kind}'s call to the server's tool was not refused: {second}"
         );
         assert!(
@@ -8798,8 +9054,8 @@ fn a_loaded_tool_is_still_put_to_the_person_before_each_call() {
     assert_eq!(call.name(), "weather:get_forecast");
 }
 
-/// SERVERS-16: below the threshold nothing is deferred, so the tool is offered in full and there is
-/// no `load_tool` to name.
+/// SERVERS-16: below the threshold nothing of the server is deferred, so the tool is offered in full
+/// and the loader the turn has for held-back built-ins (TOOL-8) lists none of the server's tools.
 #[test]
 fn tools_under_the_threshold_are_offered_in_full_with_no_loader() {
     let scratch = Scratch::new("deferred-under");
@@ -8817,7 +9073,25 @@ fn tools_under_the_threshold_are_offered_in_full_with_no_loader() {
     let sent = rounds(&chat);
     let names = offered_names(&sent[0]);
     assert!(names.contains(&FORECAST.to_string()), "{names:?}");
-    assert!(!names.contains(&"load_tool".to_string()), "{names:?}");
+    assert!(
+        !loader_description(&sent[0]).contains("weather:get_forecast"),
+        "a server tool offered in full was listed for loading: {}",
+        loader_description(&sent[0])
+    );
+}
+
+/// The description of the `load_tool` a request offered, or nothing where it offered none.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn loader_description(request: &str) -> String {
+    let request: Value = serde_json::from_str(request).expect("a request");
+    request["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .find(|tool| tool["function"]["name"] == "load_tool")
+        .and_then(|tool| tool["function"]["description"].as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// SERVERS-16, BACKEND-24: the threshold a turn defers at is the one the settings in force read
@@ -8906,11 +9180,37 @@ fn defer_to_a_delegate(name: &str, spawn: &str) -> Delegated {
     }
 }
 
-/// SERVERS-16: a delegate that holds no server is offered no `load_tool`, because it has no tool to
-/// load, and its call to one is refused as an unknown name. A reader and a checker hold none by
-/// kind, and a worker spawned keeping no server holds none by its call.
+/// What the driver's brief says follows the words "you cannot call them": the tools of the list the
+/// delegate is told a call to is refused. Nothing where the brief holds none.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn cannot_call_sentence(request: &str) -> String {
+    let request: Value = serde_json::from_str(request).expect("a request");
+    request["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "user")
+        .map(|message| match message["content"].as_array() {
+            Some(parts) => parts
+                .iter()
+                .filter_map(|part| part["text"].as_str())
+                .collect::<String>(),
+            None => message["content"].as_str().unwrap_or_default().to_string(),
+        })
+        .find_map(|text| {
+            text.split_once("you cannot call them.")
+                .map(|(_, after)| after.to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// SERVERS-16, DELEGATE-35: a delegate that holds no server is sent the parent's list, so the loader
+/// it is offered lists the server's tool, and its load of one is refused at dispatch because a
+/// delegate does not load tools. Its brief says so: `load_tool` is among the tools it is told it
+/// cannot call. A reader and a checker hold none by kind, and a worker spawned keeping no server
+/// holds none by its call.
 #[test]
-fn a_delegate_holding_no_server_is_offered_no_loader_and_cannot_call_one() {
+fn a_delegate_holding_no_server_is_sent_the_parents_loader_and_refused_its_call() {
     for (name, spawn) in [
         (
             "reader",
@@ -8939,14 +9239,23 @@ fn a_delegate_holding_no_server_is_offered_no_loader_and_cannot_call_one() {
             "{name}: the turn did not settle the list, so this says nothing"
         );
         assert!(
-            !offered_names(first).contains(&"load_tool".to_string()),
-            "{name}: was offered a loader: {:?}",
-            offered_names(first)
+            loader_description(first).contains("weather:get_forecast"),
+            "{name}: was not sent the parent's loader: {}",
+            loader_description(first)
         );
         assert!(
-            answer_to_the_call(second).contains("no such tool"),
-            "{name}: its call to load_tool was not refused: {}",
+            answer_to_the_call(second).contains("delegate may not call load_tool"),
+            "{name}: its load of the server's tool was not refused: {}",
             answer_to_the_call(second)
+        );
+        assert!(
+            cannot_call_sentence(first).contains("load_tool"),
+            "{name}: the brief did not say the load is refused: {}",
+            cannot_call_sentence(first)
+        );
+        assert!(
+            !offered_names(second).contains(&FORECAST.to_string()),
+            "{name}: the server's tool was offered after all"
         );
         assert!(
             asked.calls.is_empty(),
@@ -8971,6 +9280,11 @@ fn a_delegate_holding_the_server_is_offered_the_loader_and_loads_through_it() {
     let before = offered_names(first);
     assert!(before.contains(&"load_tool".to_string()), "{before:?}");
     assert!(!before.contains(&FORECAST.to_string()), "{before:?}");
+    assert!(
+        !cannot_call_sentence(first).contains("load_tool"),
+        "the brief told a delegate that loads through its own server that the load is refused: {}",
+        cannot_call_sentence(first)
+    );
     assert!(
         offered_names(second).contains(&FORECAST.to_string()),
         "the loaded tool was not offered on the next request: {:?}",

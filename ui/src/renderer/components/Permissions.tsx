@@ -10,7 +10,7 @@ import { middleTruncate } from '../truncate'
 export const GRANT_PATH_WIDTH = 40
 
 /** A path in a grant row: shortened in the middle when it would wrap. The full spelling is the accessible name and the tooltip, on a control the keyboard can reach. */
-function GrantName({ name }: { name: string }): React.JSX.Element {
+export function GrantName({ name }: { name: string }): React.JSX.Element {
   const cut = middleTruncate(name, GRANT_PATH_WIDTH)
   const full = cut === name ? undefined : name
   return <code tabIndex={full ? 0 : undefined} aria-label={full} data-tooltip={full}>{cut}</code>

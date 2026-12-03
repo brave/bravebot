@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { ASSISTANT_BUBBLE, BOT_GREETING, BOT_OPEN_BUTTON, COMPOSER_NAME, approveTrust, SHOTS_DIR } from './drive-support.mjs'
+import { ASSISTANT_BUBBLE, BOT_GREETING, BOT_OPEN_BUTTON, COMPOSER_NAME, approveTrust, SHOTS_DIR, USER_BUBBLE } from './drive-support.mjs'
 
 // While set, the next reply waits until the test resolves it, so a turn stays running.
 let held = null
@@ -41,7 +41,9 @@ try {
 
   const field = page.getByRole('textbox', { name: COMPOSER_NAME })
   const list = page.locator('[data-test="mention-list"]')
-  const options = list.getByRole('option')
+  // The file rows. The definitions this session resolves are listed ahead of them (ADDRESS-2), and
+  // drive-address.mjs covers those.
+  const options = list.locator('[data-test="mention-option"]')
   const offered = async () => (await options.allInnerTexts()).map((text) => text.trim())
   const selected = (text) => page.waitForFunction((want) => document.querySelector('[data-test="mention-option"][aria-selected="true"]')?.textContent?.trim() === want, text, { timeout: 5000 })
   const value = () => field.inputValue()
@@ -124,6 +126,20 @@ try {
   await valueIs('Open @src/nested/deep.md ')
   await field.fill('')
 
+  // ---- a pick in front of text keeps the text after it, with a gap, and the caret goes after the pick ---
+  await field.fill('ask about this')
+  await field.evaluate((element) => { element.focus(); element.setSelectionRange(0, 0) })
+  await page.keyboard.type('@dee')
+  await page.waitForFunction(() => document.querySelectorAll('[data-test="mention-option"]').length === 1)
+  await page.keyboard.press('Tab')
+  await valueIs('@src/nested/deep.md ask about this')
+  const caretAt = async (want) => {
+    for (let tries = 0; tries < 100 && (await field.evaluate((element) => element.selectionStart)) !== want; tries++) await page.waitForTimeout(50)
+    assert.deepEqual(await field.evaluate((element) => [element.selectionStart, element.selectionEnd]), [want, want])
+  }
+  await caretAt('@src/nested/deep.md '.length)
+  await field.fill('')
+
   // ---- a name with a space is completed to the escaped text, and Enter completes a half of one ---
   mkdirSync(join(project, 'My Documents'))
   writeFileSync(join(project, 'My Documents/notes.md'), 'Notes.\n')
@@ -170,7 +186,7 @@ try {
   await page.screenshot({ path: join(output, 'at-mentions-refused.png') })
   assert.equal(rounds.length, 1, 'the model was sent nothing')
   assert.equal(await value(), 'Read @../outside.txt', 'the message is back in the box to fix')
-  assert.equal(await page.locator('.bubble.user').count(), 1, 'no bubble for a message that did not go')
+  assert.equal(await page.locator(USER_BUBBLE).count(), 1, 'no bubble for a message that did not go')
   assert.ok(!JSON.stringify(rounds).includes('A secret outside the project'))
   // The bridge refuses the name itself, so a window that skipped the check sends nothing either.
   const bypass = await page.evaluate(async (directory) => {

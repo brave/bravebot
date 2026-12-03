@@ -30,6 +30,7 @@ import type {
   ManifestError,
   ManifestRequest,
   OutputRequest,
+  PluginHookRequest,
   RunRequest,
   Said,
   ServerRequest,
@@ -41,6 +42,8 @@ import type {
 import type { ExportTurn } from '../shared/export'
 import type { DroppedFile } from '../shared/drops'
 import type { AsideDone } from '../shared/aside'
+import type { GoalTone } from '../shared/goal'
+import type { LoopAnswer, LoopArmed, LoopEnded, LoopTick } from '../shared/loop'
 
 /** A picture or PDF dropped onto a `/manifest` task, and the marker that stands for it there. */
 export interface DroppedOnTask {
@@ -63,8 +66,12 @@ export type Entry = (
    *
    * `interjected` is set on a line the planner read in the middle of a running turn. It belongs to
    * that turn and starts none, so it does not change which bot the turn's reply is drawn as.
+   *
+   * `addressed` is the name of a definition that answered this message alone and is no bot
+   * (ADDRESS-3). Set from the pick when it is sent, and from the driver's record of the turn's
+   * address when a conversation is reopened. A summon recorded for the prompt wins over it.
    */
-  | { kind: 'user'; id: string; text: string; prompt?: number; summoned?: string; interjected?: true }
+  | { kind: 'user'; id: string; text: string; prompt?: number; summoned?: string; interjected?: true; addressed?: string }
   | { kind: 'assistant'; id: string; text: string }
   /** The bridge's line naming what a turn left open (OPEN-3), drawn as sent under that turn. */
   | { kind: 'open-loops'; id: string; text: string; turn: number }
@@ -104,6 +111,8 @@ export type Entry = (
       id: string
       request: ConfirmRequest
       decision: 'approve' | 'reject' | null
+      /** The words the person sent with a plain yes or no (PROMPT-12), if they wrote any. */
+      note?: string
     }
   /**
    * A pipeline awaiting a decision, or the record of one already made.
@@ -118,6 +127,8 @@ export type Entry = (
       request: RunRequest
       decision: 'approve' | 'reject' | null
       remember: boolean
+      /** The words the person sent with a plain yes or no (PROMPT-12), if they wrote any. */
+      note?: string
     }
   /** A command's output awaiting a decision about whether the planner may read it. */
   | {
@@ -195,11 +206,13 @@ export type Entry = (
    * A call to an MCP server's tool, awaiting a decision. `remember` is the third answer: yes,
    * and stop asking about this tool in this project.
    */
-  | { kind: 'mcp-call'; id: string; request: McpCallRequest; decision: 'approve' | 'reject' | null; remember: boolean }
+  | { kind: 'mcp-call'; id: string; request: McpCallRequest; decision: 'approve' | 'reject' | null; remember: boolean; note?: string }
   /** A remote MCP server whose reply pointed somewhere else, awaiting a decision about moving it. */
   | { kind: 'mcp-move'; id: string; request: McpMoveRequest; decision: 'approve' | 'reject' | null }
   /** Hosts a confined program asked for that the allowed-hosts list does not cover, awaiting a decision. */
   | { kind: 'host'; id: string; request: HostRequest; decision: 'approve' | 'reject' | null }
+  /** A hook a plugin carries, awaiting a decision about running it. */
+  | { kind: 'plugin-hook'; id: string; request: PluginHookRequest; decision: 'approve' | 'reject' | null }
   /** What starting the session's MCP servers came to. */
   | { kind: 'mcp-started'; id: string; started: McpStarted }
   /**
@@ -217,8 +230,25 @@ export type Entry = (
   /** A manifest run that stopped: declined, stopped by the person, or failed. */
   | { kind: 'plan-ended'; id: string; ended: ManifestError }
   | { kind: 'ask'; id: string; request: AskRequest; answers: AskAnswer[] | null }
-  | { kind: 'error'; id: string; text: string; category?: string | null; accountMessage?: string | null; accountCommand?: string | null; attempts?: number | null; status?: number | null; cutOff?: CutOff | null }
+  | { kind: 'error'; id: string; text: string; category?: string | null; accountMessage?: string | null; accountCommand?: string | null; failureMessage?: string | null; failureCodes?: readonly string[] | null; failureCause?: string | null; attempts?: number | null; status?: number | null; cutOff?: CutOff | null }
   | { kind: 'watch'; id: string; text: string }
+  /**
+   * The driver's sentence that carries the work on under a goal (GOAL-7): a turn's prompt that the
+   * person did not type. Drawn from the bridge's `goal.carried` event, never from a prompt's words.
+   */
+  | { kind: 'goal-turn'; id: string; text: string }
+  /**
+   * What `/goal` answered, or what a check of the goal came to (GOAL-13): the bridge's sentence,
+   * marked by `tone`, which comes from the answer's fields and never from the sentence.
+   */
+  | { kind: 'goal-notice'; id: string; text: string; tone: GoalTone }
+  /** A loop's line sent again as a turn of its own (LOOP-13). `number` is the one `/loop stop` takes. */
+  /**
+   * `head` is "Loop 2, tick 5", or "Loop 2 · sent once" for a line `/after` sent; `line` is what
+   * it sends; `quiet` is how many ticks in a row found nothing, where any did. `text` is the
+   * whole row as one line, for copying and export.
+   */
+  | { kind: 'loop-tick'; id: string; text: string; number: number; head: string; line: string; quiet?: string }
   /** A message between two background sessions, drawn apart from the prompts (MSG-11). */
   | { kind: 'session-message'; id: string; direction: 'from' | 'to'; heading: string; kept: string | null; session: string; name: string; label: string; text: string | null }
   /** A replayed tool line from a stored session: no outcome, because none was kept. */
@@ -240,8 +270,13 @@ export function fromSaid(said: Said[]): Entry[] {
       // Untagged, so somebody typed it, whatever it says. A prompt whose first line reads like
       // one of the rows below is still drawn with its words and its ordinal: the ordinal is what
       // a fork cuts on, and a prompt drawn as one of the interface's own rows loses both.
-      case 'user':
-        return { kind: 'user', id: nextId(), text: entry.text, prompt: entry.prompt } as const
+      // The definition a turn was addressed to for itself alone comes from the driver's record of
+      // the turn, never from the reply (ADDRESS-12). A standing one is the conversation's own.
+      case 'user': {
+        const addressed = entry.address && entry.address.standing === false && typeof entry.address.definition === 'string'
+          ? entry.address.definition : undefined
+        return { kind: 'user', id: nextId(), text: entry.text, prompt: entry.prompt, ...(addressed ? { addressed } : {}) } as const
+      }
       case 'assistant':
         return { kind: 'assistant', id: nextId(), text: entry.text } as const
       case 'tool':
@@ -288,13 +323,33 @@ export function fromSaid(said: Said[]): Entry[] {
   })
 }
 
-export const userSaid = (text: string, summoned?: string, interjected?: true): Entry => ({
+export const userSaid = (text: string, summoned?: string, interjected?: true, addressed?: string): Entry => ({
   kind: 'user',
   id: nextId(),
   text,
   ...(summoned ? { summoned } : {}),
   ...(interjected ? { interjected } : {}),
+  ...(addressed ? { addressed } : {}),
 })
+
+/**
+ * Which reply answers a prompt addressed to a definition for itself alone: the first after it, by
+ * entry id, with the definition's name. A prompt a summon claims is the summoned bot's, and is
+ * left to `summonedReplies`. Read off the name recorded on the prompt, never off any text.
+ */
+export function addressedReplies(entries: Entry[]): Map<string, string> {
+  const found = new Map<string, string>()
+  let waiting: string | null = null
+  for (const entry of entries) {
+    if (entry.kind === 'user') { if (!entry.interjected) waiting = entry.summoned === undefined ? entry.addressed ?? null : null }
+    else if (entry.kind === 'watch' || entry.kind === 'consolidation') waiting = null
+    else if (entry.kind === 'assistant' && waiting !== null) {
+      found.set(entry.id, waiting)
+      waiting = null
+    }
+  }
+  return found
+}
 
 /**
  * Which reply answers a summoned prompt: the first after it, by entry id, with the summoned bot's
@@ -307,7 +362,7 @@ export function summonedReplies(entries: Entry[]): Map<string, string> {
     // A line read into a running turn belongs to it, and a watch or a consolidation starts a turn
     // of its own, which no pick was made for.
     if (entry.kind === 'user') { if (!entry.interjected) waiting = entry.summoned ?? null }
-    else if (entry.kind === 'watch' || entry.kind === 'consolidation') waiting = null
+    else if (entry.kind === 'watch' || entry.kind === 'goal-turn' || entry.kind === 'loop-tick' || entry.kind === 'consolidation') waiting = null
     else if (entry.kind === 'assistant' && waiting !== null) {
       found.set(entry.id, waiting)
       waiting = null
@@ -324,6 +379,19 @@ export function summonedFor(entries: Entry[]): string | undefined {
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index]!
     if (entry.kind === 'user' && !entry.interjected) return entry.summoned
+    if (entry.kind === 'watch' || entry.kind === 'goal-turn' || entry.kind === 'loop-tick' || entry.kind === 'consolidation') return undefined
+  }
+  return undefined
+}
+
+/**
+ * The definition a person picked for the turn that runs now, or undefined where it is not an
+ * addressed one: the name on the prompt that started it, past any lines read into it since.
+ */
+export function addressedFor(entries: Entry[]): string | undefined {
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index]!
+    if (entry.kind === 'user' && !entry.interjected) return entry.addressed
     if (entry.kind === 'watch' || entry.kind === 'consolidation') return undefined
   }
   return undefined
@@ -364,6 +432,80 @@ export const asideAnswered = (done: AsideDone): Entry => {
   if (done.status === 'stopped') return { kind: 'narration', id: nextId(), text: `${asked}: stopped.`, command }
   return { kind: 'narration', id: nextId(), text: `${asked}: ${done.message ?? 'the question failed'}`, command, refused: true }
 }
+export const goalCarried = (prompt: string): Entry => ({ kind: 'goal-turn', id: nextId(), text: prompt })
+export const goalNoticed = (text: string, tone: GoalTone): Entry => ({ kind: 'goal-notice', id: nextId(), text, tone })
+/**
+ * What `/loop` answered, drawn as a narration: for the person to read and never part of the
+ * conversation. A held interval (LOOP-7) is one of the bridge's lines, said before the start.
+ */
+export const loopAnswer = (answer: LoopAnswer): Entry => ({
+  kind: 'narration',
+  id: nextId(),
+  text: answer.lines.join('\n'),
+  ...(answer.refused ? { refused: true as const } : {}),
+})
+/**
+ * The entries with `/loop`'s answer added. The bridge announces a new loop's first tick before it
+ * answers the line (LOOP-4), so where that tick's row is already drawn the answer goes just before
+ * it, and the row that says a loop started is not drawn under its first reply. Any other answer is
+ * appended.
+ */
+export function loopAnswered(entries: Entry[], answer: LoopAnswer, queued = false): Entry[] {
+  const row = loopAnswer(answer)
+  let at = answer.number === null ? -1 : entries.findIndex((entry) => entry.kind === 'loop-tick' && entry.number === answer.number)
+  // A line that waited in the queue was typed before the tick the line ahead of it started. Its
+  // answer goes above that tick's row while the tick has not answered, so the row stays directly
+  // above its reply.
+  if (at === -1 && queued) {
+    let tick = entries.length - 1
+    while (tick >= 0 && entries[tick]!.kind !== 'loop-tick') tick--
+    if (tick !== -1 &&!entries.slice(tick).some((entry) => entry.kind === 'assistant' || entry.kind === 'user' || entry.kind === 'error')) at = tick
+  }
+  return at === -1 ? [...entries, row] : [...entries.slice(0, at), row, ...entries.slice(at)]
+}
+/**
+ * A loop's tick, with its loop's number, its own among that loop's ticks, the line it sends, and
+ * the quiet ticks in a row where there are any (LOOP-13). The one tick of a line `/after` holds is
+ * said to be sent once (LOOP-18), and the ending that follows it draws no row of its own.
+ */
+export const loopTicked = (tick: LoopTick): Entry => {
+  const head = tick.once ? `Loop ${tick.number} · sent once` : `Loop ${tick.number}, tick ${tick.tick}`
+  const quiet = tick.quiet > 0 ? `${tick.quiet} quiet` : undefined
+  return {
+    kind: 'loop-tick',
+    id: nextId(),
+    number: tick.number,
+    head,
+    line: tick.prompt,
+    ...(quiet ? { quiet } : {}),
+    text: [head, tick.prompt, quiet].filter(Boolean).join(' · '),
+  }
+}
+const ENDED: Record<LoopEnded['reason'], string> = {
+  finished: 'the turn said it was finished',
+  silent: 'two ticks in a row did not say when to run again',
+  sent: 'its line was sent',
+  stopped: 'stopped',
+  aged: 'it was seven days old',
+  failed: 'its tick could not be sent',
+  goal: 'a goal was set',
+}
+/**
+ * That a loop ended, with its number, or how many a stop ended (LOOP-11), or null for a line
+ * `/after` sent, whose tick row already says it was sent once (LOOP-18).
+ */
+export const loopEnded = (ended: LoopEnded): Entry | null => {
+  if (ended.reason === 'sent') return null
+  const which = ended.number !== undefined
+    ? `Loop ${ended.number}`
+    : ended.count === 1 ? 'The loop' : `${ended.count ?? 'Every'} loops`
+  if (ended.reason === 'stopped') return narrated(`${which} stopped.`)
+  const message = ended.message ? `. ${ended.message}` : '.'
+  return narrated(`${which} ended: ${ENDED[ended.reason] ?? ended.reason}${message}`)
+}
+/** That a turn asked to look again and its line became a loop (LOOP-14). */
+export const loopArmed = (armed: LoopArmed): Entry =>
+  narrated(`Loop ${armed.number} repeats: the turn asked to look again in ${armed.after}. /loop stop ${armed.number} ends it, and so does Stop or closing the chat.`, `/loop stop ${armed.number}`)
 export const watchFired =(number: number, path: string): Entry => ({ kind: 'watch', id: nextId(), text: `File watch ${number}: ${path}` })
 export const errored = (text: string, category?: string): Entry => ({ kind: 'error', id: nextId(), text, ...(category ? { category } : {}) })
 export const quarantined = (shown: Shown): Entry => ({ kind: 'quarantined', id: nextId(), shown })
@@ -455,6 +597,7 @@ export const askedMcpTools = (request: McpToolsRequest): Entry => ({ kind: 'mcp-
 export const askedMcpCall = (request: McpCallRequest): Entry => ({ kind: 'mcp-call', id: nextId(), request, decision: null, remember: false })
 export const askedMcpMove = (request: McpMoveRequest): Entry => ({ kind: 'mcp-move', id: nextId(), request, decision: null })
 export const askedHost = (request: HostRequest): Entry => ({ kind: 'host', id: nextId(), request, decision: null })
+export const askedPluginHook = (request: PluginHookRequest): Entry => ({ kind: 'plugin-hook', id: nextId(), request, decision: null })
 export const mcpStarted = (started: McpStarted): Entry => ({ kind: 'mcp-started', id: nextId(), started })
 export const planAsked = (text: string): Entry => ({ kind: 'plan-task', id: nextId(), text })
 export const planReplied = (text: string, record: string | null): Entry => ({ kind: 'plan-reply', id: nextId(), text, record })
@@ -501,7 +644,7 @@ export function beginTurn(entries: Entry[], number: number): Entry[] {
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index]!
     if (entry.kind === 'assistant' || entry.kind === 'turn-start') break
-    if (entry.kind === 'user' || entry.kind === 'consolidation' || entry.kind === 'watch') { at = index + 1; break }
+    if (entry.kind === 'user' || entry.kind === 'consolidation' || entry.kind === 'watch' || entry.kind === 'goal-turn' || entry.kind === 'loop-tick') { at = index + 1; break }
   }
   return [...entries.slice(0, at), turnStarted(number), ...entries.slice(at)]
 }
@@ -577,6 +720,7 @@ export const REPLY = {
   'mcp-call': 'mcp-call.reply',
   'mcp-move': 'mcp-move.reply',
   host: 'host.reply',
+  'plugin-hook': 'plugin-hook.reply',
 } as const
 
 /** Which kinds of question a person can answer with a yes or a no. */
@@ -616,14 +760,44 @@ export function decide(
   request: number,
   decision: 'approve' | 'reject',
   remember = false,
+  note?: string,
 ): Entry[] {
+  const standing = decision === 'approve' && remember
+  // A note goes only with a plain yes or no (PROMPT-6, PROMPT-12), and only a write, a run and
+  // a call take one, so it is kept on nothing else.
+  const sent = standing ? undefined : sentNote(note)
+  const noted = sent === undefined ? {} : { note: sent }
   return entries.map((entry) =>
     isAsking(entry) && unanswered(entry) && entry.kind === kind && entry.request.request === request
-      ? entry.kind === 'run' || entry.kind === 'mcp-server' || entry.kind === 'mcp-call'
-        ? { ...entry, decision, remember: decision === 'approve' && remember }
-        : { ...entry, decision }
+      ? entry.kind === 'run' || entry.kind === 'mcp-call'
+        ? { ...entry, decision, remember: standing, ...noted }
+        : entry.kind === 'mcp-server'
+          ? { ...entry, decision, remember: standing }
+          : entry.kind === 'confirm'
+            ? { ...entry, decision, ...noted }
+            : { ...entry, decision }
       : entry,
   )
+}
+
+/**
+ * The note to send with an answer, or `undefined` when there is none.
+ *
+ * A blank note is no note. The words go as typed; the bridge tidies them (PROMPT-12).
+ */
+export const sentNote = (note: string | undefined): string | undefined =>
+  note !== undefined && note.trim() !== '' ? note : undefined
+
+/** The params of a yes-or-no reply. `note` is in them only when there is one to send. */
+export const replyParams = (
+  session: string,
+  request: number,
+  decision: 'approve' | 'reject',
+  remember: boolean,
+  note?: string,
+): { session: string; request: number; decision: 'approve' | 'reject'; remember: boolean; note?: string } => {
+  const sent = sentNote(note)
+  return { session, request, decision, remember, ...(sent === undefined ? {} : { note: sent }) }
 }
 
 /**
@@ -687,6 +861,9 @@ export function plainText(entry: Entry): string | null {
     case 'assistant':
     case 'narration':
     case 'watch':
+    case 'goal-turn':
+    case 'goal-notice':
+    case 'loop-tick':
     case 'error':
     case 'replayed-tool':
     case 'plan-task':
@@ -768,6 +945,7 @@ export function searchableText(entry: Entry): string {
     case 'mcp-call': return [entry.request.name, ...entry.request.arguments.map((argument) => `${argument.name} ${argument.value}`)].join(' ')
     case 'mcp-move': return [entry.request.alias, entry.request.declared, entry.request.destination].join(' ')
     case 'host': return entry.request.hosts.join(' ')
+    case 'plugin-hook': return [entry.request.plugin, entry.request.moment, ...entry.request.argv].join(' ')
     case 'mcp-started': return [...entry.started.servers, ...entry.started.notes].join(' ')
     case 'plan-ended': return [entry.ended.problem ?? '', entry.ended.attempt?.plan ?? '', ...(entry.ended.attempt?.steps ?? [])].join(' ')
     case 'vouch': return [entry.request.path, entry.request.preview].join(' ')

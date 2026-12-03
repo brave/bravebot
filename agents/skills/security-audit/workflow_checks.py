@@ -50,7 +50,13 @@ GATES_A_PULL_REQUEST = ("fails a pull request", "fails rather than")
 # checkout it is in, which for a pull request is the pull request's own, so a file a step runs that
 # CODEOWNERS leaves out can be rewritten under two ordinary approvals.
 CODEOWNERS = Path(".github/CODEOWNERS")
-RUNS_A_FILE = re.compile(r"(?:^|[\s;&|(])(?:python3?|bash|sh|node)\s+([\w./-]+)")
+# The options of an interpreter stand between it and its file: a word starting with `-` (`-I`, `-u`,
+# `-uI`), and `-W` or `-X` with the word after it, which is their value. `-c` and `-m` name no file,
+# so they are not skipped and nothing follows them that is read.
+INTERPRETER_OPTIONS = r"(?:-[WX]\s+\S+\s+|-(?![cmWX](?:\s|$))\S*\s+)*"
+RUNS_A_FILE = re.compile(
+    r"(?:^|[\s;&|(])(?:python3?|bash|sh|node)\s+" + INTERPRETER_OPTIONS + r"([\w./][\w./-]*)"
+)
 RUNS_MAKE = re.compile(r"(?:^|[\s;&|(])make\b")
 # A command position is the start of the text, or what follows `;`, `&`, `|`, `(`, a backtick or
 # `$(`, with any `NAME=value` assignments and a `then`, `do` or `else` skipped. The word there is a
@@ -63,7 +69,10 @@ RUNS_BY_SHEBANG = re.compile(
 # The word after a variable at a command position, such as `"$PYTHON" contrib/measure-flakes.py`,
 # is the file an interpreter the step chose is given, so it is read as `python3 <path>` is.
 RUNS_AFTER_VARIABLE = re.compile(
-    COMMAND_POSITION + r"""["']?\$\{?\w+\}?["']?\s+([\w./-]+)(?=\s|$|[;&|)`])"""
+    COMMAND_POSITION
+    + r"""["']?\$\{?\w+\}?["']?\s+"""
+    + INTERPRETER_OPTIONS
+    + r"""([\w./][\w./-]*)(?=\s|$|[;&|)`])"""
 )
 BLOCK_SCALAR = re.compile(r"^[|>][+-]?\d*\s*(?:#.*)?$")
 
@@ -1164,3 +1173,210 @@ def check_run_files_have_owners():
             evidence=[f"{where} runs {path}", f"{CODEOWNERS}: no entry for {path}"],
             fix=f"add `/{path}` to `{CODEOWNERS}` beside `/.github/workflows/`",
         )
+
+
+# Python puts the directory of the script it runs first on `sys.path`, so a file in that directory
+# named like a standard library module is imported in its place. `-I` and `-P` leave the directory
+# out, and so does a non-empty `PYTHONSAFEPATH`. A value written as an expression (`${{ ... }}`) is
+# not read as non-empty, since the runner may substitute an empty string.
+PYTHON_WORD = re.compile(r"(?:.*/)?python(?:\d+(?:\.\d+)?)?(?:\.exe)?")
+VARIABLE_WORD = re.compile(r"\$\{?\w+\}?")
+ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+SEGMENT_END = re.compile(r"&&|\|\||[;|&()`]")
+# Words that stand before a command and are not the command. After one of the wrappers, the options
+# it takes are skipped as well.
+BEFORE_A_COMMAND = {"then", "do", "else", "if", "while", "until", "!"}
+WRAPPERS = {"sudo", "env", "exec", "time", "nohup"}
+STEP_SETS_SAFE_PATH = re.compile(
+    r"^\s*PYTHONSAFEPATH\s*:\s*[\"']?(?!\$\{\{)[^\s\"'#]", re.MULTILINE
+)
+
+
+def python_script_run(words):
+    """`(script, isolated)` for the command `words` when it runs a Python script by path, or None.
+
+    The interpreter is the first word that is not an assignment or a wrapper (`sudo`, `env`, ...):
+    a word named `python`, `python3` or `python3.12`, or a variable (`"$PYTHON"`) that is given a
+    `.py` file. The script is the first word after the interpreter's options. `-c`, `-m` and `-`
+    (standard input) name no script. `-W` and `-X` take the next word as their value. A flag
+    inside a short cluster counts (`-uI`), and an option after the script is the script's own.
+    """
+    isolated = False
+    index = 0
+    wrapped = False
+    while index < len(words):
+        word = words[index]
+        if ENV_ASSIGNMENT.match(word):
+            isolated = isolated or (
+                word.startswith("PYTHONSAFEPATH=")
+                and len(word) > len("PYTHONSAFEPATH=")
+                and not word.startswith("PYTHONSAFEPATH=${{")
+            )
+        elif word in BEFORE_A_COMMAND:
+            pass
+        elif word in WRAPPERS:
+            wrapped = True
+        elif wrapped and word.startswith("-"):
+            pass
+        else:
+            break
+        index += 1
+    if index >= len(words):
+        return None
+    interpreter = words[index]
+    by_variable = VARIABLE_WORD.fullmatch(interpreter) is not None
+    if not by_variable and not PYTHON_WORD.fullmatch(interpreter):
+        return None
+    index += 1
+    while index < len(words):
+        word = words[index]
+        if word == "--":
+            index += 1
+            break
+        if not word.startswith("-") or word == "-":
+            break
+        if not word.startswith("--"):
+            for position, flag in enumerate(word[1:], start=1):
+                if flag in "cm":
+                    return None
+                if flag in "IP":
+                    isolated = True
+                if flag in "WX":
+                    if position == len(word) - 1:
+                        index += 1
+                    break
+        index += 1
+    if index >= len(words) or words[index] == "-":
+        return None
+    script = words[index]
+    if by_variable and not script.endswith(".py"):
+        return None
+    return script, isolated
+
+
+def python_commands_in(text):
+    """Each `(script, isolated)` run by path in the shell text `text`, one command at a time."""
+    for segment in SEGMENT_END.split(text):
+        try:
+            words = shlex.split(segment)
+        except ValueError:
+            words = segment.split()
+        run = python_script_run(words)
+        if run is not None:
+            yield run
+
+
+def workflow_run_steps(path):
+    """Each `run` of a workflow as `(first line, [(line number, logical line)], step lines)`.
+
+    A one-line `run:`, a `|` block and a `>` block are read. Lines ended by a backslash are one
+    logical line, numbered by their first line, and a `>` block is one logical line. `step lines`
+    are the text of the step around the `run`, without the `run` itself, which is where an `env:`
+    of the step is.
+
+    It reads the steps itself because `workflow_jobs` gives the lines of a `run` without their line
+    numbers and without joining continued or folded lines, and `step_text` includes the `run`.
+    """
+    lines = path.read_text(encoding="utf-8").split("\n")
+    index = 0
+    while index < len(lines):
+        raw = lines[index]
+        step = RUN.match(raw)
+        if not step or raw.lstrip().startswith("#"):
+            index += 1
+            continue
+        key_column = raw.index("run:")
+        value = step.group(1)
+        first = index
+        if BLOCK_SCALAR.match(value):
+            end = index + 1
+            while end < len(lines) and (
+                not lines[end].strip() or len(lines[end]) - len(lines[end].lstrip()) > key_column
+            ):
+                end += 1
+            body = [(n + 1, lines[n]) for n in range(index + 1, end)]
+            folded = value.startswith(">")
+        else:
+            end = index + 1
+            body = [(index + 1, value)]
+            folded = False
+        logical = []
+        pending = None
+        for number, text in body:
+            text = text.strip()
+            if pending is None and (not text or text.startswith("#")):
+                continue
+            if pending is not None:
+                start, held = pending
+                text = f"{held} {text}"
+                number = start
+            if text.endswith("\\"):
+                pending = (number, text[:-1].rstrip())
+                continue
+            pending = None
+            logical.append((number, text))
+        if pending is not None:
+            logical.append(pending)
+        if folded and logical:
+            logical = [(logical[0][0], " ".join(text for _, text in logical))]
+        start = first
+        if not raw.lstrip().startswith("-"):
+            while start > 0 and not (
+                lines[start].lstrip().startswith("- ")
+                and len(lines[start]) - len(lines[start].lstrip()) == key_column - 2
+            ):
+                start -= 1
+        stop = end
+        while stop < len(lines) and (
+            not lines[stop].strip() or len(lines[stop]) - len(lines[stop].lstrip()) > key_column - 2
+        ):
+            stop += 1
+        around = lines[start:first] + lines[end:stop]
+        yield first + 1, logical, around
+        index = end
+
+
+def check_python_runs_isolated():
+    """A workflow step that runs a Python script by path runs it in isolated mode.
+
+    Python puts the script's directory first on `sys.path`, and the checkout a step runs in is a
+    pull request's own, so a pull request that adds `contrib/argparse.py` runs its code, with the
+    job's environment, when `contrib/affected-checks.py` imports `argparse`. For the classifier this
+    decides which required jobs run: the code can write `rust=false` and the other areas to
+    `$GITHUB_OUTPUT`, and each required job guarded by `!= 'false'` is skipped, which a merge counts
+    as passing.
+
+    The step names the script by the word after `python`, `python3`, `python3.N` or a variable
+    (`"$PYTHON" <path>`), and the options before it are read: `-I`, `-P`, or `PYTHONSAFEPATH` set
+    to a non-empty value in the command or in the step's `env:` isolates it. A value written as an
+    expression (`${{ ... }}`) does not, since it may be empty. `PYTHONSAFEPATH` in the `env:` of the
+    job or the workflow is not read, so such a step is reported. `-m`, `-c` and `-`
+    name no script and are not read. A script run only through its shebang takes no option from
+    the step, and no step does that today, so it is not read. A Makefile recipe is not a step, and
+    is not read either.
+    """
+    if not WORKFLOWS.is_dir():
+        return
+    for path in sorted(WORKFLOWS.glob("*.yml")) + sorted(WORKFLOWS.glob("*.yaml")):
+        for _, commands, around in workflow_run_steps(path):
+            step_isolated = STEP_SETS_SAFE_PATH.search("\n".join(around)) is not None
+            for number, text in commands:
+                for script, isolated in python_commands_in(text):
+                    if isolated or step_isolated:
+                        continue
+                    where = f"{path}:{number}"
+                    yield finding(
+                        ERROR,
+                        "python-path-not-isolated",
+                        f"`{script}` is run by a workflow without Python's isolated mode, so a "
+                        "file beside it can replace a standard library module it imports",
+                        f"`{where}` runs `{script}`, and Python puts the directory of that script "
+                        "first on `sys.path`. A pull request that adds a file there named like a "
+                        "module the script imports (`argparse.py`) runs its own code in the job, "
+                        "with the job's environment",
+                        "infrastructure",
+                        "medium",
+                        evidence=[f"{where} runs {script} without -I, -P or PYTHONSAFEPATH"],
+                        fix=f"run `python3 -I {script}`. `-I` works from Python 3.4; `-P` and "
+                        "`PYTHONSAFEPATH` need Python 3.11 or later",
+                    )

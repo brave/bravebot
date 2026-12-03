@@ -9,6 +9,66 @@ use bravebot_core::trust::is_absolute_key;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
+/// Where a name lands once every link on the way is followed ([`Workspace::landing`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LandsOn {
+    /// The name it was typed as, or a name the workspace refuses, which a file tool refuses itself.
+    Itself,
+    /// Another name, spelled as [`Workspace::relative_display`] spells it.
+    Elsewhere(String),
+    /// A name that is not text. No rule can be written about it, and its lossy rendering is the
+    /// name of a different file (PATH-001).
+    NotText,
+}
+
+// Names a test has declared to land on a name that is not text, for a host whose volume cannot
+// hold one (macOS refuses the bytes). Per thread, so tests that run side by side do not see each
+// other's. Read only by `Workspace::landing`. Used by tests that run on unix only.
+#[cfg(all(test, unix))]
+thread_local! {
+    static NOT_TEXT_FOR: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Makes [`Workspace::landing`] answer [`LandsOn::NotText`] for `named` on this thread until the
+/// returned value is dropped.
+#[cfg(all(test, unix))]
+pub(crate) fn landing_is_not_text_for(named: &str) -> NotTextFor {
+    NOT_TEXT_FOR.with(|names| names.borrow_mut().push(named.to_string()));
+    NotTextFor(named.to_string())
+}
+
+/// What [`landing_is_not_text_for`] returns.
+#[cfg(all(test, unix))]
+pub(crate) struct NotTextFor(String);
+
+#[cfg(all(test, unix))]
+impl Drop for NotTextFor {
+    fn drop(&mut self) {
+        NOT_TEXT_FOR.with(|names| {
+            let mut names = names.borrow_mut();
+            if let Some(at) = names.iter().position(|forced| *forced == self.0) {
+                names.remove(at);
+            }
+        });
+    }
+}
+
+impl LandsOn {
+    /// The other name a rule is asked about, where there is one.
+    pub(crate) fn name(&self) -> Option<&str> {
+        match self {
+            LandsOn::Elsewhere(name) => Some(name),
+            LandsOn::Itself | LandsOn::NotText => None,
+        }
+    }
+
+    /// Whether the landing is a name no rule can be written about.
+    pub(crate) fn is_not_text(&self) -> bool {
+        matches!(self, LandsOn::NotText)
+    }
+}
+
 /// Whether the first component of `named` is exactly `~`.
 pub(super) fn named_home(named: &str) -> bool {
     Path::new(named).components().next() == Some(Component::Normal(std::ffi::OsStr::new("~")))
@@ -564,28 +624,49 @@ impl Workspace {
         Ok(resolved)
     }
 
-    /// The name `named` lands on, spelled as [`Workspace::relative_display`] spells it, where that
-    /// is not the name it was typed as.
+    /// Where `named` lands, as [`LandsOn`] says: on itself, on another name spelled as
+    /// [`Workspace::relative_display`] spells it, or on a name that is not text.
     ///
     /// A permission rule is written about a file (PERM-7), and a name reaches the file it lands on
     /// by more routes than its own spelling: a symbolic link, a case variant on a volume that
-    /// ignores case, an 8.3 short name. `None` where the name lands on itself, where it lands on a
-    /// name that is not text, which a lossy spelling would give the rules of its lookalike
-    /// (PATH-003), and where [`Workspace::resolve`] refuses it. A file tool resolves the name and so refuses it on its
-    /// own; a path something else opens has to be held to [`Workspace::confines`] and
+    /// ignores case, an 8.3 short name. A landing that is not text has no spelling a rule can be
+    /// written about, and a lossy spelling would give the rules of its lookalike (PATH-003), so it
+    /// is [`LandsOn::NotText`] and not a name. The caller treats it as it treats a walk for other
+    /// names that gave up: a call is refused while a rule about a path is in force, a write asks,
+    /// and the trust map reads the file as untrusted. [`LandsOn::Itself`] is also the answer where
+    /// [`Workspace::resolve`] refuses the name. A file tool resolves the name and so refuses it on
+    /// its own; a path something else opens has to be held to [`Workspace::confines`] and
     /// [`Workspace::refuse_misleading`] instead.
     ///
     /// Asked of the file system, not of any file's contents, and it is only ever used to ask the
     /// rules a second question, so the answer can add a refusal or an approval and can never
     /// remove one.
-    pub(crate) fn landing(&self, named: &str) -> Option<String> {
-        let resolved = self.resolve(named).ok()?;
-        resolved.to_str()?;
-        let landed = self.relative_display(&resolved);
+    pub(crate) fn landing(&self, named: &str) -> LandsOn {
+        #[cfg(all(test, unix))]
+        if NOT_TEXT_FOR.with(|names| names.borrow().iter().any(|forced| forced == named)) {
+            return LandsOn::NotText;
+        }
+        match self.resolve(named) {
+            Ok(resolved) => self.landing_on(named, &resolved),
+            Err(_) => LandsOn::Itself,
+        }
+    }
+
+    /// [`Workspace::landing`] for a name that resolved to `resolved`, so a test can give it a
+    /// destination that is not text on a host whose file system cannot hold one.
+    pub(super) fn landing_on(&self, named: &str, resolved: &Path) -> LandsOn {
+        if resolved.to_str().is_none() {
+            return LandsOn::NotText;
+        }
+        let landed = self.relative_display(resolved);
         let typed = Path::new(named)
             .components()
             .filter(|component| !matches!(component, Component::CurDir));
-        (!Path::new(&landed).components().eq(typed)).then_some(landed)
+        if Path::new(&landed).components().eq(typed) {
+            LandsOn::Itself
+        } else {
+            LandsOn::Elsewhere(landed)
+        }
     }
 
     /// `named` spelled relative to the workspace root, without asking the file system: `./docs/a.md`
@@ -775,9 +856,11 @@ impl Workspace {
     /// [`Workspace::remedy_for_absolute`] instead, which offers nothing.
     ///
     /// The directory to open is `resolved` itself where it is a directory, and the directory it is
-    /// in for a file or for a name nothing is at yet. A directory that is or lies inside a credential
-    /// location is refused by [`Workspace::resolve_directory`], so none is offered. The warning
-    /// about checkouts is asked of that directory.
+    /// in for a file or for a name nothing is at yet. A directory that is or lies inside a
+    /// credential location or a persistence location is refused by
+    /// [`Workspace::resolve_directory`], so none is offered, and the remedy says which of the two it
+    /// is ([`Remedy::Credential`], [`Remedy::Persistence`]). The warning about checkouts is asked
+    /// of that directory.
     fn remedy_outside(&self, resolved: &Path) -> Remedy {
         if resolved.starts_with(&self.root) {
             return Remedy::Inside;
@@ -791,18 +874,21 @@ impl Workspace {
         } else {
             resolved.parent()
         };
-        if let (Some(directory), Some(home)) = (to_open, self.home.as_deref())
-            && bravebot_sandbox::rules::inside_a_credential_location(
+        if let (Some(directory), Some(home)) = (to_open, self.home.as_deref()) {
+            let held_back = if bravebot_sandbox::rules::inside_a_credential_location(
                 directory,
                 home,
                 self.state.as_deref(),
-            )
-        {
-            return if itself {
-                Remedy::Nothing
+            ) {
+                Some(Remedy::Credential)
+            } else if bravebot_sandbox::rules::inside_a_persistence_location(directory, home) {
+                Some(Remedy::Persistence)
             } else {
-                Remedy::Credential
+                None
             };
+            if let Some(held_back) = held_back {
+                return if itself { Remedy::Nothing } else { held_back };
+            }
         }
         let ends_checkouts = to_open.is_some_and(|directory| self.ends_checkouts(directory));
         match (itself, ends_checkouts) {

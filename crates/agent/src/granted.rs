@@ -114,6 +114,7 @@ impl Store {
     /// crate takes it: a library that reached for `$HOME` behind its callers' backs would make
     /// every test depend on whatever the developer happened to have installed.
     pub fn new(home: &Path, workspace: &Path) -> Self {
+        crate::home::adopt_earlier_key(&home.join(GRANTED), workspace, ".jsonl");
         Self {
             path: home
                 .join(GRANTED)

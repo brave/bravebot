@@ -15,7 +15,7 @@ Runs a command line. **You approve the compiled plan before anything runs.**
 | `deadline_seconds` | how long to wait, defaulting to 300 seconds ([below](#a-line-has-a-deadline)) |
 | `background` | start the line and hand back a job name instead of waiting ([below](#leaving-a-pipeline-running)) |
 | `stdin_ref` | a reference whose contents are fed to the first program ([below](#filtering-something-the-agent-may-not-read)) |
-| `scopes` | credential scopes (`remote`, `aws`, `kubernetes`, `docker`, `signing`), toolchain lists (`cargo`, `node`, `python`, `go`, `maven`, `gradle`, `gh` and `jk`, the last two lending gh's cache and jk's lock file and no network), `loopback` and `ssh-key` to add to every stage, by name; accepted in `strict`, `read-only` and `workspace-write` modes (`standard` is the old name of the last), and asked about every time. Under `off`, and in a turn that confines none of its runs, the line already starts with no sandbox, so the request is checked for its shape and then ignored, and the line is put to you as any other line is. In a workspace you have not trusted it is refused in every mode. Under `read-only` the network stays closed and the `remote` scope lends nothing, so `git push` and `gh pr create` fail. `signing`, `loopback` and `ssh-key` are never remembered. On macOS `loopback` lends listening on a port of this machine, which a `cargo test` over tests that bind a port and a build through `sccache` need, and a connect to a port of this machine from a line that has no network access. It adds nothing to a connect from a line that has network access: a line with an open network connects to a port of this machine without it, and a line held to a host list connects to the list's proxy port alone with or without it, so asking for it there only costs you a question. Linux and Windows read no such request, so it changes nothing there, and you are still asked. `ssh-key` lends nothing: it only has you choose again which ssh key a `git push` offers its owner ([details](../customize/configuration.md#gitidentities)) |
+| `scopes` | credential scopes (`remote`, `aws`, `kubernetes`, `docker`, `signing`), toolchain lists (`cargo`, `node`, `python`, `go`, `maven`, `gradle`, `gh` and `jk`, the last two lending gh's cache and jk's lock file and no network), `loopback` and `ssh-key` to add to every stage, by name; accepted in `strict`, `read-only` and `workspace-write` modes (`standard` is the old name of the last), and asked about every time. A stage with a `NAME=value` assignment in front of its program gets none of them, and a line where every stage has one is refused before you are asked. Under `off`, and in a turn that confines none of its runs, the line already starts with no sandbox, so the request is checked for its shape and then ignored, and the line is put to you as any other line is. In a workspace you have not trusted it is refused in every mode. Under `read-only` the network stays closed and the `remote` scope lends nothing, so `git push` and `gh pr create` fail. `signing`, `loopback` and `ssh-key` are never remembered. On macOS `loopback` lends listening on a port of this machine, which a `cargo test` over tests that bind a port and a build through `sccache` need, and a connect to a port of this machine from a line that has no network access. It adds nothing to a connect from a line that has network access: a line with an open network connects to a port of this machine without it, and a line held to a host list connects to the list's proxy port alone with or without it, so asking for it there only costs you a question. Linux and Windows read no such request, so it changes nothing there, and you are still asked. `ssh-key` lends nothing: it only has you choose again which ssh key a `git push` offers its owner ([details](../customize/configuration.md#gitidentities)) |
 | `read` | ask for the output in this result; honoured only when [bypassing with no screening](#reading-the-output-in-the-same-result) |
 
 ```
@@ -136,6 +136,7 @@ runs nothing**. There is no falling back to a shell and no running the prefix th
 | `if`, `while`, `for`, `case`, `function` | control flow is a program |
 | `!` | history expansion is text you typed reaching a line the planner wrote |
 | `(` or `)` written onto the end of an argument | grouping is syntax, so an argument that holds a parenthesis has to be quoted |
+| a program that cannot be found after a `\|`, `\|\|`, `;` or `&&` written onto the end of an argument | the character ends the command, so an argument such as `--format=%h\|%an` has to be quoted |
 | a pattern in program position | a program worked out from what is on disk changes when the tree does |
 | anything that would open `/dev/tty` | the terminal is not this program's to hand over |
 
@@ -188,7 +189,7 @@ not what you are agreeing to.
 
 Two lines that compile alike are one thing to agree to. One approval cannot be reused for the same
 steps joined differently, for the same steps writing somewhere else, or for the same steps in another
-directory.
+directory. A line that sends a stream to `/dev/null` or merges it with `2>&1` is covered by `a` only as written: the same program with the stream left alone is asked about again.
 
 **Every branch is endorsed before anything runs.** `a && b` may run `b`, `a || b` may run `b`, and
 `a ; b` will, so all of them are in the plan and all of them are approved up front. Nothing is put to
@@ -385,11 +386,11 @@ write it, and a checkout's file may too, since it only asks for more.
 ## Asking for no sandbox
 
 A line is run with the sandbox first. A request to run a line with `unconfined: true` is accepted only
-after a line in the same turn ran with the sandbox and exited non-zero, or a line was refused because
-the platform could not confine its program, and each such failure earns
+after a line in the same turn ran in the foreground with the sandbox and exited non-zero, or a line was
+refused because the platform could not confine its program, and each such failure earns
 one request. The failed line need not be the one the request names. A request made before any line
 has failed or been refused that way is refused without asking you, and the planner is told to run
-the line with the sandbox first. Where the refusal was a closed `run.network` this platform cannot
+the same line in the foreground with the sandbox first. Where the refusal was a closed `run.network` this platform cannot
 deny, the planner is told that a line with no sandbox, or the mode `off`, runs with the network
 open. A request you decline keeps the one it earned, and accepting one spends it.
 
@@ -407,8 +408,9 @@ it. A line left running in the background is told the same. A program inside a `
 this way is told in the older words, that the command substitution produced no value and the line may have
 run in part, with no routes named, and the refusal earns no request for no sandbox.
 
-A line stopped at its deadline or by you, a line that already ran with no sandbox and a line moved
-to the background earn nothing. A line whose own redirection leaves the workspace is the exception:
+A line stopped at its deadline or by you, a line that already ran with no sandbox, a line started
+with `background: true`, a line moved to the background and a failure a delegate reported earn
+nothing. A line whose own redirection leaves the workspace is the exception:
 the sandbox refuses it before anything runs, so it is accepted without a failure, as
 [described below](#a-redirection-is-a-write).
 
@@ -485,7 +487,8 @@ accepted only in the spelling of the open directory the target lands in. The mes
 `/dev/null`.
 
 **A redirection also records what it wrote.** Where the line's output is untrusted, every file the line
-opened for writing becomes untrusted, which is what stops a program's output being read back as
+opened for writing becomes untrusted under every name the file has, so a symbolic link or a hard link to it
+does not leave it trusted. That is what stops a program's output being read back as
 trusted. Where the output is trusted the map is left as it was, because `>>` keeps whatever the file
 already held and vouching for a program answers for the program rather than for one file's contents, so
 a line never raises a path's trust. What is recorded is what the line actually opened rather than the
@@ -728,7 +731,7 @@ raise is one it knows it may ask for.
 When the deadline runs out the steps are stopped, and **what they printed before that comes back exactly
 as it would from a line that ended on its own**, under the same label. Reaching the deadline ends a run
 rather than failing it, so a program that never exits, like a server told to serve a page, still gives
-you everything it printed. The result says it was stopped, which is how you tell the two apart.
+you everything it printed. The result says it was stopped, which is how you tell the two apart. A line stopped at the longest deadline a call may name is told so: a longer deadline cannot be asked for, and the agent is told to start the line again with `background: true`. A build or test that may outlast the ceiling is started in the background from the first.
 
 On Linux and macOS each step leads a process group of its own. A stop asks the group to end first, so
 the programs the step started are asked with it, and gives it two seconds to finish what it holds, such

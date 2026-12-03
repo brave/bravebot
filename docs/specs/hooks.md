@@ -30,6 +30,7 @@ governs:
   - crates/ui-bridge/src/bridge.rs
   - crates/ui-bridge/src/workers.rs
   - crates/ui-bridge/src/running.rs
+  - crates/ui-bridge/src/looking.rs
   - crates/ui-bridge/src/acp.rs
   - crates/ui-bridge/src/bin/bravebot-rpc.rs
   - crates/ui-bridge/src/bin/bravebot-acp.rs
@@ -146,16 +147,28 @@ A `file-changed` entry names the one file it watches in `path`, written by the p
 file, so the path is trusted as the program and its arguments are (HOOK-1, HOOK-3). A path is one
 file: no glob and no directory, as [FSWATCH-2](file-watches.md#FSWATCH-2). An entry with no `path`
 declares no hook, and a `path` on any other moment fires for nothing, as a `tool` does. A relative
-path is the file in the directory the session opened in. The full-screen interface takes a first look
-when the session begins and looks again at most every 5 seconds, and runs the entry when a look
-differs from the one before it, once however many changes the window held. An entry does not run again
+path is the file in the directory the session opened in, and for a session a window, an editor or
+the local host holds it is read against that session's own directory. The full-screen interface takes
+a first look when the session begins, a session in lines once its startup questions are answered, and a
+session a window, an editor or the local host holds as its first turn begins. Each looks again at most
+every 5 seconds, and runs the entry when a look differs from the one before it, once however many
+changes the window held. An entry does not run again
 until 5 seconds after its last run ended, and a change seen in that time runs it when they are up. A
 session keeps the first 8 `file-changed` entries and no more. It begins no turn and sends the planner
 nothing, so [FSWATCH-4](file-watches.md#FSWATCH-4) and [FSWATCH-6](file-watches.md#FSWATCH-6) are
-untouched, and the looks stop with the interface, since the entries are read once when it begins
-([FSWATCH-11](file-watches.md#FSWATCH-11)). The looks and the command run on a thread of their own,
-so a slow command does not stop the interface drawing. What it says when it goes wrong reaches the
-transcript (HOOK-7).
+untouched, and the looks stop with the interface ([FSWATCH-11](file-watches.md#FSWATCH-11)). The
+entries are read when the interface begins, and again after a `/plugin` command that added, updated,
+removed, enabled or disabled a plugin, which replaces the looks with new ones. A file that changed
+between the two sets of looks is not reported, since each takes its own first look. A plugin's entry
+that was read before the plugin was updated, or removed and added again, by any means, is read again
+from the plugin's current files at the next change of its watched file, which is then asked about as
+the first time (HOOK-11). A session in lines
+and a session the bridge holds look at the person's own entries alone: a plugin's `file-changed` entry
+fires in the full-screen interface
+only (HOOK-11). A session a background process holds, and a one-shot run, look at no file. The looks
+and the command run on a thread of their own, so a slow command does not stop the interface drawing
+or the session waiting for input or running a turn. What it says when it goes wrong is said where
+HOOK-7 says.
 
 **Why.** A short vocabulary in a person's own terms, rather than the events the audit trail
 records: those say which gate decided what, and somebody wanting their formatter to run should not
@@ -164,7 +177,8 @@ session that has happened.
 
 `turn-finished` fires however the turn ended, including one that was cancelled or that failed on
 its first request, because the commonest thing to attach to it is telling somebody who walked away,
-and a turn that died is exactly when they want telling.
+and a turn that died is exactly when they want telling. For the same reason the cancel that ended the
+turn does not stop that hook: it runs to its bound (HOOK-7).
 
 `verified-by: bravebot_config::hooks::each_moment_is_named_by_the_word_a_file_spells_it_with`
 `verified-by: bravebot_config::hooks::a_moment_this_build_does_not_fire_is_not_a_hook`
@@ -178,6 +192,7 @@ and a turn that died is exactly when they want telling.
 `verified-by: bravebot_agent::turn::a_hook_fires_for_a_call_that_was_refused`
 `verified-by: bravebot_agent::turn::a_delegate_fires_neither_turn_moment`
 `verified-by: bravebot_agent::turn::a_hook_fires_when_the_turn_is_over_though_it_was_cancelled`
+`verified-by: bravebot_agent::turn::a_cancel_during_the_turn_finished_hook_does_not_stop_it`
 `verified-by: bravebot_agent::turn::a_delegate_does_not_fire_the_turn_s_own_moments`
 `verified-by: bravebot_agent::turn::a_hook_fires_when_a_question_is_put_to_a_person`
 `verified-by: bravebot_agent::turn::an_unattended_run_fires_no_prompt_hook`
@@ -200,7 +215,7 @@ and a turn that died is exactly when they want telling.
 `verified-by: bravebot_agent::turn::a_conversation_with_nothing_to_cut_fires_no_hook`
 `verified-by: bravebot_agent::turn::a_summary_that_could_not_be_made_fires_no_hook`
 `verified-by: bravebot_agent::turn::a_delegate_s_compaction_fires_no_compacted_hook`
-`verified-by: bravebot_tui::app::the_thread_that_summarises_fires_the_hooks_in_the_sessions_directory`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_thread_that_summarises_fires_the_hooks_in_the_sessions_directory`
 `verified-by: bravebot_config::hooks::the_list_of_moments_names_each_once_in_a_spelling_a_file_accepts`
 `verified-by: bravebot_config::hooks::a_session_moment_fires_only_the_hooks_written_for_it`
 `verified-by: bravebot_config::hooks::a_tool_named_on_a_session_moment_fires_for_nothing`
@@ -214,6 +229,16 @@ and a turn that died is exactly when they want telling.
 `verified-by: bravebot_agent::hooks::an_entry_for_another_moment_watches_no_file`
 `verified-by: bravebot_agent::hooks::a_thread_looking_for_an_interface_hands_back_what_a_hook_said`
 `verified-by: bravebot_agent::hooks::no_thread_looks_where_no_entry_is_kept`
+`verified-by: bravebot_agent::hooks::no_collector_begins_where_no_entry_is_kept`
+`verified-by: bravebot_agent::hooks::the_collector_hands_what_a_hook_said_to_the_sink_and_never_an_empty_list`
+`verified-by: bravebot_agent::hooks::the_collector_has_ended_when_it_is_dropped`
+`verified-by: bravebot_cli::plain::a_file_changed_hook_runs_with_no_turn_to_carry_it`
+`verified-by: bravebot_cli::plain::no_file_changed_hook_runs_once_the_looks_have_stopped`
+`verified-by: bravebot_cli::plain::no_thread_looks_where_the_hooks_file_has_no_file_changed_entry`
+`verified-by: bravebot_ui_bridge::session_hooks::a_window_session_runs_a_file_changed_hook_between_turns`
+`verified-by: bravebot_ui_bridge::session_hooks::two_sessions_look_each_at_their_own_directory`
+`verified-by: bravebot_ui_bridge::session_hooks::an_editor_session_runs_a_file_changed_hook_between_turns`
+`verified-by: bravebot_ui_bridge::host_process::the_local_host_runs_a_file_changed_hook_between_turns`
 
 <a id="HOOK-3"></a>
 ### HOOK-3: a hook is a program and its arguments, never a line a shell parses
@@ -365,10 +390,32 @@ answer. The turn carries on in every case. A hooks file that is missing, unparse
 64 KB, or that holds an entry this build cannot use, is that much of it not applying and never a
 session that will not start.
 
+What a `file-changed` hook says when it goes wrong has no turn to ride on, so the interface that
+looks says it. A session in lines writes it to standard error within about 50 ms of its being said,
+whether the session is waiting for input or a turn is running, and writes what is left when the input
+ends. A session a window, an editor or the local host holds says it in the notices of the next turn
+that ends, by `turn.done` or `turn.error`, and holds it until then. At most 64 sentences are held,
+and later ones are dropped. What is held when that session is closed is not said (Known costs).
+
+A cancel of the turn stops a hook that is running for `turn-started`, `tool-finished`,
+`prompt-shown`, `checkout-made` and `compacted`, the one `/compact` fires included. It ends the hook
+with every program it started, as the bound does, and starts no later hook of that moment. A cancel
+that is already set when one of these hooks would start leaves it unstarted, and the display is told
+nothing of it. Nothing is said to the person about a hook a cancel stopped: the person pressed the
+key, so the stop is not a hook that failed, and the sentence above is for a hook that outstayed its
+bound. Stopping one delegate alone ([DELEGATE-25](delegation.md#DELEGATE-25)) ends that delegate's
+running `checkout-made` hook the same way and does not cancel the turn. A summary adopted before the
+cancel is kept. A cancel does not reach `turn-finished`, which fires after a cancel by design
+(HOOK-2), nor `session-started`, `session-ended` or `file-changed`, which belong to the interface
+and not to a turn: each runs to its bound. What stops a hook is the person's key. Nothing a hook
+printed or how it ended is read for it (HOOK-6).
+
 **Why.** A hook holds the turn open while it runs, and a person watching cannot tell a slow hook
-from a slow model, so one that does not finish is stopped rather than waited on. Nothing a hook
-prints is read, so the report is the only way anybody learns their formatter has not run since they
-mistyped its path, and silence there is a hook that quietly stopped working.
+from a slow model, so one that does not finish is stopped rather than waited on. A person who
+cancels is not kept waiting on work the cancel makes pointless, such as a setup for a checkout nobody
+will use. Nothing a hook prints is read, so the report is the only way anybody learns their
+formatter has not run since they mistyped its path, and silence there is a hook that quietly stopped
+working.
 
 The ceiling on `timeout` is there for the same reason as the default: every hook is time added to
 the turn, and a typo of an extra zero must not hold one open for hours. A `timeout` outside the range
@@ -382,6 +429,17 @@ by hand, and the failure it most often has is a typo.
 `verified-by: bravebot_agent::hooks::a_hook_whose_program_is_not_there_is_reported`
 `verified-by: bravebot_agent::hooks::a_hook_that_outstays_the_bound_is_stopped`
 `verified-by: bravebot_agent::hooks::a_stopped_hook_ends_the_programs_it_started`
+`verified-by: bravebot_agent::hooks::a_cancel_stops_a_running_hook_and_the_programs_it_started`
+`verified-by: bravebot_agent::hooks::a_cancel_that_is_already_set_starts_no_hook`
+`verified-by: bravebot_agent::hooks::a_cancel_that_stops_one_hook_starts_none_after_it`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_turn_started_hook_that_is_running`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_tool_finished_hook_that_is_running`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_prompt_shown_hook_that_is_running`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_compacted_hook_that_is_running`
+`verified-by: bravebot_agent::turn::a_cancel_stops_the_compacted_hook_a_person_asked_for_and_keeps_the_summary`
+`verified-by: bravebot_agent::turn::a_cancel_during_the_turn_finished_hook_does_not_stop_it`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_setup_that_is_running_and_the_checkout_stays_kept`
+`verified-by: bravebot_agent::turn::stopping_a_delegate_stops_its_setup_and_does_not_cancel_the_turn`
 `verified-by: bravebot_agent::hooks::a_hook_is_stopped_at_the_timeout_it_declared`
 `verified-by: bravebot_agent::hooks::a_hook_may_outlive_the_default_bound_by_declaring_more`
 `verified-by: bravebot_agent::turn::a_stopped_hook_says_the_timeout_it_declared`
@@ -407,6 +465,10 @@ by hand, and the failure it most often has is a typo.
 `verified-by: bravebot_agent::hooks::a_session_end_hook_that_states_a_timeout_keeps_it`
 `verified-by: bravebot_agent::hooks::a_session_hook_that_goes_wrong_is_said_naming_the_moment_and_program`
 `verified-by: bravebot_agent::hooks::a_file_changed_hook_that_could_not_start_is_said`
+`verified-by: bravebot_cli::plain::a_file_changed_hook_that_could_not_start_is_said_while_the_session_waits`
+`verified-by: bravebot_ui_bridge::session_hooks::a_file_changed_hook_that_cannot_run_is_said_with_the_next_turn`
+`verified-by: bravebot_ui_bridge::session_hooks::a_file_changed_hook_that_cannot_run_is_said_when_the_next_turn_fails`
+`verified-by: bravebot_ui_bridge::looking::a_flood_of_sentences_is_held_up_to_a_bound_and_in_order`
 `verified-by: bravebot_cli::running::a_session_hook_that_could_not_start_is_said_whether_the_run_answered_or_failed`
 `verified-by: bravebot_ui_bridge::session_hooks::a_turn_hook_that_cannot_run_is_said_whether_the_turn_answered_or_failed`
 
@@ -454,7 +516,9 @@ From just before a hook is started until it has ended, a display is told that a 
 which moment and which program. The moment is the word the hooks file spells it with and the program
 is the first word of the command the person wrote there, so every byte is the driver's own or the
 person's own and none is read from anything untrusted. The end is told however the hook ended: one
-that finished, one that failed, one that could not be started and one stopped at its bound. Two hooks
+that finished, one that failed, one that could not be started, one stopped at its bound and one a
+cancel stopped, which is told over once the hook and the programs it started have ended. A hook a
+cancel left unstarted is told nothing, since none began. Two hooks
 on one moment are two pairs, one after the other. It is a transient status and not a notice: it
 leaves no line behind, and a hook that went well is still said nothing about (HOOK-7). Nothing the
 hook printed is part of it (HOOK-6), and nothing branches on it.
@@ -470,14 +534,18 @@ A check is announced the same way, for the same reason.
 `verified-by: bravebot_agent::hooks::a_hook_is_announced_before_it_starts_and_over_after_it_exits`
 `verified-by: bravebot_agent::hooks::a_stopped_hook_is_over_only_after_it_was_stopped`
 `verified-by: bravebot_agent::hooks::a_hook_that_never_started_is_still_closed`
+`verified-by: bravebot_agent::hooks::a_hook_a_cancel_stopped_is_over_only_after_it_was_ended_and_reaped`
 `verified-by: bravebot_agent::hooks::two_hooks_are_two_pairs_in_order`
 `verified-by: bravebot_agent::hooks::a_moment_with_no_hook_announces_nothing`
 `verified-by: bravebot_agent::turn::a_reporter_is_told_which_hook_holds_the_turn`
 `verified-by: bravebot_ui_bridge::reporting::a_running_hook_crosses_as_a_pair_naming_the_moment_and_the_program`
-`verified-by: bravebot_tui::state::a_running_hook_names_the_indicator_and_gives_it_back`
-`verified-by: bravebot_tui::app::a_hook_running_after_a_summary_is_named_and_its_trouble_said`
+`verified-by: bravebot_tui::state::tests::a_running_hook_names_the_indicator_and_gives_it_back`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::a_hook_running_after_a_summary_is_named_and_its_trouble_said`
 `verified-by: bravebot_agent::hooks::a_session_start_hook_is_announced_once_however_often_it_is_asked`
 `verified-by: bravebot_ui_bridge::session_hooks::a_start_hook_holding_the_first_turn_is_announced_while_it_runs`
+`verified-by: bravebot_agent::plugin_hooks::a_watched_session_start_asks_before_it_announces_any_hook`
+`verified-by: bravebot_agent::plugin_hooks::a_no_at_a_watched_session_start_runs_and_announces_nothing_of_the_plugin`
+`verified-by: bravebot_agent::plugin_hooks::a_watched_session_start_with_no_answers_kept_announces_only_the_persons_own_hook`
 
 `prompt-shown` is the exception to the first sentence: it fires from the confirmer, which has no
 display to hand, and a running status drawn over the prompt it precedes would be gone before the
@@ -525,13 +593,26 @@ is closed and nothing else. What `session-started` says when it goes wrong is ca
 that end that first turn, and `session-ended` has no turn and no window to say it to, so it says it to
 nobody (Known costs).
 
-The hooks are read once, when the session begins, and the same ones fire at its end. Both moments run
-in the directory the session opened in. A `session-ended` hook that states no `timeout` is held to 5
+The hooks of the two session moments are read once, when the session begins, and the same ones fire
+at its end. Both moments run in the directory the session opened in. A `session-ended` hook that
+states no `timeout` is held to 5
 seconds, and one that states a `timeout` keeps it (HOOK-7). A hook is told the moment and nothing else
 (HOOK-5) and decides nothing (HOOK-6). What it says when it goes wrong is said where the interface has
 somewhere to say it: in the transcript when the full-screen interface opens, on the terminal once that
 interface is left, on standard error for a session in lines, and in the notices of a one-shot run's
 result.
+
+The looks for `file-changed` entries (HOOK-2) have a lifetime of their own. In a session in lines they
+begin once the startup questions are answered, and end when the input ends, before `session-ended`
+fires. The looks are asked to stop before `session-ended` runs; a pass already under way may finish,
+and a hook already running ends at its bound (HOOK-7). They run while the session waits for input and
+during turns, in the workspace root. A bridge-held session begins them with its first turn and ends
+them when it is closed, before `session-ended` fires, in the directory the session opened in. Each
+session looks for itself: a window that holds two sessions runs a hook twice for one change, and so
+do two sessions in one directory. A `/plugin` command in the full-screen interface that added, updated,
+removed, enabled or disabled a plugin ends the looks and begins new ones that read the entries again
+(HOOK-2). A plugin updated, or removed and added again, by another means has its entries read again
+by the looks that are running, at the next change of the file an entry watches (HOOK-11).
 
 **Why.** A session is many turns, so a command meant to run once when it opens would run at every
 turn if a turn fired it. The interface that opens a session is the one place that knows when it begins
@@ -541,9 +622,15 @@ and when it ends, so it fires the moments and a turn never does.
 nothing on the screen explains the wait. A hook that needs longer writes a `timeout`, which HOOK-7
 keeps as written.
 
-The hooks are read once for the reason a turn reads them once: a file edited halfway through would
-give a session an end it did not begin with. Both moments run where the session opened, so a relative
+The session moments' hooks are read once for the reason a turn reads them once: a file edited
+halfway through would give a session an end it did not begin with. Both moments run where the
+session opened, so a relative
 path in the hook that ends a session is the path its twin started from, whatever `/cd` has done since.
+
+A `file-changed` look belongs to one session for the same reason a session moment does: the session
+knows when it begins and ends, and what is looked at is relative to where it opened. The cost is that
+one change runs the hook once for each open session that looks at the file, and a process-wide look
+would have to decide which session a change belongs to.
 
 `verified-by: bravebot_agent::hooks::a_session_start_hook_fires_once_however_often_it_is_asked`
 `verified-by: bravebot_agent::hooks::a_session_end_hook_fires_once_and_only_for_a_session_that_began`
@@ -581,6 +668,9 @@ path in the hook that ends a session is the path its twin started from, whatever
 `verified-by: bravebot_ui_bridge::ending::worker::a_session_whose_turn_panicked_still_ends`
 `verified-by: bravebot_ui_bridge::closing_tests::a_session_that_never_began_has_no_end_among_the_workers_a_close_returns`
 `verified-by: bravebot_ui_bridge::workers::a_worker_that_follows_the_rest_runs_after_them_and_is_counted_while_it_waits`
+`verified-by: bravebot_ui_bridge::session_hooks::closing_a_session_stops_its_looks`
+`verified-by: bravebot_ui_bridge::session_hooks::closing_a_session_stops_its_looks_before_session_ended`
+`verified-by: bravebot_cli::plain::no_file_changed_hook_runs_once_the_looks_have_stopped`
 
 <a id="HOOK-11"></a>
 ### HOOK-11: a hook from a plugin fires only after a person answered a question about it, and only while the plugin's directory is the one that was installed
@@ -593,16 +683,23 @@ plugin and a plugin directory found in a workspace offers nothing, so HOOK-1 hol
 
 Installing a plugin approves none of its hooks. Before a hook of a plugin first fires, a question
 names the plugin, the moment and every word of the argv as it will run, drawn behind the margin
-untrusted text is drawn behind. It is asked at the first moment the hook would fire, in a session a
-person is watching, and at most once in a session. A `y` is the only yes. It fires the hook and is
-recorded as one line in `~/.bravebot/hooks-approved`: a digest of the plugin's name, the moment, the
+untrusted text is drawn behind. Each character that draws as nothing (a bidirectional control, a
+zero-width character, a tag character) in the plugin's name or in a word is written out as
+`‹U+XXXX›`, in the terminal, in a session in lines and in the desktop window alike, and a sentence above the rows says how
+many were written out and that the hook starts with them as they are
+([PROMPT-13](prompting.md#PROMPT-13)). An argv with none has no such sentence. The digest and the
+program that runs are over the words as the plugin wrote them. It is asked at the first moment the
+hook would fire, in a session a person is watching, and at most once in a session. A `y` in the
+terminal or in lines, and on the desktop window's card **Allow and save**, or **Allow for this
+conversation** where a yes is not written down, is the only yes. It fires the hook and is recorded as one line in `~/.bravebot/hooks-approved`: a digest of the plugin's name, the moment, the
 expanded argv and the digest of the plugin's directory recorded at install, followed by the plugin's
-name. A later session that finds the line asks nothing. A no, and any other key, records nothing,
+name. A later session that finds the line, in the terminal or on the desktop, asks nothing. A no,
+any other key, and a question ended by stopping the turn or closing the session record nothing,
 the hook does not fire and the question is asked again in a later session. Where nobody can be
 asked, the hook does not fire. The person's own hooks in `hooks.json` are never asked about.
 
 No permission mode answers the question, bypassing included, and no rule or setting does: only a
-person's `y` approves a hook. An incognito session asks it and does not write the line, says so in
+person's yes approves a hook. An incognito session asks it and does not write the line, says so in
 the question, and keeps the yes until the session ends.
 
 The digest is the one the line above states: the plugin's name, the moment, the expanded argv and the
@@ -611,14 +708,20 @@ and argv share one yes, and the tree digest pins the set of hooks and every fiel
 
 | Moment | A plugin's hook |
 |---|---|
-| `turn-started`, `turn-finished`, `checkout-made`, `tool-finished`, `compacted` | asked at its first firing, then fires after a yes |
+| `turn-started`, `turn-finished`, `checkout-made`, `tool-finished`, `compacted` | asked at its first firing, then fires after a yes. A desktop session asks too |
 | `prompt-shown` | fires only where an earlier answer was yes. It fires while another question is on screen and puts none |
-| `session-started` | asked after the opening screen is drawn in the full-screen interface, and before the first prompt in a session in lines, then fires after a yes |
-| `session-ended` | fires only where an earlier answer was yes, in this session or recorded. It is never asked, since the interface is being left |
+| `session-started` | asked after the opening screen is drawn in the full-screen interface, and before the first prompt in a session in lines, then fires after a yes. A desktop session asks as its first turn begins, before the turn sends anything |
+| `session-ended` | fires only where an earlier answer was yes, in this session or recorded. It is never asked, since the interface is being left or the desktop session is being closed |
 | `file-changed` | in the full-screen interface alone, asked at the first change that would run the entry. An entry whose `path` is empty, absolute, holds `..` or has a drive prefix is not watched and says nothing; the person's own entries are not held to this. The question waits while the input box holds a draft or the Sessions screen is open, so a key typed for something else is not taken as the answer |
 
-A one-shot run, the desktop interface, an editor over ACP and the local host fire no hook of a plugin
-at any moment, since none of them can put the question. A session started with `--safe` reads none.
+A one-shot run, an editor over ACP and the local host fire no hook of a plugin at any moment, even
+with a yes recorded, since none of them can put the question. A desktop session puts it as a card in
+the conversation, during a turn. The bridge puts it only where its front end is the desktop and one
+client answers every question. The first condition leaves out an editor, and the second leaves out
+the local host. A phone is shown a placeholder for the card and cannot answer it. A session in lines
+and a desktop session ask about a plugin's hooks, but the `file-changed` entries they look at are the
+person's own alone, so a plugin's `file-changed` entry fires in the full-screen interface only
+(HOOK-2). A session started with `--safe` reads none.
 
 Before a hook of a plugin fires, the plugin's directory is hashed again and compared with the digest
 recorded at install, and that comes before the question and before any earlier yes is honoured. A
@@ -626,9 +729,39 @@ directory that differs, cannot be read or has no record stops every hook of the 
 asked, nothing fires, and a notice names the plugin once in the session. The recorded yes stays in the
 file. A plugin turned off after a yes fires nothing from the next moment on, with its yes unchanged,
 and turned on again it asks nothing for a directory that still matches. Removing a plugin takes its
-lines out of `hooks-approved`, so installing the same files again is asked about again. A hook of a
+lines out of `hooks-approved`, so installing the same files again is asked about again. The file is
+rewritten through a temporary file beside it, created exclusively under a name that cannot be guessed,
+so a link planted at a name a process could guess is not written through
+([STATE-1](state-directory.md#STATE-1)). A hook of a
 plugin is told the moment and nothing else, its output is not read and it decides nothing, as HOOK-5
 and HOOK-6 say of every hook.
+
+A hook is stopped as well when the record holds another digest than the one it was read at, which is
+so for a plugin that is enabled and was updated, or removed and added again, since the hooks were
+read. Such a hook is not run and no notice is given, since no file changed on disk, and a yes the
+session gave for the earlier files is not honoured. What happens next depends on the moment:
+
+- `file-changed`, in the full-screen interface. At the next change of the file an entry watches, the
+  looks find the entry stale, read that plugin's hooks again from its current files, keep the change
+  that was found and ask about the entry as the first time, at that change. A no runs nothing and is
+  asked again only at a later session. An entry the update removed is dropped, so nothing is asked,
+  run or watched for it, and an entry the update added is watched. This needs no `/plugin` command in
+  the session, so it covers a plugin updated in another terminal or on the desktop Plugins page. A
+  plugin that is disabled stays silent and is not read again.
+- `turn-started`, `turn-finished`, `tool-finished`, `checkout-made`, `compacted` and `prompt-shown`.
+  `PluginHooks::read` runs at the start of each turn (`crates/agent/src/turn.rs`), so an update made
+  outside the session is seen at the next turn and the hook is asked about as the first time. For
+  `prompt-shown`, which never asks, the hook fires only where the updated files have an answer of
+  yes, which is none until another moment asks.
+- `session-started` fires once, at the start, so an update made later does not concern it.
+- `session-ended` uses the hooks `SessionMoments::keep_answers` read when the session began
+  (`crates/agent/src/hooks.rs`) and is never asked. A plugin updated after the session began has its
+  `session-ended` hook stopped with no notice, until the next session (Known costs).
+
+In the full-screen interface a `/plugin` command that added, updated, removed, enabled or disabled a
+plugin rebuilds the watcher at once, from the plugin's files as they are, and drops what the session
+answered about that plugin, so the hooks are asked about as the first time. An enable or a disable
+drops no recorded yes, and an update that found nothing to replace drops nothing.
 
 **Why.** A hook is a program that runs on the person's machine with their access, and a plugin is
 files somebody else wrote. The yes to the install listing was about reading a list, and running a
@@ -647,6 +780,11 @@ another moment.
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_hook_runs_nothing_until_the_question_is_answered_yes`
 `verified-by: bravebot_agent::plugin_hooks::a_hook_answered_yes_is_not_asked_again_in_the_session`
 `verified-by: bravebot_agent::plugin_hooks::a_no_leaves_the_hook_silent_and_is_asked_again_in_a_later_session`
+`verified-by: bravebot_approval::lib::the_hook_question_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_cli::plain::a_plugin_hook_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_tui::confirm::hook::the_question_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_tui::confirm::hook::both_front_ends_give_the_same_words_and_the_same_count`
+`verified-by: bravebot_agent::plugin_hooks::the_approval_and_the_program_keep_the_words_the_plugin_wrote`
 `verified-by: bravebot_agent::plugin_hooks::a_recorded_yes_is_not_asked_again_in_a_later_session`
 `verified-by: bravebot_agent::plugin_hooks::where_nobody_can_be_asked_no_plugin_hook_fires`
 `verified-by: bravebot_agent::plugin_hooks::a_disabled_plugin_carries_no_hook`
@@ -665,6 +803,8 @@ another moment.
 `verified-by: bravebot_agent::plugin_hooks::a_turn_nobody_can_ask_about_fires_no_plugin_hook`
 `verified-by: bravebot_agent::plugin_hooks::a_script_edited_after_a_yes_stops_the_hook_and_the_turn_names_the_plugin_once`
 `verified-by: bravebot_agent::plugin_hooks::a_hook_on_tool_finished_asks_through_the_lent_confirmer_and_fires_after_a_yes`
+`verified-by: bravebot_config::hooks_approved::a_withdrawal_writes_through_no_link_planted_at_the_old_temporary_name`
+`verified-by: bravebot_config::hooks_approved::a_withdrawal_leaves_no_temporary_and_uses_no_fixed_name`
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_hook_on_session_started_fires_only_after_a_yes_in_a_watched_session`
 `verified-by: bravebot_agent::plugin_hooks::a_no_at_session_started_is_asked_again_in_a_later_session`
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_hook_on_session_ended_fires_only_one_already_answered_and_never_asks`
@@ -672,6 +812,17 @@ another moment.
 `verified-by: bravebot_agent::plugin_hooks::a_no_at_file_changed_is_asked_once_and_again_in_a_later_session`
 `verified-by: bravebot_agent::plugin_hooks::a_changed_tree_stops_the_session_moments_and_file_changed`
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_entry_naming_a_file_outside_the_directory_is_not_watched`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_an_update_asks_again_at_the_next_change`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_a_remove_and_an_add_asks_again_at_the_next_change`
+`verified-by: bravebot_agent::plugin_hooks::a_no_after_an_update_runs_nothing_and_is_asked_once`
+`verified-by: bravebot_agent::plugin_hooks::a_yes_given_before_an_update_does_not_carry_over_to_the_updated_plugin`
+`verified-by: bravebot_agent::plugin_hooks::an_update_that_removes_the_file_changed_entry_leaves_nothing_to_ask_run_or_watch`
+`verified-by: bravebot_agent::plugin_hooks::a_plugin_disabled_after_the_watcher_began_stays_silent_and_is_not_read_again`
+`verified-by: bravebot_agent::plugin_hooks::a_hook_read_before_an_update_is_stopped_with_no_notice`
+`verified-by: bravebot_tui::plugin_watch_tests::add_builds_the_watcher_for_the_new_plugin`
+`verified-by: bravebot_tui::plugin_watch_tests::update_builds_the_watcher_from_the_new_version`
+`verified-by: bravebot_tui::plugin_watch_tests::remove_builds_the_watcher_without_the_plugin`
+`verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_build_the_watcher_again`
 `verified-by: bravebot_agent::permission_mode::no_mode_answers_the_question_about_a_plugins_hook`
 `verified-by: bravebot_config::hooks_approved::the_digest_follows_the_plugin_the_moment_the_argv_and_the_tree`
 `verified-by: bravebot_config::hooks_approved::the_digest_is_a_sha256_over_the_documented_length_prefixed_fields`
@@ -688,7 +839,20 @@ another moment.
 `verified-by: bravebot_cli::running::a_one_shot_run_fires_no_plugin_hook_even_one_the_person_said_yes_to`
 `verified-by: bravebot_tui::session_moments_tests::a_plugin_hook_at_the_start_is_asked_after_the_screen_is_up_and_runs_after_the_yes`
 `verified-by: bravebot_tui::session_moments_tests::a_plugin_question_is_put_only_with_an_empty_box_and_no_sessions_screen`
-`verified-by: by-construction (a session started with --safe reads no plugin hook because the reader of plugin hooks in crates/agent/src/plugin_hooks.rs returns none while the safe flag is engaged, and the desktop interface, ACP and the local host fire none because their confirmers take the default of the confirmer trait, which says nobody can be asked about a hook)`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_yes_in_the_window_runs_the_hook_and_saves_one_line_a_later_session_finds`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_no_in_the_window_runs_nothing_and_is_asked_again_in_a_new_session`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_changed_plugin_file_gives_the_window_one_notice_and_no_question`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_tool_finished_and_a_turn_finished_hook_each_ask_the_window_and_run_after_a_yes`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_prompt_shown_hook_runs_in_the_window_only_with_an_earlier_yes_and_never_asks`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_session_started_hook_asks_before_the_turn_sends_anything_and_is_announced_after_the_yes`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_no_or_a_stop_at_session_started_runs_nothing_and_is_asked_again_in_a_new_session`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_session_ended_hook_runs_in_a_desktop_session_only_with_an_earlier_yes_and_never_asks`
+`verified-by: bravebot_ui_bridge::plugin_hooks::an_editor_over_acp_runs_no_plugin_hook_even_with_a_saved_yes`
+`verified-by: bravebot_ui_bridge::plugin_hooks::the_local_host_runs_no_plugin_hook_even_with_a_saved_yes`
+`verified-by: bravebot_ui_bridge::answering_tests::a_plugin_hook_is_asked_about_only_by_a_session_that_asks_and_one_client_that_answers_all`
+`verified-by: bravebot_ui_bridge::refusal::a_plugin_hook_is_put_to_the_window_and_only_its_own_yes_approves_it`
+`verified-by: bravebot_ui_bridge::refusal::a_waiting_plugin_hook_is_refused_by_a_close_and_by_a_cancel`
+`verified-by: by-construction (a session started with --safe reads no plugin hook because the reader of plugin hooks in crates/agent/src/plugin_hooks.rs returns none while the safe flag is engaged)`
 
 ## The file
 
@@ -713,7 +877,10 @@ another moment.
   arrangement is about which bytes reach which reader, and collecting it would mean holding output
   that nothing is allowed to read.
 - **A hook runs while the turn waits.** Every hook is time added to the turn, up to the bound in
-  HOOK-7 per hook, which is 30 seconds or the entry's own `timeout` up to 600. A `tool-finished` hook on every call pays that on every call. Running one
+  HOOK-7 per hook, which is 30 seconds or the entry's own `timeout` up to 600. A `tool-finished`
+  hook on every call pays that on every call. A cancel ends one that is running for the moments
+  HOOK-7 names, and a hook for `turn-finished`, `session-started`, `session-ended` or `file-changed`
+  runs to its bound however the person cancels. Running one
   without waiting is not offered, because then a formatter and the next tool call would be reading
   and writing the same file at once.
 - **A hook named by a relative path runs what a stage may have written.** A name with a separator
@@ -744,14 +911,12 @@ another moment.
   finds it closed fires it once.
 - **`checkout-made` holds its delegate back while it runs.** The delegate makes no request until its
   hook has ended, up to the bound in HOOK-7, so a setup that installs dependencies delays the work
-  by as long as it takes, and one that needs longer than 30 seconds states a `timeout`. Stopping
-  the turn or the delegate does not reach a hook that is running, which ends or reaches its bound.
-  A call that gives several delegates a checkout runs the hooks at the same time, so they share the
+  by as long as it takes, and one that needs longer than 30 seconds states a `timeout`. Cancelling
+  the turn, or stopping the delegate alone, ends a setup that is running with every program it
+  started (HOOK-7), and the checkout stays kept ([CHECKOUT-22](checkouts.md#CHECKOUT-22)). A
+  call that gives several delegates a checkout runs the hooks at the same time, so they share the
   machine and a package manager's cache, and the status that names a running hook (HOOK-9) names
   the one that began last and clears when the first of them ends.
-- **A hook stopped at its bound is stopped alone.** The program it started is killed and the
-  programs that one started are not, so a setup script stopped in the middle of an install leaves
-  the install running while the delegate starts.
 - **`compacted` does not say who asked.** A compaction a person asked for and one the budget forced
   fire the same hooks with the same line, because HOOK-5 hands a hook the moment and nothing else. A
   hook that must tell them apart has no way to, and widening what a hook is told is a decision to
@@ -761,10 +926,6 @@ another moment.
   that has to save something while the full history is still in the request has nowhere to attach.
   Firing before would be advisory only (HOOK-6) and would fire for a summary the gate then refuses
   ([COMPACT-1](compaction.md#COMPACT-1)) or that fails, which leaves the conversation as it was.
-- **A stop key does not reach a `compacted` hook.** A summary that came back is kept however late the
-  stop landed, and the hook then runs to its bound (HOOK-7), as `turn-finished` does after a turn
-  that was cancelled. After `/compact` the screen is held by it, with its program named (HOOK-9),
-  for up to that long.
 - **A delegate's compaction fires nothing.** The delegate's conversation is its own, so a person
   whose delegates compact does not hear of it.
 - **A bridge-held session begins with its first turn.** A session a window, an editor or the local
@@ -795,9 +956,24 @@ another moment.
 - **A conversation begun inside an open interface fires nothing.** `/resume` and `/clear` begin
   another conversation in the interface that is already open, so a command meant to run once for each
   conversation runs once for the interface.
-- **`file-changed` fires in the full-screen interface alone.** A session in lines, a one-shot run,
-  the desktop interface, an editor over ACP and the local host look at no file, so an entry for it
-  fires nowhere else.
+- **A one-shot run looks at no file.** A run is one turn, so an entry for `file-changed` fires
+  nowhere in it. A session a background process holds looks at none either. A plugin's `file-changed`
+  entry fires in the full-screen interface alone (HOOK-11).
+- **A `/plugin` command in the full-screen interface starts the looks again.** The new looks take
+  their own first look, so a change to a watched file made in the moment between the two is not
+  reported, and an entry that ran a moment before may run again at its next change without waiting
+  out the 5 seconds.
+- **A plugin's `session-ended` hook stops after the plugin is updated during the session.** The hook
+  is read when the session begins and is never asked (HOOK-11), so a plugin updated, or removed and
+  added again, after that has its `session-ended` hook stopped with no notice until the next session,
+  which asks about the updated files.
+- **One change runs a hook once for each open session.** Each session looks for itself (HOOK-10), so a
+  window holding two sessions, or two sessions in one directory, run the same hook twice for one
+  change, and each session pays the cost of its own looks.
+- **Trouble from a `file-changed` hook in a bridge-held session is said at the end of the next turn or
+  not at all.** With no turn running it is held (HOOK-7), up to 64 sentences, and later ones are
+  dropped. What is held when the session is closed, or
+  after its last turn ended, is said to nobody. A hook that must be known to have run writes a file.
 - **`file-changed` does not say which file.** A hook is told the moment and nothing else (HOOK-5), so
   a person who wants one command for two files declares two entries. The desktop form has no field
   for `path`, so a file holding one is reported as not wholly read and is edited by hand.
@@ -814,10 +990,12 @@ another moment.
   only with an empty input box and no Sessions screen open, so a key typed into a draft is never the
   answer. The run of that entry is delayed until the box is empty or the interface is left, and a
   question the interface leaves unanswered is a no that records nothing.
-- **The desktop interface, an editor over ACP and the local host cannot approve a plugin hook, so
-  none runs there.** Their confirmers cannot put the question (HOOK-11). A person who wants a
-  plugin's hooks in one of them answers in the full-screen interface or in lines first, which records
-  the yes for every later session that finds the plugin unchanged.
+- **An editor over ACP and the local host cannot approve a plugin hook, so none runs there.** Neither
+  puts the question, and a yes recorded elsewhere does not make one run (HOOK-11).
+- **A desktop session fires no `file-changed` hook of a plugin.** A file can change while no turn is
+  running, and the bridge can ask only while one is (HOOK-11).
+- **A plugin's `session-started` question in a desktop session holds the first turn until it is
+  answered.** Stopping the turn is a no, and the session does not ask about the hook again.
 - **The plugin hooks file's dropped entries are counted in the install listing and not shown.** The
   reader leaves out an entry it cannot use (HOOK-7), and the install prompt says how many it passed
   over and not what they said, since a dropped entry's text is not carried anywhere.

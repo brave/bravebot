@@ -46,6 +46,7 @@ pub mod mcp;
 mod named_reach;
 mod obfuscate;
 pub mod plugin;
+mod replace;
 mod run_network;
 pub mod sandbox;
 mod sandbox_filesystem;
@@ -729,6 +730,26 @@ pub enum Held<'a> {
     ///
     /// No parameter, for the reason the ChatGPT sign-in has none.
     XaiAccount,
+    /// The sign-in a person made to Google with a Desktop client of their own, kept in
+    /// `~/.bravebot/google-account.json` as an access token, the refresh token that replaces it, and
+    /// the client id (and the client secret, where the client has one) the sign-in was made under.
+    ///
+    /// Held, on the same walk as [`Held::ChatgptAccount`] and for the same reasons: this program holds
+    /// the access token itself and nothing is asked to authorise a use of it, nothing asks Google to
+    /// narrow it to this run (the scope is the program's one constant, not a per-run bound), and the
+    /// refresh token replaces it without asking anybody. One entry for the pair, and the client secret
+    /// is part of the same arrangement: it is held in the same file and presented with the refresh
+    /// token to the same host.
+    ///
+    /// The surface that ends it is Google: the person's own account permissions page, or the client in
+    /// their own Google Cloud project. Signing out here ends this machine's custody and nothing at
+    /// Google. Nothing was observed of how an access token minted before a revocation is treated, so
+    /// [`Held::outlives_revocation`] answers true as the cautious answer and not on an observation: the
+    /// report must not tell somebody that nothing survives a revocation, and must say it was not
+    /// observed.
+    ///
+    /// No parameter, for the reason the ChatGPT sign-in has none.
+    GoogleAccount,
 }
 
 impl<'a> Held<'a> {
@@ -737,7 +758,7 @@ impl<'a> Held<'a> {
     /// The gateway arrangement is a credential plus the host that would end it, so a list of the
     /// kinds has to be given one: a caller walking this is asking which arrangements exist rather
     /// than which are configured, and the host it passes is what the gateway entry will name.
-    pub const fn all(gateway_host: &'a str) -> [Self; 8] {
+    pub const fn all(gateway_host: &'a str) -> [Self; 9] {
         [
             Self::SigningKey,
             Self::AwsAccessKey,
@@ -747,6 +768,7 @@ impl<'a> Held<'a> {
             Self::SearchKey,
             Self::ChatgptAccount,
             Self::XaiAccount,
+            Self::GoogleAccount,
         ]
     }
 
@@ -857,7 +879,7 @@ impl<'a> Held<'a> {
             // and the refresh token replaces it without anybody being asked. Not attempted rather
             // than refused: nothing here asks OpenAI for a narrower or bound form, so no refusal of
             // one has been seen.
-            Self::ChatgptAccount | Self::XaiAccount => &[
+            Self::ChatgptAccount | Self::XaiAccount | Self::GoogleAccount => &[
                 GateDrop {
                     condition: Condition::NothingDecidesEachUse,
                     attempt: Attempt::NotAttempted,
@@ -892,7 +914,8 @@ impl<'a> Held<'a> {
             | Self::PremiumKey
             | Self::SearchKey
             | Self::ChatgptAccount
-            | Self::XaiAccount => Tier::Held,
+            | Self::XaiAccount
+            | Self::GoogleAccount => Tier::Held,
         }
     }
 
@@ -929,7 +952,8 @@ impl<'a> Held<'a> {
             | Self::PremiumKey
             | Self::SearchKey
             | Self::ChatgptAccount
-            | Self::XaiAccount => None,
+            | Self::XaiAccount
+            | Self::GoogleAccount => None,
         }
     }
 
@@ -966,7 +990,7 @@ impl<'a> Held<'a> {
     pub fn outlives_revocation(self) -> bool {
         matches!(
             self,
-            Self::AwsAccessKey | Self::ChatgptAccount | Self::XaiAccount
+            Self::AwsAccessKey | Self::ChatgptAccount | Self::XaiAccount | Self::GoogleAccount
         )
     }
 
@@ -988,7 +1012,9 @@ impl<'a> Held<'a> {
     pub fn binding(self) -> Option<Binding> {
         match self {
             Self::AwsSession => Some(Binding::Bearer(Attempt::Refused)),
-            Self::ChatgptAccount | Self::XaiAccount => Some(Binding::Bearer(Attempt::NotAttempted)),
+            Self::ChatgptAccount | Self::XaiAccount | Self::GoogleAccount => {
+                Some(Binding::Bearer(Attempt::NotAttempted))
+            }
             Self::SigningKey
             | Self::AwsAccessKey
             | Self::GatewayToken { .. }
@@ -1070,7 +1096,7 @@ impl Disposition {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     Missing(&'static str),
     Empty(&'static str),
@@ -1109,8 +1135,8 @@ impl std::error::Error for ConfigError {}
 /// How long a provider keeps a cached prompt prefix after the last request that read it.
 ///
 /// The two lifetimes the providers accept. A person's choice, read from the settings and never
-/// derived from anything a conversation holds. The longer one is charged at a higher write rate, so
-/// nothing is sent until somebody chooses.
+/// derived from anything a conversation holds. The longer one is charged at a higher write rate.
+/// Where nobody chose one, [`CacheLifetimes::for_setting`] says what each breakpoint asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheTtl {
     FiveMinutes,
@@ -1133,6 +1159,53 @@ impl CacheTtl {
     /// else. A word that names neither is absence rather than a guess at the nearest lifetime.
     pub fn parse(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|ttl| ttl.wire() == word.trim())
+    }
+}
+
+/// The lifetime each cache breakpoint of a request asks for, `None` being the service's own
+/// default ([BACKEND-27](../../../docs/specs/backends.md#BACKEND-27)).
+///
+/// Worked out from the `promptCacheTtl` setting alone, never from what a conversation holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CacheLifetimes {
+    /// The breakpoint after the last tool definition and the one on the system prompt.
+    pub prefix: Option<CacheTtl>,
+    /// The breakpoint at the end of the conversation.
+    pub conversation: Option<CacheTtl>,
+}
+
+impl CacheLifetimes {
+    /// No lifetime on any breakpoint, for a service that reads none or a model that refused one.
+    pub const NONE: Self = Self {
+        prefix: None,
+        conversation: None,
+    };
+
+    /// What the breakpoints ask for under `setting`.
+    ///
+    /// A lifetime a person chose goes on every breakpoint. With none chosen, the tool definitions
+    /// and the system prompt ask for an hour and the conversation keeps the service's default. The
+    /// prefix is the same bytes on every request of every session, so a request after a pause of
+    /// more than five minutes reads it back instead of writing it again, while the conversation's
+    /// breakpoint moves every round and a longer lifetime on it would only raise the write rate.
+    /// The longer lifetime comes first in the order tools, system, messages, which is the order
+    /// Anthropic requires of mixed lifetimes.
+    pub fn for_setting(setting: Option<CacheTtl>) -> Self {
+        match setting {
+            Some(ttl) => Self {
+                prefix: Some(ttl),
+                conversation: Some(ttl),
+            },
+            None => Self {
+                prefix: Some(CacheTtl::OneHour),
+                conversation: None,
+            },
+        }
+    }
+
+    /// Whether any breakpoint asks for a lifetime, which is what a refusal could be about.
+    pub fn asks_any(self) -> bool {
+        self.prefix.is_some() || self.conversation.is_some()
     }
 }
 
@@ -1341,8 +1414,10 @@ pub struct Config {
     pub commit_message_instructions: Option<String>,
     /// The cache lifetime the settings in force chose for requests to a gateway, if they chose one.
     ///
-    /// `None` sends no lifetime, so every service keeps its own default. Bedrock accounts carry the
-    /// same choice ([`bedrock::Bedrock::cache_ttl`]), set beside this where the settings are read.
+    /// [`CacheLifetimes::for_setting`] turns it into what each breakpoint asks for, which for `None`
+    /// is an hour on the tools and the system prompt and the service's default on the
+    /// conversation. Bedrock accounts carry the same choice ([`bedrock::Bedrock::cache_ttl`]), set
+    /// beside this where the settings are read.
     pub prompt_cache_ttl: Option<CacheTtl>,
     /// How many prompt tokens one request may reach before the conversation is compacted.
     ///
@@ -1543,7 +1618,10 @@ fn lookup_in<'a>(
 /// A gateway is a destination too, so an approved endpoint pins nothing while anybody can
 /// add one beside it. The managed block replaces the person's rather than merging with
 /// it, empty included, which is the only way to say that there are to be none.
-fn gateways(
+///
+/// Public so a caller that is handed settings and a lookup, as a test of a sign-in is, builds the
+/// list a session reads, the Vertex AI service the environment names included.
+pub fn gateways(
     settings: &Settings,
     managed: &Managed,
     lookup: &impl Fn(&str) -> Option<String>,
@@ -2225,6 +2303,28 @@ impl Config {
         Serves::Aichat
     }
 
+    /// The id `model` is qualified with, where that id is one bravebot recognises
+    /// ([`provider::service_ids`]) and nothing configured serves the name
+    /// ([BACKEND-3](../../../docs/specs/backends.md#BACKEND-3)).
+    ///
+    /// Such a name would otherwise reach Brave's endpoint, though no configured service serves it, so
+    /// it is refused where it is chosen. A name with a bare or an unrecognised leading segment
+    /// (`z-ai/glm-4.6`) is not qualified by a service and is not flagged, and neither is a
+    /// `chatgpt/` or `xai/` name, which an account serves. A `provider` entry with the id keeps the
+    /// name whatever it lists, so a block that exists is never reported as missing here.
+    ///
+    /// The name is the person's own configuration, never content a service returned.
+    pub fn unconfigured_service<'name>(&self, model: &'name str) -> Option<&'name str> {
+        let (id, wire) = model.split_once('/')?;
+        if wire.is_empty()
+            || !provider::service_ids().any(|known| known == id)
+            || self.providers.iter().any(|provider| provider.id == id)
+        {
+            return None;
+        }
+        matches!(self.serves(model), Serves::Aichat).then_some(id)
+    }
+
     /// The services a roster asks for the sake of a turn on `model`, or on the configured default
     /// where `model` is `None`: the one that answers it, and no other
     /// ([BACKEND-64](../../../docs/specs/backends.md#BACKEND-64)).
@@ -2367,7 +2467,7 @@ impl Config {
     /// named and is there, whatever backend this configuration reaches, since the tool that reads
     /// it calls a service of its own.
     ///
-    /// [`Held::ChatgptAccount`] and [`Held::XaiAccount`] are not in it, for the opposite reason: a
+    /// [`Held::ChatgptAccount`], [`Held::XaiAccount`] and [`Held::GoogleAccount`] are not in it, for the opposite reason: a
     /// sign-in is held on every machine that made one, whatever backend this configuration reaches,
     /// so a caller that reads the file adds it.
     pub fn held(&self) -> Vec<Held<'_>> {
@@ -2422,11 +2522,14 @@ impl Config {
 
     /// The model a turn moves to when its own keeps failing, resolved like `--model` (BACKEND-53).
     ///
-    /// `None` where the settings name none, and where the machine-level layer refuses the one they
-    /// name: a model that layer excludes is requested by no route (BACKEND-48), and this is one.
+    /// `None` where the settings name none, where the machine-level layer refuses the one they
+    /// name (a model that layer excludes is requested by no route, BACKEND-48, and this is one), and
+    /// where it is written for a service bravebot knows that has no `provider` block
+    /// ([`Config::unconfigured_service`]), which would send the retry to Brave's endpoint.
     pub fn fallback(&self) -> Option<String> {
         let resolved = self.model_named(self.fallback_model.as_deref()?);
-        self.model_refused(&resolved).is_none().then_some(resolved)
+        (self.model_refused(&resolved).is_none() && self.unconfigured_service(&resolved).is_none())
+            .then_some(resolved)
     }
 
     /// The model compaction summaries and goal checks run on, resolved like `--model`.
@@ -3779,6 +3882,31 @@ mod tests {
         assert!(Held::all("gateway.invalid").contains(&Held::XaiAccount));
     }
 
+    /// CRED-25: the Google sign-in is the ChatGPT sign-in's arrangement, a permanent secret this program
+    /// renews by itself, so it stands at Held on the same walk, is a bearer secret nobody has asked a
+    /// bound form of, is never in what a configuration holds, and is in every credential the record
+    /// walks. Each is pinned because a record that put it at Granted would call a token the refresh
+    /// token replaces unaided a bounded one, and one that left it out of `all` would not be asked about
+    /// by anything that walks the credentials.
+    ///
+    /// The regressions it rejects: a `GoogleAccount` arm that lands on another tier or walk, a missing
+    /// entry in [`Held::all`], and a configuration that claims to hold the file.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_google_sign_in_is_held_renewed_unaided_and_listed_with_the_other_accounts() {
+        assert_eq!(Held::GoogleAccount.tier(), Tier::Held);
+        assert_eq!(Held::GoogleAccount.walk(), Held::ChatgptAccount.walk());
+        assert_eq!(Held::GoogleAccount.noticed_within(), None);
+        assert!(Held::GoogleAccount.outlives_revocation());
+        assert_eq!(
+            Held::GoogleAccount.binding(),
+            Some(Binding::Bearer(Attempt::NotAttempted))
+        );
+        let brave = Config::from_lookup(complete_env).expect("configured");
+        assert!(!brave.held().contains(&Held::GoogleAccount));
+        assert!(Held::all("gateway.invalid").contains(&Held::GoogleAccount));
+    }
+
     /// Without Bedrock the aichat credentials are still required. Relaxing them for everyone would
     /// turn a missing key into a confusing runtime failure instead of a startup error.
     #[test]
@@ -4553,6 +4681,89 @@ mod tests {
         assert_eq!(asks(Gateways::All), (true, true));
         assert_eq!(asks(Gateways::Only("two")), (false, true));
         assert_eq!(asks(Gateways::Nothing), (false, false));
+    }
+
+    /// BACKEND-3: a name qualified with an id bravebot recognises, where no `provider` block has
+    /// that id, is flagged. An id with a block, an account's id, an unrecognised leading segment and
+    /// a bare name are not.
+    #[test]
+    fn a_name_qualified_with_a_known_service_that_has_no_block_is_flagged() {
+        let mut config = Config::from_lookup(complete_env).unwrap();
+        config.providers = Settings::parse(
+            r#"{"provider": {
+                "lmstudio": {"options": {"baseURL": "http://127.0.0.1:1234/v1"}},
+                "amazon-bedrock": {"options": {"region": "us-west-2"}},
+                "ollama": {}
+            }}"#,
+        )
+        .providers()
+        .to_vec();
+        assert_eq!(config.providers.len(), 2, "a block with no endpoint stood");
+
+        assert_eq!(
+            config.unconfigured_service("ollama/some-model"),
+            Some("ollama")
+        );
+        assert_eq!(
+            config.unconfigured_service("openrouter/z-ai/glm-4.6"),
+            Some("openrouter")
+        );
+        assert_eq!(
+            config.unconfigured_service("cloudflare-workers-ai/x"),
+            Some("cloudflare-workers-ai")
+        );
+        // A block with the id keeps the name, whatever it lists, for a gateway and for Bedrock.
+        assert_eq!(config.unconfigured_service("lmstudio/anything"), None);
+        assert_eq!(config.unconfigured_service("amazon-bedrock/anything"), None);
+        // The accounts serve their own ids, and an unrecognised id is not a service.
+        assert_eq!(config.unconfigured_service("chatgpt/gpt-5"), None);
+        assert_eq!(config.unconfigured_service("xai/grok-4.5"), None);
+        assert_eq!(config.unconfigured_service("z-ai/glm-4.6"), None);
+        assert_eq!(config.unconfigured_service("moonshot/kimi-k2"), None);
+        assert_eq!(config.unconfigured_service("claude-sonnet"), None);
+        assert_eq!(config.unconfigured_service("ollama/"), None);
+    }
+
+    /// BACKEND-3, BACKEND-17. An AWS account reached through the tier variables is no `provider`
+    /// block, so a name written `amazon-bedrock/<name>` that no tier variable names is flagged, and
+    /// one a tier variable names is the account's and is not.
+    #[test]
+    fn a_name_for_amazon_bedrock_is_flagged_where_only_the_tier_variables_configure_the_account() {
+        let config = Config::from_lookup(|key| match key {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-west-2".into()),
+            env_var::BEDROCK_OPUS_MODEL => Some("amazon-bedrock/named-by-a-tier".into()),
+            other => complete_env(other),
+        })
+        .unwrap();
+        assert!(config.bedrock.is_some() && config.providers.is_empty());
+
+        assert_eq!(
+            config.unconfigured_service("amazon-bedrock/anything"),
+            Some("amazon-bedrock")
+        );
+        assert_eq!(
+            config.unconfigured_service("amazon-bedrock/named-by-a-tier"),
+            None
+        );
+    }
+
+    /// BACKEND-3, Known costs. The names this repository holds for Brave's roster (the default
+    /// entry and the three tier names) carry no service id, so the refusal never reaches them on a
+    /// build with no `provider` block. The live roster is the service's and is not checked here.
+    #[test]
+    fn the_brave_roster_names_compiled_in_are_not_flagged_without_a_block() {
+        let config = Config::from_lookup(complete_env).unwrap();
+        assert!(config.providers.is_empty());
+        for tier in [
+            bedrock::Tier::Opus,
+            bedrock::Tier::Sonnet,
+            bedrock::Tier::Haiku,
+        ] {
+            assert_eq!(config.unconfigured_service(tier.brave_model()), None);
+        }
+        assert_eq!(config.unconfigured_service(DEFAULT_MODEL), None);
+        assert_eq!(config.unconfigured_service("llama-3-8b-instruct"), None);
     }
 
     /// XAI-13: an entry that already has the id keeps it. Taking the id over would send a working
@@ -5601,6 +5812,25 @@ mod tests {
         assert_eq!(nothing.fallback(), None);
     }
 
+    /// BACKEND-3, BACKEND-53: a `fallbackModel` written for a service bravebot knows, with no
+    /// `provider` block of that id, names no model any route can request, so none is used. The same
+    /// name with a block, and a name with an unrecognised leading segment, are used as before.
+    #[test]
+    fn a_fallback_written_for_a_known_service_with_no_block_is_not_used() {
+        let managed = managed::scratch("fallback-unconfigured", r#"{}"#);
+        for (named, used) in [
+            ("ollama/x", None),
+            ("lmstudio/x", Some("lmstudio/x")),
+            ("z-ai/glm-4.6", Some("z-ai/glm-4.6")),
+        ] {
+            let settings = Settings::parse(&format!(
+                r#"{{"fallbackModel": "{named}", "provider": {{"lmstudio": {{"options": {{"baseURL": "http://127.0.0.1:1234/v1"}}}}}}}}"#
+            ));
+            let config = resolved_under(&managed, &settings, |_| None, complete_env).unwrap();
+            assert_eq!(config.fallback().as_deref(), used, "{named}");
+        }
+    }
+
     #[test]
     fn a_tier_word_is_checked_as_the_model_it_names() {
         let managed = managed::scratch(
@@ -5940,6 +6170,109 @@ mod tests {
             Settings::parse(r#"{"provider": {"google-vertex": {"options": {"project": "p@x"}}}}"#);
         let config = resolved(&unusable, google_env, complete_env).expect("configured");
         assert!(vertex_of(&config).is_some());
+    }
+
+    /// BACKEND-17, BACKEND-18 and BACKEND-49: with no configuration beside them, the settings entry
+    /// and the stored key that `bravebot auth login` writes for Vertex AI make the next session
+    /// resolve `google-vertex/google/gemini-2.5-flash`, with no entry written by hand. The entry is
+    /// built and added to the settings as the sign-in builds and adds it, the key goes through the file
+    /// of keys as it is stored, and the configuration is read from those two alone: nothing exported
+    /// and nothing built in. Express mode and a project each reach the host their entry builds, send
+    /// the stored key in `x-goog-api-key`, and offer the model from the compiled list. The regression
+    /// it rejects is a recorded entry or a stored key that the next session does not read as the
+    /// service it was recorded for, which signs in and then finds no service to send the key to.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration() {
+        const MODEL: &str = "google-vertex/google/gemini-2.5-flash";
+        const WIRE: &str = "google/gemini-2.5-flash";
+        const TYPED_KEY: &str = "placeholder-typed-key";
+
+        let nothing = |_: &str| None::<String>;
+        if let Ok(config) = resolved(&Settings::default(), nothing, nothing) {
+            assert!(
+                config.provider_for(MODEL).is_none(),
+                "a model resolved before any sign-in"
+            );
+        }
+        let settings_path = testutil::scratch_dir("vertex-sign-in-resolves").join("settings.json");
+        for (project, host, base_url) in [
+            (
+                None,
+                "aiplatform.googleapis.com",
+                "https://aiplatform.googleapis.com/v1",
+            ),
+            (
+                Some(PLACEHOLDER_PROJECT),
+                "aiplatform.googleapis.com",
+                "https://aiplatform.googleapis.com/v1/projects/example-project-1/locations/global/endpoints/openapi",
+            ),
+        ] {
+            let (service, entry) = provider::Provider::google_vertex(project, None).expect("offer");
+            let mut destination = import::Destination::open(&settings_path).expect("a document");
+            destination.add_gateway(import::Gateway::stating(
+                provider::GOOGLE_VERTEX_ID,
+                &service.base_url,
+                entry,
+            ));
+            let written = destination.text().expect("a settings file");
+            let settings = Settings::parse(written.expose());
+
+            let mut stored = keys::Keys::default();
+            stored.insert(provider::GOOGLE_VERTEX_ID, Secret::new(TYPED_KEY));
+            let stored = keys::Keys::parse(stored.to_text().expose()).expect("a file of keys");
+
+            let config = Config::from_sources(
+                &settings,
+                &Managed::default(),
+                &stored,
+                None,
+                nothing,
+                nothing,
+            )
+            .expect("configured from the settings and the key alone");
+
+            let (vertex, wire) = config
+                .provider_for(MODEL)
+                .unwrap_or_else(|| panic!("{project:?}: {MODEL} names no service"));
+            assert_eq!(vertex.id, provider::GOOGLE_VERTEX_ID, "{project:?}");
+            assert_eq!(wire, WIRE, "{project:?}");
+            assert_eq!(vertex.base_url, base_url, "{project:?}");
+            assert_eq!(vertex.host(), host, "{project:?}");
+            assert!(
+                vertex
+                    .compiled_roster()
+                    .is_some_and(|models| models.contains(&WIRE)),
+                "{project:?}: {WIRE} is not on the compiled list"
+            );
+            assert!(
+                config.provider_for(WIRE).is_none(),
+                "{project:?}: a bare name was routed"
+            );
+            let (credential, source) = vertex.credential_and_source(nothing);
+            assert_eq!(token_of(&credential), Some(TYPED_KEY), "{project:?}");
+            assert_eq!(source, Some(provider::Source::Stored), "{project:?}");
+            assert_eq!(
+                vertex.credential_header(TYPED_KEY),
+                ("x-goog-api-key", TYPED_KEY.to_string()),
+                "{project:?}"
+            );
+            match project {
+                None => {
+                    assert_eq!(vertex.protocol(), provider::Protocol::GenerateContent);
+                    assert_eq!(
+                        vertex.generate_content_url(WIRE, false).as_deref(),
+                        Some(
+                            "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent"
+                        )
+                    );
+                }
+                Some(_) => {
+                    assert_eq!(vertex.protocol(), provider::Protocol::ChatCompletions);
+                }
+            }
+        }
     }
 
     /// RUN-12: the variables a program is not handed include the ones the gateways in force read a
@@ -7247,6 +7580,33 @@ mod tests {
             shown.contains("2 withheld"),
             "the count is not said: {shown}"
         );
+    }
+
+    /// With no lifetime chosen, the tools and the system prompt ask for an hour and the conversation
+    /// asks for nothing, so the longer lifetime comes before the shorter one. A lifetime a person
+    /// chose goes on every breakpoint, whichever it is, so the five minutes cannot pass as the
+    /// default.
+    #[test]
+    fn an_unset_cache_lifetime_asks_an_hour_of_the_prefix_and_nothing_of_the_conversation() {
+        assert_eq!(
+            CacheLifetimes::for_setting(None),
+            CacheLifetimes {
+                prefix: Some(CacheTtl::OneHour),
+                conversation: None,
+            }
+        );
+        assert!(CacheLifetimes::for_setting(None).asks_any());
+        for ttl in CacheTtl::ALL {
+            assert_eq!(
+                CacheLifetimes::for_setting(Some(ttl)),
+                CacheLifetimes {
+                    prefix: Some(ttl),
+                    conversation: Some(ttl),
+                },
+                "{ttl:?}"
+            );
+        }
+        assert!(!CacheLifetimes::NONE.asks_any());
     }
 
     /// The lifetime the settings chose reaches every place a request is built from: the gateway

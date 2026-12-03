@@ -13,6 +13,7 @@ governs:
   - crates/tui/src/app/turns.rs
   - crates/tui/src/app/side_requests.rs
   - crates/tui/src/app/keys.rs
+  - crates/tui/src/app/mouse.rs
   - crates/tui/src/invisible.rs
   - crates/core/src/invisible.rs
   - crates/tui/src/peek_mode.rs
@@ -78,23 +79,23 @@ put back. In the transcript it makes the conversation claim something the planne
 In the history it comes back in a later session naming nothing, and the placeholder is sent in
 place of everything the person pasted, with nothing on the screen to say so.
 
-`verified-by: bravebot_tui::state::a_folded_paste_counts_the_lines_a_person_would_count`
-`verified-by: bravebot_tui::state::a_folded_paste_leaves_the_words_around_it_alone`
-`verified-by: bravebot_tui::state::a_folded_paste_is_put_back_where_the_line_leaves_the_box`
-`verified-by: bravebot_tui::state::the_transcript_shows_the_words_a_folded_paste_stood_for`
-`verified-by: bravebot_tui::state::a_folded_paste_is_remembered_as_the_words_it_stood_for`
-`verified-by: bravebot_tui::state::a_paste_queued_behind_a_turn_is_remembered_as_its_words`
-`verified-by: bravebot_tui::state::a_recalled_prompt_carries_the_words_that_were_pasted_into_it`
-`verified-by: bravebot_tui::state::a_stopped_turn_puts_a_folded_paste_back_behind_its_marker`
-`verified-by: bravebot_tui::state::a_short_paste_lands_in_the_box_whole`
-`verified-by: bravebot_tui::state::a_paste_into_a_command_line_is_never_folded`
-`verified-by: bravebot_tui::render::a_folded_paste_keeps_its_lines_off_the_screen`
-`verified-by: bravebot_tui::app::a_paste_that_ends_in_a_newline_does_not_send_it`
-`verified-by: bravebot_tui::app::a_pasted_prompt_is_sent_when_the_user_says_so`
-`verified-by: bravebot_tui::app::a_long_paste_folds_while_a_turn_is_running`
-`verified-by: bravebot_tui::app::a_folded_paste_in_a_btw_question_is_the_words_that_were_pasted`
-`verified-by: bravebot_tui::app::a_folded_paste_in_a_loop_prompt_is_the_words_that_were_pasted`
-`verified-by: bravebot_tui::app::a_folded_paste_in_a_manifest_task_is_the_words_that_were_pasted`
+`verified-by: bravebot_tui::state::tests::a_folded_paste_counts_the_lines_a_person_would_count`
+`verified-by: bravebot_tui::state::tests::a_folded_paste_leaves_the_words_around_it_alone`
+`verified-by: bravebot_tui::state::tests::a_folded_paste_is_put_back_where_the_line_leaves_the_box`
+`verified-by: bravebot_tui::state::tests::the_transcript_shows_the_words_a_folded_paste_stood_for`
+`verified-by: bravebot_tui::state::tests::a_folded_paste_is_remembered_as_the_words_it_stood_for`
+`verified-by: bravebot_tui::state::tests::a_paste_queued_behind_a_turn_is_remembered_as_its_words`
+`verified-by: bravebot_tui::state::tests::a_recalled_prompt_carries_the_words_that_were_pasted_into_it`
+`verified-by: bravebot_tui::state::tests::a_stopped_turn_puts_a_folded_paste_back_behind_its_marker`
+`verified-by: bravebot_tui::state::tests::a_short_paste_lands_in_the_box_whole`
+`verified-by: bravebot_tui::state::tests::a_paste_into_a_command_line_is_never_folded`
+`verified-by: bravebot_tui::render::tests::a_folded_paste_keeps_its_lines_off_the_screen`
+`verified-by: bravebot_tui::app::tests::remainder::a_paste_that_ends_in_a_newline_does_not_send_it`
+`verified-by: bravebot_tui::app::tests::remainder::a_pasted_prompt_is_sent_when_the_user_says_so`
+`verified-by: bravebot_tui::app::tests::remainder::a_long_paste_folds_while_a_turn_is_running`
+`verified-by: bravebot_tui::app::tests::remainder::a_folded_paste_in_a_btw_question_is_the_words_that_were_pasted`
+`verified-by: bravebot_tui::app::tests::remainder::a_folded_paste_in_a_loop_prompt_is_the_words_that_were_pasted`
+`verified-by: bravebot_tui::app::tests::remainder::a_folded_paste_in_a_manifest_task_is_the_words_that_were_pasted`
 
 
 <a id="PASTE-2"></a>
@@ -214,17 +215,23 @@ leaves the box as it was.
 `verified-by: bravebot_tui::clipboard::a_picture_over_the_cap_declaring_too_wide_a_canvas_is_refused_unread`
 `verified-by: bravebot_tui::clipboard::a_picture_over_the_cap_that_would_decode_past_the_allocation_limit_is_refused_unread`
 `verified-by: bravebot_tui::clipboard::a_picture_still_over_the_cap_after_scaling_is_refused_with_its_pasted_size`
-`verified-by: bravebot_tui::state::the_first_tick_of_a_loop_carries_the_picture_pasted_into_it`
-`verified-by: bravebot_tui::state::a_later_tick_of_a_loop_says_the_picture_went_with_the_first`
+`verified-by: bravebot_agent::picture::a_paste_over_the_cap_is_scaled_to_a_png_within_it`
+`verified-by: bravebot_agent::picture::a_paste_that_will_not_decode_is_not_kept`
+`verified-by: bravebot_agent::picture::a_paste_still_over_the_cap_once_scaled_is_not_kept`
+`verified-by: bravebot_ui_bridge::attaching::a_window_asks_the_bridge_to_scale_an_oversized_paste_and_is_given_the_terminals_result`
+`verified-by: bravebot_ui_bridge::attaching::a_paste_the_bridge_cannot_scale_within_the_cap_is_refused_with_its_pasted_size`
+`verified-by: bravebot_ui_bridge::attached::a_paste_past_the_scalable_ceiling_is_refused_before_it_is_decoded`
+`verified-by: bravebot_tui::state::tests::the_first_tick_of_a_loop_carries_the_picture_pasted_into_it`
+`verified-by: bravebot_tui::state::tests::a_later_tick_of_a_loop_says_the_picture_went_with_the_first`
 `verified-by: bravebot_tui::loops::a_pasted_picture_goes_to_one_tick_and_the_settled_line_to_every_other`
-`verified-by: bravebot_tui::state::a_recalled_prompt_does_not_name_a_picture_that_went_with_the_line`
-`verified-by: bravebot_tui::state::settling_a_marker_for_the_history_does_not_take_the_picture_off_the_turn`
-`verified-by: bravebot_tui::state::a_thumbnail_that_finishes_after_the_paste_is_picked_up_and_drawn_while_named`
-`verified-by: bravebot_tui::state::only_a_dropped_picture_is_given_a_thumbnail`
-`verified-by: bravebot_tui::state::a_cancelled_turn_restages_the_thumbnail_with_the_picture`
-`verified-by: bravebot_tui::state::taking_the_queue_back_restages_the_thumbnails_of_what_it_named`
-`verified-by: bravebot_tui::render::a_staged_picture_is_drawn_under_the_box_while_the_line_names_it`
-`verified-by: bravebot_tui::render::rubbing_out_the_marker_takes_the_thumbnail_with_it`
+`verified-by: bravebot_tui::state::tests::a_recalled_prompt_does_not_name_a_picture_that_went_with_the_line`
+`verified-by: bravebot_tui::state::tests::settling_a_marker_for_the_history_does_not_take_the_picture_off_the_turn`
+`verified-by: bravebot_tui::state::tests::a_thumbnail_that_finishes_after_the_paste_is_picked_up_and_drawn_while_named`
+`verified-by: bravebot_tui::state::tests::only_a_dropped_picture_is_given_a_thumbnail`
+`verified-by: bravebot_tui::state::tests::a_cancelled_turn_restages_the_thumbnail_with_the_picture`
+`verified-by: bravebot_tui::state::tests::taking_the_queue_back_restages_the_thumbnails_of_what_it_named`
+`verified-by: bravebot_tui::render::tests::a_staged_picture_is_drawn_under_the_box_while_the_line_names_it`
+`verified-by: bravebot_tui::render::tests::rubbing_out_the_marker_takes_the_thumbnail_with_it`
 `verified-by: bravebot_tui::sessions::cancelled_attachments_return_to_the_editor_and_the_next_request`
 `verified-by: bravebot_agent::turn::a_picture_pasted_into_a_question_reaches_the_model_with_it`
 `verified-by: bravebot_agent::manifest::a_picture_pasted_into_the_task_reaches_the_planner`
@@ -314,7 +321,7 @@ all, and this is not an exception to that: a pasted picture was never quarantine
 own input.
 
 `verified-by: bravebot_tui::sessions::a_pasted_picture_is_kept_with_the_session_and_comes_back_on_a_resume`
-`verified-by: bravebot_tui::state::a_resumed_prompt_that_carried_a_picture_shows_its_words_and_not_the_bytes`
+`verified-by: bravebot_tui::state::tests::a_resumed_prompt_that_carried_a_picture_shows_its_words_and_not_the_bytes`
 `verified-by: bravebot_ui_bridge::attaching::a_pasted_picture_is_still_in_the_conversation_after_the_session_is_reopened`
 
 <a id="PASTE-10"></a>
@@ -354,15 +361,15 @@ Persian, Indic and emoji text needs only the first of each, after a character th
 `verified-by: bravebot_core::invisible::a_run_of_selectors_after_an_emoji_keeps_only_the_first`
 `verified-by: bravebot_core::invisible::a_selector_that_follows_nothing_it_modifies_is_removed`
 `verified-by: bravebot_core::invisible::a_selector_after_a_digit_is_kept_only_for_a_keycap`
-`verified-by: bravebot_tui::state::a_paste_loses_the_characters_a_terminal_draws_as_nothing_and_says_how_many`
-`verified-by: bravebot_tui::state::one_removed_character_is_said_in_the_singular`
-`verified-by: bravebot_tui::state::a_paste_with_nothing_hidden_arrives_whole_and_says_nothing`
-`verified-by: bravebot_tui::state::a_paste_of_nothing_but_hidden_characters_writes_nothing_and_says_so`
-`verified-by: bravebot_tui::state::a_folded_paste_is_put_back_without_what_a_terminal_draws_as_nothing`
-`verified-by: bravebot_tui::state::a_paste_into_a_command_line_loses_what_a_terminal_draws_as_nothing`
-`verified-by: bravebot_tui::app::a_paste_loses_what_a_terminal_draws_as_nothing`
-`verified-by: bravebot_tui::app::text_read_off_the_clipboard_loses_what_a_terminal_draws_as_nothing`
-`verified-by: bravebot_tui::app::a_pasted_prompt_waits_in_the_box_without_what_a_terminal_draws_as_nothing`
+`verified-by: bravebot_tui::state::tests::a_paste_loses_the_characters_a_terminal_draws_as_nothing_and_says_how_many`
+`verified-by: bravebot_tui::state::tests::one_removed_character_is_said_in_the_singular`
+`verified-by: bravebot_tui::state::tests::a_paste_with_nothing_hidden_arrives_whole_and_says_nothing`
+`verified-by: bravebot_tui::state::tests::a_paste_of_nothing_but_hidden_characters_writes_nothing_and_says_so`
+`verified-by: bravebot_tui::state::tests::a_folded_paste_is_put_back_without_what_a_terminal_draws_as_nothing`
+`verified-by: bravebot_tui::state::tests::a_paste_into_a_command_line_loses_what_a_terminal_draws_as_nothing`
+`verified-by: bravebot_tui::app::tests::remainder::a_paste_loses_what_a_terminal_draws_as_nothing`
+`verified-by: bravebot_tui::app::tests::remainder::text_read_off_the_clipboard_loses_what_a_terminal_draws_as_nothing`
+`verified-by: bravebot_tui::app::tests::remainder::a_pasted_prompt_waits_in_the_box_without_what_a_terminal_draws_as_nothing`
 `verified-by: bravebot_ui_bridge::attaching::a_window_asks_the_bridge_to_clean_a_paste_and_is_told_the_terminals_note`
 `verified-by: bravebot_ui_bridge::english_notes::a_note_for_the_window_is_in_english_whatever_the_machine_says`
 `verified-by: by-construction (the preload and the renderer are not crates this workspace compiles, so ui/scripts/pastes.test.mjs pins pasteText, which writes the cleaned text over the composer's selection and writes nothing for empty text, and cleanPaste, which passes on the text, count and note a stub pastes.clean gives and has nothing pasted when the bridge does not answer or answers something else; make check-ui runs the tests)`
@@ -387,8 +394,15 @@ size, as it came off the clipboard and again once re-encoded. The bridge holds i
 `turn.send` and the terminal's clipboard reader hold a paste to, and answers with that type and the
 noun the terminal writes, or with the terminal's note for a picture too large, built from the same
 catalog message in `en-US` because the window is in English only. The window holds no cap, type or
-wording of its own. A picture over the cap is refused with that note, which gives its size and the
-limit, and nothing is staged. An empty
+wording of its own. A picture over the cap as it came off the clipboard is not decoded by the main
+process. Its bytes go to the bridge's `pastes.scale`, and so do the re-encoded PNG's when the
+re-encode comes out over the cap. The bridge scales the picture with [PASTE-6](#PASTE-6)'s function,
+within the same decode limits and to the same cap, and the main process stages the PNG it returns
+with the type and noun it answers. The bridge refuses the picture only when it will not decode or
+is still over the cap once scaled, with the terminal's note at the size it was pasted at, and
+nothing is staged. The bridge reads at most 64 MiB (`MAX_SCALABLE_PICTURE_BYTES`, the most a
+dropped picture is read to) and refuses a larger picture with that note without decoding it; the
+terminal has no bound but the decode limits. An empty
 clipboard stages nothing, and so does a bridge that does not answer. The bytes stay in the main
 process against an opaque grant bound to the session, and the page is told the grant and a small
 drawing of the picture. A page that dispatches its own paste event, whatever it puts in it, has
@@ -411,8 +425,15 @@ its own turn when the running one ends, as a dropped file does
 running turn.
 
 `verified-by: bravebot_ui_bridge::attaching::a_window_asks_the_bridge_whether_a_paste_fits_and_is_told_the_terminals_note`
+`verified-by: bravebot_ui_bridge::attaching::a_window_asks_the_bridge_to_scale_an_oversized_paste_and_is_given_the_terminals_result`
+`verified-by: bravebot_ui_bridge::attaching::a_paste_the_bridge_cannot_scale_within_the_cap_is_refused_with_its_pasted_size`
+`verified-by: bravebot_ui_bridge::attached::a_paste_past_the_scalable_ceiling_is_refused_before_it_is_decoded`
+`verified-by: bravebot_ui_bridge::attached::malformed_data_refuses_a_paste_scale`
+`verified-by: bravebot_agent::picture::a_paste_over_the_cap_is_scaled_to_a_png_within_it`
+`verified-by: bravebot_agent::picture::a_paste_that_will_not_decode_is_not_kept`
+`verified-by: bravebot_agent::picture::a_paste_still_over_the_cap_once_scaled_is_not_kept`
 `verified-by: bravebot_ui_bridge::english_notes::a_note_for_the_window_is_in_english_whatever_the_machine_says`
-`verified-by: by-construction (the preload and the renderer are not crates this workspace compiles, so ui/scripts/pastes.test.mjs pins the shared counter, the markers, and the main process's grants, its re-encode, its stripping of a window's images, and its use of the answer, type, noun and note a stub bridge gives with values the agent does not use, and fails if any file under ui/src says a size in megabytes; ui/scripts/drive-paste.mjs pastes from the real clipboard into the real app and bridge against a stub model, asserts an oversized picture is refused with the bridge's note, and asserts a page-dispatched paste stages nothing; make check-ui runs the tests)`
+`verified-by: by-construction (the preload and the renderer are not crates this workspace compiles, so ui/scripts/pastes.test.mjs pins the shared counter, the markers, and the main process's grants, its re-encode, its stripping of a window's images, and its use of the answer, type, noun and note a stub bridge gives with values the agent does not use, that a picture over the cap is staged from a stub pastes.scale's PNG, is refused with its note, and stages nothing when it fails or answers malformed, that pastes.scale is not asked about a picture within the cap, and fails if any file under ui/src says a size in megabytes; ui/scripts/drive-paste.mjs pastes from the real clipboard into the real app and bridge against a stub model, asserts a 5120x2880 picture over the cap is staged and reaches the model as a PNG within the cap with its longest side 2048 pixels, asserts a picture still over the cap once scaled is refused with the bridge's note, and asserts a page-dispatched paste stages nothing; make check-ui runs the tests)`
 
 <a id="PASTE-12"></a>
 ### PASTE-12: a file the clipboard names is treated as a drop
@@ -554,7 +575,7 @@ It sends nothing, so it is safe to use while the turn runs and before deciding w
 `verified-by: bravebot_tui::app::tests::peeking::the_line_and_caret_are_untouched_by_the_viewer`
 `verified-by: bravebot_tui::keybindings::the_peek_chord_is_alt_v_and_can_be_moved`
 `verified-by: bravebot_tui::keybindings::another_action_cannot_take_the_peek_chord_and_the_peek_action_cannot_take_another`
-`verified-by: bravebot_tui::render::the_shortcut_list_names_the_peek_chord`
+`verified-by: bravebot_tui::render::tests::the_shortcut_list_names_the_peek_chord`
 `verified-by: by-construction (the state is a copy of the text held in the session and is drawn from it by the panel's row builder, which takes no handle to the request, the transcript's writer or the session record; the click and key tests assert that the transcript is empty after opening and closing)`
 
 <a id="PASTE-14"></a>
@@ -621,8 +642,9 @@ opened. It sends nothing to a model and adds nothing to the transcript.
 - **The desktop decodes a pasted picture in its main process.** The clipboard's bytes come from
   whatever application copied them, and the main process decodes them to write them out again as
   PNG and to draw the chip's drawing. A dropped picture is decoded in the sandboxed renderer
-  instead. The decode is the one Electron's clipboard image read always did, and one over the cap
-  as it came off the clipboard is refused before it is decoded.
+  instead. The decode is the one Electron's clipboard image read always did. One over the cap as
+  it came off the clipboard is not decoded there; its bytes go to the bridge, which decodes them
+  within the agent's limits ([PASTE-11](#PASTE-11)).
 
 - **Two ways out of the desktop box do not unfold a paste.** Handing a draft off to a new chat
   sends the draft as it stands, so a folded marker in it is sent as the marker

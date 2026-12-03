@@ -444,6 +444,27 @@ pub fn prompt_for(
     processors: Processors,
     has_token_budget: bool,
 ) -> String {
+    prompt_for_beside(
+        held,
+        standing_instruction,
+        memory,
+        may_delegate,
+        processors,
+        has_token_budget,
+        crate::tools::Beside::every(),
+    )
+}
+
+/// As [`prompt_for`], naming tools in `PLANNING` only where `beside` says they are offered (TOOL-6).
+pub fn prompt_for_beside(
+    held: &CapabilitySet,
+    standing_instruction: &str,
+    memory: &str,
+    may_delegate: bool,
+    processors: Processors,
+    has_token_budget: bool,
+    beside: crate::tools::Beside,
+) -> String {
     let delegating = if may_delegate {
         MAY_DELEGATE
     } else {
@@ -452,9 +473,72 @@ pub fn prompt_for(
     let budgeted = if has_token_budget { BUDGETED } else { "" };
     format!(
         "{DELEGATED}{budgeted}{delegating}{NO_FETCH}{}{}{memory}{}",
-        turn::PLANNING,
+        turn::planning(beside),
         standing(standing_instruction),
         limits(held, processors)
+    )
+}
+
+/// What a delegate is told about itself in the first message it reads.
+///
+/// Says it is not whatever agent the system text describes, so a definition's or a skill's role
+/// there is not taken for its own.
+const NOT_THE_ADDRESSED_ROLE: &str = "\n\n\
+You are a delegate working on the task that follows, and not the agent of any definition, skill or \
+role that the system text describes: that text was written for the agent that started you. What \
+applies to you is this message and the tools you can call.";
+
+/// What a delegate is told about the built-in tools in its list that it cannot call.
+///
+/// A server's tool (`mcp__` prefix) is left out: dispatch lets through a server tool that the
+/// delegate's own offer holds and refuses the rest as no such tool, so naming one here would
+/// say something the delegate's own list already settles.
+fn cannot_call(names: &[String]) -> String {
+    let names: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !name.starts_with("mcp__"))
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nThese tools are in your tool list and you cannot call them. A call to one is \
+         refused: {}.",
+        listed(&names)
+    )
+}
+
+/// The first message of a delegate that shares its parent's system prompt and tool list.
+///
+/// What [`prompt_for`] put in the system prompt, in the order a delegate reads it: its kind, whether
+/// it may delegate, its budget, who it is, the definition's body, where its memory is and then what
+/// it holds, with the tools it cannot call after that. The limits come after the body so a body
+/// cannot displace them. The task follows in a message of its own.
+///
+/// **The planner still writes no word of this.** Every input is the driver's: the held
+/// capabilities, the definition's body and memory, where the delegate sits and the built-in tool
+/// names the driver computed from the delegate's kind.
+pub fn brief_for(
+    held: &CapabilitySet,
+    standing_instruction: &str,
+    memory: &str,
+    may_delegate: bool,
+    processors: Processors,
+    has_token_budget: bool,
+    cannot_call_names: &[String],
+) -> String {
+    let delegating = if may_delegate {
+        MAY_DELEGATE
+    } else {
+        MAY_NOT_DELEGATE
+    };
+    let budgeted = if has_token_budget { BUDGETED } else { "" };
+    format!(
+        "{DELEGATED}{delegating}{budgeted}{NO_FETCH}{NOT_THE_ADDRESSED_ROLE}{}{memory}{}{}",
+        standing(standing_instruction),
+        limits(held, processors),
+        cannot_call(cannot_call_names)
     )
 }
 
@@ -552,6 +636,145 @@ pub struct Seeded {
     /// [`Task::with_delegates_that_have_met`]. It is a constant the caller chose and no byte of
     /// anything a delegate read, so nothing about it is decided from untrusted content.
     pub context: bravebot_core::label::Integrity,
+    /// Where this delegate stands in the order its call's first requests go out in, where the call
+    /// started more than one (DELEGATE-35). Set by the turn that starts the call, from the call's
+    /// size alone.
+    pub first_request: Option<FirstRequest>,
+    /// Whether it is offered every built-in its list holds in full, with none held back for
+    /// `load_tool` (TOOL-8). `false` from [`seed`]; the turn that starts it sets its own
+    /// [`Task::every_tool_in_full`](crate::turn::Task::every_tool_in_full) here, as a delegate takes
+    /// that turn's deadlines and confinement. A flag the caller chose and no byte of anything read.
+    pub every_tool_in_full: bool,
+    /// The parent turn's tool list and system prompt, taken when the call started this delegate,
+    /// with the kept facts left out of the prompt. `None` from [`seed`]; the turn that starts it
+    /// sets them so the delegate's request begins with the bytes its parent's did (DELEGATE-35).
+    /// Copied from the parent's own lists, never from anything read.
+    pub inherited: Option<crate::turn::Inherited>,
+}
+
+/// How long a delegate waits for the first delegate of its call to have its first request
+/// answered before it sends its own anyway.
+const FIRST_REQUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The order in which the delegates of one call send their first requests (DELEGATE-35).
+///
+/// The first delegate sends at once. Each of the others waits until the first one's first request
+/// has been answered, so the prompt prefix that request wrote into the service's cache is there to
+/// be read. Without the wait they all send at the same moment, and each writes the same prefix.
+///
+/// The wait reads a flag the driver sets when the first delegate's own request returns or when its
+/// run ends, a person's stop and the turn's stop, and a fixed bound. Nothing a delegate read or a
+/// model wrote decides it.
+#[derive(Clone, Debug)]
+pub enum FirstRequest {
+    /// The first delegate of the call, which opens the way for the others.
+    Lead(std::sync::Arc<FirstAnswered>),
+    /// Any other delegate of the call, which waits once for the first.
+    Follow(std::sync::Arc<FirstAnswered>),
+}
+
+/// Whether the first delegate of a call has had its first request answered, or has ended.
+#[derive(Debug, Default)]
+pub struct FirstAnswered {
+    answered: std::sync::Mutex<bool>,
+    changed: std::sync::Condvar,
+}
+
+impl FirstAnswered {
+    /// Let the other delegates of the call send their requests.
+    pub fn open(&self) {
+        if let Ok(mut answered) = self.answered.lock() {
+            *answered = true;
+        }
+        self.changed.notify_all();
+    }
+
+    fn is_open(&self) -> bool {
+        self.answered
+            .lock()
+            .map(|answered| *answered)
+            .unwrap_or(true)
+    }
+}
+
+/// Opens the way for the other delegates of a call when it is dropped, so a first delegate that
+/// ends before it makes a request, fails, or whose thread panics does not hold the others for the
+/// whole bound.
+pub struct OpensWhenDropped(pub Option<std::sync::Arc<FirstAnswered>>);
+
+impl Drop for OpensWhenDropped {
+    fn drop(&mut self) {
+        if let Some(first) = &self.0 {
+            first.open();
+        }
+    }
+}
+
+impl FirstRequest {
+    /// One entry per delegate of a call of `size`: the first leads and the rest follow. Empty of
+    /// any order where the call started one delegate, which has nobody to wait for.
+    pub fn for_call(size: usize) -> Vec<Option<Self>> {
+        if size < 2 {
+            return vec![None; size];
+        }
+        let first = std::sync::Arc::new(FirstAnswered::default());
+        (0..size)
+            .map(|at| match at {
+                0 => Some(Self::Lead(std::sync::Arc::clone(&first))),
+                _ => Some(Self::Follow(std::sync::Arc::clone(&first))),
+            })
+            .collect()
+    }
+
+    /// What the delegate that leads holds open until it ends, and `None` for one that follows.
+    pub fn lead(&self) -> Option<std::sync::Arc<FirstAnswered>> {
+        match self {
+            Self::Lead(first) => Some(std::sync::Arc::clone(first)),
+            Self::Follow(_) => None,
+        }
+    }
+
+    /// Called before each request. A delegate that follows waits until the first delegate's first
+    /// request was answered, the first delegate ended, the turn or a person stopped this one, or the
+    /// bound passed. Every later call finds the flag set and returns at once.
+    pub fn before_request(
+        &self,
+        cancel: &bravebot_core::cancel::Cancel,
+        stop: Option<&bravebot_core::cancel::DelegateStop>,
+    ) {
+        let Self::Follow(first) = self else {
+            return;
+        };
+        let began = std::time::Instant::now();
+        let Ok(mut answered) = first.answered.lock() else {
+            return;
+        };
+        while !*answered
+            && !cancel.is_cancelled()
+            && !stop.is_some_and(bravebot_core::cancel::DelegateStop::is_requested)
+            && began.elapsed() < FIRST_REQUEST_WAIT
+        {
+            // Woken by the first delegate, and every 50 ms to look at the stops, which signal
+            // nothing this condition variable hears.
+            match first
+                .changed
+                .wait_timeout(answered, std::time::Duration::from_millis(50))
+            {
+                Ok((held, _)) => answered = held,
+                Err(_) => return,
+            }
+        }
+    }
+
+    /// Called after each request returns, however it ended. The delegate that leads opens the way
+    /// for the others; one that follows does nothing.
+    pub fn after_request(&self) {
+        if let Self::Lead(first) = self
+            && !first.is_open()
+        {
+            first.open();
+        }
+    }
 }
 
 /// Names what it holds and never the task.
@@ -624,6 +847,9 @@ pub fn seed<S: Sink>(
         workspace: None,
         stop: bravebot_core::cancel::DelegateStop::new(),
         context: bravebot_core::label::Integrity::Trusted,
+        first_request: None,
+        every_tool_in_full: false,
+        inherited: None,
     }
 }
 
@@ -732,6 +958,31 @@ pub fn run(
             worked: crate::turn::Worked::default(),
         };
     }
+    // A name qualified with a service bravebot knows and no block of that id would reach Brave's
+    // endpoint though no configured service serves it, so it is refused as the addressed route
+    // refuses it (BACKEND-3, DELEGATE-22). The name is the definition's, read from a vouched-for
+    // file.
+    if let Some((written, resolved)) = &definition_model
+        && let Some(id) = config.unconfigured_service(resolved)
+    {
+        let said = t!(
+            delegate_model_unconfigured,
+            definition = seeded.spec.definition(),
+            model = *written,
+            id = id
+        );
+        reporter.notice(said.clone());
+        return Ended {
+            delegated: Err(TurnError::Precommit(
+                "the delegate's model names a service with no provider block".to_string(),
+            )),
+            vouched: seeded.vouched.clone(),
+            notices: vec![said],
+            rounds: 0,
+            took: began.elapsed(),
+            worked: crate::turn::Worked::default(),
+        };
+    }
     // Refused rather than run on the turn's model, which would spend past a boundary the definition
     // drew, and a worker thread has nowhere to show a sign-in (DELEGATE-22).
     if let Some((written, resolved)) = &definition_model
@@ -794,9 +1045,12 @@ pub fn run(
         .with_confined_runs(confine_runs)
         .with_sandbox_mode(sandbox)
         .with_mcp(mcp.cloned())
+        .with_first_request(seeded.first_request.clone())
         .stoppable_by(seeded.stop.clone());
 
     task.file_authority = Some(seeded.file_authority.clone());
+    task.every_tool_in_full = seeded.every_tool_in_full;
+    task.inherited = seeded.inherited.clone();
 
     // Its own, and it dies here. A reference minted inside a delegate names nothing once it has
     // gone, which is what makes "nothing but the report crosses back" a fact about the data rather
@@ -1565,5 +1819,82 @@ mod tests {
             !said.contains("read_git"),
             "a sentence about another tool reached the delegate: {said}"
         );
+    }
+
+    /// DELEGATE-35. The delegates of a call after the first wait for the first one's first request
+    /// to return, and then send without waiting again. A call of one delegate has nobody to wait
+    /// for, and a follower whose first delegate ended without a request is not held.
+    ///
+    /// Rejects: followers that send at once (each writes the prefix), followers that wait again at
+    /// every request, and a first delegate that ends without opening the way.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_others_of_a_call_wait_for_the_first_request_and_no_longer() {
+        assert!(FirstRequest::for_call(1).iter().all(Option::is_none));
+
+        let orders = FirstRequest::for_call(3);
+        let lead = orders[0].clone().expect("an order");
+        assert!(lead.lead().is_some(), "the first delegate does not lead");
+        assert!(
+            orders[1..]
+                .iter()
+                .all(|order| order.as_ref().is_some_and(|o| o.lead().is_none()))
+        );
+
+        let cancel = bravebot_core::cancel::Cancel::new();
+        let (sent, arrived) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            for order in orders[1..].iter().flatten() {
+                let (sent, cancel) = (sent.clone(), cancel.clone());
+                scope.spawn(move || {
+                    order.before_request(&cancel, None);
+                    sent.send(()).expect("sent");
+                });
+            }
+            // Held while the first delegate's request is out.
+            assert!(
+                arrived
+                    .recv_timeout(std::time::Duration::from_millis(300))
+                    .is_err(),
+                "a later delegate sent before the first one's request returned"
+            );
+            lead.before_request(&cancel, None);
+            lead.after_request();
+            for _ in 0..2 {
+                arrived
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .expect("a later delegate was still held after the first request returned");
+            }
+        });
+        // Once open, a later request does not wait.
+        let began = std::time::Instant::now();
+        orders[1]
+            .as_ref()
+            .expect("an order")
+            .before_request(&cancel, None);
+        assert!(began.elapsed() < std::time::Duration::from_millis(40));
+
+        // A first delegate that ends without a request lets the others go.
+        let orders = FirstRequest::for_call(2);
+        drop(OpensWhenDropped(
+            orders[0].as_ref().and_then(FirstRequest::lead),
+        ));
+        let began = std::time::Instant::now();
+        orders[1]
+            .as_ref()
+            .expect("an order")
+            .before_request(&cancel, None);
+        assert!(began.elapsed() < std::time::Duration::from_millis(40));
+
+        // And a stopped delegate is not held.
+        let orders = FirstRequest::for_call(2);
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        stop.request();
+        let began = std::time::Instant::now();
+        orders[1]
+            .as_ref()
+            .expect("an order")
+            .before_request(&cancel, Some(&stop));
+        assert!(began.elapsed() < std::time::Duration::from_secs(1));
     }
 }

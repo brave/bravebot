@@ -63,7 +63,9 @@ The destination goes through the write gate of [WRITE-3](write-file.md#WRITE-3):
 endorsed by a person and the endorsement is single-use and bound to that path. The question is
 put whatever the trust map says about the path, and shows the pair `url -> path`. The answer is
 bound to the path's stamp taken when the question was drawn, and a yes given after the file was
-written or after a `run` line started saves nothing ([TRUST-4](../trust-map.md#TRUST-4)). An
+written or after a `run` line started saves nothing ([TRUST-4](../trust-map.md#TRUST-4)). A
+destination the permission mode answered without a question is compared by revision alone, so a
+`run` line that started meanwhile does not void it. An
 existing file is shown as an overwrite. Nothing is sent before it is answered, and a decline sends nothing. A
 destination the workspace does not reach is refused first, before the host is asked about, since no
 answer to either question makes it reachable ([TRUST-10](../trust-map.md#TRUST-10)).
@@ -80,6 +82,7 @@ answer to either question makes it reachable ([TRUST-10](../trust-map.md#TRUST-1
 `verified-by: bravebot_agent::turn::a_download_from_a_name_that_resolves_to_this_machine_fails_without_reaching_it`
 `verified-by: bravebot_agent::turn::a_run_that_started_while_a_download_was_being_asked_voids_the_yes`
 `verified-by: bravebot_agent::turn::a_download_is_saved_when_no_run_started_while_it_was_being_asked`
+`verified-by: bravebot_agent::turn::a_run_that_started_while_the_mode_answered_a_download_does_not_void_it`
 
 <a id="DOWNLOAD-3"></a>
 ### DOWNLOAD-3: the file is recorded as not vouched for, and the server's words go to the person only
@@ -91,20 +94,20 @@ but printable ASCII removed and cut to 100 characters, and is not part of what t
 told.
 
 Every front end that draws a finished call draws its note, so the person sees the status, the byte
-count and the cleaned content type: the full-screen terminal, a one-shot run's progress, the desktop
-window and the mobile app. The editor adapter (ACP) is the exception. It sends an editor the call's
+count and the cleaned content type: the full-screen terminal, a one-shot run's progress and the
+desktop window. The editor adapter (ACP) is the exception. It sends an editor the call's
 status and none of its note, so the content type reaches no editor.
 
 **Why.** A header is the server's own text. Printed raw it can carry terminal escape sequences,
 and given to the planner it is the one channel [FETCH-6](fetch-url.md#FETCH-6) closes for a body.
 
 `verified-by: bravebot_agent::turn::a_downloaded_file_is_untrusted_and_nothing_of_it_reaches_the_planner`
-`verified-by: bravebot_agent::tools::a_content_type_is_shown_without_anything_a_terminal_would_obey`
+`verified-by: bravebot_agent::tools::tests::content_types::a_content_type_is_shown_without_anything_a_terminal_would_obey`
 `verified-by: bravebot_agent::turn::a_download_tells_the_planner_its_status_and_size_and_the_person_a_cleaned_content_type`
-`verified-by: bravebot_tui::render::a_finished_download_draws_its_status_size_and_content_type`
+`verified-by: bravebot_tui::render::tests::a_finished_download_draws_its_status_size_and_content_type`
 `verified-by: bravebot_cli::progress::a_finished_download_prints_its_status_size_and_content_type`
 `verified-by: bravebot_ui_bridge::acp::a_finished_download_sends_the_editor_its_status_and_none_of_its_note`
-`verified-by: by-construction (the desktop renderer and the mobile app are not crates this workspace compiles, so ui/scripts/ux-state.test.mjs renders the real transcript row through react-dom and asserts that a finished download's note is in the markup, and mobile/src/__tests__/transcript.test.tsx asserts the same of the mobile row; make check-ui and make check-mobile run them)`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/ux-state.test.mjs renders the real transcript row through react-dom and asserts that a finished download's note is in the markup; make check-ui runs it)`
 
 <a id="DOWNLOAD-4"></a>
 ### DOWNLOAD-4: the size cap is a settings value, and a body over it saves nothing
@@ -128,12 +131,13 @@ plus one byte to tell the two cases apart.
 ### DOWNLOAD-5: a delegate does not hold it, and plan mode and the sandbox mode `read-only` refuse it
 
 Every delegate kind holds the capability for reaching the network so the driver can make its model
-call, and that is all it buys, so `download_url` is in the list of tools no delegate is offered, as
-`fetch_url` is. A call from one is answered as an unknown name. It is a write, so plan mode
+call, and that is all it buys, so `download_url` is a tool a delegate may not call, as
+`fetch_url` is. It is in the delegate's list, which is its parent's, and a call from one is refused
+at dispatch ([DELEGATE-35](../delegation.md#DELEGATE-35)). It is a write, so plan mode
 refuses it before anything is read or sent ([MODE-3](../permission-modes.md#MODE-3)), and so does
 the sandbox mode `read-only` ([SANDBOX-22](../sandboxing.md#SANDBOX-22)).
 
-`verified-by: bravebot_agent::tools::no_kind_is_offered_a_tool_that_reaches_the_network`
-`verified-by: bravebot_agent::turn::a_delegate_naming_download_url_is_answered_as_an_unknown_name_and_writes_nothing`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::no_kind_is_offered_a_tool_that_reaches_the_network`
+`verified-by: bravebot_agent::turn::a_delegate_naming_download_url_is_refused_at_dispatch_and_writes_nothing`
 `verified-by: bravebot_agent::turn::plan_mode_refuses_a_download_before_anything_is_sent`
 `verified-by: bravebot_agent::turn::under_read_only_the_file_tools_write_nothing_in_any_permission_mode`

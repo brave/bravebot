@@ -130,7 +130,7 @@ UTF-8 over a UTF-16 file.
 `verified-by: bravebot_agent::manifest::a_paged_read_in_a_plan_never_carries_a_decoding_of_another_encoding`
 `verified-by: bravebot_agent::workspace::a_deferred_read_of_a_file_in_another_encoding_is_reported_as_text`
 `verified-by: bravebot_agent::workspace::a_page_for_a_slot_decodes_a_file_in_another_encoding_without_a_note`
-`verified-by: bravebot_agent::tools::a_slot_filled_from_a_file_in_another_encoding_is_marked_and_carries_no_note`
+`verified-by: bravebot_agent::tools::tests::reading_files::a_slot_filled_from_a_file_in_another_encoding_is_marked_and_carries_no_note`
 `verified-by: bravebot_core::slot::a_slot_holding_a_decoding_is_read_but_never_given_to_an_effect`
 `verified-by: bravebot_core::policy::a_decoded_slot_is_read_by_a_processor_and_never_written_back`
 `verified-by: bravebot_agent::turn::a_processor_reads_a_file_in_another_encoding_as_its_text`
@@ -138,7 +138,7 @@ UTF-8 over a UTF-16 file.
 `verified-by: bravebot_agent::turn::a_utf16_file_is_read_as_text_and_an_edit_of_it_is_refused`
 `verified-by: bravebot_agent::turn::a_file_with_a_stray_invalid_byte_is_read_with_a_replacement_character_and_an_edit_is_refused`
 `verified-by: bravebot_agent::turn::a_copy_through_a_reference_never_carries_a_decoding_of_another_encoding`
-`verified-by: bravebot_agent::tools::a_decoded_page_says_how_it_was_decoded`
+`verified-by: bravebot_agent::tools::tests::reading_files::a_decoded_page_says_how_it_was_decoded`
 `verified-by: bravebot_agent::workspace::text_files_are_not_mistaken_for_binary`
 `verified-by: bravebot_agent::workspace::an_empty_file_is_not_binary`
 `verified-by: bravebot_filetype::lib::a_null_byte_in_the_sniffed_head_is_binary`
@@ -266,7 +266,21 @@ to watch something or to be told when it changes, and a look has been taken and 
 the description must have the planner say so, or no change reads as a promise to report the next one.
 The sentence opens with that condition, and the description must say that any other request gets no
 sentence about a later look. A turn nothing will ask again is told to say plainly that no later look
-is coming under the same condition.
+is coming under the same condition. A line the person typed while the session's own loop, goal or
+standing watch is live is not such a turn, and is not told that nothing will ask again. The
+description says which of the three starts the next turn and that this turn does not set the wait.
+Under the same condition it has the planner say what that next turn looks at, and say plainly that
+no later look at what was asked about is coming where that is not what the loop's line or the goal's
+condition asks about. The turn is not told which files the session's watches cover, so under a
+watch the description says that the watches report only on the files they cover and asks for no
+comparison: where the turn is offered `watch_file` it has the planner arm a watch of a file asked
+about, and say plainly that no later look is coming only for something that is not a file or a
+watch that could not be armed; where it is not, it has the planner say that no later look at
+anything but the watched files is coming. Under a loop or a watch it says not to wait in this turn for
+the look the loop or the watch takes. Under a goal it does not, because
+[GOAL-15](../goal.md#GOAL-15) has a turn under a goal wait inside the turn. The description names
+no tool the turn is not offered: not `schedule_next`, and `watch_file` only where the turn is
+offered it.
 
 **Why the line is conditional.** An unconditional statement that no later look was scheduled, on a
 request that has nothing to do with watching or being told of a change, reads as if a first look had
@@ -304,11 +318,12 @@ when a file changed, a session answered that a loop would be needed and made no 
 leaving the person with neither a watch nor the file's contents. A description that routes a question
 to a technique has to say which end of it happens in the turn that read it.
 
-`verified-by: bravebot_agent::tools::read_file_sends_a_question_about_change_to_a_token_it_can_compare`
-`verified-by: bravebot_agent::tools::read_file_says_what_a_change_token_does_and_does_not_settle`
-`verified-by: bravebot_agent::tools::inside_a_loop_read_file_says_there_is_nothing_to_arrange`
-`verified-by: bravebot_agent::tools::no_further_look_is_reported_only_for_a_request_to_watch_or_be_told_of_a_change`
-`verified-by: bravebot_agent::tools::a_turn_nothing_asks_again_announces_no_later_look_only_for_a_watch_request`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::read_file_sends_a_question_about_change_to_a_token_it_can_compare`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::read_file_says_what_a_change_token_does_and_does_not_settle`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::inside_a_loop_read_file_says_there_is_nothing_to_arrange`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::no_further_look_is_reported_only_for_a_request_to_watch_or_be_told_of_a_change`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::a_turn_nothing_asks_again_announces_no_later_look_only_for_a_watch_request`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::what_a_watch_request_is_told_about_the_next_look_matches_what_this_turn_can_arrange`
 
 <a id="READ-7"></a>
 ### READ-7: a read carries a token that differs once the file has been written
@@ -319,7 +334,9 @@ page and a whole read of the same file carry the same token and asking for less 
 mistaken for the file changing.
 
 **Opaque, because the planner has no clock.** It is told today's date and told not to ask a program
-for the time, which [run.md](run.md#RUN-18) states, so a token an hour could be read out of would
+for the time, which [run.md](run.md#RUN-18) states. The minutes a delegate's notice gives are
+durations the driver measured ([DELEGATE-9](../delegation.md#DELEGATE-9)) and no time of day, so
+they do not give the planner a clock. A token an hour could be read out of would
 invite exactly the invented time that rule exists to prevent. Two tokens can be compared and neither
 can be read.
 
@@ -353,7 +370,7 @@ is the one component that has to compare one look with another.
 `verified-by: bravebot_agent::workspace::the_change_token_carries_no_time_the_planner_could_read`
 `verified-by: bravebot_agent::turn::a_read_hands_the_planner_a_token_that_moves_when_the_file_does`
 `verified-by: bravebot_agent::turn::a_read_of_an_empty_file_still_carries_a_token`
-`verified-by: bravebot_agent::tools::a_slot_is_filled_with_the_file_and_a_read_also_carries_its_token`
+`verified-by: bravebot_agent::tools::tests::reading_files::a_slot_is_filled_with_the_file_and_a_read_also_carries_its_token`
 
 <a id="READ-8"></a>
 ### READ-8: a repeat of a read the planner still holds is answered with a notice, not the lines again

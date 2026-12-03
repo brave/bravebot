@@ -36,7 +36,7 @@ mod local_servers;
 mod stand_in;
 
 use bravebot_config::provider::Patience;
-use bravebot_config::{CacheTtl, Config, Secret};
+use bravebot_config::{CacheLifetimes, Config, Secret};
 use bravebot_core::cancel::Cancel;
 use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
@@ -74,6 +74,12 @@ pub enum ChatError {
     /// problem is that there was going to be more. Retried like a connection that died, because
     /// that is most often what it is.
     Incomplete,
+    /// The stream began and then went quiet for longer than the gap allowed between two pieces of
+    /// it, which the network layer told from the kind of error the transport raised.
+    ///
+    /// The reply stopping, as [`ChatError::Incomplete`] is, and retried like it, kept apart so the
+    /// failure can name the gap and the setting that changes it.
+    WentQuiet,
     /// The ChatGPT account's access token could not be had or was refused twice, or the serving host
     /// refused a request in a code that names the account
     /// ([CHATGPT-8](../../../docs/specs/chatgpt-sign-in.md#CHATGPT-8)).
@@ -115,6 +121,10 @@ impl fmt::Display for ChatError {
             Self::Incomplete => {
                 f.write_str("the reply stopped before the server said it was finished")
             }
+            Self::WentQuiet => f.write_str(
+                "the reply went quiet for longer than the gap allowed before the server said it \
+                 was finished",
+            ),
             Self::Cancelled => f.write_str("the reply was stopped while it was being waited for"),
             Self::Reported { failure } => {
                 write!(f, "the service stopped the reply and reported {failure}")
@@ -734,13 +744,15 @@ impl<'a> AichatClient<'a> {
         }
     }
 
-    /// The cache lifetime a request asks for: the one the settings chose, for a gateway that has
-    /// not refused it.
-    fn cache_ttl_asked(&self) -> Option<CacheTtl> {
-        self.gateway
-            .as_ref()
-            .and(self.config.prompt_cache_ttl)
-            .filter(|_| !self.call.refusals.cache_ttl)
+    /// The cache lifetimes a request asks for, for a gateway that has not refused a lifetime: the
+    /// ones the settings make, which where they chose none is an hour on the tools and the system
+    /// prompt and nothing on the conversation. Brave's own endpoint is asked for none.
+    fn cache_ttl_asked(&self) -> CacheLifetimes {
+        if self.gateway.is_none() || self.call.refusals.cache_ttl {
+            CacheLifetimes::NONE
+        } else {
+            CacheLifetimes::for_setting(self.config.prompt_cache_ttl)
+        }
     }
 
     /// The order a refusal of the body is answered in, in both loops.
@@ -797,6 +809,14 @@ impl<'a> AichatClient<'a> {
                     "prompt_cache_key".to_string(),
                     serde_json::Value::String(key.clone()),
                 );
+                // OpenRouter's own field for grouping a session's requests, with the value of the
+                // cache key and so from no other source (BACKEND-69).
+                if gateway.provider.at_openrouter() {
+                    object.insert(
+                        "session_id".to_string(),
+                        serde_json::Value::String(key.clone()),
+                    );
+                }
             }
             if let (Some(object), Some(options)) = (
                 body.as_object_mut(),
@@ -1023,7 +1043,7 @@ impl<'a> AichatClient<'a> {
             let piece = match arriving.next(&self.call.pace) {
                 Arrived::Piece(piece) => piece,
                 Arrived::Ended => break,
-                Arrived::StoppedPartWay => return Err(ChatError::Incomplete),
+                Arrived::StoppedPartWay(cause) => return Err(stopped_part_way(cause)),
                 Arrived::Failed(e) => return Err(e.into()),
                 Arrived::Cancelled => return Err(ChatError::Cancelled),
             };
@@ -1126,9 +1146,22 @@ impl<'a> AichatClient<'a> {
 }
 
 /// Validate usage without decoding assistant content or tool calls.
+///
+/// A prompt count that is present must be an unsigned integer. One that is absent is accepted
+/// only where DeepSeek's hit and miss counts are both unsigned integers whose sum fits, which is
+/// what [`protocol::Usage`] rebuilds the total from (BACKEND-31).
 fn reported_usage(envelope: &serde_json::Value) -> Option<protocol::Usage> {
     let value = envelope.get("usage")?;
-    value.get("prompt_tokens")?.as_u64()?;
+    match value.get("prompt_tokens") {
+        Some(prompt) => {
+            prompt.as_u64()?;
+        }
+        None => {
+            let hit = value.get("prompt_cache_hit_tokens")?.as_u64()?;
+            let miss = value.get("prompt_cache_miss_tokens")?.as_u64()?;
+            hit.checked_add(miss)?;
+        }
+    }
     value.get("completion_tokens")?.as_u64()?;
     serde_json::from_value(value.clone()).ok()
 }
@@ -1390,8 +1423,9 @@ pub enum Arrived {
     Piece(Labelled<Vec<u8>>),
     /// The body ended, or the reader is gone without saying so.
     Ended,
-    /// A read failed after some of the body had arrived.
-    StoppedPartWay,
+    /// A read failed after some of the body had arrived, and which part of the request the
+    /// transport said it ended, where it named one.
+    StoppedPartWay(Option<bravebot_net::TransportCause>),
     /// A read failed before any of the body arrived, or failed with something other than a
     /// transport error.
     Failed(EgressError),
@@ -1431,8 +1465,8 @@ impl Arriving {
                 // socket reported: the request got through and part of the answer is here.
                 // Reported as a connection failure, the turn said so to a person whose model had
                 // been writing for minutes.
-                Ok(Err(EgressError::Transport { .. })) if self.began => {
-                    return Arrived::StoppedPartWay;
+                Ok(Err(EgressError::Transport { cause, .. })) if self.began => {
+                    return Arrived::StoppedPartWay(cause);
                 }
                 // A reply cut at its deadline among them: asked for again, it runs as long.
                 Ok(Err(error)) => return Arrived::Failed(error),
@@ -1448,6 +1482,21 @@ impl Arriving {
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Arrived::Ended,
             }
         }
+    }
+}
+
+/// What a streamed reply that began and then failed to arrive is reported as: one that went quiet
+/// past the gap where the transport said so, and one that stopped otherwise.
+///
+/// Chosen from the cause the network layer took from the kind of error the transport raised, and
+/// never from its text. A stream from this machine that asked to be waited on is held to no gap
+/// ([NET-10](../../../docs/specs/network-egress.md#NET-10)), so its transport never raises the
+/// gap's error and it is never reported as having gone quiet past one.
+pub fn stopped_part_way(cause: Option<bravebot_net::TransportCause>) -> ChatError {
+    match cause {
+        Some(bravebot_net::TransportCause::IdleGap) => ChatError::WentQuiet,
+        Some(bravebot_net::TransportCause::Connection | bravebot_net::TransportCause::Begin)
+        | None => ChatError::Incomplete,
     }
 }
 
@@ -1487,12 +1536,13 @@ impl Driven for AichatClient<'_> {
     /// Only a refusal of the body is answered by giving something up, and only where the request
     /// carried what would be given up, so a service that answers this status for its own reasons
     /// cannot make a retry loop out of it. The lifetime is only in question while breakpoints are
-    /// sent, the breakpoints being what carries it.
+    /// sent and one of those the request carries states a lifetime, the breakpoints being what
+    /// carries it.
     fn refused(&self, request: &ChatRequest, concession: Concession, error: &ChatError) -> bool {
         refuses_the_body(error)
             && match concession {
                 Concession::CacheTtl => {
-                    !self.call.refusals.caching && self.cache_ttl_asked().is_some()
+                    !self.call.refusals.caching && request.states_a_lifetime(self.cache_ttl_asked())
                 }
                 Concession::Breakpoints => true,
                 Concession::Effort => request.effort.is_some(),
@@ -1540,7 +1590,7 @@ fn worth_another_attempt(patience: Patience, attempt: u32, error: &ChatError) ->
         // A reply that stopped early is a request that did not complete, whatever the socket
         // thought. Sending it again is the same remedy, and the partial is thrown away for the
         // same reason: half a reply cannot be continued by a second stream.
-        ChatError::Incomplete => true,
+        ChatError::Incomplete | ChatError::WentQuiet => true,
         _ => false,
     }
 }
@@ -1688,8 +1738,8 @@ pub struct Refusals {
     pub ceiling: bool,
     /// It will not take a streamed request that asks to show thinking as it happens.
     ///
-    /// Learned by the Bedrock client alone. A model wanting to be told whether to think refuses the
-    /// ask, since the ask says only how. The one field an earlier process may have found out: the
+    /// Learned by the Bedrock client alone. A model that does not take adaptive thinking, such as
+    /// Claude Haiku 4.5, refuses the ask. The one field an earlier process may have found out: the
     /// agent keeps it for later sessions ([BACKEND-63](../../../docs/specs/backends.md#BACKEND-63)).
     pub thinking_shown: bool,
 }
@@ -2318,6 +2368,88 @@ mod tests {
         );
     }
 
+    /// BACKEND-69: a request to OpenRouter that carries the cache key also carries it as
+    /// `session_id`, and nothing else does. The regressions it rejects are a `session_id` sent with
+    /// the setting off or absent, one sent to another host (including names that contain
+    /// `openrouter.ai`), one whose value differs from the key, and a model's own `options.session_id`
+    /// replacing the program's value.
+    #[test]
+    fn a_session_id_goes_to_openrouter_alone_with_the_cache_key_and_only_where_the_block_set_it() {
+        let config = config();
+        let egress = Egress::new();
+        let sent = |base_url: &str, setting: &str, model_options: &str, key: &str| {
+            let provider = provider_block(&format!(
+                r#"{{"provider": {{"gw": {{
+                    "options": {{"baseURL": "{base_url}"{setting}}},
+                    "models": {{"m": {{"options": {model_options}}}}}
+                }}}}}}"#
+            ));
+            let http = AichatClient::new(&config, &egress)
+                .for_gateway(&provider, "m", Some(Secret::new("a-token")))
+                .with_cache_key(key)
+                .prepare(&request("m"))
+                .unwrap();
+            let body = body(&http);
+            (
+                body.get("prompt_cache_key").cloned(),
+                body.get("session_id").cloned(),
+            )
+        };
+        let on = r#", "setCacheKey": true"#;
+        let openrouter = "https://openrouter.ai/api/v1";
+
+        assert_eq!(
+            sent(openrouter, on, "{}", "session-key"),
+            (
+                Some(serde_json::json!("session-key")),
+                Some(serde_json::json!("session-key"))
+            ),
+            "the session id is not the cache key"
+        );
+        assert_ne!(
+            sent(openrouter, on, "{}", "next-session-key").1,
+            sent(openrouter, on, "{}", "session-key").1,
+            "the next session has the same session id"
+        );
+        assert_eq!(
+            sent(openrouter, "", "{}", "session-key"),
+            (None, None),
+            "sent with the setting absent"
+        );
+        assert_eq!(
+            sent(openrouter, r#", "setCacheKey": false"#, "{}", "session-key"),
+            (None, None),
+            "sent with the setting off"
+        );
+        assert_eq!(
+            sent(
+                openrouter,
+                on,
+                r#"{"session_id": "from-the-file"}"#,
+                "session-key"
+            )
+            .1,
+            Some(serde_json::json!("session-key")),
+            "a model's options replaced the session id"
+        );
+        for other in [
+            "https://gw.example.invalid/v1",
+            "https://openrouter.ai.evil.example/api/v1",
+            "https://notopenrouter.ai/api/v1",
+            "https://proxy.example.invalid/openrouter.ai/api/v1",
+            "https://proxy.example.invalid/v1?host=openrouter.ai",
+            "https://openrouter.ai@proxy.example.invalid/v1",
+            "https://openrouter.ai:8443/api/v1",
+            "https://api.openai.com/v1",
+        ] {
+            assert_eq!(
+                sent(other, on, "{}", "session-key"),
+                (Some(serde_json::json!("session-key")), None),
+                "{other} was sent a session id"
+            );
+        }
+    }
+
     /// A configuration may add to a request and must not rewrite it. Letting `options` replace the
     /// model or the messages would let the file decide what a turn asked, which is not what a
     /// destination is for.
@@ -2484,8 +2616,9 @@ mod tests {
     }
 
     /// The lifetime the settings chose goes to a gateway on the prompt's and the conversation's
-    /// breakpoints, and to nowhere else: Brave's own endpoint is sent none, and a gateway whose
-    /// settings chose none is sent the request that went before the setting existed.
+    /// breakpoints, and to nowhere else: Brave's own endpoint is sent none. A gateway whose
+    /// settings chose none is sent an hour on the prompt and nothing on the conversation, and a
+    /// gateway that refused a lifetime is sent none on either.
     #[test]
     fn a_chosen_lifetime_goes_to_a_gateway_and_to_nothing_else() {
         let egress = Egress::new();
@@ -2506,7 +2639,7 @@ mod tests {
         let plain = || serde_json::json!({"type": "ephemeral"});
 
         let mut chosen = config();
-        chosen.prompt_cache_ttl = Some(CacheTtl::OneHour);
+        chosen.prompt_cache_ttl = Some(bravebot_config::CacheTtl::OneHour);
         let gateway =
             AichatClient::new(&chosen, &egress).for_gateway(&provider, "z-ai/glm-4.6", None);
         let hour = serde_json::json!({"type": "ephemeral", "ttl": "1h"});
@@ -2522,7 +2655,20 @@ mod tests {
         let unchosen = config();
         let gateway =
             AichatClient::new(&unchosen, &egress).for_gateway(&provider, "z-ai/glm-4.6", None);
-        assert_eq!(cache_controls(&gateway), [plain(), plain()]);
+        assert_eq!(
+            cache_controls(&gateway),
+            [
+                serde_json::json!({"type": "ephemeral", "ttl": "1h"}),
+                plain()
+            ],
+            "the default is an hour on the prompt and nothing on the conversation"
+        );
+        let own = AichatClient::new(&unchosen, &egress);
+        assert_eq!(
+            cache_controls(&own),
+            [plain(), plain()],
+            "Brave's endpoint was sent the default hour"
+        );
 
         let mut refused =
             AichatClient::new(&chosen, &egress).for_gateway(&provider, "z-ai/glm-4.6", None);
@@ -2531,6 +2677,14 @@ mod tests {
             cache_controls(&refused),
             [plain(), plain()],
             "a refused lifetime was sent again"
+        );
+        let mut refused =
+            AichatClient::new(&unchosen, &egress).for_gateway(&provider, "z-ai/glm-4.6", None);
+        refused.call.refusals.cache_ttl = true;
+        assert_eq!(
+            cache_controls(&refused),
+            [plain(), plain()],
+            "a refused default hour was sent again"
         );
     }
 
@@ -2614,6 +2768,7 @@ mod tests {
                     let body = client.body(&asked).expect("a body").to_string();
                     seen.push((
                         body.contains("cache_control"),
+                        body.contains("\"ttl\""),
                         body.contains("reasoning_effort"),
                     ));
                     Err(ChatError::Egress(EgressError::Status {
@@ -2633,13 +2788,23 @@ mod tests {
         };
 
         let seen = sent_to(&own, "backend-22-own");
-        assert_eq!(seen, [(false, true), (false, false)], "{seen:?}");
+        assert_eq!(
+            seen,
+            [(false, false, true), (false, false, false)],
+            "{seen:?}"
+        );
 
-        // A proxy keyed openai is sent the breakpoints, and gives them up before the level.
+        // A proxy keyed openai is sent the breakpoints, with the default hour on the prompt's, and
+        // gives up the lifetime, then the breakpoints, before the level.
         let seen = sent_to(&proxy, "backend-22-proxy");
         assert_eq!(
             seen,
-            [(true, true), (false, true), (false, false)],
+            [
+                (true, true, true),
+                (true, false, true),
+                (false, false, true),
+                (false, false, false)
+            ],
             "{seen:?}"
         );
     }
@@ -2809,6 +2974,7 @@ mod tests {
     /// way, and one that fails before anything arrived stays the failure it was. Every streaming
     /// client takes its body through [`Arriving::next`], so this pins each of its answers once.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     fn a_body_read_in_the_background_says_what_arrived_and_whether_it_began() {
         type Read = Result<Option<Labelled<Vec<u8>>>, EgressError>;
 
@@ -2839,6 +3005,7 @@ mod tests {
                 url: "https://example.invalid".into(),
                 detail: "reset".into(),
                 transient: true,
+                cause: Some(bravebot_net::TransportCause::Connection),
             })
         }
         let going = Pace::new(Duration::ZERO);
@@ -2846,9 +3013,46 @@ mod tests {
         let (mut began, _keep) = arriving(vec![piece(), cut()], false);
         assert!(matches!(began.next(&going), Arrived::Piece(_)));
         assert!(
-            matches!(began.next(&going), Arrived::StoppedPartWay),
+            matches!(
+                began.next(&going),
+                Arrived::StoppedPartWay(Some(bravebot_net::TransportCause::Connection))
+            ),
             "a transport failure after a piece is a reply that stopped part way"
         );
+
+        // The gap running out after a piece is the reply stopping, with the gap as its cause, so
+        // the failure can name the gap and the setting that changes it.
+        let quiet = || {
+            Err(EgressError::Transport {
+                url: "https://example.invalid".into(),
+                detail: "the request timed out".into(),
+                transient: true,
+                cause: Some(bravebot_net::TransportCause::IdleGap),
+            })
+        };
+        let (mut went_quiet, _keep) = arriving(vec![piece(), quiet()], false);
+        assert!(matches!(went_quiet.next(&going), Arrived::Piece(_)));
+        assert!(
+            matches!(
+                went_quiet.next(&going),
+                Arrived::StoppedPartWay(Some(bravebot_net::TransportCause::IdleGap))
+            ),
+            "the gap was dropped from a reply that went quiet part way"
+        );
+        assert!(matches!(
+            stopped_part_way(Some(bravebot_net::TransportCause::IdleGap)),
+            ChatError::WentQuiet
+        ));
+        for cause in [
+            Some(bravebot_net::TransportCause::Connection),
+            Some(bravebot_net::TransportCause::Begin),
+            None,
+        ] {
+            assert!(
+                matches!(stopped_part_way(cause), ChatError::Incomplete),
+                "{cause:?} was told as the gap"
+            );
+        }
 
         let (mut never, _keep) = arriving(vec![cut()], false);
         assert!(

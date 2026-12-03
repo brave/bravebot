@@ -4,6 +4,131 @@ use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::{Event, RecordingSink};
 use bravebot_core::policy::{ReleasePlan, Routing};
 
+/// PERM-3 at the gate `read_file` asks, for a directory `D` below the workspace whose casefold flag
+/// differs from the workspace's, over a stand-in for the flag of each directory so it runs on every
+/// host. A `deny` rule for `D/.env` refuses `D/.ENV` where `D` folds and not where `D` keeps, and
+/// an `allow` rule for `D/Docs/**` grants `D/docs/a.md` only where `D` folds. No file is made, so
+/// the host's own volume decides nothing.
+///
+/// The fault this rejects: the workspace's answer used for every directory, which refuses `D/.ENV`
+/// and grants `D/docs/a.md` where `D` keeps case under a workspace that folds, and the reverse.
+#[test]
+fn a_path_rule_below_the_workspace_follows_the_casefold_flag_of_its_own_directory() {
+    use crate::testutil::directory_case::{ROOT_FOLDS_D_KEEPS, ROOT_KEEPS_D_FOLDS};
+    use bravebot_core::permissions::{Anchors, Decision, Permissions, Ruling, Subject};
+
+    let scratch = Scratch::new("casefold-subdirectory-rules");
+    let root = scratch.path.canonicalize().unwrap();
+    let key = root.to_str().unwrap().to_string();
+    for layout in [ROOT_KEEPS_D_FOLDS, ROOT_FOLDS_D_KEEPS] {
+        let name = layout.name;
+        let folds = layout.d_folds;
+        let anchors = Anchors::none().with_case_source(layout.source(&key));
+        let (permissions, rejected) = Permissions::parse(
+            &["Read(D/.env)".to_string()],
+            &[],
+            &["Edit(D/Docs/**)".to_string()],
+            &anchors,
+        );
+        assert!(rejected.is_empty(), "{name}: a rule did not parse");
+        assert_eq!(
+            permissions.for_path(Subject::Edit, "D/Docs/a.md"),
+            Decision::Ruled(Ruling::Allow),
+            "{name}: the grant does not cover the name it is written with"
+        );
+        assert_eq!(
+            permissions.for_path(Subject::Edit, "D/docs/a.md") == Decision::Ruled(Ruling::Allow),
+            folds,
+            "{name}: Edit(D/Docs/**) and D/docs/a.md"
+        );
+
+        let workspace = Workspace::new(&root).unwrap();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "read a file");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead]),
+            &mut sink,
+        )
+        .unwrap()
+        .with_permissions(permissions);
+        let mut refused =
+            |file: &str| refuse_denied_path(&mut policy, &workspace, Purpose::Read, file).is_err();
+        assert!(
+            refused("D/.env"),
+            "{name}: Read(D/.env) does not refuse the name it is written with"
+        );
+        assert_eq!(
+            refused("D/.ENV"),
+            folds,
+            "{name}: Read(D/.env) and D/.ENV, in a directory that {}",
+            if folds { "folds" } else { "keeps case" }
+        );
+    }
+}
+
+/// PERM-3 on real directories below the workspace, at the gate `read_file` asks: the same as above
+/// with the flag set on `D` and on the workspace as the layout says. A layout the host cannot build
+/// is skipped, so this runs only where `chattr +F` works (ext4 or f2fs with casefold, an empty
+/// directory, and the privilege it takes). The faults this rejects: the workspace's answer used for
+/// `D`'s names, in either layout.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_rule_follows_the_casefold_flag_of_a_real_directory_below_the_workspace() {
+    use crate::testutil::casefold_layouts::{CHILD_LAYOUTS, build_child};
+    use bravebot_core::permissions::{Decision, Ruling, Subject};
+
+    let base = crate::testutil::scratch_dir("casefold-layouts-child-rules");
+    let settings = bravebot_config::Settings::parse(
+        r#"{"permissions": {"deny": ["Read(D/.env)"], "allow": ["Edit(D/Docs/**)"]}}"#,
+    );
+    for layout in &CHILD_LAYOUTS {
+        let name = layout.name;
+        let Some(root) = build_child(&base, layout) else {
+            eprintln!(
+                "skipped {name}: this filesystem cannot set the casefold flag on a directory"
+            );
+            continue;
+        };
+        let folds = layout.child_folds;
+        let (permissions, rejected) = crate::permissions::from_settings(&settings, None, &root);
+        assert!(rejected.is_empty(), "{name}: a rule did not parse");
+        assert_eq!(
+            permissions.for_path(Subject::Edit, "D/docs/a.md") == Decision::Ruled(Ruling::Allow),
+            folds,
+            "{name}: Edit(D/Docs/**) and D/docs/a.md"
+        );
+        assert_eq!(
+            permissions.for_path(Subject::Read, "D/.ENV") == Decision::Ruled(Ruling::Deny),
+            folds,
+            "{name}: Read(D/.env) and D/.ENV"
+        );
+
+        let workspace = Workspace::new(&root).unwrap();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "read a file");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead]),
+            &mut sink,
+        )
+        .unwrap()
+        .with_permissions(permissions);
+        let mut refused =
+            |file: &str| refuse_denied_path(&mut policy, &workspace, Purpose::Read, file).is_err();
+        assert!(
+            refused("D/.env"),
+            "{name}: the name the rule is written with"
+        );
+        assert_eq!(refused("D/.ENV"), folds, "{name}: the gate and D/.ENV");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// PERM-3 on real directories, at the gate `read_file` asks. A `deny` rule for `.env` refuses the
 /// spelling `.ENV` where the workspace folds case and the directory above it does not (and where
 /// both do), and leaves it alone where the workspace keeps the spellings apart, whatever the
@@ -406,6 +531,250 @@ fn a_write_to_a_file_with_links_asks_and_is_protected_when_the_walk_for_its_name
     assert!(!write_is_protected(&capped, "plain.txt"));
     assert!(!asked(&capped, "not-yet.txt"));
     assert!(!write_is_protected(&capped, "not-yet.txt"));
+}
+
+/// A policy holding the rules given, for a question asked of the file-tool predicates.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn policy_with<'a>(
+    sink: &'a mut RecordingSink,
+    deny: &[&str],
+    allow: &[&str],
+) -> Policy<'a, RecordingSink> {
+    let texts = |rules: &[&str]| {
+        rules
+            .iter()
+            .map(|rule| rule.to_string())
+            .collect::<Vec<_>>()
+    };
+    let (permissions, rejected) = bravebot_core::permissions::Permissions::parse(
+        &texts(deny),
+        &[],
+        &texts(allow),
+        &bravebot_core::permissions::Anchors::none(),
+    );
+    assert!(rejected.is_empty(), "a rule did not parse: {rejected:?}");
+    let mut trust = bravebot_core::trust::TrustStore::new("/work");
+    trust.trust(".");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "use a file");
+    Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+        sink,
+    )
+    .expect("policy")
+    .with_permissions(permissions)
+    .with_trust(trust)
+}
+
+/// PERM-7, PERM-9, MODE-2, DELEGATE-28, TRUST-4: a file tool called with `named`, whose landing is
+/// a name that is not text, is held as a file whose other names could not all be found, and
+/// `control`, which lands on a name that is text and that no rule is about, is not. The rules here
+/// are about other paths, so only the landing being unspellable can refuse. Read and write are
+/// refused while a deny rule about a path is in force and not otherwise; a write asks, is
+/// protected, and is put where nobody can be asked; the map's lookup of the file's other names did
+/// not finish.
+#[cfg(unix)]
+fn assert_a_landing_that_is_not_text_is_held(workspace: &Workspace, named: &str, control: &str) {
+    for (purpose, rule) in [
+        (Purpose::Read, "Read(docs/**)"),
+        (Purpose::Effect, "Edit(docs/**)"),
+    ] {
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_with(&mut sink, &[rule], &[]);
+        assert!(
+            refuse_denied_path(&mut policy, workspace, purpose, named).is_err(),
+            "{named} was not refused for {purpose:?} with {rule} in force"
+        );
+        assert_eq!(
+            refuse_denied_path(&mut policy, workspace, purpose, control),
+            Ok(()),
+            "{control} was refused for {purpose:?}"
+        );
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_with(&mut sink, &[], &["Read(docs/**)"]);
+        assert_eq!(
+            refuse_denied_path(&mut policy, workspace, purpose, named),
+            Ok(()),
+            "{named} was refused for {purpose:?} with no deny rule in force"
+        );
+    }
+
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_with(&mut sink, &[], &[]);
+    let asks = |policy: &mut Policy<'_, RecordingSink>, name: &str| {
+        write_needs_approval(
+            policy,
+            workspace,
+            name,
+            Label::trusted_public(),
+            Destination::Named,
+        )
+    };
+    assert!(asks(&mut policy, named), "a write to {named} did not ask");
+    assert!(!asks(&mut policy, control), "a write to {control} asked");
+    assert!(write_is_protected(workspace, named));
+    assert!(!write_is_protected(workspace, control));
+
+    let allowing = [
+        "Edit(link/**)",
+        "Edit(linked/**)",
+        "Edit(blind/**)",
+        "Edit(seen/**)",
+        "Edit(shared/**)",
+        "Edit(vendor/**)",
+    ];
+    let mut sink = RecordingSink::new();
+    let policy = policy_with(&mut sink, &[], &allowing);
+    assert!(
+        put_where_nobody_can_be_asked(&policy, workspace, named),
+        "a write to {named} allowed under every spelling that can be asked was not put"
+    );
+    assert!(!put_where_nobody_can_be_asked(&policy, workspace, control));
+
+    assert!(!workspace.other_trust_keys(named).complete);
+    assert!(workspace.other_trust_keys(control).complete);
+}
+
+/// The files a landing test needs: `shared/ok` reached through `linked`, and `vendor/secret`
+/// reached through `link`.
+#[cfg(unix)]
+fn tree_with_links(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    for (directory, file) in [("shared", "ok"), ("vendor", "secret")] {
+        std::fs::create_dir_all(scratch.path.join(directory)).unwrap();
+        std::fs::write(scratch.path.join(directory).join(file), "x\n").unwrap();
+    }
+    std::os::unix::fs::symlink("shared", scratch.path.join("linked")).unwrap();
+    std::os::unix::fs::symlink("vendor", scratch.path.join("link")).unwrap();
+    scratch
+}
+
+/// PERM-7: the file-tool predicates hold a landing that is not text. The landing is declared
+/// rather than made on disk, so this runs on a host whose volume refuses such a name. Rejects a
+/// predicate that reads an unspellable landing as "no second name".
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_name_that_lands_on_a_name_that_is_not_text_is_held_by_every_file_tool_predicate() {
+    let scratch = tree_with_links("landing-not-text-declared");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let _declared = crate::workspace::landing_is_not_text_for("link/secret");
+    assert_a_landing_that_is_not_text_is_held(&workspace, "link/secret", "linked/ok");
+}
+
+/// PERM-7, PATH-003: the same on a name made on disk, with the bytes the issue names. A name that
+/// is text and spells the lossy rendering of the first is a different directory, and is held only
+/// by the rules about it. Linux only, because other hosts refuse the bytes.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_link_to_a_directory_whose_name_is_not_utf8_is_held_and_its_lookalike_is_not() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let scratch = tree_with_links("landing-not-text-on-disk");
+    let invalid = scratch
+        .path
+        .join(std::ffi::OsStr::from_bytes(b"vendor/caf\xe9"));
+    std::fs::create_dir(&invalid).unwrap();
+    std::fs::write(invalid.join("secret"), "x\n").unwrap();
+    std::os::unix::fs::symlink(&invalid, scratch.path.join("blind")).unwrap();
+    let lookalike = scratch.path.join("vendor/caf\u{fffd}");
+    std::fs::create_dir(&lookalike).unwrap();
+    std::fs::write(lookalike.join("other"), "x\n").unwrap();
+    std::os::unix::fs::symlink(&lookalike, scratch.path.join("seen")).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    assert_a_landing_that_is_not_text_is_held(&workspace, "blind/secret", "linked/ok");
+    assert_a_landing_that_is_not_text_is_held(&workspace, "blind/secret", "seen/other");
+    // The rule the issue names, about the directory the bytes are in.
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_with(&mut sink, &["Read(vendor/**)"], &[]);
+    assert!(refuse_denied_path(&mut policy, &workspace, Purpose::Read, "blind/secret").is_err());
+    // A rule about the lookalike's spelling does not decide for the real name, and the lookalike
+    // is still judged by it.
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_with(&mut sink, &["Read(vendor/caf\u{fffd}/other)"], &[]);
+    assert!(refuse_denied_path(&mut policy, &workspace, Purpose::Read, "seen/other").is_err());
+    assert!(workspace.other_trust_keys("seen/other").complete);
+}
+
+/// DELEGATE-28: a limit in force refuses a write to a file that lands on a name that is not text,
+/// since no limit can cover it, where the typed name is inside the limit. A name that lands on text
+/// inside the limit is accepted. Rejects a write judged on the typed name alone.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_write_limit_refuses_a_landing_that_is_not_text() {
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+
+    let scratch = tree_with_links("landing-not-text-limit");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let _declared = crate::workspace::landing_is_not_text_for("link/secret");
+    let capabilities = || CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]);
+    let routing = || {
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "write a file");
+        routing
+    };
+    let mut turn_sink = RecordingSink::new();
+    let mut turn = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        capabilities(),
+        &mut turn_sink,
+    )
+    .unwrap();
+    let mut definitions = Definitions::default();
+    definitions.insert(
+        Definition::from_file(
+            "scribe",
+            "writes the links",
+            Kind::Worker,
+            None,
+            "",
+            ".bravebot/agents/scribe.md",
+        )
+        .with_writes(vec![
+            "link/**".to_string(),
+            "linked/**".to_string(),
+            "shared/**".to_string(),
+        ]),
+    );
+    turn.install_delegates(definitions);
+    let spec = turn
+        .before_delegate(
+            &bravebot_core::Labelled::trusted("scribe".to_string()),
+            &bravebot_core::Labelled::trusted("write it up".to_string()),
+            None,
+        )
+        .unwrap();
+    let mut sink = RecordingSink::new();
+    let mut scribe = Policy::begin(routing(), ReleasePlan::new(), capabilities(), &mut sink)
+        .unwrap()
+        .within(&spec);
+    assert_eq!(
+        refuse_denied_path_as(
+            &mut scribe,
+            &workspace,
+            Purpose::Effect,
+            "link/secret",
+            "link/secret"
+        ),
+        Err(outside_write_limit("link/secret"))
+    );
+    assert_eq!(
+        refuse_denied_path_as(
+            &mut scribe,
+            &workspace,
+            Purpose::Effect,
+            "linked/ok",
+            "linked/ok"
+        ),
+        Ok(())
+    );
 }
 
 /// PERM-1, PERM-7: the reason the person wrote beside a deny rule is in the refusal the
@@ -1548,6 +1917,7 @@ fn a_request_where_no_profile_applies_is_accepted_and_dropped() {
             json!({"command": "echo hi", "scopes": ["remote"]}),
             json!({"command": "echo hi", "unconfined": true}),
             json!({"command": "echo hi", "unconfined": false, "scopes": ["remote", "aws"]}),
+            json!({"command": "A=b /bin/sh -c true", "scopes": ["aws"]}),
         ] {
             let (said, refused, _, _) = run_in("run-request-dropped", &arguments, session);
             assert!(
@@ -1604,6 +1974,176 @@ fn a_request_where_no_profile_applies_is_accepted_and_dropped() {
     }
 }
 
+/// SANDBOX-26, TRACE-1: a request that no stage of the line would be given, because every stage
+/// has a `NAME=value` in front of its program, is refused before the person is asked, in a lead's
+/// run and in a delegate's. The planner reads one fixed sentence that names the cause and
+/// `git -c`, quotes nothing of the line and does not name `env`; the trail records a `sandbox`
+/// refusal naming `scopes` and the cause, and the person watching is told the same cause. The
+/// signing case is the one a delegate retried with `ssh-key` and the person approved each time. A
+/// line where one stage has no assignment, and the same line with no assignment, still reach the
+/// person.
+///
+/// The regressions it rejects: no refusal, so the person is asked about a line whose request lends
+/// nothing and the planner is told nothing; a refusal for any line with an assignment, which also
+/// refuses the line whose other stage was given the request; and a sentence that repeats a name or
+/// value the line wrote.
+#[test]
+fn a_request_no_stage_would_be_given_is_refused_before_the_person_is_asked() {
+    use bravebot_sandbox::SandboxMode::Strict;
+    if bravebot_sandbox::base::Prelude::current().is_none() {
+        return;
+    }
+    let session = session_under(Strict);
+    let delegated = Session {
+        delegated: true,
+        ..session
+    };
+    let cause = "every stage of the line has an assignment in front of its program, and such a \
+                 stage is given no requested name";
+    for (session, arguments) in [
+        json!({
+            "command": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m t",
+            "scopes": ["signing"],
+        }),
+        json!({
+            "command": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m t",
+            "scopes": ["ssh-key"],
+        }),
+        json!({"command": "A=b /bin/sh -c true", "scopes": ["loopback"]}),
+        json!({"command": "A=b /bin/sh -c true", "scopes": ["aws", "cargo"]}),
+        json!({"command": "A=b /bin/echo hi | B=c /bin/cat", "scopes": ["remote"]}),
+    ]
+    .into_iter()
+    .flat_map(|arguments| [(session, arguments.clone()), (delegated, arguments)])
+    {
+        let (said, refused, clean, note) =
+            run_in("run-scopes-every-stage-assigned", &arguments, session);
+        let delegated = session.delegated;
+        assert_eq!(
+            said, REQUEST_REACHES_NO_STAGE,
+            "{arguments}, delegated: {delegated}"
+        );
+        assert!(said.contains("`git -c name=value`"), "{said}");
+        assert!(said.contains("NAME=value"), "{said}");
+        assert!(said.contains("the line did not run"), "{said}");
+        assert!(!said.contains("env "), "{said}");
+        assert_eq!(
+            sandbox_refusals(&refused),
+            [format!(
+                "run.scopes: the request was refused and the line did not run: {cause}"
+            )],
+            "{arguments}: {refused:?}"
+        );
+        assert_eq!(
+            note,
+            format!("refused, 'scopes' adds nothing to this line: {cause}")
+        );
+        assert!(
+            !clean,
+            "{arguments}: a turn whose run was refused ended as clean"
+        );
+    }
+    for (session, arguments) in [
+        json!({"command": "A=b /bin/echo hi | /bin/cat", "scopes": ["remote"]}),
+        json!({"command": "git commit -m t", "scopes": ["signing"]}),
+        json!({"command": "/bin/sh -c true", "scopes": ["loopback"]}),
+    ]
+    .into_iter()
+    .flat_map(|arguments| [(session, arguments.clone()), (delegated, arguments)])
+    {
+        let (said, refused, _, _) = run_in("run-scopes-a-stage-given", &arguments, session);
+        let delegated = session.delegated;
+        assert!(
+            said.starts_with("refused: the user did not approve running this"),
+            "{arguments}, delegated: {delegated}: the call did not reach the confirmer: {said}"
+        );
+        assert_eq!(
+            sandbox_refusals(&refused),
+            Vec::<&str>::new(),
+            "{arguments}: {refused:?}"
+        );
+    }
+}
+
+/// SANDBOX-19, SANDBOX-26: a line that asked for a scope, where one stage has a `NAME=value` in
+/// front of its program and another does not, runs, and when it fails the result the planner reads
+/// carries the fixed sentence that a stage with an assignment was not given the request. The same
+/// line exiting 0 carries no such sentence, and the same failing line with no assignment carries
+/// none either.
+///
+/// The regressions it rejects: the sentence left out of the failed result `run` gives, so the
+/// planner retries with another scope; and the sentence said after every failed line that asked
+/// for a scope.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_failed_line_with_an_assigned_stage_tells_the_planner_its_request_skipped_that_stage() {
+    use crate::confine::REQUEST_SKIPPED_AN_ASSIGNED_STAGE_SENTENCE;
+    use bravebot_sandbox::SandboxMode::WorkspaceWrite;
+    if bravebot_sandbox::base::Prelude::current().is_none()
+        || !bravebot_sandbox::confinement_works_here()
+    {
+        return;
+    }
+    let scratch = Scratch::new("run-scopes-an-assigned-stage");
+    let project = scratch.path.join("project");
+    let home = scratch.path.join("home");
+    std::fs::create_dir_all(&project).expect("the project");
+    std::fs::create_dir_all(&home).expect("the home");
+    let home: &'static std::path::Path =
+        Box::leak(home.canonicalize().expect("the home").into_boxed_path());
+    let workspace = Workspace::new(&project).expect("workspace");
+
+    for (command, failed, told_of_the_stage) in [
+        ("A=b /bin/sh -c 'exit 3' | /bin/cat", true, true),
+        ("A=b /bin/sh -c 'exit 0' | /bin/cat", false, false),
+        ("/bin/sh -c 'exit 3' | /bin/cat", true, false),
+    ] {
+        let mut trust = bravebot_core::trust::TrustStore::new("/work");
+        trust.trust(".");
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "run a command");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::ShellExec]),
+            &mut sink,
+        )
+        .expect("policy")
+        .with_trust(trust);
+
+        let produced = with_tools(&workspace, |tools| {
+            tools.confine_runs = true;
+            tools.sandbox = WorkspaceWrite;
+            tools.profile = Some(home);
+            run(
+                &mut policy,
+                tools,
+                &mut crate::confirm::ApproveRuns,
+                &mut crate::report::IgnoreReports,
+                &json!({"command": command, "scopes": ["aws"]}),
+            )
+        });
+        assert!(produced.ran_a_program, "{command}: the line did not run");
+        let outcome = &produced
+            .printed_by
+            .as_ref()
+            .expect("a line that ran says how it ended")
+            .outcome;
+        let described = outcome.describe();
+        assert_eq!(
+            matches!(outcome, crate::report::Outcome::Failed { .. }),
+            failed,
+            "{command}: {described}"
+        );
+        assert_eq!(
+            described.contains(REQUEST_SKIPPED_AN_ASSIGNED_STAGE_SENTENCE),
+            told_of_the_stage,
+            "{command}: {described}"
+        );
+    }
+}
+
 /// TRACE-1: a request the session accepts leaves no refusal, so the entry is the answer to a
 /// refusal and not a note on every request. Nobody is there to ask, so the confirmer turns
 /// each line away, which is a different gate's record. The regression it rejects is an entry
@@ -1635,12 +2175,16 @@ fn an_accepted_request_for_reach_leaves_no_sandbox_refusal() {
 }
 
 /// SANDBOX-29: a request for a line with no sandbox is refused, with a sentence that says
-/// to run the line with the sandbox first, until a line has run with one and failed, or was
-/// refused because its program could not be confined, in the
-/// turn, and the trail records the refusal under `sandbox`. Each failure earns one request:
+/// to run the same line with the sandbox first, in the foreground, until a line has run with one
+/// in the foreground and failed, or was refused because its program could not be confined, in the
+/// turn, and the trail records the refusal under `sandbox`. The sentence says that a line run in
+/// the background, a line stopped at its deadline and a failure a delegate reported earn nothing,
+/// and that the line is to run long enough to end on its own. Each failure earns one request:
 /// after the person is asked once, the next request is refused again. The regressions it
 /// rejects are a request accepted before any line failed, a refusal that does not say what
-/// to do, a refusal the trail omits, and a failure that earns requests without end.
+/// to do, a refusal that leaves a planner whose background line failed to run it in the
+/// background again or with a deadline that stops it, a refusal the trail omits, and a failure
+/// that earns requests without end.
 #[test]
 fn a_request_for_no_sandbox_is_accepted_only_after_a_confined_line_failed() {
     use bravebot_sandbox::SandboxMode::WorkspaceWrite;
@@ -1653,19 +2197,49 @@ fn a_request_for_no_sandbox_is_accepted_only_after_a_confined_line_failed() {
         said.contains("a line was refused because its program could not be confined"),
         "the refusal does not say a refused program earns the request: {said}"
     );
+    for (clause, missing) in [
+        (
+            "run the same line with the sandbox first, in the foreground",
+            "the refusal does not name the same line in the foreground as the next step",
+        ),
+        (
+            "ran in the foreground with the sandbox and exited non-zero",
+            "the refusal does not say a foreground line must fail",
+        ),
+        (
+            "A line run in the background, whether started with 'background' or moved there, \
+             earns nothing",
+            "the refusal does not say a background line earns nothing",
+        ),
+        (
+            "A line stopped at its deadline or by the person earns nothing",
+            "the refusal does not say a line stopped at its deadline earns nothing",
+        ),
+        (
+            "a failure a delegate reported",
+            "the refusal does not say a delegate's failure earns nothing",
+        ),
+        (
+            "without 'background' and without 'unconfined', with a 'deadline_seconds' long \
+             enough for it to end on its own",
+            "the refusal does not say how to run the line so that its failure counts",
+        ),
+    ] {
+        assert!(said.contains(clause), "{missing}: {said}");
+    }
     assert_eq!(
         sandbox_refusals(&refused),
         [
             "run.unconfined: the request was refused and the line did not run: no line \
-                     has run with a sandbox and failed, or been refused because it could not be \
-                     confined, this turn"
+                     has run in the foreground with a sandbox and failed, or been refused because \
+                     it could not be confined, this turn"
         ],
         "{refused:?}"
     );
     assert_eq!(
         note,
-        "refused, 'unconfined' is not accepted: no line has run with a sandbox and \
-                 failed, or been refused because it could not be confined, this turn",
+        "refused, 'unconfined' is not accepted: no line has run in the foreground with a \
+                 sandbox and failed, or been refused because it could not be confined, this turn",
         "the person watching was not told why"
     );
 
@@ -1759,7 +2333,7 @@ fn a_request_for_no_sandbox_the_person_did_not_accept_leaves_the_earned_one() {
         .collect();
     for text in &said {
         assert!(
-            !text.contains("run the line with the sandbox first"),
+            !text.contains("run the same line with the sandbox first"),
             "a declined prompt spent the earned request: {said:?}"
         );
     }
@@ -2305,6 +2879,57 @@ fn pointing_a_refused_write_at_the_unconfined_line_records_no_refusal_of_it() {
             "{mode}: {refused:?}"
         );
     }
+}
+
+/// TOOL-6: a refused write omits the `'unconfined': true` `run` hint when `run` is withheld.
+#[expect(
+    clippy::expect_used,
+    reason = "test fixture creates a temporary workspace and policy"
+)]
+#[test]
+fn a_refused_write_without_run_omits_unconfined_way_out() {
+    let scratch = Scratch::new("write-refused-without-run");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut trust = bravebot_core::trust::TrustStore::new("/work");
+    trust.trust(".");
+    let call_write = |with_run: bool| {
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "write");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileWrite, Capability::ShellExec]),
+            &mut sink,
+        )
+        .expect("policy")
+        .with_trust(trust.clone());
+        let produced = with_tools(&workspace, |tools| {
+            tools.confine_runs = true;
+            tools.sandbox = bravebot_sandbox::SandboxMode::WorkspaceWrite;
+            tools.profile = Some(std::path::Path::new("/profile"));
+            tools.asks_about_unconfined = true;
+            tools.beside = if with_run {
+                Beside::every()
+            } else {
+                Beside::every().without(Named::Run)
+            };
+            write_file(
+                &mut policy,
+                tools,
+                &mut crate::confirm::Unattended,
+                &json!({"path": "../escaped.txt", "contents": "hi", "why": "test"}),
+            )
+        });
+        told(&mut policy, &produced.text)
+    };
+    let control = call_write(true);
+    let withheld = call_write(false);
+    assert!(control.contains("'unconfined': true"), "{control}");
+    assert!(
+        !withheld.contains("'unconfined': true") && !withheld.contains("A run line"),
+        "{withheld}"
+    );
 }
 
 /// SANDBOX-28: a delegate that names `request_path` anyway is answered as an unknown name,

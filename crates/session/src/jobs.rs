@@ -156,8 +156,8 @@ impl Held {
 
 /// The mode a background session runs in, for as long as its process runs (BG-8).
 ///
-/// Bypass and auto are not variants: a background session cannot be in either, so the roster has no
-/// way to say that one is (BG-7, AUTO-1).
+/// Bypass, auto and accepting runs are not variants: a background session cannot be in any of them,
+/// so the roster has no way to say that one is (BG-7, AUTO-1, MODE-15).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mode {
@@ -174,7 +174,7 @@ impl Mode {
             PermissionMode::Ask => Some(Self::Ask),
             PermissionMode::AcceptEdits => Some(Self::AcceptEdits),
             PermissionMode::Plan => Some(Self::Plan),
-            PermissionMode::Bypass | PermissionMode::Auto => None,
+            PermissionMode::Bypass | PermissionMode::Auto | PermissionMode::AcceptRuns => None,
         }
     }
 
@@ -420,8 +420,9 @@ impl Roster {
 
     /// Write the entry, readable only by this user, replacing the earlier one whole.
     ///
-    /// Written to a name of its own and renamed over the real one, so a reader sees the old
-    /// entry or the new one and never half of either.
+    /// Written to a file this call creates exclusively under a name of its own and renamed over
+    /// the real one, so a reader sees the old entry or the new one and never half of either, and a
+    /// link planted in the directory is never written through (STATE-1).
     pub fn publish(&self, job: &Job) -> std::io::Result<()> {
         let Some(directory) = self.directory_of(&job.id) else {
             return Err(std::io::Error::new(
@@ -431,9 +432,7 @@ impl Roster {
         };
         bravebot_agent::home::create_directory(&directory)?;
         let text = serde_json::to_vec_pretty(job).map_err(std::io::Error::other)?;
-        let staged = directory.join(format!("{STATE_FILE}.new"));
-        bravebot_agent::home::write_file(&staged, &text)?;
-        std::fs::rename(&staged, directory.join(STATE_FILE))
+        bravebot_agent::home::replace(&directory.join(STATE_FILE), text)
     }
 
     /// Take the lock that says the process for `id` is alive.
@@ -844,6 +843,8 @@ pub enum Refusal {
     Auto,
     /// The session bypasses permissions (BG-8).
     Bypass,
+    /// The session accepts runs, and nobody would see the lines it ran unasked (BG-8, MODE-15).
+    AcceptRuns,
     /// The session's sandbox mode is not the one the settings choose, which the background process
     /// would run in instead.
     SandboxMoved {
@@ -865,7 +866,10 @@ impl Refusal {
     /// terminal's refusal for a command-line option the background process would lose. Those are
     /// said in [`refusal`]'s order only where this is false.
     pub fn precedes_the_options(self) -> bool {
-        matches!(self, Self::Unsupported | Self::Auto | Self::Bypass)
+        matches!(
+            self,
+            Self::Unsupported | Self::Auto | Self::Bypass | Self::AcceptRuns
+        )
     }
 }
 
@@ -882,6 +886,7 @@ pub fn refusal(handing: &Handing) -> Result<Mode, Refusal> {
     let Some(mode) = Mode::of(handing.permission_mode) else {
         return Err(match handing.permission_mode {
             PermissionMode::Auto => Refusal::Auto,
+            PermissionMode::AcceptRuns => Refusal::AcceptRuns,
             _ => Refusal::Bypass,
         });
     };
@@ -927,7 +932,7 @@ pub enum StartError {
 /// live a supervisor is made sure of (BG-11). The line is taken back on every failure.
 #[cfg(unix)]
 pub fn start_host(
-    program: &Path,
+    program: &bravebot_sandbox::programs::Resolved,
     roster: &Roster,
     id: &str,
     first: &str,
@@ -978,7 +983,7 @@ pub fn start_host(
 
 #[cfg(not(unix))]
 pub fn start_host(
-    _program: &Path,
+    _program: &bravebot_sandbox::programs::Resolved,
     _roster: &Roster,
     _id: &str,
     _first: &str,
@@ -999,7 +1004,7 @@ pub fn start_host(
 /// The session is running whatever becomes of this, so it is not undone when the supervisor cannot
 /// be started.
 #[cfg(unix)]
-fn ensure_supervisor(roster: &Roster, program: &Path) {
+fn ensure_supervisor(roster: &Roster, program: &bravebot_sandbox::programs::Resolved) {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
@@ -1029,9 +1034,9 @@ fn ensure_supervisor(roster: &Roster, program: &Path) {
 /// The command that runs the supervisor: the hidden `__bg-supervisor`, from a directory that no
 /// terminal holds open.
 #[cfg(unix)]
-pub fn supervisor_command(program: &Path) -> std::process::Command {
+pub fn supervisor_command(program: &bravebot_sandbox::programs::Resolved) -> std::process::Command {
     let mut command = bravebot_sandbox::programs::start(
-        &bravebot_sandbox::programs::Resolved::found_earlier(program),
+        program,
         bravebot_sandbox::programs::Inherits::All,
         bravebot_sandbox::programs::SearchPath::Inherited,
         // This program started again for the person; it keeps the environment they set (SANDBOX-30).
@@ -1044,13 +1049,13 @@ pub fn supervisor_command(program: &Path) -> std::process::Command {
 /// The command that runs the process for `id`: the hidden `__bg-host` with the mode word it runs in.
 #[cfg(unix)]
 pub fn host_command(
-    program: &Path,
+    program: &bravebot_sandbox::programs::Resolved,
     id: &str,
     directory: Option<&Path>,
     mode: Mode,
 ) -> std::process::Command {
     let mut command = bravebot_sandbox::programs::start(
-        &bravebot_sandbox::programs::Resolved::found_earlier(program),
+        program,
         bravebot_sandbox::programs::Inherits::All,
         bravebot_sandbox::programs::SearchPath::Inherited,
         // This program started again for the person; it keeps the environment they set (SANDBOX-30).
@@ -1141,6 +1146,13 @@ mod tests {
                     ..idle()
                 },
                 Refusal::Bypass,
+            ),
+            (
+                Handing {
+                    permission_mode: PermissionMode::AcceptRuns,
+                    ..idle()
+                },
+                Refusal::AcceptRuns,
             ),
             (
                 Handing {
@@ -1288,6 +1300,61 @@ mod tests {
         assert_eq!(mode(&directory), 0o700);
         assert_eq!(mode(&directory.join(STATE_FILE)), 0o600);
         assert_eq!(mode(&directory.join(LIVE_FILE)), 0o600);
+    }
+
+    /// STATE-1. A link planted at the name `state.json.new` is not followed, each publish lands as
+    /// a file with mode 0600, and no temporary file is left.
+    ///
+    /// Rejects: a write that opens a fixed name like that one with create and truncate, which
+    /// empties the file a live link leads to and creates the target of a dangling one, and a write
+    /// that creates that name exclusively, which fails every publish while the link stands.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_entry_is_not_written_through_a_link_at_a_temporary_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, roster) = roster();
+        roster.publish(&job(A)).expect("published");
+        let directory = roster.root.join(A);
+        let outside = tempfile::tempdir().expect("a scratch directory");
+        let victim = outside.path().join("victim");
+        std::fs::write(&victim, "keep").expect("write");
+        let absent = outside.path().join("absent");
+        let planted = directory.join("state.json.new");
+
+        std::os::unix::fs::symlink(&victim, &planted).expect("a link");
+        let mut named = job(A);
+        named.name = "first".to_string();
+        roster.publish(&named).expect("published");
+        assert_eq!(
+            std::fs::read_to_string(&victim).expect("read"),
+            "keep",
+            "a link at the planted name was written through"
+        );
+        std::fs::remove_file(&planted).expect("remove the link");
+
+        std::os::unix::fs::symlink(&absent, &planted).expect("a link");
+        named.name = "second".to_string();
+        roster.publish(&named).expect("published");
+        assert!(!absent.exists(), "a dangling link was followed");
+        std::fs::remove_file(&planted).expect("remove the link");
+
+        assert_eq!(roster.get(A).expect("entry").job.name, "second");
+        let entry = directory.join(STATE_FILE);
+        assert_eq!(
+            std::fs::metadata(&entry)
+                .expect("stat")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        let left: Vec<String> = std::fs::read_dir(&directory)
+            .expect("read the directory")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "a temporary file was left: {left:?}");
     }
 
     /// BG-15: the secret is 256 random bits kept readable by this user alone, a new one for every
@@ -1596,9 +1663,13 @@ mod tests {
     /// the line it left for the session, so a later start does not run it.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_host_program_that_does_not_exist_starts_nothing_and_takes_back_its_line() {
         let (dir, roster) = roster();
-        let missing = dir.path().join("no-such-bravebot");
+        let missing = bravebot_sandbox::programs::Resolved::found_earlier(
+            dir.path().join("no-such-bravebot"),
+        )
+        .expect("an absolute path");
         let started = start_host(&missing, &roster, A, "hello", None, Mode::Ask);
         assert!(
             matches!(

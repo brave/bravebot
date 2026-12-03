@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { Modal } from './Modal'
 import { Answers, Approve } from './Approval'
 import { Alert, Button, Icon } from '../nala'
@@ -11,6 +11,8 @@ interface Props {
   /** What a yes also grants beyond the files (RUN-5), in the bridge's words, or null where the question says nothing of it. */
   confinedLines: string | null
   onAnswer: (trusted: boolean) => void
+  /** What else the person decides with the yes, drawn under what each answer does, if anything. */
+  alongside?: ReactNode
 }
 
 /**
@@ -29,7 +31,7 @@ interface Props {
  * The directory is a box that scrolls inside itself, so a long path cannot push the rest out of
  * the dialog. The no answers at every draw.
  */
-export function TrustPrompt({ directory, keeping, confinedLines, onAnswer }: Props): React.JSX.Element {
+export function TrustPrompt({ directory, keeping, confinedLines, onAnswer, alongside }: Props): React.JSX.Element {
   const rows = useRef<HTMLDivElement>(null)
   return (
     <Modal title="Project trust" size="sm" className="trust" subtitle="Do you trust this directory?" subtitleId="trust-title" actions={
@@ -77,6 +79,7 @@ export function TrustPrompt({ directory, keeping, confinedLines, onAnswer }: Pro
             )}
           </li>
         </ul>
+        {alongside}
         {keeping && (
           <p className="aside" data-deciding="all">
             Permissions takes it back, and it is written down here: <code>{keeping}</code>

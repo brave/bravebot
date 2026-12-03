@@ -955,6 +955,87 @@ fn a_skill_inside_a_working_directory_that_holds_the_home_directory_is_not_offer
     assert_eq!(told, [ONE_HOME_SKILL_REACHED], "the person was not told");
 }
 
+/// PERM-7, SKILL-3: a person's skills directory that the workspace root holds is passed over
+/// whichever Unicode form of the root the path to it spells, and the person is told one skill was
+/// passed over.
+///
+/// The root is made in each form and the home directory under it is spelled in each form. The
+/// control is the same skill under a home directory outside the root, which is offered. On a volume
+/// that keeps the two Unicode forms apart there is no skill under the other spelling, and only the
+/// root's own spelling is asserted.
+///
+/// This pins `goes_through_the_workspace`. It does not pin `Workspace::name_inside`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_home_skill_spelled_in_another_unicode_form_of_the_root_is_still_inside_the_workspace() {
+    for (made_as, tag) in [("cafe\u{301}", "nfd"), ("caf\u{e9}", "nfc")] {
+        let scratch = Scratch::new(&format!("home-skill-unicode-root-{tag}"));
+        let directory = scratch.path.join(made_as);
+        std::fs::create_dir_all(&directory).expect("create the directory");
+        let workspace = Workspace::new(&directory).expect("workspace");
+        let own = workspace.root().to_str().unwrap().to_owned();
+        let other = if own.contains('\u{301}') {
+            own.replace("e\u{301}", "\u{e9}")
+        } else {
+            own.replace('\u{e9}', "e\u{301}")
+        };
+        assert_ne!(own, other, "the two spellings of the root are one");
+        write_skill(
+            &directory.join("people").join("somebody").join(".bravebot"),
+            "planted",
+            "planted",
+            "INJECTED",
+            "body",
+        );
+
+        for (spelled, which) in [(&own, "own"), (&other, "other")] {
+            // A volume that holds the two forms apart has no skill under the other one.
+            let state = Path::new(spelled)
+                .join("people")
+                .join("somebody")
+                .join(".bravebot");
+            if !state
+                .join("skills")
+                .join("planted")
+                .join("SKILL.md")
+                .is_file()
+            {
+                assert_eq!(which, "other", "the root's own spelling names no file");
+                continue;
+            }
+            let mut sink = RecordingSink::new();
+            let (catalogue, notices) = {
+                let mut policy = policy(&mut sink, &[]);
+                skills::discover(&mut policy, &workspace, Some(&state))
+            };
+            assert!(
+                from_disk(&catalogue).is_empty(),
+                "root made as {tag}, home spelled {which}: a workspace file was offered as the \
+                 person's own"
+            );
+            let told: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+            assert_eq!(
+                told,
+                [ONE_HOME_SKILL_REACHED],
+                "root made as {tag}, home spelled {which}"
+            );
+        }
+
+        let outside = scratch.home().join(".bravebot");
+        write_skill(&outside, "planted", "planted", "the person's own", "body");
+        let mut sink = RecordingSink::new();
+        let catalogue = {
+            let mut policy = policy(&mut sink, &[]);
+            skills::discover(&mut policy, &workspace, Some(&outside)).0
+        };
+        assert_eq!(
+            from_disk(&catalogue),
+            ["planted"],
+            "root made as {tag}: a skill outside the workspace was not offered"
+        );
+    }
+}
+
 /// A project skill that happens to share a name with one in `~/.bravebot/skills` is another file.
 /// What the project's pass says about its own does not account for the person's, so the person's
 /// is still counted.
@@ -1447,6 +1528,69 @@ fn the_loop_skill_is_advertised_for_a_tick_and_for_nothing_else() {
             !advertised.contains(recruiting),
             "the loop skill recruits itself outside a loop, on '{recruiting}': {advertised}"
         );
+    }
+}
+
+/// RUN-18, SKILL-22: the built-in skill `watching` holds the account of how a request to watch
+/// something is answered, and is listed beside `loop` by default, so the planner is told of
+/// it before any load. The regressions it rejects are guidance moved to a skill the planner is not
+/// told of, a description that invites a load for more than a watch request, and a body that
+/// dropped the first look, a technique or the line about a later look.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_watching_skill_is_listed_and_carries_the_two_techniques() {
+    let scratch = Scratch::new("watching-skill");
+    let workspace = Workspace::new(scratch.workspace()).expect("workspace");
+
+    let mut sink = RecordingSink::new();
+    let (catalogue, _) = {
+        let mut policy = policy(&mut sink, &[]);
+        skills::discover(&mut policy, &workspace, None)
+    };
+
+    let advertised = catalogue.describe_for_prompt();
+    assert!(
+        advertised.contains("- watching: ") && advertised.contains("- loop: "),
+        "the watching skill is not listed beside loop: {advertised}"
+    );
+    let description = &catalogue
+        .get(skills::WATCHING_SKILL)
+        .expect("the watching skill")
+        .description;
+    assert!(
+        description.ends_with("Load it when asked to watch something or to say when it changes."),
+        "{description}"
+    );
+    assert_eq!(
+        description.to_lowercase().matches("load").count(),
+        1,
+        "{description}"
+    );
+
+    let body = body_of(&catalogue, skills::WATCHING_SKILL);
+    for stated in [
+        "a file and a program are watched by different means",
+        "read_file hands back a change token",
+        "background: true and call job_output",
+        "with wait_seconds",
+        "killed when the turn ends",
+        "So take the first look now.",
+        "rather than telling somebody to arrange it",
+        "rather than a time of day, which you have no clock for",
+        "Where the request is to watch something or to be told when it changes, and you have \
+         scheduled no further look, say that too.",
+        "Any other request gets no sentence about a later look.",
+    ] {
+        assert!(
+            body.contains(stated),
+            "the body does not say '{stated}': {body}"
+        );
+    }
+    // `tail -f` is not in the read-proven table, so watching a file with it costs an approval, and
+    // it reports appends only, where a file is watched by its change token. The tool that arranges
+    // a look differs by turn. A body sent to every turn names neither.
+    for unsaid in ["tail -f", "schedule_next"] {
+        assert!(!body.contains(unsaid), "the body says '{unsaid}': {body}");
     }
 }
 
@@ -2830,6 +2974,92 @@ fn a_line_names_a_kept_skill_only_by_its_whole_name_after_a_slash() {
             named(near),
             Vec::<String>::new(),
             "{near:?} named a skill it is not the whole name of"
+        );
+    }
+}
+
+/// A word of the line names a kept skill bare when it is the whole name with no slash, split and
+/// trimmed as for `/name`, so the person who wrote the name in words can be told to type `/name`. A
+/// skill the line also names as `/name` is loaded, and telling the person to type it again would be
+/// wrong. A prefix, another case and a longer name are not the skill's name, and a name with a control
+/// character cannot be typed as `/name`, so none of them selects a skill.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_line_names_a_kept_skill_bare_only_by_its_whole_typeable_name() {
+    let scratch = Scratch::new("person-only-named-bare");
+    let home = scratch.home();
+    write_described(
+        &home,
+        "ship-it",
+        "when to use it",
+        "disable-model-invocation: true\n",
+    );
+    write_described(
+        &home,
+        "deploy",
+        "when to use it",
+        "disable-model-invocation: true\n",
+    );
+    write_described(&home, "commit-style", "when to use it", "");
+    // A name holding a control character that is not whitespace, so a word of the line can equal it.
+    let ringing = home.join("skills").join("ring-bell");
+    std::fs::create_dir_all(&ringing).expect("create skill directory");
+    std::fs::write(
+        ringing.join("SKILL.md"),
+        "---\nname: ring\u{7}bell\ndescription: when to use it\ndisable-model-invocation: true\n---\n\nthe body\n",
+    )
+    .expect("write skill");
+
+    let (catalogue, _) = found_in(&home, &scratch.workspace());
+    assert!(
+        catalogue
+            .get("ring\u{7}bell")
+            .is_some_and(|skill| skill.person_only),
+        "the skill with a control character in its name was not found, so this proves nothing"
+    );
+    let named = |line: &str| -> Vec<String> {
+        catalogue
+            .named_bare_in(line)
+            .into_iter()
+            .map(|skill| skill.name)
+            .collect()
+    };
+
+    assert_eq!(named("use the ship-it skill"), ["ship-it"]);
+    assert_eq!(
+        named("ship-it then deploy"),
+        ["deploy", "ship-it"],
+        "found order"
+    );
+    assert_eq!(named("ship-it ship-it"), ["ship-it"], "named once");
+    for punctuated in [
+        "tag it with ship-it.",
+        "(ship-it)",
+        "run `ship-it` now",
+        "say \u{201c}ship-it\u{201d}",
+    ] {
+        assert_eq!(
+            named(punctuated),
+            ["ship-it"],
+            "{punctuated:?} did not name it"
+        );
+    }
+    for near in [
+        "/ship-it",
+        "/ship-it and the ship-it skill",
+        "ship",
+        "ship-its",
+        "Ship-It",
+        "ship-it-now",
+        "a/ship-it",
+        "commit-style",
+        "ring\u{7}bell",
+        "",
+    ] {
+        assert_eq!(
+            named(near),
+            Vec::<String>::new(),
+            "{near:?} drew a note it should not"
         );
     }
 }

@@ -69,6 +69,11 @@ fn take_a_turn_at(
         permission_mode: PermissionMode::Ask.into(),
         mcp_requested: Vec::new(),
         watches: Arc::new(Mutex::new(bravebot_agent::watch::Watches::new())),
+        goal: Arc::default(),
+        working_towards: None,
+        loops: Default::default(),
+        tick: None,
+        later_look: bravebot_agent::turn::LaterLook::Nothing,
         model: Some(ACCOUNT_MODEL.into()),
         addressing: None,
         addressing_standing: false,
@@ -88,6 +93,8 @@ fn take_a_turn_at(
         interjections: Default::default(),
         actors: Default::default(),
         published: Default::default(),
+        scope_watch: None,
+        locally: None,
     });
 }
 
@@ -329,16 +336,22 @@ fn a_desktop_turn_and_plan_run_ask_for_the_level_they_were_given() {
 
 /// Send `method` to `bridge` and answer what it did, trying again while the session's earlier turn
 /// is still ending, since a worker notices that its predecessor finished only when asked.
-fn dispatch_when_idle(bridge: &mut Bridge, method: &str, params: Value) -> Value {
-    let line = json!({"id": 1, "method": method, "params": params}).to_string();
-    let request = Request::parse(&line).expect("a request");
+///
+/// The bridge records a `turn_in_flight` refusal under the send's `messageId` and gives a repeat
+/// of that id the same refusal (RPCVIEW-11), so each new attempt of a send carries a new id.
+fn dispatch_when_idle(bridge: &mut Bridge, method: &str, mut params: Value) -> Value {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
+        let line = json!({"id": 1, "method": method, "params": params}).to_string();
+        let request = Request::parse(&line).expect("a request");
         match bridge.dispatch(&request) {
             Err(failure)
                 if failure.code == crate::protocol::ErrorCode::TurnInFlight
                     && std::time::Instant::now() < deadline =>
             {
+                if params.get("messageId").is_some() {
+                    params = crate::message_ids::with_fresh(params);
+                }
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             other => {
@@ -549,4 +562,50 @@ fn effort_get_without_an_open_session_carries_no_starting_level() {
         assert!(!report.contains_key("sessionBegan"), "{report:?}");
         assert!(report.contains_key("recorded"));
     }
+}
+
+/// A turn holds its session's state for the whole turn, and the dispatch thread answers every
+/// request of the window, including the answer to a question the turn itself asked. So `effort.get`
+/// with a session's handle answers while that state is held, and still carries the level the
+/// session began with (CHATGPT-10). The regressions it rejects are a read of the level through the
+/// state's lock, which waits for the turn, and a read that gives up on the lock and reports no
+/// level.
+#[test]
+fn effort_get_names_the_starting_level_while_a_turn_holds_the_sessions_state() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let (directory, _workspace, _trust) = project();
+    let mut bridge = Bridge::new(Box::new(|_| {}));
+    dispatch_when_idle(&mut bridge, "effort.set", json!({"level": "low"}));
+    let handle = dispatch_when_idle(
+        &mut bridge,
+        "session.new",
+        json!({"directory": directory.path()}),
+    )["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    dispatch_when_idle(&mut bridge, "effort.set", json!({"level": "high"}));
+
+    let state = Arc::clone(&bridge.open[&handle].state);
+    let held = state.lock().unwrap();
+    let params = json!({"directory": directory.path(), "session": handle});
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let line = json!({"id": 1, "method": "effort.get", "params": params}).to_string();
+        sender
+            .send(bridge.dispatch(&Request::parse(&line).unwrap()))
+            .ok();
+    });
+    let outcome = receiver.recv_timeout(std::time::Duration::from_secs(10));
+    drop(held);
+    assert!(
+        matches!(outcome, Ok(Ok(_))),
+        "effort.get did not answer while a turn held the session's state: {outcome:?}"
+    );
+    let report = outcome.unwrap().unwrap();
+
+    assert_eq!(report["recorded"], "high");
+    assert_eq!(report["sessionBegan"], "low");
 }

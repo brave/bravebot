@@ -35,8 +35,9 @@ that untrusted content never reaches the driver or the planner is
 ### AUTO-1: the key, `--auto`, the person's own setting and the desktop window's menu reach auto, and nothing else does
 
 The mode key stops on auto between planning and bypassing, so the press after planning lands in auto
-and the one after that in bypassing where that is reachable ([MODE-5](permission-modes.md#MODE-5)).
-A click on the mode under the box passes it by ([MOUSE-14](mouse.md#MOUSE-14)). `--auto` opens a
+and the one after that in bypassing where that is reachable, or in accepting runs first where the
+sandbox mode is `off` ([MODE-5](permission-modes.md#MODE-5), [MODE-15](permission-modes.md#MODE-15)).
+A click on the mode under the box moves it the same way ([MOUSE-14](mouse.md#MOUSE-14)). `--auto` opens a
 one-shot run in it, and opens a session in it where the line starts one in the terminal (a bare
 `bravebot`, `-i`, `--fork`, `--from-pr`, `--resume` and `--continue` with no task). It is refused
 beside `--dangerously-skip-permissions` and `--accept-edits`, and on a line that starts neither, such
@@ -85,11 +86,12 @@ meets the refusal of `/bg` in every new session until the mode key leaves auto
 
 **The way back.** From auto the mode key goes to bypassing where it is reachable and to asking after
 that, and goes straight to asking where a layer wrote `permissions.bypassUnreachable`
-([MODE-5](permission-modes.md#MODE-5)). In the desktop window it goes to asking. Setting the key to
+([MODE-5](permission-modes.md#MODE-5)). Where the sandbox mode is `off` it goes to accepting runs
+before either ([MODE-15](permission-modes.md#MODE-15)). In the desktop window it goes to asking. Setting the key to
 `false`, or removing it, opens sessions asking again.
 
 `verified-by: bravebot_agent::permission_mode::the_key_reaches_auto_after_planning_and_before_bypass`
-`verified-by: bravebot_tui::app::a_click_on_the_permission_mode_moves_as_the_key_does_and_never_into_bypass`
+`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_permission_mode_moves_as_the_key_does_into_auto_and_bypass`
 `verified-by: bravebot_ui_bridge::wire::a_window_chooses_auto_and_never_bypass`
 `verified-by: bravebot_ui_bridge::permission_mode::auto_writes_unasked_and_lets_the_classifier_answer_a_command`
 `verified-by: bravebot_session::jobs::a_background_session_cannot_be_in_auto`
@@ -105,14 +107,14 @@ that, and goes straight to asking where a layer wrote `permissions.bypassUnreach
 `verified-by: bravebot_config::settings::a_checkout_layer_cannot_open_sessions_in_auto`
 `verified-by: bravebot_config::settings::a_managed_file_cannot_open_sessions_in_auto`
 `verified-by: bravebot_cli::doctor::doctor_says_a_managed_file_naming_the_start_in_auto_setting_decides_nothing`
-`verified-by: bravebot_tui::app::a_session_opens_asking_unless_the_line_or_the_persons_setting_says_auto`
-`verified-by: bravebot_tui::app::only_the_persons_own_files_open_a_session_in_auto`
-`verified-by: bravebot_tui::app::a_session_that_opens_in_auto_names_it_on_the_line_under_the_box`
+`verified-by: bravebot_tui::app::tests::permissions::a_session_opens_asking_unless_the_line_or_the_persons_setting_says_auto`
+`verified-by: bravebot_tui::app::tests::permissions::only_the_persons_own_files_open_a_session_in_auto`
+`verified-by: bravebot_tui::app::tests::permissions::a_session_that_opens_in_auto_names_it_on_the_line_under_the_box`
 `verified-by: bravebot_ui_bridge::permission_mode::the_persons_setting_opens_a_new_session_a_fork_and_a_resume_in_auto`
 `verified-by: bravebot_ui_bridge::permission_mode::a_checkouts_copy_of_the_setting_opens_nothing_in_auto`
 `verified-by: bravebot_ui_bridge::permission_mode::the_file_the_window_selected_opens_a_session_in_auto`
 `verified-by: bravebot_cli::auto_start::a_session_a_link_starts_asks_where_the_setting_opens_others_in_auto`
-`verified-by: bravebot_tui::app::a_session_a_link_started_opens_asking_where_the_setting_opens_others_in_auto`
+`verified-by: bravebot_tui::app::tests::remainder::a_session_a_link_started_opens_asking_where_the_setting_opens_others_in_auto`
 `verified-by: bravebot_ui_bridge::acp::a_session_an_editor_opens_asks_where_the_setting_opens_a_windows_in_auto`
 `verified-by: bravebot_ui_bridge::host_process::a_hosts_session_asks_where_the_setting_opens_a_windows_in_auto`
 
@@ -177,7 +179,7 @@ person could approve the field alone ([RUN-2](tools/run.md#RUN-2), [FETCH-2](too
 `verified-by: bravebot_agent::turn::in_auto_a_line_that_only_connects_to_a_local_port_needs_no_loopback_and_one_that_asks_goes_to_the_person`
 `verified-by: bravebot_agent::turn::a_line_with_a_git_stage_is_not_put_to_the_classifier_and_goes_to_the_person`
 `verified-by: bravebot_agent::turn::a_stage_is_git_by_its_file_and_not_by_a_word_in_the_line`
-`verified-by: bravebot_agent::confine::only_a_step_whose_program_is_git_lifts_the_git_hold_back_for_the_classifier_gate`
+`verified-by: bravebot_agent::confine::tests::only_a_step_whose_program_is_git_lifts_the_git_hold_back_for_the_classifier_gate`
 
 <a id="AUTO-4"></a>
 ### AUTO-4: the classifier answers no question that a mode may not answer, and none whose bytes can derive from untrusted content
@@ -274,7 +276,8 @@ text.
 ### AUTO-8: the trail names the classifier and its model, and tells its answer from a person's
 
 Each question put to the classifier writes an `auto_mode` entry naming the model, the kind of question
-(`run` or `fetch`), the word, and what the call cost. It holds no word of what the classifier was
+(`run` or `fetch`), the word, and what the call cost, which stops at the largest number a count holds where the gateway states
+the prompt and completion counts at that number. It holds no word of what the classifier was
 shown or wrote. The `approval` entry after it reads "answered by auto mode, nobody was asked" where
 the classifier's word answered the question, and "no mode answered, left to the confirmer" where it
 did not, so a question left with the person is not credited to the mode
@@ -287,6 +290,7 @@ question about a URL.
 `verified-by: bravebot_agent::turn::auto_answers_a_confined_run_on_the_classifiers_allow_word_and_asks_the_person_otherwise`
 `verified-by: bravebot_agent::turn::auto_answers_a_fetch_on_the_classifiers_allow_word_and_asks_the_person_otherwise`
 `verified-by: bravebot_agent::permission_mode::the_record_credits_auto_only_for_a_question_the_classifier_answered`
+`verified-by: bravebot_agent::classifier::a_cost_stated_at_the_largest_number_is_recorded_as_that_number`
 
 <a id="AUTO-9"></a>
 ### AUTO-9: a delegate is answered as the turn that spawned it, and the classifier is not consulted for it

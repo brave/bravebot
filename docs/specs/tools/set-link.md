@@ -32,7 +32,7 @@ The refusals say that nothing was recorded and do not repeat the address.
 `verified-by: bravebot_agent::tools::tests::setting_a_link::a_context_holding_private_content_still_records_a_typed_address_and_nothing_else`
 `verified-by: bravebot_agent::tools::tests::setting_a_link::an_address_on_another_tracker_is_recorded`
 `verified-by: bravebot_agent::tools::tests::setting_a_link::only_the_address_the_planner_names_is_recorded_from_a_line_with_several`
-`verified-by: bravebot_agent::tools::only_a_call_that_dispatches_as_set_link_is_handed_the_typed_lines`
+`verified-by: bravebot_agent::tools::tests::tool_names_at_dispatch::only_a_call_that_dispatches_as_set_link_is_handed_the_typed_lines`
 `verified-by: bravebot_agent::links::the_start_of_a_longer_address_is_not_found`
 `verified-by: bravebot_agent::links::a_whole_word_of_a_typed_line_is_found`
 `verified-by: bravebot_agent::links::an_address_wrapped_in_brackets_or_quotes_is_found`
@@ -52,8 +52,8 @@ The tool is offered only to a turn whose front end keeps the link: the terminal,
 `verified-by: bravebot_agent::turn::an_address_the_person_typed_reaches_set_link_and_leaves_the_turn`
 `verified-by: bravebot_agent::turn::an_address_the_person_did_not_type_leaves_nothing_in_links`
 `verified-by: bravebot_agent::turn::a_link_recorded_in_a_turn_that_then_fails_still_leaves_the_turn`
-`verified-by: bravebot_tui::app::a_link_set_by_a_turn_that_failed_reaches_the_record_and_the_panel`
-`verified-by: bravebot_tui::app::a_turn_that_set_no_link_leaves_the_links_it_found`
+`verified-by: bravebot_tui::app::tests::remainder::a_link_set_by_a_turn_that_failed_reaches_the_record_and_the_panel`
+`verified-by: bravebot_tui::app::tests::remainder::a_turn_that_set_no_link_leaves_the_links_it_found`
 `verified-by: bravebot_ui_bridge::link_tests::a_link_set_by_a_turn_that_failed_reaches_the_record_and_leaves_the_rewind_points`
 `verified-by: bravebot_ui_bridge::link_tests::a_turn_that_set_no_link_opens_no_record`
 `verified-by: bravebot_agent::turn::a_turn_whose_front_end_keeps_no_link_is_not_offered_set_link`
@@ -62,8 +62,9 @@ The tool is offered only to a turn whose front end keeps the link: the terminal,
 <a id="SETLINK-3"></a>
 ### SETLINK-3: only the turn a person is watching can set a link
 
-A delegate is offered no `set_link`, and a call from one is answered as an unknown name is, since a delegate's task is a sentence the driver composed and the lines the person typed are not its to cite. `set_link` is among the names a delegate is never offered.
+A delegate's tool list is its parent's ([AGENT-1](spawn-agent.md#AGENT-1)), so `set_link` is listed to it. A call to `set_link` from a delegate is refused by the driver at dispatch, before anyone is asked, with an error that names the tool and says the kind may not call it, since a delegate's task is a sentence the driver composed and the lines the person typed are not its to cite. `set_link` is among the names a delegate may never call.
 
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
 `verified-by: bravebot_agent::tools::tests::setting_a_link::a_delegate_cannot_set_a_link`
 `verified-by: bravebot_core::policy::an_addressed_turn_is_offered_only_the_tools_its_definition_named`
 `verified-by: bravebot_core::policy::the_tools_no_delegate_is_offered_are_offered_to_an_addressed_turn`

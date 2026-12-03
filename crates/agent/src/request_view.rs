@@ -88,6 +88,18 @@ impl Prompt {
         self.pieces.extend(other.pieces);
     }
 
+    /// A copy without the pieces that [`Provenance::Trusted`] names as `what`.
+    pub fn without_trusted(&self, what: &str) -> Prompt {
+        Prompt {
+            pieces: self
+                .pieces
+                .iter()
+                .filter(|(provenance, _)| !matches!(provenance, Provenance::Trusted(name) if *name == what))
+                .cloned()
+                .collect(),
+        }
+    }
+
     /// The pieces, in order.
     pub fn into_pieces(self) -> Vec<(Provenance, String)> {
         self.pieces

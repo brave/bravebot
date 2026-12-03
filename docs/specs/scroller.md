@@ -5,6 +5,7 @@ status: normative
 governs:
   - crates/tui/src/app.rs
   - crates/tui/src/app/keys.rs
+  - crates/tui/src/app/mouse.rs
   - crates/tui/src/app/side_requests.rs
   - crates/tui/src/app/terminal.rs
   - crates/tui/src/app/turns.rs
@@ -71,7 +72,7 @@ one.
 `verified-by: bravebot_tui::app::tests::scroller::the_scroller_opens_on_the_view_that_was_already_there`
 `verified-by: bravebot_tui::app::tests::scroller::q_escape_and_ctrl_o_each_close_the_scroller`
 `verified-by: bravebot_tui::app::tests::scroller::closing_the_scroller_leaves_the_view_where_it_was`
-`verified-by: bravebot_tui::state::the_row_at_the_top_of_the_view_survives_the_screen_changing_shape`
+`verified-by: bravebot_tui::state::tests::the_row_at_the_top_of_the_view_survives_the_screen_changing_shape`
 `verified-by: bravebot_tui::app::tests::scrollbar::opening_the_scroller_with_the_view_scrolled_back_beside_a_bar_leaves_the_same_words_at_the_top`
 `verified-by: bravebot_tui::app::tests::scrollbar::opening_the_scroller_beside_the_info_panel_and_while_a_turn_runs_holds_the_words_too`
 `verified-by: bravebot_tui::app::tests::scroller::ctrl_c_closes_the_scroller_before_it_reaches_anything_else`
@@ -110,8 +111,8 @@ the person opened with a key and closes with any of four.
 `verified-by: bravebot_tui::app::tests::scroller::enter_sends_nothing_from_inside_the_scroller`
 `verified-by: bravebot_tui::app::tests::scroller::a_key_the_scroller_does_not_take_does_nothing`
 `verified-by: bravebot_tui::app::tests::scroller::a_chord_the_scroller_does_not_name_does_nothing`
-`verified-by: bravebot_tui::app::the_watch_key_opens_the_delegates_from_the_scroller_and_closing_returns_to_it`
-`verified-by: bravebot_tui::render::the_help_names_the_watch_chord_as_it_is_bound`
+`verified-by: bravebot_tui::app::tests::mouse_transcript_clicks::the_watch_key_opens_the_delegates_from_the_scroller_and_closing_returns_to_it`
+`verified-by: bravebot_tui::render::tests::the_help_names_the_watch_chord_as_it_is_bound`
 `verified-by: bravebot_tui::app::tests::scroller::the_line_comes_back_untouched_when_the_scroller_closes`
 `verified-by: bravebot_tui::app::tests::scroller::a_paste_and_a_drop_do_not_reach_the_line_while_the_scroller_is_open`
 
@@ -221,7 +222,7 @@ that the Known costs below do not already admit.
 `verified-by: bravebot_tui::app::tests::scroller::a_key_that_takes_no_count_drops_it`
 `verified-by: bravebot_tui::app::tests::scroller::escape_abandons_a_count_before_it_clears_a_search_or_closes_the_scroller`
 `verified-by: bravebot_config::settings::a_checkouts_tui_block_does_not_replace_the_persons`
-`verified-by: bravebot_tui::render::the_footer_draws_a_count_waiting_for_its_key`
+`verified-by: bravebot_tui::render::tests::the_footer_draws_a_count_waiting_for_its_key`
 
 
 <a id="SCROLL-4"></a>
@@ -248,20 +249,20 @@ leaves the view where it already is. A needle that matches nothing says so and m
 attacker may have written, and a backtracking one is a stall waiting to be found. Literal matching
 is also what somebody scanning a transcript for a filename actually wants.
 
-`verified-by: bravebot_tui::state::a_search_matches_a_substring_literally`
-`verified-by: bravebot_tui::state::a_needle_in_lower_case_matches_either_case`
-`verified-by: bravebot_tui::state::a_needle_holding_a_capital_matches_exactly`
-`verified-by: bravebot_tui::state::a_pattern_is_matched_as_the_characters_it_is_spelled_with`
-`verified-by: bravebot_tui::render::a_search_matches_what_is_drawn_and_not_the_bytes_behind_it`
-`verified-by: bravebot_tui::state::n_and_shift_n_walk_the_matches_and_wrap`
-`verified-by: bravebot_tui::render::a_search_that_matches_nothing_says_so_and_moves_nothing`
+`verified-by: bravebot_tui::state::tests::a_search_matches_a_substring_literally`
+`verified-by: bravebot_tui::state::tests::a_needle_in_lower_case_matches_either_case`
+`verified-by: bravebot_tui::state::tests::a_needle_holding_a_capital_matches_exactly`
+`verified-by: bravebot_tui::state::tests::a_pattern_is_matched_as_the_characters_it_is_spelled_with`
+`verified-by: bravebot_tui::render::tests::a_search_matches_what_is_drawn_and_not_the_bytes_behind_it`
+`verified-by: bravebot_tui::state::tests::n_and_shift_n_walk_the_matches_and_wrap`
+`verified-by: bravebot_tui::render::tests::a_search_that_matches_nothing_says_so_and_moves_nothing`
 `verified-by: bravebot_tui::app::tests::scroller::escape_abandons_a_half_typed_search`
 `verified-by: bravebot_tui::app::tests::scroller::escape_clears_a_finished_search_before_it_closes_the_scroller`
 `verified-by: bravebot_tui::app::tests::scroller::backspacing_past_the_start_abandons_the_search`
-`verified-by: bravebot_tui::render::every_match_on_the_screen_is_highlighted`
-`verified-by: bravebot_tui::render::how_many_matches_there_are_is_drawn`
-`verified-by: bravebot_tui::render::a_line_holding_two_matches_is_counted_as_two`
-`verified-by: bravebot_tui::state::two_matches_on_one_row_are_two_steps_of_the_walk`
+`verified-by: bravebot_tui::render::tests::every_match_on_the_screen_is_highlighted`
+`verified-by: bravebot_tui::render::tests::how_many_matches_there_are_is_drawn`
+`verified-by: bravebot_tui::render::tests::a_line_holding_two_matches_is_counted_as_two`
+`verified-by: bravebot_tui::state::tests::two_matches_on_one_row_are_two_steps_of_the_walk`
 
 
 <a id="SCROLL-5"></a>
@@ -284,13 +285,13 @@ it has protected nobody and made the audit worse. This is a decision taken from 
 which the rest of the system does not do, so what it can and cannot buy an attacker is written out
 under Known costs rather than left to be found.
 
-`verified-by: bravebot_tui::render::a_search_matches_quarantined_content_too`
-`verified-by: bravebot_tui::render::a_match_inside_a_quarantined_block_stays_inside_it`
-`verified-by: bravebot_tui::render::the_search_footer_never_quotes_what_it_matched`
-`verified-by: bravebot_tui::render::the_footer_says_which_match_the_view_is_on_after_it_has_moved`
-`verified-by: bravebot_tui::render::two_matches_in_one_quarantined_row_are_counted_as_two`
-`verified-by: bravebot_tui::render::a_quarantined_row_is_marked_in_the_scroller_as_it_is_in_the_transcript`
-`verified-by: bravebot_tui::render::a_quarantined_row_carries_the_margin_under_full_detail_as_under_a_preview`
+`verified-by: bravebot_tui::render::tests::a_search_matches_quarantined_content_too`
+`verified-by: bravebot_tui::render::tests::a_match_inside_a_quarantined_block_stays_inside_it`
+`verified-by: bravebot_tui::render::tests::the_search_footer_never_quotes_what_it_matched`
+`verified-by: bravebot_tui::render::tests::the_footer_says_which_match_the_view_is_on_after_it_has_moved`
+`verified-by: bravebot_tui::render::tests::two_matches_in_one_quarantined_row_are_counted_as_two`
+`verified-by: bravebot_tui::render::tests::a_quarantined_row_is_marked_in_the_scroller_as_it_is_in_the_transcript`
+`verified-by: bravebot_tui::render::tests::a_quarantined_row_carries_the_margin_under_full_detail_as_under_a_preview`
 
 
 <a id="SCROLL-6"></a>
@@ -299,9 +300,12 @@ under Known costs rather than left to be found.
 What goes is the rows as they are drawn, margins and all, so untrusted content is marked in the
 file the way it is marked on the screen. The cells the interface draws for a click, the word that
 copies a fenced block and the blanks that put it at the right of its row, are not text of the
-transcript and are left out, as they are from a copy ([MOUSE-27](mouse.md#MOUSE-27)). It goes to a
-temporary file outside the workspace, opened
-with `$VISUAL` or `$EDITOR` the same way a prompt is, and the file goes when the editor exits. It
+transcript and are left out, as they are from a copy ([MOUSE-27](mouse.md#MOUSE-27)). The file is not
+made in the system temporary directory, where a stage could replace it before the editor opens it. It
+goes to a directory of its own under the account's cache directory, outside the workspace, made as
+the prompt's file is ([INPUT-14](terminal-input.md#INPUT-14)), and is opened with `$VISUAL` or
+`$EDITOR` the same way a prompt is. The file and its directory go when the editor exits. Where that
+directory cannot be made the editor is not started and the failure is said. It
 does nothing while a turn runs, which is the answer the key that edits a prompt already gives: an
 editor needs the screen, and a running turn is drawing it.
 
@@ -315,9 +319,10 @@ side, keeping a copy, or grepping the lot, is a text editor's job, and the user 
 
 `verified-by: bravebot_tui::app::tests::scroller::v_asks_for_the_editor`
 `verified-by: bravebot_tui::app::tests::scroller::the_transcript_editor_key_does_nothing_while_a_turn_runs`
-`verified-by: bravebot_tui::render::what_goes_to_the_editor_is_marked_the_way_the_screen_is`
-`verified-by: bravebot_tui::render::what_goes_to_the_editor_leaves_out_the_word_that_copies_a_block`
+`verified-by: bravebot_tui::render::tests::what_goes_to_the_editor_is_marked_the_way_the_screen_is`
+`verified-by: bravebot_tui::render::tests::what_goes_to_the_editor_leaves_out_the_word_that_copies_a_block`
 `verified-by: bravebot_tui::editor::a_transcript_opened_in_the_editor_is_written_outside_the_workspace`
+`verified-by: bravebot_tui::editor_stage::a_stage_replacing_what_it_can_write_changes_nothing_the_editor_shows_of_the_transcript`
 `verified-by: bravebot_tui::editor::a_transcript_opened_in_the_editor_is_never_read_back`
 `verified-by: bravebot_tui::editor::showing_a_transcript_reads_no_file_back`
 `verified-by: bravebot_tui::editor::showing_a_transcript_succeeds_when_the_file_cannot_be_read_after_the_editor`
@@ -343,18 +348,18 @@ things would be worse than one that does the obvious one.
 is indistinguishable from an interface that has stopped responding. The way out is the one line
 that must never be the line that did not fit.
 
-`verified-by: bravebot_tui::render::the_scroller_says_it_is_open_and_which_key_closes_it`
+`verified-by: bravebot_tui::render::tests::the_scroller_says_it_is_open_and_which_key_closes_it`
 `verified-by: bravebot_tui::app::tests::scroller::the_help_key_lists_the_keys`
-`verified-by: bravebot_tui::render::the_help_says_that_any_key_puts_it_away`
-`verified-by: bravebot_tui::render::the_help_names_every_key_the_scroller_spec_names`
-`verified-by: bravebot_tui::render::the_help_names_every_key_that_closes_the_scroller`
-`verified-by: bravebot_tui::render::the_help_renders_on_a_tiny_terminal`
-`verified-by: bravebot_tui::render::the_search_footer_names_the_way_out_with_a_turn_running_underneath`
-`verified-by: bravebot_tui::render::a_needle_wider_than_the_row_still_leaves_the_way_out`
-`verified-by: bravebot_tui::render::a_needle_wider_than_the_row_being_typed_still_leaves_the_way_out`
-`verified-by: bravebot_tui::render::a_long_needle_keeps_the_way_out_and_gives_up_what_the_turn_says`
-`verified-by: bravebot_tui::render::a_long_needle_being_typed_keeps_the_way_out_of_the_search`
-`verified-by: bravebot_tui::render::a_count_too_long_for_the_row_leaves_the_way_out_on_it`
+`verified-by: bravebot_tui::render::tests::the_help_says_that_any_key_puts_it_away`
+`verified-by: bravebot_tui::render::tests::the_help_names_every_key_the_scroller_spec_names`
+`verified-by: bravebot_tui::render::tests::the_help_names_every_key_that_closes_the_scroller`
+`verified-by: bravebot_tui::render::tests::the_help_renders_on_a_tiny_terminal`
+`verified-by: bravebot_tui::render::tests::the_search_footer_names_the_way_out_with_a_turn_running_underneath`
+`verified-by: bravebot_tui::render::tests::a_needle_wider_than_the_row_still_leaves_the_way_out`
+`verified-by: bravebot_tui::render::tests::a_needle_wider_than_the_row_being_typed_still_leaves_the_way_out`
+`verified-by: bravebot_tui::render::tests::a_long_needle_keeps_the_way_out_and_gives_up_what_the_turn_says`
+`verified-by: bravebot_tui::render::tests::a_long_needle_being_typed_keeps_the_way_out_of_the_search`
+`verified-by: bravebot_tui::render::tests::a_count_too_long_for_the_row_leaves_the_way_out_on_it`
 
 
 <a id="SCROLL-8"></a>
@@ -369,14 +374,14 @@ the indicator would have used, since the indicator is not on the screen for it t
 turn that is going wrong is reading precisely because it is going wrong, and a view yanked to the
 bottom by the next line the model writes takes away the only thing they were trying to do.
 
-`verified-by: bravebot_tui::state::what_arrives_while_the_scroller_is_open_does_not_move_the_view`
-`verified-by: bravebot_tui::state::what_starts_without_a_press_leaves_an_open_scroller_where_its_reader_put_it`
-`verified-by: bravebot_tui::render::a_turn_writing_underneath_does_not_slide_the_view_between_frames`
-`verified-by: bravebot_tui::render::the_scroller_says_more_has_arrived_below`
-`verified-by: bravebot_tui::render::the_scroller_says_a_turn_is_still_running`
-`verified-by: bravebot_tui::render::a_standing_search_says_a_turn_is_running_and_how_much_arrived`
-`verified-by: bravebot_tui::render::a_half_typed_search_says_a_turn_is_running_and_how_much_arrived`
-`verified-by: bravebot_tui::state::the_last_row_reached_from_the_scroller_includes_what_arrived`
+`verified-by: bravebot_tui::state::tests::what_arrives_while_the_scroller_is_open_does_not_move_the_view`
+`verified-by: bravebot_tui::state::tests::what_starts_without_a_press_leaves_an_open_scroller_where_its_reader_put_it`
+`verified-by: bravebot_tui::render::tests::a_turn_writing_underneath_does_not_slide_the_view_between_frames`
+`verified-by: bravebot_tui::render::tests::the_scroller_says_more_has_arrived_below`
+`verified-by: bravebot_tui::render::tests::the_scroller_says_a_turn_is_still_running`
+`verified-by: bravebot_tui::render::tests::a_standing_search_says_a_turn_is_running_and_how_much_arrived`
+`verified-by: bravebot_tui::render::tests::a_half_typed_search_says_a_turn_is_running_and_how_much_arrived`
+`verified-by: bravebot_tui::state::tests::the_last_row_reached_from_the_scroller_includes_what_arrived`
 
 <a id="SCROLL-9"></a>
 ### SCROLL-9: the scroller has the whole screen but one row
@@ -391,9 +396,9 @@ inviting a keystroke that would do nothing, and a caret blinking in it is the in
 opposite of what is true. What they cost is given to the transcript, which is the whole of what
 somebody opened a pager to look at.
 
-`verified-by: bravebot_tui::render::the_scroller_takes_the_whole_screen_but_its_own_footer`
-`verified-by: bravebot_tui::render::the_usual_hint_comes_back_when_the_scroller_closes`
-`verified-by: bravebot_tui::render::the_scroller_draws_nothing_offered_beneath_the_box`
+`verified-by: bravebot_tui::render::tests::the_scroller_takes_the_whole_screen_but_its_own_footer`
+`verified-by: bravebot_tui::render::tests::the_usual_hint_comes_back_when_the_scroller_closes`
+`verified-by: bravebot_tui::render::tests::the_scroller_draws_nothing_offered_beneath_the_box`
 
 <a id="SCROLL-10"></a>
 ### SCROLL-10: `x` expands the call the view is on past its glimpse, and collapses it again
@@ -420,28 +425,28 @@ session expand.
 left out. Without a key the rest is reachable only by rerunning the command or opening the file.
 
 `verified-by: bravebot_tui::app::tests::scroller::x_expands_the_call_the_view_is_on_and_a_second_press_collapses_it`
-`verified-by: bravebot_tui::render::the_expand_key_toggles_the_call_the_view_is_on`
-`verified-by: bravebot_tui::render::the_expand_key_does_nothing_where_a_call_has_no_more`
-`verified-by: bravebot_tui::render::an_expanded_result_shows_every_line_it_kept`
-`verified-by: bravebot_tui::render::an_expanded_result_says_how_many_lines_the_bound_cut`
-`verified-by: bravebot_tui::render::a_late_line_of_an_expanded_result_cannot_draw_its_own_escapes`
-`verified-by: bravebot_tui::render::an_expanded_write_shows_past_twelve_lines`
-`verified-by: bravebot_tui::render::a_transcript_at_rest_is_drawn_collapsed_after_the_scroller_closes`
-`verified-by: bravebot_tui::render::the_expand_key_leaves_a_call_below_the_screen_alone`
-`verified-by: bravebot_tui::render::the_expand_key_takes_the_topmost_of_several_calls_on_the_screen`
-`verified-by: bravebot_tui::render::the_expand_key_skips_a_call_scrolled_above_the_view`
-`verified-by: bravebot_tui::render::the_expand_key_expands_a_write_and_a_second_press_collapses_it`
-`verified-by: bravebot_tui::render::the_expand_key_does_nothing_on_a_call_with_only_a_quarantined_block`
-`verified-by: bravebot_tui::state::a_resumed_call_holds_no_result_and_the_expand_key_leaves_it_alone`
+`verified-by: bravebot_tui::render::tests::the_expand_key_toggles_the_call_the_view_is_on`
+`verified-by: bravebot_tui::render::tests::the_expand_key_does_nothing_where_a_call_has_no_more`
+`verified-by: bravebot_tui::render::tests::an_expanded_result_shows_every_line_it_kept`
+`verified-by: bravebot_tui::render::tests::an_expanded_result_says_how_many_lines_the_bound_cut`
+`verified-by: bravebot_tui::render::tests::a_late_line_of_an_expanded_result_cannot_draw_its_own_escapes`
+`verified-by: bravebot_tui::render::tests::an_expanded_write_shows_past_twelve_lines`
+`verified-by: bravebot_tui::render::tests::a_transcript_at_rest_is_drawn_collapsed_after_the_scroller_closes`
+`verified-by: bravebot_tui::render::tests::the_expand_key_leaves_a_call_below_the_screen_alone`
+`verified-by: bravebot_tui::render::tests::the_expand_key_takes_the_topmost_of_several_calls_on_the_screen`
+`verified-by: bravebot_tui::render::tests::the_expand_key_skips_a_call_scrolled_above_the_view`
+`verified-by: bravebot_tui::render::tests::the_expand_key_expands_a_write_and_a_second_press_collapses_it`
+`verified-by: bravebot_tui::render::tests::the_expand_key_does_nothing_on_a_call_with_only_a_quarantined_block`
+`verified-by: bravebot_tui::state::tests::a_resumed_call_holds_no_result_and_the_expand_key_leaves_it_alone`
 `verified-by: bravebot_agent::conversation::what_a_call_returned_is_not_recounted`
-`verified-by: bravebot_tui::state::expanding_does_nothing_while_a_delegate_is_watched`
-`verified-by: bravebot_tui::state::a_delegates_long_result_is_not_held_for_expansion`
-`verified-by: bravebot_tui::state::a_session_holds_a_bounded_number_of_lines_for_expansion`
-`verified-by: bravebot_tui::state::a_session_holds_twenty_thousand_lines_for_expansion_and_no_more`
+`verified-by: bravebot_tui::state::tests::expanding_does_nothing_while_a_delegate_is_watched`
+`verified-by: bravebot_tui::state::tests::a_delegates_long_result_is_not_held_for_expansion`
+`verified-by: bravebot_tui::state::tests::a_session_holds_a_bounded_number_of_lines_for_expansion`
+`verified-by: bravebot_tui::state::tests::a_session_holds_twenty_thousand_lines_for_expansion_and_no_more`
 `verified-by: bravebot_agent::turn::a_result_the_planner_read_is_glimpsed_under_its_call`
 `verified-by: bravebot_agent::turn::a_result_of_more_than_five_hundred_lines_is_kept_for_expansion_to_five_hundred`
 `verified-by: bravebot_agent::turn::a_command_that_printed_six_hundred_lines_is_kept_from_its_end_to_five_hundred`
-`verified-by: bravebot_tui::render::an_expanded_command_says_the_earlier_lines_it_cut_before_the_lines_it_kept`
+`verified-by: bravebot_tui::render::tests::an_expanded_command_says_the_earlier_lines_it_cut_before_the_lines_it_kept`
 
 ## Known costs
 

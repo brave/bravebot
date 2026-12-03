@@ -48,6 +48,14 @@ to pin a short list out of a service offering hundreds. A block that lists none 
 and [Which models are offered](openai-compatible.md#which-models-are-offered) says what the answer is
 filtered by.
 
+## Keeping a session on one cache
+
+Set `options.setCacheKey` to `true` and each request carries a `prompt_cache_key` and, because the
+request goes to `openrouter.ai`, a `session_id` of the same value. Both are the same for every request
+of a session and differ in the next session. Neither is sent where the setting is off, and a `baseURL`
+that is not `openrouter.ai` gets the `prompt_cache_key` alone. The `setCacheKey` option is described in
+[Reaching an OpenAI-compatible gateway](openai-compatible.md).
+
 ## Naming one
 
 Where one model is reachable through more than one service, put the gateway's id in front of the

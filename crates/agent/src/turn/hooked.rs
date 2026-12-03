@@ -2,6 +2,7 @@
 
 use bravebot_i18n::t;
 
+use crate::confirm::Confirmer;
 use crate::report::Reporter;
 use crate::workspace::Workspace;
 
@@ -27,6 +28,10 @@ pub struct Hooked<'a> {
 /// draw reads the turn's notices off the outcome, and a one-shot run whose hook never fired is
 /// exactly the case that needs telling.
 ///
+/// `cancel` is the turn's own, where a cancel stops this moment's hooks: one that is running is
+/// ended with every program it started, and none after it is begun. `None` for a moment a cancel
+/// does not reach, which runs to its bound.
+///
 /// Nothing here reads what a hook produced or changes what the turn does next. See
 /// [`crate::hooks`], which is where that argument lives.
 pub(super) fn fire_hooks<R: Reporter + ?Sized>(
@@ -35,17 +40,62 @@ pub(super) fn fire_hooks<R: Reporter + ?Sized>(
     tool: Option<&str>,
     workspace: &Workspace,
     reporter: &mut R,
+    cancel: Option<&bravebot_core::cancel::Cancel>,
 ) -> Vec<String> {
     firing_in(hooks, moment, tool, workspace, reporter, |watch| {
-        crate::hooks::fire_watched(
-            hooks,
-            moment,
-            tool,
-            workspace.root(),
-            crate::hooks::default_limit(moment),
-            watch,
-        )
+        let limit = crate::hooks::default_limit(moment);
+        match cancel {
+            Some(cancel) => crate::hooks::fire_watched_until(
+                hooks,
+                moment,
+                tool,
+                workspace.root(),
+                limit,
+                &|| cancel.is_cancelled(),
+                watch,
+            ),
+            None => crate::hooks::fire_watched(hooks, moment, tool, workspace.root(), limit, watch),
+        }
     })
+}
+
+/// Fire one of the turn's own moments, `turn-started` or `turn-finished`, and answer with what it
+/// said, then the sentence for each plugin found changed while its hooks were considered, which is
+/// named once in a session (PLUGIN-7).
+///
+/// The moment fires only where `own` is true, which is a turn a person asked for: a delegate's run
+/// is inside that turn and fires neither (HOOK-2). The stopped-plugin sentences are said either
+/// way. The person's hooks and the plugins' that may fire are joined here, so a change to how a
+/// turn's own moments fire is made in this one place.
+///
+/// `cancel` is [`fire_hooks`]'s: `Some` for a moment a cancel stops, `None` for one it does not.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the turn's two ends differ only in the moment and the cancel; the rest is the collaborators both use"
+)]
+pub(super) fn fire_turn_moment<C: Confirmer + ?Sized, R: Reporter + ?Sized>(
+    own: bool,
+    moment: bravebot_config::hooks::Moment,
+    hooks: &bravebot_config::hooks::Hooks,
+    plugin_hooks: &crate::plugin_hooks::PluginHooks,
+    answers: &crate::plugin_hooks::Answers,
+    confirmer: &mut C,
+    workspace: &Workspace,
+    reporter: &mut R,
+    cancel: Option<&bravebot_core::cancel::Cancel>,
+) -> Vec<String> {
+    let fired = match own {
+        true => fire_hooks(
+            &plugin_hooks.joined_with(hooks, moment, None, answers, confirmer),
+            moment,
+            None,
+            workspace,
+            reporter,
+            cancel,
+        ),
+        false => Vec::new(),
+    };
+    [fired, say_stopped_plugins(answers, reporter)].concat()
 }
 
 /// Run the hooks for the moment a checkout was written for a delegate, in that checkout, and
@@ -54,23 +104,29 @@ pub(super) fn fire_hooks<R: Reporter + ?Sized>(
 /// Nothing is fired for a workspace that is not a checkout. The hook is handed two directories
 /// (HOOK-5): the checkout's, which the driver made, and the working directory it was made from,
 /// which the person's session works in. Neither is read from anything a model or a file wrote.
+///
+/// `stop` reads true once the person has asked for the turn, or for this delegate alone, to stop.
+/// The setup that is running is ended with every program it started and none after it is begun,
+/// since the checkout it is for will not be used.
 pub(super) fn fire_checkout_made<R: Reporter + ?Sized>(
     hooks: &bravebot_config::hooks::Hooks,
     workspace: &Workspace,
     reporter: &mut R,
+    stop: crate::hooks::Stop<'_>,
 ) -> Vec<String> {
     let Some(checkout) = workspace.checkout() else {
         return Vec::new();
     };
     let moment = bravebot_config::hooks::Moment::CheckoutMade;
     firing_in(hooks, moment, None, workspace, reporter, |watch| {
-        crate::hooks::fire_checkout_made(
+        crate::hooks::fire_checkout_made_until(
             hooks,
             crate::hooks::Made {
                 checkout: checkout.path(),
                 working_directory: checkout.working_directory(),
             },
             crate::hooks::default_limit(moment),
+            Some(stop),
             watch,
         )
     })

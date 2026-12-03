@@ -146,6 +146,7 @@ mode-accept-edits = ⏵ modifications acceptées
 mode-plan = ⏸ mode plan
 mode-bypass = ⏵⏵ permissions contournées
 mode-auto = ⏵⏵ mode automatique
+mode-accept-runs = ⏵⏵ modifications et exécutions acceptées
 
 cli-options-heading = Options :
 cli-option-file = Inclure un fichier de l'espace de travail comme contexte (répétable)
@@ -483,6 +484,8 @@ doctor-ends-chatgpt-account =
     une connexion ChatGPT : émise par OpenAI pour le compte qui s'est connecté, et le jeton d'actualisation remplace le jeton d'accès sans rien demander à personne, de sorte que l'expiration du jeton d'accès met fin à cette copie et non à l'accès de ce programme ; on y met fin chez OpenAI en se déconnectant du compte ou en retirant l'accès de ce programme dans ses réglages, car `bravebot auth logout chatgpt` met fin à la garde de cette machine et laisse les jetons actifs là-bas
 doctor-ends-xai-account =
     une connexion xAI : émise par xAI pour le compte qui s'est connecté, et le jeton d'actualisation remplace le jeton d'accès sans rien demander à personne. Le jeton d'accès a été émis pour 21600 secondes, observé une fois, et ce que xAI répond à un jeton au-delà n'a pas été observé, donc son expiration est tenue pour mettre fin à cette copie et non à l'accès de ce programme. Le jeton d'actualisation prend fin quand xAI le révoque, ce que son point de révocation a fait une fois le 2026-10-26, un appel que ce programme ne fait pas, car `bravebot auth logout xai` met fin à la garde de cette machine et ne met fin à rien là-bas
+doctor-ends-google-account =
+    une connexion Google : émise par Google pour le compte qui s'est connecté, au moyen du client OAuth que cette personne a créé, et le jeton d'actualisation remplace le jeton d'accès sans rien demander à personne, de sorte que l'expiration du jeton d'accès met fin à cette copie et non à l'accès de ce programme ; on y met fin chez Google en retirant l'accès de ce programme sur la page des autorisations du compte Google, car `bravebot auth logout google` supprime le fichier enregistré sur cette machine et ne met fin à rien là-bas
 doctor-tier = niveau
 doctor-tier-delegated =
     délégué : rien n'est détenu ici, et quelque chose que ce programme ne peut usurper décide de chaque usage et peut le refuser
@@ -502,6 +505,8 @@ doctor-outlives-chatgpt-account =
     un jeton d'accès qu'OpenAI a déjà émis à partir du jeton d'actualisation : il a été refusé en quelques secondes après la révocation du jeton d'actualisation au point de révocation d'OpenAI (un compte, une révocation, un appel que ce programme ne fait pas), et on n'a pas observé si la déconnexion du compte ou le retrait de l'accès de ce programme dans ses paramètres y met fin
 doctor-outlives-xai-account =
     un jeton d'accès que xAI a déjà émis à partir du jeton d'actualisation : une requête faite juste après la révocation du jeton d'actualisation au point de révocation de xAI, un appel que ce programme ne fait pas, a été acceptée avec un jeton d'accès émis avant (un compte, une fois, le 2026-10-26), et on n'a pas observé combien de temps un tel jeton continue de fonctionner, donc il peut fonctionner jusqu'à son expiration
+doctor-outlives-google-account =
+    le jeton d'actualisation : il continue de fonctionner après la suppression du fichier enregistré sur cette machine, pour quiconque en détient une copie, jusqu'à ce que l'accès de ce programme soit retiré sur la page des autorisations du compte Google
 doctor-binding = liaison
 doctor-binding-sender-constrained =
     liée à l'émetteur de la requête : l'émetteur vérifie qui la présente, donc une copie prise sur cette machine ne sert à rien ailleurs
@@ -554,6 +559,12 @@ doctor-dropped-xai-account-no-bound-fixed-before-issue =
     porte { $gate }, { $answer } : aucune limite sur ce que la connexion peut faire n'est fixée avant son émission, car rien ici ne demande à xAI de la restreindre à cette exécution
 doctor-dropped-xai-account-renewable-without-authority =
     porte { $gate }, { $answer } : l'agent la renouvelle sans autre autorisation, car le jeton d'actualisation émis par xAI remplace le jeton d'accès sans rien demander à personne
+doctor-dropped-google-account-nothing-decides-each-use =
+    porte { $gate }, { $answer } : rien que l'agent ne puisse usurper ne décide de chaque usage, car ce programme présente lui-même le jeton d'accès à Google et rien n'est sollicité pour autoriser un usage
+doctor-dropped-google-account-no-bound-fixed-before-issue =
+    porte { $gate }, { $answer } : aucune limite sur ce que la connexion peut faire n'est fixée avant son émission, car rien ici ne demande à Google de la restreindre à cette exécution
+doctor-dropped-google-account-renewable-without-authority =
+    porte { $gate }, { $answer } : l'agent la renouvelle sans autre autorisation, car le jeton d'actualisation émis par Google remplace le jeton d'accès sans rien demander à personne
 # La connexion ChatGPT, montrée seulement là où il y en a une d'enregistrée. Une connexion illisible
 # est montrée sur la même ligne, avec la phrase qui nomme son remède. L'instant est celui où le jeton
 # d'accès expire, écrit sous la forme 2026-10-22T21:05:27Z, et c'est la seule partie du fichier
@@ -684,6 +695,9 @@ doctor-settings-ask-idle-ignored =
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
 doctor-settings-start-in-auto-ignored =
     permissions.startInAuto dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-slash-commands-ignored =
+    acp.slashCommands dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
 # Un nom de run.scrubEnv peut empêcher une restriction de s'appliquer à un programme autant qu'un
 # secret de lui parvenir : la liste d'une copie de travail n'est pas lue et ses noms ne retirent rien.
@@ -939,6 +953,7 @@ ceiling-stop-in-call = le modèle a atteint sa limite de sortie de { $tokens } j
 ceiling-stop-in-a-call = le modèle a atteint sa limite de sortie de { $tokens } jetons en écrivant un appel d'outil, qui n'a donc pas été fait ; il lui est demandé de faire le travail en plus petites parties
 ceiling-stop-thinking = le modèle a atteint sa limite de sortie de { $tokens } jetons en réfléchissant, avant d'avoir rien écrit ; il lui est redemandé
 ceiling-stop-silent = le modèle a atteint sa limite de sortie de { $tokens } jetons avant d'avoir rien écrit ; il lui est redemandé
+ceiling-stop-thinking-lower = le modèle a atteint sa limite de sortie de { $tokens } jetons en réfléchissant, avant d'avoir rien écrit ; il lui est redemandé avec l'effort { $lower } au lieu de { $level }, pour une requête
 fallback-model-in-use = { $from } a échoué ({ $category }) ; ce tour passe à { $to }
 # Pareil quand l'échec est celui du compte ChatGPT, qui est dit dans sa propre phrase.
 fallback-model-in-use-account = { $from } a échoué ({ $problem }) ; ce tour passe à { $to }
@@ -1056,10 +1071,75 @@ auth-way-import = Un service de modèle de Claude Code, opencode, Ollama, LM Stu
 auth-way-gateway = Une clé pour { $services } ou pour une passerelle nommée par un bloc provider des réglages, saisie ici et gardée par bravebot
 auth-way-chatgpt = Un compte ChatGPT Plus ou Pro, auquel se connecter dans un navigateur
 auth-way-xai = Un abonnement SuperGrok de xAI, auquel se connecter avec un code saisi sur n'importe quel appareil
+auth-way-google = Google, pour Gemini sur Vertex AI, auquel se connecter dans un navigateur avec un client OAuth qui vous appartient ou avec la CLI Google Cloud, et un projet nommé ici, sans clé d'API gardée par bravebot
 auth-gateway-held = une clé enregistrée pour { $ids }
 auth-gateway-held-unreadable = le fichier des clés de passerelle ne peut pas être lu
 auth-way-held = { $description } ({ $status })
 auth-signed-in = connecté
+auth-google-not-while-incognito =
+    une session incognito n'écrit rien sur le disque, et se connecter à Google enregistre le projet dans les réglages : lancez bravebot auth login google sans --incognito
+auth-google-managed =
+    { $path } nomme les passerelles pour tous les utilisateurs de cette machine et aucune n'est google-vertex, donc un projet enregistré dans vos réglages ne serait pas lu
+auth-google-needs-a-terminal =
+    le projet se tape dans un terminal, donc bravebot auth login google a besoin d'un terminal
+auth-google-not-installed =
+    la CLI Google Cloud (gcloud) est introuvable : installez-la depuis https://cloud.google.com/sdk/docs/install et relancez bravebot auth login google, ou utilisez une clé d'API Google avec bravebot auth login gateway google-vertex
+auth-google-project-question = Projet Google Cloud où l'API Vertex AI est activée, ou rien pour arrêter :
+auth-google-project-refused =
+    ce n'est pas un identifiant de projet Google Cloud : il contient des lettres, des chiffres, _, ., : et -, et commence par une lettre ou un chiffre ; la CLI Google Cloud n'a pas été lancée et rien n'a été enregistré
+auth-google-cannot-record =
+    le projet ne peut pas être enregistré, donc la CLI Google Cloud n'a pas été lancée : { $problem }
+auth-google-signed-in = connecté à Google avec la CLI Google Cloud
+auth-google-already-signed-in = la CLI Google Cloud fournit déjà un jeton d'accès, donc aucun navigateur n'a été ouvert
+auth-google-failed =
+    la connexion avec la CLI Google Cloud n'a pas abouti, donc rien n'a été enregistré ; relancez bravebot auth login google
+auth-google-recorded =
+    { $file } nomme désormais { $project } sous provider.google-vertex : les sessions lancées à partir de maintenant atteignent { $host } avec le jeton d'accès de la CLI Google Cloud et sans clé
+auth-google-already-recorded =
+    google-vertex est déjà configuré par un bloc provider ou une variable et prend le jeton d'accès de la CLI Google Cloud, donc rien n'a été enregistré et une session utilise le projet que cette configuration nomme
+auth-google-left =
+    google-vertex est déjà configuré par un bloc provider ou une variable, et pas pour prendre le jeton de la CLI Google Cloud, donc il a été laissé tel quel et une session utilise ce que cette configuration nomme
+auth-google-not-recorded =
+    la connexion a fonctionné, et aucune session ne l'utilise tant qu'un bloc provider ne nomme pas le projet : ajoutez { $entry } à { $file } ({ $problem })
+# Dit par bravebot auth login google lorsque le client OAuth de la personne est utilisé. Le client est saisi ici et
+# n'est jamais lu depuis un réglage, une variable ou un fichier.
+auth-google-client-question = Identifiant de client OAuth qui vous appartient (un client de type Desktop dans votre propre projet Google Cloud) :
+auth-google-client-held =
+    une connexion Google est enregistrée, faite avec le client OAuth { $id }, et le secret du client gardé avec elle reste
+auth-google-client-held-no-secret =
+    une connexion Google est enregistrée, faite avec le client OAuth { $id }, qui n'a pas de secret de client
+auth-google-client-keep-question = Identifiant de client OAuth à utiliser à la place (un client de type Desktop dans votre propre projet Google Cloud), ou rien pour vous reconnecter avec le client enregistré :
+auth-google-file-needs-client =
+    la connexion Google enregistrée ne peut pas être lue, donc les sessions n'utilisent pas la CLI Google Cloud tant qu'elle est là : relancez bravebot auth login google et saisissez un identifiant de client OAuth qui vous appartient, ou lancez bravebot auth logout google pour l'oublier
+auth-google-secret-question = Secret du client, ou rien si le client n'en a pas (non affiché pendant la saisie) :
+auth-google-secret-not-read = le secret du client n'a pas pu être lu depuis le terminal : { $error }
+auth-google-client-id-refused =
+    ce n'est pas un identifiant de client OAuth : c'est un seul mot d'au plus 256 caractères imprimables ; rien n'a été démarré et rien n'a été enregistré
+auth-google-client-secret-refused =
+    ce n'est pas un secret de client : c'est un seul mot d'au plus 256 caractères imprimables ; rien n'a été démarré et rien n'a été enregistré
+auth-google-no-client-no-cli =
+    aucun identifiant de client n'a été donné et la CLI Google Cloud (gcloud) est introuvable : se connecter avec bravebot demande un identifiant de client OAuth qui vous appartient, un client Desktop créé dans votre propre projet Google Cloud, ou la CLI Google Cloud depuis https://cloud.google.com/sdk/docs/install ; une clé d'API Google avec bravebot auth login gateway google-vertex est l'autre voie
+auth-google-open-this = Ouvrez cette adresse dans un navigateur pour vous connecter à Google :
+auth-google-own-signed-in = connecté à Google avec le client OAuth que vous avez donné ; le jeton d'accès expire le { $expires }. La connexion et le client sont enregistrés dans { $path }
+auth-google-own-already-recorded =
+    google-vertex est déjà configuré par un bloc provider ou une variable qui prend le jeton d'accès de la CLI Google Cloud, donc rien n'a été enregistré et une session utilise le projet que cette configuration nomme
+auth-google-own-failed-no-code =
+    le navigateur n'a renvoyé aucun code d'autorisation, donc la connexion s'est arrêtée et rien n'a été enregistré ; lancez bravebot auth login google pour réessayer
+auth-google-own-failed-exchange = la connexion n'a pas pu aboutir : { $reason } ; rien n'a été enregistré
+auth-google-own-failed-no-scope =
+    la connexion n'a pas autorisé le périmètre Vertex AI, donc rien n'a été enregistré ; lancez bravebot auth login google et autorisez-le
+auth-google-own-failed-no-refresh-token =
+    Google n'a renvoyé aucun jeton de renouvellement, donc la connexion ne pourrait pas être renouvelée et rien n'a été enregistré ; lancez bravebot auth login google pour réessayer
+auth-google-own-failed-clock =
+    l'horloge de cet ordinateur est réglée avant 1970, donc la connexion ne peut pas savoir quand le jeton d'accès expire et rien n'a été enregistré ; réglez l'horloge, puis lancez bravebot auth login google pour réessayer
+google-account-nowhere = il n'y a nulle part où garder une connexion Google : { $detail }
+google-account-unusable =
+    la connexion Google enregistrée n'a pas pu être lue : { $detail } ; lancez bravebot auth login google pour vous reconnecter, ou bravebot auth logout google pour l'oublier
+google-account-malformed =
+    la connexion Google enregistrée est inutilisable : { $defect } ; lancez bravebot auth login google pour vous reconnecter, ou bravebot auth logout google pour l'oublier
+google-account-unwritable = la connexion Google n'a pas pu être enregistrée : { $detail } ; rien n'a été modifié
+google-account-forgotten =
+    la connexion Google enregistrée et le client OAuth gardé avec elle ont été oubliés. Cela supprime la copie gardée ici et ne met fin à rien chez Google
 auth-which-way = Laquelle ? Tapez son numéro ou son nom, ou rien pour arrêter :
 auth-not-a-listed-way = { $answer } n'est pas l'une des façons listées
 auth-no-aws-account =
@@ -1109,6 +1189,13 @@ auth-gateways-heading = Services pour lesquels une clé peut être enregistrée 
 auth-gateways-heading-managed =
     Les passerelles que { $path } nomme pour tous les utilisateurs de cette machine, qui sont les seules pour lesquelles une clé peut être enregistrée :
 auth-gateway-key-stored = une clé enregistrée
+auth-service-google-vertex = Gemini sur Google Vertex AI
+auth-vertex-project-question = Projet Google Cloud à utiliser, ou rien pour le mode express, qui n'a besoin que d'une clé :
+auth-vertex-location-question = Emplacement, par exemple us-central1, ou rien pour global :
+auth-vertex-project-refused =
+    ce n'est pas un identifiant de projet Google Cloud : il contient des lettres, des chiffres, _, ., : et -, et commence par une lettre ou un chiffre ; rien n'a été enregistré
+auth-vertex-location-refused =
+    ce n'est pas un emplacement : il contient des minuscules, des chiffres et - ; rien n'a été enregistré
 auth-which-gateway = Laquelle ? Tapez son numéro ou son identifiant, ou rien pour arrêter :
 auth-not-a-listed-gateway = { $answer } n'est pas l'une des passerelles listées
 auth-gateway-key-held = Une clé est déjà enregistrée pour { $id }.
@@ -1123,6 +1210,8 @@ auth-gateway-stored =
     la clé pour { $id } est enregistrée dans { $path }, et les sessions démarrées à partir de maintenant l'envoient à { $host }
 auth-gateway-recorded =
     { $file } nomme désormais { $id } sous provider : les sessions démarrées à partir de maintenant envoient la clé enregistrée pour lui à { $host }
+auth-gateway-stored-from-environment =
+    la clé pour { $id } est enregistrée dans { $path }. Aucun bloc provider ne nomme { $id } ; l'environnement le configure, et une session lit { $variable } avant la clé enregistrée, donc elle envoie la clé enregistrée à { $host } seulement tant que { $variable } n'est pas exportée et que { $project } ou le bloc env des réglages nomme le service
 auth-gateway-stored-and-recorded =
     la clé pour { $id } est enregistrée dans { $path }, et { $file } nomme désormais { $id } sous provider : les sessions démarrées à partir de maintenant l'envoient à { $host }
 auth-gateway-cannot-record =
@@ -1151,7 +1240,23 @@ auth-status-not-all-usable = une connexion demandée n'est pas utilisable
 auth-status-brave-held = une clé premium est enregistrée et n'est envoyée qu'au service premium de Brave
 auth-status-brave-none = aucune clé premium n'est enregistrée ; lancez bravebot auth login brave
 auth-status-brave-nowhere = cette machine n'a nulle part où garder une clé, donc aucune n'est enregistrée
-auth-status-import = bravebot auth login import écrit des réglages et ne garde aucune connexion, donc il n'y a rien à demander : nommez brave, bedrock, gateway, chatgpt ou xai
+auth-logout-google-removed =
+    { $file } ne nomme plus de projet google-vertex, donc les sessions n'utilisent plus le jeton d'accès de la CLI Google Cloud ; la connexion de la CLI fonctionne encore tant qu'elle n'est pas terminée avec gcloud auth application-default revoke
+auth-logout-google-nothing =
+    aucun bloc google-vertex enregistré par bravebot auth login google n'est là, donc rien n'a été retiré ; la connexion de la CLI Google Cloud n'est pas terminée ici, et gcloud auth application-default revoke la termine
+auth-logout-google-not-ours =
+    le bloc google-vertex de { $file } n'est pas celui qu'écrit bravebot auth login google, il a donc été laissé tel quel ; la connexion de la CLI Google Cloud n'est pas terminée ici, et gcloud auth application-default revoke la termine
+auth-logout-google-key-stored =
+    une clé est enregistrée pour google-vertex et le bloc est l'endroit où une session l'envoie, donc le bloc a été laissé tel quel ; bravebot auth logout gateway google-vertex oublie la clé
+auth-logout-google-revoke-question =
+    Terminer aussi la connexion de la CLI Google Cloud ? Tous les programmes de cette machine qui utilisent ses identifiants par défaut de l'application cessent de fonctionner tant que gcloud auth application-default login n'est pas relancé.
+auth-logout-google-revoked =
+    les identifiants par défaut de l'application de la CLI Google Cloud ont été révoqués ; bravebot auth login google permet de se reconnecter
+auth-logout-google-revoke-declined =
+    la connexion de la CLI Google Cloud a été laissée en place
+auth-logout-google-revoke-failed =
+    gcloud auth application-default revoke n'a pas abouti, donc la connexion de la CLI Google Cloud peut encore être en place ; lancez bravebot auth status google pour vérifier
+auth-status-import = bravebot auth login import écrit des réglages et ne garde aucune connexion, donc il n'y a rien à demander : nommez brave, bedrock, gateway, chatgpt, xai ou google
 auth-status-gateway-none = aucune clé de passerelle n'est enregistrée ; lancez bravebot auth login gateway
 auth-status-gateway-none-stored = aucune clé n'est enregistrée pour { $id } ; lancez bravebot auth login gateway { $id }
 auth-status-gateway-unrecorded =
@@ -1178,6 +1283,11 @@ auth-status-bedrock-lapsed = la session AWS a expiré : lancez `bravebot auth lo
 auth-status-bedrock-no-profile = l'AWS CLI n'a aucun profil de ce nom : nommez-en un qu'elle connaît dans les réglages
 auth-status-bedrock-no-cli = l'AWS CLI n'est pas installée, et les identifiants Bedrock viennent d'elle
 auth-status-bedrock-undecodable = l'AWS CLI a répondu par quelque chose qui n'est pas un identifiant
+auth-status-google-good = la CLI Google Cloud donne un jeton d'accès, qu'une session envoie à l'hôte Vertex AI du projet que google-vertex nomme et à aucun autre hôte
+auth-status-google-no-project = aucun bloc google-vertex ne nomme de projet auquel la CLI Google Cloud puisse se connecter ; lancez bravebot auth login google
+auth-status-google-lapsed = la CLI Google Cloud ne donne aucun jeton d'accès ; lancez bravebot auth login google
+auth-status-google-no-cli = la CLI Google Cloud (gcloud) n'est pas installée, et le jeton d'accès du projet vient d'elle
+auth-status-google-timed-out = la CLI Google Cloud n'a pas répondu à temps
 chatgpt-not-while-incognito = se connecter enregistre un jeton sur le disque, ce qu'une session incognito ne fera pas
 chatgpt-needs-a-terminal =
     se connecter à ChatGPT affiche une adresse à ouvrir et attend le navigateur, donc bravebot auth login chatgpt a besoin d'un terminal sur la sortie d'erreur standard
@@ -1280,6 +1390,9 @@ xai-needs-a-terminal =
 xai-name-is-a-gateway =
     un bloc provider nommé xai est une passerelle, et un même nom ne peut pas choisir deux services : renommez le bloc, puis relancez bravebot auth login xai
 xai-held-unusable = une connexion enregistrée ne peut pas être lue
+# Dit sur la ligne Google de la liste lorsque google-account.json ne peut pas être lu, ce dont un tour ne se
+# rabat pas sur la CLI Google Cloud.
+google-held-unusable = une connexion enregistrée ne peut pas être lue
 xai-open-this = Ouvrez cette adresse sur n'importe quel appareil pour vous connecter à xAI :
 xai-enter-code = Le code à saisir, si la page en demande un : { $code }
 xai-waiting =
@@ -1409,6 +1522,14 @@ mcp-dir-not-text = { $path } ne peut pas être écrit dans mcp.json, qui contien
 mcp-dir-in-a-repository =
     { $path } est dans le dépôt git { $repository }, et un serveur peut écrire dans son répertoire,
     où git trouve des commandes à exécuter : donnez-lui un répertoire hors de tout dépôt
+# Le répertoire déclaré pour un serveur est jugé là où il mène, et c'est là que le serveur démarre.
+servers-directory-not-found = { $path } n'est pas un répertoire qui existe maintenant
+servers-directory-linked =
+    { $path } mène à { $resolved }, et un serveur reçoit l'endroit lui-même : déclarez plutôt { $resolved }
+servers-directory-credentials =
+    { $path } est dans { $location }, où des identifiants sont conservés, et un serveur peut écrire dans son répertoire : donnez-lui un répertoire ailleurs
+servers-directory-moved =
+    { $path } n'est pas le répertoire qu'il était lors de la vérification : un lien a peut-être été mis à sa place
 mcp-not-added = { $alias } n'a pas été déclaré : { $problem }
 mcp-not-declared = aucun serveur MCP n'est déclaré sous le nom { $alias }
 mcp-problem-alias =
@@ -1645,6 +1766,59 @@ delegate-rounds-narration = { $rounds ->
     [one] cela fait { $rounds } tour d'appels d'outils sans reponse, ce tour doit donc conclure avec ce qu'il a
    *[other] cela fait { $rounds } tours d'appels d'outils sans reponse, ce tour doit donc conclure avec ce qu'il a
     }
+
+delegate-unfinished = le delegue n'a pas pu terminer
+delegate-unfinished-why = le delegue n'a pas pu terminer ({ $why })
+delegate-unfinished-why-cause = le delegue n'a pas pu terminer ({ $why } : { $cause })
+delegate-stopped = le delegue a ete arrete
+
+delegate-cause-connection = la connexion a echoue
+delegate-cause-begin = la reponse n'a pas commence
+delegate-cause-idle-gap = la reponse s'est tue
+
+delegate-unfinished-at-limit = { $rounds ->
+    [one] { $note }, apres avoir atteint sa limite de { $rounds } tour
+   *[other] { $note }, apres avoir atteint sa limite de { $rounds } tours
+    }
+
+delegate-answered-stopped = { $rounds ->
+    [one] vous avez arrete un delegue { $kind } apres { $rounds } tour et il a repondu avec ce qu'il avait
+   *[other] vous avez arrete un delegue { $kind } apres { $rounds } tours et il a repondu avec ce qu'il avait
+    }
+delegate-answered-at-limit = { $rounds ->
+    [one] un delegue { $kind } a atteint sa limite de { $rounds } tour et a repondu avec ce qu'il avait, il n'a donc peut-etre pas termine
+   *[other] un delegue { $kind } a atteint sa limite de { $rounds } tours et a repondu avec ce qu'il avait, il n'a donc peut-etre pas termine
+    }
+delegate-answered = { $rounds ->
+    [one] un delegue { $kind } a repondu apres { $rounds } tour
+   *[other] un delegue { $kind } a repondu apres { $rounds } tours
+    }
+
+delegate-budget-answered = il a depense son budget de { $budget } jetons, il n'a donc peut-etre pas termine
+delegate-budget-spent = apres avoir depense son budget de { $budget } jetons
+
+delegate-work = il a lance { $commands } et fait { $writes } { $place }
+delegate-work-commands = { $count ->
+    [one] { $count } commande
+   *[other] { $count } commandes
+    }
+delegate-work-writes = { $count ->
+    [one] { $count } ecriture
+   *[other] { $count } ecritures
+    }
+delegate-work-in-checkout = dans sa propre copie de travail
+delegate-work-in-project = dans le projet
+delegate-work-and-session = { $work } et { $session } dans le repertoire de la session
+
+delegate-checkout-removed-mark = sa copie de travail a ete supprimee
+delegate-checkout-kept-mark = sa copie de travail { $id } a ete gardee
+delegate-checkout-kept-size-mark = sa copie de travail { $id } a ete gardee, elle occupe { $size } sur le disque
+delegate-checkout-kept-size-partial-mark =
+    sa copie de travail { $id } a ete gardee, elle occupe au moins { $size } sur le disque
+delegate-checkout-stuck-mark = sa copie de travail n'a pas pu etre supprimee
+
+delegate-note-comma = { $note }, { $clause }
+delegate-note-semicolon = { $note } ; { $clause }
 
 ## The tools an MCP server offers, read by the person before any of them is offered to the model
 
@@ -2108,6 +2282,8 @@ run-confined-machine-git = il peut lire cette machine sauf les endroits qui cont
 run-carries-known-hosts = { $program } ajoute aussi à vos hôtes ssh connus et peut atteindre votre agent ssh
 run-carries-toolchain = { $program } atteint aussi l'installation et le cache de la chaîne d'outils { $toolchain }
 run-carries-loopback = { $program } peut aussi écouter sur des ports de cette machine et s'y connecter
+run-carries-loopback-listen = { $program } peut aussi écouter sur des ports de cette machine
+run-carries-loopback-nothing = { $program } n'obtient rien de plus avec cette demande sur cette plateforme
 run-carries-ssh-key = le planificateur demande que vous choisissiez de nouveau la clé ssh que { $program } propose en premier, si plusieurs peuvent l'être, et rien de plus n'est prêté
 run-carries-remote = { $program } lit aussi vos identifiants git et gh, votre configuration ssh et vos clés publiques, jamais une clé privée, et ajoute à vos hôtes ssh connus
 run-carries-aws = { $program } lit aussi vos identifiants aws dans ~/.aws
@@ -2209,8 +2385,11 @@ run-remember-every-session =
 # l'enregistrement. Le nom sous la première ligne est la portée en mots, et les deux lignes suivantes
 # disent ce qu'elle couvre et ce qui reste fixe.
 run-remember-scope-explained = s : ne plus rien demander pour cela, dans ce répertoire, à partir de maintenant :
-run-remember-scope-read-covers = elle couvre l'affichage d'une pull request ou d'une issue et la lecture du diff et des vérifications d'une pull request, avec n'importe quel numéro
-run-remember-scope-read-fixed = tout le reste est toujours demandé : un autre dépôt, une autre option, et tout ce qui écrit
+run-remember-scope-read-covers = elle couvre l'affichage et la liste des pull requests et des issues, la lecture du diff, des vérifications, des fichiers, des revues, des commentaires et des fils de revue d'une pull request et des commentaires d'une issue, avec n'importe quel numéro, et les options --json, --limit, --state, --comments, --label et --author dans n'importe quel ordre ; un nom donné à --label ou --author n'est plus couvert dès que le modèle a lu quoi que ce soit de privé
+run-remember-scope-runs-covers = elle couvre la liste des exécutions de workflow, des versions et des étiquettes du dépôt, et l'affichage d'une exécution et du journal de ses étapes en échec, avec les options --json, --limit, --status et --branch dans n'importe quel ordre ; un nom donné à --branch n'est plus couvert dès que le modèle a lu quoi que ce soit de privé
+run-remember-scope-triage-covers = elle couvre la fermeture et la réouverture d'une pull request ou d'une issue, avec n'importe quel numéro
+run-remember-scope-read-fixed = tout le reste est toujours demandé : un autre dépôt, toute autre option comme --jq, --search ou --web, et tout ce qui écrit
+run-remember-scope-triage-fixed = tout le reste est toujours demandé : un autre dépôt, toute autre option, les commentaires, les revues, les modifications et les fusions
 run-remember-scope-one-entry = elle est enregistrée comme une seule entrée dans le même fichier, et supprimer cette ligne reprend tout
 run-pattern-varies =
     ces arguments diffèrent de ceux qui vous ont déjà été soumis : aucune touche ici n'arrête la question
@@ -2224,6 +2403,8 @@ run-yes = l'exécuter
 run-always = toujours pour cette session
 run-remember = s'en souvenir
 run-remember-scope-read-pull-requests-and-issues = lire les pull requests et les issues de { $repository }
+run-remember-scope-read-runs-and-releases = lire les exécutions et les versions de { $repository }
+run-remember-scope-triage-pull-requests-and-issues = fermer et rouvrir les pull requests et les issues de { $repository }
 run-no = ne pas l'exécuter
 run-unseen =
     { $count ->
@@ -2604,14 +2785,15 @@ status-time-inference = sur le modèle
 status-time-tools = exécution des outils
 status-time-stalled = en attente de vous
 status-time-file-wait = en attente d'accès aux fichiers
-status-time-overhead = non attribué
+# Le français sépare le nombre du signe pour cent.
+status-time-overhead = non attribué, { $percent } % du temps
 status-cache = Cache du prompt, dernier tour
 status-cache-read = servi depuis le cache
 status-cache-written = écrit dans le cache pour le tour suivant
 status-cache-lifetime = durée demandée au service
 status-cache-lifetime-five-minutes = 5 minutes
 status-cache-lifetime-one-hour = 1 heure
-status-cache-lifetime-service-default = aucune, celle du service
+status-cache-lifetime-service-default = 1 heure pour les outils et le prompt système, celle du service pour la conversation
 status-cache-given-up = désactivé pour ce modèle, qui l'a refusé
 hint-cache-hit-rate = cache { $rate } %
 status-trust = Confiance
@@ -2627,6 +2809,8 @@ status-trusted-commands = Commandes fiables
 status-trusted-commands-note = exécutées sans rien demander, et leur sortie est fiable
 status-command-in = dans { $directory }
 scope-read-pull-requests-and-issues = Lire les pull requests et les issues de { $repository }
+scope-read-runs-and-releases = Lire les exécutions et les versions de { $repository }
+scope-triage-pull-requests-and-issues = Fermer et rouvrir les pull requests et les issues de { $repository }
 status-remembered = Lignes mémorisées
 status-remembered-note =
     exécutées sans rien demander dans ce répertoire, et leur sortie reste en quarantaine
@@ -2740,6 +2924,7 @@ turn-cancelled = tour { $turn } annulé
 ## Reprendre une session qui tournait ailleurs, ou sur autre chose
 
 session-reopen-failed = impossible de rouvrir { $directory } : { $problem }
+session-reopen-not-the-recorded-directory = ce nom ne mène plus au répertoire que cette session avait ajouté, il n'a donc pas été ouvert
 session-checkout-not-restored =
     { $count ->
         [one] le checkout { $ids } était gardé par cette session mais n'est plus où il a été créé, il n'est donc pas listé
@@ -3002,6 +3187,8 @@ home-skills-reached-through-the-workspace =
 # Le ~/.bravebot/AGENTS.md de la personne quand il n'a pas été lu, parce que le chemin vers le fichier passe
 # par le répertoire de travail ou un répertoire ouvert à côté, où un tour peut écrire.
 home-agents-file-reached-through-the-workspace = ~/.bravebot/AGENTS.md n'a pas été lu : le chemin vers ce fichier passe par un répertoire où cette session peut écrire
+# Le même fichier quand le répertoire de travail est le répertoire personnel de la personne. La cause et le remède sont ceux de delegate-memory-in-home.
+home-agents-file-in-working-directory = ~/.bravebot/AGENTS.md n'a pas été lu parce que le répertoire de travail de cette session est votre répertoire personnel. Lancez bravebot dans un répertoire de projet pour qu'il soit lu
 # Les règles de la personne pour ce projet quand elles n'ont pas été lues, pour la même raison.
 project-rules-reached-through-the-workspace = Les règles conservées dans ~/.bravebot pour ce projet n'ont pas été lues : le chemin vers elles passe par un répertoire où cette session peut écrire
 # Les règles de la personne pour ce projet quand le fichier existe et n'a pas pu être lu.
@@ -3193,8 +3380,11 @@ session-cd-needs-a-path = /cd demande un répertoire, comme /cd ~/projets/autre
 session-directory-changed = travail désormais dans { $directory }, et approuvé pour cette session
 # Le mode où se trouvait la personne, retiré par une couche de réglages du répertoire où elle est allée.
 session-bypass-made-unreachable = permissions.bypassUnreachable est défini ici : le contournement est désactivé et la session demande de nouveau
+# Dit quand /sandbox a quitté off alors que la session acceptait les exécutions, qui ne répond qu'aux lignes que le bac à sable ne confine pas.
+session-accept-runs-left-for-the-sandbox = les programmes sont de nouveau confinés : la session n'accepte plus les exécutions et demande de nouveau
 session-bg-auto = /bg est refusé en mode automatique, car une session que personne ne regarde n'a personne à qui poser la question lorsque le classificateur ne l'autorise pas. Passez d'abord dans un autre mode, ou utilisez une exécution unique.
 session-bg-bypass = /bg est refusé en contournement, car une session que personne ne surveille ne tourne pas dans un mode qui répond à toutes les questions. Changez de mode d'abord, ou utilisez une exécution ponctuelle.
+session-bg-accept-runs = /bg est refusé quand les exécutions sont acceptées, car personne ne verrait les commandes qu'une session que personne ne surveille a lancées sans demander. Changez de mode d'abord, ou utilisez une exécution ponctuelle.
 session-bg-option-lost = /bg est refusé, car cette session a été démarrée avec { $flag }, que la session en arrière-plan ne reçoit pas. Démarrez une session sans cette option pour utiliser /bg.
 session-bg-sandbox-moved = /bg est refusé, car /sandbox a placé cette session en mode { $mode }, et une session en arrière-plan démarre en mode { $settled }. Lancez /sandbox { $settled } d'abord pour utiliser /bg.
 session-bg-keeps-nothing-running = /bg est refusé tant qu'une boucle, un objectif ou une surveillance est en cours, car la session en arrière-plan ne l'exécuterait pas. Arrêtez-le d'abord.
@@ -3342,6 +3532,9 @@ crash-reports-notice =
     votre système d'exploitation et la ligne du code source de bravebot qui a échoué, jamais vos
     invites, vos fichiers ni vos clés. Pour l'éviter, lancez /crash-reports off, mettez crashReports
     à false dans votre fichier de réglages, ou définissez BRAVEBOT_CRASH_REPORTS=0.
+acp-command-compact = raccourcit la conversation
+acp-command-compact-hint = ce qu'il faut garder en priorité (facultatif)
+acp-command-status = affiche l'état de la session
 usage-ping-notice =
     une fois par jour, bravebot envoie à Brave un signal d'utilisation anonyme : la version, votre
     système d'exploitation, la façon dont bravebot a été installé, l'interface et le type de service
@@ -3406,11 +3599,12 @@ failure-transport = la requête n'est pas passée
 failure-incomplete = la réponse s'est arrêtée avant la fin
 failure-undecodable = la réponse n'a pas pu être lue
 failure-unrecognised = le service a répondu par un échec que cette version ne reconnaît pas
-failure-too-long = le modèle a atteint sa limite de sortie
-failure-too-long-at = le modèle a atteint sa limite de sortie de { $tokens } jetons, que BRAVEBOT_OUTPUT_BUDGET relève
-failure-too-long-in-call = le modèle a atteint sa limite de sortie de { $tokens } jetons, que BRAVEBOT_OUTPUT_BUDGET relève, au milieu d'un appel à { $tool }, qui n'a donc pas été fait
-failure-too-long-in-a-call = le modèle a atteint sa limite de sortie de { $tokens } jetons, que BRAVEBOT_OUTPUT_BUDGET relève, au milieu d'un appel d'outil, qui n'a donc pas été fait
-failure-too-long-thinking = le modèle a atteint sa limite de sortie de { $tokens } jetons, que BRAVEBOT_OUTPUT_BUDGET relève, alors qu'il réfléchissait encore
+failure-too-long = le modèle a atteint sa limite de sortie, que `BRAVEBOT_OUTPUT_BUDGET` relève ; la limite porte sur une seule réponse et non sur la fenêtre de contexte, donc la compaction ne la change pas
+failure-too-long-at = le modèle a atteint sa limite de sortie de { $tokens } jetons, que `BRAVEBOT_OUTPUT_BUDGET` relève ; la limite porte sur une seule réponse et non sur la fenêtre de contexte, donc la compaction ne la change pas
+failure-too-long-in-call = le modèle a atteint sa limite de sortie de { $tokens } jetons, que `BRAVEBOT_OUTPUT_BUDGET` relève, au milieu d'un appel à { $tool }, qui n'a donc pas été fait ; la limite porte sur une seule réponse et non sur la fenêtre de contexte, donc la compaction ne la change pas
+failure-too-long-in-a-call = le modèle a atteint sa limite de sortie de { $tokens } jetons, que `BRAVEBOT_OUTPUT_BUDGET` relève, au milieu d'un appel d'outil, qui n'a donc pas été fait ; la limite porte sur une seule réponse et non sur la fenêtre de contexte, donc la compaction ne la change pas
+failure-too-long-thinking = le modèle a atteint sa limite de sortie de { $tokens } jetons, que `BRAVEBOT_OUTPUT_BUDGET` relève, alors qu'il réfléchissait encore ; la limite porte sur une seule réponse et non sur la fenêtre de contexte, donc la compaction ne la change pas
+failure-too-long-next = Demandez le travail en plus petites parties, ou relevez la limite dans le bloc env de ~/.bravebot/settings.json
 failure-unconfigured = rien ici n'était configuré pour envoyer la requête
 failure-blocked = un contrôle local a refusé de laisser sortir la requête
 failure-workspace = l'espace de travail n'a pas pu être utilisé
@@ -3418,6 +3612,7 @@ failure-internal = un problème est survenu ici
 failure-with-status = { $what } (HTTP { $status })
 failure-with-attempts = { $what }, après { $attempts } tentatives
 failure-with-next = { $what }. { $next }
+failure-with-next-in-one = { $what } ; { $next }
 failure-unauthorized-next = Lancez `bravebot auth status` pour voir la connexion ou la clé utilisée, et `bravebot doctor` pour voir le point d'accès
 failure-premium-key-next = Lancez `bravebot auth login brave` pour remplacer la clé premium, ou `bravebot auth logout brave` pour envoyer les requêtes au point d'accès gratuit à la place. `bravebot auth status` montre la clé utilisée
 # Dit en dernier après une limite de débit. La première phrase est pour une requête vers une entrée
@@ -3544,6 +3739,9 @@ desktop-accounts-not-checked = Non vérifié.
 desktop-accounts-not-removed = La connexion n'a pas pu être retirée de cet ordinateur.
 desktop-accounts-sign-in-nowhere = Rien ne peut être enregistré sur cet ordinateur, donc la connexion n'a pas commencé.
 desktop-accounts-sign-in-misconfigured = Les réglages n'ont pas pu être lus, donc la connexion n'a pas commencé.
+plugin-manage-not-writable = Les plugins ne peuvent pas être modifiés tant que rien n'est enregistré
+desktop-plugin-add-not-absolute = Rien n'a été installé depuis { $path } : choisissez le dossier du plugin, ou saisissez son chemin complet
+desktop-plugin-job-running = Un plugin est déjà en cours d'ajout ou de mise à jour
 desktop-accounts-sign-in-chatgpt-is-a-gateway = Une passerelle des réglages s'appelle chatgpt, donc le compte ChatGPT ne peut pas aussi être connecté.
 desktop-accounts-sign-in-xai-is-a-gateway = Une passerelle des réglages s'appelle xai, donc le compte xAI ne peut pas aussi être connecté.
 desktop-accounts-sign-in-stored = Une connexion est déjà enregistrée, donc elle a été laissée telle quelle.
@@ -3573,6 +3771,7 @@ desktop-accounts-key-brave-unreadable = La clé premium enregistrée n'a pas pu 
 desktop-accounts-key-misconfigured = Les réglages n'ont pas pu être lus, donc aucune clé ne peut être enregistrée.
 desktop-accounts-key-not-offered = Ces réglages ne proposent aucune passerelle de ce nom pour laquelle enregistrer une clé.
 desktop-accounts-key-cannot-record = Une clé pour ce service n'est envoyée qu'une fois que vos réglages le nomment, et ils ne peuvent pas être modifiés pour le nommer, donc aucune clé n'a été demandée.
+desktop-accounts-key-needs-project = Une clé pour Google Vertex AI est enregistrée avec le projet et l'emplacement avec lesquels elle sert, que cette fenêtre ne demande pas. Exécutez bravebot auth login gateway google-vertex dans un terminal ; aucune clé n'a donc été demandée.
 desktop-accounts-key-empty = Aucune clé n'a été saisie, donc rien n'a été enregistré.
 desktop-accounts-key-stored-already = Une clé est déjà enregistrée, donc elle a été laissée telle quelle.
 desktop-accounts-key-not-stored = La clé n'a pas pu être enregistrée sur cet ordinateur.
@@ -3704,6 +3903,58 @@ goal-replaces-loop =
     la boucle qui tournait a été arrêtée : une session ne travaille qu'à une chose à la fois
 
 
+## Ce que la fenêtre de bureau dit de /goal
+
+desktop-goal-set =
+    Objectif : { $condition }. Rien ne démarre tant que vous n'avez pas envoyé quelque chose.
+    Ensuite chaque tour est jugé par rapport à lui, et /goal clear le retire.
+desktop-goal-replaced = L'objectif qui était fixé a été remplacé.
+desktop-goal-replaces-watches =
+    Les surveillances en cours ont été arrêtées, car une discussion ne travaille qu'à une chose à
+    la fois.
+desktop-goal-replaces-loops =
+    Toutes les boucles en cours ont été arrêtées, car une discussion ne travaille qu'à une chose à
+    la fois.
+desktop-loop-replaces-goal =
+    L'objectif qui était fixé a été retiré, car une discussion ne travaille qu'à une chose à la
+    fois.
+desktop-goal-cleared = L'objectif est retiré.
+desktop-goal-paused =
+    L'objectif est suspendu. Les tours ne sont pas jugés par rapport à lui avant /goal resume, et
+    /goal clear le retire toujours.
+desktop-goal-already-paused = L'objectif est déjà suspendu. /goal resume le réarme.
+desktop-goal-resumed = L'objectif est repris. Le prochain tour est de nouveau jugé par rapport à lui.
+desktop-goal-not-paused = L'objectif n'est pas suspendu.
+desktop-goal-none =
+    Aucun objectif n'est fixé. /goal <condition> en fixe un, comme /goal cargo test se termine
+    avec le code 0, et /goal clear le retire.
+desktop-goal-active = Objectif : { $condition }
+desktop-goal-last-check = La dernière vérification a dit : { $reason }
+desktop-goal-usage =
+    Il a duré { $elapsed } et la discussion a dépensé { $tokens } depuis qu'il a été fixé.
+desktop-goal-never-checked = Rien n'a encore été jugé par rapport à lui.
+desktop-goal-not-met = L'objectif n'est pas encore atteint : { $reason }
+desktop-goal-not-met-unsaid =
+    L'objectif n'est pas encore atteint, et la vérification n'a pas dit ce qui manque.
+desktop-goal-met = L'objectif est atteint : { $reason }
+desktop-goal-met-unsaid = L'objectif est atteint.
+desktop-goal-impossible = L'objectif ne peut pas être atteint, il est donc retiré : { $reason }
+desktop-goal-unreadable =
+    La vérification n'a pas répondu par un verdict : il n'y a donc rien sur quoi agir et
+    l'objectif est retiré.
+desktop-goal-quarantined =
+    Cette discussion a rencontré du contenu non fiable. Un verdict à son sujet n'est donc pas
+    quelque chose sur quoi ce programme a le droit d'agir, et l'objectif est retiré.
+desktop-goal-spent =
+    L'objectif a renvoyé le travail { $rounds } fois sans être atteint, et s'est arrêté plutôt que
+    de continuer.
+desktop-goal-stalled =
+    L'objectif a renvoyé le travail sans qu'un tour appelle un outil, et a cessé de le renvoyer.
+    Il reste défini, et votre prochain message sera jugé par rapport à lui.
+desktop-goal-failed = L'objectif n'a pas pu être vérifié ({ $problem }), il est donc retiré.
+desktop-goal-ended-unexpectedly = La vérification de l'objectif s'est terminée de façon inattendue.
+
+
 ## Être averti quand un fichier change
 
 watch-armed =
@@ -3814,6 +4065,7 @@ checkouts-worked-from =
     la copie de travail { $id } dans { $path } est gardée, car le répertoire de travail ou un répertoire ajouté avec /add-dir s'y trouve
 checkouts-kept = la copie de travail { $id } est gardée
 memory-none = aucune définition chargée ici ne garde de mémoire
+memory-left-in-home = Définitions qui ne gardent aucune mémoire parce que le répertoire de travail de cette session est votre répertoire personnel, ou est ~/.bravebot ou se trouve dedans : { $names }. Lancez bravebot dans un répertoire de projet pour leur en donner une
 memory-withheld = { $name } : { $path }, retenue, car la carte ne fait pas confiance à ce chemin
 memory-withheld-recorded =
     { $name } : { $path }, retenue, car une écriture a laissé ce chemin non fiable et le registre en garde encore le chemin
@@ -4147,7 +4399,10 @@ delegate-memory-not-kept =
 delegate-memory-not-a-slug =
     { $definition } ne garde aucune mémoire : une définition qui en garde une doit avoir un nom fait de lettres minuscules et de chiffres, en suites reliées par des tirets simples, de 64 caractères au plus
 delegate-memory-in-home =
-    { $definition } ne garde aucune mémoire ici : dans ce répertoire, sa mémoire serait dans ~/.bravebot, qu'aucune écriture ne peut laisser non fiable
+    { $count ->
+        [one] 1 définition d'agent ne garde aucune mémoire parce que le répertoire de travail de cette session est votre répertoire personnel, ou est ~/.bravebot ou se trouve dedans. Lancez bravebot dans un répertoire de projet pour lui en donner une
+       *[other] { $count } définitions d'agent ne gardent aucune mémoire parce que le répertoire de travail de cette session est votre répertoire personnel, ou est ~/.bravebot ou se trouve dedans. Lancez bravebot dans un répertoire de projet pour leur en donner une
+    }
 delegate-isolation-not-read =
     { $definition } est chargé sans copie de travail à part : sa ligne isolation indique { $value }, et seuls checkout et worktree en demandent une
 delegate-effort-not-a-level =
@@ -4310,6 +4565,7 @@ open-takes =
     /open liste les liens de la dernière réponse, /open <numéro>, /open <adresse> ou /open <chemin>
     en ouvre un, et /open edit <numéro> ou /open edit <chemin> ouvre un fichier dans votre éditeur
 panel-session = Session
+panel-worktree = Arbre de travail
 panel-model = Modèle
 panel-goal = Objectif
 panel-goal-paused = suspendu
@@ -4537,6 +4793,32 @@ stats-column-written = Écrits
 # Les jetons qu'un enregistrement contient et que sa répartition entre lus et écrits ne couvre pas :
 # chaque jeton d'une session écrite avant que cette répartition soit conservée.
 stats-column-unsplit = Non répartis
+# Les jetons que le service a servis depuis son cache et ceux qu'il y a écrits, additionnés sur les
+# sessions dont l'enregistrement porte ces chiffres.
+stats-column-cache-read = Lus en cache
+stats-column-cache-written = Écrits en cache
+# Lus en cache sur les jetons lus par les sessions dont l'enregistrement porte les chiffres du
+# cache, en pourcentage, ou un tiret quand ces sessions n'ont rien lu.
+stats-column-hit-rate = Taux de succès
+# Un taux sous cet en-tête. Le français sépare le nombre du signe pour cent.
+stats-hit-rate = { $rate } %
+# Le service qui a répondu aux sessions d'une ligne, un mot fixe par sorte de service.
+stats-column-service = Service
+stats-service-aichat = brave
+stats-service-bedrock = bedrock
+stats-service-gateway = passerelle
+stats-service-chatgpt = chatgpt
+stats-service-xai = xai
+# Une session dont l'enregistrement ne nomme aucun service : une session écrite avant que le service
+# soit conservé.
+stats-service-unknown = inconnu
+# Combien de sessions ne portent aucun chiffre de cache, et que le taux de succès laisse donc de
+# côté ; combien d'entre elles ont tourné sur un service qui n'en indique aucun ; et combien ne
+# nomment aucun service.
+stats-without-cache = { $count ->
+    [one] 1 session ne porte aucun chiffre de cache et n'entre pas dans le taux de succès. Sur un service qui n'en indique aucun : { $silent }. Sans service nommé, donc peut-être antérieures aux chiffres du cache : { $older }.
+   *[other] { $count } sessions ne portent aucun chiffre de cache et n'entrent pas dans le taux de succès. Sur un service qui n'en indique aucun : { $silent }. Sans service nommé, donc peut-être antérieures aux chiffres du cache : { $older }.
+    }
 stats-row-total = Total
 # Une session dont l'enregistrement ne nomme aucun modèle : une session écrite avant que le modèle
 # soit conservé, une dont les tours n'ont jamais atteint un serveur, et une copiée depuis un autre
@@ -4608,7 +4890,7 @@ cli-doctor-sandbox-takes-nothing-else = doctor --sandbox-check n'accepte aucun a
 doctor-sandbox-not-here = doctor --sandbox-check exécute des programmes dans le bac à sable sous Linux et macOS. Cette plateforme confine les programmes autrement, et les flux de travail n'y sont pas exécutés.
 doctor-sandbox-cannot-confine = Cette machine ne peut pas confiner un programme, il n'y a donc rien à vérifier. bravebot doctor indique le confinement qu'il peut appliquer.
 doctor-sandbox-no-place = Il n'y a pas de répertoire d'état où exécuter les flux de travail. bravebot doctor indique quelles variables en nomment un.
-doctor-sandbox-temporary = Le répertoire d'état { $path } se trouve sous le répertoire temporaire, où le bac à sable laisse écrire tout programme, si bien qu'une écriture refusée ne pourrait pas être distinguée d'une écriture permise. Déplacez le répertoire d'état.
+doctor-sandbox-temporary = Le répertoire d'état { $path } est le répertoire temporaire, se trouve sous lui ou le contient. Le bac à sable laisse tout programme écrire dans le répertoire temporaire, si bien qu'une écriture refusée n'y pourrait pas être distinguée d'une écriture permise. Déplacez le répertoire d'état ou le répertoire temporaire.
 doctor-sandbox-io = Impossible de préparer { $path } : { $detail }
 doctor-sandbox-passed = réussi
 doctor-sandbox-failed = ÉCHEC
@@ -4943,6 +5225,19 @@ gcloud-refused = La CLI Google Cloud n'a donné aucun jeton d'accès ({ $detail 
 gcloud-no-token = la réponse n'était pas un jeton
 gcloud-no-reason = la CLI Google Cloud n'a donné aucune raison
 gcloud-login-incomplete = la connexion n'a pas abouti
+gcloud-revoke-incomplete = la révocation n'a pas abouti
+google-class-refused = Google a refusé la requête
+google-class-rate-limited = Google limite les requêtes ; réessayez plus tard
+google-class-unavailable = Google est indisponible ; réessayez plus tard
+google-class-incomplete = la réponse de Google n'a pas pu être lue
+google-class-transport = Google n'a pas pu être joint
+google-not-signed-in = pas connecté à Google. Lancez `bravebot auth login google` pour vous connecter
+google-ended = la connexion Google a pris fin. Lancez `bravebot auth login google` pour vous reconnecter
+google-renewal-failed = la connexion Google n'a pas pu être renouvelée : { $reason }
+google-unusable = la connexion Google enregistrée n'a pas pu être lue. Lancez `bravebot auth status google` pour savoir pourquoi
+auth-status-google-account-expires = connecté à Google avec la connexion propre à bravebot ; le jeton d'accès expire le { $expires }
+auth-status-google-account-nowhere = il n'y a nulle part où garder une connexion Google sur cette machine
+auth-status-google-account-none = aucune connexion Google propre à bravebot n'est enregistrée
 doctor-gateway-token-google-cloud = aucun requis (la CLI Google Cloud fournit un jeton d'accès)
 schedule-usage = schedule accepte add, list, remove, pause, resume et clear avec un numéro, pending avec ou sans numéro, run-now avec un numéro, ou history avec ou sans numéro
 schedule-add-usage = schedule add accepte --cron et cinq champs entre guillemets, --prompt et le texte, et peut y ajouter --dir et un répertoire, --scheduler et crontab, launchd ou systemd, --deliver-to et le chemin absolu d'un programme, et --accept-edits ou --dangerously-skip-permissions

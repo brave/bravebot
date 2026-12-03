@@ -1075,6 +1075,123 @@ fn a_quarantined_listing_carries_the_link_count_beside_its_references() {
     assert_eq!(produced.links, 1);
 }
 
+/// LIST-4: a listing whose walk ran out of time says so in its body and says how to narrow it, and
+/// carries the clock as a flag apart from the caps. The regression it rejects: a listing cut by the
+/// clock that reads as the whole directory, which is how a planner concludes a file is not there.
+/// A listing that finished says nothing about time, or the sentence is noise.
+#[test]
+fn a_listing_that_ran_out_of_time_says_so_and_how_to_narrow_it() {
+    let scratch = Scratch::new("list-timed-out");
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(scratch.path.join(name), "x").unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_vouching(&mut sink);
+    let produced = list_files(&mut policy, &workspace, &json!({"directory": "."}));
+    let told = super::arguments::told(&mut policy, &produced.text);
+    assert!(!produced.timed_out && !produced.incomplete, "{told}");
+    assert!(
+        !told.contains("ran out of time"),
+        "a listing that finished made a claim about time: {told}"
+    );
+
+    workspace.stop_listings_after(1);
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_vouching(&mut sink);
+    let produced = list_files(&mut policy, &workspace, &json!({"directory": "."}));
+    assert!(produced.timed_out, "the clock ran out and was not reported");
+    assert!(
+        !produced.incomplete,
+        "the clock was reported as a cap: the time has its own flag and sentence"
+    );
+    let told = super::arguments::told(&mut policy, &produced.text);
+    assert!(told.contains("a.txt"), "the part walked was lost: {told}");
+    assert!(
+        !told.contains("c.txt"),
+        "the listing went past the clock: {told}"
+    );
+    assert!(
+        told.contains("ran out of time and is incomplete")
+            && told.contains("narrow it with a directory, a pattern or a depth"),
+        "the listing did not say it ran out of time and how to narrow it: {told}"
+    );
+    assert!(
+        !told.contains("stopped at"),
+        "the clock was reported as the cap on entries: {told}"
+    );
+}
+
+/// LIST-4: a listing that ran out of time before it found any file does not read as an empty
+/// directory, and a pattern that selected nothing is not blamed for it. The regression it
+/// rejects: `(no files)` for a walk that never looked, and the sentence that no file matched the
+/// pattern, which sends the planner to rewrite a glob that was right.
+#[test]
+fn a_listing_that_ran_out_of_time_before_finding_a_file_is_not_an_empty_directory() {
+    let scratch = Scratch::new("list-timed-out-empty");
+    std::fs::write(scratch.path.join("a.txt"), "x").unwrap();
+    let workspace = Workspace::new(&scratch.path)
+        .unwrap()
+        .with_search_caps(None, Some(std::time::Duration::ZERO));
+
+    for arguments in [
+        json!({"directory": "."}),
+        json!({"directory": ".", "pattern": "zz*"}),
+    ] {
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_vouching(&mut sink);
+        let produced = list_files(&mut policy, &workspace, &arguments);
+        assert!(produced.timed_out && !produced.incomplete);
+        let told = super::arguments::told(&mut policy, &produced.text);
+        assert_ne!(told, "(no files)", "an unwalked directory read as empty");
+        assert!(
+            told.contains("ran out of time")
+                && told.contains("does not say the directory is empty")
+                && told.contains("narrow it with a directory, a pattern or a depth"),
+            "{arguments}: {told}"
+        );
+        assert!(
+            !told.contains("no file matched the pattern"),
+            "{arguments}: the pattern was blamed for the clock: {told}"
+        );
+    }
+}
+
+/// LIST-4 for a listing the planner may not read: the clock travels beside the references, since a
+/// sentence written into the quarantined body reaches nobody. The regression it rejects: the flag
+/// kept only for the readable rendering.
+#[test]
+fn a_quarantined_listing_carries_the_time_out_beside_its_references() {
+    let scratch = Scratch::new("list-timed-out-quarantined");
+    std::fs::create_dir(scratch.path.join("d")).unwrap();
+    std::fs::write(scratch.path.join("d/a.txt"), "x").unwrap();
+    std::fs::write(scratch.path.join("d/b.txt"), "x").unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    workspace.stop_listings_after(1);
+
+    let mut store = TrustStore::new("/work");
+    store.trust(".");
+    store.distrust("d");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+        &mut sink,
+    )
+    .unwrap()
+    .with_trust(store);
+    let produced = list_files(&mut policy, &workspace, &json!({"directory": "d"}));
+
+    assert!(produced.entries.is_some(), "the listing was not reserved");
+    assert!(produced.timed_out, "the clock was not carried");
+    assert!(
+        !produced.incomplete,
+        "the clock was carried as a cap, which says a sentence about entries"
+    );
+}
+
 /// LIST-7: a pattern that selects no file says so, and says that matching is
 /// case-sensitive. The regression it rejects: an empty answer that reads the same as an
 /// empty directory, so `readme*` against `README.md` is taken for proof that no readme
@@ -1204,7 +1321,8 @@ fn the_glob_arguments_say_matching_is_case_sensitive() {
             .unwrap_or_else(|| panic!("{tool}.{property} is described"))
             .to_string();
         assert!(
-            described.contains("case-sensitive") && described.contains("{r,R}eadme*"),
+            described.to_lowercase().contains("case-sensitive")
+                && described.contains("{r,R}eadme* matches both cases"),
             "{tool}.{property} does not say matching is case-sensitive: {described}"
         );
     }
@@ -1573,4 +1691,155 @@ fn a_deferred_read_refused_for_leaving_the_workspace_is_recorded_as_the_referenc
         refused[0]
     );
     assert!(!clean, "a turn whose read was refused would end as clean");
+}
+
+/// EDIT-8: a malformed cell argument is refused before the file is read, so nothing is written.
+/// Each row is a call that is wrong in one way, with the words of the refusal that names it.
+#[test]
+fn a_malformed_cell_argument_is_refused() {
+    let refused = [
+        (json!({"cell_action": "delete"}), "go with 'cell'"),
+        (json!({"cell_type": "markdown"}), "go with 'cell'"),
+        (json!({"cell": 1.5, "new_text": "x"}), "whole number"),
+        (json!({"cell": -1, "new_text": "x"}), "whole number"),
+        (json!({"cell": "1", "new_text": "x"}), "whole number"),
+        (
+            json!({"cell": 1, "cell_action": "move", "new_text": "x"}),
+            "'cell_action' must be",
+        ),
+        (
+            json!({"cell": 1, "cell_action": "insert_after", "cell_type": "raw", "new_text": "x"}),
+            "'cell_type' must be",
+        ),
+        (
+            json!({"cell": 1, "cell_type": "markdown", "new_text": "x"}),
+            "is for an insert_after",
+        ),
+        (
+            json!({"cell": 1, "cell_action": "replace", "cell_type": "code", "new_text": "x"}),
+            "is for an insert_after",
+        ),
+        (
+            json!({"cell": 1, "cell_action": "delete", "cell_type": "code"}),
+            "is for an insert_after",
+        ),
+        (
+            json!({"cell": 1, "cell_action": "delete", "new_text": "x"}),
+            "takes no 'new_text'",
+        ),
+        (json!({"cell": 1}), "'new_text' is required"),
+        (
+            json!({"cell": 1, "cell_action": "insert_after"}),
+            "'new_text' is required",
+        ),
+        (json!({"cell": 1, "new_text": 7}), "'new_text' is required"),
+        (json!({"cell": 0, "new_text": "x"}), "numbered from 1"),
+        (
+            json!({"cell": 0, "cell_action": "delete"}),
+            "numbered from 1",
+        ),
+        (
+            json!({"cell": 1, "old_text": "a", "new_text": "x"}),
+            "cannot be given with",
+        ),
+        (
+            json!({"cell": 1, "edits": [], "new_text": "x"}),
+            "cannot be given with",
+        ),
+        (
+            json!({"cell": 1, "replace_all": true, "new_text": "x"}),
+            "cannot be given with",
+        ),
+    ];
+    for (arguments, words) in refused {
+        match cell_request(&arguments) {
+            Err(problem) => assert!(
+                problem.contains(words),
+                "{arguments} was refused with {problem:?}, which does not say {words:?}"
+            ),
+            Ok(_) => panic!("{arguments} was accepted"),
+        }
+    }
+}
+
+/// EDIT-8: the calls the table above sits beside are accepted, with the action, the cell
+/// number and the cell type each mapped to the request they name. A call with no `cell` is not
+/// a cell edit.
+#[test]
+fn a_well_formed_cell_argument_is_accepted_as_what_it_names() {
+    use crate::notebook::CellKind;
+    let accepted = [
+        (
+            json!({"cell": 2, "new_text": "x"}),
+            CellAction::Replace,
+            2,
+            CellKind::Code,
+        ),
+        (
+            json!({"cell": 2, "cell_action": "replace", "new_text": "x"}),
+            CellAction::Replace,
+            2,
+            CellKind::Code,
+        ),
+        (
+            json!({"cell": 0, "cell_action": "insert_after", "cell_type": "markdown", "new_text": "x"}),
+            CellAction::InsertAfter,
+            0,
+            CellKind::Markdown,
+        ),
+        (
+            json!({"cell": 3, "cell_action": "insert_after", "new_text": "x"}),
+            CellAction::InsertAfter,
+            3,
+            CellKind::Code,
+        ),
+        (
+            json!({"cell": 1, "cell_action": "delete"}),
+            CellAction::Delete,
+            1,
+            CellKind::Code,
+        ),
+    ];
+    for (arguments, action, cell, kind) in accepted {
+        let request = cell_request(&arguments)
+            .unwrap_or_else(|problem| panic!("{arguments} was refused: {problem}"))
+            .unwrap_or_else(|| panic!("{arguments} was not read as a cell edit"));
+        assert!(request.action == action, "{arguments}: wrong action");
+        assert_eq!(request.cell, cell, "{arguments}");
+        assert!(request.kind == kind, "{arguments}: wrong cell type");
+    }
+    assert!(
+        cell_request(&json!({"old_text": "a", "new_text": "b"}))
+            .is_ok_and(|request| request.is_none()),
+        "a passage edit was read as a cell edit"
+    );
+    assert!(
+        cell_request(&json!({"cell": null, "old_text": "a", "new_text": "b"}))
+            .is_ok_and(|request| request.is_none()),
+        "a null cell was read as a cell edit"
+    );
+}
+
+/// WRITE-7: the editor is offered for the planner's own text in a trusted context and for
+/// nothing else. A body from a quarantined reference is never offered one, whatever its label
+/// says, and neither is text a planner wrote after it had met untrusted content: the person's
+/// saved text would carry what they kept of it, and trusting it would promote it.
+#[test]
+fn an_edit_is_offered_only_for_the_planners_own_text_in_a_trusted_context() {
+    use bravebot_core::label::Label;
+    assert!(offers_an_edit(true, Label::trusted_public()));
+    assert!(
+        !offers_an_edit(true, Label::trusted_private()),
+        "text not yet released into the workspace was offered an edit"
+    );
+    assert!(
+        !offers_an_edit(false, Label::trusted_public()),
+        "a body from a reference was offered an edit"
+    );
+    assert!(
+        !offers_an_edit(true, Label::untrusted_public()),
+        "text written in an untrusted context was offered an edit"
+    );
+    assert!(!offers_an_edit(true, Label::untrusted_private()));
+    assert!(!offers_an_edit(false, Label::untrusted_public()));
 }

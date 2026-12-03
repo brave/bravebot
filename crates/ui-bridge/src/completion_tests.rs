@@ -38,6 +38,10 @@ fn final_events_find_the_session_ready_for_another_request() {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "most of it is the one literal that names every field a worker takes"
+)]
 fn check_completion(ending: &str) -> (bool, bool) {
     let directory = tempfile::tempdir().unwrap();
     let workspace = Workspace::new(directory.path()).unwrap();
@@ -91,6 +95,11 @@ fn check_completion(ending: &str) -> (bool, bool) {
             permission_mode: bravebot_agent::LiveMode::default(),
             mcp_requested: Vec::new(),
             watches: Arc::new(Mutex::new(bravebot_agent::watch::Watches::new())),
+            goal: Arc::default(),
+            working_towards: None,
+            loops: Default::default(),
+            tick: None,
+            later_look: bravebot_agent::turn::LaterLook::Nothing,
             model: None,
             addressing: None,
             addressing_standing: false,
@@ -111,6 +120,8 @@ fn check_completion(ending: &str) -> (bool, bool) {
             interjections: Default::default(),
             actors: Default::default(),
             published: Default::default(),
+            scope_watch: None,
+            locally: None,
         })
     });
     let result = received.recv_timeout(Duration::from_secs(10));

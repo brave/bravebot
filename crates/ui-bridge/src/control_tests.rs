@@ -8,6 +8,7 @@
 use super::*;
 use crate::turn::{Pending, Question};
 use crate::view::Acting;
+use bravebot_agent::confirm::WriteDecision;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 type Said = Arc<Mutex<Vec<Event>>>;
@@ -51,6 +52,7 @@ fn waiting_on_a_write(request: u64) -> (Running, mpsc::Receiver<Reply>) {
     let pending: Pending = Arc::new(Mutex::new(Some(Question {
         id: request,
         kind: Kind::Write,
+        local_only: false,
     })));
     let running = Running {
         cancel: Cancel::new(),
@@ -84,7 +86,13 @@ fn narrowing_to_kinds_without_the_waiting_question_refuses_it_and_does_not_stop_
 
     let refusal = receiver.try_recv().expect("the question was refused");
     assert!(
-        matches!(refusal, Reply::Write(Decision::Reject)),
+        matches!(
+            refusal,
+            Reply::Write(WriteDecision {
+                decision: Decision::Reject,
+                ..
+            })
+        ),
         "{refusal:?}"
     );
     assert!(pending.lock().unwrap().is_none());
@@ -695,6 +703,7 @@ fn a_hand_over_that_fails_refuses_a_question_only_the_joining_client_could_answe
                 *asked.lock().unwrap() = Some(Question {
                     id: 3,
                     kind: Kind::Write,
+                    local_only: false,
                 });
                 Err(Failure::bad_request("the owners cannot be written"))
             },
@@ -703,8 +712,107 @@ fn a_hand_over_that_fails_refuses_a_question_only_the_joining_client_could_answe
 
     let refusal = receiver.try_recv().expect("the question was refused");
     assert!(
-        matches!(refusal, Reply::Write(Decision::Reject)),
+        matches!(
+            refusal,
+            Reply::Write(WriteDecision {
+                decision: Decision::Reject,
+                ..
+            })
+        ),
         "{refusal:?}"
     );
     assert!(pending.lock().unwrap().is_none());
+}
+
+/// A device's reply to a question a device is not offered is refused with `not_allowed` by the
+/// bridge itself, whatever the host has recorded, and the question stays waiting for an answer
+/// from the computer, which applies. A device's reply to a question any connection may answer
+/// applies.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_devices_reply_to_a_question_it_is_not_offered_is_refused_by_the_bridge() {
+    for local_only in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut bridge, _) = a_bridge();
+        let (running, receiver) = waiting_on_a_write(3);
+        if let Some(question) = running.pending.lock().unwrap().as_mut() {
+            question.local_only = local_only;
+        }
+        let pending = Arc::clone(&running.pending);
+        let handle = open(&mut bridge, directory.path(), true, Some(running));
+        bridge.emitter.start_view(&handle, true).unwrap();
+        let line = json!({"id": 1, "method": "confirm.reply", "params": {
+            "session": handle, "request": 3, "decision": "approve"}})
+        .to_string();
+        let reply = Request::parse(&line).unwrap();
+
+        let from_device = bridge.dispatch_as_device("phone", &reply);
+
+        if local_only {
+            let refused = from_device.expect_err("the device answered");
+            assert_eq!(refused.code, ErrorCode::NotAllowed);
+            assert!(receiver.try_recv().is_err(), "the answer reached the turn");
+            assert!(
+                pending.lock().unwrap().is_some(),
+                "the question was consumed"
+            );
+            bridge
+                .dispatch_as("window", &reply)
+                .expect("the computer's answer");
+        } else {
+            from_device.expect("the device's answer");
+        }
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(Reply::Write(WriteDecision {
+                decision: Decision::Approve,
+                ..
+            }))
+        ));
+    }
+}
+
+/// Decision 17: a device's yes to the startup question trusts its session alone and is never kept,
+/// though the question offered to keep it, while the same yes from a client that is not a device is
+/// kept where it was offered. The fault it rejects is a device's yes written to the record a later
+/// session honours.
+#[test]
+fn a_devices_trust_yes_is_not_kept_where_a_clients_is() {
+    for from_a_device in [true, false] {
+        let made = tempfile::tempdir().unwrap();
+        let project = made.path().join("project");
+        let home = made.path().join("home");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let identity = trusted::Identity::of(&project).unwrap();
+        let store = trusted::Store::new(&home, &project);
+        let record = store.path().to_path_buf();
+        let (mut bridge, _) = a_bridge();
+        let handle = bridge.mint(Open::opened(
+            project.clone(),
+            State::fresh(TrustStore::new(&project)),
+            false,
+            Some((store, identity)),
+            false,
+        ));
+        let line = json!({"id": 1, "method": "trust.reply", "params": {
+            "session": handle, "trusted": true}})
+        .to_string();
+        let reply = Request::parse(&line).unwrap();
+        let answered = if from_a_device {
+            bridge.dispatch_as_device("phone", &reply)
+        } else {
+            bridge.dispatch_as("window", &reply)
+        }
+        .unwrap();
+
+        assert_eq!(answered["trusted"], true);
+        if from_a_device {
+            assert!(answered["kept"].is_null(), "{answered}");
+            assert!(!record.exists(), "a device's yes was written");
+        } else {
+            assert_eq!(answered["kept"], true, "{answered}");
+            assert!(record.exists(), "a client's yes was not written");
+        }
+    }
 }

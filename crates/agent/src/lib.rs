@@ -40,6 +40,7 @@ pub mod gcloud;
 pub mod git;
 pub mod glob;
 pub mod goal;
+pub mod google;
 pub mod granted;
 pub mod help;
 pub mod home;
@@ -71,6 +72,8 @@ pub mod picture;
 pub mod plan_approval;
 mod plugin_git;
 pub mod plugin_hooks;
+pub mod plugin_listing;
+pub mod plugin_said;
 pub mod plugin_servers;
 pub mod plugin_source;
 pub mod plugins;
@@ -81,6 +84,7 @@ pub mod reach;
 pub mod recall;
 pub mod regex;
 pub mod remembered;
+pub mod repeat;
 mod repeated_call;
 pub mod replace;
 pub mod repo_map;
@@ -134,8 +138,8 @@ pub mod xai;
 pub use bravebot_sandbox::crash;
 
 pub use confirm::{
-    Carried, Confined, Confirmer, Decision, Intent, PromptAlert, Remark, RunDecision, RunRequest,
-    Unattended, WriteDecision, WriteRequest,
+    Asked, Carried, Confined, Confirmer, Decision, Intent, LoopbackAdds, PromptAlert, Remark,
+    RunDecision, RunRequest, Unattended, WriteDecision, WriteRequest,
 };
 pub use conversation::Conversation;
 pub use delegate::Delegated;

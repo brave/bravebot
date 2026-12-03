@@ -36,6 +36,11 @@ pub const SCRATCH_NOTE: &str = "The scratch directory of this session is";
 /// The variable that names the socket the relay connects to.
 const RELAY: &str = "BRAVEBOT_UI_BRIDGE_TEST_RELAY";
 
+/// How long the relay waits in one read of the test's socket before it reads again. A client that
+/// leaves ends the relay by the end of that socket, and this bounds how long the relay, and so the
+/// host's connection, outlasts a wake that was missed.
+const RELAY_POLL: Duration = Duration::from_millis(250);
+
 /// The name of the test the host starts as its client.
 pub const RELAY_TEST: &str = "relay_entry";
 
@@ -57,11 +62,25 @@ pub fn relay() {
         let _ = up.shutdown(std::net::Shutdown::Write);
     });
     let mut down = socket;
+    down.set_read_timeout(Some(RELAY_POLL)).unwrap();
     let mut out = std::io::stdout();
     let mut buffer = [0u8; 8192];
-    while let Ok(read) = down.read(&mut buffer) {
-        if read == 0 || out.write_all(&buffer[..read]).is_err() || out.flush().is_err() {
-            break;
+    loop {
+        match down.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                if out.write_all(&buffer[..read]).is_err() || out.flush().is_err() {
+                    break;
+                }
+            }
+            // The wait passed with nothing to read. Reading again finds the end the test made,
+            // so the relay does not depend on that end waking a read that was asleep.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => break,
         }
     }
     std::process::exit(0);
@@ -232,6 +251,11 @@ impl Host {
     /// As [`Host::launch_unanswered`], with `others` as further workspaces after the one `start`
     /// names.
     pub fn launch_in(start: Start<'_>, others: &[&Path]) -> Self {
+        Self::launch_with(start, others, &[])
+    }
+
+    /// As [`Host::launch_in`], with `extra` as further arguments of the host, before its clients.
+    pub fn launch_with(start: Start<'_>, others: &[&Path], extra: &[&OsStr]) -> Self {
         let _ = std::fs::remove_file(start.relay);
         let relay = UnixListener::bind(start.relay).expect("a relay socket");
         relay.set_nonblocking(true).unwrap();
@@ -260,6 +284,7 @@ impl Host {
         if let Some(settings) = start.settings {
             command.arg("--settings").arg(settings);
         }
+        command.args(extra);
         for (name, answers) in start.clients {
             command
                 .args(["--client", name, "--answers", answers, "--program"])
@@ -515,6 +540,9 @@ impl Client {
         session
     }
 
+    /// The client goes away. The relay reads its end of the socket on a timeout, and the host reads
+    /// the connection on one, so neither the relay nor the host waits for this shutdown to wake a
+    /// read.
     pub fn leave(self) {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }

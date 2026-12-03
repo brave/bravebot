@@ -39,6 +39,7 @@ function viewOf(session: AgentSession): PrototypeView {
   }
 }
 
+
 const refused = (error: unknown): PrototypeOutcome => {
   if (error instanceof RpcError) return { ok: false, code: error.code, message: error.message }
   if (error instanceof StaleActionError) return { ok: false, code: 'stale', message: error.message }
@@ -95,7 +96,7 @@ export class HostClient {
       answers: this.answers,
       held: this.held,
       session: this.selected
-        ? { id: this.selected.id, view: viewOf(this.selected), startupTrust: this.selected.startupTrust }
+        ? { id: this.selected.id, view: viewOf(this.selected), startupTrust: this.selected.startupTrust, devices: this.selected.devices }
         : null,
     }
   }
@@ -195,11 +196,11 @@ export class HostClient {
         await this.session(action.session).cancel()
         return
       case 'decide':
-        return this.session(action.session).decide(action.request, action.decision)
+        return this.session(action.session).decide(action.request, action.decision, action.devices ?? [])
       case 'answer':
         return this.session(action.session).answer(action.request, action.answers)
       case 'trust':
-        return this.session(action.session).answerTrust(action.trusted)
+        return this.session(action.session).answerTrust(action.trusted, action.devices ?? [])
     }
   }
 }

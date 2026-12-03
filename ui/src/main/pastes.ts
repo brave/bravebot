@@ -6,8 +6,10 @@
  * never anything the page said. They are written out again as PNG and named by the type the bridge
  * states for a re-encoded paste, never by something the content claims (PASTE-3). Whether a picture
  * is too large, the note that says so and the marker's noun are the bridge's too (`pastes.check`),
- * the ones the terminal stages a paste by, so this process holds no cap, type or wording of its
- * own. The page is told an opaque id bound to the session and a small drawing, never the bytes.
+ * the ones the terminal stages a paste by. A picture over the cap is scaled down by the bridge
+ * (`pastes.scale`), with the terminal's function and limits (PASTE-6), so this process holds no
+ * cap, type, size or wording of its own. The page is told an opaque id bound to the session and a
+ * small drawing, never the bytes.
  *
  * At send the page names ids, and this process turns them into the bridge's `images` after the
  * window's own `images` has been thrown away (`sanitise.ts`). An id this session does not hold
@@ -15,7 +17,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { clipboard, nativeImage } from 'electron'
+import { clipboard, nativeImage, type NativeImage } from 'electron'
 import type { PasteOutcome } from '../shared/pastes'
 import { rootForSession } from './files'
 import { SendRefused } from './drops'
@@ -58,6 +60,34 @@ async function checked(check: Check, bytes: number): Promise<Checked | null> {
 }
 
 /**
+ * What the bridge's `pastes.scale` says about a picture over the cap: the PNG it scaled it down to,
+ * with the type to name it by and the word its marker uses, or the note to show when it could not.
+ */
+type Scaled = { ok: true; media: string; noun: string; png: Buffer } | { ok: false; note: string }
+
+/** Asks the bridge's `pastes.scale` to scale down the picture `data` (standard base64) holds. */
+export type Scale = (data: string) => Promise<unknown>
+
+/**
+ * The bridge's scaled-down picture for `copied`, its refusal, or `null` when it gave no answer or
+ * not one. Data that is not base64, is empty, or disagrees with the `bytes` stated is not one.
+ */
+async function scaled(scale: Scale, copied: Buffer): Promise<Scaled | null> {
+  let answer: unknown
+  try {
+    answer = await scale(copied.toString('base64'))
+  } catch {
+    return null
+  }
+  const { ok, media, noun, data, bytes, note } = (answer ?? {}) as Record<string, unknown>
+  if (ok === false) return typeof note === 'string' ? { ok, note } : null
+  if (ok !== true || typeof media !== 'string' || typeof noun !== 'string' || typeof data !== 'string') return null
+  const png = Buffer.from(data, 'base64')
+  if (png.length === 0 || png.length !== bytes || png.toString('base64') !== data) return null
+  return { ok, media, noun, png }
+}
+
+/**
  * The picture on the operating system's clipboard as PNG, or `null` when it holds none.
  *
  * The clipboard offers `image/png` for any picture it holds, converting a TIFF (a macOS screenshot
@@ -77,33 +107,46 @@ export async function clipboardPng(): Promise<Buffer | null> {
  *
  * The picture is decoded and written out again as PNG, so what is sent is a PNG whatever the
  * clipboard said it was, and is named by the type the bridge states (PASTE-3). The bridge is asked
- * about its size as it came off the clipboard, so one too large is refused before it is decoded,
- * and again once re-encoded, since that is what is sent. A refusal carries the bridge's note. A
- * bridge that does not answer stages nothing. The decode is the one an operating system's clipboard read does
- * anyway, so the thumbnail is drawn here from pixels in hand, rather than handed to the renderer to
+ * about its size as it came off the clipboard, and again once re-encoded, since that is what is
+ * sent. Bytes it says are over the cap are not decoded here: they go to the bridge's
+ * `pastes.scale`, and what is granted is the PNG it scaled them down to, named by its type and noun
+ * (PASTE-6). A refusal carries the bridge's note. A bridge that does not answer stages nothing. The
+ * thumbnail is drawn here from the picture that is granted, rather than handed to the renderer to
  * decode as a drop's is.
  */
-export async function stagePaste(session: unknown, copied: Buffer | null, check: Check): Promise<PasteOutcome | null> {
+export async function stagePaste(session: unknown, copied: Buffer | null, check: Check, scale: Scale): Promise<PasteOutcome | null> {
   if (typeof session !== 'string' || rootForSession(session) === undefined) return null
   if (!copied || copied.length === 0) return null
   const copiedFits = await checked(check, copied.length)
   if (!copiedFits) return null
-  if (!copiedFits.ok) return { kind: 'too-large', note: copiedFits.note }
+  if (!copiedFits.ok) return grantScaled(session, await scaled(scale, copied))
   const image = nativeImage.createFromBuffer(copied)
   if (image.isEmpty()) return null
   const png = image.toPNG()
   if (png.length === 0) return null
   const fits = await checked(check, png.length)
   if (!fits) return null
-  if (!fits.ok) return { kind: 'too-large', note: fits.note }
+  if (!fits.ok) return grantScaled(session, await scaled(scale, png))
+  return grant(session, { png, media: fits.media }, fits.noun, image)
+}
+
+/** Grant the picture the bridge scaled down, or pass on its refusal or its silence. */
+function grantScaled(session: string, answer: Scaled | null): PasteOutcome | null {
+  if (!answer) return null
+  if (!answer.ok) return { kind: 'too-large', note: answer.note }
+  return grant(session, { png: answer.png, media: answer.media }, answer.noun, nativeImage.createFromBuffer(answer.png))
+}
+
+/** Hold `picture` for `session` under a new id, and tell the page the id, `noun` and a drawing. */
+function grant(session: string, picture: Grant, noun: string, image: NativeImage): PasteOutcome | null {
   // The session may have closed while the bridge answered, and its grants with it.
   if (rootForSession(session) === undefined) return null
   const held = grants.get(session) ?? new Map<string, Grant>()
   grants.set(session, held)
   const id = randomUUID()
-  held.set(id, { png, media: fits.media })
-  const small = image.resize({ height: Math.min(THUMBNAIL_HEIGHT, image.getSize().height), quality: 'good' })
-  return { kind: 'staged', picture: { id, noun: fits.noun, thumbnail: small.isEmpty() ? undefined : small.toDataURL() } }
+  held.set(id, picture)
+  const small = image.isEmpty() ? image : image.resize({ height: Math.min(THUMBNAIL_HEIGHT, image.getSize().height), quality: 'good' })
+  return { kind: 'staged', picture: { id, noun, thumbnail: small.isEmpty() ? undefined : small.toDataURL() } }
 }
 
 /** Asks the bridge's `pastes.clean` to remove the characters that draw as nothing from `text`. */

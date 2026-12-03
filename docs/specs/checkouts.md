@@ -186,7 +186,7 @@ Built.
 `verified-by: bravebot_agent::turn::a_definition_asking_for_a_checkout_inside_one_is_refused`
 `verified-by: bravebot_agent::turn::a_definition_asking_for_a_checkout_with_no_state_directory_is_given_a_temporary_one`
 `verified-by: bravebot_agent::turn::a_definition_asking_for_a_checkout_outside_a_repository_is_refused_by_name`
-`verified-by: bravebot_agent::tools::a_definition_asking_for_a_checkout_is_offered_as_working_in_one`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_definition_asking_for_a_checkout_is_offered_as_working_in_one`
 `verified-by: bravebot_agent::turn::an_addressed_turn_works_in_the_working_directory_and_says_its_checkout_is_not_applied`
 `verified-by: bravebot_agent::agents::a_definition_keeping_a_memory_in_a_checkout_is_told_only_an_addressed_turn_keeps_it`
 `verified-by: bravebot_agent::agents::a_definition_keeping_a_memory_and_asking_for_a_checkout_says_so_when_it_loads`
@@ -321,7 +321,7 @@ each checkout, and the carry holds one capture across copying the rules and the 
 `verified-by: bravebot_agent::git::a_carried_file_that_fails_part_way_leaves_what_the_checkout_had`
 `verified-by: bravebot_agent::git::an_uncarried_file_goes_with_the_directories_only_it_held`
 `verified-by: bravebot_agent::delegate::a_carried_summary_names_plain_paths_and_counts_the_rest`
-`verified-by: bravebot_agent::tools::the_isolation_field_offers_a_checkout_with_the_working_directorys_changes`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_isolation_field_offers_a_checkout_with_the_working_directorys_changes`
 
 ## Making one
 
@@ -371,7 +371,9 @@ name, a name held twice, a name the file system takes for another or cannot hold
 directories, a size in bytes, or an object that cannot be read. An entry's name and size are content
 of its path, so saying which check failed would tell the planner something the map does not let it
 read ([GIT-3](tools/read-git.md#GIT-3)). Whether the sentence is the fixed one is decided from the
-map's answer for the entry's path, never from the name or size. A name that cannot be keyed (empty,
+map's answer for the entry's path, never from the name or size. The map is asked about the path
+under every name its file has, as a path an answer of `read_git` showed is ([GIT-3](tools/read-git.md#GIT-3)),
+and an entry whose names were not all found is read as not trusted. A name that cannot be keyed (empty,
 `.`, `..`, one holding a separator or a NUL, or one that is not UTF-8) is asked about under the path
 of the tree that holds it. A bound passed by a tree that holds trusted and distrusted entries
 together is the fixed sentence once any distrusted entry has been counted, since the trusted entries
@@ -403,6 +405,7 @@ Built, and a spawn is refused where a checkout is.
 `verified-by: bravebot_agent::git::an_attributes_file_a_deny_rule_covers_refuses_the_checkout`
 `verified-by: bravebot_agent::git::an_attributes_file_the_map_does_not_trust_refuses_the_checkout_unread`
 `verified-by: bravebot_agent::workspace::an_attributes_file_the_map_does_not_trust_refuses_a_checkout`
+`verified-by: bravebot_agent::workspace::an_attributes_file_the_map_distrusts_under_another_name_refuses_a_checkout`
 `verified-by: bravebot_agent::workspace::a_spawn_refused_for_an_entry_under_a_distrusted_path_gets_one_fixed_sentence`
 `verified-by: bravebot_agent::git::a_tree_past_the_bound_refuses_the_checkout`
 `verified-by: bravebot_agent::git::a_name_git_refuses_to_check_out_refuses_the_checkout`
@@ -513,8 +516,13 @@ A session that keeps no record ([incognito.md](incognito.md)), or a machine with
 directory ([STATE-2](state-directory.md#STATE-2)), makes its checkouts in the system temporary
 directory instead, on the terms the session's own directory is made there, under a name of a third
 kind beside the session's and a local server's. They go when the session ends
-([TRUST-15](trust-map.md#TRUST-15)), with their `worktrees/<id>/` entries. A session killed
-outright leaves its entries in the person's `.git`, naming a checkout that is gone.
+([TRUST-15](trust-map.md#TRUST-15)), with their `worktrees/<id>/` entries. Each entry is removed
+first, and then the directory holding every checkout is removed as the session's own directory is:
+the session waits a quarter of a second at most for it on Unix, and what is left is taken by the
+next session's sweep ([TRUST-25](trust-map.md#TRUST-25)). On Windows the removal is waited for in
+full. No entry names a checkout that is gone, so a session that ends before the removal has
+finished leaves a directory and no entry. A session killed outright before it removed the entries
+leaves them in the person's `.git`, naming a checkout that is gone.
 
 **Why not the system temporary directory everywhere.** A checkout holding work nobody has applied
 has to last through a reboot and a few idle days. macOS removes files there that go unused for
@@ -526,13 +534,21 @@ distrust a path inside `.git` and close `read_git` for the whole repository
 search and `git status` of the person's has to skip, and build tools in it walking up the tree
 would find the person's own configuration.
 
-Built. The one test asking from a session that has no state directory asks through a definition
+Built. Ending the session removes only each checkout's `worktrees/<id>` entry
+(`TemporaryCheckouts::drop`), and the directory holding every checkout goes through the
+`SessionScratch` bounded removal, not one checkout after another. The one test asking from a session
+that has no state directory asks through a definition
 ([CHECKOUT-2](#CHECKOUT-2)); a leftover directory of a killed session is taken by the scratch
 sweep, and its `worktrees/<id>` entries are not.
 
 `verified-by: bravebot_agent::workspace::each_checkout_is_a_numbered_workspace_under_the_state_directory`
 `verified-by: bravebot_agent::workspace::a_checkout_is_keyed_by_the_workspace_and_readable_by_its_owner_alone`
 `verified-by: bravebot_agent::workspace::a_session_with_no_state_directory_makes_its_checkouts_in_the_temporary_directory`
+`verified-by: bravebot_agent::workspace::checkouts::leaving_does_not_wait_for_a_temporary_checkout_that_is_slow_to_go`
+`verified-by: bravebot_agent::workspace::checkouts::no_entry_names_a_checkout_that_is_gone_when_the_removal_stops`
+`verified-by: bravebot_agent::git::removing_only_an_entry_leaves_the_directory_and_the_other_entries`
+`verified-by: bravebot_agent::git::removing_only_an_entry_goes_through_no_link`
+`verified-by: bravebot_agent::scratch::a_half_removed_checkouts_directory_is_taken_for_a_leftover`
 `verified-by: bravebot_agent::turn::a_definition_asking_for_a_checkout_with_no_state_directory_is_given_a_temporary_one`
 `verified-by: bravebot_agent::incognito::a_checkout_is_not_made_under_the_state_directory`
 
@@ -584,6 +600,10 @@ to a spawn that made one checkout or several. Where its list holds `run`, it is 
 itself before starting the delegates that need a fetch, and where it does not, to ask one of them
 for it. With or without `run`, it is told not to ask a delegate in a checkout to use `git stash`.
 
+The delegate's own scratch directory is made in the session's directory and not in the checkout
+([DELEGATE-34](delegation.md#DELEGATE-34)). The session's directory is reachable as above, the
+directory is not part of the checkout, and removing the checkout does not remove it.
+
 **Why reach without a person opening it.** On grounds like those the session's own directory is
 reached on ([TRUST-16](trust-map.md#TRUST-16)): it was created here and is owned by this account.
 That directory is also empty, and a checkout is not. What stands in for that is that a checkout
@@ -607,18 +627,19 @@ does the description of `isolation`.
 `verified-by: bravebot_agent::workspace::the_sessions_own_directory_is_still_reachable_from_its_delegates_checkout`
 `verified-by: bravebot_agent::workspace::the_rule_holding_the_file_tools_to_the_workspace_holds_inside_a_checkout`
 `verified-by: bravebot_agent::turn::a_delegate_in_a_checkout_starts_its_own_delegates_in_that_checkout`
+`verified-by: bravebot_agent::turn::a_delegate_in_a_checkout_is_given_its_own_scratch_directory_in_the_sessions`
 `verified-by: bravebot_agent::workspace::a_checkout_refusal_names_the_added_directory_that_holds_the_working_directory`
 `verified-by: bravebot_agent::workspace::a_checkout_refusal_names_the_added_directory_that_holds_the_checkouts`
 `verified-by: bravebot_agent::workspace::a_read_refusal_for_a_directory_holding_the_workspace_says_what_opening_it_costs`
 `verified-by: bravebot_agent::workspace::a_directory_the_planner_names_is_offered_as_itself`
 `verified-by: bravebot_agent::workspace::a_file_or_a_new_name_is_still_offered_through_the_directory_it_is_in`
 `verified-by: bravebot_agent::workspace::a_directory_that_holds_the_working_directory_is_the_one_that_ends_checkouts`
-`verified-by: bravebot_tui::app::add_dir_of_a_directory_holding_the_project_says_it_ends_checkouts`
+`verified-by: bravebot_tui::app::tests::remainder::add_dir_of_a_directory_holding_the_project_says_it_ends_checkouts`
 `verified-by: bravebot_cli::main::a_directory_holding_the_working_directory_is_said_to_end_checkouts`
 `verified-by: bravebot_agent::turn::the_answer_to_a_spawn_in_a_checkout_says_the_checkouts_share_the_repositorys_refs`
-`verified-by: bravebot_agent::tools::the_isolation_field_says_checkouts_share_refs_and_who_fetches_once`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_isolation_field_says_checkouts_share_refs_and_who_fetches_once`
 `verified-by: bravebot_agent::workspace::a_delegate_in_a_checkout_is_not_reached_into_the_working_directory_or_another_checkout`
-`verified-by: bravebot_agent::confine::a_bypass_stage_of_a_delegate_in_a_checkout_is_given_no_row_for_the_working_directory`
+`verified-by: bravebot_agent::confine::tests::a_bypass_stage_of_a_delegate_in_a_checkout_is_given_no_row_for_the_working_directory`
 
 <a id="CHECKOUT-8"></a>
 ### CHECKOUT-8: a file in a checkout is labelled as the same path in the working directory is
@@ -767,7 +788,8 @@ An answer about the repository's history, in the working directory or in any che
 by the rule over each path it showed there and by the rule over the same path in every checkout of
 that repository the session has made ([GIT-3](tools/read-git.md#GIT-3)). A rule that distrusts a
 path in a checkout is kept for this after the checkout is removed, for as long as the session
-lasts.
+lasts. The path in a checkout is asked under the name the driver recorded it by alone: the other
+names of a file in a checkout are not looked up (see Known costs).
 
 **Why not the file.** A delegate can overwrite it, and what it names would then choose which
 repository is read.
@@ -880,7 +902,8 @@ write in the checkout has distrusted it since, and written to the same path in t
 directory through the gate a `write_file` takes: the credential scan, the permission rules and the
 single question per path. The question is asked wherever the trust map's table would ask nothing,
 and the person is shown the difference from their file as it is now. The trail records an apply
-that brought a file back ([CHECKOUT-19](#CHECKOUT-19)), and a delegate is not offered the tool.
+that brought a file back ([CHECKOUT-19](#CHECKOUT-19)), and a call to the tool from a delegate is
+refused at dispatch ([DELEGATE-35](delegation.md#DELEGATE-35)).
 
 The driver records the names the session wrote in the working directory, by the spelling the
 planner typed, in the order the writes were made, and a checkout remembers how many there had been
@@ -911,7 +934,7 @@ not text, is named and left.
 `verified-by: bravebot_agent::turn::only_a_recorded_path_of_a_kept_checkout_is_brought_back`
 `verified-by: bravebot_agent::workspace::a_checkouts_candidate_is_read_with_its_paths_label_and_nothing_else_is_read`
 `verified-by: bravebot_agent::turn::a_typed_checkouts_apply_asks_about_each_recorded_file`
-`verified-by: bravebot_tui::app::the_checkouts_command_lists_and_removes_by_number`
+`verified-by: bravebot_tui::app::tests::remainder::the_checkouts_command_lists_and_removes_by_number`
 `verified-by: bravebot_tui::checkouts_command::apply_a_number_and_paths_brings_back_only_those_paths`
 `verified-by: bravebot_agent::turn::a_typed_checkouts_apply_with_paths_asks_only_about_those_paths`
 `verified-by: bravebot_agent::turn::a_checkout_file_whose_directory_leaves_the_working_directory_is_refused_before_the_person_is_asked`
@@ -994,8 +1017,8 @@ stays until a person deletes it and runs `git worktree prune`.
 `verified-by: bravebot_agent::workspace::a_kept_checkout_is_removed_by_its_number`
 `verified-by: bravebot_agent::git::removing_a_checkout_takes_its_directory_and_its_entry_alone`
 `verified-by: bravebot_agent::git::removing_a_checkout_leaves_everything_where_worktrees_is_a_link`
-`verified-by: bravebot_tui::state::the_checkouts_report_names_what_was_done_in_each`
-`verified-by: bravebot_tui::state::the_checkouts_report_says_what_each_takes_and_whether_it_is_pushed`
+`verified-by: bravebot_tui::state::tests::the_checkouts_report_names_what_was_done_in_each`
+`verified-by: bravebot_tui::state::tests::the_checkouts_report_says_what_each_takes_and_whether_it_is_pushed`
 `verified-by: bravebot_agent::git::a_checkout_is_measured_with_each_file_once_and_no_link_followed`
 `verified-by: bravebot_agent::git::a_size_measuring_did_not_finish_is_a_lower_bound`
 `verified-by: bravebot_agent::git::two_sizes_together_are_whole_only_where_both_are`
@@ -1009,9 +1032,9 @@ stays until a person deletes it and runs `git worktree prune`.
 `verified-by: bravebot_tui::checkouts_command::a_ref_that_cannot_be_read_reads_as_unread`
 `verified-by: bravebot_tui::checkouts_command::a_pipe_is_not_waited_on`
 `verified-by: bravebot_tui::checkouts_command::a_branch_git_pushed_reads_as_pushed`
-`verified-by: bravebot_tui::app::a_checkout_worked_in_is_removed_only_when_the_person_says_so`
-`verified-by: bravebot_tui::app::a_checkout_nothing_was_done_in_is_removed_without_asking`
-`verified-by: bravebot_tui::app::a_checkout_not_kept_or_not_removable_is_said_so`
+`verified-by: bravebot_tui::app::tests::remainder::a_checkout_worked_in_is_removed_only_when_the_person_says_so`
+`verified-by: bravebot_tui::app::tests::remainder::a_checkout_nothing_was_done_in_is_removed_without_asking`
+`verified-by: bravebot_tui::app::tests::remainder::a_checkout_not_kept_or_not_removable_is_said_so`
 `verified-by: bravebot_tui::confirm::grants::the_remove_checkout_question_names_the_checkout_and_what_removing_it_deletes`
 `verified-by: bravebot_tui::confirm::grants::a_remove_checkout_question_takes_a_yes_only_from_a_draw_showing_what_it_removes`
 
@@ -1075,7 +1098,7 @@ Unix names none: the sweep removes them, and one it leaves is held by a running 
 `verified-by: bravebot_agent::git::the_unlisted_checkouts_are_the_numbered_directories_no_record_lists`
 `verified-by: bravebot_agent::workspace::a_checkout_the_session_keeps_is_not_named_as_one_no_record_lists`
 `verified-by: bravebot_tui::sessions::the_checkouts_no_record_lists_are_named_and_nothing_is_named_where_a_record_is_unreadable`
-`verified-by: bravebot_tui::state::a_checkout_no_record_lists_is_named_with_its_path`
+`verified-by: bravebot_tui::state::tests::a_checkout_no_record_lists_is_named_with_its_path`
 `verified-by: bravebot_tui::sessions::the_checkouts_the_records_list_are_every_id_and_none_where_one_cannot_be_read`
 `verified-by: bravebot_tui::sessions::the_opening_sweep_removes_nothing_where_a_record_cannot_be_read`
 `verified-by: bravebot_tui::sessions::the_opening_sweep_leaves_a_checkout_a_record_lists_and_removes_the_other`
@@ -1164,26 +1187,28 @@ once for each `apply_checkout` call that brought a file back, and not for one th
 `verified-by: bravebot_agent::turn::a_delegate_given_a_checkout_with_changes_holds_the_tree_the_planner_has`
 `verified-by: bravebot_agent::turn::the_trail_records_no_removal_for_a_checkout_that_was_kept_and_holds_neither_commit_nor_number`
 `verified-by: bravebot_agent::turn::a_checkout_a_delegate_made_is_recorded_under_that_delegates_number`
-`verified-by: bravebot_tui::app::removing_a_checkout_is_recorded_with_its_path_and_a_kept_one_is_not`
+`verified-by: bravebot_tui::app::tests::remainder::removing_a_checkout_is_recorded_with_its_path_and_a_kept_one_is_not`
 `verified-by: bravebot_agent::turn::a_kept_checkouts_file_comes_back_through_a_question_the_table_would_not_ask`
 `verified-by: bravebot_agent::turn::declining_the_question_brings_nothing_back`
 
 <a id="CHECKOUT-20"></a>
-### CHECKOUT-20: a delegate in a checkout is offered no `lsp`
+### CHECKOUT-20: a delegate in a checkout is listed `lsp` and cannot call it
 
 The session's language servers are rooted at the working directory and shared with its delegates
 ([LSP-9](tools/lsp.md#LSP-9)), so a path in a checkout is outside the workspace for them
-([LSP-4](tools/lsp.md#LSP-4)). A delegate in a checkout is not offered `lsp`, and the answer to the
-spawn says so.
+([LSP-4](tools/lsp.md#LSP-4)). A delegate in a checkout is sent `lsp` in its tool list, as it is sent its
+parent's whole list, and a call to it is refused at dispatch ([DELEGATE-35](delegation.md#DELEGATE-35)); its
+brief names it among the tools it cannot call. The answer to the spawn says it is not offered `lsp`.
 
 **Why not a server per checkout.** It costs a second index and a second approval
 ([LSP-5](tools/lsp.md#LSP-5)), and is left for a later change.
 
-Built. A delegate in a checkout is given no language servers, is not offered the `lsp` tool
-whatever its kind holds, and the answer to the spawn says so.
+Built. A delegate in a checkout is given no language servers, and a call it makes to the `lsp` tool
+whatever its kind holds is refused at dispatch, since the tool is listed and not callable there.
+The answer to the spawn says it is not offered `lsp`.
 
 `verified-by: bravebot_agent::turn::a_delegate_given_a_checkout_writes_there_and_not_in_the_working_directory`
-`verified-by: bravebot_agent::turn::a_delegate_in_a_checkout_is_offered_no_lsp`
+`verified-by: bravebot_agent::turn::a_delegate_in_a_checkout_is_sent_lsp_and_told_it_cannot_call_it`
 `verified-by: bravebot_agent::turn::a_delegate_in_a_checkout_holds_no_language_servers_to_answer_an_lsp_call`
 `verified-by: bravebot_agent::turn::the_answer_to_a_spawn_in_a_checkout_says_no_delegate_is_offered_lsp`
 `verified-by: bravebot_agent::turn::a_delegate_started_inside_a_checkout_is_offered_no_lsp_either`
@@ -1231,6 +1256,13 @@ as one a delegate started a program in is ([CHECKOUT-15](#CHECKOUT-15)), and a r
 ([CHECKOUT-17](#CHECKOUT-17)). A delegate started inside a checkout works in the checkout its parent
 was given ([CHECKOUT-3](#CHECKOUT-3)), which is not made again, so it runs no setup.
 
+A cancel of the turn, or a stop of that delegate alone ([DELEGATE-25](delegation.md#DELEGATE-25)),
+ends a setup that is running with every program it started ([HOOK-7](hooks.md#HOOK-7)), and no later
+setup hook is begun. The checkout stays kept and marked as one a program ran in, since the setup had
+already begun to write in it. The session's rewind coverage after a stopped setup holds
+`CoverageGap::Checkout` and not `CoverageGap::Hook`, so a rewind reports the checkout and not the
+hook.
+
 **Why a person's declaration and not the project's.** A setup command read from a file in the
 repository would be a program that arrived with a clone, run unconfined with the person's access
 ([HOOK-1](hooks.md#HOOK-1), [HOOK-4](hooks.md#HOOK-4)).
@@ -1244,6 +1276,8 @@ Built.
 `verified-by: bravebot_agent::turn::a_checkout_a_hook_ran_in_is_kept_and_one_nothing_ran_in_is_not`
 `verified-by: bravebot_agent::turn::a_checkout_hook_that_fails_is_said_and_its_delegate_still_runs`
 `verified-by: bravebot_agent::turn::a_setup_that_cannot_start_or_outstays_its_bound_leaves_the_delegate_running_in_a_kept_checkout`
+`verified-by: bravebot_agent::turn::a_cancel_stops_a_setup_that_is_running_and_the_checkout_stays_kept`
+`verified-by: bravebot_agent::turn::stopping_a_delegate_stops_its_setup_and_does_not_cancel_the_turn`
 
 ## Roads not taken
 
@@ -1303,6 +1337,17 @@ Built.
 
 ## Known costs
 
+- **A path in a checkout is asked under one name, and a read_git question put through a checkout's
+  policy is asked about the checkout's `.git` under one name.** [GIT-2](tools/read-git.md#GIT-2) and
+  [GIT-3](tools/read-git.md#GIT-3) ask the map under every name a file or a repository directory has
+  in the person's working directory ([TRUST-4](trust-map.md#TRUST-4)). A delegate's policy reads a
+  relative name under its own root, so a name found in the person's workspace cannot be handed to
+  it, and [CHECKOUT-12](#CHECKOUT-12) asks the key it spells in full. A hard link or a link made
+  in a checkout, a second path to it and a link on the way to it are therefore not looked up, and a
+  rule about another name of a file in a checkout does not reach the file. The checkout is made
+  from HEAD's tree and written by the driver as plain files, so a link in it is one a program made
+  there. A checkout is made with every entry asked under every name the
+  path has in the working directory ([CHECKOUT-4](#CHECKOUT-4)).
 - **A program in a checkout can still write the person's tree.** It is unconfined, and an absolute
   path reaches the working directory. A program in the working directory, or in another checkout,
   can write into this one the same way, and a checkout the record shows nothing was done in is
@@ -1354,6 +1399,15 @@ Built.
 - **The open race is closed on Unix alone.** On Windows the file a carry opens is not compared with
   the one the walk examined, so a link a program puts in its place during the copy is followed
   ([CHECKOUT-23](#CHECKOUT-23)).
+- **A carried file is labelled under the name it is carried by, and its other names are not looked
+  up.** The carry copies the rules held under the working directory to the checkout and does not ask
+  [TRUST-4](trust-map.md#TRUST-4)'s lookup for the other names of a file. A file reached through a
+  link in the working directory is not carried at all, since `walk_plain` refuses a link in its place
+  or on the way to it ([CHECKOUT-23](#CHECKOUT-23)), so the lookup would only matter for a hard link,
+  which is carried as a plain file under its own name. A hard link whose other name alone the map
+  distrusts is carried under the rules the map holds for its own name, and in the checkout it reads as
+  those rules say. The other names are not looked up there, as a rewind and a `/hunks` put back look
+  them up for the file they write ([TRUST-4](trust-map.md#TRUST-4)).
 - **The person is not shown what was carried.** The delegate and the planner are told, and the trail
   holds the checkout's path, so the person's own screen does not list the files
   ([CHECKOUT-23](#CHECKOUT-23)).
@@ -1370,7 +1424,9 @@ Built.
 - **A session whose added directory holds the working directory gets no checkout**, nor one in the
   home directory ([CHECKOUT-7](#CHECKOUT-7)).
 - **A killed session that kept nothing leaves `worktrees/<id>/` entries** in the person's `.git`
-  ([CHECKOUT-6](#CHECKOUT-6)). `git worktree prune` removes them.
+  ([CHECKOUT-6](#CHECKOUT-6)), where it was killed before it removed them.
+  `git worktree prune` removes them. A session that ends while the directory is still being removed
+  leaves a directory and no entry, and the next session's sweep takes it.
 - **A file a program wrote is not found where a status is not answered**, which is where one path
   in the checkout is distrusted or a rule covers a file the status reads
   ([CHECKOUT-12](#CHECKOUT-12)). The driver's record holds only what the file tools and

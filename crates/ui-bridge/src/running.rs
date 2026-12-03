@@ -61,7 +61,12 @@ pub struct State {
     /// cannot express — an absolute path is refused unless its directory is open, whatever the
     /// map says. Held so a turn taken here restores the reach beside the rules it inherited,
     /// and so saving writes the grant back rather than dropping it on the session's behalf.
-    pub directories: Vec<PathBuf>,
+    ///
+    /// Each is the directory it was when it was opened, added or restored from a record, and
+    /// not what its name leads to now: the record is written from these and a turn reopens each
+    /// by its identity, so a name that is replaced while the window is open is never taken for
+    /// the folder (SANDBOX-18).
+    pub directories: Vec<bravebot_agent::ScratchDirectory>,
     /// Bypass was on at some point while this session ran, so the map and the directories above
     /// may hold what the mode answered, and the record says so (MODE-4).
     pub answered_by_mode: bool,
@@ -114,6 +119,10 @@ pub struct State {
     /// What answered rather than what was asked for: an endpoint may serve something other than
     /// the name it was given. `None` until a turn has reached a server.
     pub model: Option<String>,
+    /// The backend that answered the last turn that reached one, for the record to name beside the
+    /// model. `None` until a turn here has reached one; a resumed record's word is kept by its
+    /// handle.
+    pub service: Option<bravebot_agent::BackendKind>,
     pub todos: BTreeMap<usize, Vec<Row>>,
     /// What every turn of the session did, summed: the writes and commands an open loop is worked
     /// out from (OPEN-1). Seeded from the record on resume, carried into a fork from the parent,
@@ -160,6 +169,13 @@ pub struct State {
     /// state so that the end waits for the turn that is running, which holds the state for as long as
     /// it runs. Not saved: a reopened session and a fork begin their own.
     pub moments: Option<bravebot_agent::hooks::SessionMoments>,
+    /// The session's `file-changed` entries, looked at on a thread of their own from the first
+    /// turn until the session ends (HOOK-2). `None` where no entry is kept and before `looked`.
+    /// Dropped before `session-ended` fires, which stops and joins the thread. Not saved.
+    pub(crate) looking: Option<crate::looking::Looking>,
+    /// Whether the hooks were read for `looking`, so they are read once per session and a session
+    /// with no `file-changed` entry does not read them again each turn.
+    pub(crate) looked: bool,
     /// The agents this session has started and where each stands. The reporter of every turn and
     /// run reports into it, so the list lasts across them, and the window is sent the whole of it
     /// each time it changes (VIEW-35). Not saved: a reopened session and a fork start with none.
@@ -248,6 +264,15 @@ pub fn begin_named(
 }
 
 impl State {
+    /// The names of the folders open beside the project, for a reader that needs only where they
+    /// are. The identity each was opened with is in [`State::directories`].
+    pub fn directory_paths(&self) -> Vec<PathBuf> {
+        self.directories
+            .iter()
+            .map(|directory| directory.path().to_path_buf())
+            .collect()
+    }
+
     /// The id the session's record is written under, named now where it has none yet. Writes
     /// nothing: the handle made later, by the first turn, takes this id.
     pub fn id(&mut self, project: &Path) -> String {
@@ -305,6 +330,7 @@ impl State {
             spend: BTreeMap::new(),
             timing: BTreeMap::new(),
             model: None,
+            service: None,
             todos: BTreeMap::new(),
             work: Default::default(),
             written: Vec::new(),
@@ -318,6 +344,8 @@ impl State {
             question_ids: Arc::new(AtomicU64::new(0)),
             question_answers: Arc::default(),
             moments: None,
+            looking: None,
+            looked: false,
             roster: Arc::default(),
             // The ChatGPT account is sent one level for the whole of a session (BACKEND-22). The
             // bridge replaces this with the level the session's project settles on when it opens
@@ -355,7 +383,7 @@ impl State {
             directories: record
                 .restorable_directories()
                 .iter()
-                .map(PathBuf::from)
+                .filter_map(bravebot_session::sessions::RecordedDirectory::found)
                 .collect(),
             handle: Some(handle),
             turns: record.turns,
@@ -385,7 +413,8 @@ impl State {
         // checkouts the record lists are not placed yet: `take_back_checkouts` counts them again
         // once they are.
         if let Ok(workspace) = bravebot_agent::Workspace::new(project) {
-            let loops = crate::open_loops::of(&state, &workspace);
+            // A goal is never recorded (GOAL-12), so a resumed chat has none.
+            let loops = crate::open_loops::of(&state, &workspace, false);
             state.open_loops.ended_with(loops);
         }
         Ok(state)
@@ -425,7 +454,7 @@ impl State {
         before: Snapshot,
         trust: TrustStore,
         programs: TrustedPrograms,
-        directories: Vec<PathBuf>,
+        directories: Vec<bravebot_agent::ScratchDirectory>,
         turns: usize,
         todos: BTreeMap<usize, Vec<Row>>,
         first_prompt: Option<String>,
@@ -514,6 +543,25 @@ pub struct Started {
     pub actors: crate::turn::ActorNotes,
 }
 
+/// Who sent an answer: a connection that is not a device, or a device, which may not answer a
+/// question a device is not offered ([`crate::device_view`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Replier {
+    #[default]
+    Local,
+    Device,
+}
+
+/// What became of an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    Applied,
+    /// The question is unknown, already answered, or of another kind.
+    NotWaiting,
+    /// A device answered a question it is not offered, which stays waiting.
+    NotOffered,
+}
+
 impl Running {
     /// A turn or run beginning: a fresh stop, answer channel, question slot, finished flag and
     /// target. Nothing is reused from earlier work, since a reused stop could cancel work before
@@ -576,21 +624,42 @@ impl Running {
 
     /// Publish the consumed question before waking the worker that can ask the next one.
     pub fn answer_with(&self, request: u64, reply: Reply, consumed: impl FnOnce()) -> bool {
+        self.answer_from(request, reply, Replier::Local, consumed) == Answered::Applied
+    }
+
+    /// As [`Running::answer_with`], from `replier`. A device's answer to a
+    /// question only a connection that is not a device may answer is refused, under the lock that
+    /// registers the question, so it cannot land before the host has recorded the question as one
+    /// the device was not offered.
+    pub fn answer_from(
+        &self,
+        request: u64,
+        reply: Reply,
+        replier: Replier,
+        consumed: impl FnOnce(),
+    ) -> Answered {
         let Ok(mut pending) = self.pending.lock() else {
-            return false;
+            return Answered::NotWaiting;
         };
         let Some(question) = *pending else {
-            return false;
+            return Answered::NotWaiting;
         };
         if question.id != request || question.kind != reply.kind() {
-            return false;
+            return Answered::NotWaiting;
+        }
+        if question.local_only && replier == Replier::Device {
+            return Answered::NotOffered;
         }
         // Cleared here as well as in the confirmer, so a second reply racing the first
         // finds nothing to answer whichever of them gets the lock first.
         *pending = None;
         drop(pending);
         consumed();
-        self.answers.send(reply).is_ok()
+        if self.answers.send(reply).is_ok() {
+            Answered::Applied
+        } else {
+            Answered::NotWaiting
+        }
     }
 
     /// Whether the work has ended.
@@ -629,6 +698,24 @@ impl Running {
         // match arm accepts it. A `Write` sent at a waiting run would be discarded as
         // a mismatch and the turn would block until the channel dropped instead.
         let _ = self.answers.send(question.kind.refusal());
+    }
+}
+
+impl Running {
+    /// Refuse the question waiting where only a connection that is not a device may answer it and
+    /// its kind is not among `local`, the kinds such connections can still answer, with its number
+    /// published first as [`Running::refuse_pending_unless`] does. Any other question stays waiting.
+    pub fn refuse_local_only_unless(&self, local: &[crate::turn::Kind], refused: impl FnOnce(u64)) {
+        let Ok(mut pending) = self.pending.lock() else {
+            return;
+        };
+        let Some(question) =
+            pending.take_if(|question| question.local_only && !local.contains(&question.kind))
+        else {
+            return;
+        };
+        refused(question.id);
+        self.answers.send(question.kind.refusal()).ok();
     }
 }
 

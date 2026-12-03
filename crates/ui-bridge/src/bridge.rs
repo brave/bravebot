@@ -63,6 +63,10 @@ struct Open {
     /// What the session carries between turns. Behind a mutex because a worker takes it
     /// for the length of a turn.
     state: Arc<Mutex<State>>,
+    /// The state's account session, the same handle (a clone shares the identifier and the level
+    /// the session began with), so `effort.get` reports the starting level while a turn holds the
+    /// state. Set when the session is built, after the state's own is, and never replaced.
+    account: bravebot_agent::chatgpt::AccountSession,
     /// Whether the user has answered the trust question for this session.
     ///
     /// `None` means unanswered, and a turn is refused until it is. Not a bool with a
@@ -76,6 +80,13 @@ struct Open {
     running: Option<Running>,
     model: Option<String>,
     watches: Arc<Mutex<bravebot_agent::watch::Watches>>,
+    /// The goal this chat works towards, set by a `/goal` the person typed. Beside the watches and
+    /// never in `state`, so nothing that writes the session record reaches it (GOAL-12).
+    goal: Arc<Mutex<crate::goal::GoalSlot>>,
+    /// The loops `/loop` started in this session, up to five (LOOP-16). Held here and nowhere
+    /// else: never in the state or the session's record, so a loop ends with the session
+    /// (LOOP-12).
+    loops: Arc<Mutex<bravebot_agent::repeat::Loops>>,
     /// Settled once, when the session opened, as the terminal does: a session that opened with
     /// the mode on said so at the top, and a later change to the file would make that untrue.
     auto_vetting: bool,
@@ -166,17 +177,20 @@ impl Open {
     ) -> Self {
         Self {
             project,
-            folders: state.directories.clone(),
+            folders: state.directory_paths(),
             // Measured against no budget until a turn starts, which reads it from the settings.
             reports: Arc::new(Mutex::new(crate::reports::Held::of(&state, 0))),
             spend_limit: state.spend_limit.clone(),
             tokens_at_turn: state.tokens,
+            account: state.account.clone(),
             state: Arc::new(Mutex::new(state)),
             answered_trust,
             keeping,
             running: None,
             model: None,
             watches: Arc::new(Mutex::new(bravebot_agent::watch::Watches::new())),
+            goal: Arc::new(Mutex::new(crate::goal::GoalSlot::default())),
+            loops: Arc::new(Mutex::new(bravebot_agent::repeat::Loops::default())),
             auto_vetting,
             // Set with the rules, which are read once the session is minted.
             reads_stay_in_workspace: false,
@@ -227,6 +241,14 @@ impl Open {
                 "a turn is already running in this session",
             ));
         }
+        // The check holds no state, but the turn after it is the one its verdict decides, so
+        // nothing starts until it has been settled.
+        if self.goal.lock().map_or(true, |slot| slot.is_judging()) {
+            return Err(Failure::new(
+                ErrorCode::TurnInFlight,
+                "Wait for the goal's check to finish.",
+            ));
+        }
         self.not_compacting()
     }
 
@@ -241,6 +263,15 @@ impl Open {
         }
         Ok(())
     }
+}
+
+/// Whose line a turn's prompt is, which decides whether an `@path` in it names a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wrote {
+    /// The person sent it, and each `@path` they could read in it names a file (NAME-9).
+    Person,
+    /// The bridge wrote it, so no `@path` in it names anything (GOAL-8).
+    Driver,
 }
 
 /// A question asked beside the work, from when it is sent until its worker has settled it.
@@ -289,6 +320,8 @@ pub struct Bridge {
     front_end: bravebot_agent::FrontEnd,
     /// The ChatGPT or xAI sign-in the window started, while it runs.
     sign_ins: crate::accounts::SignIns,
+    /// The plugin add or update the window started, while it runs.
+    plugin_jobs: crate::plugins::Jobs,
     /// Whether a session puts the questions about its checkout's settings once trust is answered
     /// (PERM-15). A client that has no way to answer them is built with
     /// [`Bridge::not_putting_project_questions`], and its sessions grant and open none of it.
@@ -302,6 +335,20 @@ pub struct Bridge {
     /// Reads the background roster for `background.list`, kept so a list read every second reuses
     /// the records it has already read (BG-17).
     background_reader: bravebot_session::listing::Reader,
+    /// Told of each moment a session may have come to reach more, by a host that holds connections
+    /// to a ceiling. None for a bridge with no such connection.
+    scope_watch: Option<crate::widening::ScopeWatch>,
+    /// Asked whether a connection that is not a device can answer a question devices are not
+    /// offered. None for a bridge with no device.
+    locally: Option<crate::device_view::Locally>,
+    /// Who sent the request being dispatched. A device only for the duration of
+    /// [`Bridge::dispatch_as_device`].
+    replier: crate::running::Replier,
+    /// Run once, when the answer being dispatched is taken: for a turn's question once the question
+    /// is cleared and before the turn is woken with the answer, and before the widening the trust
+    /// question's yes makes. Dropped unrun where the answer is refused before it is taken. Set only
+    /// for the duration of one dispatch ([`Bridge::when_answered`]).
+    answered: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Bridge {
@@ -319,11 +366,61 @@ impl Bridge {
             refuse_until_set: false,
             opening_in_ask: false,
             sign_ins: crate::accounts::SignIns::default(),
+            plugin_jobs: crate::plugins::Jobs::default(),
             putting_project_questions: true,
             project_questions: 0,
             acting: None,
             background_reader: bravebot_session::listing::Reader::new(),
+            scope_watch: None,
+            locally: None,
+            replier: crate::running::Replier::Local,
+            answered: None,
         }
+    }
+
+    /// Ask `locally` whether a connection that is not a device can answer a question devices are not
+    /// offered, before it is asked, and refuse it where none can.
+    pub fn with_local_answering(mut self, locally: crate::device_view::Locally) -> Self {
+        self.locally = Some(locally);
+        self
+    }
+
+    /// Tell `watch` of each moment a session may have come to reach more: when a turn starts, when
+    /// the trust question is answered, and when a person approves for a turn a grant no ceiling
+    /// holds. Each is told before the session sends anything that follows it, and the kinds the
+    /// watch answers with are the ones the session can be asked from then on.
+    pub fn with_scope_watch(mut self, watch: crate::widening::ScopeWatch) -> Self {
+        self.scope_watch = Some(watch);
+        self
+    }
+
+    /// Tell the scope watch, if there is one, that the session `handle` holds `scope` now, and
+    /// narrow who can answer in it to what the watch answers.
+    fn widened(&mut self, handle: &str, widening: &crate::widening::Widening) {
+        let Some(watch) = &self.scope_watch else {
+            return;
+        };
+        if let Some(kinds) = watch(handle, widening) {
+            self.narrow_answerable(handle, &kinds);
+        }
+    }
+
+    /// The project of the session `handle`, as a scope names it ([`bravebot_core::scope::Scope`]'s
+    /// `project`), or `None` for a session that is not open.
+    pub fn project_key_of(&self, handle: &str) -> Option<String> {
+        self.open.get(handle).map(|open| scope::key(&open.project))
+    }
+
+    /// The scope the open session `handle` holds now, read under the settings its next turn reads,
+    /// or `None` where it is not open or a turn holds its state.
+    pub fn scope_of_session(
+        &self,
+        handle: &str,
+        machine: &bravebot_agent::servers::Machine,
+    ) -> Option<bravebot_core::scope::Scope> {
+        let open = self.open.get(handle)?;
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        scope::scope_of(open, &settings, &machine.managed, &machine.home)
     }
 
     /// Put none of the questions about a checkout's settings (PERM-15): its proposed `allow` rules
@@ -376,6 +473,22 @@ impl Bridge {
         self.acting = Some(actor.to_string());
         let outcome = self.dispatch(request);
         self.acting = None;
+        outcome
+    }
+
+    /// Run `hook` once when the answer the next dispatch carries is taken, and not at all where it
+    /// is refused or the dispatch is no answer. Cleared after that dispatch by the caller passing
+    /// `None`.
+    pub fn when_answered(&mut self, hook: Option<Box<dyn FnOnce() + Send>>) {
+        self.answered = hook;
+    }
+
+    /// As [`Bridge::dispatch_as`], for a device: its answer to a question a device is not offered is
+    /// refused ([`crate::device_view`]).
+    pub fn dispatch_as_device(&mut self, actor: &str, request: &Request) -> Result<Value, Failure> {
+        self.replier = crate::running::Replier::Device;
+        let outcome = self.dispatch_as(actor, request);
+        self.replier = crate::running::Replier::Local;
         outcome
     }
 
@@ -476,6 +589,15 @@ impl Bridge {
                     },
                 )
             }
+            "mentions.take" => {
+                self.open
+                    .get(&request.string("session")?)
+                    .ok_or_else(Failure::no_such_session)?;
+                let draft = request.string("draft")?;
+                let caret = request.number("caret")?;
+                Ok(crate::mentions::take(&draft, caret, request.param("pick"))
+                    .unwrap_or(Value::Null))
+            }
             "mentions.named" => {
                 let open = self
                     .open
@@ -489,6 +611,7 @@ impl Bridge {
             }
             "drops.classify" => crate::attached::classified(request),
             "pastes.check" => crate::attached::paste_check(request),
+            "pastes.scale" => crate::attached::paste_scale(request),
             "pastes.clean" => crate::attached::paste_clean(request),
             "turn.cancel" => self.cancel_turn(request),
             "turn.interject" => self.interject_turn(request),
@@ -523,6 +646,7 @@ impl Bridge {
             "manifest.reply" => self.reply_decision(request, Reply::Manifest),
             "exposure.reply" => self.reply_decision(request, Reply::Exposure),
             "host.reply" => self.reply_decision(request, Reply::Host),
+            "plugin-hook.reply" => self.reply_decision(request, Reply::PluginHook),
             "mcp-server.reply" => self.deliver(
                 request,
                 Reply::McpServer(wire::start_answer(
@@ -536,6 +660,7 @@ impl Bridge {
                 Reply::McpCall(wire::call_decision(
                     request.param("decision"),
                     request.param("remember"),
+                    request.param("note"),
                 )),
             ),
             "mcp-move.reply" => self.reply_decision(request, Reply::McpMove),
@@ -546,6 +671,7 @@ impl Bridge {
             "permissions.list" => self.permissions(request, false),
             "permissions.revoke" => self.permissions(request, true),
             "permissions.check" => self.permissions_check(request),
+            "memory.list" => self.list_memories(request),
             "settings.inspect" => Ok(crate::settings::report(
                 self.project_of(request),
                 self.settings.as_deref(),
@@ -564,16 +690,30 @@ impl Bridge {
             "connectors.disconnect" => crate::connectors::disconnect(request),
             "connectors.remove" => crate::connectors::remove(request),
             "hooks.inspect" => crate::hooks::inspect(),
+            "plugins.list" => crate::plugins::list(),
+            "plugins.enable" => crate::plugins::set_enabled(request, true, &self.accounts()),
+            "plugins.disable" => crate::plugins::set_enabled(request, false, &self.accounts()),
+            "plugins.remove" => crate::plugins::remove(request, &self.accounts()),
+            "plugins.add" => {
+                let sessions = self.accounts();
+                self.plugin_jobs.add(request, &self.emitter, sessions)
+            }
+            "plugins.update" => {
+                let sessions = self.accounts();
+                self.plugin_jobs.update(request, &self.emitter, sessions)
+            }
+            "plugins.reply" => self.plugin_jobs.reply(request),
+            "plugins.cancel" => self.plugin_jobs.cancel(request),
             "effort.get" => {
                 let directory = request.optional_string("directory").map(PathBuf::from);
                 let settings =
                     crate::settings::layers(directory.as_deref(), self.settings.as_deref());
-                // The lock is held only to clone the handle on the session's account session.
+                // Read from the handle `Open` keeps, not through the state, which a turn holds for
+                // its whole length and which the dispatch thread does not wait for.
                 let began = request
                     .optional_string("session")
                     .and_then(|handle| self.open.get(&handle))
-                    .and_then(|open| Some(open.state.lock().ok()?.account.clone()))
-                    .map(|account| account.effort());
+                    .map(|open| open.account.effort());
                 Ok(crate::effort::get(&settings, began))
             }
             "effort.set" => crate::effort::set(request),
@@ -596,6 +736,15 @@ impl Bridge {
             "crash_reports.mark_notice_shown" => Ok(crate::crash_notice::mark_shown()),
             "changelog.read" => Ok(crate::help::changelog()),
             "schedule.command" => self.schedule_command(request),
+            "session.goal" => self.goal_command(request),
+            "session.goal.continue" => self.goal_continue(request),
+            "loop.command" => self.loop_command(request),
+            "after.command" => self.after_command(request),
+            "loops.list" => self.loops_list(request),
+            "loops.poll" => {
+                self.poll_loops(request)?;
+                Ok(json!({}))
+            }
             "caffeinate.confirmed" => {
                 Ok(json!({"confirmed": bravebot_session::store::load_caffeinate_confirmed()}))
             }
@@ -835,8 +984,17 @@ impl Bridge {
             let settings = crate::settings::layers(Some(&directory), self.settings.as_deref());
             take_back_checkouts(open, &record, &settings);
         }
+        let loops = self
+            .open
+            .get(&handle)
+            .and_then(|open| resumed_loops(open, &directory, self.settings.as_deref()));
 
         let mut opened = self.recount(&handle, &directory, &record, auto_vetting);
+        // The sentence is the person's, in their language (OPEN-7). Null where nothing is open,
+        // so the window shows nothing (OPEN-6).
+        opened["openLoops"] = loops
+            .and_then(|loops| loops.left_open())
+            .map_or(Value::Null, |said| json!(said));
         opened["settingsRules"] = rules;
         opened["scratch"] = self.scratch_report(&handle);
         if let Some(open) = self.open.get(&handle)
@@ -879,10 +1037,53 @@ impl Bridge {
         });
         open.reads_stay_in_workspace = rules.reads_stay_in_workspace;
         let reported = rules.json();
-        if let Ok(mut state) = open.state.lock() {
-            state.answers.rules = rules;
-        }
+        held_to(open, rules);
         reported
+    }
+
+    /// The session `session.new` opens on `project` with `state`, before it is minted: with its
+    /// trust answer, the vetting its settings ask for and the mode it starts in.
+    fn opened_new(
+        &self,
+        project: &Path,
+        state: State,
+        answered_trust: bool,
+        keeping: Option<(trusted::Store, trusted::Identity)>,
+    ) -> Open {
+        Open::opened(
+            project.to_path_buf(),
+            state,
+            answered_trust,
+            keeping,
+            self.auto_vetting(project),
+        )
+        .starting_in(self.opening_mode(project))
+    }
+
+    /// The scope a session `session.new` opened on `directory` now would hold before anything is
+    /// answered in it, which is what a device is approved for when it is paired (decision 18 in
+    /// `docs/design/mobile/decisions-and-tradeoffs.md`). It is built as `session.new` builds the
+    /// session, under the rules it would open under, and nothing is minted or written. `machine` is
+    /// the state directory and the administrator's settings the session would read. `None` where the
+    /// scope cannot be read.
+    pub fn scope_of_a_new_session(
+        &self,
+        directory: &Path,
+        machine: &bravebot_agent::servers::Machine,
+    ) -> Option<bravebot_core::scope::Scope> {
+        let opening = Opening::of(directory, None);
+        let mut open = self.opened_new(
+            directory,
+            State::fresh(opening.trust),
+            opening.answered,
+            opening.keeping,
+        );
+        let settings = crate::settings::layers(Some(directory), self.settings.as_deref());
+        held_to(
+            &mut open,
+            crate::rules::SettingsRules::read(&settings, directory),
+        );
+        scope::scope_of(&open, &settings, &machine.managed, &machine.home)
     }
 
     /// Settle the questions the session opened as `handle` puts once its trust question is answered,
@@ -1038,7 +1239,20 @@ impl Bridge {
             "permissionMode": wire::permission_mode_name(open.permission_mode.get()),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(&open.project, open.sandbox)),
         });
-        merge(&mut status, crate::reports::hold(&open.reports).status());
+        let reports = crate::reports::hold(&open.reports).status();
+        // The goal, where one is set: its spend is counted against the session's total with the
+        // running turn's tokens in it (GOAL-13). A chat with no goal says nothing about one.
+        let goal = open.goal.lock().ok().map(|slot| {
+            crate::goal::snapshot(
+                &slot,
+                reports["tokens"].as_u64().unwrap_or(0),
+                std::time::Instant::now(),
+            )
+        });
+        merge(&mut status, reports);
+        if let Some(goal) = goal.filter(|goal| !goal.is_null()) {
+            merge(&mut status, json!({ "goal": goal }));
+        }
         let running = open.running.is_some();
         merge(
             &mut status,
@@ -1067,7 +1281,7 @@ impl Bridge {
             .map(|state| {
                 (
                     state.answers.rules.json(),
-                    json!(folders::folders_json(&state.directories)),
+                    json!(folders::folders_json(&state.directory_paths())),
                 )
             })
             .unwrap_or((Value::Null, Value::Null));
@@ -1294,16 +1508,17 @@ impl Bridge {
                 .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?
                 .with_reads_kept_inside(reads_stay_inside);
             for path in strings(request, "directories")? {
-                let canonical = probe
+                probe
                     .add_directory(&path)
                     .map_err(|error| Failure::bad_request(error.to_string()))?;
-                additional.push(canonical);
             }
             // Counted for the settings layered from here on, which decide whether the file the
             // process was started on may grant where the sandbox cannot hold it back (#2599). Kept
             // for the life of the process, so a closed session leaves a root that only withholds.
-            for added in &additional {
-                bravebot_config::add_writable_directory(added.clone());
+            // Each is held as the directory the probe recorded when it opened it (SANDBOX-18).
+            for added in probe.added_session_directories() {
+                bravebot_config::add_writable_directory(added.path().to_path_buf());
+                additional.push(added);
             }
         }
 
@@ -1319,16 +1534,8 @@ impl Bridge {
         state.spend_limit = self.spend_limit(&directory);
         state.directories = additional;
         state.handed_off_from = handed_off_from;
-        let handle = self.mint(
-            Open::opened(
-                directory.clone(),
-                state,
-                opening.answered,
-                opening.keeping,
-                auto_vetting,
-            )
-            .starting_in(self.opening_mode(&directory)),
-        );
+        let handle =
+            self.mint(self.opened_new(&directory, state, opening.answered, opening.keeping));
 
         // Nothing is written until the first turn. An opened-and-abandoned window should
         // leave no trace, which is also how `bravebot` behaves.
@@ -1537,6 +1744,11 @@ impl Bridge {
 
         let mut begun = self.begin_unique(&project)?;
         begun.inherit_rewind_warnings(&parent);
+        // The fork's record names the service that answered the parent until a turn of its own
+        // replaces it, as the record a terminal fork copies does (SESSION-11).
+        if let Some(service) = parent.service() {
+            begun.set_service(service);
+        }
         let parent_id = parent.id().to_string();
         let parent_title = parent.title().to_string();
         let id = begun.id().to_string();
@@ -1563,7 +1775,8 @@ impl Bridge {
                     // Taken as the last turn's, as a resume takes it (OPEN-3, OPEN-6). The child
                     // keeps no checkouts.
                     if let Ok(workspace) = Workspace::new(&project) {
-                        let loops = crate::open_loops::of(&forked, &workspace);
+                        // The fork starts with no goal (GOAL-12).
+                        let loops = crate::open_loops::of(&forked, &workspace, false);
                         forked.open_loops.ended_with(loops);
                     }
                     forked.account = self.account_session(&project);
@@ -1833,6 +2046,18 @@ impl Bridge {
         });
     }
 
+    /// The connections of the session that are not devices can now answer only `local`, so a
+    /// question only such a connection may answer, of a kind not among them, is refused and shown as
+    /// resolved. Any other question stays waiting.
+    pub fn refuse_local_only_unless(&mut self, handle: &str, local: &[Kind]) {
+        let Some(running) = self.open.get(handle).and_then(|open| open.running.as_ref()) else {
+            return;
+        };
+        running.refuse_local_only_unless(local, |request| {
+            self.emitter.view_answered(handle, request, Acting::Nobody);
+        });
+    }
+
     /// Give a session's view to a client that is joining it.
     ///
     /// `hand_over` adds the client to those the session's events go to, and runs between the end
@@ -1893,6 +2118,13 @@ impl Bridge {
             .is_some_and(|workers| !workers.is_idle())
     }
 
+    /// Whether a question of `kind` can be put in the session `handle` now, for a test of who can
+    /// answer. The host's tests are its only callers, and the host is built on Unix alone.
+    #[cfg(all(test, unix))]
+    pub(crate) fn can_be_asked(&mut self, handle: &str, kind: Kind) -> bool {
+        self.answerers_of(handle).can_answer(kind)
+    }
+
     fn answerers_of(&mut self, handle: &str) -> Answerers {
         let refuse = self.refuse_until_set;
         self.answerers
@@ -1924,6 +2156,16 @@ impl Bridge {
             .remove(&handle)
             .ok_or_else(Failure::no_such_session)?;
 
+        // Leaving a session ends every loop it holds, and says how many went (LOOP-11). Said
+        // before the view goes, so the clients of the session still hear it.
+        let stopped_loops = open
+            .loops
+            .lock()
+            .map(|mut loops| loops.stop_all())
+            .unwrap_or(0);
+        for (name, data) in crate::loop_command::stopped(stopped_loops) {
+            self.emitter.send(Event::new(name, &handle, data));
+        }
         self.emitter.detach_view(&handle);
         self.answerers.remove(&handle);
         let begun = self.begun.remove(&handle);
@@ -1968,6 +2210,7 @@ impl Bridge {
         self.emitter.go_quiet();
         self.stop_all();
         self.sign_ins.stop_running();
+        self.plugin_jobs.stop_running();
         crate::workers::Workers::all_end_within(&self.closing, limit)
     }
 
@@ -2040,12 +2283,7 @@ impl Bridge {
             .open
             .get_mut(&handle)
             .ok_or_else(Failure::no_such_session)?;
-        let (model, config) = crate::models::chosen(
-            requested_model,
-            open.model.as_deref(),
-            &open.project,
-            self.settings.as_deref(),
-        )?;
+        let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
         let model = model.unwrap_or_else(|| config.default_model.clone());
         let choice = config.choose_variant(&model, word);
         let offered = config.variants_offered(&model);
@@ -2119,7 +2357,7 @@ impl Bridge {
         // back to recognising them by their wording; what it may not do is claim one of the
         // agent's, which is [`wire::composed`]'s whole job.
         let answer = crate::wire::composed(request.params.get("composed"))
-            .and_then(|composed| self.start_turn(request, composed));
+            .and_then(|composed| self.start_turn(request, composed, Wrote::Person));
         if let Some(open) = self.open.get_mut(&handle) {
             open.sends.record(id, &request.params, answer.clone());
         }
@@ -2133,10 +2371,14 @@ impl Bridge {
     /// have a transcript draw a file's row, or a watch's, around a line a person typed, which is
     /// the thing the tag exists to stop anyone doing. The tag for a prompt the front end composed
     /// itself is a different claim, and [`wire::composed`] is where a request may make it.
+    ///
+    /// `wrote` says whose line the prompt is. Only a line the person sent names a file with `@`
+    /// (NAME-9): the driver's own sentences, such as a goal's carry-on, name none (GOAL-8).
     fn start_turn(
         &mut self,
         request: &Request,
         composed: Option<bravebot_agent::conversation::Composed>,
+        wrote: Wrote,
     ) -> Result<Value, Failure> {
         let handle = request.string("session")?;
         let prompt = request.string("prompt")?;
@@ -2183,12 +2425,7 @@ impl Bridge {
 
         self.reap(&handle);
 
-        let open = self
-            .open
-            .get(&handle)
-            .ok_or_else(Failure::no_such_session)?;
-
-        open.ready_for_work()?;
+        let open = ready_session(&self.open, &handle)?;
         // The name the session was given, kept so a turn with no request behind it is addressed
         // too.
         let standing = named.or_else(|| open.definition.clone());
@@ -2212,7 +2449,7 @@ impl Bridge {
         // showed it, each folded paste behind its marker, and the names are read there, since the
         // pasted words name no file (NAME-12).
         let mut files = files;
-        if composed.is_none() {
+        if composed.is_none() && wrote == Wrote::Person {
             let shown = request.params.get("shown").and_then(Value::as_str);
             for named in crate::mentions::named_as_shown(&workspace, &prompt, shown)? {
                 if !files.contains(&named) {
@@ -2221,40 +2458,57 @@ impl Bridge {
             }
         }
 
-        let (model, config) = crate::models::chosen(
-            requested_model,
-            open.model.as_deref(),
-            &open.project,
-            self.settings.as_deref(),
-        )?;
-        let attribution = settings.attribution().clone();
-        // The level the terminal's `/effort` and this window's picker record, ranked against the
-        // settings layers as BACKEND-43 ranks them, read afresh for every turn so a level picked
-        // between turns applies to the next one.
-        let effort = recorded_effort(&settings);
+        let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
+        // Read afresh for every turn, so a level or a mode picked between turns applies to the
+        // next one.
+        let RunSettings {
+            attribution,
+            effort,
+            output_cap,
+            deadlines,
+            sandbox,
+            mcp_requested,
+        } = RunSettings::read(&settings, open.sandbox);
         // The variant the window picked for this session, read when the turn starts so a pick
         // made while a turn runs applies to the next one (BACKEND-66).
         let variant = open.variant.clone();
-        let output_cap = settings.run_output_cap();
         let download_cap = settings.download_max_bytes();
-        let deadlines = bravebot_agent::exec::Deadlines::from_settings(&settings);
         let auto_vetting = open.auto_vetting;
         let front_end = self.front_end;
-        let sandbox = bravebot_config::sandbox::for_a_window_choosing(
-            open.sandbox,
-            &settings,
-            &bravebot_config::Managed::load(),
-        );
         // The session's own handle, carried to the worker: the planner, the tools and the prompts all
         // read what the window chose last, including a choice made while the turn runs (MODE-8).
         let permission_mode = open.permission_mode.clone();
-        // Each MCP server the settings request, with the file that requested it (SERVERS-2). Read
-        // on every turn and used by the first turn or plan run, which is the one that starts them.
-        let mcp_requested = bravebot_agent::servers::requested_by(&settings);
         let project = open.project.clone();
         let state = Arc::clone(&open.state);
         let reports = Arc::clone(&open.reports);
         let watches = Arc::clone(&open.watches);
+        let goal = Arc::clone(&open.goal);
+        // The condition this turn works towards, read when it starts as the terminal reads it: a
+        // paused goal's turns are not told of it (GOAL-14).
+        let working_towards = goal.lock().ok().and_then(|slot| slot.in_force());
+        let loops = Arc::clone(&open.loops);
+        // Which tick of a loop this turn is, where it is one: the loop `fire_loop` has just
+        // dispatched is the one in flight (LOOP-10). A prompt typed while loops wait is no tick.
+        let (tick, loop_live) = {
+            let loops = loops.lock().map_err(|_| {
+                Failure::new(ErrorCode::Internal, "the session's loops are unavailable")
+            })?;
+            (
+                loops.in_flight().and_then(|running| running.tick()),
+                !loops.is_empty(),
+            )
+        };
+        // What takes the next look at this line, read when it starts from what the chat holds,
+        // which decides whether it is offered a way to ask for one and what it is told about the
+        // next look (LOOP-14, SCHED-6). Only a recalled line is sent again after a wait: a loop's
+        // tick and a line a front-end sent on its own account are not recalled.
+        let later_look = later_look_of(
+            wrote == Wrote::Person && composed.is_none(),
+            recall,
+            loop_live,
+            &goal,
+            &watches,
+        );
         let (turn_number, tokens_at_turn) = state
             .lock()
             .map(|s| (s.turns + 1, s.tokens))
@@ -2280,11 +2534,32 @@ impl Bridge {
             ));
         }
 
+        // Before anything of the turn is sent, so a connection held to a ceiling the session has gone
+        // past is stopped before the turn's first event reaches it (decision 18). A settings edit
+        // since the last turn is found here.
+        if self.scope_watch.is_some() {
+            let machine = bravebot_agent::servers::Machine::current();
+            let scope = self
+                .open
+                .get(&handle)
+                .and_then(|open| scope::scope_of(open, &settings, &machine.managed, &machine.home));
+            self.widened(&handle, &crate::widening::Widening::TurnStarting(scope));
+        }
+
         let emitter = self.emitter.clone();
         let session = handle.clone();
         let answerers = self.answerers_of(&handle);
+        let scope_watch = self.scope_watch.clone();
+        let locally = self.locally.clone();
 
         let worker_model = model.clone();
+
+        // A prompt sent now goes before the goal's check and its carry-on, which this turn's end
+        // makes due again. Cleared here, past every refusal and before the worker can end the
+        // turn, so the turn's own end is what sets the check due.
+        if let Ok(mut slot) = goal.lock() {
+            slot.turn_starting();
+        }
 
         self.emitter.view_started(
             &handle,
@@ -2327,6 +2602,11 @@ impl Bridge {
                 addressing,
                 addressing_standing,
                 watches,
+                goal,
+                working_towards,
+                loops,
+                tick,
+                later_look,
                 emitter,
                 session,
                 project,
@@ -2361,6 +2641,8 @@ impl Bridge {
                 interjections,
                 actors: actors.clone(),
                 published,
+                scope_watch,
+                locally,
             });
         });
 
@@ -2385,18 +2667,9 @@ impl Bridge {
 
         self.reap(&handle);
 
-        let open = self
-            .open
-            .get(&handle)
-            .ok_or_else(Failure::no_such_session)?;
-        open.ready_for_work()?;
+        let open = ready_session(&self.open, &handle)?;
 
-        let (model, config) = crate::models::chosen(
-            requested_model,
-            open.model.as_deref(),
-            &open.project,
-            self.settings.as_deref(),
-        )?;
+        let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
         let state = Arc::clone(&open.state);
         // Taken here, on the thread that holds the state, because a conversation is not `Clone`
         // and what crosses to the worker is the request and not the exchange.
@@ -2436,7 +2709,7 @@ impl Bridge {
             if tokens > 0
                 && let Ok(mut state) = state.lock()
             {
-                state.tokens += tokens;
+                state.tokens = state.tokens.saturating_add(tokens);
             }
             emitter.send(Event::new("enhance.done", &session, event));
         });
@@ -2478,35 +2751,30 @@ impl Bridge {
 
         self.reap(&handle);
 
-        let open = self
-            .open
-            .get(&handle)
-            .ok_or_else(Failure::no_such_session)?;
-        open.ready_for_work()?;
+        let open = ready_session(&self.open, &handle)?;
 
-        let (model, config) = crate::models::chosen(
-            requested_model,
-            open.model.as_deref(),
-            &open.project,
-            self.settings.as_deref(),
-        )?;
+        let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
         let project = open.project.clone();
         let settings = crate::settings::layers(Some(&project), self.settings.as_deref());
-        let mut workspace =
-            turn_workspace(project.clone(), &settings, open.reads_stay_in_workspace)
-                .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        let workspace = turn_workspace(project.clone(), &settings, open.reads_stay_in_workspace)
+            .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
         let state = Arc::clone(&open.state);
         let (conversation, account, trust, turns) = {
             let mut state = state.lock().map_err(|_| {
                 Failure::new(ErrorCode::Internal, "the session's state is unavailable")
             })?;
             // The hooks run in the workspace a turn would have, with the folders opened beside it.
+            // Reopened as the directory it was, so a name replaced since is left out, as a turn
+            // leaves it out (SANDBOX-18).
             for directory in &state.directories {
                 #[expect(
                     clippy::let_underscore_must_use,
                     reason = "a folder that can no longer be opened is left out, as a turn leaves it"
                 )]
-                let _ = workspace.add_directory(&directory.display().to_string());
+                let _ = workspace.reopen_directory(
+                    &directory.path().display().to_string(),
+                    directory.identity(),
+                );
             }
             (
                 std::mem::take(&mut state.conversation),
@@ -2554,7 +2822,9 @@ impl Bridge {
                 state.conversation = conversation;
                 // Charged as the terminal charges it: the request was made and spent what it
                 // spent, whether or not a summary was adopted.
-                state.tokens += event.as_ref().map_or(0, |(_, tokens)| *tokens);
+                state.tokens = state
+                    .tokens
+                    .saturating_add(event.as_ref().map_or(0, |(_, tokens)| *tokens));
                 // The last undo point holds the conversation as it was before it was shortened and
                 // the spend before this request, so it is closed as the terminal closes it.
                 state.rewind.close();
@@ -2586,11 +2856,7 @@ impl Bridge {
 
         self.reap(&handle);
 
-        let open = self
-            .open
-            .get(&handle)
-            .ok_or_else(Failure::no_such_session)?;
-        open.ready_for_work()?;
+        let open = ready_session(&self.open, &handle)?;
 
         let state = Arc::clone(&open.state);
         // Taken here, on the thread that holds the state, because a conversation is not `Clone`
@@ -2609,12 +2875,7 @@ impl Bridge {
                 state.answers.trust.clone(),
             )
         };
-        let (model, config) = crate::models::chosen(
-            requested_model,
-            open.model.as_deref(),
-            &open.project,
-            self.settings.as_deref(),
-        )?;
+        let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
         let cancel = Cancel::new();
         let emitter = self.emitter.clone();
         let session = handle.clone();
@@ -2641,7 +2902,7 @@ impl Bridge {
             if tokens > 0
                 && let Ok(mut state) = state.lock()
             {
-                state.tokens += tokens;
+                state.tokens = state.tokens.saturating_add(tokens);
             }
             emitter.send(Event::new("handoff.done", &session, event));
         });
@@ -2714,6 +2975,8 @@ impl Bridge {
             .lock()
             .map(|watches| !watches.is_empty())
             .unwrap_or(true);
+        // A goal set, paused or not, goes on sending work without anybody typing (BG-2).
+        let under_a_goal = open.goal.lock().map_or(true, |slot| slot.running.is_some());
         // Read only when nothing is running, since a running turn holds the state. A busy chat is
         // refused before the record is consulted.
         let left = match busy {
@@ -2729,8 +2992,10 @@ impl Bridge {
             sandbox: self.sandbox_mode_in(&open.project, open.sandbox),
             settled: self.sandbox_mode_in(&open.project, None),
             busy,
-            // A chat has no loop or goal, so its watches are all it could keep running.
-            keeps_running: watching,
+            // Only watches and a goal are counted. A chat can also hold loops, which the
+            // terminal counts here and this does not, so a chat with a live loop is handed over
+            // and its loops end with it.
+            keeps_running: watching || under_a_goal,
             recorded: left.is_some(),
             incognito: bravebot_core::incognito::engaged(),
         };
@@ -2739,6 +3004,7 @@ impl Bridge {
             return Err(Failure::bad_request(crate::background::NOTHING_RECORDED));
         };
         let program = crate::background::program()
+            .and_then(bravebot_sandbox::programs::Resolved::found_earlier)
             .ok_or_else(|| Failure::bad_request(crate::background::NO_PROGRAM))?;
 
         let closed = self.close(&handle)?;
@@ -3002,33 +3268,21 @@ impl Bridge {
 
         self.reap(&handle);
 
-        let open = self
-            .open
-            .get(&handle)
-            .ok_or_else(Failure::no_such_session)?;
-        open.ready_for_work()?;
+        let open = ready_session(&self.open, &handle)?;
 
-        let (model, config) = crate::models::chosen(
-            requested_model,
-            open.model.as_deref(),
-            &open.project,
-            self.settings.as_deref(),
-        )?;
+        let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
         let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
-        let attribution = settings.attribution().clone();
-        let effort = recorded_effort(&settings);
-        let output_cap = settings.run_output_cap();
-        let deadlines = bravebot_agent::exec::Deadlines::from_settings(&settings);
-        let sandbox = bravebot_config::sandbox::for_a_window_choosing(
-            open.sandbox,
-            &settings,
-            &bravebot_config::Managed::load(),
-        );
+        let RunSettings {
+            attribution,
+            effort,
+            output_cap,
+            deadlines,
+            sandbox,
+            mcp_requested,
+        } = RunSettings::read(&settings, open.sandbox);
         // The session's own handle, as a turn holds it (MODE-8).
         let permission_mode = open.permission_mode.clone();
         let workspace = session_workspace(open, &settings)?;
-        // Read as a turn reads them, for the first turn or run to start the session's servers.
-        let mcp_requested = bravebot_agent::servers::requested_by(&settings);
 
         let project = open.project.clone();
         let state = Arc::clone(&open.state);
@@ -3171,16 +3425,14 @@ impl Bridge {
         let mut workspace =
             turn_workspace(project.clone(), &settings, open.reads_stay_in_workspace)
                 .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        let stopped_goal = goal_stalled(open);
         let mut guard = open
             .state
             .lock()
             .map_err(|_| Failure::new(ErrorCode::Internal, "session state is poisoned"))?;
         let state = &mut *guard;
         // Opened as a turn opens them, so a path a rewound turn wrote in one goes back there.
-        for directory in &state.directories {
-            let _ = workspace.add_directory(&directory.display().to_string());
-            bravebot_config::add_writable_directory(directory.clone());
-        }
+        open_session_directories(&mut workspace, &state.directories);
 
         state.rewind.bind_coverage(&workspace);
         let Some(point) = state.rewind.take(steps) else {
@@ -3284,7 +3536,7 @@ impl Bridge {
                 workspace = workspace.with_kept_between_turns(kept);
             }
             state.open_loops = Default::default();
-            let loops = crate::open_loops::of(state, &workspace);
+            let loops = crate::open_loops::of(state, &workspace, stopped_goal);
             state.open_loops.ended_with(loops);
         }
         if !discard && state.handle.is_some() {
@@ -3439,8 +3691,40 @@ impl Bridge {
         {
             compacting.cancel.cancel();
         }
+        // During the goal's check the stop takes the goal off with the request, so the next round
+        // is not sent after it (GOAL-10, INPUT-4). The verdict that may still arrive is dropped.
+        let mut goal_cleared = false;
+        if expected.is_none()
+            && let Ok(mut slot) = open.goal.lock()
+            && let Some(judging) = &slot.judging
+        {
+            judging.cancel.cancel();
+            slot.running = None;
+            slot.carry_on = None;
+            goal_cleared = true;
+        }
+        if goal_cleared {
+            self.emitter.send(Event::new(
+                "goal.changed",
+                &handle,
+                json!({ "goal": Value::Null }),
+            ));
+        }
         if let Ok(mut watches) = open.watches.lock() {
             watches.stop_firing();
+        }
+        // Stopping a turn ends every loop, whether or not the turn was a tick of one (LOOP-11).
+        // Said here, once, with how many went; the worker then finds none to end.
+        let stopped_loops = match stopping {
+            Some(running) if !running.is_finished() => open
+                .loops
+                .lock()
+                .map(|mut loops| loops.stop_all())
+                .unwrap_or(0),
+            _ => 0,
+        };
+        for (name, data) in crate::loop_command::stopped(stopped_loops) {
+            self.emitter.send(Event::new(name, &handle, data));
         }
         // Cancelling when nothing is running is not an error: the turn may have finished
         // between the user pressing the key and this arriving.
@@ -3453,7 +3737,10 @@ impl Bridge {
 
     /// Carry an answer back to the write that is waiting for it.
     fn reply_confirm(&mut self, request: &Request) -> Result<Value, Failure> {
-        let reply = Reply::Write(wire::decision(request.param("decision")));
+        let reply = Reply::Write(wire::write_decision(
+            request.param("decision"),
+            request.param("note"),
+        ));
         self.deliver(request, reply)
     }
 
@@ -3462,6 +3749,7 @@ impl Bridge {
         let reply = Reply::Run(wire::run_decision(
             request.param("decision"),
             request.param("remember"),
+            request.param("note"),
         ));
         self.deliver(request, reply)
     }
@@ -3505,6 +3793,8 @@ impl Bridge {
     /// outstanding. That is [`Running::answer`]'s job, and it is left there so there is one
     /// place where an id and a kind are compared against the question that was asked.
     fn deliver(&mut self, request: &Request, reply: Reply) -> Result<Value, Failure> {
+        // Taken first, so an answer refused on any path below drops it unrun.
+        let answered_hook = self.answered.take();
         let handle = request.string("session")?;
         let id = request.number("request")?;
 
@@ -3528,7 +3818,10 @@ impl Bridge {
             ));
         }
         let acting = self.acting();
-        if running.answer_with(id, reply, || {
+        let answered = running.answer_from(id, reply, self.replier, || {
+            if let Some(hook) = answered_hook {
+                hook();
+            }
             // Noted before the worker is woken, so the entry that records the answer follows it.
             if let Some(client) = &self.acting {
                 running
@@ -3536,8 +3829,14 @@ impl Bridge {
                     .note(format!("client {client} answered question {id}"));
             }
             self.emitter.view_answered(&handle, id, acting);
-        }) {
+        });
+        if answered == crate::running::Answered::Applied {
             Ok(json!({}))
+        } else if answered == crate::running::Answered::NotOffered {
+            Err(Failure::new(
+                ErrorCode::NotAllowed,
+                "that question holds what nobody vouched for, so it is answered on the computer",
+            ))
         } else {
             // Unknown, or already used. An approval is single-use and bound to the one
             // write it was shown for, so this changes nothing rather than being retried.
@@ -3597,11 +3896,28 @@ impl Bridge {
             }
         }
         open.answered_trust = true;
+        if let Some(hook) = self.answered.take() {
+            hook();
+        }
+        // Before the view says the question was answered, so a connection held to a ceiling the
+        // answer took the session past is stopped before that reaches it.
+        if self.scope_watch.is_some() {
+            let scope =
+                self.scope_of_session(&handle, &bravebot_agent::servers::Machine::current());
+            self.widened(&handle, &crate::widening::Widening::TrustAnswered(scope));
+        }
+        let Some(open) = self.open.get_mut(&handle) else {
+            return Err(Failure::no_such_session());
+        };
         self.emitter
             .view_trusted(&handle, Acting::from(actor.as_deref()));
         // The question is answered, so what it offered is spent. Offered only where the answer may
-        // be written and later honoured, so a directory it may not be kept about writes nothing.
-        let keeping = open.keeping.take();
+        // be written and later honoured, so a directory it may not be kept about writes nothing. A
+        // device's yes holds for this session alone and is never kept (decision 17).
+        let keeping = open
+            .keeping
+            .take()
+            .filter(|_| self.replier == crate::running::Replier::Local);
         // The entry says what the question said (RUN-5): a yes to a window that did not show the
         // sentence is kept without it.
         let kept = trusted::keep_a_yes(keeping.as_ref(), trusted, &named, said_confined_lines);
@@ -3729,7 +4045,7 @@ impl Bridge {
                 }
             };
         if let Ok(state) = open.state.lock() {
-            open.folders.clone_from(&state.directories);
+            open.folders.clone_from(&state.directory_paths());
         }
         let folders = folders::folders_json(&open.folders);
         open.questions = Questions::next_folder(rest, settings, &mut self.project_questions);
@@ -3743,6 +4059,54 @@ impl Bridge {
             "folders": folders,
             "folderQuestion": next,
         }))
+    }
+
+    /// Each definition's memory path and what the session's map says of it, and the definitions
+    /// left without a memory because the working directory is the home directory (MEMORY-12).
+    ///
+    /// The listing the terminal's `/memory` draws, from the same function, so the map is the
+    /// session's with the record applied and the definitions are resolved as a turn starting now
+    /// resolves them. No memory file is read.
+    ///
+    /// A turn holds the session's state for its length and dispatch is one thread, so the state is
+    /// taken without waiting. While a turn holds it the request is refused.
+    fn list_memories(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        self.reap(&handle);
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        let state = match open.state.try_lock() {
+            Ok(state) => state,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(Failure::new(
+                    ErrorCode::TurnInFlight,
+                    "Wait for the current turn to finish before listing memories.",
+                ));
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(Failure::new(
+                    ErrorCode::Internal,
+                    "Session state unavailable",
+                ));
+            }
+        };
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        let workspace = turn_workspace(
+            open.project.clone(),
+            &settings,
+            open.reads_stay_in_workspace,
+        )
+        .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        let (listed, left) = bravebot_agent::agents::memories_with_left(
+            &workspace,
+            bravebot_agent::home::directory().as_deref(),
+            &state.answers.trust,
+            state.answers.rules.permissions.clone(),
+            &mut bravebot_session::audit::Trail::default(),
+        );
+        Ok(crate::memories::listing(&listed, &left))
     }
 
     /// Inspect or reduce existing grants. No operation on this channel can add trust.
@@ -4005,6 +4369,457 @@ impl Bridge {
         )
     }
 
+    /// `/goal` typed in the window (CMD-1). Setting a goal sends nothing (GOAL-2) and ends the
+    /// chat's watches and loops, which are its other unattended work (GOAL-11). Every change is
+    /// sent as `goal.changed`.
+    fn goal_command(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        self.reap(&handle);
+        let argument = request.string("argument")?;
+        // Only names and sentences enter the line: no dropped file is opened, and a pasted
+        // picture is said not to join it (DROP-4).
+        let argument = crate::attached::in_words_for_a_command(request, &argument)?;
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        let asked = bravebot_agent::goal::parse(&argument);
+        let setting = matches!(asked, bravebot_agent::goal::Asked::Set(_));
+        let mut watches_ended = 0;
+        if setting {
+            let mut watches = open
+                .watches
+                .lock()
+                .map_err(|_| Failure::bad_request("Watches unavailable."))?;
+            for watch in watches.live() {
+                self.emitter.send(Event::new(
+                    "watch.ended",
+                    &handle,
+                    json!({"number": watch.number(), "reason": "goal"}),
+                ));
+                watches_ended += 1;
+            }
+            watches.stop_all();
+        }
+        // A goal ends the chat's loops too (GOAL-11): `bravebot_agent::goal::start`, which the
+        // terminal calls as well, does it, and each loop is reported below as ended by the goal.
+        // Taken before the goal slot, as `loop_command` takes them, and only where a goal is set.
+        let mut held_loops = if setting {
+            Some(
+                open.loops
+                    .lock()
+                    .map_err(|_| Failure::bad_request("Loops unavailable."))?,
+            )
+        } else {
+            None
+        };
+        let mut no_loops = bravebot_agent::repeat::Loops::default();
+        let loops = match held_loops.as_mut() {
+            Some(held) => &mut **held,
+            None => &mut no_loops,
+        };
+        // A turn holds the state for its length, and the total until it ends is the one it began
+        // with.
+        let tokens = match open.state.try_lock() {
+            Ok(state) => state.tokens,
+            Err(_) => open.tokens_at_turn,
+        };
+        let mut slot = open
+            .goal
+            .lock()
+            .map_err(|_| Failure::bad_request("Goal unavailable."))?;
+        let answer = crate::goal::command(
+            &mut slot,
+            asked,
+            tokens,
+            open.running.is_some(),
+            watches_ended,
+            loops,
+        );
+        for (name, data) in crate::loop_command::ended_by_a_goal(&answer.loops_ended) {
+            self.emitter.send(Event::new(name, &handle, data));
+        }
+        let goal = crate::goal::snapshot(&slot, tokens, std::time::Instant::now());
+        if answer.changed {
+            self.emitter
+                .send(Event::new("goal.changed", &handle, json!({ "goal": goal })));
+        }
+        Ok(crate::goal::answered(&answer, &goal))
+    }
+
+    /// Take the goal's next step, which the window asks for once a turn has ended and the prompts
+    /// the person queued are sent, so a goal never gets ahead of the person.
+    ///
+    /// Where a carry-on is waiting, its turn starts, with the driver's sentence as the prompt and
+    /// no `@path` in it read (GOAL-7, GOAL-8). Where a check is due, the goal is put to the judge
+    /// with no tools over a copy of the exchange (GOAL-3), `goal.checking` is sent and the answer
+    /// returns before the judge has; `goal.judged` says what it decided. Otherwise nothing starts.
+    /// Refused, as a turn is, while the chat is not free for work.
+    fn goal_continue(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        self.reap(&handle);
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        open.ready_for_work()?;
+        let step = open
+            .goal
+            .lock()
+            .map_err(|_| Failure::bad_request("Goal unavailable."))?
+            .step();
+        match step {
+            crate::goal::Step::Nothing => Ok(json!({ "started": false })),
+            crate::goal::Step::CarryOn(prompt) => {
+                // Not recall: the person did not type it, so it neither joins their history nor
+                // names the chat. Announced before the worker starts, as `watch.fired` is, so the
+                // window draws the prompt as the driver's before the turn's own events arrive.
+                self.emitter.send(Event::new(
+                    "goal.carried",
+                    &handle,
+                    // Line by line, so its paragraphs stay paragraphs and no other control is drawn.
+                    json!({ "prompt": prompt
+                        .split('\n')
+                        .map(bravebot_agent::confirm::printable)
+                        .collect::<Vec<_>>()
+                        .join("\n") }),
+                ));
+                let request = Request {
+                    id: 0,
+                    method: "turn.send".into(),
+                    params: json!({ "session": handle, "prompt": prompt, "recall": false }),
+                };
+                let started = self.start_turn(&request, None, Wrote::Driver)?;
+                Ok(
+                    json!({ "started": "turn", "turn": started["turn"], "target": started["target"] }),
+                )
+            }
+            crate::goal::Step::Check {
+                condition,
+                record,
+                goal_started,
+            } => self.check_goal(&handle, &condition, record, goal_started),
+        }
+    }
+
+    /// Put the goal to the judge on a worker, as `goal_continue` found due.
+    fn check_goal(
+        &mut self,
+        handle: &str,
+        condition: &str,
+        record: bravebot_agent::Work,
+        goal_started: std::time::Instant,
+    ) -> Result<Value, Failure> {
+        let open = self.open.get(handle).ok_or_else(Failure::no_such_session)?;
+        let (model, config) = crate::models::chosen(
+            None,
+            open.model.as_deref(),
+            &open.project,
+            self.settings.as_deref(),
+        )?;
+        let state = Arc::clone(&open.state);
+        let goal = Arc::clone(&open.goal);
+        // Taken here, on the thread that holds the state, because a conversation is not `Clone`
+        // and what crosses to the worker is the request and not the exchange.
+        let (check, account, trust) = {
+            let state = state.lock().map_err(|_| {
+                Failure::new(ErrorCode::Internal, "the session's state is unavailable")
+            })?;
+            (
+                bravebot_agent::goal::Check::of(&state.conversation, condition, record),
+                state.account.clone(),
+                state.answers.trust.clone(),
+            )
+        };
+        let cancel = Cancel::new();
+        goal.lock()
+            .map_err(|_| Failure::bad_request("Goal unavailable."))?
+            .judging = Some(crate::goal::Judging {
+            cancel: cancel.clone(),
+            goal_started,
+        });
+        self.emitter
+            .send(Event::new("goal.checking", handle, json!({})));
+        let emitter = self.emitter.clone();
+        let session = handle.to_string();
+        self.workers_of(handle).spawn(move || {
+            let egress = Egress::new();
+            let mut sink = bravebot_session::audit::Trail::new();
+            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                agent_turn::goal(
+                    &config,
+                    &egress,
+                    &account,
+                    check,
+                    model.as_deref(),
+                    &mut sink,
+                    trust,
+                    &cancel,
+                )
+                .map_err(|error| error.to_string())
+            }))
+            .unwrap_or_else(|_| {
+                Err(bravebot_i18n::t!(desktop_goal_ended_unexpectedly).to_string())
+            });
+            // Charged as the terminal charges it: the request was made and spent what it spent,
+            // whatever it decided.
+            let spent = done.as_ref().map_or(0, |assessed| assessed.usage.total());
+            let tokens = match state.lock() {
+                Ok(mut state) => {
+                    state.tokens = state.tokens.saturating_add(spent);
+                    state.tokens
+                }
+                Err(_) => 0,
+            };
+            let judged = done.map(|assessed| assessed.verdict);
+            let now = std::time::Instant::now();
+            let said = goal.lock().ok().and_then(|mut slot| {
+                let said = slot.judged(judged, cancel.is_cancelled(), tokens, now)?;
+                Some((said, crate::goal::snapshot(&slot, tokens, now)))
+            });
+            // Cleared on every path, so a stopped or settled check frees the chat for work.
+            if let Ok(mut slot) = goal.lock() {
+                slot.judging = None;
+            }
+            if let Some((said, snapshot)) = said {
+                emitter.send(Event::new("goal.judged", &session, said));
+                emitter.send(Event::new(
+                    "goal.changed",
+                    &session,
+                    json!({ "goal": snapshot }),
+                ));
+            }
+        });
+        Ok(json!({ "started": "check" }))
+    }
+
+    /// `loop.command`: `/loop <argument>` typed into the composer of a session.
+    ///
+    /// `files` and `pictures`, both optional, name the markers on the line, as for
+    /// `schedule.command`, and are put back as names and sentences (DROP-4). The window sends it
+    /// only for a line a person typed (CMD-1).
+    fn loop_command(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        self.reap(&handle);
+        let argument = request.string("argument")?;
+        let argument = crate::attached::in_words_for_a_command(request, &argument)?;
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        // Read before the goal slot is taken: it reads the slot itself, and a lock held across it
+        // would never be released.
+        let (turn_running, ready) = (open.running.is_some(), open.ready_for_work());
+        let (answer, started, replaced_goal) = {
+            let mut loops = open
+                .loops
+                .lock()
+                .map_err(|_| Failure::bad_request("Loops unavailable."))?;
+            let mut goal = open
+                .goal
+                .lock()
+                .map_err(|_| Failure::bad_request("Goal unavailable."))?;
+            crate::loop_command::command(
+                &argument,
+                &mut loops,
+                &mut goal,
+                turn_running,
+                ready,
+                std::time::Instant::now(),
+            )?
+        };
+        if replaced_goal {
+            self.emitter.send(Event::new(
+                "goal.changed",
+                &handle,
+                json!({ "goal": Value::Null }),
+            ));
+        }
+        // The first tick goes at once rather than an interval later (LOOP-4).
+        if let Some(number) = started {
+            self.fire_loop(&handle, number);
+        }
+        Ok(answer)
+    }
+
+    /// `after.command`: `/after <argument>` typed into the composer of a session (LOOP-18).
+    ///
+    /// Takes `files` and `pictures` as `loop.command` does (DROP-4). Sends nothing now: the line's
+    /// one tick goes from the loop clock once its delay is up and the session is idle.
+    fn after_command(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        self.reap(&handle);
+        let argument = request.string("argument")?;
+        let argument = crate::attached::in_words_for_a_command(request, &argument)?;
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        let (answer, replaced_goal) = {
+            let mut loops = open
+                .loops
+                .lock()
+                .map_err(|_| Failure::bad_request("Loops unavailable."))?;
+            let mut goal = open
+                .goal
+                .lock()
+                .map_err(|_| Failure::bad_request("Goal unavailable."))?;
+            crate::loop_command::after(&argument, &mut loops, &mut goal, std::time::Instant::now())
+        };
+        if replaced_goal {
+            self.emitter.send(Event::new(
+                "goal.changed",
+                &handle,
+                json!({ "goal": Value::Null }),
+            ));
+        }
+        Ok(answer)
+    }
+
+    /// Called by the desktop's clock: send the tick of every idle session's loop that is due.
+    ///
+    /// `held` names the sessions whose window has lines queued. The main process sends it, since
+    /// this crate cannot see that queue, and a tick waits behind what the person queued (LOOP-6).
+    fn poll_loops(&mut self, request: &Request) -> Result<(), Failure> {
+        let held = if request.param("held").is_null() {
+            Vec::new()
+        } else {
+            strings(request, "held")?
+        };
+        self.poll_loops_holding(std::time::Instant::now(), &held);
+        Ok(())
+    }
+
+    /// The loop clock, read at `now`, with no session held for a queue.
+    #[cfg(test)]
+    fn poll_loops_at(&mut self, now: std::time::Instant) {
+        self.poll_loops_holding(now, &[]);
+    }
+
+    /// The loop clock, read at `now`.
+    ///
+    /// A session is passed over while a turn runs, while it is being compacted, before its trust
+    /// question is answered, while a question about its settings waits, while a goal's check is out
+    /// to the judge (a tick sent then is refused and would end its loop as failed), while a worker
+    /// still holds its state, and while it is in `held`, the sessions the main process says have
+    /// lines queued in the window: a tick waits for an idle session and never interrupts (LOOP-6).
+    /// Loops past their age end first, whether or not the session is idle (LOOP-11).
+    fn poll_loops_holding(&mut self, now: std::time::Instant, held: &[String]) {
+        let handles: Vec<_> = self.open.keys().cloned().collect();
+        for handle in handles {
+            self.reap(&handle);
+            let Some(open) = self.open.get(&handle) else {
+                continue;
+            };
+            let due = {
+                let Ok(mut loops) = open.loops.lock() else {
+                    continue;
+                };
+                for number in loops.age_out(now) {
+                    self.emitter.send(Event::new(
+                        "loop.ended",
+                        &handle,
+                        json!({"number": number, "reason": "aged"}),
+                    ));
+                }
+                loops.next_due(now)
+            };
+            let Some(number) = due else {
+                continue;
+            };
+            if open.running.is_some()
+                || open.compacting.is_some()
+                || !open.answered_trust
+                || open.questions.reply_method().is_some()
+                || open.goal.lock().map_or(true, |slot| slot.is_judging())
+                || held.contains(&handle)
+            {
+                continue;
+            }
+            // A tick starts a turn, which takes the state. Where a worker still holds it the tick
+            // waits for the next poll, and the dispatch thread never waits on the worker.
+            if matches!(
+                open.state.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            ) {
+                continue;
+            }
+            self.fire_loop(&handle, number);
+        }
+    }
+
+    /// Send a tick of loop `number` as a turn, announcing it first, and end the loop where the
+    /// turn cannot start.
+    ///
+    /// The line is the loop's own, sent as a prompt and never handed to a command (LOOP-2). The
+    /// worker reads the loop's tick off the loops when the turn starts, so the planner is told it
+    /// is one (LOOP-10).
+    fn fire_loop(&mut self, handle: &str, number: usize) {
+        let Some(open) = self.open.get(handle) else {
+            return;
+        };
+        let dispatched = open.loops.lock().ok().and_then(|mut loops| {
+            let running = loops.get_mut(number)?;
+            let (prompt, ()) = running.dispatching();
+            Some((prompt, running.ticks(), running.quiet(), running.once()))
+        });
+        let Some((prompt, tick, quiet, once)) = dispatched else {
+            return;
+        };
+        // Announced before the worker starts, so the turn's own events follow it (LOOP-13). The
+        // row names the line it sends, its first line pictured, and whether it is sent only once
+        // (LOOP-18).
+        self.emitter.send(Event::new(
+            "loop.tick",
+            handle,
+            json!({
+                "number": number,
+                "tick": tick,
+                "quiet": quiet,
+                "once": once,
+                "prompt": crate::loop_command::first_line(&prompt),
+            }),
+        ));
+        // Not recalled: the person typed `/loop`, and the tick is the program sending their line
+        // again, which is not a line to scroll back to or to name the session after.
+        let request = Request::parse(
+            &json!({"id": 0, "method": "turn.send", "params": {"session": handle, "prompt": prompt, "recall": false}})
+                .to_string(),
+        );
+        let failed = match request {
+            // The person's own line, so an `@path` in it names a file as it did when they typed it.
+            Ok(request) => self.start_turn(&request, None, Wrote::Person).err(),
+            Err(_) => Some(Failure::bad_request("The loop's line could not be sent.")),
+        };
+        if let Some(error) = failed {
+            if let Some(open) = self.open.get(handle)
+                && let Ok(mut loops) = open.loops.lock()
+            {
+                loops.stop(number);
+            }
+            self.emitter.send(Event::new(
+                "loop.ended",
+                handle,
+                json!({"number": number, "reason": "failed", "message": error.message}),
+            ));
+        }
+    }
+
+    /// `loops.list`: the session's loops, for the row beside the composer and the status view.
+    fn loops_list(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        self.reap(&handle);
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        let loops = open
+            .loops
+            .lock()
+            .map_err(|_| Failure::bad_request("Loops unavailable."))?;
+        Ok(crate::loop_command::list(&loops, std::time::Instant::now()))
+    }
+
     fn watches(&mut self, request: &Request) -> Result<Value, Failure> {
         let handle = request.string("session")?;
         self.reap(&handle);
@@ -4116,10 +4931,7 @@ impl Bridge {
                 continue;
             };
             if let Some((directories, _)) = &held {
-                for directory in directories {
-                    let _ = workspace.add_directory(&directory.display().to_string());
-                    bravebot_config::add_writable_directory(directory.clone());
-                }
+                open_session_directories(&mut workspace, directories);
             }
             let mode = open.permission_mode.clone();
             let due = {
@@ -4184,6 +4996,7 @@ impl Bridge {
                     number,
                     path: path.to_string(),
                 }),
+                Wrote::Driver,
             )
         {
             if let Some(open) = self.open.get(handle)
@@ -4270,11 +5083,51 @@ impl Bridge {
         })
     }
 
+    /// The account of every session open now, which holds what that session answered about
+    /// plugin hooks. A plugin belongs to the person, not to a session, so a change to one reaches
+    /// them all (PLUGIN-9).
+    fn accounts(&self) -> Vec<bravebot_agent::chatgpt::AccountSession> {
+        self.open
+            .values()
+            .map(|open| open.account.clone())
+            .collect()
+    }
+
     fn mint(&mut self, session: Open) -> String {
         self.next_handle += 1;
         let handle = format!("s{}", self.next_handle);
         self.open.insert(handle.clone(), session);
         handle
+    }
+
+    /// Open a session in `project` with `running` as its turn and its view started, for a test
+    /// outside this module that needs a turn waiting on a question. Only the host's tests use it,
+    /// and the host is built on Unix alone.
+    #[cfg(all(test, unix))]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    pub(crate) fn open_running_for_test(&mut self, project: &Path, running: Running) -> String {
+        let handle = self.mint(Open {
+            running: Some(running),
+            ..Open::opened(
+                project.to_path_buf(),
+                State::fresh(TrustStore::new(project)),
+                true,
+                None,
+                false,
+            )
+        });
+        self.emitter
+            .start_view(&handle, true)
+            .expect("the view starts");
+        handle
+    }
+}
+
+/// Hold `open` to the permission rules `rules`, and to whether they keep reads inside the workspace.
+fn held_to(open: &mut Open, rules: crate::rules::SettingsRules) {
+    open.reads_stay_in_workspace = rules.reads_stay_in_workspace;
+    if let Ok(mut state) = open.state.lock() {
+        state.answers.rules = rules;
     }
 }
 
@@ -4443,8 +5296,14 @@ fn addressed_sessions(request: &Request) -> Result<Value, Failure> {
 /// ([CLI-37](../../../docs/specs/cli.md#CLI-37)).
 ///
 /// Reads the records and writes nothing, so it needs no open session and answers the same under
-/// incognito. The model rows are the ones [`bravebot_session::stats::Totals::by_shown_model`]
-/// gives, already cleaned, with `null` for the row whose records name no model.
+/// incognito. The model rows are the ones
+/// [`bravebot_session::stats::Totals::by_shown_model_and_service`] gives, already cleaned, with
+/// `null` for the row whose records name no model and for the row whose records name no service.
+/// The service is the record's fixed word for the backend, so no row carries a word the service
+/// wrote. The hit rate, the service's shown word and the note on the sessions without cache figures
+/// are the terminal's own wording of them, in the `en-US` catalog `bravebot-rpc` chose
+/// ([LOCALE-7](../../../docs/specs/localization.md#LOCALE-7)), so the window lays them out and
+/// words none of them itself.
 fn session_stats(request: &Request) -> Result<Value, Failure> {
     use bravebot_session::stats::{Scope, Spent};
     let directory = match request.param("directory") {
@@ -4477,14 +5336,20 @@ fn session_stats(request: &Request) -> Result<Value, Failure> {
             "read": spent.split.read,
             "written": spent.split.written,
             "unsplit": spent.unsplit(),
+            "cacheRead": spent.split.cache.read_tokens,
+            "cacheWritten": spent.split.cache.written_tokens,
+            "hitRatePermille": spent.hit_rate_permille(),
+            "hitRate": spent.shown_hit_rate(),
         })
     };
     let models: Vec<Value> = totals
-        .by_shown_model()
+        .by_shown_model_and_service()
         .iter()
-        .map(|(model, spent)| {
+        .map(|((model, service), spent)| {
             let mut row = figures(spent);
             row["model"] = json!(model);
+            row["service"] = json!(service.map(bravebot_agent::BackendKind::as_str));
+            row["serviceWord"] = json!(bravebot_session::stats::service_word(*service));
             row
         })
         .collect();
@@ -4497,6 +5362,13 @@ fn session_stats(request: &Request) -> Result<Value, Failure> {
         "total": figures(&totals.all),
         "models": models,
         "unreadable": totals.unreadable,
+        // The sessions the hit rate leaves out, as the command's note on stderr counts them.
+        "withoutCache": {
+            "sessions": totals.all.without_cache(),
+            "silent": totals.all.silent_without_cache(),
+            "older": totals.all.older_without_cache,
+            "note": totals.all.without_cache_note(),
+        },
     }))
 }
 
@@ -4598,6 +5470,31 @@ pub fn turn_workspace(
         .with_named_settings_file(settings.named_settings_file()))
 }
 
+/// The open session for `handle`, which is ready to take a turn or a manifest run now.
+///
+/// Takes the map and not the bridge, so a handler goes on reading the bridge's other fields and
+/// taking the session mutably afterwards. `no_such_session` comes before any readiness refusal.
+fn ready_session<'a>(open: &'a HashMap<String, Open>, handle: &str) -> Result<&'a Open, Failure> {
+    let session = open.get(handle).ok_or_else(Failure::no_such_session)?;
+    session.ready_for_work()?;
+    Ok(session)
+}
+
+/// The model a request asks `session` to run on and the configuration it runs under, as
+/// [`crate::models::chosen`] answers for the session's recorded model and project.
+fn chosen_for_session(
+    requested_model: Option<String>,
+    session: &Open,
+    selected: Option<&Path>,
+) -> Result<(Option<String>, Config), Failure> {
+    crate::models::chosen(
+        requested_model,
+        session.model.as_deref(),
+        &session.project,
+        selected,
+    )
+}
+
 /// The workspace a turn in this session reads through, as the session stands now.
 ///
 /// A workspace is built per turn and opens the project only, so the directories a resumed session
@@ -4618,6 +5515,10 @@ fn session_workspace(open: &Open, settings: &Settings) -> Result<Workspace, Fail
 ///
 /// While a turn holds the session's state the set is the one the last list was drawn from, since
 /// the trust map it resolves under is the turn's. Only names and descriptions are carried.
+///
+/// A definition whose name is not a slug is left out. The desktop is the only client that asks the
+/// bridge for these rows, and its pick reaches a turn as `address`, which takes only a slug
+/// ([`crate::wire::address`]), so a row it could not send is not offered.
 fn offered_definitions(open: &Open, settings: Option<&Path>) -> Vec<bravebot_mentions::Entry> {
     let Ok(state) = open.state.try_lock() else {
         return open
@@ -4640,6 +5541,7 @@ fn offered_definitions(open: &Open, settings: Option<&Path>) -> Vec<bravebot_men
     drop(state);
     let rows: Vec<bravebot_mentions::Entry> = resolved
         .iter()
+        .filter(|definition| bravebot_agent::memory::is_a_slug(definition.name()))
         .map(|definition| {
             bravebot_mentions::definition_entry(definition.name(), definition.description())
         })
@@ -4674,11 +5576,29 @@ fn workspace_of(
         .map(|s| (s.directories.clone(), s.scratch.directory()))
         .unwrap_or((Vec::new(), None));
     workspace.open_scratch(scratch);
-    for directory in &directories {
-        let _ = workspace.add_directory(&directory.display().to_string());
-        bravebot_config::add_writable_directory(directory.clone());
-    }
+    open_session_directories(&mut workspace, &directories);
     Ok(workspace)
+}
+
+/// Reopen the directories a session added, in `workspace` and in the set the sandbox may write,
+/// each as the directory it was when the session opened it (SANDBOX-18). One whose name leads
+/// elsewhere now, or that can no longer be opened, is left out of both, so a directory nothing
+/// opened is never counted as one a stage may write.
+fn open_session_directories(
+    workspace: &mut Workspace,
+    directories: &[bravebot_agent::ScratchDirectory],
+) {
+    for directory in directories {
+        if workspace
+            .reopen_directory(
+                &directory.path().display().to_string(),
+                directory.identity(),
+            )
+            .is_ok()
+        {
+            bravebot_config::add_writable_directory(directory.path().to_path_buf());
+        }
+    }
 }
 
 /// Open each of `folders`, directories the settings files named that nobody is asked about, in the
@@ -4697,7 +5617,7 @@ fn open_unasked(
         }
     }
     if let Ok(state) = open.state.lock() {
-        open.folders.clone_from(&state.directories);
+        open.folders.clone_from(&state.directory_paths());
     }
     opened_any
 }
@@ -4760,17 +5680,37 @@ fn take_back_checkouts(open: &Open, record: &Record, settings: &Settings) {
         state.kept = Some(workspace.kept_between_turns());
         // The placed checkouts are open loops of the session's too, part of the set the resume
         // took as the last turn's (OPEN-3, OPEN-6).
-        let loops = crate::open_loops::of(&state, &workspace);
+        let loops = crate::open_loops::of(&state, &workspace, goal_stalled(open));
         state.open_loops.ended_with(loops);
     }
 }
 
+/// Whether the chat `open` has a goal that stopped sending the work back and is still set, which
+/// is an open loop (OPEN-1). Read before the state is locked, which a turn holds for its length.
+fn goal_stalled(open: &Open) -> bool {
+    open.goal.lock().is_ok_and(|slot| slot.stalled())
+}
+
 /// The line a turn ends with where the open loops changed since the last turn ended, or `None`
 /// where they are the same, so a loop the person left open is not said every turn (OPEN-3).
-fn say_open_loops(state: &mut State, workspace: &Workspace) -> Option<String> {
-    let loops = crate::open_loops::of(state, workspace);
+fn say_open_loops(state: &mut State, workspace: &Workspace, stopped_goal: bool) -> Option<String> {
+    let loops = crate::open_loops::of(state, workspace, stopped_goal);
     let line = loops.to_the_person();
     state.open_loops.ended_with(loops).then_some(line)
+}
+
+/// The open loops the session `open` resumed with, worked out again from its record and from disk
+/// (OPEN-6). `None` where the session's workspace cannot be made.
+fn resumed_loops(
+    open: &Open,
+    directory: &Path,
+    settings: Option<&Path>,
+) -> Option<bravebot_agent::open_loops::Loops> {
+    let settings = crate::settings::layers(Some(directory), settings);
+    let workspace = with_session_checkouts(open, session_workspace(open, &settings).ok()?);
+    let stopped_goal = goal_stalled(open);
+    let state = open.state.lock().ok()?;
+    Some(crate::open_loops::of(&state, &workspace, stopped_goal))
 }
 
 /// As a session is forked, place the names the parent's file tools reached as the child's, so the
@@ -4795,6 +5735,43 @@ fn take_back_touched(
 /// this window's picker, ranked against `settings` as BACKEND-43 ranks them.
 pub(crate) fn recorded_effort(settings: &Settings) -> Option<bravebot_session::store::Effort> {
     bravebot_session::store::effort(bravebot_session::store::load_effort(), settings)
+}
+
+/// What a turn or a plan run reads from the settings layers when it starts, so a setting a turn
+/// takes is added here once and reaches both.
+struct RunSettings {
+    /// What the settings say a commit message and a pull request the run writes may carry
+    /// (BACKEND-30).
+    attribution: bravebot_config::Attribution,
+    /// The level the terminal's `/effort` and this window's picker record, ranked against the
+    /// settings layers as BACKEND-43 ranks them.
+    effort: Option<bravebot_session::store::Effort>,
+    /// What the settings say a command's output may spend of the conversation, where they said
+    /// anything (RUN-21).
+    output_cap: Option<usize>,
+    deadlines: bravebot_agent::exec::Deadlines,
+    /// The mode the window chose, or the one the settings give where it has chosen none.
+    sandbox: SandboxMode,
+    /// Each MCP server the settings request, with the file that requested it (SERVERS-2). Used by
+    /// the first turn or run, which is the one that starts them.
+    mcp_requested: Vec<(PathBuf, String)>,
+}
+
+impl RunSettings {
+    fn read(settings: &Settings, chosen_sandbox: Option<SandboxMode>) -> Self {
+        Self {
+            attribution: settings.attribution().clone(),
+            effort: recorded_effort(settings),
+            output_cap: settings.run_output_cap(),
+            deadlines: bravebot_agent::exec::Deadlines::from_settings(settings),
+            sandbox: bravebot_config::sandbox::for_a_window_choosing(
+                chosen_sandbox,
+                settings,
+                &bravebot_config::Managed::load(),
+            ),
+            mcp_requested: bravebot_agent::servers::requested_by(settings),
+        }
+    }
 }
 
 /// Everything a worker needs to run one turn.
@@ -4837,6 +5814,18 @@ struct Work {
     /// Each MCP server the settings request, with the file that requested it.
     mcp_requested: Vec<(PathBuf, String)>,
     watches: Arc<Mutex<bravebot_agent::watch::Watches>>,
+    /// The chat's goal slot, where the turn records its work and whether the check is due.
+    goal: Arc<Mutex<crate::goal::GoalSlot>>,
+    /// The condition of the goal in force when the turn started, which the planner is told of
+    /// (GOAL-14). `None` where no goal is set or it is paused.
+    working_towards: Option<String>,
+    /// The session's loops, whose next tick is armed from this turn's end (LOOP-5).
+    loops: Arc<Mutex<bravebot_agent::repeat::Loops>>,
+    /// Which tick of a loop this turn is, where it is one (LOOP-10).
+    tick: Option<bravebot_agent::turn::Tick>,
+    /// What takes the next look at this turn's line once it ends ([`later_look_of`]). Where the
+    /// turn arranges it, a wait it asks for starts a loop over its line (LOOP-14).
+    later_look: bravebot_agent::turn::LaterLook,
     model: Option<String>,
     /// The definition this turn is addressed to, where it is a turn in a bot's conversation
     /// (MEMORY-10).
@@ -4866,6 +5855,11 @@ struct Work {
     actors: crate::turn::ActorNotes,
     /// Where the turn publishes its exchange and file authority for a `/btw` asked beside it.
     published: crate::turn::Published,
+    /// Told when the person approves for this turn a grant no ceiling holds.
+    scope_watch: Option<crate::widening::ScopeWatch>,
+    /// Asked whether a connection that is not a device can answer a question devices are not
+    /// offered.
+    locally: Option<crate::device_view::Locally>,
 }
 
 /// Where the prompt a turn carried landed among the things the user said.
@@ -4935,6 +5929,33 @@ fn shown_path(path: &Path, project: &Path) -> String {
         .to_string()
 }
 
+/// What takes the next look at a turn's line once it ends, which decides what the turn is told
+/// about a later look (SCHED-6). The rule is [`bravebot_agent::turn::LaterLook::for_line`]; this
+/// reads the chat's own goal slot and watches for it, never the line.
+///
+/// The bridge sends a line the person typed and recalled again after a wait the turn asks for, by
+/// starting a loop over it (LOOP-14), and keeps loops of its own beside the goal and the watches.
+/// Every line the bridge wrote, such as a goal's carry-on or a watch's firing, is not the
+/// person's. A watch slot that cannot be read counts as live, so a wait is not kept beside a
+/// watch nobody can see.
+fn later_look_of(
+    typed_by_the_person: bool,
+    sent_again_after_a_wait: bool,
+    loop_live: bool,
+    goal: &Mutex<crate::goal::GoalSlot>,
+    watches: &Mutex<bravebot_agent::watch::Watches>,
+) -> bravebot_agent::turn::LaterLook {
+    use bravebot_agent::turn::{AboutTheLine, GoalHeld, LaterLook};
+    let held = goal.lock().ok().map_or(GoalHeld::None, |slot| slot.held());
+    LaterLook::for_line(AboutTheLine {
+        the_persons: typed_by_the_person,
+        sent_again_after_a_wait,
+        loop_live,
+        goal: held,
+        watch_live: watches.lock().map_or(true, |live| !live.is_empty()),
+    })
+}
+
 /// Run one turn to its end, whatever that end is.
 ///
 /// The worker owns the whole of it: the call, writing the record afterwards, and saying
@@ -4960,6 +5981,11 @@ fn work(work: Work) {
         permission_mode,
         mcp_requested,
         watches,
+        goal,
+        working_towards,
+        loops,
+        tick,
+        later_look,
         model,
         addressing,
         addressing_standing,
@@ -4980,6 +6006,8 @@ fn work(work: Work) {
         interjections,
         actors,
         published,
+        scope_watch,
+        locally,
     } = work;
     // The model that answers is the one this turn names, and the configuration was built without
     // asking which. Taken here, on the worker, because the roster may be a request away.
@@ -5006,26 +6034,9 @@ fn work(work: Work) {
     let mut reporter = BridgeReporter::new(emitter.clone(), &session)
         .sharing(Arc::clone(&state.roster))
         .holding(Arc::clone(&reports))
-        .publishing(published.exchange_slot());
+        .publishing(published.exchange_slot())
+        .watching_mode(permission_mode.clone());
 
-    // The session begins with its first turn (HOOK-10), here on the worker so the request that
-    // sent the turn is answered at once, and before anything else the turn does, so a hook that
-    // starts something the turn uses has started it. Said as a running hook while it holds the
-    // turn (HOOK-9), and what goes wrong is carried by the notices of this turn's end.
-    let session_began = state
-        .moments
-        .get_or_insert_with(|| {
-            bravebot_agent::hooks::SessionMoments::read(
-                bravebot_agent::home::directory().as_deref(),
-                &project,
-            )
-        })
-        .started_watched(&mut |edge| match edge {
-            bravebot_agent::hooks::Watch::Starting { moment, program } => {
-                reporter.hook_started(moment, program.to_string())
-            }
-            bravebot_agent::hooks::Watch::Over => reporter.hook_finished(),
-        });
     // Whether this session's answerers can draw a line asked to run with no sandbox, which decides
     // whether the planner is pointed at the `unconfined` argument (SANDBOX-29).
     let asks_about_unconfined = answerers.draws_unconfined_runs();
@@ -5039,7 +6050,53 @@ fn work(work: Work) {
     )
     .answerable_by(answerers)
     .remembering(Arc::clone(&state.question_answers))
-    .taking_interjections(interjections);
+    .taking_interjections(interjections)
+    .watched_by(scope_watch)
+    .answered_locally_by(locally)
+    // A plugin's hook is asked about in a desktop session alone (HOOK-11). An editor is another
+    // front end, and the confirmer refuses a local host's session, whose answerers are named.
+    .asking_about_hooks(front_end == bravebot_agent::FrontEnd::Desktop);
+
+    // The session begins with its first turn (HOOK-10), here on the worker so the request that
+    // sent the turn is answered at once, and before anything else the turn does, so a hook that
+    // starts something the turn uses has started it. Said as a running hook while it holds the
+    // turn (HOOK-9), and what goes wrong is carried by the notices of this turn's end. Where the
+    // confirmer can ask about a plugin's hooks, the moments keep the session's answers about them,
+    // so a plugin's `session-started` hook is asked about here (HOOK-11). Elsewhere they read no
+    // plugin hook and fire only the person's own.
+    let account = state.account.clone();
+    let session_began = state
+        .moments
+        .get_or_insert_with(|| {
+            let mut moments = bravebot_agent::hooks::SessionMoments::read(
+                bravebot_agent::home::directory().as_deref(),
+                &project,
+            );
+            if bravebot_agent::confirm::Confirmer::can_ask_about_a_hook(&confirmer) {
+                moments.keep_answers(account);
+            }
+            moments
+        })
+        .started_asking_watched(&mut confirmer, &mut |edge| match edge {
+            bravebot_agent::hooks::Watch::Starting { moment, program } => {
+                reporter.hook_started(moment, program.to_string())
+            }
+            bravebot_agent::hooks::Watch::Over => reporter.hook_finished(),
+        });
+    // The session's `file-changed` entries are looked at from its first turn until it is closed
+    // (HOOK-2), read once, in the session's own directory, with no plugin entry. Trouble they
+    // report while no turn is running is held, and said in the notices of the next turn that ends
+    // (HOOK-7). The held sentences are read through a handle, and the collecting thread never
+    // takes the state, which a turn holds for as long as it runs.
+    if !state.looked {
+        state.looked = true;
+        state.looking = crate::looking::Looking::begin(bravebot_agent::hooks::FileChanged::read(
+            bravebot_agent::home::directory().as_deref(),
+            &project,
+            std::time::Instant::now(),
+        ));
+    }
+    let held_by_looking = state.looking.as_ref().map(crate::looking::Looking::handle);
 
     // The session's MCP servers (SERVERS-9), started by its first turn or first plan run and held
     // until it closes. Here rather than when the session opened, so that the questions about them
@@ -5096,7 +6153,14 @@ fn work(work: Work) {
         .addressing_standing(addressing_standing)
         // The open loops that changed since the planner was last told (OPEN-4). The turn ends
         // with OPEN-3's line, sent on `turn.done`/`turn.error`, in place of TURN-4's narration.
-        .with_open_loops(state.open_loops.for_the_planner());
+        .with_open_loops(state.open_loops.for_the_planner())
+        // The goal in force, which the planner is told it works towards (GOAL-14, GOAL-15,
+        // GOAL-16), as the terminal tells it.
+        .working_towards(working_towards)
+        // Told it is a tick of a loop and which kind, where it is one (LOOP-10), and a self-paced
+        // tick is offered the tool that says when to run again.
+        .ticking(tick)
+        .later_look(later_look);
     if let Some(composed) = composed {
         task = task.composed_rather_than_typed(composed);
     }
@@ -5122,7 +6186,12 @@ fn work(work: Work) {
         .lock()
         .map(|w| bravebot_agent::watch::MAX_LIVE.saturating_sub(w.live().len()))
         .unwrap_or(0);
-    task = task.arming(if free == 0 {
+    // A goal set, paused or not, is work that happens without anybody typing, so a turn under one
+    // arms no watch (GOAL-11), as the terminal's `arming` decides.
+    let under_a_goal = goal.lock().map_or(true, |slot| slot.running.is_some());
+    task = task.arming(if under_a_goal {
+        bravebot_agent::watch::Arming::UnderAGoal
+    } else if free == 0 {
         bravebot_agent::watch::Arming::Full
     } else {
         bravebot_agent::watch::Arming::Allowed { free }
@@ -5180,7 +6249,8 @@ fn work(work: Work) {
     state.rewind.keep_backups(workspace.take_backups());
     // Kept whatever the outcome (GROUND-4): a failed or cancelled turn may still have written or
     // run something, and the session's open loops are worked out from all of it (OPEN-1).
-    state.work.then(completed.work);
+    let turn_work = completed.work;
+    state.work.then(turn_work);
     for path in reporter.written() {
         if !state.written.contains(path) {
             state.written.push(path.clone());
@@ -5239,8 +6309,19 @@ fn work(work: Work) {
     // The loops this turn left open, whatever its ending, after its work and todos are the
     // session's: said to the person where they changed (OPEN-3), and told to the planner on the
     // next turn (OPEN-4).
-    let open_line = say_open_loops(&mut state, &workspace);
+    //
+    // The goal's record takes this turn's work whatever its ending (GROUND-4). Only a turn that
+    // ended normally and was not stopped makes the check due: a failed or stopped turn is not
+    // judged and leaves the goal set (GOAL-10).
+    let judged = outcome.is_ok() && !cancel.is_cancelled();
+    let stopped_goal = goal.lock().is_ok_and(|mut slot| {
+        slot.turn_ended(turn_work, reporter.tool_calls(), judged);
+        slot.stalled()
+    });
+    let open_line = say_open_loops(&mut state, &workspace, stopped_goal);
 
+    // What the turn's end did to the session's loops, said once the turn has.
+    let mut loop_events = Vec::new();
     let event = match outcome {
         Ok(outcome) => {
             if let Ok(mut watches) = watches.lock() {
@@ -5256,18 +6337,38 @@ fn work(work: Work) {
                     }
                 }
             }
-            state.tokens += outcome.tokens;
+            // After the watches: a turn that asked for both a watch and a later look meant the
+            // watch. The next tick is measured from here, the end of the turn (LOOP-5).
+            let watching = watches.lock().map(|w| !w.is_empty()).unwrap_or(true);
+            if let Ok(mut held) = loops.lock() {
+                loop_events = crate::loop_command::turn_ended(
+                    &mut held,
+                    crate::loop_command::TurnEnd {
+                        wakeup: outcome.wakeup,
+                        cancelled: false,
+                        looking_again: later_look.this_turn_arranges().then(|| prompt.clone()),
+                        watching,
+                        goal_set: goal.lock().map_or(true, |slot| slot.is_set()),
+                    },
+                    std::time::Instant::now(),
+                );
+            }
+            state.tokens = state.tokens.saturating_add(outcome.tokens);
             state
                 .split
                 .add(bravebot_session::sessions::Split::of_outcome(&outcome));
             // Added to rather than set: a turn that compacted part way through has already put
             // that cost here under the same number, and the breakdown has to add up to the total.
-            *state.spend.entry(turn).or_insert(0) += outcome.tokens;
+            let spent = state.spend.entry(turn).or_insert(0);
+            *spent = spent.saturating_add(outcome.tokens);
             state.timing.entry(turn).or_default().add(outcome.timing);
             // Left as it was when a turn never reached a server, so a record keeps the last model
             // that actually answered rather than forgetting it to a turn that failed early.
             if !outcome.model.is_empty() {
                 state.model = Some(outcome.model.clone());
+            }
+            if outcome.backend.is_some() {
+                state.service = outcome.backend;
             }
 
             state.answered_by_mode |= permission_mode.has_bypassed();
@@ -5278,10 +6379,15 @@ fn work(work: Work) {
             let rules = rules_json(&state.answers.trust);
             // What the turn said, then each question it did not put because the person had
             // already answered it.
+            let looked_at = held_by_looking
+                .as_ref()
+                .map(crate::looking::take)
+                .unwrap_or_default();
             let notices = [
                 session_began.as_slice(),
                 outcome.notices.as_slice(),
                 confirmer.reused(),
+                looked_at.as_slice(),
             ]
             .concat();
 
@@ -5345,6 +6451,22 @@ fn work(work: Work) {
             )
         }
         Err(error) => {
+            // A stopped turn ends every loop, whether or not it was a tick (LOOP-11). Any other
+            // failure is a tick that said nothing, so a self-paced loop falls back to the driver's
+            // own wait and ends on the second silence rather than on one failed request (LOOP-9).
+            if let Ok(mut held) = loops.lock() {
+                loop_events = crate::loop_command::turn_ended(
+                    &mut held,
+                    crate::loop_command::TurnEnd {
+                        wakeup: None,
+                        cancelled: cancel.is_cancelled(),
+                        looking_again: None,
+                        watching: false,
+                        goal_set: false,
+                    },
+                    std::time::Instant::now(),
+                );
+            }
             let charged = &mut *state;
             bravebot_session::sessions::charge_failed_turn(
                 &mut charged.tokens,
@@ -5360,10 +6482,15 @@ fn work(work: Work) {
             let archived = save(&project, &mut state, turn, sink.trail());
             crate::reports::hold(&reports).turn_ended(&state, archived);
 
+            let looked_at = held_by_looking
+                .as_ref()
+                .map(crate::looking::take)
+                .unwrap_or_default();
             let notices = [
                 session_began.as_slice(),
                 reporter.notices(),
                 confirmer.reused(),
+                looked_at.as_slice(),
             ]
             .concat();
             let chosen = task.model.as_deref().unwrap_or(&config.default_model);
@@ -5397,7 +6524,13 @@ fn work(work: Work) {
     // so the window has the list it is to draw when it hears the end (VIEW-35).
     reporter.turn_ended();
     drop(state);
-    emitter.finish(event, &finished);
+    // A loop that this turn ended is said after the turn's reply, so the tick's row stays directly
+    // above the answer it produced (LOOP-13).
+    let loop_events = loop_events
+        .into_iter()
+        .map(|(name, data)| Event::new(name, &session, data))
+        .collect();
+    emitter.finish_then(event, loop_events, &finished);
 }
 
 /// Fire `session-ended` for a session that has been closed, once the last of its work has ended
@@ -5411,6 +6544,10 @@ fn end_the_session(state: &Mutex<State>) {
     let mut state = state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The looks are asked to stop, and the thread that collects what the hooks said is waited for,
+    // before `session-ended` runs. A pass already under way may finish, and a hook already running
+    // ends at its bound (HOOK-7). What was held is not said.
+    state.looking = None;
     if let Some(moments) = state.moments.as_mut() {
         let _ = moments.ended();
     }
@@ -5494,7 +6631,13 @@ fn start_mcp(
 }
 
 /// How a failure is reported to a front end: `kind`, `message`, `category`, `attempts`, `status`,
-/// `account`, `accountMessage`, `accountCommand`.
+/// `account`, `accountMessage`, `accountCommand`, `failureCause`.
+///
+/// `failureCause` is the closed name of which part of the request a transport failure ended
+/// (`connection`, `begin` or `idle-gap`), sent beside the agent's line for a request that did not
+/// get through and for a reply that went quiet past the gap, so the window titles the card from
+/// the cause without reading the line. It is chosen by the network layer from the kind of error the
+/// transport raised, and is `null` for every other failure and where no cause is known.
 ///
 /// The category, the counts and the account's failure come from the agent's diagnosis. Raw backend
 /// text is not sent. `account` is the fixed name of which failure of a ChatGPT account it was, or
@@ -5503,10 +6646,40 @@ fn start_mcp(
 /// `accountCommand` the words of it that are a command to run, so the window draws the words and
 /// keeps no table of them, and draws the command as code without reading the sentence for it. Both
 /// are `null` otherwise. `chosen` is the model that was asked for, which decides one category below.
+///
+/// `failureMessage` is the agent's own failure line for a request that did not get through, for a
+/// reply that went quiet past the gap, and for a reply that reached its output limit, from the one
+/// function the terminal's line is made by ([`bravebot_session::sessions::failure_words`]), so the
+/// window says the cause, the figure, the setting and the next step in the same words and keeps no
+/// table of them (BACKEND-37). It is joined into one sentence, as the card says a failure, and is
+/// composed from the closed category, cause, gap, ceiling, the request's own tool name and setting
+/// names, and holds nothing a service sent. The names the line writes between backticks are sent as
+/// `failureCodes`, and the backticks are left out of the line, so the window draws those words as
+/// code without reading the line for them. Both are `null` for every other failure, which the window
+/// words from its category.
 pub(crate) fn failure_fields(error: &TurnError, config: &Config, chosen: &str) -> Value {
     let ending = error.ending();
     let diagnosis = ending.diagnosis();
+    let line = diagnosis
+        .filter(|d| d.account.is_none() && says_the_agents_line(*d))
+        .map(|d| {
+            window_sentence(&bravebot_session::sessions::failure_words(
+                d,
+                error.cut_off(),
+                None,
+                bravebot_session::sessions::Joined::OneSentence,
+            ))
+        });
     let category = diagnosis.map(|d| d.category.name());
+    // Beside the line, for the card's title, and only where the line says a cause.
+    let cause = diagnosis
+        .filter(|d| {
+            d.account.is_none()
+                && (d.category == bravebot_agent::Category::Transport
+                    || bravebot_session::sessions::went_quiet_past_the_gap(*d))
+        })
+        .and_then(|d| d.cause)
+        .map(bravebot_agent::outcome::TransportCause::name);
     // A configured gateway does not serve the built-in Brave default. Keep this
     // distinct from a missing token: re-entering the gateway key cannot fix routing.
     let category = if category == Some("unconfigured")
@@ -5542,7 +6715,41 @@ pub(crate) fn failure_fields(error: &TurnError, config: &Config, chosen: &str) -
         "attempts": attempts, "status": diagnosis.and_then(|d| d.status),
         "account": account.map(AccountFailure::name),
         "accountMessage": said.as_ref().map(|said| &said.sentence),
-        "accountCommand": said.as_ref().and_then(|said| said.command) })
+        "accountCommand": said.as_ref().and_then(|said| said.command),
+        "failureCause": cause,
+        "failureMessage": line.as_ref().map(|(sentence, _)| sentence),
+        "failureCodes": line.as_ref().map(|(_, codes)| codes) })
+}
+
+/// Whether the window is sent the agent's line for a failure, chosen by its closed category and
+/// cause: a request that did not get through, a reply that went quiet past the gap, and a reply
+/// that reached its output limit.
+fn says_the_agents_line(diagnosis: bravebot_agent::Diagnosis) -> bool {
+    matches!(
+        diagnosis.category,
+        bravebot_agent::Category::Transport | bravebot_agent::Category::TooLong
+    ) || bravebot_session::sessions::went_quiet_past_the_gap(diagnosis)
+}
+
+/// The terminal's words as the window draws them, and the words they write between backticks. The
+/// first letter is in upper case and a full stop follows the last word, since the card has no
+/// `error:` before them, and the backticks are left out, since a paragraph would print them. The
+/// words are this program's own catalog's, so reading them decides nothing about content.
+fn window_sentence(words: &str) -> (String, Vec<String>) {
+    let mut sentence = String::with_capacity(words.len() + 1);
+    let mut codes = Vec::new();
+    for (at, part) in words.split('`').enumerate() {
+        if at % 2 == 1 {
+            codes.push(part.to_string());
+        }
+        sentence.push_str(part);
+    }
+    let mut chars = sentence.chars();
+    let sentence = match chars.next() {
+        Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
+        None => sentence,
+    };
+    (sentence, codes)
 }
 
 /// Keep the links a turn recorded with `set_link` on the session's record, as `/issue` and `/pr`
@@ -5657,6 +6864,9 @@ pub(crate) fn save(
     let handle = state
         .handle
         .get_or_insert_with(|| crate::running::begin_named(named, handed_off_from, project));
+    if let Some(service) = state.service {
+        handle.set_service(service);
+    }
     // What every turn did and the files it wrote, so a resume in either front end can say what was
     // left open (OPEN-6).
     handle.set_work(state.work);
@@ -5677,6 +6887,10 @@ pub(crate) fn save(
     // asking for a second copy to read one number off it would double the cost of every turn.
     let snapshot = state.conversation.snapshot();
     let archived = snapshot.archive.len();
+    // The identity each folder had when it was opened, added or restored, which the record keeps
+    // beside the name (SANDBOX-18). Not read from the name now: a folder replaced by another
+    // directory while the window is open must not be recorded as the replacement.
+    let directories = &state.directories;
     handle.save(
         &first,
         Standing {
@@ -5693,7 +6907,7 @@ pub(crate) fn save(
             rewind: state.rewind.points(),
             trust: &state.answers.trust,
             programs: &state.answers.programs,
-            directories: &state.directories,
+            directories,
             // Every session this window writes is a turn session. `Standing` carries the
             // manifest so the picker can mark a run that may be read and not continued, and
             // marking one of ours would be a claim about a session nobody can resume.
@@ -5837,7 +7051,7 @@ fn keep_aside(
     }
     // Charged to the session as an aside is in the terminal: the request was made and spent what
     // it spent.
-    state.tokens += tokens;
+    state.tokens = state.tokens.saturating_add(tokens);
     if let Some(aside) = aside {
         state.asides.push(aside);
     }
@@ -6084,6 +7298,20 @@ pub(crate) mod test_profile;
 #[cfg(test)]
 mod coverage_tests {
     use super::*;
+
+    /// An aside charged to a session that already holds the largest count the gateway can state
+    /// leaves the count there, where an unchecked sum panics in a debug build and wraps to a small
+    /// count in a release one.
+    #[test]
+    fn an_aside_charged_at_the_largest_count_leaves_the_count_there() {
+        let directory = std::path::Path::new("/nonexistent-aside-charge");
+        let mut state = State::fresh(TrustStore::new(directory));
+        state.tokens = u64::MAX;
+
+        keep_aside(directory, &mut state, None, 7);
+
+        assert_eq!(state.tokens, u64::MAX);
+    }
 
     /// A command approval revoked after a turn stays revoked when that turn is undone, though the
     /// point the turn opened was taken while the approval held.
@@ -6448,6 +7676,59 @@ mod coverage_tests {
                 "the fork of a parent with mark {marked} has the other"
             );
         }
+    }
+
+    /// SESSION-11: a desktop fork's record names the service that answered its parent until a turn of
+    /// its own replaces it, as the record a terminal fork copies does. The fault this rejects is a
+    /// fork whose new record names no service, which `bravebot stats` counts under the `unknown`
+    /// service and as a record that may be older than the cache figures.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_desktop_fork_keeps_the_service_that_answered_its_parent() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let directory = test_profile::project("fork-service");
+        std::fs::create_dir_all(&directory).unwrap();
+        let root = directory.as_path();
+        let mut conversation = bravebot_agent::Conversation::new();
+        conversation.push(bravebot_aichat::protocol::Message::user("work"));
+        let record: Record = serde_json::from_value(json!({
+            "id": "service-parent", "directory": root, "title": "work",
+            "started": 1, "updated": 1, "service": "bedrock",
+            "conversation": conversation.snapshot()
+        }))
+        .unwrap();
+        let parent_state =
+            State::resumed(root, &record, TrustStore::new(root)).expect("the record is free");
+        let mut bridge = Bridge::new(Box::new(|_| {}));
+        let parent = bridge.mint(Open::opened(
+            root.to_path_buf(),
+            parent_state,
+            true,
+            None,
+            false,
+        ));
+
+        let request = Request::parse(
+            &json!({"id": 1, "method": "session.fork", "params": {
+                "session": parent, "prompt": 0, "text": "work"
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let forked = bridge.dispatch(&request).unwrap();
+
+        let child = bridge
+            .open
+            .get(forked["session"].as_str().unwrap())
+            .unwrap();
+        let state = child.state.lock().unwrap();
+        assert_eq!(
+            state.handle.as_ref().and_then(|handle| handle.service()),
+            Some(bravebot_agent::BackendKind::Bedrock),
+            "the fork's record names no service"
+        );
     }
 
     /// SESSION-18, INSTR-14, INSTR-16: a desktop fork keeps the names of the files the parent's
@@ -7252,7 +8533,7 @@ mod additional_directories_tests {
         let open = bridge.open.get(&handle).unwrap();
         let state = open.state.lock().unwrap();
         assert_eq!(
-            state.directories,
+            state.directory_paths(),
             vec![beside.path().canonicalize().unwrap()],
             "the directory session.new was given was not kept on the session"
         );
@@ -7308,6 +8589,60 @@ mod additional_directories_tests {
             refused.message
         );
         assert!(bridge.open.is_empty(), "a refused session.new minted one");
+    }
+
+    /// Reopening a session's directories puts each one in the workspace and in the set a stage may
+    /// write. A directory that has been deleted is skipped and the ones after it are still opened:
+    /// a loop that stopped at the first one it could not open would leave the later ones closed.
+    #[test]
+    fn reopening_the_directories_skips_one_that_is_gone_and_opens_the_rest() {
+        let project = tempfile::tempdir().unwrap();
+        let beside = tempfile::tempdir().unwrap();
+        let gone_path = project.path().join("deleted-since");
+        std::fs::create_dir(&gone_path).unwrap();
+        let gone = bravebot_agent::ScratchDirectory::observed(gone_path.clone()).unwrap();
+        std::fs::remove_dir(&gone_path).unwrap();
+        let beside_path = beside.path().canonicalize().unwrap();
+        let beside_held = bravebot_agent::ScratchDirectory::observed(beside_path.clone()).unwrap();
+        let mut workspace =
+            turn_workspace(project.path().to_path_buf(), &Settings::default(), false).unwrap();
+
+        open_session_directories(&mut workspace, &[gone, beside_held]);
+
+        assert!(
+            workspace.added_directories().contains(&beside_path),
+            "the directory after the missing one was not opened in the workspace"
+        );
+        assert!(
+            bravebot_config::added_writable_directories().contains(&beside_path),
+            "the directory was not counted as one a stage may write"
+        );
+        bravebot_config::close_writable_directory(&beside_path);
+    }
+}
+
+#[cfg(test)]
+mod run_settings_tests {
+    use super::*;
+
+    /// A turn and a plan run both take their figures from `RunSettings::read`. Each figure here is
+    /// set to a value no other field shares and differs from the built-in one, so a read that
+    /// swapped two, dropped one back to its default, or ignored the mode the window chose fails.
+    #[test]
+    fn the_run_settings_carry_each_figure_the_layers_name_and_the_mode_the_window_chose() {
+        let settings = Settings::parse(
+            r#"{"attribution": {"commit": "commit words", "pr": "pr words"},
+                "run": {"maxOutput": 4321, "defaultSeconds": 77, "maxSeconds": 999}}"#,
+        );
+
+        let read = RunSettings::read(&settings, Some(SandboxMode::Strict));
+
+        assert_eq!(read.attribution.commit.as_deref(), Some("commit words"));
+        assert_eq!(read.attribution.pr.as_deref(), Some("pr words"));
+        assert_eq!(read.output_cap, Some(4321));
+        assert_eq!(read.deadlines.default, Duration::from_secs(77));
+        assert_eq!(read.deadlines.ceiling, Duration::from_secs(999));
+        assert_eq!(read.sandbox, SandboxMode::Strict);
     }
 }
 
@@ -7791,13 +9126,6 @@ mod watch_tests {
 #[path = "folders.rs"]
 mod folders;
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "nothing reads a session's scope until a device is attached to one"
-    )
-)]
 #[path = "scope.rs"]
 mod scope;
 
@@ -7816,6 +9144,14 @@ mod completion_tests;
 #[cfg(test)]
 #[path = "open_loops_tests.rs"]
 mod open_loops_tests;
+
+#[cfg(test)]
+#[path = "goal_tests.rs"]
+mod goal_tests;
+
+#[cfg(test)]
+#[path = "loop_command_tests.rs"]
+mod loop_command_tests;
 
 // Beside the turn worker rather than the store, because one of them runs a turn.
 #[cfg(test)]
@@ -7871,9 +9207,17 @@ mod link_tests;
 mod account_session_tests;
 
 #[cfg(test)]
+#[path = "plugin_answers_tests.rs"]
+mod plugin_answers_tests;
+
+#[cfg(test)]
 #[path = "published_tests.rs"]
 mod published_tests;
 
 #[cfg(test)]
 #[path = "project_questions_tests.rs"]
 mod project_questions_tests;
+
+#[cfg(test)]
+#[path = "memory_list_tests.rs"]
+mod memory_list_tests;

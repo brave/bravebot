@@ -6,12 +6,17 @@
 // `drive-support.mjs` is the module that launches against the real one, and `ui/docs/testing.md`
 // lists which drivers use which.
 //
+// `bridge` starts `bravebot-rpc` on a world's env, for a driver that has to seed the store through
+// the real bridge before the app starts.
+//
 // `playwright-core` is loaded when a launch happens, so the helpers that only take a page or an
 // app can be tested without a browser driver installed.
+import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
 import { approveTrust, trustQuestion } from './drive-support.mjs'
 
 const INHERITED = ['PATH', 'DISPLAY', 'XAUTHORITY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'LANG']
@@ -21,6 +26,15 @@ export const listening = (server) => new Promise((resolve) => server.listen(0, '
 /** The variables an app needs from the environment it was started in, where they are set. */
 export const inheritedEnv = () =>
   Object.fromEntries(INHERITED.filter((key) => process.env[key]).map((key) => [key, process.env[key]]))
+
+/**
+ * The person's latest message that names a plan, as JSON text, or `""` when none does. The bridge adds
+ * notes of its own after the prompt, such as where the session's scratch directory is, and earlier
+ * turns' prompts stay above, so the latest user message is not always the one that names the plan.
+ */
+export function askedPlan(messages) {
+  return JSON.stringify(messages.filter((message) => message.role === 'user' && JSON.stringify(message.content).includes('plan:')).at(-1) ?? '')
+}
 
 /**
  * A model service on an ephemeral port. `reply({ body, messages, round })` decides each POST and
@@ -80,6 +94,54 @@ export function makeWorld(prefix, { service, baseURL, realpath = true, project =
   return { root, home, project: projectDir, profile, env }
 }
 
+/**
+ * The bridge on a world's HOME, for seeding the store before the app starts. `env` is the world's
+ * env. `command` is the built `bravebot-rpc`, found from `ui/`, where the drivers run. Returns
+ * `call(method, params)`, which resolves with the reply's `ok` and rejects with `method: code
+ * message` on an error reply or when none comes in 30 seconds, `event(wanted)`, which takes the
+ * first queued event `wanted` accepts and leaves the rest, and `close()`, which ends the bridge's
+ * input, kills it and resolves once it has exited.
+ */
+export function bridge(env, command = resolve('../target/debug/bravebot-rpc')) {
+  const child = spawn(command, [], { env, stdio: ['pipe', 'pipe', 'ignore'] })
+  const pending = new Map()
+  const events = []
+  const waiters = []
+  let asked = 0
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const message = JSON.parse(line)
+    if (message.id !== undefined) pending.get(message.id)?.(message)
+    else {
+      events.push(message)
+      for (const waiter of [...waiters]) waiter()
+    }
+  })
+  const call = (method, params) => new Promise((done, failed) => {
+    const id = ++asked
+    const timer = setTimeout(() => failed(new Error(`${method} was never answered`)), 30000)
+    pending.set(id, (message) => {
+      clearTimeout(timer)
+      if (message.error) failed(new Error(`${method}: ${message.error.code} ${message.error.message}`))
+      else done(message.ok)
+    })
+    child.stdin.write(`${JSON.stringify({ id, method, params })}\n`)
+  })
+  const event = (wanted) => new Promise((done, failed) => {
+    const timer = setTimeout(() => failed(new Error('the turn never ended')), 30000)
+    const look = () => {
+      const at = events.findIndex(wanted)
+      if (at < 0) return
+      waiters.splice(waiters.indexOf(look), 1)
+      clearTimeout(timer)
+      done(events.splice(at, 1)[0])
+    }
+    waiters.push(look)
+    look()
+  })
+  const ended = new Promise((done) => child.once('exit', done))
+  return { call, event, close: async () => { child.stdin.end(); child.kill(); await ended } }
+}
+
 export function launchArgs({ profile, linuxArgs = [], ci = process.env.CI, platform = process.platform }) {
   return ['.', ...(ci ? ['--no-sandbox'] : []), ...(platform === 'linux' ? ['--ozone-platform=x11', ...linuxArgs] : []), `--user-data-dir=${profile}`]
 }
@@ -105,7 +167,7 @@ export async function launchWorld({ profile, env, linuxArgs = [], timeout = 3000
   }
 }
 
-async function launchElectron(options) {
+export async function launchElectron(options) {
   const { _electron: electron } = await import('playwright-core')
   return electron.launch(options)
 }

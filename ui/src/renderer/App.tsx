@@ -41,7 +41,7 @@ import { bannerShown, parseUpdateStatus, type UpdateStatus } from '../shared/upd
 import { pickModel, pickedModel, rememberPickedModel, reopenedModel } from './models'
 import { canSend, canStart } from './can-send'
 import { planPrefill } from '../shared/manifest'
-import { useCommandRouter, usePublishedState } from './commands'
+import { useCommandRouter, usePublishedQueue, usePublishedState } from './commands'
 import { useWindowTitle } from './window-title'
 import { type Fork, forkedSessions } from '../shared/forks'
 import { activeBots, type Bot } from '../shared/bots'
@@ -57,6 +57,7 @@ import { useBots } from './use-bots'
 import { useTurn } from './use-turn'
 import { useEnhance } from './use-enhance'
 import { useCompact } from './use-compact'
+import { useGoal } from './use-goal'
 import { type HandingOff, useHandoff } from './use-handoff'
 import { armed, sourceOf } from './handoff'
 import { useAppearance } from './use-appearance'
@@ -65,7 +66,9 @@ import { useExperience, conversationPreferences, setConversation, setExperience,
 import { showToast } from './toasts'
 import { planRewind } from './rewind'
 import { call } from './rpc'
-import { contextNotice, costNotice, statusNotice, type ContextReport, type CostReport, type RequestReport, type StatusReport } from './reports'
+import { takeAgentInfo, type AgentInfo } from './agent-info'
+import type { LoopList } from '../shared/loop'
+import { contextNotice, costNotice, statusNotice, type ContextReport, type CostReport, type NoticeRow, type RequestReport, type StatusReport } from './reports'
 import { RequestDialog } from './components/RequestDialog'
 import { RewindConfirm } from './components/Rewind'
 import { PurgeProject } from './components/PurgeProject'
@@ -128,12 +131,12 @@ export function App(): React.JSX.Element {
   const [backendReady, setBackendReady] = useState<boolean | null>(null)
   const checkBackend = useCallback(async () => {
     try {
-      const info = await call<{ configured?: boolean }>('agent.info', { session: live?.handle })
-      setBackendReady(info.configured ?? null)
+      const info = await call<AgentInfo>('agent.info', { session: live?.handle })
+      takeAgentInfo(info, setBuild, setBackendReady)
     } catch { setBackendReady(false) }
   }, [live?.handle])
   useEffect(() => { void checkBackend() }, [checkBackend])
-  const [notice, setNotice] = useState<{ title: string; subtitle?: string; body: string } | null>(null)
+  const [notice, setNotice] = useState<{ title: string; subtitle?: string; body: string; rows?: NoticeRow[] } | null>(null)
   const [requestReport, setRequestReport] = useState<RequestReport | null>(null)
   const [aboutInfo, setAboutInfo] = useState<AboutInfo | null>(null)
   const [bugReportOpen, setBugReportOpen] = useState(false)
@@ -205,8 +208,13 @@ export function App(): React.JSX.Element {
   }, [live?.summary.id, live?.summary.directory, live?.model, live?.modelPicked])
   const [forks, setForks] = useState<Fork[]>([])
   const { bots, botsRef, readBots, saveBot, removeBot } = useBots({ openedLives, updateSession, setLive, setProblem })
+  // Chats whose queued prompt is on its way to the bridge. The queue waits on it, and so does the
+  // goal's next step, which never goes before a prompt the person queued.
+  const dequeuing = useRef(new Set<string>())
+  const goals = useGoal({ openedLives, updateSession, dequeuing, live, livesRevision })
   const { answerTrust, answerRules, answerFolder, send, submit, queueDraft, cancel, answer, answerQuestions, interjectDraft, plan } = useTurn({
     liveRef, handleRef, openedLives, updateSession, setLive, setProblem, setUnconfigured, refreshLives, live, livesRevision, backendReady, draft, setDraft,
+    dequeuing, goal: goals.command,
   })
   const enhancement = useEnhance({ openedLives, updateSession, setProblem })
   const compaction = useCompact({ openedLives, updateSession, setProblem })
@@ -255,8 +263,11 @@ export function App(): React.JSX.Element {
       if (message.event === 'enhance.done' && message.session) enhancement.receive(message.session, message.data)
       else if (message.event === 'compact.done' && message.session) compaction.receive(message.session, message.data)
       else if (message.event === 'handoff.done' && message.session) handoffs.receive(message.session, message.data)
+      else if ((message.event === 'goal.changed' || message.event === 'goal.checking' || message.event === 'goal.judged' || message.event === 'goal.carried') && message.session) goals.receive(message.session, message)
       else if (message.event === 'agent.ready') apply(message, setLive, setBuild, refresh)
       else if (message.session) apply(message, (action) => updateSession(message.session!, action), setBuild, refresh)
+      // A turn that ended under a goal has a step to ask for, once its queue has gone.
+      if (message.event === 'turn.done' && message.session) goals.receive(message.session, message)
       // The list holds two things this window did not write — the session behind a bot and how
       // much compaction has taken from it — and a turn is when either can have changed. Read back
       // rather than assumed, since the main process is the one that saw the agent's answer. The
@@ -373,6 +384,8 @@ export function App(): React.JSX.Element {
         forkedFrom: cameFrom(forksRef.current, summary.directory, summary.id, sessionsRef.current),
         // From the record, which the list row carries (SESSION-34).
         handedOffFrom: sourceOf(summary.handedOffFrom, sessionsRef.current),
+        // OPEN-6: what the resumed session left open, as the bridge said it.
+        openLoops: opened.openLoops ?? null,
         focus: focus ?? null,
         // Ungrounded on purpose, even though this session has said the briefing before. What was
         // said before is in the conversation only until compaction takes it, and a resumed session
@@ -564,6 +577,22 @@ export function App(): React.JSX.Element {
   }, [refresh])
 
   /**
+   * Let go of every handle in `held`: the one on screen the way `closeSession` does, and each one
+   * opened earlier and still running behind it by telling the agent, dropping it from the open
+   * sessions and drawing them again.
+   */
+  const closeHandles = useCallback(async (held: Live[]) => {
+    for (const item of held) {
+      if (item.handle === handleRef.current) await closeSession()
+      else {
+        await call('session.close', { session: item.handle }).catch(() => undefined)
+        openedLives.current.delete(item.handle)
+        refreshLives((n) => n + 1)
+      }
+    }
+  }, [closeSession])
+
+  /**
    * Put a bot away, or bring it back.
    *
    * Defined down here rather than beside `saveBot` because of the one case that needs more than
@@ -592,18 +621,12 @@ export function App(): React.JSX.Element {
   const deleteConversation = useCallback(async (summary: SessionSummary) => {
     try {
       const held = [...openedLives.current.values()].filter((item) => item.summary.id === summary.id && item.summary.directory === summary.directory)
-      for (const item of held) {
-        if (item.handle === handleRef.current) await closeSession()
-        else {
-          await call('session.close', { session: item.handle }).catch(() => undefined)
-          openedLives.current.delete(item.handle)
-        }
-      }
+      await closeHandles(held)
       await call('session.delete', { directory: summary.directory, id: summary.id })
       dropConversation(conversationKey(summary.directory, summary.id))
       await Promise.all([refresh(), readForks(), readBots(), readSummons()])
     } catch (error) { setProblem(String(error)) }
-  }, [closeSession, refresh, readForks, readBots, readSummons])
+  }, [closeHandles, refresh, readForks, readBots, readSummons])
 
   /**
    * The project whose group menu asked to delete all its chats, to import some or to show what
@@ -635,13 +658,7 @@ export function App(): React.JSX.Element {
     try {
       const chosen = new Set(ids)
       const held = [...openedLives.current.values()].filter((item) => item.summary.directory === directory && item.summary.id !== null && chosen.has(item.summary.id))
-      for (const item of held) {
-        if (item.handle === handleRef.current) await closeSession()
-        else {
-          await call('session.close', { session: item.handle }).catch(() => undefined)
-          openedLives.current.delete(item.handle)
-        }
-      }
+      await closeHandles(held)
       const answer = await call<Purged>('session.purge', { directory, ids })
       for (const id of answer.deleted) dropConversation(conversationKey(directory, id))
       const report = purgeReport(answer)
@@ -649,7 +666,7 @@ export function App(): React.JSX.Element {
       else showToast(report.done, projectLabel(directory))
       await Promise.all([refresh(), readForks(), readBots()])
     } catch (error) { setProblem(String(error)) }
-  }, [closeSession, refresh, readForks, readBots])
+  }, [closeHandles, refresh, readForks, readBots])
 
   const about = useCallback(async () => {
     try {
@@ -696,7 +713,11 @@ export function App(): React.JSX.Element {
     const session = liveRef.current?.handle
     if (!session) return
     try {
-      setNotice(statusNotice(await call<StatusReport>('session.report.status', { session })))
+      const [report, loops] = await Promise.all([
+        call<StatusReport>('session.report.status', { session }),
+        call<LoopList>('loops.list', { session }),
+      ])
+      setNotice(statusNotice(report, loops.loops))
     } catch (error) {
       setProblem(String(error))
     }
@@ -841,16 +862,9 @@ export function App(): React.JSX.Element {
   const closeNamed = useCallback(
     async (id: string) => {
       const held = [...openedLives.current.values()].filter((item) => (item.summary.id ?? item.draftId) === id)
-      for (const item of held) {
-        if (item.handle === handleRef.current) await closeSession()
-        else {
-          await call('session.close', { session: item.handle }).catch(() => undefined)
-          openedLives.current.delete(item.handle)
-          refreshLives((n) => n + 1)
-        }
-      }
+      await closeHandles(held)
     },
-    [closeSession],
+    [closeHandles],
   )
 
   const copyProjectPath = useCallback(
@@ -1178,6 +1192,8 @@ export function App(): React.JSX.Element {
     [live, draft, collapsed, canExport, includeTools, backendReady, caffeinated],
   )
   usePublishedState(menuState)
+  // Read on every render: a line joins or leaves a queue through `updateSession`, which renders.
+  usePublishedQueue([...openedLives.current.values()].filter((item) => (item.queued?.length ?? 0) > 0).map((item) => item.handle).sort())
   useWindowTitle(live)
 
   // Stable, so the memoised columns either side of the transcript are not re-drawn by typing.
@@ -1206,9 +1222,21 @@ export function App(): React.JSX.Element {
   // The right column of a bot's own page and of its home conversation holds the bot, since a home
   // folder has no project to inspect.
   const detailed = viewedBot ?? (noProject ? openBotRecord : null)
+  // The handle of a conversation open in each folder, the one on screen first, so a bot's panel
+  // can ask what the map says of its memory there (MEMORY-12).
+  const sessionsByFolder = useMemo(() => {
+    const found = new Map<string, string>()
+    if (live) found.set(live.summary.directory, live.handle)
+    for (const each of openedLives.current.values()) {
+      if (!found.has(each.summary.directory)) found.set(each.summary.directory, each.handle)
+    }
+    return found
+    // `openedLives` is a ref; `livesRevision` and the open handle are what say it changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live?.handle, live?.summary.directory, livesRevision])
   const details = useMemo(() => detailed
-    ? <BotDetails bot={detailed} onSave={saveBot} onArchive={() => void retireBot(detailed.slug, true)} />
-    : null, [detailed, saveBot, retireBot])
+    ? <BotDetails bot={detailed} sessions={sessionsByFolder} onSave={saveBot} onArchive={() => void retireBot(detailed.slug, true)} />
+    : null, [detailed, sessionsByFolder, saveBot, retireBot])
   const [recents, setRecents] = useState<string[]>([])
   useEffect(() => { void window.bravebot.readRecents().then(setRecents).catch(() => undefined) }, [live?.handle])
   const fresh = !!live && live.entries.length === 0 && !live.running
@@ -1414,7 +1442,7 @@ export function App(): React.JSX.Element {
         onReportBug={() => { setAboutInfo(null); setBugReportOpen(true) }} onClose={() => setAboutInfo(null)} />}
       {bugReportOpen && <BugReport onClose={() => setBugReportOpen(false)} />}
       {notice && (
-        <Notice title={notice.title} subtitle={notice.subtitle} body={notice.body} onClose={() => setNotice(null)} />
+        <Notice title={notice.title} subtitle={notice.subtitle} body={notice.body} rows={notice.rows} onClose={() => setNotice(null)} />
       )}
       {requestReport && <RequestDialog report={requestReport} onClose={() => setRequestReport(null)} />}
       {projectAction?.kind === 'purge' && (

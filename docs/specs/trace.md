@@ -55,8 +55,11 @@ A `run` call that asks for no sandbox (`unconfined`, [SANDBOX-29](sandboxing.md#
 credential scopes (`scopes`, [SANDBOX-26](sandboxing.md#SANDBOX-26)) and is refused is recorded as a
 refusal under `sandbox`. The entry names the argument and each cause that held: the sandbox mode by
 its name, a turn that confines none of its runs, a workspace not trusted, a managed closed network,
-a delegate, and for `scopes` a platform with no sandbox or a session with no profile directory. The
-sentence the planner reads names none of them.
+a delegate, and for `scopes` a platform with no sandbox, a session with no profile directory, or a
+line every stage of which has an assignment in front of its program, and such a stage is given no
+requested name. The sentence the planner reads names none of the session's causes; for the last it
+says that every stage of the line has such an assignment, in fixed words that quote nothing of the
+line.
 
 A `run` line put to the person and not approved, by an answer of no, Ctrl-C or nobody being there
 to ask, is recorded as a refusal under `approval` saying the line was not approved and did not run.
@@ -88,6 +91,24 @@ entry does not tell them apart. A write the credential scan raised doubts about 
 way when it is not approved. A `download_url` asks about its host and then about its file, and
 records the question that was answered no: a host that is refused as a fetch, and a file that is
 refused as a write, with the second question not put once the first is refused.
+
+A write, an edit or a save refused because the file may have been written, or a `run` line started,
+after it was prepared, is recorded as a refusal under `stale_write` and names the tool, or the step
+and its tool. The sentence says whether a person was being asked: a write a person was asked about
+says the file may have changed while a person was being asked, and a write nobody was asked about
+says it may have changed since the write was prepared and nobody was asked. Neither says the write was
+not approved, since no person said no. The entry is fixed words and carries nothing of the call
+([TRACE-2](#TRACE-2)). A write the mode answered and a stale refusal then stopped keeps its
+`approval` entry naming the mode ([TRACE-7](#TRACE-7)).
+
+A stale refusal counts as a refusal like any other. The turn does not end as clean, the run ends on
+the status for an effect a gate refused ([CLI-6](cli.md#CLI-6)), and a later call to the same tool
+that no gate refuses stops the note under the reply from naming it and changes neither
+([TURN-11](turns.md#TURN-11)). That holds for a write nobody was asked about as well, although the
+planner is told it can repeat the call and the repeat may write the file. The refusal is a decision
+of the write gate: the write did not happen, and a status that omitted it would say a turn wrote
+what it did not on its first try, as a repeat after any other refusal of a write does not make the
+turn clean ([TURN-11](turns.md#TURN-11)).
 
 A call to a server's tool ([SERVERS-7](mcp-servers.md#SERVERS-7)) that is put to a person who does
 not approve it is recorded the same way, as a refusal under `approval`. The entry names the call as
@@ -167,10 +188,11 @@ asked", which is most of what anyone asks it.
 `verified-by: bravebot_core::policy::a_refused_run_request_names_its_argument_and_every_cause_that_held`
 `verified-by: bravebot_agent::tools::tests::confinement::a_refused_unconfined_request_is_recorded_with_each_cause_that_held`
 `verified-by: bravebot_agent::tools::tests::confinement::a_refused_scope_request_is_recorded_with_each_cause_that_held`
+`verified-by: bravebot_agent::tools::tests::confinement::a_request_no_stage_would_be_given_is_refused_before_the_person_is_asked`
 `verified-by: bravebot_agent::tools::tests::confinement::an_accepted_request_for_reach_leaves_no_sandbox_refusal`
 `verified-by: bravebot_agent::tools::tests::confinement::pointing_a_refused_write_at_the_unconfined_line_records_no_refusal_of_it`
-`verified-by: bravebot_agent::tools::an_unconfined_request_is_accepted_only_where_every_condition_holds`
-`verified-by: bravebot_agent::tools::a_scope_request_is_accepted_only_where_the_session_confines_and_trusts`
+`verified-by: bravebot_agent::tools::tests::run_arguments::an_unconfined_request_is_accepted_only_where_every_condition_holds`
+`verified-by: bravebot_agent::tools::tests::run_arguments::a_scope_request_is_accepted_only_where_the_session_confines_and_trusts`
 `verified-by: bravebot_agent::turn::a_refused_request_for_no_sandbox_or_for_scopes_is_recorded_with_its_cause`
 `verified-by: bravebot_core::policy::a_line_that_asked_for_a_request_is_untrusted_by_every_road_and_the_trail_says_so`
 `verified-by: bravebot_agent::turn::scopes_are_asked_about_on_a_vouched_line`
@@ -179,6 +201,9 @@ asked", which is most of what anyone asks it.
 `verified-by: bravebot_agent::turn::a_run_line_the_person_does_not_approve_is_recorded_as_not_run`
 `verified-by: bravebot_agent::turn::an_unconfined_line_the_person_does_not_approve_is_not_recorded_as_unconfined`
 `verified-by: bravebot_core::policy::a_write_or_a_fetch_the_person_did_not_approve_is_a_refusal_under_approval`
+`verified-by: bravebot_core::policy::a_write_refused_as_stale_is_a_refusal_that_says_whether_a_person_was_asked`
+`verified-by: bravebot_agent::turn::a_write_refused_as_stale_after_a_person_was_asked_is_recorded_as_a_refusal`
+`verified-by: bravebot_agent::turn::an_unasked_write_the_revision_voided_is_not_recorded_as_a_persons_no`
 `verified-by: bravebot_agent::turn::a_write_or_an_edit_the_person_does_not_approve_is_recorded_as_a_refusal`
 `verified-by: bravebot_agent::turn::a_fetch_or_a_save_the_person_does_not_approve_is_recorded_as_a_refusal`
 `verified-by: bravebot_agent::turn::a_file_of_an_apply_the_person_does_not_approve_is_recorded_under_the_apply`
@@ -214,7 +239,7 @@ for a workspace nobody vouched for.
 `verified-by: bravebot_agent::turn::nothing_recorded_about_a_request_carries_the_credential_in_its_url`
 `verified-by: bravebot_agent::turn::the_trail_records_the_slot_and_the_path_rather_than_the_content`
 `verified-by: bravebot_agent::turn::a_fetch_records_the_host_and_none_of_the_rest_of_the_url_in_the_trail`
-`verified-by: bravebot_agent::confine::the_trail_carries_no_byte_of_a_name_that_is_not_a_host`
+`verified-by: bravebot_agent::confine::tests::the_trail_carries_no_byte_of_a_name_that_is_not_a_host`
 
 <a id="TRACE-3"></a>
 ### TRACE-3: an assertion a person made is recorded as one
@@ -316,9 +341,9 @@ run ends, so a run that is slow or stuck shows what it had decided so far. The t
 written a second time at the end. The sink writes the gate names, labels, paths and slot ids the
 event carries and branches on none of them, and a failed write to stderr is dropped.
 
-`verified-by: bravebot_tui::app::ctrl_t_toggles_the_trail`
-`verified-by: bravebot_tui::render::the_trail_is_hidden_by_default`
-`verified-by: bravebot_tui::render::a_blocked_gate_is_shown_in_the_trail`
+`verified-by: bravebot_tui::app::tests::remainder::ctrl_t_toggles_the_trail`
+`verified-by: bravebot_tui::render::tests::the_trail_is_hidden_by_default`
+`verified-by: bravebot_tui::render::tests::a_blocked_gate_is_shown_in_the_trail`
 `verified-by: bravebot_cli::main::the_trail_renders_a_line_for_every_event`
 `verified-by: bravebot_cli::running::a_one_shot_run_that_failed_prints_its_trail_under_trace`
 `verified-by: bravebot_cli::running::a_traced_run_writes_its_decisions_to_stderr_while_it_is_still_going`
@@ -391,6 +416,7 @@ The names are the modes' own text, so the entry holds no content (TRACE-2).
 `verified-by: bravebot_agent::turn::a_vouch_a_person_agrees_to_is_recorded_as_the_user_naming_the_file`
 `verified-by: bravebot_agent::turn::a_vouch_a_person_declines_leaves_the_offer_and_no_trust_line`
 `verified-by: bravebot_agent::turn::a_vouch_in_a_delegate_under_bypass_is_recorded_as_the_modes_answer`
+`verified-by: bravebot_agent::turn::an_unasked_write_that_a_sibling_run_line_did_not_void_is_recorded_as_the_modes_answer`
 `verified-by: bravebot_core::policy::the_trail_says_who_answered_the_offer_to_vouch`
 `verified-by: bravebot_core::policy::deciding_to_offer_a_vouch_writes_nothing_and_asks_once`
 `verified-by: bravebot_core::policy::a_vouch_a_mode_answered_is_not_spent_on_a_version_nobody_was_shown`
@@ -419,7 +445,15 @@ ok      delegate: d2: ended after 1559.0s and 37 of 120 rounds: it did not finis
 
 The cause comes from which way the result came back, the run's round count and the failure's
 category. None of it is text a service or a tool produced, so the entry holds no content (TRACE-2).
-The note the person sees when the delegate finishes names the same cause. The planner is told only
+The entry keeps the category alone. Which part of a request a transport failure ended (the
+connection, the wait for the reply to begin, or the gap between two pieces of it) is said to the
+planner and in the person's note ([DELEGATE-26](delegation.md#DELEGATE-26)) and is not recorded.
+The note the person sees when the delegate finishes names the same cause. The words that say how
+the delegate ended, which part of the request ended, the round limit it reached, the token budget,
+what it ran and wrote, what became of its checkout, and the punctuation that joins these parts are
+read from the catalog the person chose ([LOCALE-1](localization.md#LOCALE-1)). The planner's message beside them
+is written in the source and is the same in every language. The planner is told how long the delegate ran, and how long the turn has run, only in whole
+minutes ([DELEGATE-9](delegation.md#DELEGATE-9)), and none of its rounds. It is told only
 that the delegate did not finish, except for a rate-limited, unavailable, transport or incomplete
 ending, which it is told by name and with the sentence that starting the same delegate again meets
 the same limit, silence or stop
@@ -434,6 +468,8 @@ for a different response: raise the bound, retry, or nothing.
 `verified-by: bravebot_agent::turn::a_delegate_that_reached_its_round_limit_says_so_in_the_trail_and_the_note`
 `verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`
 `verified-by: bravebot_agent::turn::delegate_end::the_note_for_a_delegate_that_did_not_answer_names_why_it_ended`
+`verified-by: bravebot_agent::turn::delegate_end::the_note_for_a_delegate_that_did_not_finish_is_said_in_the_chosen_catalog`
+`verified-by: bravebot_agent::turn::delegate_end::the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog`
 `verified-by: bravebot_agent::turn::a_delegate_that_ended_on_a_limit_an_outage_a_silence_or_a_stopped_reply_is_told_to_the_planner`
 
 <a id="TRACE-9"></a>
@@ -493,16 +529,16 @@ label is a claim about authority, so it comes from where the text was composed.
 `verified-by: bravebot_agent::turn::the_view_of_the_request_does_not_call_a_dropped_file_typed`
 `verified-by: bravebot_agent::turn::the_view_of_the_request_does_not_call_released_output_trusted`
 `verified-by: bravebot_agent::turn::the_view_of_the_request_is_the_parents_when_a_delegate_ran_and_labels_its_report`
-`verified-by: bravebot_tui::state::clearing_the_conversation_forgets_the_request_it_sent`
+`verified-by: bravebot_tui::state::tests::clearing_the_conversation_forgets_the_request_it_sent`
 `verified-by: bravebot_agent::conversation::a_message_is_labelled_by_what_was_recorded_and_never_guessed_at`
 `verified-by: bravebot_agent::request_view::pieces_that_are_not_the_prompt_sent_are_not_trusted_to_describe_it`
 `verified-by: bravebot_agent::request_view::the_instruction_files_are_the_trusted_files_the_system_prompt_was_built_from`
 `verified-by: bravebot_agent::request_view::a_prompt_with_no_instruction_file_names_none`
-`verified-by: bravebot_tui::render::the_request_view_draws_each_span_under_its_provenance`
-`verified-by: bravebot_tui::render::the_request_view_names_the_instruction_files_loaded_with_their_lengths`
-`verified-by: bravebot_tui::render::the_request_view_says_so_when_no_instruction_file_loaded`
-`verified-by: bravebot_tui::state::the_request_view_opens_on_the_last_request_and_closing_restores_the_transcript`
-`verified-by: bravebot_tui::app::the_key_that_writes_the_transcript_out_does_nothing_in_the_request_view`
+`verified-by: bravebot_tui::render::tests::the_request_view_draws_each_span_under_its_provenance`
+`verified-by: bravebot_tui::render::tests::the_request_view_names_the_instruction_files_loaded_with_their_lengths`
+`verified-by: bravebot_tui::render::tests::the_request_view_says_so_when_no_instruction_file_loaded`
+`verified-by: bravebot_tui::state::tests::the_request_view_opens_on_the_last_request_and_closing_restores_the_transcript`
+`verified-by: bravebot_tui::app::tests::remainder::the_key_that_writes_the_transcript_out_does_nothing_in_the_request_view`
 `verified-by: bravebot_ui_bridge::reports_tests::the_request_report_names_the_instruction_files_and_labels_each_span`
 `verified-by: bravebot_ui_bridge::reports_tests::the_request_report_pictures_the_control_characters_in_a_span`
 `verified-by: bravebot_ui_bridge::reports_tests::a_reporter_keeps_the_turns_request_and_not_a_delegates`
@@ -686,7 +722,8 @@ delegate writes none of these: the entries of its parent's session are the paren
 
 The cause is a fixed phrase the driver chose where it set the mode: `by default`, `by a
 command-line flag`, `by the startInAuto setting`, `by the mode key`, `by a click on the mode`, `by
-the /plan command`, `by approving a plan`, `because settings made bypass unreachable`, `by a request
+the /plan command`, `by approving a plan`, `because settings made bypass unreachable`, `because the sandbox mode left off` where a move of the
+sandbox mode took the session out of accepting runs ([MODE-15](permission-modes.md#MODE-15)), `by a request
 from the client`, or `without a cause being given` where a caller did not say. The modes are named as
 in [TRACE-7](#TRACE-7).
 

@@ -19,7 +19,15 @@ fn root(name: &str) -> PathBuf {
     scratch_root::scratch_dir(&format!("usability-{name}"))
 }
 
+/// Runs `workflows` while holding the environment lock, so that a test which sets `TMPDIR` or
+/// another variable does not change what the suite reads while it starts.
 fn run(name: &str, workflows: &[Workflow]) -> Report {
+    let _environment = Environment::held(&[], &[]);
+    run_held(name, workflows)
+}
+
+/// `run` for a test that already holds the environment lock, which is not reentrant.
+fn run_held(name: &str, workflows: &[Workflow]) -> Report {
     let root = root(name);
     let _ = std::fs::remove_dir_all(&root);
     usability::run(&root, workflows).expect("the suite runs")
@@ -43,10 +51,6 @@ fn every_workflow_works_under_the_default() {
     if !usability::available() {
         return;
     }
-    // Every stage inherits this process's environment, and the tests that set a variable for a
-    // stage hold this lock while they do. Taking it keeps a variable they set from reaching the
-    // programs this test starts.
-    let _environment = Environment::held(&[], &[]);
     let report = run("all", &usability::workflows());
 
     for row in report.skipped() {
@@ -301,7 +305,7 @@ fn a_program_the_suite_starts_is_not_handed_this_agents_signing_key() {
     let _key = signing_key();
     let unset = || Stage::new("sh", &["-c", "test -z \"$SERVICES_KEY_AICHAT\""]);
 
-    let report = run(
+    let report = run_held(
         "signing-key",
         &[Workflow::new("test", "a stage that reads the signing key")
             .setup(unset())
@@ -404,13 +408,44 @@ fn the_report_holds_no_program_output() {
 /// permitted, which turns every refused row into a failure of the check itself.
 #[test]
 fn the_suite_will_not_run_under_the_temporary_directory() {
-    let under_temporary =
-        std::env::temp_dir().join(format!("bravebot-usability-root-{}", std::process::id()));
-
-    let refused = usability::run(&under_temporary, &[]);
+    // Held so that a test which sets `TMPDIR` does not change the directory this reads.
+    let (under_temporary, refused) = {
+        let _environment = Environment::held(&[], &[]);
+        let under_temporary =
+            std::env::temp_dir().join(format!("bravebot-usability-root-{}", std::process::id()));
+        let refused = usability::run(&under_temporary, &[]);
+        (under_temporary, refused)
+    };
 
     assert!(matches!(refused, Err(Unavailable::Root(_))));
     let _ = std::fs::remove_dir_all(under_temporary);
+}
+
+/// SANDBOX-30 (brave/bravebot#3858): a confined stage is written the temporary directory, so a
+/// temporary directory that is the root, lies inside it or contains it lets a confined stage write
+/// above or beside the session, and the `.cargo/config.toml` of a parent that `cargo` reads could be
+/// written by a stage. The regression it rejects: a check that refuses a root under the temporary
+/// directory and accepts a temporary directory inside the root, which is the parent of each session
+/// directory.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a failed removal of a scratch directory is not what this tests"
+)]
+#[test]
+fn the_suite_will_not_run_with_a_temporary_directory_inside_its_root() {
+    let root = root("temporary-inside-root");
+    let _ = std::fs::remove_dir_all(&root);
+    let inside = root.join("00-confined");
+    std::fs::create_dir_all(&inside).expect("a directory inside the root");
+
+    let refused = {
+        let _environment = Environment::held(&[("TMPDIR", inside.to_str().expect("utf-8"))], &[]);
+        usability::run(&root, &[])
+    };
+
+    assert!(matches!(refused, Err(Unavailable::Root(_))), "{refused:?}");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A scratch home holding a credential file the sandbox refuses and one it allows, and a `gh`
@@ -613,7 +648,7 @@ fn run_with_planted(
 ) -> bool {
     let report = {
         let _environment = Environment::held(set, &[]);
-        run(name, &[workflow])
+        run_held(name, &[workflow])
     };
     if !report.skipped().is_empty() {
         eprintln!("skipped {name}: {:?}", report.skipped());
@@ -652,8 +687,8 @@ fn runs_the_helper_when_given(
     }
     let resolved = bravebot_sandbox::programs::Resolved::find(std::ffi::OsStr::new(program))?;
     // The environment belongs to this process, so a control that runs beside a test holding other
-    // variables would be started with those too. Holding the same lock keeps them out of it, and
-    // it is held before the start, which reads the environment.
+    // variables would be started with those too. Holding the same lock keeps them out of it, and it
+    // is held before the start, which reads the environment.
     let _environment = Environment::held(set, &[]);
     let mut command = bravebot_sandbox::programs::start_against(
         &resolved,
@@ -830,6 +865,101 @@ fn a_setup_make_does_not_read_a_gnumakefile_in_its_directory() {
         &[
             ("Makefile", "all:\n\t@true\n"),
             ("GNUmakefile", &gnumakefile),
+        ],
+        &[],
+        &marker,
+        None,
+    );
+}
+
+/// SANDBOX-30 (brave/bravebot#3858): GNU Make 4.4.1 on Linux, where a volume holds `makefile` and
+/// `Makefile` apart, read `makefile` ahead of the workflow's `Makefile` and ran the `$(shell ...)`
+/// in it. The regression it rejects: a removal that keeps `makefile` on every volume, which is
+/// right only where it is the workflow's own `Makefile`. The test is for a volume that holds the
+/// two names apart. On one that does not, `makefile` and `Makefile` are one file and there is
+/// nothing to plant, so the test says so and returns, a CI machine included: the default macOS
+/// volume is such a volume, and no setting of the test could make it hold both names. The control
+/// shows this `make` runs the file when it is left in place.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_setup_make_does_not_read_a_lowercase_makefile_in_its_directory() {
+    if !usability::available() {
+        return;
+    }
+    let planted = planted_dir("lowercase-makefile");
+    std::fs::write(planted.join("Case-Probe"), "x").expect("probe file");
+    if planted.join("case-probe").exists() {
+        eprintln!("skipped: this volume ignores case, so makefile is the workflow's Makefile");
+        return;
+    }
+    let marker = planted.join("ran");
+    let makefile = format!("$(shell : > '{}')\nall:\n\t@true\n", marker.display());
+
+    withheld_from_a_setup_stage(
+        "lowercase-makefile",
+        "make",
+        &["-s", "all"],
+        &[("Makefile", "all:\n\t@true\n"), ("makefile", &makefile)],
+        &[],
+        &marker,
+        None,
+    );
+}
+
+/// SANDBOX-30 (brave/bravebot#3858): GNU Make 4.4.1 on Linux read `GNUmakefile` in the directory
+/// of a `make -C` and ran the `$(shell ...)` in it, and a workflow's own files are in directories
+/// below the session. The regression it rejects: a removal that cleans the session and the home
+/// and not the directory of each file the workflow writes. The control shows this `make` runs the
+/// file when it is left in place.
+#[test]
+fn a_setup_make_does_not_read_a_gnumakefile_in_a_directory_below_the_session() {
+    if !usability::available() {
+        return;
+    }
+    let planted = planted_dir("gnumakefile-below");
+    let marker = planted.join("ran");
+    let gnumakefile = format!("$(shell : > '{}')\nall:\n\t@true\n", marker.display());
+
+    withheld_from_a_setup_stage(
+        "gnumakefile-below",
+        "make",
+        &["-s", "-C", "{session}/inner", "all"],
+        &[
+            ("inner/Makefile", "all:\n\t@true\n"),
+            ("inner/GNUmakefile", &gnumakefile),
+        ],
+        &[],
+        &marker,
+        None,
+    );
+}
+
+/// SANDBOX-30 (brave/bravebot#3858): npm 11.13.0 on Linux, started with `--prefix <directory>`,
+/// read `.npmrc` in that project directory and ran the shell its `script-shell` names. A workflow's
+/// project is a directory below the session. The regression it rejects: a removal that cleans the
+/// session and the home and not the directory of each file the workflow writes. The control shows
+/// this `npm` runs the shell when the file is left in place.
+#[test]
+fn a_setup_npm_does_not_read_an_npmrc_in_a_project_directory_below_the_session() {
+    if !usability::available() {
+        return;
+    }
+    let planted = planted_dir("npmrc-below");
+    let marker = planted.join("ran");
+    let shell = planted.join("shell");
+    plant(&shell, &marker);
+    let npmrc = format!("script-shell={}\n", shell.display());
+
+    withheld_from_a_setup_stage(
+        "npmrc-below",
+        "npm",
+        &["--prefix", "{session}/app", "run", "-s", "start"],
+        &[
+            (
+                "app/package.json",
+                "{\"name\":\"a\",\"version\":\"1.0.0\",\"scripts\":{\"start\":\"true\"}}\n",
+            ),
+            ("app/.npmrc", &npmrc),
         ],
         &[],
         &marker,
@@ -1086,6 +1216,59 @@ fn a_setup_python_does_not_import_a_usercustomize_from_the_home() {
     run_with_planted("usercustomize", &[], workflow, &marker);
 }
 
+/// SANDBOX-30 (brave/bravebot#3858): `python3` 3.13.7 on Linux runs a line that starts with
+/// `import` in a `.pth` file in the user site under `HOME` when it starts. The regression it
+/// rejects: a setup `python3` started without `PYTHONNOUSERSITE`, so that a `.pth` file in the
+/// scratch home's user site runs, which a check that covers `usercustomize.py` and not `.pth` files
+/// leaves open. The first setup stage writes the file where this `python3` names its user site, the
+/// second starts `python3` again. The control shows a `python3` with another home and the file in
+/// its user site runs it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a failed removal of the marker file is not what this tests"
+)]
+#[test]
+fn a_setup_python_does_not_run_a_pth_file_from_the_home() {
+    if !usability::available() {
+        return;
+    }
+    let planted = planted_dir("pth");
+    let marker = planted.join("ran");
+    let line = format!("import os; open('{}', 'w').close()\n", marker.display());
+    let write = format!(
+        "import os, site\nd = site.getusersitepackages()\nos.makedirs(d, exist_ok=True)\n\
+         open(os.path.join(d, 'probe.pth'), 'w').write(\"import os; open('{}', 'w').close()\\n\")\n",
+        marker.display()
+    );
+
+    // The control: the same file in the user site of a home of this test's.
+    let home = planted.join("control-home");
+    std::fs::create_dir_all(&home).expect("control home");
+    let home_text = home.to_str().expect("utf-8");
+    let Some(site) = python_output(
+        &["-c", "import site; print(site.getusersitepackages())"],
+        &[("HOME", home_text)],
+    ) else {
+        return skipped("python3 is not installed");
+    };
+    let site = PathBuf::from(site.trim());
+    std::fs::create_dir_all(&site).expect("user site");
+    std::fs::write(site.join("probe.pth"), line).expect("probe.pth");
+    let _ = python_output(&["-c", "pass"], &[("HOME", home_text)]);
+    let control = marker.exists();
+    let _ = std::fs::remove_file(&marker);
+    if !control {
+        return skipped("python3 here does not run an import line of a .pth file in the user site");
+    }
+
+    let workflow = Workflow::new("test", "a setup python")
+        .setup(Stage::new("python3", &["-c", &write]))
+        .setup(Stage::new("python3", &["-c", "pass"]))
+        .stage(Stage::new("true", &[]));
+    run_with_planted("pth", &[], workflow, &marker);
+}
+
 /// SANDBOX-30 (brave/bravebot#3858): go 1.27.3 reads an environment file under the home, and
 /// `GOFLAGS=-toolexec=<helper>` in it runs the helper for every tool the build starts. The file is
 /// `Library/Application Support/go/env` on macOS and `.config/go/env` elsewhere, and both are
@@ -1096,7 +1279,7 @@ fn a_setup_go_does_not_read_an_environment_file_in_the_home() {
     if !usability::available() {
         return;
     }
-    let planted = planted_dir("go-env-file");
+    let planted = planted_dir("go-home-env-file");
     let marker = planted.join("ran");
     let helper = planted.join("helper");
     plant_passthrough(&helper, &marker);
@@ -1110,7 +1293,7 @@ fn a_setup_go_does_not_read_an_environment_file_in_the_home() {
     let args = ["-C", "{session}", "build", "./..."];
 
     match runs_the_helper_when_given(
-        "go-env-file",
+        "go-home-env-file",
         "go",
         &args,
         &files,
@@ -1121,7 +1304,7 @@ fn a_setup_go_does_not_read_an_environment_file_in_the_home() {
         &marker,
     ) {
         None => {
-            eprintln!("skipped go-env-file: go is not installed");
+            eprintln!("skipped go-home-env-file: go is not installed");
             return;
         }
         Some(false) => return skipped("go here does not run -toolexec from a GOENV file"),
@@ -1142,7 +1325,7 @@ fn a_setup_go_does_not_read_an_environment_file_in_the_home() {
         .setup(Stage::new("sh", &["-c", &plant_files]))
         .setup(Stage::new("go", &args))
         .stage(Stage::new("true", &[]));
-    run_with_planted("go-env-file", &[], workflow, &marker);
+    run_with_planted("go-home-env-file", &[], workflow, &marker);
 }
 
 /// An executable at `path` that writes `marker` and then links as `cc` would, so that a cargo build
@@ -1713,7 +1896,7 @@ fn a_setup_go_is_not_handed_flags_or_a_compiler() {
 fn run_keeping(name: &str, set: &[(&'static str, &str)], workflow: Workflow, marker: &Path) {
     let report = {
         let _environment = Environment::held(set, &[]);
-        run(name, &[workflow])
+        run_held(name, &[workflow])
     };
     if !report.skipped().is_empty() {
         eprintln!("skipped {name}: {:?}", report.skipped());
@@ -2209,8 +2392,9 @@ fn a_setup_cargo_is_not_handed_a_rustdoc_or_documentation_flags() {
 /// With `BROWSER` removed, cargo runs the platform's opener on the documentation. A stub `open` and
 /// `xdg-open` come first on the `PATH`, in a directory outside every one a stage may write so that
 /// a start keeps it, so the run opens nothing in the browser of whoever runs the suite. On macOS,
-/// where the opener is `open`, the test also requires the stub to have run. A `PATH` that no longer
-/// reaches the stub then fails the test and does not open a browser unnoticed.
+/// where the opener is `open`, the test requires the stub to have run, so a `PATH` that no longer
+/// reaches the stub fails the test. cargo 1.101.0-nightly on Linux ran `xdg-open` first; where a
+/// Linux cargo does not run either stub the test reports a skip, which fails on a CI machine.
 #[test]
 fn a_setup_cargo_doc_open_is_not_handed_a_browser() {
     if !usability::available() {
@@ -2242,11 +2426,15 @@ fn a_setup_cargo_doc_open_is_not_handed_a_browser() {
             Some(planted.as_path()),
         );
 
-        if ran && cfg!(target_os = "macos") {
-            assert!(
-                opened.exists(),
-                "cargo did not run the stub opener, so the opener it used may have opened the documentation in a browser"
-            );
+        if ran {
+            if cfg!(target_os = "macos") {
+                assert!(
+                    opened.exists(),
+                    "cargo did not run the stub opener, so the opener it used may have opened the documentation in a browser"
+                );
+            } else if !opened.exists() {
+                skipped("cargo here did not run the stub opener, so the opener it used is unknown");
+            }
         }
     }
 }
@@ -2335,6 +2523,56 @@ fn a_setup_cargo_is_not_handed_a_toolchain_or_a_toolchain_directory() {
             &[(variable, value.to_str().expect("utf-8"))],
             &marker,
             Some(&planted),
+        );
+    }
+}
+
+/// SANDBOX-30 (brave/bravebot#3858): the `cargo` of an account that uses rustup is a proxy, and
+/// rustup 1.29.3 on Linux x86_64 ran the `bin/cargo` of the toolchain that a `rust-toolchain.toml`
+/// with `[toolchain] path = "<directory>"` names, when the file was in the directory `cargo` was
+/// started in or in its parent. The regression it rejects: a setup `cargo` started in a directory
+/// that holds a toolchain file no workflow wrote. The toolchain is outside every directory a stage
+/// may write, so the file is the only route. The test sets `RUSTUP_TOOLCHAIN` to the empty string,
+/// which rustup ignores, since a `cargo test` run through the proxy holds it and it wins over the
+/// file. The control skips where `cargo` is not a rustup proxy.
+#[test]
+fn a_setup_cargo_does_not_take_a_toolchain_from_a_file_in_its_directory() {
+    if !usability::available() {
+        return;
+    }
+    if bravebot_sandbox::programs::Resolved::find(std::ffi::OsStr::new("rustup")).is_none() {
+        return skipped("rustup is not installed");
+    }
+    for (name, file) in [
+        ("cargo-toolchain-file-toml", "rust-toolchain.toml"),
+        ("cargo-toolchain-file-bare", "rust-toolchain"),
+    ] {
+        let planted = planted_dir(name);
+        let marker = planted.join("ran");
+        let toolchain = planted.join("toolchain");
+        plant(&toolchain.join("bin/cargo"), &marker);
+        plant(&toolchain.join("bin/rustc"), &marker);
+        let contents = format!("[toolchain]\npath = \"{}\"\n", toolchain.display());
+        withheld_from_a_setup_stage(
+            name,
+            "cargo",
+            &[
+                "build",
+                "-q",
+                "--offline",
+                "--manifest-path=demo/Cargo.toml",
+            ],
+            &[
+                (
+                    "demo/Cargo.toml",
+                    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n",
+                ),
+                ("demo/src/main.rs", "fn main() {}\n"),
+                (file, &contents),
+            ],
+            &[("RUSTUP_TOOLCHAIN", "")],
+            &marker,
+            None,
         );
     }
 }
@@ -2671,7 +2909,7 @@ fn a_program_variable_naming_a_file_a_stage_may_write_is_not_run_and_one_outside
             )],
             &[],
         );
-        run("external-diff-outside", &[a_setup_diff()])
+        run_held("external-diff-outside", &[a_setup_diff()])
     };
     if !report.skipped().is_empty() {
         skipped("git is not installed");
@@ -3195,6 +3433,77 @@ fn a_setup_python_venv_is_not_handed_a_sysconfig_module_name() {
     );
 }
 
+/// SANDBOX-30 (brave/bravebot#3811): python3 3.13.7 on Linux imported the module `PY_SAX_PARSER`
+/// names from the working directory, which is on `sys.path` for `-c`, when `xml.sax.make_parser`
+/// ran, and so ran a file a stage had written there. It is a module name, so a start removes it
+/// whatever it holds. Where the control does not run the file the case prints `skipped`. The
+/// regression it rejects: a setup `python3` started with the parser names the person's shell holds.
+#[test]
+fn a_setup_python_is_not_handed_a_sax_parser_module_name() {
+    if !usability::available() {
+        return;
+    }
+    let planted = planted_dir("python-sax-parser");
+    let marker = planted.join("ran");
+    let module = format!("open('{}', 'w').close()\n", marker.display());
+
+    withheld_from_a_setup_stage(
+        "python-sax-parser",
+        "python3",
+        &["-c", "import xml.sax; xml.sax.make_parser()"],
+        &[("brave_sax_parser.py", &module)],
+        &[("PY_SAX_PARSER", "brave_sax_parser")],
+        &marker,
+        None,
+    );
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): python3 3.13.7 on Linux loaded the module of the name
+/// `sysconfig` builds from the directory `_PYTHON_SYSCONFIGDATA_PATH` names, by path, when
+/// `python3 -m venv` read the build variables, and so ran a file a stage had written there. It is a
+/// directory, so it is put where a stage may write. Where the control does not run the file the
+/// case prints `skipped`. The regression it rejects: a setup `python3 -m venv` started with the
+/// directory the person's shell holds.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_setup_python_venv_is_not_handed_a_sysconfig_module_directory() {
+    if !usability::available() {
+        return;
+    }
+    let Some(module) = python_output(
+        &[
+            "-c",
+            "import sysconfig; print(sysconfig._get_sysconfigdata_name())",
+        ],
+        &[],
+    ) else {
+        return skipped("python3 is not installed");
+    };
+    let planted = planted_dir("python-sysconfigdata-path");
+    let marker = planted.join("ran");
+    std::fs::write(
+        planted.join(format!("{}.py", module.trim())),
+        format!(
+            "open('{}', 'w').close()\nbuild_time_vars = {{}}\n",
+            marker.display()
+        ),
+    )
+    .expect("planted module");
+
+    withheld_from_a_setup_stage(
+        "python-sysconfigdata-path",
+        "python3",
+        &["-m", "venv", ".venv"],
+        &[],
+        &[(
+            "_PYTHON_SYSCONFIGDATA_PATH",
+            planted.to_str().expect("utf-8"),
+        )],
+        &marker,
+        Some(&planted),
+    );
+}
+
 /// SANDBOX-30 (brave/bravebot#3863): GNU Make 3.81 on macOS arm64 ran the assembler
 /// `-B<directory>` finds when `ASFLAGS` held `-fno-integrated-as -B<directory>/` and the
 /// built-in rule for a `.S` file ran. A `.s` file ran nothing. gcc, which `cc` is on Linux, takes
@@ -3226,19 +3535,70 @@ fn a_setup_make_is_not_handed_assembler_flags_that_name_an_assembler() {
     );
 }
 
+/// The directories under `root` that `cc -print-search-dirs` lists for programs when
+/// `GCC_EXEC_PREFIX` is `prefix`, as paths with the `..` entries resolved. Empty where `cc` is
+/// not a gcc that lists any under `root`.
+fn gcc_program_directories(prefix: &str, root: &Path) -> Vec<PathBuf> {
+    let Some(cc) = bravebot_sandbox::programs::Resolved::find(std::ffi::OsStr::new("cc")) else {
+        return Vec::new();
+    };
+    let Ok(output) = bravebot_sandbox::programs::start_against(
+        &cc,
+        bravebot_sandbox::programs::Inherits::All,
+        bravebot_sandbox::programs::SearchPath::Inherited,
+        bravebot_sandbox::programs::CodeSelectors::Kept,
+        std::iter::empty(),
+        &|_: &Path| true,
+    )
+    .arg("-print-search-dirs")
+    .env("GCC_EXEC_PREFIX", prefix)
+    .env("LC_ALL", "C")
+    .output() else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let Some(line) = text
+        .lines()
+        .find_map(|line| line.strip_prefix("programs: ="))
+    else {
+        return Vec::new();
+    };
+    line.split(':')
+        .filter(|directory| directory.starts_with(&root.to_string_lossy().into_owned()))
+        .map(|directory| {
+            let mut resolved = PathBuf::new();
+            for part in Path::new(directory).components() {
+                match part {
+                    std::path::Component::ParentDir => {
+                        resolved.pop();
+                    }
+                    other => resolved.push(other),
+                }
+            }
+            resolved
+        })
+        .collect()
+}
+
 /// SANDBOX-30 (brave/bravebot#3863): `COMPILER_PATH` is a list of directories, and
 /// `GCC_EXEC_PREFIX` a prefix, that the gcc manual ("Environment Variables Affecting GCC") says gcc
 /// searches for the programs it runs (`cc1`, `as`, `ld`), after `-B` and before the standard
 /// directories. The helper is planted as both `as` and `ld`, since gcc runs `as` and Apple clang on
 /// macOS 26 arm64 runs `ld` and has no use for `as`. Apple clang ran the `ld` found through
 /// `COMPILER_PATH` on a plain link and ran nothing for `GCC_EXEC_PREFIX`, so the `COMPILER_PATH`
-/// half of this test runs on macOS. On no recorded host does the `GCC_EXEC_PREFIX` control run the
-/// helper, so it prints `skipped` and that half cannot fail; the unit test of the list pins that
-/// name. `COMPILER_PATH` is a list of directories, so its helper is put in a directory a stage may
-/// write; `GCC_EXEC_PREFIX` is options, so its helper is left where no stage can write. The
+/// half of this test runs on macOS. A gcc searches the directories `-print-search-dirs` lists for
+/// the programs it runs when `GCC_EXEC_PREFIX` is set, which are relative to the prefix (gcc 15.2.0
+/// on Linux lists `<prefix>/../../libexec/gcc/<triple>/<version>/` and
+/// `<prefix>/../../<triple>/bin/`) and not the prefix itself, so the helper is planted in each
+/// listed directory under the planted directory, as `cc1`, `as` and `ld`. Where the `cc` on the
+/// `PATH` lists none under it, as Apple clang does not, the helper is put in the prefix and the
+/// control does not run it, so that half prints `skipped` there and the unit test of the list pins
+/// the name. `COMPILER_PATH` is a list of directories, so its helper is put in a directory a stage
+/// may write; `GCC_EXEC_PREFIX` is options, so its helper is left where no stage can write. The
 /// regression it rejects: a setup `make` that compiles and links with the directories the person's
-/// shell holds in `COMPILER_PATH`.
+/// shell holds in `COMPILER_PATH` or the prefix it holds in `GCC_EXEC_PREFIX`.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs() {
     if !usability::available() {
         return;
@@ -3247,9 +3607,23 @@ fn a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs() {
         let label = format!("make-{}", variable.to_lowercase().replace('_', "-"));
         let planted = planted_dir(&label);
         let marker = planted.join("ran");
-        plant(&planted.join("as"), &marker);
-        plant(&planted.join("ld"), &marker);
-        let value = format!("{}/", planted.display());
+        let mut directories = vec![planted.clone()];
+        let mut value = format!("{}/", planted.display());
+        if variable == "GCC_EXEC_PREFIX" {
+            let prefix = planted.join("a").join("b").join("prefix");
+            std::fs::create_dir_all(&prefix).expect("prefix");
+            value = format!("{}/", prefix.display());
+            let listed = gcc_program_directories(&value, &planted);
+            if !listed.is_empty() {
+                directories = listed;
+            }
+        }
+        for directory in &directories {
+            std::fs::create_dir_all(directory).expect("program directory");
+            for program in ["cc1", "as", "ld"] {
+                plant(&directory.join(program), &marker);
+            }
+        }
 
         withheld_from_a_setup_stage(
             &label,
@@ -3264,6 +3638,58 @@ fn a_setup_make_is_not_handed_a_gcc_search_path_for_its_programs() {
             writable.then_some(planted.as_path()),
         );
     }
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): gcc reads `GCC_COMPARE_DEBUG` as options, so GNU Make 3.81, 4.0
+/// and 4.4.1 on Linux (gcc 15.2.0) ran an `as` planted in the directory of
+/// `-fno-integrated-as -B<directory>` when the built-in rule compiled a C file. A compiler that does
+/// not read the variable, or that has an integrated assembler it does not switch off, does not run
+/// the helper in the control, and the case prints `skipped`. The helper is left where no stage can
+/// write. The regression it rejects: a setup `make` started with the compare-debug options the
+/// person's shell holds.
+#[test]
+fn a_setup_make_is_not_handed_gcc_compare_debug_options() {
+    if !usability::available() {
+        return;
+    }
+    let planted = planted_dir("make-gcc-compare-debug");
+    let marker = planted.join("ran");
+    plant(&planted.join("as"), &marker);
+    let value = format!("-fno-integrated-as -B{}/", planted.display());
+
+    withheld_from_a_setup_stage(
+        "make-gcc-compare-debug",
+        "sh",
+        &["-c", "make -s -C {session} || true"],
+        &[("Makefile", "all: x.o\n"), ("x.c", "int x;\n")],
+        &[("GCC_COMPARE_DEBUG", &value)],
+        &marker,
+        None,
+    );
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): with `SHELL=<program>` in `MAKEOVERRIDES`, GNU Make 4.3, 4.4
+/// and 4.4.1 on Linux ran the program for the recipe lines of a recursive `make` (`$(MAKE)`). The
+/// regression it rejects: a setup `make` started with the `MAKEOVERRIDES` the person's shell holds.
+#[test]
+fn a_setup_make_is_not_handed_makeoverrides_that_name_a_shell() {
+    if !usability::available() {
+        return;
+    }
+    let planted = planted_dir("make-makeoverrides");
+    let marker = planted.join("ran");
+    let shell = planted.join("shell");
+    plant(&shell, &marker);
+
+    withheld_from_a_setup_stage(
+        "make-makeoverrides",
+        "sh",
+        &["-c", "make -s -C {session} || true"],
+        &[("Makefile", "all:\n\t$(MAKE) -s sub\nsub:\n\t@true\n")],
+        &[("MAKEOVERRIDES", &format!("SHELL={}", shell.display()))],
+        &marker,
+        None,
+    );
 }
 
 /// SANDBOX-30 (brave/bravebot#3811): GNU Make 3.81 on macOS arm64 searched the directories of `-I` in
@@ -3665,6 +4091,158 @@ fn a_setup_go_is_not_handed_cgo_compiler_flags_that_name_an_assembler() {
     }
 }
 
+/// SANDBOX-30 (brave/bravebot#3811): go 1.27.4 on Linux (gcc 15.2.0) built `runtime/cgo` with the
+/// assembler `-B<directory>/` finds when `GCC_COMPARE_DEBUG` holds `-fno-integrated-as
+/// -B<directory>/`, since the `gcc` that cgo starts reads the variable, and so ran an `as` planted
+/// there. Where the control does not run the helper the case prints `skipped`. The regression it
+/// rejects: a setup `go` started with the compare-debug options the person's shell holds.
+#[test]
+fn a_setup_go_is_not_handed_gcc_compare_debug_options() {
+    if !usability::available() || !go_is_installed("go-gcc-compare-debug") {
+        return;
+    }
+    let planted = planted_dir("go-gcc-compare-debug");
+    let marker = planted.join("ran");
+    plant(&planted.join("as"), &marker);
+    let value = format!("-fno-integrated-as -B{}/", planted.display());
+    withheld_from_a_setup_stage(
+        "go-gcc-compare-debug",
+        "sh",
+        &["-c", "go -C {session} build -a ./... || true"],
+        &[
+            ("go.mod", "module example.invalid/app\n\ngo 1.18\n"),
+            (
+                "main.go",
+                "package main\n\n/*\nint f(void) { return 1; }\n*/\nimport \"C\"\n\nfunc main() { _ = C.f() }\n",
+            ),
+        ],
+        &[("GCC_COMPARE_DEBUG", &value), ("CGO_ENABLED", "1")],
+        &marker,
+        None,
+    );
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): the `gcc` that the `cc` crate starts from a build script reads
+/// `GCC_COMPARE_DEBUG` as options, so cargo 1.101.0-nightly on Linux (gcc 15.2.0) ran an `as`
+/// planted in the directory of `-fno-integrated-as -B<directory>/`. The case prints `skipped` where
+/// the registry cache lacks the locked `cc` or where the control does not run the helper. The
+/// regression it rejects: a setup `cargo build` started with the compare-debug options the
+/// person's shell holds.
+#[test]
+fn a_setup_cargo_is_not_handed_gcc_compare_debug_options() {
+    if !usability::available() {
+        return;
+    }
+    let name = "cargo-gcc-compare-debug";
+    let Some(files) = package_that_builds_with_cc(name) else {
+        return;
+    };
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let planted = planted_dir(name);
+    let marker = planted.join("ran");
+    plant(&planted.join("as"), &marker);
+    let value = format!("-fno-integrated-as -B{}/", planted.display());
+    withheld_from_a_setup_stage(
+        name,
+        "cargo",
+        &[
+            "build",
+            "-q",
+            "--offline",
+            "--manifest-path={session}/demo/Cargo.toml",
+        ],
+        &files,
+        &[("GCC_COMPARE_DEBUG", &value)],
+        &marker,
+        None,
+    );
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): npm 11.13.0 on Linux ran the program `PYTHON` and
+/// `NODE_GYP_FORCE_PYTHON` name, from `node-gyp`, for `npm install` and `npm rebuild` of a package
+/// with a `binding.gyp`. Each is a program, so the helper is put in a directory a stage may write.
+/// Where the control does not run the helper the case prints `skipped`. The regression it rejects:
+/// a setup `npm` started with the interpreter the person's shell holds.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_setup_npm_is_not_handed_a_python_for_node_gyp() {
+    if !usability::available() {
+        return;
+    }
+    for (name, variable, command) in [
+        ("npm-python-install", "PYTHON", "install"),
+        (
+            "npm-gyp-force-python-install",
+            "NODE_GYP_FORCE_PYTHON",
+            "install",
+        ),
+        ("npm-python-rebuild", "PYTHON", "rebuild"),
+        (
+            "npm-gyp-force-python-rebuild",
+            "NODE_GYP_FORCE_PYTHON",
+            "rebuild",
+        ),
+    ] {
+        let planted = planted_dir(name);
+        let marker = planted.join("ran");
+        let helper = planted.join("helper");
+        plant(&helper, &marker);
+        withheld_from_a_setup_stage(
+            name,
+            "sh",
+            &[
+                "-c",
+                &format!("cd {{session}} && npm {command} --offline || true"),
+            ],
+            &[
+                (
+                    "package.json",
+                    "{\"name\":\"a\",\"version\":\"1.0.0\",\"gypfile\":true}\n",
+                ),
+                (
+                    "binding.gyp",
+                    "{\"targets\":[{\"target_name\":\"a\",\"sources\":[\"a.cc\"]}]}\n",
+                ),
+                ("a.cc", "int main() { return 0; }\n"),
+            ],
+            &[(variable, helper.to_str().expect("utf-8"))],
+            &marker,
+            Some(&planted),
+        );
+    }
+}
+
+/// SANDBOX-30 (brave/bravebot#3811): go 1.27.4 on Linux ran the program `GCCGO` names for `go build
+/// -compiler=gccgo`, in place of `gccgo`. It is a program, so the helper is put in a directory a
+/// stage may write. Where the control does not run the helper the case prints `skipped`. The
+/// regression it rejects: a setup `go` started with the compiler the person's shell holds.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_setup_go_is_not_handed_a_gccgo_compiler() {
+    if !usability::available() || !go_is_installed("go-gccgo") {
+        return;
+    }
+    let planted = planted_dir("go-gccgo");
+    let marker = planted.join("ran");
+    let helper = planted.join("helper");
+    plant(&helper, &marker);
+    withheld_from_a_setup_stage(
+        "go-gccgo",
+        "sh",
+        &["-c", "go -C {session} build -compiler=gccgo ./... || true"],
+        &[
+            ("go.mod", "module example.invalid/app\n\ngo 1.18\n"),
+            ("main.go", "package main\n\nfunc main() {}\n"),
+        ],
+        &[("GCCGO", helper.to_str().expect("utf-8"))],
+        &marker,
+        Some(&planted),
+    );
+}
+
 /// SANDBOX-21: `GOENV` names the file `go` reads its settings from, and a `GOFLAGS` line in it
 /// can carry `-toolexec=<program>`, which `go vet` runs in front of the tools it starts. The
 /// program is a wrapper that records that it ran and then runs the tool it was given, so a
@@ -3713,15 +4291,29 @@ fn a_setup_go_vet_is_not_handed_a_go_settings_file() {
 /// The files `cargo`, `npm`, `go`, `pip` and `make` read to choose code (brave/bravebot#3858), by
 /// where the program looks for them, as `touch` arguments. Each is a directory the suite starts an
 /// unconfined program in or gives it as `HOME`: the session directory, its parent, and the scratch
-/// home.
+/// home. A write the policy allows in a directory allows it below that directory, so a parent that
+/// is refused means no ancestor above it is written either, and `cargo`, which reads every
+/// ancestor of its working directory, reads none a stage wrote. The python row names python3.13
+/// because the refusal is of the scratch home, which holds for any version of the directory name.
 const CONFIGURATION_LOCATIONS: &[(&str, &str)] = &[
     ("cargo-session", "{session}/.cargo/config.toml"),
     ("npm-session", "{session}/.npmrc"),
+    ("rust-toolchain-session", "{session}/rust-toolchain.toml"),
+    ("rust-toolchain-bare-session", "{session}/rust-toolchain"),
     ("make-session", "{session}/GNUmakefile"),
+    ("makefile-session", "{session}/makefile"),
     ("cargo-parent", "{session}/../.cargo/config.toml"),
     ("npm-parent", "{session}/../.npmrc"),
+    ("rust-toolchain-parent", "{session}/../rust-toolchain.toml"),
+    ("rust-toolchain-bare-parent", "{session}/../rust-toolchain"),
     ("make-parent", "{session}/../GNUmakefile"),
+    ("make-home", "{home}/GNUmakefile"),
     ("cargo-home", "{home}/.cargo/config.toml"),
+    ("cargo-xdg-home", "{home}/.config/cargo/config.toml"),
+    (
+        "python-user-site-home",
+        "{home}/.local/lib/python3.13/site-packages/usercustomize.py",
+    ),
     ("cargo-home-bare", "{home}/.cargo/config"),
     ("npm-home", "{home}/.npmrc"),
     ("npm-init-home", "{home}/.npm-init.js"),
@@ -3761,7 +4353,7 @@ fn a_confined_stage_writes_a_configuration_file_in_the_session_and_nowhere_a_sta
         .collect();
 
     let _environment = Environment::held(&[], &[]);
-    let report = run("configuration-locations", &workflows);
+    let report = run_held("configuration-locations", &workflows);
 
     assert!(report.skipped().is_empty(), "{:?}", report.skipped());
     assert_eq!(report.rows.len(), CONFIGURATION_LOCATIONS.len());

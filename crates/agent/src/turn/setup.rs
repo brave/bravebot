@@ -13,7 +13,9 @@ use bravebot_core::policy::{Denial, Policy, Routing};
 use bravebot_i18n::t;
 
 use super::prompts::reading_a_reference;
-use super::{FOR_A_PERSON, Inputs, OPENING, PLANNING, ReadOutputIs, Task, TurnError, held};
+use super::{
+    Inputs, LaterLook, OPENING, ReadOutputIs, Task, TurnError, for_a_person, held, planning,
+};
 use crate::confirm::Confirmer;
 use crate::report::Reporter;
 use crate::request_view::{Prompt, Provenance};
@@ -47,9 +49,13 @@ pub(super) fn precommit_routing(task: &Task) -> Routing {
 /// the person gave an interval for decides nothing, because their interval already did.
 ///
 /// The caller says whether there is anything to arrange at all, because only it knows: a
-/// one-shot run and the desktop bridge each take one turn and exit, and a session running a
-/// line this program wrote keeps no loop over it. A wait asked for there is discarded, so the
-/// turn is offered no way to ask for one rather than told a watch it cannot have now exists.
+/// one-shot run takes one turn and exits, the desktop bridge sends no line again that the person
+/// did not type into it, and a session running a line this program wrote keeps no loop over it.
+/// A wait asked for there is discarded, so the turn is offered no way to ask for one rather than
+/// told a watch it cannot have now exists.
+/// The caller also says where a line the person typed is already looked at again by the
+/// session's own loop, goal or watch, which drops the wait as well but does start another turn,
+/// so the turn is told which of the three takes the next look rather than that nothing will.
 ///
 /// A turn addressed to a definition arranges nothing later either, and arms no watch: what
 /// either starts is a turn of the session's planner, holding what the definition took away
@@ -59,8 +65,13 @@ pub(super) fn scheduling_for(task: &Task) -> tools::Scheduling {
         _ if task.addressing.is_some() => tools::Scheduling::NoLaterLook,
         Some(tick) if tick.self_paced => tools::Scheduling::PacingALoop,
         Some(_) => tools::Scheduling::TheirInterval,
-        None if task.looking_again => tools::Scheduling::ArrangingALook,
-        None => tools::Scheduling::NoLaterLook,
+        None => match task.later_look {
+            LaterLook::ThisTurnArranges => tools::Scheduling::ArrangingALook,
+            LaterLook::UnderALoop => tools::Scheduling::UnderALoop,
+            LaterLook::UnderAGoal => tools::Scheduling::UnderAGoal,
+            LaterLook::UnderAWatch => tools::Scheduling::UnderAWatch,
+            LaterLook::Nothing => tools::Scheduling::NoLaterLook,
+        },
     }
 }
 
@@ -190,6 +201,9 @@ pub(super) fn offered_tools<S: Sink>(
         }
         return Ok((addressed, offered));
     };
+    if let Some(inherited) = &task.inherited {
+        return Ok((None, inherited.tools.clone()));
+    }
     let mut offered = tools::for_delegate(
         spec.capabilities(),
         spec.tools(),
@@ -206,7 +220,7 @@ pub(super) fn offered_tools<S: Sink>(
 /// of the tree, its definition did not leave the tool out, and the set its `spawns:` line left
 /// holds a delegate to start. A line whose every name resolved to nothing leaves none, and the
 /// tool's `kind` would then be an empty enumeration (DELEGATE-30).
-fn delegate_may_delegate(
+pub(super) fn delegate_may_delegate(
     spec: &bravebot_core::delegate::DelegateSpec,
     delegates: &Definitions,
 ) -> bool {
@@ -316,6 +330,19 @@ pub(super) fn model_for_the_turn<R: Reporter + ?Sized>(
         ));
     }
     if let (Some(addressed), Some((written, resolved))) = (addressed, &definition_model)
+        && let Some(id) = config.unconfigured_service(resolved)
+    {
+        reporter.notice(t!(
+            delegate_model_unconfigured,
+            definition = addressed.name(),
+            model = written,
+            id = id
+        ));
+        return Err(TurnError::Precommit(
+            "the addressed definition's model names a service with no provider block".to_string(),
+        ));
+    }
+    if let (Some(addressed), Some((written, resolved))) = (addressed, &definition_model)
         && crate::backend::Backend::needs_sign_in(config, resolved)
     {
         reporter.notice(t!(
@@ -388,7 +415,6 @@ pub(super) fn model_for_the_turn<R: Reporter + ?Sized>(
 )]
 pub(super) fn system_prompt(
     task: &Task,
-    workspace: &Workspace,
     delegates: &Definitions,
     addressed: Option<&Addressed>,
     style: Option<&Style>,
@@ -398,28 +424,31 @@ pub(super) fn system_prompt(
     kept_facts: &str,
     vetting_offered: bool,
     processors: crate::delegate::Processors,
+    beside: crate::tools::Beside,
     memory: impl Fn(bool, &str) -> String,
 ) -> Prompt {
     let mode = started_in.instruction().unwrap_or_default();
-    let checkout_notice = workspace
-        .checkout()
-        .map(crate::delegate::checkout_notice)
-        .unwrap_or_default();
+    if let (Some(_), Some(inherited)) = (&task.delegate, &task.inherited) {
+        return inherited.system.clone();
+    }
     let mut system = Prompt::default();
     match &task.delegate {
         Some(spec) => {
             system.push(
                 Provenance::Driver,
-                crate::delegate::prompt_for(
+                crate::delegate::prompt_for_beside(
                     spec.capabilities(),
                     spec.prompt(),
                     &memory(spec.keeps_memory(), spec.definition()),
                     delegate_may_delegate(spec, delegates),
                     processors,
                     spec.budget().is_some(),
+                    beside,
                 ),
             );
-            system.push(Provenance::Driver, checkout_notice);
+            // A checkout's commit and path are said with the task, in the first user message, and
+            // not here: they differ between the delegates of one call, and the system prompt is the
+            // prefix those delegates share (DELEGATE-35).
             system.extend(preamble.prompt.clone());
         }
         // `for_a_person` names tools only this side is offered, so it sits with the rest of what
@@ -450,8 +479,8 @@ pub(super) fn system_prompt(
                 (None, Some(style)) => system.push(Provenance::Driver, style.words.as_ref()),
                 (None, None) => system.push(Provenance::Driver, OPENING),
             }
-            system.push(Provenance::Driver, PLANNING);
-            system.push(Provenance::Driver, FOR_A_PERSON);
+            system.push(Provenance::Driver, planning(beside));
+            system.push(Provenance::Driver, for_a_person(beside));
             let reading =
                 reading_a_reference(vetting_offered, task.auto_vetting, task.nobody_answers);
             if !reading.is_empty() {

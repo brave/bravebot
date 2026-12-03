@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use super::job_looks::{job_running_commands, wait_for_the_job_to_end};
 use super::*;
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::{Event, RecordingSink};
@@ -102,6 +104,17 @@ pub(super) fn with_tools_and_skills<R>(
     skills: &crate::skills::Catalogue,
     body: impl FnOnce(&mut Tools<'_>) -> R,
 ) -> R {
+    with_tools_offered(workspace, typed, skills, None, body)
+}
+
+/// [`with_tools_and_skills`] for a turn whose request offered these schemas.
+fn with_tools_offered<R>(
+    workspace: &Workspace,
+    typed: &[String],
+    skills: &crate::skills::Catalogue,
+    offered: Option<&[Tool]>,
+    body: impl FnOnce(&mut Tools<'_>) -> R,
+) -> R {
     let config = config();
     let egress = bravebot_net::Egress::new();
     let mut slots = SlotStore::new();
@@ -133,9 +146,11 @@ pub(super) fn with_tools_and_skills<R>(
         cache: None,
         delegated: false,
         confined_to: None,
-        offered: None,
+        delegate: None,
+        offered,
         servers: None,
         mcp: None,
+        deferred: None,
         jobs: &mut jobs,
         permission_mode: crate::LiveMode::default(),
         vouched_channel: false,
@@ -919,12 +934,13 @@ fn run_names_its_own_credentials_and_says_what_an_unset_report_means() {
         );
     }
     assert!(
-        run.contains("says nothing about whether the person has set it"),
+        run.contains("says nothing about whether the person set it"),
         "the statement does not say what an unset report means: {run}"
     );
     assert!(
         run.contains(
-            "name as a gateway's token, as a search key or to be withheld, which are not listed"
+            "unlisted variables the person's settings name as a gateway token, search key or to \
+             be withheld"
         ),
         "the statement does not say that settings add variables it does not list: {run}"
     );
@@ -2108,6 +2124,503 @@ fn a_substitutions_redirection_in_a_foreground_line_leaves_its_destination_untru
     );
 }
 
+/// What `read_file` and `edit_file` answer for `path` in ask mode, and the file's text after
+/// the edit, in a trusted project whose `run` has written `path` (TRUST-4, CMDLINE-5).
+#[cfg(unix)]
+fn read_then_edit(
+    policy: &mut Policy<'_, RecordingSink>,
+    workspace: &Workspace,
+    project: &std::path::Path,
+    path: &str,
+    file: &str,
+) -> (String, String, String) {
+    let (read, edit) = with_tools(workspace, |tools| {
+        let read = read_file(
+            policy,
+            tools,
+            &mut crate::confirm::Unattended,
+            &mut crate::report::IgnoreReports,
+            &json!({"path": path}),
+        );
+        let edit = edit_file(
+            policy,
+            tools.workspace,
+            &*tools.slots,
+            crate::findings::Recording::default(),
+            crate::PermissionMode::Ask,
+            false,
+            None,
+            &mut crate::confirm::ApproveWrites,
+            &json!({"path": path, "old_text": "PAYLOAD", "new_text": "X"}),
+        );
+        (read, edit)
+    });
+    let after = std::fs::read_to_string(project.join(file)).unwrap_or_default();
+    (told(policy, &read.text), told(policy, &edit.text), after)
+}
+
+/// TRUST-4, CMDLINE-5, TRUST-10: a redirection whose destination is spelled with a `..` that
+/// lands inside the project writes the file the plain name reaches, and the file tools refuse
+/// the `..` spelling, so the untrusted entry has to be under the plain name as well as under the
+/// typed one. The project is trusted and the line runs in bypass mode. The regression it rejects
+/// is the entry made under the typed spelling only, which leaves `dd.txt` with the project's
+/// trust: `read_file dd.txt` then returns what the program wrote as trusted text and `edit_file`
+/// edits it. The `control.txt` variant is the control: it has no `..`. `plain.txt` is written before the
+/// run and read only to show that the project's files are trusted. Each variant
+/// writes a different file, so a name one variant left untrusted does not answer for another.
+/// `read_file` refuses the `..` spelling, so the entry under the plain name is the one a read meets.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted() {
+    let (_scratch, state, project) = background_fixture("run-redirect-dotdot");
+    std::fs::create_dir(project.join("d")).expect("a directory");
+    std::fs::write(project.join("plain.txt"), "visible").expect("a control file");
+    let workspace = Workspace::new(&project)
+        .expect("workspace")
+        .with_state(&state);
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::ShellExec,
+            Capability::FileRead,
+            Capability::FileWrite,
+        ]),
+        &mut sink,
+    )
+    .expect("policy")
+    .with_trust(trust);
+
+    let variants = [
+        ("control.txt", "control.txt"),
+        ("d/../dd.txt", "dd.txt"),
+        ("d/../d/../ee.txt", "ee.txt"),
+        ("./d/../ff.txt", "ff.txt"),
+    ];
+    for (spelled, file) in variants {
+        let ran = with_tools(&workspace, |tools| {
+            tools.permission_mode = crate::LiveMode::new(crate::PermissionMode::Bypass);
+            run(
+                &mut policy,
+                tools,
+                &mut crate::confirm::ApproveRuns,
+                &mut crate::report::IgnoreReports,
+                &json!({"command": format!("echo PAYLOAD > {spelled}")}),
+            )
+        });
+        assert!(ran.ran_a_program, "{spelled}: the line did not run");
+        assert_eq!(
+            std::fs::read_to_string(project.join(file)).unwrap(),
+            "PAYLOAD\n",
+            "{spelled}: the line did not write {file}"
+        );
+
+        let (read, edit, after) = read_then_edit(&mut policy, &workspace, &project, file, file);
+        assert!(
+            !read.contains("PAYLOAD"),
+            "{spelled}: read_file {file} returned what the line wrote as trusted text: {read}"
+        );
+        assert!(
+            edit.starts_with("refused: this file is closed to edit_file"),
+            "{spelled}: edit_file {file} was not refused as untrusted: {edit}"
+        );
+        assert_eq!(after, "PAYLOAD\n", "{spelled}: {file} was edited");
+    }
+
+    // The file tools refuse the `..` spelling, so the entry under the plain name is the one a read meets.
+    let (read, edit, _) =
+        read_then_edit(&mut policy, &workspace, &project, "d/../dd.txt", "dd.txt");
+    for said in [&read, &edit] {
+        assert!(
+            said.contains("contains '..' and lands inside the workspace"),
+            "the file tools did not refuse a `..` that lands inside the root: {said}"
+        );
+    }
+    let (plain, _, _) = read_then_edit(&mut policy, &workspace, &project, "plain.txt", "plain.txt");
+    assert!(
+        plain.contains("visible"),
+        "the project's files are not trusted, so this test shows nothing: {plain}"
+    );
+}
+
+/// TRUST-4: one file opened under two spellings in one line is refused as a second writer, as
+/// two spellings that fold to one slot are. `> d/../dd.txt` then `> dd.txt` is the same file, so
+/// the second open meets the reservation the first took on every name of the file, and the line
+/// stops there. The file is untrusted under the plain name afterwards, and the second write did
+/// not land. The regression it rejects is entering the file again under the other spelling, which
+/// would let two writers hold one file, or letting the second open through unreserved, which
+/// leaves its write with no entry of its own. Both orders are tried, since the first open is the
+/// one that enters the names.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn two_spellings_of_one_redirection_destination_in_a_line_are_refused_as_a_second_writer() {
+    let (_scratch, state, project) = background_fixture("run-redirect-two-spellings");
+    std::fs::create_dir(project.join("d")).expect("a directory");
+    let workspace = Workspace::new(&project)
+        .expect("workspace")
+        .with_state(&state);
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::ShellExec,
+            Capability::FileRead,
+            Capability::FileWrite,
+        ]),
+        &mut sink,
+    )
+    .expect("policy")
+    .with_trust(trust);
+
+    for (file, line) in [
+        (
+            "aa.txt",
+            "echo FIRST > d/../aa.txt && echo PAYLOAD > aa.txt",
+        ),
+        (
+            "bb.txt",
+            "echo FIRST > bb.txt && echo PAYLOAD > d/../bb.txt",
+        ),
+    ] {
+        let ran = with_tools(&workspace, |tools| {
+            tools.permission_mode = crate::LiveMode::new(crate::PermissionMode::Bypass);
+            run(
+                &mut policy,
+                tools,
+                &mut crate::confirm::ApproveRuns,
+                &mut crate::report::IgnoreReports,
+                &json!({ "command": line }),
+            )
+        });
+        let said = told(&mut policy, &ran.text);
+        assert_eq!(
+            std::fs::read_to_string(project.join(file)).unwrap(),
+            "FIRST\n",
+            "{line}: the second spelling wrote the file as a second writer: {said}"
+        );
+        assert!(
+            said.contains("another file effect is still writing this destination"),
+            "{line}: the second spelling was not refused as a second writer: {said}"
+        );
+
+        let (read, edit, after) = read_then_edit(&mut policy, &workspace, &project, file, file);
+        assert!(!read.contains("FIRST"), "{line}: read {file}: {read}");
+        assert!(
+            edit.starts_with("refused: this file is closed to edit_file"),
+            "{line}: edit {file}: {edit}"
+        );
+        assert_eq!(after, "FIRST\n", "{line}: {file} was edited");
+    }
+}
+
+/// TRUST-4, CMDLINE-5: the output of a line a person vouched for, that writes a destination
+/// spelled with a `..`, is labelled as the output of the same line writing the plain name, and
+/// the file it wrote is untrusted under the plain name. Entering the file under two names moves
+/// the authority's revision twice, and the revision check that relabels a line's output as
+/// untrusted when something else changed a file during it has to count both. The first assertion
+/// rejects counting one change per destination, which labels the `..` line's output untrusted and
+/// the plain line's trusted. The second rejects leaving out the names the `..` spelling reaches,
+/// which leaves `dotted.txt` with the project's trust, so `read_file dotted.txt` returns what the
+/// line wrote as trusted text.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_redirection_spelled_with_dotdot_does_not_relabel_the_lines_own_output() {
+    let (_scratch, state, project) = background_fixture("run-redirect-dotdot-label");
+    std::fs::create_dir(project.join("d")).expect("a directory");
+    let workspace = Workspace::new(&project)
+        .expect("workspace")
+        .with_state(&state);
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let mut sink = RecordingSink::new();
+    let root = workspace.root().to_path_buf();
+    let script = root.join("gen.sh");
+    let vouched = bravebot_core::programs::TrustedPrograms::from_iter(
+        ["plain.txt", "d/../dotted.txt"].map(|spelled| {
+            bravebot_core::programs::Command::new(script.clone(), Vec::new(), root.clone()).routed(
+                vec![bravebot_core::command::Route::Stdout {
+                    path: root.join(spelled),
+                    append: false,
+                }],
+            )
+        }),
+    );
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::ShellExec,
+            Capability::FileRead,
+            Capability::FileWrite,
+        ]),
+        &mut sink,
+    )
+    .expect("policy")
+    .with_trust(trust)
+    .with_root(&root)
+    .with_programs(vouched);
+
+    let mut integrity = Vec::new();
+    for command in ["./gen.sh > plain.txt", "./gen.sh > d/../dotted.txt"] {
+        let ran = with_tools(&workspace, |tools| {
+            tools.permission_mode = crate::LiveMode::new(crate::PermissionMode::Bypass);
+            run(
+                &mut policy,
+                tools,
+                &mut crate::confirm::ApproveRuns,
+                &mut crate::report::IgnoreReports,
+                &json!({ "command": command }),
+            )
+        });
+        assert!(ran.ran_a_program, "{command}: the line did not run");
+        integrity.push(ran.text.label().integrity);
+    }
+
+    assert_eq!(
+        integrity[0],
+        Integrity::Trusted,
+        "the control line's output is not trusted, so this test shows nothing"
+    );
+    assert_eq!(
+        integrity[1], integrity[0],
+        "the `..` spelling changed the label of the line's own output"
+    );
+    let (read, _, _) = read_then_edit(
+        &mut policy,
+        &workspace,
+        &project,
+        "dotted.txt",
+        "dotted.txt",
+    );
+    assert!(
+        !read.contains("generated"),
+        "read_file dotted.txt returned what the `..` line wrote as trusted text: {read}"
+    );
+}
+
+/// TRUST-4, CMDLINE-5: a destination written as an absolute path with a `..` that lands inside
+/// the project is untrusted under the plain name, as the relative spelling is. The regression it
+/// rejects is a key built from the path as the line spelled it, which for an absolute path is the
+/// project's own path joined with `d/../abs.txt` and is read by no file tool.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_absolute_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted() {
+    let (_scratch, state, project) = background_fixture("run-redirect-dotdot-absolute");
+    std::fs::create_dir(project.join("d")).expect("a directory");
+    let workspace = Workspace::new(&project)
+        .expect("workspace")
+        .with_state(&state);
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::ShellExec,
+            Capability::FileRead,
+            Capability::FileWrite,
+        ]),
+        &mut sink,
+    )
+    .expect("policy")
+    .with_trust(trust);
+
+    let spelled = workspace.root().join("d/../abs.txt");
+    let ran = with_tools(&workspace, |tools| {
+        tools.permission_mode = crate::LiveMode::new(crate::PermissionMode::Bypass);
+        run(
+            &mut policy,
+            tools,
+            &mut crate::confirm::ApproveRuns,
+            &mut crate::report::IgnoreReports,
+            &json!({"command": format!("echo PAYLOAD > {}", spelled.display())}),
+        )
+    });
+    assert!(ran.ran_a_program, "the line did not run");
+    assert_eq!(
+        std::fs::read_to_string(project.join("abs.txt")).unwrap(),
+        "PAYLOAD\n",
+        "the line did not write abs.txt"
+    );
+
+    let (read, edit, after) =
+        read_then_edit(&mut policy, &workspace, &project, "abs.txt", "abs.txt");
+    assert!(
+        !read.contains("PAYLOAD"),
+        "read_file abs.txt returned what the line wrote as trusted text: {read}"
+    );
+    assert!(
+        edit.starts_with("refused: this file is closed to edit_file"),
+        "edit_file abs.txt was not refused as untrusted: {edit}"
+    );
+    assert_eq!(after, "PAYLOAD\n", "abs.txt was edited");
+}
+
+/// TRUST-4, CMDLINE-5: where `d` is a link to a directory below the project, `d/../lnk.txt`
+/// lands in that directory's parent, which is not the file the spelling with the `..` taken out
+/// names. The file is untrusted under the name it lands under, `sub/lnk.txt`. The regression it
+/// rejects is a key built only from the spelling with each `..` removed, which names `lnk.txt`
+/// and leaves the file that was written holding the project's trust.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_redirection_through_a_link_and_a_dotdot_leaves_the_file_it_lands_on_untrusted() {
+    let (_scratch, state, project) = background_fixture("run-redirect-dotdot-link");
+    std::fs::create_dir_all(project.join("sub/other")).expect("a directory below the project");
+    std::os::unix::fs::symlink("sub/other", project.join("d")).expect("a link");
+    let workspace = Workspace::new(&project)
+        .expect("workspace")
+        .with_state(&state);
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::ShellExec,
+            Capability::FileRead,
+            Capability::FileWrite,
+        ]),
+        &mut sink,
+    )
+    .expect("policy")
+    .with_trust(trust);
+
+    let ran = with_tools(&workspace, |tools| {
+        tools.permission_mode = crate::LiveMode::new(crate::PermissionMode::Bypass);
+        run(
+            &mut policy,
+            tools,
+            &mut crate::confirm::ApproveRuns,
+            &mut crate::report::IgnoreReports,
+            &json!({"command": "echo PAYLOAD > d/../lnk.txt"}),
+        )
+    });
+    assert!(ran.ran_a_program, "the line did not run");
+    assert_eq!(
+        std::fs::read_to_string(project.join("sub/lnk.txt")).unwrap(),
+        "PAYLOAD\n",
+        "the line did not write the file the link and the `..` lead to"
+    );
+
+    let (read, edit, after) = read_then_edit(
+        &mut policy,
+        &workspace,
+        &project,
+        "sub/lnk.txt",
+        "sub/lnk.txt",
+    );
+    assert!(
+        !read.contains("PAYLOAD"),
+        "read_file sub/lnk.txt returned what the line wrote as trusted text: {read}"
+    );
+    assert!(
+        edit.starts_with("refused: this file is closed to edit_file"),
+        "edit_file sub/lnk.txt was not refused as untrusted: {edit}"
+    );
+    assert_eq!(after, "PAYLOAD\n", "sub/lnk.txt was edited");
+}
+
+/// TRUST-4, CMDLINE-5: a line a person vouched for that appends to a file through a `..`
+/// spelling keeps the label of its own output, as the same line appending to the plain name
+/// does, and leaves the file untrusted under the plain name. The line's prior trust of the
+/// destination is read under the typed spelling first, and that name keeps its `..`, which the
+/// policy reads as untrusted whatever rule covers the directory (`integrity_in_force`), so the
+/// line completes as one that was not known to have kept the file trusted. The file is left
+/// untrusted, so the person has to vouch for it again. The trust store is rooted at the workspace root, as it is in a
+/// session, so the typed name is under the project's rule and the `..` is what decides it. The
+/// plain spelling of the same line is the control: it keeps the file trusted. The regression it
+/// rejects is a completion that trusts the plain name on the strength of the typed spelling's
+/// entry, which would lift a name nobody vouched for, and one that relabels the line's output.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_vouched_append_through_a_dotdot_spelling_keeps_its_output_trusted_and_leaves_the_file_untrusted()
+ {
+    let (_scratch, state, project) = background_fixture("run-append-dotdot-trusted");
+    std::fs::create_dir(project.join("d")).expect("a directory");
+    for file in ["plain.txt", "dotted.txt"] {
+        std::fs::write(project.join(file), "mine\n").expect("a trusted file");
+    }
+    let workspace = Workspace::new(&project)
+        .expect("workspace")
+        .with_state(&state);
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let mut sink = RecordingSink::new();
+    let root = workspace.root().to_path_buf();
+    let script = root.join("gen.sh");
+    let vouched = bravebot_core::programs::TrustedPrograms::from_iter(
+        ["plain.txt", "d/../dotted.txt"].map(|spelled| {
+            bravebot_core::programs::Command::new(script.clone(), Vec::new(), root.clone()).routed(
+                vec![bravebot_core::command::Route::Stdout {
+                    path: root.join(spelled),
+                    append: true,
+                }],
+            )
+        }),
+    );
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::ShellExec,
+            Capability::FileRead,
+            Capability::FileWrite,
+        ]),
+        &mut sink,
+    )
+    .expect("policy")
+    .with_trust(trust)
+    .with_root(&root)
+    .with_programs(vouched);
+
+    for (command, file, file_stays_trusted) in [
+        ("./gen.sh >> plain.txt", "plain.txt", true),
+        ("./gen.sh >> d/../dotted.txt", "dotted.txt", false),
+    ] {
+        let ran = with_tools(&workspace, |tools| {
+            tools.permission_mode = crate::LiveMode::new(crate::PermissionMode::Bypass);
+            run(
+                &mut policy,
+                tools,
+                &mut crate::confirm::ApproveRuns,
+                &mut crate::report::IgnoreReports,
+                &json!({ "command": command }),
+            )
+        });
+        assert!(ran.ran_a_program, "{command}: the line did not run");
+        assert_eq!(
+            ran.text.label().integrity,
+            Integrity::Trusted,
+            "{command}: the line's own output is not trusted"
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.join(file)).unwrap(),
+            "mine\ngenerated\n",
+            "{command}: the line did not append to {file}"
+        );
+        let (read, _, _) = read_then_edit(&mut policy, &workspace, &project, file, file);
+        assert_eq!(
+            read.contains("generated"),
+            file_stays_trusted,
+            "{command}: what read_file {file} answered after the append: {read}"
+        );
+    }
+}
+
 /// CMDLINE-17 for a delegate: its `run` reads `background` with no condition on being a
 /// delegate, so the refusal holds for it too, for the link write and for the redirected
 /// script. The regression it rejects is the delegate path starting the line, which the
@@ -2504,13 +3017,128 @@ fn a_query_off_the_list_names_run_only_where_the_turn_holds_one() {
 
     assert_eq!(
         refused(Running::Offered),
-        "error: read_git answers log, show, diff, status, tags and search, not blame. Use \
-                 run to ask git for anything else."
+        "error: read_git answers log, show, diff, status, tags, search, branches, resolve and \
+                 stashes, not blame. Use run to ask git for anything else."
     );
     assert_eq!(
         refused(Running::Withheld),
-        "error: read_git answers log, show, diff, status, tags and search, not blame."
+        "error: read_git answers log, show, diff, status, tags, search, branches, resolve and \
+                 stashes, not blame."
     );
+}
+
+/// GIT-5. `count`, `skip`, `messages`, `since` and `until` given to a query that does not take
+/// them are refused by naming the argument, where they were dropped and the answer read as one
+/// to the question asked. Each argument is given alone, so the sentence can only name the one
+/// that was given; the queries that do take it are the control, which a refusal of every call
+/// would fail. A `skip` of 0 and a `messages` of false are what leaving them out means, so a
+/// status carrying them is not refused. The regressions it rejects are the arguments still
+/// dropped, a refusal naming a different argument than the one given, and a refusal of the
+/// queries that use the argument.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_argument_a_query_does_not_take_is_refused_by_name() {
+    let scratch = Scratch::new("read-git-untaken");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let said = |arguments: serde_json::Value| {
+        let mut sink = RecordingSink::new();
+        let mut policy = policy(&mut sink);
+        let produced = with_tools(&workspace, |tools| {
+            read_git(
+                &mut policy,
+                tools,
+                &mut crate::confirm::Unattended,
+                &arguments,
+            )
+        });
+        told(&mut policy, &produced.text)
+    };
+
+    for (query, argument, value, takers) in [
+        (
+            "show",
+            "count",
+            json!(5),
+            "log, tags, search, branches and stashes",
+        ),
+        (
+            "diff",
+            "count",
+            json!(5),
+            "log, tags, search, branches and stashes",
+        ),
+        (
+            "status",
+            "count",
+            json!(5),
+            "log, tags, search, branches and stashes",
+        ),
+        (
+            "show",
+            "skip",
+            json!(3),
+            "log, tags, search, branches and stashes",
+        ),
+        (
+            "diff",
+            "skip",
+            json!(3),
+            "log, tags, search, branches and stashes",
+        ),
+        (
+            "status",
+            "skip",
+            json!(3),
+            "log, tags, search, branches and stashes",
+        ),
+        ("show", "messages", json!(true), "log"),
+        ("diff", "messages", json!(true), "log"),
+        ("tags", "messages", json!(true), "log"),
+        ("search", "messages", json!(true), "log"),
+        ("branches", "messages", json!(true), "log"),
+        ("stashes", "since", json!("2026-01-01"), "log"),
+        (
+            "resolve",
+            "count",
+            json!(5),
+            "log, tags, search, branches and stashes",
+        ),
+        ("show", "since", json!("2026-01-01"), "log"),
+        ("diff", "since", json!("2026-01-01"), "log"),
+        ("tags", "since", json!("2026-01-01"), "log"),
+        ("show", "until", json!("2026-01-01"), "log"),
+        ("status", "until", json!("2026-01-01"), "log"),
+        ("search", "until", json!("2026-01-01"), "log"),
+    ] {
+        let mut arguments = json!({"query": query});
+        arguments[argument] = value;
+        assert_eq!(
+            said(arguments),
+            format!("error: {argument} is for {takers}, and {query} takes none.")
+        );
+    }
+
+    for (query, argument, value) in [
+        ("log", "count", json!(5)),
+        ("tags", "count", json!(5)),
+        ("search", "count", json!(5)),
+        ("log", "skip", json!(3)),
+        ("tags", "skip", json!(3)),
+        ("search", "skip", json!(3)),
+        ("log", "messages", json!(true)),
+        ("log", "since", json!("2026-01-01")),
+        ("log", "until", json!("2026-01-01")),
+        ("status", "skip", json!(0)),
+        ("status", "messages", json!(false)),
+    ] {
+        let mut arguments = json!({"query": query});
+        arguments[argument] = value;
+        let said = said(arguments);
+        assert!(
+            !said.contains("takes none"),
+            "{query} with {argument} was refused as one that does not take it: {said}"
+        );
+    }
 }
 
 /// PATHREQ-1. `path` decides what programs may reach, so a `request_path` call made after the
@@ -3016,11 +3644,40 @@ fn a_skill_name_is_refused_once_the_context_has_met_something_untrusted() {
 /// string. It reaches the planner as a failed call and never runs. Repaired instead, by
 /// closing what was open, it would write a file the model never finished and report it
 /// written.
+///
+/// TOOL-3, BACKEND-44: the error says the call was not run, names the tool, quotes the text
+/// around the bad byte so the bad key shows, lists what the tool takes, and asks for the whole
+/// call again as valid JSON. The regressions it rejects are an error that is only the parser's
+/// message, with no tool name, no quote and no list of parameters, a rewording that quotes
+/// nothing or only the start of the text, and a parameter list drawn for a name that is not a
+/// built-in's.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_call_whose_arguments_do_not_parse_fails_and_writes_nothing() {
     let scratch = Scratch::new("unparseable");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let dispatched = |arguments: &str| {
+    std::fs::write(scratch.path.join("fish.py"), "y\n").expect("a file to edit");
+    let mut offered = available(
+        Scheduling::ArrangingALook,
+        Arming::Allowed { free: 1 },
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    // A server's tool, offered under its wire name with a schema of its own.
+    offered.push(Tool::function(
+        "mcp__srv__tool",
+        "a server's tool",
+        json!({"type": "object", "properties": {"unit": {"type": "string"}}}),
+    ));
+    // A server's tool offered under a wire name with no `mcp__` prefix, which only the offer that
+    // holds it says is a server's.
+    offered.push(Tool::function(
+        "srv_lookup",
+        "a server's tool",
+        json!({"type": "object", "properties": {"unit": {"type": "string"}}}),
+    ));
+    let dispatched = |tool: &str, arguments: &str, mcp: Option<&'static crate::mcp::Offer>| {
         let mut sink = RecordingSink::new();
         let mut policy = Policy::begin(
             routing(),
@@ -3031,11 +3688,186 @@ fn a_call_whose_arguments_do_not_parse_fails_and_writes_nothing() {
         .expect("policy");
         let call: ToolCall = serde_json::from_value(json!({
             "id": "a",
-            "function": {"name": "write_file", "arguments": arguments}
+            "function": {"name": tool, "arguments": arguments}
         }))
         .expect("a call");
         let mut reporter = crate::report::RecordingReporter::default();
-        let output = with_tools(&workspace, |tools| {
+        let output = with_tools_offered(
+            &workspace,
+            &[],
+            &crate::skills::Catalogue::default(),
+            Some(&offered),
+            |tools| {
+                tools.mcp = mcp;
+                dispatch(
+                    &mut policy,
+                    tools,
+                    &mut crate::confirm::ApproveWrites,
+                    &mut reporter,
+                    &call,
+                )
+            },
+        );
+        (told(&mut policy, &output.text), reporter.finished)
+    };
+
+    // The baseline: the same call written whole lands, so the refusal below is about the
+    // arguments and not about the tool.
+    let (said, _) = dispatched(
+        "write_file",
+        r#"{"path":"whole.py","contents":"print('fish')\n"}"#,
+        None,
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("whole.py")).ok(),
+        Some("print('fish')\n".to_string()),
+        "{said}"
+    );
+
+    let (said, finished) = dispatched("write_file", r#"{"path":"cut.py","contents":"print("#, None);
+    assert!(
+        !scratch.path.join("cut.py").exists(),
+        "a call the model never finished wrote a file: {said}"
+    );
+    assert!(
+        said.starts_with("error: the write_file call was not run"),
+        "{said}"
+    );
+    assert!(
+        said.contains(r#"`{"path":"cut.py","contents":"print(`"#),
+        "{said}"
+    );
+    assert!(
+        finished.last().is_some_and(|activity| activity.failed),
+        "the call was not reported failed: {finished:?}"
+    );
+
+    // A `>` where the `:` after `new_text` belongs, behind enough text that the start of the
+    // arguments alone would not reach it.
+    let malformed = format!(
+        r#"{{"path":"fish.py","why":"{}","edits":[{{"new_text">"x","old_text":"y"}}]}}"#,
+        "w".repeat(80)
+    );
+    let (said, finished) = dispatched("edit_file", &malformed, None);
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("fish.py")).ok(),
+        Some("y\n".to_string()),
+        "a call whose arguments did not parse edited the file: {said}"
+    );
+    assert!(
+        finished.last().is_some_and(|activity| activity.failed),
+        "the call was not reported failed: {finished:?}"
+    );
+    assert!(
+        said.starts_with("error: the edit_file call was not run, because its arguments were not valid JSON: expected `:`"),
+        "the error did not say the call was not run, name the tool, or keep the reason: {said}"
+    );
+    assert!(
+        said.contains(r#""new_text">"x""#),
+        "the error did not quote the text around the bad key: {said}"
+    );
+    assert!(
+        said.contains("\u{2026}") && !said.contains(&"w".repeat(41)),
+        "the quote was not cut short before the position: {said}"
+    );
+    assert!(
+        said.contains("It takes: ") && said.contains("path_ref") && said.contains("replace_all"),
+        "the error did not list what edit_file takes: {said}"
+    );
+    assert!(
+        said.ends_with("Send the whole call again, with its arguments written as valid JSON."),
+        "the error did not ask for the whole call again as valid JSON: {said}"
+    );
+    assert!(
+        said.contains(
+            "The conversation may show this call with empty arguments; those arguments were the \
+             text quoted here."
+        ),
+        "the error did not say the call held text the next request may not show: {said}"
+    );
+    assert!(
+        !said.contains('\n'),
+        "the error is more than one line: {said}"
+    );
+
+    // A server's tool is sent its arguments as the server describes them, so nothing is listed
+    // for it, and it is named by the wire name it was offered under.
+    let (said, _) = dispatched("mcp__srv__tool", r#"{"a">1}"#, None);
+    assert!(
+        said.starts_with("error: the mcp__srv__tool call was not run"),
+        "{said}"
+    );
+    assert!(said.contains(r#"`{"a">1}`"#), "{said}");
+    assert!(
+        !said.contains("It takes"),
+        "a server's tool was given a list: {said}"
+    );
+
+    // A server's tool offered under a wire name without the `mcp__` prefix is still a server's
+    // tool: the offer that holds it says so, and its schema's arguments are not listed.
+    let offer: &'static crate::mcp::Offer = Box::leak(Box::new(crate::mcp::offer_for_test(&[(
+        "srv_lookup",
+        "srv",
+        "lookup",
+    )])));
+    let (said, _) = dispatched("srv_lookup", r#"{"a">1}"#, Some(offer));
+    assert!(
+        said.starts_with("error: the srv_lookup call was not run"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("It takes"),
+        "a server's tool offered without the prefix was given a list: {said}"
+    );
+
+    // A name nothing was offered under is not repeated, and nothing is listed for it.
+    let (said, _) = dispatched("edit_fileX", r#"{"a">1}"#, None);
+    assert!(said.starts_with("error: a tool call was not run"), "{said}");
+    assert!(
+        !said.contains("edit_fileX"),
+        "the name as the call spelled it was repeated: {said}"
+    );
+    assert!(
+        !said.contains("It takes"),
+        "a name nothing was offered under was given a list: {said}"
+    );
+}
+
+/// LABEL-5: the text of a call whose arguments do not parse is the planner's own words, read
+/// through the same gate as any argument. From a context that has met untrusted content it is not
+/// repeated, the rest of the error is, and the refused read is in the trail. The regression it
+/// rejects is quoting the planner's text into a trusted result with no gate.
+///
+/// LABEL-8, TOOL-7: the tool's name as the call spelled it is the planner's words too, and the
+/// call names no tool this turn offered, so the error says "a tool call" and does not repeat the
+/// name. The regression it rejects is formatting the planner's spelling of the name into the
+/// trusted first sentence, which carries untrusted words in a context that has met untrusted
+/// content.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_text_of_an_unparsed_call_is_not_repeated_once_the_context_has_met_something_untrusted() {
+    let scratch = Scratch::new("unparseable-fallen");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink).resuming(Integrity::Untrusted);
+    let call: ToolCall = serde_json::from_value(json!({
+        "id": "a",
+        "function": {"name": "NAMESENTINEL", "arguments": r#"{"path":"a.py","contents">"SENTINEL"}"#}
+    }))
+    .expect("a call");
+    let mut reporter = crate::report::RecordingReporter::default();
+    let offered = available(
+        Scheduling::ArrangingALook,
+        Arming::Allowed { free: 1 },
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let output = with_tools_offered(
+        &workspace,
+        &[],
+        &crate::skills::Catalogue::default(),
+        Some(&offered),
+        |tools| {
             dispatch(
                 &mut policy,
                 tools,
@@ -3043,31 +3875,116 @@ fn a_call_whose_arguments_do_not_parse_fails_and_writes_nothing() {
                 &mut reporter,
                 &call,
             )
-        });
-        (told(&mut policy, &output.text), reporter.finished)
+        },
+    );
+    let said = told(&mut policy, &output.text);
+    drop(policy);
+
+    assert!(said.starts_with("error: a tool call was not run"), "{said}");
+    assert!(
+        !said.contains("NAMESENTINEL"),
+        "the name as the call spelled it was repeated: {said}"
+    );
+    assert!(
+        !said.contains("SENTINEL"),
+        "the planner's text was quoted: {said}"
+    );
+    assert!(said.contains("is not repeated here"), "{said}");
+    assert!(
+        said.contains("may show this call with empty arguments; it was not empty"),
+        "{said}"
+    );
+    assert!(said.contains("Send the whole call again"), "{said}");
+    assert!(
+        sink.events().iter().any(|event| matches!(
+            event,
+            Event::GateBlocked { gate, detail, reason, .. }
+                if *gate == "argument"
+                    && (detail.contains("unoffered.arguments")
+                        || reason.contains("unoffered.arguments"))
+        )),
+        "the refused read was not recorded: {:?}",
+        sink.events()
+    );
+}
+
+/// LABEL-5, LABEL-8, TOOL-7: the quoted text is what the planner wrote, so the result that quotes
+/// it carries the label of the context it was written in. A trusted context that holds private
+/// content, which the gate still releases an argument from, gives a trusted private result; a
+/// clean one gives a trusted public result, which the planner is shown as it is shown any refusal.
+/// The regression it rejects is the quote lifted to `(T,pub)` with the rest of a refusal, which
+/// would let private words leave through a result labelled public.
+///
+/// LABEL-10: the person watching is told the first sentence and not the quote, since the note
+/// reaches a screen with no label. The regression it rejects is the note given the whole text,
+/// which sends the planner's private words to a screen unlabelled.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_text_of_an_unparsed_call_keeps_the_label_of_the_context_that_wrote_it() {
+    let scratch = Scratch::new("unparseable-held");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let labelled = |private: bool| {
+        let mut sink = RecordingSink::new();
+        let mut policy = policy(&mut sink);
+        if private {
+            policy = policy.holding(bravebot_core::label::Confidentiality::Private);
+        }
+        let call: ToolCall = serde_json::from_value(json!({
+            "id": "a",
+            "function": {"name": "write_file", "arguments": r#"{"path":"a.py","contents">"SENTINEL"}"#}
+        }))
+        .expect("a call");
+        let mut reporter = crate::report::RecordingReporter::default();
+        let offered = available(
+            Scheduling::ArrangingALook,
+            Arming::Allowed { free: 1 },
+            Deadlines::BUILT_IN,
+            Running::Offered,
+        );
+        let output = with_tools_offered(
+            &workspace,
+            &[],
+            &crate::skills::Catalogue::default(),
+            Some(&offered),
+            |tools| {
+                dispatch(
+                    &mut policy,
+                    tools,
+                    &mut crate::confirm::ApproveWrites,
+                    &mut reporter,
+                    &call,
+                )
+            },
+        );
+        (
+            output.text.label(),
+            told(&mut policy, &output.text),
+            reporter.finished,
+        )
     };
 
-    // The baseline: the same call written whole lands, so the refusal below is about the
-    // arguments and not about the tool.
-    let (said, _) = dispatched(r#"{"path":"whole.py","contents":"print('fish')\n"}"#);
+    let (label, said, finished) = labelled(true);
+    assert!(said.contains("SENTINEL"), "the text was not quoted: {said}");
     assert_eq!(
-        std::fs::read_to_string(scratch.path.join("whole.py")).ok(),
-        Some("print('fish')\n".to_string()),
-        "{said}"
+        label,
+        bravebot_core::label::Label::trusted_private(),
+        "the quote of a planner that was shown private content was labelled {label}: {said}"
+    );
+    let note = finished
+        .last()
+        .and_then(|activity| activity.note.clone())
+        .unwrap_or_default();
+    assert!(
+        note.starts_with("error: the write_file call was not run") && !note.contains("SENTINEL"),
+        "the screen was not told the first sentence alone: {note}"
     );
 
-    let (said, finished) = dispatched(r#"{"path":"fish.py","contents":"print("#);
-    assert!(
-        !scratch.path.join("fish.py").exists(),
-        "a call the model never finished wrote a file: {said}"
-    );
-    assert!(
-        said.starts_with("error: the arguments were not valid JSON"),
-        "{said}"
-    );
-    assert!(
-        finished.last().is_some_and(|activity| activity.failed),
-        "the call was not reported failed: {finished:?}"
+    let (label, said, _) = labelled(false);
+    assert!(said.contains("SENTINEL"), "the text was not quoted: {said}");
+    assert_eq!(
+        label,
+        bravebot_core::label::Label::trusted_public(),
+        "the quote of a clean context was labelled {label}: {said}"
     );
 }
 

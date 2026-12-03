@@ -348,6 +348,7 @@ impl Store {
     /// Takes the state directory rather than resolving it, as every store in this crate does, so a
     /// test depends on nothing the developer happens to have installed.
     pub fn new(home: &Path, directory: &Path) -> Self {
+        crate::home::adopt_earlier_key(&home.join(TRUSTED), directory, ".jsonl");
         Self {
             path: home
                 .join(TRUSTED)

@@ -455,6 +455,61 @@ fn the_sections_turned_off_are_read_back_next_session_and_turning_them_on_replac
     });
 }
 
+/// The Worktree section turned off is kept under the id `worktree` and read back next session, and
+/// a file written before the section existed, which does not name it, leaves it drawn.
+///
+/// Rejects: an id other than `worktree` (a heading or a variant name), a choice that is not read
+/// back, a file without the id that turns the section off, and a flag that turns off another.
+#[test]
+fn the_worktree_section_turned_off_is_kept_by_its_id_and_an_older_file_leaves_it_on() {
+    use bravebot_tui::panel::{Section, Sections};
+    with_temp_home("sidebar-worktree", || {
+        let adopted = || {
+            let mut next = bravebot_tui::state::Session::new("test").with_stored_history();
+            next.adopt_panel();
+            next.panel_sections()
+        };
+        let mut session = bravebot_tui::state::Session::new("test").with_stored_history();
+        session.adopt_panel();
+        session.set_panel_sections(Sections::default().toggled(Section::Worktree));
+        assert_eq!(store::load_sidebar(), Some(vec!["worktree".to_string()]));
+        let back = adopted();
+        assert!(!back.shows(Section::Worktree));
+        assert!(back.shows(Section::Session));
+        assert!(back.shows(Section::Model));
+
+        store::save_sidebar(&["goal", "plan"]);
+        assert!(adopted().shows(Section::Worktree), "an older file hid it");
+    });
+}
+
+/// The Sandbox section turned off is kept under the id `sandbox` and read back next session, and a
+/// file written before the section existed, which does not name it, leaves it drawn.
+///
+/// Rejects: an id other than `sandbox` (a heading or a variant name), a choice that is not read
+/// back, and a file without the id that turns the section off.
+#[test]
+fn the_sandbox_section_turned_off_is_kept_by_its_id_and_an_older_file_leaves_it_on() {
+    use bravebot_tui::panel::{Section, Sections};
+    with_temp_home("sidebar-sandbox", || {
+        let adopted = || {
+            let mut next = bravebot_tui::state::Session::new("test").with_stored_history();
+            next.adopt_panel();
+            next.panel_sections()
+        };
+        let mut session = bravebot_tui::state::Session::new("test").with_stored_history();
+        session.adopt_panel();
+        session.set_panel_sections(Sections::default().toggled(Section::Sandbox));
+        assert_eq!(store::load_sidebar(), Some(vec!["sandbox".to_string()]));
+        let back = adopted();
+        assert!(!back.shows(Section::Sandbox));
+        assert!(back.shows(Section::Model));
+
+        store::save_sidebar(&["goal", "plan"]);
+        assert!(adopted().shows(Section::Sandbox), "an older file hid it");
+    });
+}
+
 /// A file somebody edited, or one half written, is no choice: every section is drawn, for no
 /// file, an unreadable one, a name that is no section anywhere in it, and a heading as the panel
 /// draws it. A section the file does not name, as one added later is not, is drawn.
@@ -1152,15 +1207,14 @@ fn a_session_that_records_asks_for_a_newer_version_when_the_record_is_old() {
 /// The stamp is what holds the next launch back for the hour, so a request made without one is
 /// made again by every launch after it. A directory holds the record's name, so the rename onto it
 /// fails whoever runs the test, where a read-only directory is made writable again by its owner and
-/// stops nothing run as root. The temporary file left beside it shows the launch reached the write
-/// before the silence is measured, and the same home asks once the name is free, so the silence is
-/// the request held back and not a thread yet to run or a listener nothing reaches.
+/// stops nothing run as root. The same home asks once the name is free, so the silence while it is
+/// held is not a listener nothing reaches. The wait for the silence is fixed, since the launch
+/// reports nothing when its stamp is refused.
 #[test]
 fn a_launch_whose_stamp_cannot_be_written_does_not_ask() {
     with_temp_home("update-unstamped", || {
         let directory = store::directory().expect("a home");
         let record = directory.join("update-check");
-        let temporary = directory.join("update-check.tmp");
         std::fs::create_dir_all(&record).expect("take the record's name");
         let running = std::env::current_exe().expect("the test binary");
         std::fs::write(
@@ -1172,11 +1226,11 @@ fn a_launch_whose_stamp_cannot_be_written_does_not_ask() {
         while listener.accept().is_ok() {}
 
         bravebot_update::at_startup(None);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !temporary.is_file() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert!(temporary.is_file(), "the launch never reached the write");
+        // This waits for a request that must not come, so no event ends the wait. A launch that
+        // stops at a refused stamp sends nothing, leaves no temporary file and reports no result,
+        // and its update thread is not joined. A launch that asked without a stamp would connect
+        // well inside this time; a thread that has not run by its end passes here as a correct
+        // launch does.
         assert!(
             !connected_within(listener, std::time::Duration::from_millis(1500)),
             "the registry was asked though the stamp could not be written"

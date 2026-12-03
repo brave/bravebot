@@ -25,9 +25,10 @@ pub fn ask_hook<B: Backend>(terminal: &mut Terminal<B>, request: &HookRequest) -
 }
 
 /// Draw the question. The plugin's name and every word of the argv are the plugin's own and are
-/// drawn behind the margin, each word on a row, uncut: a yes is for exactly these words, so none is
-/// left to be read later. Every row decides the question, and no yes is taken until all have been
-/// drawn.
+/// drawn behind the margin, each word on a row, uncut, with each character that draws as nothing
+/// written out as `‹U+XXXX›` and a sentence above the rows saying how many were (PROMPT-13). A yes
+/// is for exactly these words as they are, so none is left to be read later. Every row decides the
+/// question, and no yes is taken until all have been drawn.
 pub(super) fn draw_hook(
     frame: &mut ratatui::Frame,
     request: &HookRequest,
@@ -42,6 +43,15 @@ pub(super) fn draw_hook(
     let margin = Span::styled("┃ ", Style::default().fg(theme::running()));
 
     let mut lines = Vec::new();
+    // Above the plugin's rows, so it is one of the rows a yes waits on. The count is the one the
+    // lines question says, from `HookRequest::hidden`.
+    if request.hidden() > 0 {
+        lines.extend(indented(
+            t!(plugin_hook_hidden_characters, count = request.hidden()),
+            Style::default().fg(theme::running()),
+            width,
+        ));
+    }
     lines.extend(indented(t!(plugin_hook_plugin), muted, width));
     lines.extend(untrusted(&request.plugin, bold, &margin, width, None, false).0);
     lines.extend(indented(t!(plugin_hook_moment), muted, width));
@@ -173,6 +183,108 @@ mod tests {
                 .is_some_and(|row| row.contains('┃')),
             "the driver's own word for the moment is behind the plugin's margin\n{screen}"
         );
+    }
+
+    /// PROMPT-13, PLUGIN-7: the question writes out each character of the plugin's argv that draws as
+    /// nothing and draws the catalog's whole sentence with the count, and a request with none has no
+    /// sentence.
+    ///
+    /// Rejects: a full-screen question that draws a bidirectional, zero-width or tag character as it
+    /// is, one without the sentence, one with a sentence that is cut or has another count, and one
+    /// that draws the sentence for a request with none.
+    #[test]
+    fn the_question_writes_out_characters_that_draw_as_nothing_and_counts_them() {
+        let request = a_hook(
+            vec![
+                "/bin/echo".into(),
+                "\u{202e}gnirts".into(),
+                "a\u{200b}b".into(),
+                "c\u{e0041}d".into(),
+            ],
+            true,
+        );
+        let (_, screen) = answered(&request, &[KeyCode::Char('n')], 40);
+        assert!(
+            !screen.contains(['\u{202e}', '\u{200b}', '\u{e0041}']),
+            "{screen:?}"
+        );
+        for written in ["2. ‹U+202E›gnirts", "3. a‹U+200B›b", "4. c‹U+E0041 A›d"] {
+            assert!(screen.contains(written), "{written}\n{screen}");
+        }
+        let squeezed = |text: &str| {
+            text.replace(['┃', '│'], "")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let said = t!(plugin_hook_hidden_characters, count = 3usize).to_string();
+        assert!(
+            squeezed(&screen).contains(&squeezed(&said)),
+            "{said}\n{screen}"
+        );
+        assert_eq!(request.hidden(), 3);
+
+        let (_, clean) = answered(
+            &a_hook(vec!["/p".into(), "a b".into()], true),
+            &[KeyCode::Char('n')],
+            40,
+        );
+        let clean = squeezed(&clean);
+        for count in [1usize, 3] {
+            let sentence = t!(plugin_hook_hidden_characters, count = count).to_string();
+            let start = squeezed(&sentence)
+                .split(' ')
+                .take(4)
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(!clean.contains(&start), "{start}\n{clean}");
+        }
+    }
+
+    /// PROMPT-13: the full-screen question draws the spelled words and the sentence that the
+    /// question in lines is asserted to draw. The rows below are copied from
+    /// `bravebot_approval::the_hook_question_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`,
+    /// which asserts them for the same plugin and argv, and the sentence is the catalog's, which the
+    /// question in lines says through `bravebot_approval::hook_hidden_note`. The two crates share no
+    /// code, so each test is pinned to the same literals and nothing compares the two front ends
+    /// directly.
+    ///
+    /// Rejects: a full-screen question that spells a word differently from those rows (a different
+    /// picture of a control character or of a tag character), a count that differs from the one
+    /// `HookRequest::hidden` gives, and a sentence worded apart from the catalog's.
+    #[test]
+    fn both_front_ends_give_the_same_words_and_the_same_count() {
+        let request = HookRequest {
+            plugin: "de\u{200d}mo".to_string(),
+            moment: "turn-started",
+            argv: vec![
+                "/bin/echo".into(),
+                "\u{202e}gnirts \u{7}".into(),
+                "a\u{200b}b".into(),
+                "c\u{e0041}d".into(),
+            ],
+            records: true,
+        };
+        let (_, screen) = answered(&request, &[KeyCode::Char('n')], 60);
+        let words = |text: &str| {
+            text.replace(['┃', '│'], "")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let drawn = words(&screen);
+        assert_eq!(request.hidden(), 4);
+        let note = t!(plugin_hook_hidden_characters, count = 4usize).to_string();
+        assert!(drawn.contains(&words(&note)), "{note}\n{screen}");
+        for row in [
+            "de‹U+200D›mo",
+            "1. /bin/echo",
+            "2. ‹U+202E›gnirts \u{2407}",
+            "3. a‹U+200B›b",
+            "4. c‹U+E0041 A›d",
+        ] {
+            assert!(drawn.contains(row), "{row}\n{screen}");
+        }
     }
 
     /// S13: where a yes is not written (incognito) the question says it lasts for the session only.

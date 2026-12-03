@@ -45,7 +45,7 @@ class CheckTargets(unittest.TestCase):
         self.log = self.root / "calls"
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         CALL_LOG=str(self.log), FAIL_COMMAND="", TEST_PLATFORM="Darwin")
-        for name in ("pnpm", "node", "xvfb-run", "python3", "cargo"):
+        for name in ("pnpm", "node", "xvfb-run", "python3", "cargo", "rustup"):
             tool = self.bin / name
             tool.write_text('#!/bin/sh\ncommand="$(basename "$0") $*"\n'
                             'printf "%s\\n" "$command" >> "$CALL_LOG"\n'
@@ -77,7 +77,7 @@ class CheckTargets(unittest.TestCase):
           ' check-maintenance-selftest check-profile-selftest check-session-review-selftest check-log-review-selftest check-lint-increase-selftest'
           ' check-implement-issues-selftest check-review-ready-selftest check-clean-branches-selftest'
           ' check-verus-contracts-selftest check-verus-contracts-ledger'
-          ' check-verus-weakened-selftest:\n\t@true\n')
+          ' check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest:\n\t@true\n')
         for target, expected in (("check-all-local", local), ("check-all", gates)):
             for failing in ("", *sorted(expected)):
                 with self.subTest(target=target, failing=failing):
@@ -108,7 +108,9 @@ class CheckTargets(unittest.TestCase):
                     "python3 agents/skills/clean-branches-and-worktrees/selftest.py",
                     "python3 contrib/check-verus-contracts.py --selftest",
                     "python3 contrib/check-verus-contracts.py",
-                    "python3 contrib/check-verus-weakened.py --selftest"]
+                    "python3 contrib/check-verus-weakened.py --selftest",
+                    "python3 contrib/drive-tui-selftest.py",
+                    "python3 contrib/sign-mac-app-selftest.py"]
         for failing in ("", *commands):
             with self.subTest(failing=failing):
                 result = self.run_make("-k", "check-scripts", FAIL_COMMAND=failing)
@@ -202,13 +204,20 @@ class CheckTargets(unittest.TestCase):
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
 
-    def test_the_mobile_gate_builds_the_client_before_the_app_checks_and_preserves_each_failure(self):
-        """The app resolves the client through its built dist, so a client that fails to build
-        must stop the gate before the app is type-checked or tested."""
-        commands = ["pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts",
-                    "pnpm --dir packages/agent-client run build",
-                    "pnpm --dir mobile install --frozen-lockfile --ignore-scripts",
-                    "pnpm --dir mobile run check"]
+    def test_the_mobile_gate_tests_its_script_then_checks_every_phone_target_and_stops_at_a_failure(self):
+        """The script that decides which targets this machine can check is tested before it runs,
+        UniFFI's generator is formatted, linted and run after it, and a step that fails must fail
+        the gate and stop the steps after it."""
+        targets = ["aarch64-linux-android", "x86_64-linux-android", "aarch64-apple-ios",
+                   "aarch64-apple-ios-sim"]
+        commands = ["python3 contrib/check-mobile.py --selftest",
+                    "rustup target add " + " ".join(targets),
+                    "python3 contrib/check-mobile.py " + " ".join(targets)
+                    + " --pure bravebot-view-wire --native bravebot-session-client",
+                    "python3 contrib/check-fuzz-lints.py --fuzz uniffi-bindgen/Cargo.toml",
+                    "cargo fmt --manifest-path uniffi-bindgen/Cargo.toml -- --check",
+                    "cargo clippy --manifest-path uniffi-bindgen/Cargo.toml --locked -- -D warnings",
+                    "cargo run --quiet --manifest-path uniffi-bindgen/Cargo.toml --locked -- --help"]
         for failing in ("", *commands):
             with self.subTest(failing=failing):
                 result = self.run_make("check-mobile", FAIL_COMMAND=failing)
@@ -254,7 +263,6 @@ class CheckTargets(unittest.TestCase):
                     "pnpm --dir ui install --frozen-lockfile --lockfile-only",
                     "pnpm --dir docs/website install --frozen-lockfile --lockfile-only",
                     "pnpm --dir packages/agent-client install --frozen-lockfile --lockfile-only",
-                    "pnpm --dir mobile install --frozen-lockfile --lockfile-only",
                     "python3 contrib/check-pnpm-lockfiles.py"]
         for failing in ("", *commands):
             with self.subTest(failing=failing):

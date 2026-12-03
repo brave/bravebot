@@ -7,7 +7,9 @@
 // `GIO_EXTRA_MODULES` and `GIO_MODULE_DIR`, and `kde-open` loads Qt plug-ins and a service cache.
 // A program a person approved with
 // `run` may have written what those name. `shell` is stubbed here and records, for each call, which
-// of the sixteen names were still set.
+// of the eighteen names were still set, and which of the eleven Windows names (`ShellExecute` expands
+// them in a handler's command) were set when the call was made and when the stub reads them, a few
+// milliseconds after the call has returned its promise, as Electron's own start does on Windows.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -18,18 +20,40 @@ import { buildSync } from 'esbuild'
 const require = createRequire(import.meta.url)
 const NAMES = [
   'BROWSER', 'GIO_LAUNCH_DESKTOP', 'XDG_DATA_HOME', 'XDG_DATA_DIRS', 'XDG_CONFIG_HOME', 'XDG_CONFIG_DIRS',
-  'XDG_CACHE_HOME', 'GIO_EXTRA_MODULES', 'GIO_MODULE_DIR', 'QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QT_QPA_PLATFORMTHEME',
-  'QT_QPA_GENERIC_PLUGINS', 'QT_QPA_PLATFORM', 'QT_STYLE_OVERRIDE', 'KDESYCOCA',
+  'XDG_CACHE_HOME', 'GIO_EXTRA_MODULES', 'GIO_MODULE_DIR', 'GVFS_MOUNTABLE_DIR', 'QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QT_QPA_PLATFORMTHEME',
+  'QT_QPA_GENERIC_PLUGINS', 'QT_QPA_PLATFORM', 'QT_STYLE_OVERRIDE', 'KDESYCOCA', 'DBUS_SYSTEM_BUS_ADDRESS',
 ]
 
 const calls = []
 const buses = []
+/** What the stub saw of the Windows names: `[call, set at the call, set at the later read, in agentEnvironment() at the call]`. */
+const reads = []
+const behaviour = { delay: 5, hang: false, reject: false }
+const WIN = [
+  'PATHEXT', 'COMSPEC', 'SystemRoot', 'windir', 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)',
+  'LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'PSModulePath',
+]
 const electron = {
   shell: {
-    openExternal: async (url) => { calls.push(['openExternal', url, still()]); buses.push(bus()) },
-    openPath: async (path) => { calls.push(['openPath', path, still()]); buses.push(bus()); return '' },
+    openExternal: async (url) => { calls.push(['openExternal', url, still()]); buses.push(bus()); await later('openExternal') },
+    openPath: async (path) => { calls.push(['openPath', path, still()]); buses.push(bus()); await later('openPath'); return '' },
     showItemInFolder: (path) => { calls.push(['showItemInFolder', path, still()]); buses.push(bus()) },
   },
+}
+const lower = (names) => names.map((name) => name.toLowerCase())
+/** The Windows names `process.env` holds now, in the spelling of `WIN`. */
+function winHeld() {
+  const keys = lower(Object.keys(process.env))
+  return WIN.filter((name) => keys.includes(name.toLowerCase()))
+}
+/** Electron's read of the environment after it returned a promise: the names are looked at again after a delay. */
+async function later(call) {
+  const atCall = winHeld()
+  const forChild = WIN.filter((name) => lower(Object.keys(module.exports.agentEnvironment())).includes(name.toLowerCase()))
+  if (behaviour.hang) await new Promise(() => {})
+  await new Promise((resolve) => setTimeout(resolve, behaviour.delay))
+  reads.push([call, atCall, winHeld(), forChild])
+  if (behaviour.reject) throw new Error('the handler would not open')
 }
 function still() { return NAMES.filter((name) => name in process.env) }
 /** The session bus names still set, with their values, at the moment of a call. */
@@ -43,7 +67,9 @@ const source = buildSync({
 const module = { exports: {} }
 new Function('require', 'module', 'exports', source)(
   (id) => (id === 'electron' ? electron : require(id)), module, module.exports)
-const { OPENER_SELECTORS, FILE_NAME_PREFIXES, SESSION_BUS_NAMES, removeOpenerSelectors, useOpenerJudge, openExternal, openPath, showItemInFolder } = module.exports
+const { OPENER_SELECTORS, FILE_NAME_PREFIXES, SESSION_BUS_NAMES, WINDOWS_SELECTORS, removeOpenerSelectors, useOpenerJudge, useOpenerPlatform, agentEnvironment, heldOff, openExternal, openPath, showItemInFolder } = module.exports
+// The tests below that are not about Windows run the path of every other platform on any host.
+useOpenerPlatform('linux')
 
 function planted() {
   for (const name of NAMES) process.env[name] = '/stage/' + name
@@ -51,7 +77,7 @@ function planted() {
   calls.length = 0
 }
 
-test('the sixteen names are the ones the opener scripts read', () => {
+test('the eighteen names are the ones the opener scripts read', () => {
   // The fault is a list that drops one, or that adds `PATH`, which the opener's own reduced search
   // path already covers and which every other program needs.
   assert.deepEqual([...OPENER_SELECTORS].sort(), [...NAMES].sort())
@@ -282,6 +308,199 @@ test('a file-name prefix is deleted only when it has a slash, by the pure functi
   assert.equal(process.env.XDG_CURRENT_DESKTOP, 'GNOME')
   delete process.env.XDG_CURRENT_DESKTOP
   calls.length = 0
+})
+
+test('the eleven Windows names are the ones the opener removes from its rundll32 start', () => {
+  // The fault is a list that drops a name, which Electron's start then expands from the process's
+  // environment, or that adds one the opener does not remove. `check-code-selectors.py` compares
+  // this list with `CODE_SELECTORS` in `crates/tui/src/opener.rs`.
+  assert.deepEqual([...WINDOWS_SELECTORS].sort(), [...WIN].sort())
+  assert.equal(WINDOWS_SELECTORS.length, 11)
+})
+
+/** The eleven Windows names, each set to a directory a stage may write. */
+const staged = () => Object.fromEntries(WIN.map((name) => [name, 'C:/stage/' + name]))
+
+/**
+ * Run `body` as the main process on Windows with `values` as its Windows names and nothing set of the
+ * session bus, and put the environment, the platform and the stub back afterwards. The names this
+ * host really holds are taken out first and returned, so the run is the same on every host.
+ */
+async function onWindows(values, body, hold = 10000) {
+  const names = [...lower(WIN), ...lower(SESSION_BUS)]
+  const saved = Object.fromEntries(Object.keys(process.env).filter((key) => names.includes(key.toLowerCase())).map((key) => [key, process.env[key]]))
+  for (const key of Object.keys(saved)) delete process.env[key]
+  Object.assign(process.env, values)
+  useOpenerPlatform('win32', hold)
+  calls.length = 0
+  reads.length = 0
+  try {
+    await body()
+  } finally {
+    useOpenerPlatform('linux')
+    useOpenerJudge(null)
+    Object.assign(behaviour, { delay: 5, hang: false, reject: false })
+    for (const key of Object.keys(process.env)) if (names.includes(key.toLowerCase())) delete process.env[key]
+    Object.assign(process.env, saved)
+  }
+}
+
+/** A stand-in agent that lists every name it is asked about, as the agent does for a value a stage may write. */
+const listsEvery = (asked = []) => async (method, params) => {
+  asked.push([method, params])
+  return { remove: Object.keys(params) }
+}
+
+test('on Windows each name the agent lists is off while Electron reads it and is set again afterwards, for openExternal and openPath', async () => {
+  // `ShellExecute` expands `%USERPROFILE%` and the others in a handler's command, which a program a
+  // person approved may have written. Electron reads the environment after the call has returned its
+  // promise. The faults are a name left set, one put back as soon as the call returns (the stub reads
+  // it a few milliseconds later), one never put back, which takes `SystemRoot` and `USERPROFILE` from
+  // this process and the agent it starts, and a deletion made for one of the two calls only.
+  await onWindows(staged(), async () => {
+    useOpenerJudge(listsEvery())
+    for (const call of [() => openExternal('https://brave.com/'), () => openPath('C:/work/notes.txt')]) {
+      reads.length = 0
+      await call()
+      assert.deepEqual(reads.map(([, atCall, later]) => [atCall, later]), [[[], []]])
+      assert.deepEqual(Object.fromEntries(WIN.map((name) => [name, process.env[name]])), staged(), 'a name was not put back')
+    }
+  })
+})
+
+test('on Windows a name the agent does not list stays set, and one it lists goes while the others stay', async () => {
+  // The faults are removing every Windows name whatever the agent says, which breaks the handlers a
+  // person registered with a value outside every directory a stage may write, and ignoring the answer.
+  await onWindows(staged(), async () => {
+    useOpenerJudge(async () => ({ remove: ['USERPROFILE', 'PATHEXT'] }))
+    await openExternal('https://brave.com/')
+    const [[, atCall, later]] = reads
+    assert.deepEqual(WIN.filter((name) => !atCall.includes(name)), ['PATHEXT', 'USERPROFILE'])
+    assert.deepEqual(atCall, later)
+    useOpenerJudge(async () => ({ remove: [] }))
+    reads.length = 0
+    await openPath('C:/work/notes.txt')
+    assert.deepEqual(reads[0][1], WIN)
+  })
+})
+
+test('on Windows the agent is asked about the eleven names with their values and nothing else, and only when one is set', async () => {
+  // The fault is sending the whole environment, which hands the agent every variable the person has,
+  // or asking about names that are not set.
+  await onWindows({ USERPROFILE: 'C:/stage/profile', EDITOR: 'vim' }, async () => {
+    const asked = []
+    useOpenerJudge(listsEvery(asked))
+    await openExternal('https://brave.com/')
+    assert.deepEqual(asked, [['opener.judge', { USERPROFILE: 'C:/stage/profile' }]])
+  })
+  await onWindows({}, async () => {
+    const asked = []
+    useOpenerJudge(listsEvery(asked))
+    await openExternal('https://brave.com/')
+    assert.deepEqual(asked, [], 'asked with nothing held')
+  })
+})
+
+test('on Windows every name is off when the agent cannot be asked or its answer cannot be read', async () => {
+  // The fault is keeping a name nothing has judged, which is the case the check exists for.
+  const answers = [
+    null,
+    async () => { throw new Error('the agent is not running') },
+    async () => null,
+    async () => ({}),
+    async () => ({ remove: 'USERPROFILE' }),
+    async () => ({ remove: ['HOME'] }),
+    async () => ({ remove: ['USERPROFILE', 'NOT_ASKED'] }),
+  ]
+  await onWindows(staged(), async () => {
+    for (const answer of answers) {
+      reads.length = 0
+      useOpenerJudge(answer)
+      await openExternal('https://brave.com/')
+      assert.deepEqual(reads[0].slice(1, 3), [[], []], String(answer))
+    }
+  })
+})
+
+test('on every other platform the Windows names are not asked about and stay set', async () => {
+  // The fault is judging and removing them everywhere, which asks the agent about `HOME`-like names a
+  // Linux person does not have and takes `USERPROFILE` from a process that reads it.
+  await onWindows(staged(), async () => {
+    useOpenerPlatform('linux')
+    const asked = []
+    useOpenerJudge(listsEvery(asked))
+    await openExternal('https://brave.com/')
+    assert.deepEqual(asked, [])
+    assert.deepEqual(reads[0].slice(1, 3), [WIN, WIN])
+  })
+})
+
+test('a process this one starts gets the names that are off for a call in progress', async () => {
+  // `bridge.ts` starts the agent and `project-files.ts` the file helper with this environment, and
+  // either can be started while a call waits. The fault is a copy of `process.env` alone, which
+  // starts the agent without `SystemRoot` and `USERPROFILE`.
+  await onWindows(staged(), async () => {
+    useOpenerJudge(listsEvery())
+    await openExternal('https://brave.com/')
+    assert.deepEqual(reads[0][3], WIN, 'agentEnvironment() lacked a name during the call')
+    const after = agentEnvironment({ EDITOR: 'vim', USERPROFILE: 'C:/real' })
+    assert.deepEqual(after, { EDITOR: 'vim', USERPROFILE: 'C:/real' }, 'a name was added after the call')
+  })
+})
+
+test('on Windows a call that never settles puts the names back after the hold and does not stop the next call', { timeout: 5000 }, async () => {
+  // The fault is a hold with no bound, which keeps this process and the agent without `SystemRoot`
+  // for as long as a handler shows a message box, and stops every link behind it.
+  await onWindows(staged(), async () => {
+    useOpenerJudge(listsEvery())
+    behaviour.hang = true
+    openExternal('https://brave.com/').catch(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert.deepEqual(WIN.filter((name) => process.env[name] === undefined), [], 'a name was still off after the hold')
+    behaviour.hang = false
+    await openPath('C:/work/notes.txt')
+    assert.deepEqual(reads.at(-1).slice(1, 3), [[], []])
+  }, 50)
+})
+
+test('on Windows a call that is refused puts the names back and rejects with the refusal', async () => {
+  // The fault is a restore that runs only when the call worked, which leaves the names off after a
+  // handler that would not open, and a rejection that is swallowed.
+  await onWindows(staged(), async () => {
+    useOpenerJudge(listsEvery())
+    behaviour.reject = true
+    await assert.rejects(openExternal('https://brave.com/'), /would not open/)
+    assert.deepEqual(Object.fromEntries(WIN.map((name) => [name, process.env[name]])), staged())
+  })
+})
+
+test('on Windows two calls made together do not start while the first holds a name off', async () => {
+  // The fault is a call that starts while another is waiting: it finds the name missing, does not
+  // ask about it, and the first call then puts it back before the second call's Electron read.
+  await onWindows(staged(), async () => {
+    const asked = []
+    useOpenerJudge(listsEvery(asked))
+    behaviour.delay = 30
+    await Promise.all([openExternal('https://brave.com/a'), openPath('C:/work/b'), openExternal('https://brave.com/c')])
+    assert.equal(asked.length, 3)
+    for (const [, params] of asked) assert.deepEqual(Object.keys(params).sort(), [...WIN].sort())
+    assert.deepEqual(reads.map(([, atCall, later]) => [atCall, later]), [[[], []], [[], []], [[], []]])
+    assert.deepEqual(Object.fromEntries(WIN.map((name) => [name, process.env[name]])), staged())
+  })
+})
+
+test('heldOff removes a name in whatever case it is set, puts it back in that case, and restores when the call throws', async () => {
+  // Windows compares names without case, so a process that spells `USERPROFILE` as `UserProfile` is
+  // still read. The environment here is a plain object, whose keys are compared as written on every
+  // host. The faults are a removal by the exact spelling, a restore under the other spelling, and a
+  // restore that a throwing call skips.
+  const env = { UserProfile: 'C:/a', userprofile: 'C:/b', EDITOR: 'vim' }
+  let during
+  await heldOff(env, ['USERPROFILE'], async () => { during = { ...env } }, 10)
+  assert.deepEqual(during, { EDITOR: 'vim' })
+  assert.deepEqual(env, { EDITOR: 'vim', UserProfile: 'C:/a', userprofile: 'C:/b' })
+  await assert.rejects(heldOff(env, ['USERPROFILE'], () => { throw new Error('sync') }, 10), /sync/)
+  assert.deepEqual(env, { EDITOR: 'vim', UserProfile: 'C:/a', userprofile: 'C:/b' })
 })
 
 test('only external-open.ts calls the opening functions of electron shell', () => {

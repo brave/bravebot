@@ -34,6 +34,11 @@ export interface PrototypeSession {
   view: PrototypeView
   /** The startup trust question as the host sent it, or null where none is waiting for this client. */
   startupTrust: unknown
+  /**
+   * The paired devices watching the session, by the names the person gave them, as the host last
+   * said. A yes to a question that asks about devices may name them so they go on seeing it.
+   */
+  devices: readonly string[]
 }
 
 /** Everything the window draws. */
@@ -63,9 +68,9 @@ export type PrototypeAction =
   // could be taken for another session's.
   | { kind: 'send'; session: string; text: string }
   | { kind: 'cancel'; session: string }
-  | { kind: 'decide'; session: string; request: number; decision: 'approve' | 'reject' }
+  | { kind: 'decide'; session: string; request: number; decision: 'approve' | 'reject'; devices?: string[] }
   | { kind: 'answer'; session: string; request: number; answers: AskAnswer[] }
-  | { kind: 'trust'; session: string; trusted: boolean }
+  | { kind: 'trust'; session: string; trusted: boolean; devices?: string[] }
 
 /** The outcome of an action. A refusal says the host's code and its words, and changes nothing here. */
 export type PrototypeOutcome = { ok: true } | { ok: false; code: string; message: string }
@@ -76,6 +81,16 @@ export const LONGEST_MESSAGE = 100_000
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 const named = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 128
+
+/** The most devices an answer may name: more than a person pairs. */
+const MOST_DEVICES = 32
+
+/** The devices an answer names: absent, or a short list of names. */
+const devicesOf = (value: unknown): value is string[] | undefined =>
+  value === undefined || (Array.isArray(value) && value.length <= MOST_DEVICES && value.every(named))
+
+/** The answer's devices field, only where it names some. */
+const naming = (devices: string[] | undefined): { devices?: string[] } => (devices && devices.length > 0 ? { devices: [...devices] } : {})
 
 /** One answer to a question the planner asked: declined, typed, or chosen from the offered ones. */
 function isAskAnswer(value: unknown): value is AskAnswer {
@@ -110,16 +125,16 @@ export function parseAction(value: unknown): PrototypeAction | null {
         ? { kind: 'send', session: fields.session, text: fields.text }
         : null
     case 'decide':
-      return only('session', 'request', 'decision') && named(fields.session) && isCount(fields.request) && (fields.decision === 'approve' || fields.decision === 'reject')
-        ? { kind: 'decide', session: fields.session, request: fields.request, decision: fields.decision }
+      return only('session', 'request', 'decision', 'devices') && named(fields.session) && isCount(fields.request) && (fields.decision === 'approve' || fields.decision === 'reject') && devicesOf(fields.devices)
+        ? { kind: 'decide', session: fields.session, request: fields.request, decision: fields.decision, ...naming(fields.devices) }
         : null
     case 'answer':
       return only('session', 'request', 'answers') && named(fields.session) && isCount(fields.request) && Array.isArray(fields.answers) && fields.answers.length <= 64 && fields.answers.every(isAskAnswer)
         ? { kind: 'answer', session: fields.session, request: fields.request, answers: fields.answers as AskAnswer[] }
         : null
     case 'trust':
-      return only('session', 'trusted') && named(fields.session) && typeof fields.trusted === 'boolean'
-        ? { kind: 'trust', session: fields.session, trusted: fields.trusted }
+      return only('session', 'trusted', 'devices') && named(fields.session) && typeof fields.trusted === 'boolean' && devicesOf(fields.devices)
+        ? { kind: 'trust', session: fields.session, trusted: fields.trusted, ...naming(fields.devices) }
         : null
     default:
       return null

@@ -304,6 +304,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "attribution" => t!(doctor_settings_attribution_ignored, path = path),
         "askIdleSeconds" => t!(doctor_settings_ask_idle_ignored, path = path),
         "permissions.startInAuto" => t!(doctor_settings_start_in_auto_ignored, path = path),
+        "acp.slashCommands" => t!(doctor_settings_slash_commands_ignored, path = path),
         "run.scrubEnv" => t!(doctor_settings_scrub_env_ignored, path = path),
         "webSearch.keyFile" => t!(doctor_settings_web_search_key_file_ignored, path = path),
         "webSearch.env" => t!(doctor_settings_web_search_env_ignored, path = path),
@@ -1222,6 +1223,11 @@ fn report_serving(config: &Config, ending: &mut Ending) {
             println!();
             println!("{}", managed_refusal(&model, file.as_deref(), why));
         }
+        bravebot_agent::backend::Serving::Unconfigured { id } => {
+            *ending = ends_on(*ending, Ending::Configuration);
+            println!();
+            println!("{}", crate::model::unconfigured_service(&model, &id));
+        }
         bravebot_agent::backend::Serving::Configured => {}
     }
 }
@@ -1806,7 +1812,7 @@ pub(crate) fn gateway_credential(
     if provider.needs_google_cloud_token(&lookup) {
         return t!(doctor_gateway_token_google_cloud).to_string();
     }
-    match provider.credential_and_source(lookup) {
+    match provider.credential_as_reported(lookup) {
         (Credential::Token(_), Some(Source::Stored)) => t!(doctor_gateway_token_stored).to_string(),
         (Credential::Token(_), Some(Source::KeyFile)) => {
             t!(doctor_gateway_token_key_file).to_string()
@@ -1868,6 +1874,7 @@ pub(crate) fn what_would_end(held: bravebot_config::Held<'_>) -> String {
         bravebot_config::Held::SearchKey => t!(doctor_ends_search_key).to_string(),
         bravebot_config::Held::ChatgptAccount => t!(doctor_ends_chatgpt_account).to_string(),
         bravebot_config::Held::XaiAccount => t!(doctor_ends_xai_account).to_string(),
+        bravebot_config::Held::GoogleAccount => t!(doctor_ends_google_account).to_string(),
     }
 }
 
@@ -1918,7 +1925,8 @@ pub(crate) fn how_soon_a_leak_is_noticed(held: bravebot_config::Held<'_>) -> Opt
         | bravebot_config::Held::PremiumKey
         | bravebot_config::Held::SearchKey
         | bravebot_config::Held::ChatgptAccount
-        | bravebot_config::Held::XaiAccount => None,
+        | bravebot_config::Held::XaiAccount
+        | bravebot_config::Held::GoogleAccount => None,
     }
 }
 
@@ -2089,6 +2097,21 @@ pub(crate) fn why_it_dropped(
             gate = gate,
             answer = answer
         ),
+        (Held::GoogleAccount, Condition::NothingDecidesEachUse) => t!(
+            doctor_dropped_google_account_nothing_decides_each_use,
+            gate = gate,
+            answer = answer
+        ),
+        (Held::GoogleAccount, Condition::NoBoundFixedBeforeIssue) => t!(
+            doctor_dropped_google_account_no_bound_fixed_before_issue,
+            gate = gate,
+            answer = answer
+        ),
+        (Held::GoogleAccount, Condition::RenewableWithoutAuthority) => t!(
+            doctor_dropped_google_account_renewable_without_authority,
+            gate = gate,
+            answer = answer
+        ),
         // The conditions each credential's walk does not hold: the other conditions of the gates
         // each credential does drop at, and a drop recorded on one of them is an account nobody
         // has written.
@@ -2113,7 +2136,7 @@ pub(crate) fn why_it_dropped(
             | Condition::IssuerEndsNothing,
         )
         | (
-            Held::ChatgptAccount | Held::XaiAccount,
+            Held::ChatgptAccount | Held::XaiAccount | Held::GoogleAccount,
             Condition::NothingCanRefuseAUse
             | Condition::BoundEnforcedWithinReach
             | Condition::BoundWithNoEnd
@@ -2153,6 +2176,7 @@ pub(crate) fn what_outlives_revoking(held: bravebot_config::Held<'_>) -> Option<
         bravebot_config::Held::AwsAccessKey => Some(t!(doctor_outlives_aws_access_key)),
         bravebot_config::Held::ChatgptAccount => Some(t!(doctor_outlives_chatgpt_account)),
         bravebot_config::Held::XaiAccount => Some(t!(doctor_outlives_xai_account)),
+        bravebot_config::Held::GoogleAccount => Some(t!(doctor_outlives_google_account)),
         bravebot_config::Held::SigningKey
         | bravebot_config::Held::AwsSession
         | bravebot_config::Held::GatewayToken { .. }
@@ -2245,6 +2269,13 @@ pub(crate) fn managed_layer(managed: &Managed) -> Vec<String> {
         lines.push(aligned(
             t!(doctor_settings_ignored),
             t!(doctor_settings_start_in_auto_ignored, path = &path),
+            FACT,
+        ));
+    }
+    if managed.names_slash_commands() {
+        lines.push(aligned(
+            t!(doctor_settings_ignored),
+            t!(doctor_settings_slash_commands_ignored, path = &path),
             FACT,
         ));
     }
@@ -4184,6 +4215,41 @@ mod tests {
         }
     }
 
+    /// ACP-13: a managed file that names `acp.slashCommands` as `true` decides nothing, and `doctor`
+    /// says so and names the file. A `false` or a quoted `"true"` is not reported. Rejects: the line
+    /// missing, and a value that is not the boolean `true` being reported.
+    #[test]
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    fn doctor_says_a_managed_file_naming_the_slash_commands_setting_decides_nothing() {
+        let scratch = Scratch::new("doctor-managed-slash-commands");
+        let path = scratch.path.join("managed.json");
+        std::fs::write(&path, r#"{"acp": {"slashCommands": true}}"#).expect("a managed file");
+
+        let said = managed_layer(&Managed::at(&path)).join("\n");
+        let line = said
+            .lines()
+            .find(|line| line.contains("acp.slashCommands"))
+            .unwrap_or_else(|| panic!("the key is not reported: {said}"));
+        assert!(line.contains("not obeyed"), "{line}");
+        assert!(line.contains(&path.display().to_string()), "{line}");
+
+        for text in [
+            r#"{"acp": {"slashCommands": false}}"#,
+            r#"{"acp": {"slashCommands": "true"}}"#,
+        ] {
+            std::fs::write(&path, text).expect("a managed file");
+            let said = managed_layer(&Managed::at(&path)).join("\n");
+            assert!(
+                !said.contains("acp.slashCommands"),
+                "{text} was reported: {said}"
+            );
+        }
+    }
+
     /// Which directory this is depends on the environment of whoever started the process, so a
     /// person under `sudo`, or running the same binary from a service manager, has a different one
     /// from the session they are looking for. Naming it is what settles which of them is in force.
@@ -4922,6 +4988,25 @@ mod tests {
         assert_eq!(
             gateway_credential(&express, |_| None),
             t!(doctor_gateway_token_absent, id = "google-vertex")
+        );
+    }
+
+    /// BACKEND-58 and CLI-23: `doctor` reports a bare express block, which names no credential, as
+    /// having no key, as `auth status` does, and a stored key as stored. The regression it rejects:
+    /// `doctor` reading the block as one that names no credential and needs none, which says "none
+    /// needed" where the service refuses a request without a key.
+    #[test]
+    fn doctor_reports_a_bare_express_block_as_missing_a_key_as_status_does() {
+        let bare = configured_gateway(r#"{"provider": {"google-vertex": {}}}"#);
+        assert_eq!(
+            gateway_credential(&bare, |_| None),
+            t!(doctor_gateway_token_absent, id = "google-vertex")
+        );
+        let mut stored = configured_gateway(r#"{"provider": {"google-vertex": {}}}"#);
+        stored.stored_key = Some(bravebot_config::Secret::new("placeholder-stored-key"));
+        assert_eq!(
+            gateway_credential(&stored, |_| None),
+            t!(doctor_gateway_token_stored)
         );
     }
 

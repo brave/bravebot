@@ -20,7 +20,7 @@ the advisor's reply as text. Which model answers is a choice the session makes, 
 ### ADVISOR-1: the tool exists only where the session named a model to consult
 
 A session that names no advisor, by flag, by setting or by `/advisor`, is offered no `advisor` tool, and a call to it is answered as any
-other unknown name is. A delegate is never offered it and is refused it if it calls it anyway.
+other unknown name is. A delegate's tool list is its parent's ([AGENT-1](spawn-agent.md#AGENT-1)), so `advisor` is listed to a delegate where the parent's list holds it. A call to it from a delegate is refused by the driver at dispatch, before anyone is asked, with an error that names the tool and says the kind may not call it.
 
 **Why.** The tool spends a request on a model chosen for being stronger than the planner. A
 session that did not choose one has no model to spend it on, and a delegate's task came from a
@@ -28,8 +28,9 @@ planner that already has the tool.
 
 `verified-by: bravebot_agent::turn::the_advisor_tool_is_offered_only_when_a_model_is_named`
 `verified-by: bravebot_agent::turn::a_session_without_an_advisor_cannot_call_one`
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
 `verified-by: bravebot_agent::tools::tests::scheduling::a_call_to_an_advisor_nobody_was_offered_is_answered_as_an_unknown_name`
-`verified-by: bravebot_agent::tools::every_tool_offered_asks_why_it_is_being_called`
+`verified-by: bravebot_agent::tools::tests::the_tool_table::every_tool_offered_asks_why_it_is_being_called`
 
 <a id="ADVISOR-2"></a>
 ### ADVISOR-2: the question is the only thing the planner decides
@@ -125,9 +126,10 @@ name it does not serve, the whole conversation would go to a model that endpoint
 takes, tier words included. `--advisor` outranks it for the run it is given to. The key is read
 from `~/.bravebot/settings.json` and from the file `--settings` names, as `model` is
 ([BACKEND-24](../backends.md#BACKEND-24)); a project or local file that sets it is not obeyed, and
-`doctor` and the desktop settings report name the file. A delegate is not offered the tool
-whatever the setting says. A model the setting names that the machine refuses or nothing serves is
-answered per call as in [ADVISOR-7](#ADVISOR-7), because a setting is read on every run and a
+`doctor` and the desktop settings report name the file. A call to the tool from a delegate is
+refused at dispatch whatever the setting says ([DELEGATE-35](../delegation.md#DELEGATE-35)). A
+model the setting names that the machine refuses or nothing serves is answered per call as in
+[ADVISOR-7](#ADVISOR-7), because a setting is read on every run and a
 refusal up front would stop every run that did not ask for the advisor.
 
 **Why.** The advisor is sent the whole conversation, so choosing it chooses a destination for
@@ -144,6 +146,7 @@ for this run and a run that silently lacked it would not say so.
 `verified-by: bravebot_ui_bridge::settings::a_project_files_advisor_is_reported_as_ignored`
 `verified-by: bravebot_agent::turn::a_refused_advisor_the_settings_name_is_answered_per_call_and_stops_nothing`
 `verified-by: bravebot_agent::turn::an_advisor_the_settings_name_that_nothing_serves_is_answered_per_call_and_stops_nothing`
+`verified-by: bravebot_agent::turn::an_advisor_the_settings_name_for_a_service_with_no_block_is_answered_per_call_and_stops_nothing`
 `verified-by: bravebot_cli::running::an_advisor_nothing_serves_is_refused_before_the_run`
 
 <a id="ADVISOR-9"></a>
@@ -167,12 +170,12 @@ person typed the name for this session, and a tool that failed on every call wou
 the only thing a turn can be told, and the answer says as much rather than reporting the advisor
 gone.
 
-`verified-by: bravebot_tui::app::the_advisor_command_takes_a_model_or_nothing`
-`verified-by: bravebot_tui::app::a_model_named_to_the_advisor_command_reaches_the_next_turn`
-`verified-by: bravebot_tui::app::a_session_naming_no_advisor_leaves_the_task_without_one`
-`verified-by: bravebot_tui::app::an_advisor_this_machine_may_not_request_is_refused`
-`verified-by: bravebot_tui::app::an_advisor_nothing_is_configured_to_answer_is_refused_and_the_held_one_stays`
-`verified-by: bravebot_tui::app::an_advisor_needing_a_sign_in_is_refused_and_the_held_one_stays`
-`verified-by: bravebot_tui::app::dropping_the_advisor_says_whether_the_setting_still_names_one`
-`verified-by: bravebot_tui::app::the_bare_advisor_command_says_which_advisor_is_in_force`
-`verified-by: bravebot_tui::app::a_session_advisor_is_not_written_to_the_record_and_a_resume_starts_from_the_setting`
+`verified-by: bravebot_tui::app::tests::instructions::the_advisor_command_takes_a_model_or_nothing`
+`verified-by: bravebot_tui::app::tests::instructions::a_model_named_to_the_advisor_command_reaches_the_next_turn`
+`verified-by: bravebot_tui::app::tests::instructions::a_session_naming_no_advisor_leaves_the_task_without_one`
+`verified-by: bravebot_tui::app::tests::backends_models::an_advisor_this_machine_may_not_request_is_refused`
+`verified-by: bravebot_tui::app::tests::instructions::an_advisor_nothing_is_configured_to_answer_is_refused_and_the_held_one_stays`
+`verified-by: bravebot_tui::app::tests::instructions::an_advisor_needing_a_sign_in_is_refused_and_the_held_one_stays`
+`verified-by: bravebot_tui::app::tests::instructions::dropping_the_advisor_says_whether_the_setting_still_names_one`
+`verified-by: bravebot_tui::app::tests::instructions::the_bare_advisor_command_says_which_advisor_is_in_force`
+`verified-by: bravebot_tui::app::tests::instructions::a_session_advisor_is_not_written_to_the_record_and_a_resume_starts_from_the_setting`

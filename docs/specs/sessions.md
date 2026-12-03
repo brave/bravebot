@@ -78,6 +78,22 @@ per-directory record under the state directory shares. A name of up to 200 bytes
 longer one is cut to 200 bytes and ends in a digest of the path, so the session directory of a
 deeply nested checkout can be created.
 
+On Windows the file system resolves a directory to `\\?\C:\work`, and the current directory and a
+typed path are `C:\work`. The `\\?\` prefix of a drive path is dropped before the key is made, so
+the two spellings have one key and a session is found from the directory it ran in. A network path
+keeps its prefix.
+
+A session or a per-directory record filed under the key of the `\\?\` spelling of a drive path is
+moved to the key in use the first time its directory is looked up, so it is listed and resumed from
+either spelling. Where both names hold a directory, the items the new one lacks are moved across and
+none is replaced. Where both names hold a file, neither is changed. Nothing is moved in an incognito
+session.
+
+`verified-by: bravebot_agent::home::the_verbatim_and_the_ordinary_spelling_of_a_drive_path_have_one_key`
+`verified-by: bravebot_agent::home::an_entry_filed_under_the_prefixed_key_is_found_under_the_plain_one`
+`verified-by: bravebot_agent::home::two_files_for_one_project_are_each_left_as_they_were`
+`verified-by: bravebot_agent::incognito::no_entry_filed_under_the_prefixed_key_is_moved`
+`verified-by: bravebot_session::sessions::a_session_filed_under_the_prefixed_key_is_found_from_the_plain_spelling`
 `verified-by: bravebot_tui::sessions::sessions_are_written_read_back_and_kept_per_directory`
 `verified-by: bravebot_session::sessions::a_session_is_named_by_a_uuid`
 `verified-by: bravebot_session::sessions::no_two_sessions_are_given_the_same_name`
@@ -177,7 +193,7 @@ names the kind settles.
 `verified-by: bravebot_session::sessions::a_link_is_written_at_once_and_a_resume_and_a_fork_keep_it`
 `verified-by: bravebot_session::sessions::a_record_from_before_the_links_reads_as_having_none`
 `verified-by: bravebot_session::sessions::setting_a_link_neither_makes_nor_gives_up_a_rewind_point`
-`verified-by: bravebot_tui::app::a_cleared_session_has_neither_link`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_cleared_session_has_neither_link`
 `verified-by: bravebot_session::sessions::the_list_carries_the_links_and_lists_a_record_without_them`
 `verified-by: bravebot_tui::sessions_screen::typing_part_of_a_branch_finds_the_session_that_ran_on_it`
 `verified-by: bravebot_tui::sessions_screen::typing_part_of_an_issue_link_finds_the_session_given_it`
@@ -193,8 +209,8 @@ names the kind settles.
 `verified-by: bravebot_session::sessions::the_references_are_written_with_the_save_and_a_resume_and_a_fork_keep_them`
 `verified-by: bravebot_session::sessions::an_entry_that_does_not_read_is_dropped_and_the_record_and_the_other_entries_are_kept`
 `verified-by: bravebot_session::sessions::a_reference_the_record_holds_that_is_not_valid_is_dropped_on_reading`
-`verified-by: bravebot_tui::app::a_cleared_session_has_met_nothing`
-`verified-by: bravebot_tui::app::a_resumed_or_forked_session_has_met_what_its_record_says`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_cleared_session_has_met_nothing`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_resumed_or_forked_session_has_met_what_its_record_says`
 `verified-by: bravebot_session::sessions::the_names_the_file_tools_reached_are_written_and_read_back`
 `verified-by: bravebot_session::sessions::a_record_from_before_touched_names_were_kept_reads_as_having_none`
 
@@ -209,7 +225,7 @@ it still has a title.
 `verified-by: bravebot_session::sessions::a_title_is_cut_after_sixty_characters_rather_than_bytes`
 `verified-by: bravebot_session::sessions::a_prompt_with_nothing_in_it_still_has_a_title`
 `verified-by: bravebot_session::sessions::a_save_with_nothing_asked_titles_the_record_and_leaves_the_name_to_the_first_prompt`
-`verified-by: bravebot_tui::app::compacting_before_the_first_prompt_writes_nothing_and_the_first_prompt_names_the_session`
+`verified-by: bravebot_tui::app::tests::sessions_records::compacting_before_the_first_prompt_writes_nothing_and_the_first_prompt_names_the_session`
 
 <a id="SESSION-5"></a>
 ### SESSION-5: everything here degrades to doing nothing
@@ -266,7 +282,7 @@ format that could not read the previous one would be paid for in exactly the thi
 `verified-by: bravebot_tui::persist::a_prompt_sent_now_is_stored_for_next_time`
 `verified-by: bravebot_tui::persist::when_and_where_a_prompt_was_sent_outlive_the_session`
 `verified-by: bravebot_tui::persist::a_history_from_an_older_version_is_still_read`
-`verified-by: bravebot_tui::state::a_sent_prompt_records_when_and_where_it_was_sent`
+`verified-by: bravebot_tui::state::tests::a_sent_prompt_records_when_and_where_it_was_sent`
 `verified-by: bravebot_session::store::when_and_where_a_prompt_was_sent_survive_a_round_trip`
 `verified-by: bravebot_session::store::a_line_from_an_older_history_is_still_a_prompt`
 `verified-by: bravebot_session::store::a_prompt_with_no_stamp_is_not_given_one_on_the_way_out`
@@ -485,12 +501,23 @@ the total there as well.
 Failed and stopped turns charge their latest cumulative progress, including completed delegate
 work. Repeated reports replace the previous total. Successful turns charge the outcome alone,
 without adding progress again. Progress resets for each turn, so a turn with no completed requests
-cannot inherit the previous turn's usage. These totals use the existing session storage.
+cannot inherit the previous turn's usage. These totals use the existing session storage. Every sum of
+them, in the record, in its breakdown and in the totals the terminal and the desktop window keep,
+stops at the largest number a count holds, since the figures come from a gateway. A sum that passes it
+neither wraps nor stops the program.
 
 The name recorded is the one that answered, not the one asked for: an endpoint may serve something
 other than the name it was given, and the record is an account of what happened. A record written
 before either was kept reads as no model and an empty breakdown, which is not the same as a
 session that cost nothing: the total is still there.
+
+Beside the model the record keeps, under `service`, which backend answered the last turn that
+reached one, as one of the fixed words `aichat`, `bedrock`, `gateway`, `chatgpt` and `xai`. The
+program chooses the word from the backend it sent the request to, and nothing the service wrote
+decides it. A reader takes the word through the same fixed set, so a word that names none of them
+reads as no service. A record written before it was kept, and one whose turns never reached a
+server, has none. A resume keeps the word until a turn that reaches a backend replaces it, and a
+fork, in the terminal or the desktop app, starts with the word of the session it was cut from.
 
 The record also keeps how many of its tokens the model read and how many it wrote, as two running
 totals beside the total. Read is the total less what the model wrote, so a prompt the service
@@ -505,11 +532,17 @@ The split also holds, under `cache`, how many of the tokens read the service ans
 cache (`read_tokens`) and how many it wrote into the cache (`written_tokens`). They are two more
 running totals that each charge adds to with the rest of its split, and they are undone, cleared,
 restored and carried by a resume with it. The session's cache hit rate is `read_tokens` over the
-tokens read. They are totals for the session and not for each turn. They are left out of the record
-while both are zero, which a service that states no cache figure reports as much as a charge that
-missed ([BACKEND-31](backends.md#BACKEND-31)), and a record written before they were kept has none.
-The status panel does not read them back. It reports the last turn run in this process, so a
-resumed session shows no cache until a turn has run in it
+tokens read. They are totals for the session and not for each turn. The record keeps them, zeros
+included, whenever a reply of the session stated a cache figure, so a session whose every request
+missed on a service that states the figures has a block of zeros, and they are left out of the
+record where no reply stated one. Whether a reply stated one is decided where its usage is parsed,
+from whether the numeric field is present, and a figure stated as `null` is not stated
+([BACKEND-31](backends.md#BACKEND-31)). A record without them is therefore a session whose service
+states no cache figure, one whose turns never reached a server, or a record written before they
+were kept. One of those that names a service ran on a service that states no cache figure, since
+the service is kept by the same builds that keep a block of zeros. A block read back is a block
+stated, so a resume writes it again. The status panel does not read them back. It reports the last
+turn run in this process, so a resumed session shows no cache until a turn has run in it
 ([PANEL-8](info-panel.md#PANEL-8)).
 
 The record also keeps the reasoning effort in force when the last turn it ran finished, as the word
@@ -548,50 +581,63 @@ knowing which model produced each, and a global setting read afterwards is today
 than the one in force at the time.
 
 `verified-by: bravebot_tui::sessions::sessions_are_written_read_back_and_kept_per_directory`
-`verified-by: bravebot_tui::state::each_turn_records_what_it_cost_on_its_own`
-`verified-by: bravebot_tui::state::an_aside_is_charged_to_the_turn_it_interrupted`
-`verified-by: bravebot_tui::state::an_aside_before_the_first_turn_is_charged_to_a_leading_entry`
-`verified-by: bravebot_tui::app::a_btw_answered_after_the_turn_ended_is_a_row_and_a_line_and_leaves_the_view`
-`verified-by: bravebot_tui::state::a_run_before_the_first_turn_is_charged_to_a_leading_entry`
-`verified-by: bravebot_tui::state::clearing_forgets_what_each_turn_cost`
+`verified-by: bravebot_tui::state::tests::each_turn_records_what_it_cost_on_its_own`
+`verified-by: bravebot_agent::breakdown::figures_at_the_largest_number_saturate_in_the_total_and_the_running_row`
+`verified-by: bravebot_session::sessions::charging_a_failed_turn_at_the_largest_figure_saturates_the_totals`
+`verified-by: bravebot_tui::state::tests::charging_beside_a_turn_at_the_largest_figure_saturates_the_total_and_the_row`
+`verified-by: bravebot_ui_bridge::bridge::an_aside_charged_at_the_largest_count_leaves_the_count_there`
+`verified-by: bravebot_session::sessions::the_service_is_kept_as_a_fixed_word_and_an_unknown_word_reads_as_none`
+`verified-by: bravebot_tui::app::tests::sessions_records::the_service_a_turn_was_answered_by_is_what_the_record_is_given`
+`verified-by: bravebot_ui_bridge::history::a_desktop_turn_records_the_service_that_answered_it`
+`verified-by: bravebot_ui_bridge::bridge::a_desktop_fork_keeps_the_service_that_answered_its_parent`
+`verified-by: bravebot_session::sessions::a_fork_keeps_the_service_that_answered_its_source`
+`verified-by: bravebot_ui_bridge::manifest::a_run_records_the_service_its_plan_was_asked_of`
+`verified-by: bravebot_cli::running::a_one_shot_run_records_its_service_and_a_continued_one_writes_its_own`
+`verified-by: bravebot_cli::running::a_session_in_lines_records_the_service_that_answered_its_turn`
+`verified-by: bravebot_cli::running::a_stated_cache_miss_is_kept_and_counted_and_a_silent_service_is_counted_apart`
+`verified-by: bravebot_tui::state::tests::an_aside_is_charged_to_the_turn_it_interrupted`
+`verified-by: bravebot_tui::state::tests::an_aside_before_the_first_turn_is_charged_to_a_leading_entry`
+`verified-by: bravebot_tui::app::tests::commands_mid_turn::a_btw_answered_after_the_turn_ended_is_a_row_and_a_line_and_leaves_the_view`
+`verified-by: bravebot_tui::state::tests::a_run_before_the_first_turn_is_charged_to_a_leading_entry`
+`verified-by: bravebot_tui::state::tests::clearing_forgets_what_each_turn_cost`
 `verified-by: bravebot_tui::sessions::completed_failed_and_stopped_usage_survives_session_storage`
-`verified-by: bravebot_tui::app::a_failed_outcome_charges_only_the_latest_progress`
-`verified-by: bravebot_tui::app::the_cancellation_path_charges_progress_before_restoring_or_quitting`
-`verified-by: bravebot_tui::app::successful_outcomes_replace_progress_and_empty_following_turns_cost_nothing`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_failed_outcome_charges_only_the_latest_progress`
+`verified-by: bravebot_tui::app::tests::sessions_records::the_cancellation_path_charges_progress_before_restoring_or_quitting`
+`verified-by: bravebot_tui::app::tests::sessions_records::successful_outcomes_replace_progress_and_empty_following_turns_cost_nothing`
 `verified-by: bravebot_tui::remote_confirm::cumulative_usage_reaches_the_main_thread_unchanged`
-`verified-by: bravebot_tui::state::a_resumed_session_keeps_the_recorded_model_until_a_turn_replaces_it`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_keeps_the_recorded_model_until_a_turn_replaces_it`
 `verified-by: bravebot_session::sessions::a_failed_turn_is_charged_once_and_a_turn_with_no_request_not_at_all`
 `verified-by: bravebot_session::sessions::a_record_from_before_the_split_reads_it_as_none_recorded`
 `verified-by: bravebot_session::sessions::a_rewind_point_from_before_the_split_reads_it_as_none_recorded`
 `verified-by: bravebot_session::sessions::a_continued_turn_adds_its_split_to_the_record`
 `verified-by: bravebot_session::sessions::a_stored_rewind_point_keeps_the_split_of_the_tokens_before_its_turn`
 `verified-by: bravebot_session::sessions::a_failed_manifest_record_keeps_the_split_of_what_it_spent`
-`verified-by: bravebot_tui::state::a_charge_with_a_split_adds_what_was_read_and_written_beside_the_total`
+`verified-by: bravebot_tui::state::tests::a_charge_with_a_split_adds_what_was_read_and_written_beside_the_total`
 `verified-by: bravebot_session::sessions::a_session_records_the_effort_of_its_last_turn_and_a_resume_and_a_fork_keep_it`
-`verified-by: bravebot_tui::app::the_effort_a_turn_was_sent_with_is_what_the_record_is_given`
-`verified-by: bravebot_tui::app::a_resume_after_a_session_only_level_opens_on_the_recorded_level`
-`verified-by: bravebot_tui::app::the_record_and_a_branch_hold_the_level_in_force_when_the_last_turn_finished`
-`verified-by: bravebot_tui::app::a_branch_keeps_a_session_only_level_chosen_after_the_last_turn_and_records_it_nowhere`
+`verified-by: bravebot_tui::app::tests::sessions_records::the_effort_a_turn_was_sent_with_is_what_the_record_is_given`
+`verified-by: bravebot_tui::app::tests::backends_effort::a_resume_after_a_session_only_level_opens_on_the_recorded_level`
+`verified-by: bravebot_tui::app::tests::sessions_records::the_record_and_a_branch_hold_the_level_in_force_when_the_last_turn_finished`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_branch_keeps_a_session_only_level_chosen_after_the_last_turn_and_records_it_nowhere`
 `verified-by: bravebot_session::listing::a_record_lists_its_effort_its_work_and_its_cache_and_an_older_one_lists_none`
-`verified-by: bravebot_tui::state::an_aside_that_reports_its_usage_is_charged_with_its_split`
-`verified-by: bravebot_tui::state::a_question_answered_beside_a_turn_is_charged_to_that_turn_with_its_split`
-`verified-by: bravebot_tui::state::clearing_forgets_the_split`
-`verified-by: bravebot_tui::state::restoring_the_spend_leaves_no_split_from_before_it`
-`verified-by: bravebot_tui::state::a_resumed_session_carries_on_counting_the_split_it_was_written_with`
-`verified-by: bravebot_tui::app::a_finished_turn_is_charged_with_what_it_read_and_wrote`
-`verified-by: bravebot_tui::app::every_request_beside_the_work_is_charged_with_what_it_read_and_wrote`
-`verified-by: bravebot_tui::app::a_record_built_from_the_session_holds_the_split_it_has_counted`
+`verified-by: bravebot_tui::state::tests::an_aside_that_reports_its_usage_is_charged_with_its_split`
+`verified-by: bravebot_tui::state::tests::a_question_answered_beside_a_turn_is_charged_to_that_turn_with_its_split`
+`verified-by: bravebot_tui::state::tests::clearing_forgets_the_split`
+`verified-by: bravebot_tui::state::tests::restoring_the_spend_leaves_no_split_from_before_it`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_carries_on_counting_the_split_it_was_written_with`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_finished_turn_is_charged_with_what_it_read_and_wrote`
+`verified-by: bravebot_tui::app::tests::sessions_records::every_request_beside_the_work_is_charged_with_what_it_read_and_wrote`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_record_built_from_the_session_holds_the_split_it_has_counted`
 `verified-by: bravebot_tui::undo_tests::undoing_a_turn_takes_its_split_back_with_its_tokens`
 `verified-by: bravebot_tui::manifest_run::a_stopped_run_is_charged_with_the_split_of_its_latest_report`
 `verified-by: bravebot_ui_bridge::history::a_turn_records_its_split_and_a_resumed_one_adds_to_it`
 `verified-by: bravebot_ui_bridge::history::undoing_a_desktop_turn_takes_its_split_back_with_its_tokens`
 `verified-by: bravebot_cli::plain::a_failed_turn_is_charged_what_its_completed_requests_cost`
-`verified-by: bravebot_session::sessions::a_split_writes_its_cache_figures_only_when_it_has_some`
+`verified-by: bravebot_session::sessions::a_split_writes_its_cache_figures_whenever_the_service_stated_them`
 `verified-by: bravebot_session::sessions::a_record_from_before_the_cache_figures_reads_them_as_none_recorded`
 `verified-by: bravebot_session::sessions::a_cache_figure_stating_one_half_reads_the_other_as_zero`
 `verified-by: bravebot_session::sessions::adding_a_split_sums_its_cache_figures_and_saturates`
 `verified-by: bravebot_session::sessions::cutting_a_split_to_its_total_keeps_the_cache_figures`
-`verified-by: bravebot_tui::state::a_resumed_session_counts_the_cache_totals_of_its_record_and_leaves_the_panel_empty`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_counts_the_cache_totals_of_its_record_and_leaves_the_panel_empty`
 `verified-by: bravebot_ui_bridge::history::a_turn_records_its_cache_figures_inside_the_split_and_a_resumed_one_adds_to_them`
 `verified-by: bravebot_cli::running::a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them`
 `verified-by: bravebot_cli::running::a_background_session_adds_the_cache_figures_of_its_turn_to_the_record_it_resumed`
@@ -622,7 +668,11 @@ A turn that failed or stopped records its elapsed wall time and the timing break
 its progress on the same footing as one that succeeded. A `/compact` asked for mid-turn is charged
 to the turn it interrupted, as its tokens are; one asked for before the first turn is charged to
 the leading entry its tokens go to. `/status` reports the session total and each part that actually
-happened; a part that did not happen is left out rather than shown as zero. A record written before
+happened; a part that did not happen is left out rather than shown as zero. The remainder row also
+says what share of the session's total it is, as a whole percentage rounded down, so a turn whose
+delegates ran for a long time without a model request reads as mostly unaccounted for without the
+reader dividing. `/status` shows no figure per delegate: how long each delegate ran is in the
+trail ([TRACE-8](trace.md#TRACE-8)) and in the notice the planner is given. A record written before
 this was kept reads as an empty breakdown, which is not the same as a session that took no time, and
 one written before the file-wait figure existed reads that figure as zero.
 
@@ -633,17 +683,18 @@ number. Only the last is not the machine's fault, and it is the one a total can 
 without a figure of its own, stalled time is indistinguishable from inference, and so is the
 harness's own overhead.
 
-`verified-by: bravebot_tui::state::each_turn_records_where_its_time_went`
-`verified-by: bravebot_tui::state::an_aside_charges_its_wait_to_the_turn_it_interrupted`
-`verified-by: bravebot_tui::state::an_aside_before_the_first_turn_records_its_wait_ahead_of_that_turn`
-`verified-by: bravebot_tui::state::a_failed_turn_still_accounts_for_its_wall_clock`
-`verified-by: bravebot_tui::state::unanswered_turns_keep_the_session_clock_and_the_completed_breakdown`
-`verified-by: bravebot_tui::state::a_resumed_session_carries_on_from_the_time_it_had_spent`
+`verified-by: bravebot_tui::state::tests::each_turn_records_where_its_time_went`
+`verified-by: bravebot_tui::state::tests::an_aside_charges_its_wait_to_the_turn_it_interrupted`
+`verified-by: bravebot_tui::state::tests::an_aside_before_the_first_turn_records_its_wait_ahead_of_that_turn`
+`verified-by: bravebot_tui::state::tests::a_failed_turn_still_accounts_for_its_wall_clock`
+`verified-by: bravebot_tui::state::tests::unanswered_turns_keep_the_session_clock_and_the_completed_breakdown`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_carries_on_from_the_time_it_had_spent`
 `verified-by: bravebot_tui::sessions::sessions_are_written_read_back_and_kept_per_directory`
 `verified-by: bravebot_session::sessions::a_record_written_before_timing_was_kept_still_loads`
 `verified-by: bravebot_tui::status::the_panel_says_where_the_session_spent_its_time`
 `verified-by: bravebot_tui::status::a_part_that_never_happened_is_not_reported_as_zero`
 `verified-by: bravebot_tui::status::the_panel_says_how_long_the_session_waited_for_file_access`
+`verified-by: bravebot_tui::status::the_unaccounted_row_says_its_share_of_the_wall_time`
 `verified-by: bravebot_core::file_authority::a_blocked_capture_records_its_wait_and_a_free_one_does_not`
 `verified-by: bravebot_core::file_authority::a_handle_with_its_own_log_keeps_its_waits_apart`
 `verified-by: bravebot_agent::turn::time_blocked_at_the_file_boundary_is_charged_to_file_wait_and_not_to_the_tool`
@@ -735,8 +786,8 @@ what keeps an edited file from putting an unrecognised level into a request fiel
 `verified-by: bravebot_tui::persist::a_chosen_effort_is_read_back_next_session`
 `verified-by: bravebot_tui::persist::asking_for_no_effort_is_read_back_as_no_choice`
 `verified-by: bravebot_tui::persist::a_level_chosen_for_this_session_is_recorded_nowhere_and_the_next_session_ignores_it`
-`verified-by: bravebot_tui::app::a_level_named_with_effort_session_is_in_force_and_recorded_nowhere`
-`verified-by: bravebot_tui::app::a_level_picked_in_the_this_session_scope_is_not_recorded`
+`verified-by: bravebot_tui::app::tests::commands_effort::a_level_named_with_effort_session_is_in_force_and_recorded_nowhere`
+`verified-by: bravebot_tui::app::tests::commands_effort::a_level_picked_in_the_this_session_scope_is_not_recorded`
 `verified-by: bravebot_session::store::a_stored_effort_is_read_back_without_its_newline`
 `verified-by: bravebot_session::store::a_file_naming_no_level_is_not_a_choice`
 `verified-by: bravebot_session::store::only_the_first_effort_line_is_read`
@@ -746,7 +797,9 @@ what keeps an edited file from putting an unrecognised level into a request fiel
 
 On Unix platforms, session directories are created with mode 0700, and session files (records,
 temporary files, and audit trails) are written with mode 0600. Existing files and directories
-are tightened on write.
+are tightened on write. A record's temporary file is created exclusively, as `<id>.<32 hexadecimal
+digits>.tmp`, so a link planted at a name another process could guess is not written through
+([STATE-1](state-directory.md#STATE-1)).
 
 **Why.** Per SESSION-3, session records hold the full conversation history, prompts, model
 responses, file snippets shown to the planner, and accumulated standing permissions. Without
@@ -757,6 +810,9 @@ any local account on multi-user machines and shared hosts.
 `verified-by: bravebot_tui::sessions::session_records_and_audit_trails_are_written_mode_0600`
 `verified-by: bravebot_tui::sessions::pre_existing_session_files_and_directories_are_tightened_on_write`
 `verified-by: bravebot_tui::sessions::forking_narrows_the_session_directory_it_writes_into`
+`verified-by: bravebot_session::sessions::a_save_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_session::sessions::an_amendment_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_session::sessions::a_stored_rename_is_not_written_through_a_link_at_the_old_temporary_name`
 
 <a id="SESSION-17"></a>
 ### SESSION-17: a transcript can be written out as markdown, inside the working directory
@@ -814,9 +870,9 @@ and how the turn ended rather than in place of any of them.
 `verified-by: bravebot_tui::sessions::accepted_corrections_survive_cancellation_storage_export_and_the_next_turn`
 `verified-by: bravebot_tui::sessions::exporting_while_a_turn_runs_marks_the_running_prompt_and_no_other`
 `verified-by: bravebot_tui::sessions::exporting_a_turn_with_no_recorded_ending_does_not_call_it_running`
-`verified-by: bravebot_tui::app::export_at_rest_says_where_it_wrote_and_refuses_a_name_that_is_taken`
-`verified-by: bravebot_tui::app::export_at_rest_leaves_out_what_was_released_for_the_screen_alone`
-`verified-by: bravebot_tui::app::a_manifest_runs_reply_is_exported_as_its_length_and_not_its_words`
+`verified-by: bravebot_tui::app::tests::sessions_records::export_at_rest_says_where_it_wrote_and_refuses_a_name_that_is_taken`
+`verified-by: bravebot_tui::app::tests::sessions_records::export_at_rest_leaves_out_what_was_released_for_the_screen_alone`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_manifest_runs_reply_is_exported_as_its_length_and_not_its_words`
 `verified-by: bravebot_tui::manifest_answer_tests::an_untrusted_answer_is_not_written_to_an_export`
 `verified-by: bravebot_tui::sessions::a_resumed_task_list_is_exported_as_the_model_wrote_it`
 `verified-by: bravebot_tui::render::export::an_answer_released_for_the_screen_is_exported_as_its_length_and_a_reply_whole`
@@ -824,7 +880,7 @@ and how the turn ended rather than in place of any of them.
 `verified-by: bravebot_tui::render::export::a_call_and_a_block_with_nothing_to_substitute_are_exported_as_drawn`
 `verified-by: bravebot_tui::render::export::a_task_is_exported_as_the_model_wrote_it_and_not_as_the_person_read_it`
 `verified-by: bravebot_tui::render::export::a_waiting_task_is_exported_unticked_with_its_status_word`
-`verified-by: bravebot_tui::app::an_export_leaves_out_what_a_private_or_stopped_command_printed`
+`verified-by: bravebot_tui::app::tests::sessions_records::an_export_leaves_out_what_a_private_or_stopped_command_printed`
 `verified-by: bravebot_tui::undo_tests::an_export_writes_a_hunk_by_its_number_and_not_by_its_file`
 `verified-by: bravebot_agent::tools::tests::todos::a_task_list_is_named_inside_the_reshape_that_builds_it`
 
@@ -892,11 +948,11 @@ composer: a line typed since the turn was sent is what the person is looking at,
 prompt written over it would cost them that line.
 
 `verified-by: bravebot_tui::sessions::reopened_history_stays_rewound_after_another_save_and_new_turn`
-`verified-by: bravebot_tui::app::rewinding_reopened_history_removes_outcomes_plans_and_audit_before_reuse`
-`verified-by: bravebot_tui::app::undoing_a_turn_puts_its_prompt_back_in_the_box`
-`verified-by: bravebot_tui::state::a_returned_prompt_lands_in_the_box_as_a_prompt`
-`verified-by: bravebot_tui::state::a_returned_prompt_does_not_overwrite_a_line_being_typed`
-`verified-by: bravebot_tui::state::a_returned_prompt_is_refused_while_a_turn_is_running`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::rewinding_reopened_history_removes_outcomes_plans_and_audit_before_reuse`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::undoing_a_turn_puts_its_prompt_back_in_the_box`
+`verified-by: bravebot_tui::state::tests::a_returned_prompt_lands_in_the_box_as_a_prompt`
+`verified-by: bravebot_tui::state::tests::a_returned_prompt_does_not_overwrite_a_line_being_typed`
+`verified-by: bravebot_tui::state::tests::a_returned_prompt_is_refused_while_a_turn_is_running`
 `verified-by: bravebot_cli::running::a_continued_task_adds_a_rewind_point_behind_the_ones_its_record_held`
 
 A complete rewind that goes back past the session's first turn removes its record rather than
@@ -918,6 +974,9 @@ at each path, including inherited prefix rules and nested exceptions:
   after success. A failed attempt may have partly written the file and stays untrusted.
 - Removing a file that did not exist before the turn leaves explicit distrust at that path, so
   the removal does not grant trust to future contents.
+- A restored file is distrusted under the name its path lands on, not under a spelling with a
+  `..` in it ([TRUST-2](trust-map.md#TRUST-2)). A record read on resume does not carry a backup
+  whose path has a `..` as bytes to put back: what it held is not kept.
 
 Explicit distrust in either input survives the meet for untouched paths. An absent rule stays
 absent unless the other input explicitly distrusts the path; it never supplies a grant. This
@@ -930,6 +989,8 @@ on failure and cancellation too; a pre-turn fallback is not current state.
 `verified-by: bravebot_agent::rewind::restored_trusted_bytes_keep_an_undecided_target_decision`
 `verified-by: bravebot_agent::rewind::failed_restore_leaves_distrust_and_attempts_other_files`
 `verified-by: bravebot_agent::rewind::restore_distrusts_before_entering_the_effect`
+`verified-by: bravebot_agent::rewind::a_backup_path_with_a_dotdot_distrusts_the_file_it_lands_on`
+`verified-by: bravebot_session::sessions::a_backup_path_with_a_dotdot_read_from_a_record_is_not_put_back`
 
 What is kept is bounded twice over. A session remembers its last five turns, and what those turns
 wrote over is held to one budget between them rather than to one each: past it the turns furthest
@@ -1016,8 +1077,8 @@ whether or not it is ever read.
 `verified-by: bravebot_session::sessions::truncating_an_audit_log_removes_events_from_undone_turns`
 `verified-by: bravebot_session::sessions::discarding_a_record_leaves_nothing_to_resume`
 `verified-by: bravebot_session::sessions::discarding_keeps_a_name_chosen_before_the_turn`
-`verified-by: bravebot_tui::app::a_rewind_point_excludes_the_turn_it_undoes`
-`verified-by: bravebot_tui::state::clearing_drops_the_transcript_and_what_it_spent`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_rewind_point_excludes_the_turn_it_undoes`
+`verified-by: bravebot_tui::state::tests::clearing_drops_the_transcript_and_what_it_spent`
 `verified-by: bravebot_session::rewind::closing_the_rewind_window_leaves_nothing_to_rewind_to`
 `verified-by: bravebot_session::rewind::a_rewind_reaches_past_the_turn_that_just_ended`
 `verified-by: bravebot_session::rewind::going_back_further_than_the_session_remembers_rewinds_nothing`
@@ -1025,7 +1086,7 @@ whether or not it is ever read.
 `verified-by: bravebot_session::rewind::a_session_keeps_no_more_points_than_it_may`
 `verified-by: bravebot_session::rewind::one_turns_writes_can_cost_the_session_the_turns_behind_it`
 `verified-by: bravebot_session::rewind::backups_with_no_point_to_hang_them_on_are_dropped`
-`verified-by: bravebot_tui::app::a_session_renamed_mid_turn_gives_up_the_running_turns_rewind_point`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_session_renamed_mid_turn_gives_up_the_running_turns_rewind_point`
 
 `verified-by: bravebot_tui::undo_tests::oversized_original_preserves_unrelated_grants_after_live_and_resumed_successful_undo`
 `verified-by: bravebot_tui::undo_tests::oversized_original_preserves_unrelated_grants_after_failed_undo`
@@ -1072,14 +1133,14 @@ run to arrive.
 
 `verified-by: bravebot_tui::sessions::a_question_asked_beside_the_work_survives_a_resume`
 `verified-by: bravebot_tui::sessions::an_answer_the_planner_could_not_have_held_is_not_written_down`
-`verified-by: bravebot_tui::state::a_resumed_session_brings_its_asides_back`
+`verified-by: bravebot_tui::state::tests::a_resumed_session_brings_its_asides_back`
 `verified-by: bravebot_agent::turn::an_answer_over_a_trusted_exchange_may_be_written_down`
 `verified-by: bravebot_agent::turn::an_answer_over_an_untrusted_exchange_is_shown_and_not_written_down`
-`verified-by: bravebot_tui::app::a_btw_over_an_untrusted_exchange_reaches_the_record_as_a_question_alone`
-`verified-by: bravebot_tui::app::a_btw_asked_beside_a_turn_over_an_untrusted_exchange_reaches_the_record_as_a_question_alone`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_btw_over_an_untrusted_exchange_reaches_the_record_as_a_question_alone`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_btw_asked_beside_a_turn_over_an_untrusted_exchange_reaches_the_record_as_a_question_alone`
 `verified-by: bravebot_tui::sessions::a_record_from_before_asides_were_kept_reads_as_a_session_with_no_questions`
-`verified-by: bravebot_tui::state::a_resume_puts_the_asides_in_the_view_and_neither_half_in_the_transcript`
-`verified-by: bravebot_tui::app::an_aside_answered_before_any_turn_writes_no_record_and_one_after_a_turn_does`
+`verified-by: bravebot_tui::state::tests::a_resume_puts_the_asides_in_the_view_and_neither_half_in_the_transcript`
+`verified-by: bravebot_tui::app::tests::sessions_records::an_aside_answered_before_any_turn_writes_no_record_and_one_after_a_turn_does`
 `verified-by: bravebot_ui_bridge::asking_aside::an_aside_answered_before_any_turn_writes_no_record_and_one_after_a_turn_does`
 
 
@@ -1109,14 +1170,14 @@ only ever the bare word, which is what keeps `/undo the last thing I asked for` 
 of a command with a six word argument; [commands.md](commands.md) owns that rule. A surface that
 takes a number cannot also have it, so the number is on a word that has one.
 
-`verified-by: bravebot_tui::app::the_bare_rewind_command_asks_for_the_list`
-`verified-by: bravebot_tui::app::the_rewind_command_carries_how_far_back_to_go`
-`verified-by: bravebot_tui::app::a_longer_word_starting_with_rewind_is_a_prompt`
-`verified-by: bravebot_tui::app::undo_with_something_after_it_is_still_a_prompt`
-`verified-by: bravebot_tui::app::the_list_names_what_each_point_would_put_back`
-`verified-by: bravebot_tui::app::the_list_of_a_session_with_no_points_says_there_is_nothing`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::the_bare_rewind_command_asks_for_the_list`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::the_rewind_command_carries_how_far_back_to_go`
+`verified-by: bravebot_tui::app::tests::commands_words::a_longer_word_starting_with_rewind_is_a_prompt`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::undo_with_something_after_it_is_still_a_prompt`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::the_list_names_what_each_point_would_put_back`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::the_list_of_a_session_with_no_points_says_there_is_nothing`
 `verified-by: bravebot_session::rewind::going_back_further_than_the_session_remembers_rewinds_nothing`
-`verified-by: bravebot_tui::app::the_rewind_command_goes_back_the_number_it_was_given_and_nowhere_for_anything_else`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::the_rewind_command_goes_back_the_number_it_was_given_and_nowhere_for_anything_else`
 
 
 <a id="SESSION-22"></a>
@@ -1187,9 +1248,9 @@ names it on the line that reports the rewind.
 
 `verified-by: bravebot_tui::sessions::a_rewind_point_survives_being_written_and_read_back`
 `verified-by: bravebot_tui::sessions::a_rename_takes_the_points_it_gave_up_out_of_the_record`
-`verified-by: bravebot_tui::app::a_resumed_session_whose_record_was_renamed_has_nothing_to_undo`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_resumed_session_whose_record_was_renamed_has_nothing_to_undo`
 `verified-by: bravebot_session::sessions::a_kept_file_this_build_cannot_read_will_not_go_back_rather_than_being_deleted`
-`verified-by: bravebot_tui::state::a_restored_point_finds_its_place_in_the_transcript_it_comes_back_into`
+`verified-by: bravebot_tui::state::tests::a_restored_point_finds_its_place_in_the_transcript_it_comes_back_into`
 
 `verified-by: bravebot_session::sessions::unknown_coverage_keeps_undo_and_warns_after_a_marker_losing_round_trip`
 `verified-by: bravebot_session::sessions::complete_coverage_requires_explicit_version_two_gaps`
@@ -1245,17 +1306,24 @@ and a final line that had no terminator comes back without one.
 
 Listing a hunk and finding it again are decisions taken from file content, so both are taken only
 where the map vouches for the file now, for the path as the session stood before the turn, and for
-what the rewind point captured ([LABEL-5](labels.md#LABEL-5)). A file the map does not vouch for is
+what the rewind point captured ([LABEL-5](labels.md#LABEL-5)). The map is asked under every name the
+file has ([TRUST-4](trust-map.md#TRUST-4)) and the weakest answer decides: a file distrusted under
+another name only, or whose other names could not all be found, is not vouched for, and that holds for
+the read just before the write as well. A file the map does not vouch for is
 named as one hunks are not taken from, none of its lines is drawn, and `/undo` is the only way
 back.
 
-The path is distrusted before it is written, as a restoration of it is, and holds the decision it
-held before once the write has succeeded: the file is then made of lines the map vouched for on
-both sides, and no other path's decision moves. A write that fails part way leaves the path
-distrusted and the line says why, and a memory it holds is recorded as one the next session does
-not trust, as a rewind that failed on it records it ([MEMORY-5](definition-memory.md#MEMORY-5)). A
+The path is distrusted before it is written, as a restoration of it is, under every name the file has,
+and holds the decision it held before once the write has succeeded: the file is then made of lines the
+map vouched for on both sides, and no other path's decision moves. The names are looked up again after
+the question about a protected name, so a link made while the person answers is covered. A write that
+fails part way leaves every name distrusted and the line says why, and a memory the file is under any
+name is recorded as one the next session does not trust, as a rewind that failed on it records it
+([MEMORY-5](definition-memory.md#MEMORY-5)). A
 refusal before anything is written leaves the map as it was, and a map a failed write changed is
-written to the session's record at once, so a resume does not trust the file again. The rewind
+written to the session's record at once, so a resume does not trust the file again. The put back takes
+no writer reservation ([TRUST-4](trust-map.md#TRUST-4)), since the command waits for the turn to end
+([CMD-8](commands.md#CMD-8)). The rewind
 point is not changed, so `/undo` after a hunk went back still puts the whole file back as it stood
 before the turn.
 
@@ -1292,13 +1360,17 @@ compares nothing.
 `verified-by: bravebot_agent::hunks::a_file_too_different_to_line_up_is_named_and_refused`
 `verified-by: bravebot_agent::hunks::a_path_that_leads_out_of_the_project_at_the_write_is_refused_with_the_map_as_it_was`
 `verified-by: bravebot_agent::hunks::a_write_that_fails_in_a_way_nothing_here_names_leaves_the_path_distrusted`
+`verified-by: bravebot_agent::hunks::a_file_distrusted_only_under_another_name_is_not_compared_and_not_written`
+`verified-by: bravebot_agent::hunks::a_file_whose_other_names_were_not_all_found_is_not_compared`
+`verified-by: bravebot_agent::hunks::a_hunk_put_back_into_a_file_that_is_also_a_memory_distrusts_and_settles_the_memory`
+`verified-by: bravebot_agent::hunks::every_name_of_the_file_is_distrusted_before_the_write_is_entered`
 `verified-by: bravebot_agent::hunks::bytes_are_handed_over_only_for_a_path_the_map_vouches_for`
 `verified-by: bravebot_agent::hunks::a_list_stops_at_its_limit_and_counts_the_rest`
 `verified-by: bravebot_agent::hunks::a_pipe_where_the_file_was_is_refused_and_not_waited_on`
 `verified-by: bravebot_tui::hunks_command::the_bare_word_lists_and_a_number_names_a_hunk`
 `verified-by: bravebot_tui::hunks_command::anything_but_one_number_is_unreadable`
-`verified-by: bravebot_tui::app::the_hunks_command_carries_the_number_it_was_given`
-`verified-by: bravebot_tui::app::a_longer_word_starting_with_hunks_is_a_prompt`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::the_hunks_command_carries_the_number_it_was_given`
+`verified-by: bravebot_tui::app::tests::commands_words::a_longer_word_starting_with_hunks_is_a_prompt`
 `verified-by: bravebot_tui::undo_tests::the_hunks_of_the_last_turn_are_listed_with_their_lines`
 `verified-by: bravebot_tui::undo_tests::a_hunk_is_put_back_by_its_number_and_the_turn_can_still_be_undone`
 `verified-by: bravebot_tui::undo_tests::a_number_from_before_the_list_was_redrawn_names_no_other_hunk`
@@ -1332,14 +1404,19 @@ wrote ([NAME-13](naming-files.md#NAME-13)). A prompt handed back to the editor o
 cancellation stays out of the transcript on resume while that turn's spend and timing stay with its
 number; whether those words remain available to recall is SESSION-6, and the two are independent of
 each other. None of this is sent to the planner. What the planner is told of a failure is the note
-of [TURN-13](turns.md#TURN-13), which holds no more than the category and the request count.
+of [TURN-13](turns.md#TURN-13), which holds the category and the request count, for a transport
+failure the cause, the gap, the settings and that a new message continues the turn, and for an
+incomplete reply that went quiet past the gap the same cause, gap and settings.
 A recorded unauthorized failure ends with the commands [BACKEND-37](backends.md#BACKEND-37) names,
 since the reason is the line the interface showed. A recorded refused failure holds the backend
 that sent the requests, the model the turn ran on, the request fields the retries left out and the
 next step [BACKEND-37](backends.md#BACKEND-37) names, for the same reason. A recorded rate-limited
 failure ends with the next step [BACKEND-37](backends.md#BACKEND-37) names, which is `maxRetries` and `fallbackModel` for a
 request to a `provider` entry and `fallbackModel` alone for any other backend and for a wait past
-the two minutes the client sits through. The model is the name
+the two minutes the client sits through. A recorded transport failure says which part of the
+request it ended, the gap in force where the reply went quiet past it, the settings that change it
+where the backend has a place for them, and that a new message continues from what was already
+done, as [BACKEND-37](backends.md#BACKEND-37) names them. The model is the name
 the person configured or chose, written with control characters made visible; the rest are words of
 this program's, chosen from closed sets. Nothing the service sent is among them.
 Accepted corrections remain within the cancelled turn through reload, export and later turns.
@@ -1367,6 +1444,9 @@ closes.
 `verified-by: bravebot_ui_bridge::history::a_failed_turn_is_recorded_with_the_reason_the_interface_composed`
 `verified-by: bravebot_ui_bridge::history::a_stopped_turn_is_recorded_as_cancelled_under_its_own_number`
 `verified-by: bravebot_session::sessions::an_unauthorized_failure_names_the_commands_that_show_the_credential_and_the_endpoint`
+`verified-by: bravebot_session::sessions::a_transport_failure_says_its_cause_the_gap_in_force_and_the_setting_that_changes_it`
+`verified-by: bravebot_session::sessions::a_transport_failure_says_last_that_a_new_message_continues_the_turn`
+`verified-by: bravebot_ui_bridge::failure_tests::a_transport_failure_is_stored_with_the_terminals_line_naming_its_cause`
 
 <a id="SESSION-24"></a>
 ### SESSION-24: a resumed transcript puts the prompt back where it was sent
@@ -1443,13 +1523,13 @@ That the figures are not a bill is under Known costs.
 answers nobody. A total cannot tell twenty even turns from one that ran away, and the share is
 what makes the second one visible without the reader dividing each row by the total themselves.
 
-`verified-by: bravebot_tui::state::what_each_turn_spent_is_reported_turn_by_turn`
-`verified-by: bravebot_tui::state::each_turn_is_reported_as_a_share_of_the_session`
-`verified-by: bravebot_tui::state::what_was_spent_before_the_first_turn_is_not_reported_as_a_turn`
-`verified-by: bravebot_tui::state::a_total_with_no_breakdown_does_not_read_as_a_session_that_spent_nothing`
-`verified-by: bravebot_tui::state::a_session_that_has_spent_nothing_says_so`
-`verified-by: bravebot_tui::app::typing_the_cost_command_reports_rather_than_prompting`
-`verified-by: bravebot_tui::app::cost_asked_mid_turn_counts_what_the_running_turn_has_spent`
+`verified-by: bravebot_tui::state::tests::what_each_turn_spent_is_reported_turn_by_turn`
+`verified-by: bravebot_tui::state::tests::each_turn_is_reported_as_a_share_of_the_session`
+`verified-by: bravebot_tui::state::tests::what_was_spent_before_the_first_turn_is_not_reported_as_a_turn`
+`verified-by: bravebot_tui::state::tests::a_total_with_no_breakdown_does_not_read_as_a_session_that_spent_nothing`
+`verified-by: bravebot_tui::state::tests::a_session_that_has_spent_nothing_says_so`
+`verified-by: bravebot_tui::app::tests::commands_words::typing_the_cost_command_reports_rather_than_prompting`
+`verified-by: bravebot_tui::app::tests::sessions_records::cost_asked_mid_turn_counts_what_the_running_turn_has_spent`
 
 <a id="SESSION-28"></a>
 ### SESSION-28: a second front end reads and writes the same store, and adds only the question of which projects exist
@@ -1622,15 +1702,15 @@ into a conversation it was not started in.
 `verified-by: bravebot_session::sessions::branching_before_anything_is_written_refuses_and_stays_put`
 `verified-by: bravebot_session::sessions::branching_where_records_cannot_be_written_refuses_and_writes_no_copy`
 `verified-by: bravebot_session::sessions::branching_a_manifest_run_is_refused`
-`verified-by: bravebot_tui::app::branching_a_session_moves_onto_the_copy_and_leaves_the_original`
-`verified-by: bravebot_tui::app::branching_a_session_with_no_turn_says_so_and_stays_put`
-`verified-by: bravebot_tui::app::the_branch_command_waits_for_the_turn_in_flight`
-`verified-by: bravebot_tui::app::branching_a_session_with_a_goal_takes_the_goal_off`
-`verified-by: bravebot_tui::app::branching_a_session_with_a_watch_ends_it_and_says_so`
-`verified-by: bravebot_tui::app::a_branch_keeps_what_the_record_holds_and_forgets_the_rest`
-`verified-by: bravebot_tui::app::branching_is_refused_while_the_session_keeps_a_checkout`
-`verified-by: bravebot_tui::app::the_branch_command_carries_its_name`
-`verified-by: bravebot_tui::app::a_prompt_containing_the_branch_command_is_still_a_prompt`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::branching_a_session_moves_onto_the_copy_and_leaves_the_original`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::branching_a_session_with_no_turn_says_so_and_stays_put`
+`verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::the_branch_command_waits_for_the_turn_in_flight`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::branching_a_session_with_a_goal_takes_the_goal_off`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::branching_a_session_with_a_watch_ends_it_and_says_so`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_branch_keeps_what_the_record_holds_and_forgets_the_rest`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::branching_is_refused_while_the_session_keeps_a_checkout`
+`verified-by: bravebot_tui::app::tests::commands_words::the_branch_command_carries_its_name`
+`verified-by: bravebot_tui::app::tests::commands_words::a_prompt_containing_the_branch_command_is_still_a_prompt`
 
 <a id="SESSION-32"></a>
 ### SESSION-32: another program's session is copied as words to read, and never as a request
@@ -1816,14 +1896,14 @@ stay behind because they were given for work that the brief describes only in wo
 
 `verified-by: bravebot_agent::aside::a_handoff_asks_for_a_brief_for_the_goal_over_the_exchange`
 `verified-by: bravebot_agent::aside::the_handed_off_prompt_holds_the_brief_the_notice_and_the_goal_in_that_order`
-`verified-by: bravebot_tui::app::the_handoff_command_carries_its_goal_and_is_not_sent_as_a_prompt`
-`verified-by: bravebot_tui::app::enter_on_a_proposed_brief_starts_a_session_from_the_edited_text`
-`verified-by: bravebot_tui::app::a_prompt_typed_after_the_brief_was_wiped_out_is_sent_as_a_prompt`
-`verified-by: bravebot_tui::app::a_brief_over_a_typed_line_keeps_the_line_and_the_new_session_sends_the_brief`
-`verified-by: bravebot_tui::app::a_handoff_with_no_goal_or_no_ended_turn_is_refused_with_a_line_saying_why`
-`verified-by: bravebot_tui::app::a_brief_from_an_exchange_that_met_something_untrusted_is_not_offered`
-`verified-by: bravebot_tui::app::a_brief_the_planner_could_have_held_is_offered_and_a_failed_request_offers_nothing`
-`verified-by: bravebot_tui::app::a_handoff_links_the_new_record_to_the_session_it_came_from_and_a_clear_does_not`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::the_handoff_command_carries_its_goal_and_is_not_sent_as_a_prompt`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::enter_on_a_proposed_brief_starts_a_session_from_the_edited_text`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_prompt_typed_after_the_brief_was_wiped_out_is_sent_as_a_prompt`
+`verified-by: bravebot_tui::app::tests::remainder::a_brief_over_a_typed_line_keeps_the_line_and_the_new_session_sends_the_brief`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_handoff_with_no_goal_or_no_ended_turn_is_refused_with_a_line_saying_why`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_brief_from_an_exchange_that_met_something_untrusted_is_not_offered`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_brief_the_planner_could_have_held_is_offered_and_a_failed_request_offers_nothing`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_handoff_links_the_new_record_to_the_session_it_came_from_and_a_clear_does_not`
 `verified-by: bravebot_session::sessions::the_list_carries_the_session_a_handoff_came_from_and_only_where_it_is_an_id`
 `verified-by: bravebot_session::sessions::a_handed_off_session_keeps_its_source_across_a_resume`
 `verified-by: bravebot_tui::render::sessions_screen::the_details_give_the_id_size_agent_links_and_where_it_was_handed_off_from`
@@ -1836,11 +1916,11 @@ stay behind because they were given for work that the brief describes only in wo
 `verified-by: bravebot_agent::aside::a_handoff_is_refused_without_a_goal_an_ended_turn_or_a_record`
 `verified-by: bravebot_ui_bridge::handoff::a_brief_is_offered_only_where_the_exchange_kept_it`
 `verified-by: bravebot_agent::turn::a_handoff_brief_past_four_thousand_characters_is_cut_to_four_thousand`
-`verified-by: bravebot_tui::app::the_brief_is_sent_as_a_line_the_person_typed_and_is_recalled_as_one`
-`verified-by: bravebot_tui::app::the_record_a_handoff_came_from_is_untouched_by_the_new_one_and_still_resumes`
-`verified-by: bravebot_tui::app::a_handoff_through_held_clear_carries_only_the_brief`
-`verified-by: bravebot_tui::app::a_handoff_through_held_clear_leaves_the_source_record_as_it_was`
-`verified-by: bravebot_tui::app::a_handoff_through_held_clear_carries_no_standing_rule`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::the_brief_is_sent_as_a_line_the_person_typed_and_is_recalled_as_one`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::the_record_a_handoff_came_from_is_untouched_by_the_new_one_and_still_resumes`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_handoff_through_held_clear_carries_only_the_brief`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_handoff_through_held_clear_leaves_the_source_record_as_it_was`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_handoff_through_held_clear_carries_no_standing_rule`
 `verified-by: bravebot_ui_bridge::permission_mode::a_chat_opened_from_a_handoff_holds_none_of_the_source_chats_vouched_commands_or_trust`
 `verified-by: bravebot_ui_bridge::bridge::a_chat_opened_from_a_handoff_starts_with_an_empty_quarantine`
 `verified-by: bravebot_ui_bridge::handing_off::a_chat_started_from_a_handoff_carries_only_the_brief_and_leaves_the_source_record_alone`
@@ -1922,11 +2002,25 @@ stay behind because they were given for work that the brief describes only in wo
   recorded path is a folder the bot may run in without a `/cd`, and a continued conversation there
   takes its map from its record, as any resume does.
 
-  Closing it means recording the project root's identity, as [TRUST-23](trust-map.md#TRUST-23)
-  records it for a remembered answer (when the directory was made and its number on the volume), and
-  restoring the map, the vouched commands and the `/add-dir` directories only where it matches. A
-  move or rename on one volume would keep them; a copy, a restore from backup or a re-clone of the
-  same project would be asked again.
+  A resume reopens a directory added with `/add-dir` only where its name leads to the directory
+  the record holds by device and inode. A name moved aside and replaced by a link to another
+  directory is reported, gets no row, no writable root and no keep-out, and keeps no trust rule
+  ([TRUST-9](trust-map.md#TRUST-9), [SANDBOX-18](sandboxing.md#SANDBOX-18)). The interval between
+  that check and the sandbox opening the row remains, as it does for any row. A rule recorded for
+  an added directory is withdrawn by a check separate from the reopen, so a name relinked between
+  the two can keep a rule for a directory that was then refused. Nothing opens that path without
+  `/add-dir`, which asks. A record that holds no identity for an added directory restores it on no
+  Unix platform. Where no identity is read, as on Windows, nothing is stored and an added
+  directory comes back by its path as a directory and not a link, with the trust rules beneath it,
+  whatever the name leads to. This is a known cost there. The desktop holds each folder's identity
+  from when it was opened, added or restored, and its save writes that held identity.
+
+  The project root, the trust map and the vouched commands are restored under whatever stands at
+  the recorded path. Closing that means recording the project root's identity, as
+  [TRUST-23](trust-map.md#TRUST-23) records it for a remembered answer (when the directory was
+  made and its number on the volume), and restoring the map and the vouched commands only where it
+  matches. A move or rename on one volume would keep them; a copy, a restore from backup or a
+  re-clone of the same project would be asked again.
 
 - **A record grows with what its turns wrote over.** Every rewind point carries a copy of the
   conversation and the bytes the turn overwrote, and the whole record is rewritten after every
@@ -1974,9 +2068,10 @@ stay behind because they were given for work that the brief describes only in wo
   [backends.md](backends.md) carries out of a reply that states one. The record keeps it as a total
   for the session, in the split, and not for each turn, so the breakdown cannot say which turn missed
   the cache and none of the figures can be read as a bill. A service that states no cache figure
-  reads the same as one that missed. The status panel does not read the totals back, because a
-  resumed session would then report a cache it never used here; it shows the turn that just ran,
-  where the figures are a measurement rather than a history.
+  leaves no cache block in the record, and one that stated a miss leaves a block of zeros, so
+  `bravebot stats` tells the two apart ([CLI-37](cli.md#CLI-37)). The status panel does not read
+  the totals back, because a resumed session would then report a cache it never used here; it shows
+  the turn that just ran, where the figures are a measurement rather than a history.
 
 - **An imported session is read and not continued from.** Its words are drawn on a resume and are
   not in any request, so a prompt that refers back to the old session is answered by a model that
@@ -2096,15 +2191,15 @@ as data.
 `verified-by: bravebot_session::sessions::a_whole_record_save_writes_the_notes_the_handle_holds`
 `verified-by: bravebot_session::sessions::a_fork_carries_the_notes`
 `verified-by: bravebot_session::sessions::a_record_from_before_notes_reads_as_having_none`
-`verified-by: bravebot_tui::app::the_note_command_carries_the_whole_note`
+`verified-by: bravebot_tui::app::tests::sessions_records::the_note_command_carries_the_whole_note`
 `verified-by: bravebot_ui_bridge::bridge::a_desktop_note_is_kept_on_the_record_and_not_in_the_conversation`
 `verified-by: bravebot_ui_bridge::bridge::an_empty_desktop_note_records_nothing`
 `verified-by: bravebot_ui_bridge::bridge::a_desktop_note_is_refused_while_a_turn_runs_and_before_the_first`
-`verified-by: bravebot_tui::app::a_prompt_containing_the_note_command_is_still_a_prompt`
-`verified-by: bravebot_tui::app::a_note_typed_mid_turn_is_recorded_on_that_turn_and_given_to_no_one`
-`verified-by: bravebot_tui::app::a_note_with_no_text_mid_turn_records_nothing`
-`verified-by: bravebot_tui::app::a_note_typed_at_an_idle_prompt_is_recorded_on_the_last_finished_turn`
-`verified-by: bravebot_tui::app::a_note_with_no_text_lists_the_notes_the_session_holds`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_prompt_containing_the_note_command_is_still_a_prompt`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_note_typed_mid_turn_is_recorded_on_that_turn_and_given_to_no_one`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_note_with_no_text_mid_turn_records_nothing`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_note_typed_at_an_idle_prompt_is_recorded_on_the_last_finished_turn`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_note_with_no_text_lists_the_notes_the_session_holds`
 `verified-by: bravebot_session::sessions::a_note_where_no_record_can_be_written_says_it_reached_none`
 `verified-by: by-construction (the session-review skill reads a record's notes into a file beside the copy of the record, names that file to the analyzer and verifier prompts, and writes the number of notes shown into the marker; make check-scripts runs agents/skills/session-review/selftest.py, whose test_a_session_is_reviewed_once_for_its_notes_and_again_only_when_a_new_one_is_added pins that a session whose notes were all considered is not offered again, that a new note offers it again for the new note alone, and that a session with notes and no problems still gets its marker; test_a_session_with_a_new_note_and_no_summary_is_left_undecided_for_the_next_run pins that a session with a new note and an empty summary is undecided while one with no new note is not)`
 
@@ -2157,7 +2252,7 @@ from fetched bytes ([TRUST-4](trust-map.md#TRUST-4)), after which the file reads
 `verified-by: bravebot_session::sessions::deleting_a_session_removes_its_lock_unless_a_process_holds_it`
 `verified-by: bravebot_session::retention::a_lock_with_no_record_goes_by_its_own_age_and_a_held_one_stays`
 `verified-by: bravebot_tui::sessions_screen_tests::a_task_another_terminal_has_open_is_refused_and_the_sessions_screen_stays`
-`verified-by: bravebot_tui::app::a_resume_of_a_record_another_process_holds_restores_nothing`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_resume_of_a_record_another_process_holds_restores_nothing`
 `verified-by: bravebot_ui_bridge::attaching::a_record_another_window_holds_is_not_opened`
 `verified-by: bravebot_ui_bridge::attaching::a_session_opened_again_waits_for_what_is_still_writing_its_record`
 `verified-by: bravebot_tui::sessions::resume_refuses_a_record_another_process_holds`
@@ -2193,7 +2288,7 @@ its own that a rewind, a delete or a fork would leave out of date.
 
 `verified-by: bravebot_session::sessions::the_turns_addressed_to_a_definition_for_one_turn_are_listed_and_a_forks_copies_are_not`
 `verified-by: bravebot_ui_bridge::addressing::the_turns_addressed_to_a_definition_for_one_turn_are_listed_with_their_reply`
-`verified-by: bravebot_tui::app::a_session_opened_under_a_definition_notes_the_turns_addressed_to_it_elsewhere`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_session_opened_under_a_definition_notes_the_turns_addressed_to_it_elsewhere`
 `verified-by: bravebot_agent::turn::the_record_keeps_which_definition_each_prompt_was_addressed_to`
 
 <a id="SESSION-40"></a>

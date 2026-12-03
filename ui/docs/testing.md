@@ -59,6 +59,16 @@ matter:
   refused as busy and the draft stays in the box; and closing the window leaves the session and its
   turn running. No paid inference. Not run in CI yet. See
   [desktop prototype mode](../../docs/design/mobile/desktop-prototype.md).
+- `pnpm run drive:prototype-phones`: the desktop as a client of `bravebot-host` listening on
+  loopback, with the command-line phone paired through the host's input and watching the desktop's
+  session. The trust question and a fetch each show a box for the phone, unticked; the script ticks
+  it, answers yes and reads off the phone that it was not stopped. A second fetch answered yes with
+  the box left unticked stops the phone, which the script reads off the phone. The phone is then
+  approved again on the host, ticked on a third fetch and revoked while that question waits, and its
+  row stays, unticked and disabled. In a second session a new phone is ticked on a fetch and
+  revoked, and another phone paired under the same name joins: its box is unticked and the yes stops
+  it. Pictures of the questions are kept in light and dark. No paid
+  inference. Not run in CI yet.
 - After building, `node scripts/drive-agent-settings.mjs`: 0.9 settings, hook forms and
   conflicts, watch controls, approval evidence, background cancellation, context/failure
   states, focus restoration and narrow layouts. Uses deterministic IPC fixtures.
@@ -141,6 +151,9 @@ matter:
 - After building, `node scripts/drive-turn-details.mjs`: notices, completed-turn usage,
   live and unavailable audits, background delivery, disclosure persistence, cancellation,
   focus restoration and the narrow context drawer, using an isolated profile and synthetic events.
+- After building, `node scripts/drive-agents.mjs`: the Agents list with a finished agent's note
+  under its task and none under a working one's (VIEW-36, GROUND-3), saved in light and dark to
+  `/tmp/bravebot-ui`, using an isolated profile and synthetic events.
 - `cargo test --all` and `cargo clippy --all-targets --all-features -- -D warnings`: bridge
   and secure-file helper gates, including deterministic parent-directory replacement attacks.
 - After building, `node scripts/drive-ux-acceptance.mjs`, `node scripts/drive-bot-history.mjs`,
@@ -162,7 +175,7 @@ matter:
   refused at send, and a bot's own conversation reading and listing the bot's home folder and
   refusing a name from the project. Disposable `HOME` and profile; screenshots of the
   list in light and dark. The rules themselves are the terminal's, pinned in `crates/mentions`, and
-  the bridge's `mentions.offer`, `mentions.named` and `turn.send` refusals in
+  the bridge's `mentions.offer`, `mentions.take`, `mentions.named` and `turn.send` refusals in
   `crates/ui-bridge/tests/mentions.rs`.
 - After building, `node scripts/drive-bot-summon.mjs` (`npm run drive:bot-summon`): a bot picked
   from the `@` list answering one message in a project's chat and one in another bot's
@@ -215,7 +228,7 @@ at, that a control keeps keyboard focus through an animation.
 | `pnpm run drive:crash-reports` | The crash reports notice and switch ([CRASH-11](../../docs/specs/crash-reports.md#CRASH-11), [CRASH-12](../../docs/specs/crash-reports.md#CRASH-12)), on a bridge built with a submission address, which `build-bridge.sh` leaves out of its check builds: the first launch that is reporting says so once under the welcome with a More toggle, a second launch and a launch the terminal already told say nothing, the switch in Settings ▸ General ▸ Privacy writes `crashReports` into the person's own file and keeps the other keys, and `BRAVEBOT_CRASH_REPORTS=0` shows it off and locked with the variable's name, writes nothing and records no notice. Screenshots in light and dark in `$TMPDIR/bravebot-crash-reports`. Run `pnpm run build` afterwards to put back the bridge a development build uses |
 | `pnpm run drive:language-server` | Starting a language server from the window, that it is kept for the conversation, and that it ends with the app |
 | `pnpm run drive:exposure` | Answering a read that would expose a credential, and that the value is never drawn |
-| `pnpm run drive:shown` | That no decision card takes an approval before the rows it rests on have been on screen: every kind drawn too tall for a 900x560 window, shut until scrolled through, shut again on a change of width, deaf to a press while shut, and a refusal taken at once; and that rows swept through under the file-drop overlay count for nothing until the drag ends. Screenshots of a card waiting and read, light and dark |
+| `pnpm run drive:shown` | That no decision card takes an approval before the rows it rests on have been on screen: every kind drawn too tall for a 900x560 window, come to with no smooth scroll and without the transcript passing across it, shut until scrolled through, shut again on a change of width, deaf to a press while shut, and a refusal taken at once; and that rows swept through under the file-drop overlay count for nothing until the drag ends. Screenshots of a card waiting and read, light and dark |
 | `pnpm run drive:rules` | Permission rules from settings files: what is refused, what is not asked, and what is reported as not in force |
 | `pnpm run drive:rule-check` | Which rule decides a call, asked in the Permissions panel: the decision, rule, file, reason and a checkout rule not in force |
 | `pnpm run drive:permission-mode` | The composer's permission mode: accepting edits, plan mode, a change while a turn runs, and the menu shortcut |
@@ -295,7 +308,8 @@ launch through `scripts/drive-support.mjs`, whose `launch` and `launchLive` use 
 `drive-support.mjs` also exports the selectors the drivers share: the composer's text box
 (`COMPOSER_INPUT`, `COMPOSER_IDLE`, and its accessible name `COMPOSER_NAME`), its send button
 (`COMPOSER_SEND`), the left column's tabs (`SIDEBAR_TAB`), an agent reply in the transcript
-(`ASSISTANT_BUBBLE`), a bot row's open button (`BOT_OPEN_BUTTON`), the greeting on a bot's page
+(`ASSISTANT_BUBBLE`), a prompt from the person (`USER_BUBBLE`), a bot row's open button
+(`BOT_OPEN_BUTTON`), the greeting on a bot's page
 (`BOT_GREETING`), the yes on a trust question (`TRUST_APPROVE`), and the answering buttons of a
 question in a `.confirm-actions` row (`CONFIRM_BUTTON`, `APPROVE_BUTTON` and `REJECT_BUTTON`). A markup change to any of them
 is made there and in the test that pins them to the renderer.
@@ -303,6 +317,23 @@ is made there and in the test that pins them to the renderer.
 It also exports the steps that open the first session: `openFirstSession(app, page, { settle })` skips the
 run when the profile has no session, clicks the first one and answers its trust question, and
 `sessionsOrSkip` and `approveTrustIfAsked` are its two halves for a driver that opens sessions another way.
+
+The drivers that hold a model reply while they act (`drive-aside`, `drive-aside-staged` and
+`drive-manifest`) take `heldTurns()` from it, which returns `{ hold, release, waiting }`, and poll with
+`untilIn(page, tries)`, which returns `until(check, what, tries)`: a check every 50 ms, failing with
+`what` after `tries` checks (200 unless the driver passes its own).
+
+It exports the file drop and paste steps the drop, paste, `/btw` and `/manifest` drivers share:
+`dragFiles(page, files, { selector, drop })` drives a trusted drag of files over the composer's text
+box, or over `selector`, and lets go unless `drop` is false; `cancelDrag(page, files)` ends a drag
+left open that way; `picture(app, size, colour, noise)` draws a PNG in the main process;
+`copyImage(app, png, text)` puts it on the clipboard; and `menuPaste(app)` runs the Edit menu's Paste.
+`drive-drop`, `drive-manifest-drop`, `drive-aside-staged`, `drive-paste` and `drive-shown` take the drag
+from it, and all of them but `drive-shown` also take their pictures.
+
+`settleAnimations(page)` waits two animation frames and then every finite animation of the document and of each
+shadow root, so a screenshot taken after it does not catch a control mid-fade; the `drive-crash-reports` and
+`drive-language` drivers call it before each capture.
 
 Of those, **`drive-run`, `drive-ask` and `drive-markdown` send live model turns** against the
 real profile (and so does `drive-turn`), which spends credits from whatever backend is configured.
@@ -345,17 +376,17 @@ profile, it prints the failed check, closes the app and exits non-zero before it
 
 These pass `--user-data-dir` with a temporary profile, so the app's own state is isolated:
 
-`drive-about`, `drive-agent-settings`, `drive-at-mentions`, `drive-background-sessions`, `drive-bot-history`, `drive-bot-memory`,
+`drive-about`, `drive-agent-settings`, `drive-agents`, `drive-at-mentions`, `drive-background-sessions`, `drive-bot-history`, `drive-bot-memory`,
 `drive-bot-summon`, `drive-bot-turn`, `drive-bots`, `drive-close-chat`, `drive-connectors`,
 `drive-conversation-workflow`, `drive-exposure`, `drive-fetch`, `drive-language`, `drive-language-server`,
 `drive-manual-walkthrough`, `drive-mcp`, `drive-menu`, `drive-models`, `drive-models-live`, `drive-note-changelog-awake`,
-`drive-permission-mode`, `drive-remembered-trust`, `drive-rewind`, `drive-rule-check`, `drive-rules`, `drive-sandbox-mode`,
+`drive-permission-mode`, `drive-plugins`, `drive-remembered-trust`, `drive-rewind`, `drive-rule-check`, `drive-rules`, `drive-sandbox-mode`,
 `drive-secure-files`, `drive-session-list`, `drive-spend-limit`, `drive-shown`, `drive-turn-details`,
 `drive-ux-acceptance`, `drive-vetting`, `drive-visual`, `drive-window-lifecycle` and `drive-perf`.
 
 `drive-at-mentions`, `drive-connectors`, `drive-drop`, `drive-exposure`, `drive-fetch`,
 `drive-language-server`, `drive-manual-walkthrough`, `drive-mcp`, `drive-menu`, `drive-note-changelog-awake`, `drive-paste`,
-`drive-permission-mode`, `drive-remembered-trust`, `drive-rewind`, `drive-rule-check`, `drive-rules`, `drive-sandbox-mode`, `drive-spend-limit` and `drive-vetting`
+`drive-permission-mode`, `drive-plugins`, `drive-remembered-trust`, `drive-rewind`, `drive-rule-check`, `drive-rules`, `drive-sandbox-mode`, `drive-spend-limit` and `drive-vetting`
 launch through `scripts/drive-world.mjs`, whose `launchWorld` always passes `--user-data-dir`, with
 the temporary profile its caller made. `drive-manual-walkthrough`, `drive-note-changelog-awake`, `drive-remembered-trust`,
 `drive-rewind` and `drive-vetting` keep their own fixtures and take from it the launch, the
@@ -374,7 +405,23 @@ removes it and the file its confined program tries to plant there when it ends. 
 never opens a window: it spawns the bridge on its own with a temporary `HOME`. When you write a new driver, build
 its temporary root with `makeWorld`, start its model service with `startModelService`, launch with
 `launchWorld` and open its project with `openProject`, all from `scripts/drive-world.mjs`, and mock or
-isolate whatever else the bridge would reach.
+isolate whatever else the bridge would reach. A driver that has to seed the store through the real
+bridge before the app starts takes `bridge(world.env)` from the same file.
+
+`drive-agents`, `drive-answer-note`, `drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
+`drive-session-list`, `drive-shown`, `drive-turn-details`, `drive-unconfined-run`,
+`drive-ux-acceptance`, `drive-visual` and `drive-window-lifecycle` replace the bridge and launch
+through `scripts/drive-mock.mjs`. `launchMocked({ profile, env, args, x11, timeout, viewport })` always
+passes `--disable-renderer-backgrounding`, `--disable-background-timer-throttling` and
+`--user-data-dir`, sets the window's default wait (10 s unless `timeout` says otherwise) and returns
+`{ app, page, errors }`, where `errors` collects the page's errors and each is also printed as
+`RENDERER <message>`. `args` adds flags (`drive-shown` adds `--disable-backgrounding-occluded-windows`),
+`x11` adds `--ozone-platform=x11` on Linux, and `env` is added to the variables the driver runs with.
+`mockedSessionOpen({ said, todos, turns, tokens, model })` is the `session.open` answer the mocked
+bridges of `drive-background-sessions`, `drive-close-chat`, `drive-session-list`, `drive-perf`,
+`drive-shown` and `drive-visual` send: the driver passes it into its `app.evaluate` call as data and
+the handler there adds the session and the stored row, so a field the renderer starts to read is added
+in one place. A new driver with a mocked bridge launches through `launchMocked`.
 
 ### The visual gallery
 
@@ -391,7 +438,8 @@ unset, as `<scene>-light.png` and `<scene>-dark.png`. The scenes are numbered, a
 markdown, tables and code, a running turn with tool calls, each decision card (trusted and
 untrusted), a command's output and the vouch question, a series of questions, a finished and a
 failed turn, the inspector's file tree, the model and export menus, the find bar, Permissions,
-File watches, Appearance, About, Agent settings, Bots, the queue with attachments, and the
+File watches, Appearance, About, Agent settings, Bots, Token Spend Across Chats (by model, at both
+window sizes), the queue with attachments, and the
 minimum-size window (900×560; the others use 1440×900).
 
 Two things make it more than a folder of images:

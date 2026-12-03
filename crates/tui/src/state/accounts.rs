@@ -412,7 +412,7 @@ impl Session {
     /// Tokens the session has spent, the figure `/cost` opens with: what earlier turns were charged
     /// and what the turn in flight has spent so far.
     pub fn spent_tokens(&self) -> u64 {
-        self.tokens + self.running_tokens()
+        self.tokens.saturating_add(self.running_tokens())
     }
 
     /// Put what each turn has spent in the transcript.

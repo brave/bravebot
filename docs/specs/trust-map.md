@@ -17,6 +17,7 @@ governs:
   - crates/agent/src/workspace/resolve.rs
   - crates/agent/src/workspace/volume.rs
   - crates/agent/src/rewind.rs
+  - crates/agent/src/hunks.rs
   - crates/agent/src/scratch.rs
   - crates/agent/src/trusted.rs
   - crates/cli/src/main.rs
@@ -53,14 +54,14 @@ governs:
   - crates/core/src/permissions.rs
   - crates/agent/test-support/aliases.rs
 key_step_allowed:
-  - crates/core/src/trust.rs::fold_case to_uppercase: a key is folded to upper case and then to lower, so two spellings a volume that folds case opens as one file are one key, and only a map told the volume folds compares them so (TRUST-2, Case)
+  - crates/core/src/trust.rs::fold_case to_uppercase: a key is folded to upper case and then to lower, so two spellings a volume that folds case opens as one file are one key, and only a map told the directory folds compares them so (TRUST-2, Case)
   - crates/core/src/trust.rs::fold_case to_lowercase: the second half of that fold, taken after upper case so a letter whose lower case is itself still meets the letter the volume folds it to (TRUST-2, Case)
-  - crates/core/src/trust.rs::fold_simple to_uppercase: a key is folded one letter to one letter, so a trust compares two names as one only where every volume that folds case does, and `claß.md` stays apart from `class.md` (TRUST-2, Case)
+  - crates/core/src/trust.rs::fold_simple to_uppercase: a key is folded one letter to one letter, so a trust compares two names as one only where this fold joins them, which is every pair NTFS joins and also pairs NTFS holds apart (a Known cost, below), and `claß.md` stays apart from `class.md` (TRUST-2, Case)
   - crates/core/src/trust.rs::fold_simple to_lowercase: the second half of that fold, taken after upper case for the reason `fold_case` is (TRUST-2, Case)
   - crates/core/src/trust.rs::canonical_form fold_case x2: a key is folded before its form is taken, again only where the volume folds case (TRUST-2, Case)
   - crates/core/src/trust.rs::canonical_form decompose x2: a name is compared in the form every canonically equivalent spelling shares, which joins the NFC and NFD spellings of a name for a refusal and a writer on purpose and never for a trust (TRUST-2, Normalization)
-  - crates/core/src/permissions.rs::key_of fold: a rule and a path are compared in one case only where the volume folds case, which joins two spellings that volume opens as one file (TRUST-2, Case)
-  - crates/core/src/permissions.rs::fold fold_simple: a rule and a path are folded a segment at a time, one letter to one letter, so the separators and the anchor are left as they were and a grant about `claß.md` stays apart from `class.md` (TRUST-2, Case)
+  - crates/core/src/permissions.rs::key_of fold: a rule and a path are compared in one case only where the directory a segment is looked up in folds case, which joins two spellings that directory opens as one file and, for a grant, spellings NTFS holds apart (the Known cost of a trust that reaches names NTFS holds apart) (TRUST-2, Case)
+  - crates/core/src/permissions.rs::fold fold_simple: a rule and a path are folded a segment at a time, one letter to one letter, so the separators and the anchor are left as they were and a grant about `claß.md` stays apart from `class.md`; the fold is the one a trust is read by, so a grant reaches the same pairs NTFS holds apart (TRUST-2, Case)
   - crates/core/src/permissions.rs::drive_in_upper_case make_ascii_uppercase: a drive letter is one drive in either case on a host that separates with a backslash, and a directory called `d:` elsewhere is left as written (TRUST-2, Drive letter row)
 guards:
   - symbol: TrustStore::trust
@@ -125,33 +126,42 @@ consulted when a file is read rather than when the rule is written. A file that 
 trusted directory afterwards is therefore read as trusted, whoever put it there.
 
 **Case.** Whether two spellings that differ only in case are one path is a fact about the volume
-the working directory is on, so it is asked of the volume and not read from the operating system.
-The front end that makes the map asks by looking the working directory's own name up in the other
-case (the nearest directory above it with a letter in its name, on the same volume) and comparing
-which file each spelling names. On Linux it first reads the casefold flag of the working directory
-itself, because ext4 and f2fs fold case per directory: a working directory with the flag set folds
-the names inside it whatever its parent does, and a working directory without it does not fold them
-even where the directory its own name is looked up in does. No file is created and no name inside
-the tree is read. Where they
-name one file, `src/fetched.json` and `SRC/fetched.json` are one path and a rule about either
+the name is on and, on a filesystem that folds per directory, about the directory the name is looked
+up in. It is asked of the filesystem and not read from the operating system. Each segment of a key
+is compared under the answer for the directory that segment is looked up in (the key up to that
+segment, spelled as the key spells it), so a working directory that keeps case can hold a
+subdirectory that folds, and the reverse. The front end that makes the map asks for a directory by
+looking its own name up in the other case (the nearest directory above it with a letter in its name,
+on the same volume) and comparing which file each spelling names. On Linux it first reads the
+casefold flag of the directory itself, because ext4 and f2fs fold case per directory: a directory
+with the flag set folds the names inside it whatever its parent does, and a directory without it
+does not fold them even where the directory its own name is looked up in does. No file is created
+and no name inside the tree is read. A directory with no flag to read, as on APFS and NTFS, takes
+the answer of its volume, and a directory on another volume than the working directory, such as a
+mount point below it or a directory added with `/add-dir`, is asked for itself. Where the host gives
+no volume id, as on Windows, every directory is asked for itself and no answer is shared. The map
+asks only where a rule's segment and a path's segment differ by case alone, and a lookup that finds a
+directory missing takes the answer of the nearest directory above it that exists. Where
+they name one file, `src/fetched.json` and `SRC/fetched.json` are one path and a rule about either
 decides both, in both polarities. Where they name different files, or the lookup misses, the map
-compares bytes, and a rule about `Docs` decides nothing about `docs`. Where the volume cannot be
-asked (an error, a mount point, a name with no letter anywhere on the path, a host with no way of
-telling files apart), the map reads the volume as one that might fold, for what withholds trust and
-not for what grants it. A distrust, an undecided boundary, the writer reservation ([TRUST-4](#TRUST-4))
-and the record of an untrusted memory compare under the full fold and reach both spellings, since
+compares bytes for that segment, and a rule about `Docs` decides nothing about `docs`. Where a
+directory cannot be asked (an error, a mount point, a name with no letter anywhere on the path, a
+host with no way of telling files apart), the map reads that directory as one that might fold, for
+what withholds trust and not for what grants it. A distrust, an undecided boundary, the writer
+reservation ([TRUST-4](#TRUST-4)) and the record of an untrusted memory compare under the full fold
+where a directory cannot be asked and reach both spellings, since
 a miss reads a refused file as trusted under another case and a hit costs a question. A trust
-compares bytes, so a map that could not ask has never made trust cover a path it was not written
+compares bytes there, so a map that could not ask has never made trust cover a path it was not written
 about. The settings file `--settings` names is held as a protected path, which only refuses, so it is
-compared under the full fold where the volume could not be asked and a write under another case of its
+compared under the full fold where a directory could not be asked and a write under another case of its
 name is protected. A map made without the answer compares bytes throughout, and a map moved to another
-directory takes that directory's answer, including that it could not be asked. Folding takes each letter to upper case and then to lower case, since APFS opens `ſrc`
-as `src` and `ſ` is its own lower case. A letter whose upper or lower case is more than one
+directory takes the answers for that directory and the ones below it, including that they could not be asked. Folding takes each letter to upper case and then to lower case, since APFS opens `ſrc`
+as `src` and `ſ` is its own lower case. NTFS does not open `ſ`, `ı` or the Kelvin sign as an ASCII letter, so on NTFS a trust, which is compared by the one-letter fold below, reaches names the volume holds apart from the name it was written about. That is accepted and recorded under Known costs ("A trust reaches names NTFS holds apart from the name it was written about"), together with what was measured. A letter whose upper or lower case is more than one
 character, such as `ß` (`SS`), is the one place volumes differ: APFS opens `class.md` as `claß.md`
 and NTFS holds them apart. The map is not told which, and the volume cannot be asked without
 creating a file, so a distrust and an undecided boundary compare under the full fold and reach both
 spellings, and a trust compares under a fold that leaves such a letter as it is and reaches only
-the spellings every volume that folds case joins (`claß.md` and `CLAß.md`, `claẞ.md`). A trust of
+spellings that fold joins (`claß.md` and `CLAß.md`, `claẞ.md`). A trust of
 `claß.md` leaves `class.md` undecided. Where two rules differ only in case on a volume that folds,
 the weaker decides every spelling, whichever sorts first and whichever was written last: untrusted
 over undecided, and undecided over trusted. A decision about one spelling replaces the rule about
@@ -188,8 +198,8 @@ deny-rule cell that is not covered, is a defect. A change that fixes a spelling 
 a spelling with no row gets one in the same commit as its test.
 
 The rows a volume can make without a person opening another directory are `ALIASES` in
-`crates/agent/test-support/aliases.rs`. Seven tests ask the six consumers about every row (the
-deny rule is asked in `turn.rs` and in `file_preview.rs`, the others once, in `workspace.rs`), skip
+`crates/agent/test-support/aliases.rs`. Eight tests ask the seven consumers about every row (the
+deny rule is asked in `turn.rs` and in `file_preview.rs`, the redirection in `turn.rs`, the others once, in `workspace.rs`), skip
 a row the volume holds apart, and fail on a row listed as unhandled once it is handled. The fifth
 consumer is the lookup of a program bravebot starts itself ([SANDBOX-30](sandboxing.md#SANDBOX-30)), which is asked
 of the rows that spell a directory another way and leaves out an entry under every spelling of a
@@ -206,19 +216,25 @@ and resolves a file with `canonicalize` before it compares it with the directori
 which is what resolves those spellings on Windows, and no test has run that on a Windows host. A value
 that is not text is judged as the bytes it is, which a test of each start pins.
 
+A `run` redirection is asked every row by a seventh consumer, `RedirectionTrust`: after a line wrote
+through `>` or `>>` under one name of a row, from output nobody vouched for, the file reads back as
+untrusted under the other name too.
+
 | Alias | Example | Map and writer reservation | Deny rules | Pinned by, or tracked in |
 |---|---|---|---|---|
 | `.` segment | `src/./a.md` for `src/a.md` | one rule | covered | `bravebot_agent::workspace::a_second_spelling_of_a_distrusted_file_is_read_as_untrusted` |
 | Doubled or trailing separator | `src//a.md`, a rule about `src/` | one rule | covered | `bravebot_core::trust::equivalent_path_spellings_are_the_same_rule` |
-| `..`, `~` and absolute spellings | `src/../a.md`, `~/n/a.md`, `/work/src/a.md` | refused unless a directory a person opened holds the file, then one rule under that directory's name (TRUST-10, TRUST-18) | covered | `bravebot_agent::workspace::a_leading_tilde_and_the_home_it_stands_for_give_the_same_trust_key` |
+| `..`, `~` and absolute spellings | `src/../a.md`, `~/n/a.md`, `/work/src/a.md` | refused unless a directory a person opened holds the file, then one rule under that directory's name (TRUST-10, TRUST-18); a `run` redirection is not refused, and is recorded under the key of the spelling and under each name `Workspace::names_reached` gives: the spelling with each `..` taken out, where no link is on the way, and the place the path lands | covered | `bravebot_agent::workspace::a_leading_tilde_and_the_home_it_stands_for_give_the_same_trust_key`, `bravebot_agent::tools::tests::arguments::a_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted`, `bravebot_agent::tools::tests::arguments::an_absolute_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted`, `bravebot_agent::tools::tests::arguments::a_redirection_through_a_link_and_a_dotdot_leaves_the_file_it_lands_on_untrusted` |
 | Drive letter, `\` and `\\?\` prefix | `C:\work\a.md` | one key where the host separates with `\` (TRUST-18) | covered | `bravebot_core::spelling::a_name_rooted_at_a_drive_letter_is_keyed_from_slash_where_a_backslash_separates` |
+| This machine's own share of a drive | `\\localhost\C$\work\a.md`, `\\?\UNC\localhost\C$\work\a.md`, `\\127.0.0.1\C$\work\a.md` for `C:\work\a.md` | one key where the host separates with `\`, the key of the drive path (TRUST-18) | covered | `bravebot_core::spelling::a_name_on_this_machines_own_share_is_keyed_as_the_drive_path_it_names`, `bravebot_core::spelling::a_name_on_this_machines_own_share_is_below_a_verbatim_root_it_lands_in`, `bravebot_core::permissions::a_rule_about_a_file_on_a_drive_covers_it_through_this_machines_own_share`, `bravebot_agent::workspace::a_name_on_this_machines_own_share_is_asked_of_the_map_as_the_drive_path_it_names` |
 | Letter case | `SRC/a.md` | one rule where the volume folds case | covered, in either case the file is stored in | `bravebot_agent::workspace::a_case_variant_spelling_of_a_distrusted_file_is_read_as_untrusted` |
-| Long s | `ſrc/a.md` | one rule where the volume folds case | covered | `bravebot_core::trust::a_folding_volume_reads_a_long_s_as_the_letter_it_opens_as` |
+| Long s | `ſrc/a.md` | where the volume opens `ſ` as `s` (APFS), one rule. NTFS does not, so there it is a second file, and a distrust of either name decides both while a trust of `src/a.md` also decides `ſrc/a.md` (Known cost: a trust reaches names NTFS holds apart from the name it was written about) | covered | `bravebot_core::trust::a_folding_volume_reads_a_long_s_as_the_letter_it_opens_as`, `bravebot_core::trust::a_trust_reaches_the_names_the_simple_fold_joins_and_a_refusal_under_them_wins`, and on Windows `bravebot_agent::trust_fold_volume::a_trust_for_one_name_labels_a_file_ntfs_holds_apart_from_it_as_trusted` |
 | Letter whose case is two letters | `claß.md` and `class.md` | a distrust, an undecided boundary and the writer reservation join the two; a trust reaches only the spelling it was written about | covered | `bravebot_core::trust::a_trust_does_not_reach_a_spelling_only_full_case_folding_joins`, `bravebot_core::trust::a_refusal_about_a_spelling_only_full_case_folding_joins_decides_the_other` |
 | NFC and NFD | `café.md` in either form | a distrust, an undecided boundary and the writer reservation join the forms; a trust reaches only the spelling it was written about | covered, whichever form the rule and the file are in | `bravebot_agent::workspace::a_canonically_equivalent_spelling_of_a_distrusted_file_is_read_as_untrusted`, `bravebot_core::permissions::a_deny_or_ask_rule_covers_every_canonical_spelling_of_a_name` |
-| Symbolic link | a link to the file, or on the way to it | the other names are found by following the link, so a read is untrusted where the map distrusts any of them, a write distrusts all of them, and a writer under one name refuses a writer under the other (TRUST-4) | covered | `bravebot_agent::workspace::each_alias_in_the_table_reads_a_distrusted_file_as_untrusted_unless_it_is_a_listed_gap`, `each_alias_in_the_table_reads_back_an_untrusted_write_as_untrusted_unless_it_is_a_listed_gap`, `each_alias_in_the_table_is_refused_as_a_second_writer_unless_it_is_a_listed_gap`, `bravebot_agent::workspace::a_trusted_write_does_not_read_back_as_trusted_through_a_name_in_a_distrusted_directory` |
-| Hard link | a second entry for the file | on Unix, as for a symbolic link, the other names found by device and inode; on Windows the file index is not read, so a hard link stays a Known cost there | covered on Unix, by device and inode | the three `each_alias_in_the_table_` tests above, `bravebot_agent::workspace::the_other_names_of_a_file_are_its_hard_links_landing_and_second_path` |
+| Symbolic link | a link to the file, or on the way to it | the other names are found by following the link, so a read, `read_git` of a repository reached through a link included, is untrusted where the map distrusts any of them, a write, a `run` redirection, a rewind and a `/hunks` put back included, distrusts all of them, and a writer under one name refuses a writer under the other (TRUST-4) | covered | `bravebot_agent::workspace::each_alias_in_the_table_reads_a_distrusted_file_as_untrusted_unless_it_is_a_listed_gap`, `each_alias_in_the_table_reads_back_an_untrusted_write_as_untrusted_unless_it_is_a_listed_gap`, `each_alias_in_the_table_is_refused_as_a_second_writer_unless_it_is_a_listed_gap`, `bravebot_agent::workspace::a_trusted_write_does_not_read_back_as_trusted_through_a_name_in_a_distrusted_directory`, `bravebot_agent::workspace::a_commit_shown_through_a_link_is_untrusted_where_the_map_distrusts_the_file_it_lands_on`, `bravebot_agent::workspace::a_repository_reached_through_a_link_is_not_opened_where_the_map_distrusts_its_git_directory`, `bravebot_agent::workspace::a_status_through_a_link_is_declined_where_the_map_distrusts_the_tree_it_lands_on`, `bravebot_agent::turn::a_redirection_distrusts_every_name_of_the_file_it_wrote`, `bravebot_agent::turn::a_line_naming_one_file_under_two_of_its_names_is_refused_as_a_second_writer`, `bravebot_agent::turn::each_alias_in_the_table_reads_back_a_redirection_through_it_as_untrusted_unless_it_is_a_listed_gap` |
+| Hard link | a second entry for the file | on Unix, as for a symbolic link, the other names found by device and inode; on Windows the file index is not read, so a hard link stays a Known cost there | covered on Unix, by device and inode | the `each_alias_in_the_table_` tests above, the two redirection tests of the previous row, `bravebot_agent::workspace::a_commit_showing_a_file_with_a_hard_link_the_map_distrusts_is_untrusted`, `bravebot_agent::workspace::a_commit_showing_a_file_whose_other_names_were_not_all_found_is_untrusted`, `bravebot_agent::workspace::the_other_names_of_a_file_are_its_hard_links_landing_and_second_path`, `bravebot_agent::rewind::a_rewind_into_a_file_hard_linked_as_a_memory_records_the_memory`, `bravebot_agent::hunks::a_file_distrusted_only_under_another_name_is_not_compared_and_not_written` |
 | Another path to the same tree | a macOS firmlink, a Linux bind mount, once both are open | on Unix, as for a symbolic link, with the name under each open directory that is the same directory found by device and inode; `/add-dir` and every other door refuse to open a second path to a tree that is already open ([TRUST-9](#TRUST-9)), so the pair is reached only by a tree opened before the other, which the lookup covers; on Windows a Known cost | covered on Unix, by device and inode of the directory | `bravebot_agent::workspace::a_name_is_respelled_under_each_open_directory_that_is_the_same_directory`, `bravebot_agent::workspace::a_firmlink_name_of_the_working_directory_is_another_key_for_the_file`, `a_file_written_through_a_second_path_to_the_tree_reads_back_untrusted_through_the_other` and `a_second_writer_through_a_second_path_to_the_tree_is_refused` (any Unix host, identity injected), `a_file_written_through_the_firmlink_spelling_reads_back_untrusted_through_the_other` and `a_second_writer_through_the_other_firmlink_spelling_is_refused` (macOS), the "another path to the same tree" row of the alias table (macOS), `bravebot_sandbox::programs::a_path_entry_the_volume_opens_as_a_directory_a_stage_may_write_is_not_searched` for the program lookup |
+| Directory junction | `junction\a.md`, where a directory junction made with `mklink /J` leads to the directory holding `a.md` | Windows only. The other-names lookup has no arm that finds the names of a file under a junction, and what `Workspace::landing` makes of a name that goes through one has not been observed on a Windows host, so a junction is two names and a rule about one does not reach the other. A write through one, a `run` redirection, a rewind and a `/hunks` put back included, distrusts the name typed and is not relied on for any other. Known cost | a rule about one name does not reach the other (Known cost) | none: no Windows host has run a test of a junction. The gap is the Known cost "A rule is keyed on the name, and a file's other names are found when it is read or written" (Windows has no hard link or second-path lookup) |
 | 8.3 short name | `ENV~1` for `.env` | refused on Windows, never reaches the map | refused | `bravebot_agent::workspace::names_windows_reads_as_something_else_are_refused_there_only` |
 | Alternate data stream | `.env::$DATA` | refused on Windows | refused | same |
 | Trailing dot or space | `.env.` | refused on Windows | refused | same |
@@ -240,6 +256,7 @@ accepted, since it names that one directory.
 | Symbolic link | `Workspace::landing` has no `cfg`, so the landing of a link is found on Windows as on other hosts; no test creates a link on Windows, which needs a privilege there |
 | Hard link | not found. The file index is not in the standard library, so a hard link is two names and a rule about one does not reach the other (Known cost) |
 | Another path to the same tree | not found, for the same reason (Known cost) |
+| Directory junction | not found, and what a name that goes through one lands on has not been observed. A test of it needs a Windows host (Known cost) |
 | 8.3 short name, alternate data stream, trailing dot or space | refused before a key is made |
 | Leading or trailing whitespace | a trailing space is refused (previous row); leading and other trailing whitespace is part of the name |
 
@@ -247,8 +264,8 @@ The unix-only tests of the hard link and second path rows carry `#[cfg(unix)]`. 
 is checked by `cargo clippy --target x86_64-pc-windows-gnu -p bravebot-agent -p bravebot-core
 --all-targets -- -D warnings`, which compiles it on any host, with `CC_x86_64_pc_windows_gnu=true`
 and `AR_x86_64_pc_windows_gnu=true` where no Windows C compiler is installed, since only the
-`ring` build script uses them. No test of the hard link or second path rows runs on Windows,
-which is a Known cost.
+`ring` build script uses them. No test of the hard link, second path or junction rows runs on
+Windows, and none of a rewind or a `/hunks` put back through them does, which is a Known cost.
 
 **Whitespace is out of scope for the identity lookup.** The identity lookup finds names that are
 one file by device and inode. A volume that folds `note.md ` and `note.md` into one file
@@ -353,6 +370,7 @@ kind then has one rule instead of two that could disagree.
 `verified-by: bravebot_core::trust::a_trusted_subpath_overrides_an_untrusted_parent`
 `verified-by: bravebot_core::trust::a_rule_matches_whole_segments_only`
 `verified-by: bravebot_core::trust::equivalent_path_spellings_are_the_same_rule`
+`verified-by: bravebot_core::spec::a_segment_that_names_nothing_leaves_the_key_as_it_was`
 `verified-by: bravebot_core::trust::a_name_with_whitespace_at_an_end_is_not_the_name_without_it`
 `verified-by: bravebot_agent::workspace::two_names_the_volume_holds_apart_are_two_rules_unless_they_are_one_group`
 `verified-by: bravebot_agent::workspace::two_names_the_volume_holds_apart_have_two_keys_and_are_not_one_writer_unless_they_are_one_group`
@@ -379,6 +397,11 @@ kind then has one rule instead of two that could disagree.
 `verified-by: bravebot_core::trust::a_folding_volume_applies_a_rule_in_both_polarities_to_the_other_spelling`
 `verified-by: bravebot_core::trust::a_folding_volume_lets_the_weakest_case_variant_decide_every_spelling`
 `verified-by: bravebot_core::trust::a_folding_volume_reads_a_long_s_as_the_letter_it_opens_as`
+`verified-by: bravebot_core::trust::a_trust_reaches_the_names_the_simple_fold_joins_and_a_refusal_under_them_wins`
+`verified-by: bravebot_core::permissions::an_allow_rule_covers_the_names_the_simple_fold_joins_where_the_volume_folds_case`
+`verified-by: bravebot_agent::trust_fold_volume::a_trust_for_one_name_labels_a_file_ntfs_holds_apart_from_it_as_trusted`
+`verified-by: bravebot_agent::trust_fold_volume::a_refusal_about_one_name_decides_every_name_ntfs_joins_with_it`
+`verified-by: bravebot_agent::trust_fold_volume::the_trust_fold_joins_exactly_three_non_ascii_characters_with_ascii_letters_ntfs_holds_apart`
 `verified-by: bravebot_core::trust::a_trust_does_not_reach_a_spelling_only_full_case_folding_joins`
 `verified-by: bravebot_core::trust::a_refusal_about_a_spelling_only_full_case_folding_joins_decides_the_other`
 `verified-by: bravebot_core::trust::withdrawing_a_trust_reaches_a_spelling_only_full_case_folding_joins`
@@ -403,6 +426,32 @@ kind then has one rule instead of two that could disagree.
 `verified-by: bravebot_core::file_authority::a_second_writer_is_refused_under_the_other_case_where_the_volume_could_not_be_asked`
 `verified-by: bravebot_agent::workspace::a_name_without_a_letter_is_asked_of_the_directory_above`
 `verified-by: bravebot_agent::workspace::a_trust_store_takes_the_answer_of_the_volume_it_is_on`
+`verified-by: bravebot_core::trust::spell_pair_folds_in_a_child_that_folds_under_a_root_that_keeps`
+`verified-by: bravebot_core::trust::spell_pair_keeps_in_a_child_that_keeps_under_a_root_that_folds`
+`verified-by: bravebot_core::trust::spell_pair_reads_an_unknown_child_as_a_refusal_folds_and_a_grant_does_not`
+`verified-by: bravebot_core::trust::spell_pair_stops_at_the_first_segment_that_still_differs`
+`verified-by: bravebot_core::trust::an_asked_source_finds_a_distrust_in_a_child_that_folds_under_a_root_that_keeps`
+`verified-by: bravebot_core::trust::an_asked_source_does_not_grant_a_trust_in_a_child_that_keeps_under_a_root_that_folds`
+`verified-by: bravebot_core::trust::copy_beneath_reads_each_segment_under_the_answer_for_its_directory`
+`verified-by: bravebot_core::trust::withdraw_beneath_reads_each_segment_under_the_answer_for_its_directory`
+`verified-by: bravebot_core::trust::integrity_beneath_or_reads_each_segment_under_the_answer_for_its_directory`
+`verified-by: bravebot_core::trust::meet_keeps_the_answer_for_each_directory`
+`verified-by: bravebot_core::trust::rebased_keeps_the_answer_for_each_directory`
+`verified-by: bravebot_core::file_authority::a_slot_is_shared_by_the_answer_for_each_directory`
+`verified-by: bravebot_agent::workspace::volume::an_ordinary_root_with_a_folding_child_answers_per_directory`
+`verified-by: bravebot_agent::workspace::volume::a_folding_root_with_a_keeping_child_answers_per_directory`
+`verified-by: bravebot_agent::workspace::volume::a_missing_directory_takes_the_answer_of_its_nearest_existing_ancestor`
+`verified-by: bravebot_agent::workspace::volume::an_unreadable_directory_is_unknown`
+`verified-by: bravebot_agent::workspace::volume::a_recreated_directory_is_asked_again`
+`verified-by: bravebot_agent::workspace::volume::unknown_is_not_cached_and_no_ctime_means_no_entry`
+`verified-by: bravebot_agent::workspace::volume::an_unreported_flag_on_the_roots_volume_takes_the_volume_answer`
+`verified-by: bravebot_agent::workspace::volume::an_unreported_directory_on_another_volume_is_unknown`
+`verified-by: bravebot_agent::workspace::volume::a_host_with_no_volume_id_answers_each_root_for_itself`
+`verified-by: bravebot_agent::workspace::a_memory_under_a_subdirectory_is_recorded_by_that_directorys_answer`
+`verified-by: bravebot_agent::workspace::a_writer_reservation_under_a_subdirectory_follows_that_directorys_answer`
+`verified-by: bravebot_agent::workspace::the_trust_map_follows_the_casefold_flag_of_the_directory_below_the_workspace`
+`verified-by: bravebot_agent::rewind::the_store_names_follow_the_answer_for_the_state_directory`
+`verified-by: bravebot_tui::app::tests::trust_paths::changing_directory_gives_the_map_a_per_directory_case_source`
 `verified-by: bravebot_agent::workspace::a_case_variant_spelling_of_a_distrusted_file_is_read_as_untrusted`
 `verified-by: bravebot_agent::workspace::each_alias_in_the_table_reads_a_distrusted_file_as_untrusted_unless_it_is_a_listed_gap`
 `verified-by: bravebot_agent::workspace::a_search_of_a_hard_link_to_a_distrusted_file_is_untrusted`
@@ -519,28 +568,53 @@ every returned error or cancellation, as [manifest.md](manifest.md) requires.
 Approvals based on a preview are checked before effect entry against the path's stamp, which is
 its revision and the number of `run` lines started, both taken in the same capture that drew the
 preview and compared as numbers, so a changed path cannot spend the old approval. One comparison
-makes that check for every approval of a write, so none can compare the revision alone: a vouch,
-the approval of a `write_file` (text or a picture), of a `download_url` destination, of an
-`edit_file` and of a write step of a manifest run. An `edit_file` takes its stamp when it reads the
-file for the edit, in the same capture as the bytes it will compare, and not when it writes. A
-`run` line that starts while the person is asked voids the answer, because a program opens files
-its line does not name and moves no revision. A vouch answered after that is thrown away and the
-read says so. A write or an edit answered after that writes nothing, leaves the file as it was and
-tells the planner that the path may have changed while the user was being asked, so it reads the
-file again if its contents matter and repeats the call. An edit is refused before its endorsement
-is used. A path whose vouch was thrown away is offered again by the next read of it, about the file
+makes that check for every approval of a write: a vouch, the approval of a `write_file` (text or a
+picture), of a `download_url` destination, of an `edit_file` and of a write step of a manifest
+run. An `edit_file` takes its stamp when it reads the
+file for the edit, in the same capture as the bytes it will compare, and not when it writes. The
+revision is compared for every write. The count of `run` lines is compared only where a person was
+asked: a `run` line that starts while a person is asked voids the answer, because a program opens
+files its line does not name and moves no revision, and the person read a preview it may have made
+untrue. A write the mode answered, or that a rule or the trust map allowed without a question, was
+shown to nobody, so a `run` line that started after its stamp, such as one a sibling delegate
+started, voids nothing. A write the mode leaves to a person, such as one that creates a credential
+or lands on a protected path under a mode that answers other writes, counts as asked. A vouch the
+mode answered is compared the same way, by revision alone, and one a person answered is compared
+whole. Whether a person was asked is the word of the confirmer that put the question, taken from
+one look at the mode with the answer, so a mode changed while the question was put does not change
+how the write is compared. A new file in the session's own directory ([TRUST-14](#TRUST-14)) has no
+rule of its own here: it is compared as any other write, by revision alone where nobody was asked
+and whole where a person was, and a file that appears at the path after the stamp moves the
+revision and refuses the write. A vouch a person answered after a `run` line started is thrown away and the read says so. A
+write or an edit a person answered after that writes nothing, leaves the file as it was and tells
+the planner that the path may have changed while the user was being asked, so it reads the file
+again if its contents matter and repeats the call. A write nobody was asked about whose revision
+moved writes nothing, leaves the file as it was and tells the planner that the file may have been
+written, or a command started, since the write was prepared, that no approval question was put, and
+to repeat the call. Both refusals are recorded as refusals, saying whether a person was being asked
+([trace.md](trace.md)). An edit is refused before its endorsement is used.
+Where a mode answered and the vouch is thrown away because the path's revision moved, the read is
+told that the permission mode answered the offer and nobody was asked, that the path was written or
+a decision about it or a directory above it was made since the read began, that nothing was trusted, and to read it again
+if it is still needed. A path whose vouch was thrown away is offered again by the next read of it, about the file
 as it is then, so the read's own advice to read again is true. An answer that was spent, and a no,
 keep the path asked about for the rest of the turn. A change to another path invalidates no
 approval and no vouch, but any `run` line that started since the preview was drawn voids a vouch,
-a write approval and an edit approval of every path. The price is one more question, or one refused
-write, after a `run` line that started while the question was open, even a line that wrote nothing.
+a write approval and an edit approval a person gave, of every path. The price is one more question,
+or one refused write, after a `run` line that started while a person's question was open, even a
+line that wrote nothing. A write nobody was asked about pays nothing for a `run` line.
+What a write nobody was asked about gives up: a `run` line that a sibling delegate started after the
+stamp can rewrite the file without moving its revision, and the write then replaces those bytes
+without anyone having seen them. This is the accepted cost of comparing by revision alone, so that
+one delegate's `run` line does not refuse the writes of the others under a mode that asks nobody.
 The count moves no revision, so the output of other running commands keeps its label. The
 write-back exception in [WRITE-4](tools/write-file.md#WRITE-4) compares the same count against the
 count taken when its slot was read. A backup records the trust of its bytes at capture, taken under
 the boundary with the entry of the write that replaces them.
-On a volume that folds case (TRUST-2), every spelling of a path is that path, both for the writer
+Where the directory a name is looked up in folds case (TRUST-2, asked per directory), every spelling of a path is that path, both for the writer
 an active path refuses and for the revision an approval is checked against, so a run line
-redirecting to one file under two such spellings is refused as a second writer to it. Canonically
+redirecting to one file under two such spellings is refused as a second writer to it. Where that
+directory could not be asked, the spellings are one path here as well, since refusing a writer only narrows. Canonically
 equivalent spellings are one path here on every volume, because refusing a writer and invalidating
 an approval only narrow. On a volume that holds two such names apart, a second writer to the other
 name may be refused, and on one that does not, no second writer to the one file is let in.
@@ -549,7 +623,8 @@ A file has more names than its spellings: a symbolic link to it, a hard link to 
 under another open directory that is the same directory. A write and the writer reservation cover
 every one of them, and a read asks under every one and takes the weakest answer, and so does what
 is built from reads of many files: a listing, a search and a repository map ask under every name of
-each file they report or open, and the offer to vouch for a file is not put where another name is
+each file they report or open, and `read_git` asks under every name of the repository's directory
+(for `.git` and, for a status, the tree) and of each path an answer showed, and the offer to vouch for a file is not put where another name is
 distrusted, because a yes would not change the read. A walk looks up the hard links of a file only
 when a `stat` of it shows a link count above one, builds the index of them once for the walk, and
 looks up a second path to the tree only when a directory is open beside the root. The other names
@@ -564,8 +639,44 @@ be listed, a read of the file is untrusted and so is the backup the write takes 
 did not finish is never read as a file with no other name. This holds for the label of one path, for
 the question whether a read is quarantined, and for several paths asked together, where one
 unfinished lookup makes the whole answer untrusted. The same holds for the locations an LSP answer
-names and the file it was asked at ([LSP-3](tools/lsp.md)). A name that is not UTF-8 ends the lookup the same way and is reasoned
-only on this host, since the file system here does not hold such a name.
+names and the file it was asked at ([LSP-3](tools/lsp.md)). A name that is not UTF-8 ends the lookup
+the same way, whether the name typed lands on it or one of the file's other names is it. The first
+is pinned on every host by a declared landing, for one call and for a walk, and on Linux by a name
+made on disk; the second is reasoned only on this host, since the file system here does not hold
+such a name.
+
+A redirection in a `run` line is a write and is entered the same way: at every open of a destination
+the other names of the file are looked up, and the destination is reserved, recorded as a memory
+where it is one, and completed under every one of them. The line is refused as a second writer when
+any name is held by another effect, including a destination of the same line. A name a destination
+gains after its first open, because an earlier part of the line left a link at it, is entered when
+that open happens and is left untrusted when the line ends, since the yes to the line was about
+the destination as it stood. The names are those of the lookup above and each name
+`Workspace::names_reached` gives for the typed path, which are the names a file tool would ask
+under: the spelling with
+each `..` taken out where no link is on the way, and the place the path lands. A line that opens
+one file under two spellings (`> d/../dd.txt` and then `> dd.txt`) is refused at the second open
+as a second writer, in either order.
+
+A rewind and a `/hunks` put back are writes entered under every name as well. The other names of the
+file are looked up as a write looks them up, from the names and metadata of the file system and never
+from bytes, and every name is distrusted in the session's map before the bytes go back. A name that is
+a definition's memory is recorded first ([MEMORY-5](definition-memory.md#MEMORY-5)), and a put back
+that cannot be recorded is refused. A write that fails leaves every name distrusted. After a complete
+write, a rewind of bytes the map trusted at the rewind point gives each name the decision it had there,
+and `/hunks` gives the map back as it was before the write, and each settles the record for every name.
+Where the lookup of the other names did not finish, a rewind does not trust the file again. A `/hunks`
+comparison and its re-read before the write ask under every name and take the weakest answer, so a file
+distrusted under another name, or whose other names were not all found, is not compared and is not
+written, and the names are looked up again after the question about a protected name, so a link made
+while a person answers is covered. Neither takes the writer reservation. The reservation is held in the
+live file authority by the effects of a turn, and neither enters that authority under any name, the one
+typed included. A rewind runs after the turn's delegates and background jobs have finished cleanup and
+the language servers have stopped ([SESSION-19](sessions.md#SESSION-19)), and `/hunks` waits for the
+turn to end ([CMD-8](commands.md#CMD-8)), so no effect of the turn is open on a name the put back
+enters. A program that something other than the turn started is not tracked or coordinated
+([SESSION-19](sessions.md#SESSION-19)), which is the cost of a file another process writes
+(Known costs).
 
 `verified-by: bravebot_core::policy::a_lookup_of_other_names_that_did_not_finish_reads_as_untrusted`
 `verified-by: bravebot_core::policy::a_trusted_write_leaves_an_exact_distrust_on_another_name_of_the_file`
@@ -577,6 +688,12 @@ only on this host, since the file system here does not hold such a name.
 `verified-by: bravebot_ui_bridge::manifest::ordinary_manifest_endings_keep_file_trust_in_the_bridge`
 `verified-by: bravebot_agent::turn::overlapping_delegate_writes_follow_effect_order_in_both_collection_orders`
 `verified-by: bravebot_agent::workspace::reads_before_write_publication_and_failed_replacements_remain_untrusted`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted`
+`verified-by: bravebot_agent::tools::tests::arguments::an_absolute_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_through_a_link_and_a_dotdot_leaves_the_file_it_lands_on_untrusted`
+`verified-by: bravebot_agent::tools::tests::arguments::two_spellings_of_one_redirection_destination_in_a_line_are_refused_as_a_second_writer`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_spelled_with_dotdot_does_not_relabel_the_lines_own_output`
+`verified-by: bravebot_agent::tools::tests::arguments::a_vouched_append_through_a_dotdot_spelling_keeps_its_output_trusted_and_leaves_the_file_untrusted`
 `verified-by: bravebot_agent::workspace::shared_file_authority_preserves_aliases_scratch_added_paths_and_independent_writes`
 `verified-by: bravebot_core::file_authority::path_revisions_follow_whole_segment_ancestors`
 `verified-by: bravebot_core::file_authority::completion_observes_ancestor_decisions_but_not_sibling_decisions`
@@ -601,6 +718,18 @@ only on this host, since the file system here does not hold such a name.
 `verified-by: bravebot_agent::tools::tests::reading_together::a_run_redirecting_into_a_pipe_returns_and_leaves_the_boundary_free`
 `verified-by: bravebot_agent::workspace::an_untrusted_write_in_another_case_is_read_back_untrusted_under_either_spelling`
 `verified-by: bravebot_agent::turn::a_line_naming_one_file_under_two_case_spellings_is_refused_as_a_second_writer`
+`verified-by: bravebot_agent::turn::a_redirection_through_a_symbolic_link_distrusts_the_file_the_link_leads_to`
+`verified-by: bravebot_agent::turn::a_redirection_through_a_hard_link_distrusts_the_other_name_of_the_file`
+`verified-by: bravebot_agent::turn::a_line_naming_a_file_and_a_symbolic_link_to_it_is_refused_as_a_second_writer`
+`verified-by: bravebot_agent::rewind::a_rewind_into_a_file_that_is_also_a_memory_records_the_memory_too`
+`verified-by: bravebot_agent::rewind::a_rewind_into_a_file_hard_linked_as_a_memory_records_the_memory`
+`verified-by: bravebot_agent::rewind::a_rewind_that_ends_trusted_settles_every_name_of_the_file`
+`verified-by: bravebot_agent::hunks::a_file_distrusted_only_under_another_name_is_not_compared_and_not_written`
+`verified-by: bravebot_agent::hunks::a_file_whose_other_names_were_not_all_found_is_not_compared`
+`verified-by: bravebot_agent::hunks::a_hunk_put_back_into_a_file_that_is_also_a_memory_distrusts_and_settles_the_memory`
+`verified-by: bravebot_agent::hunks::every_name_of_the_file_is_distrusted_before_the_write_is_entered`
+`verified-by: bravebot_agent::turn::a_redirection_through_a_link_to_a_memory_records_the_memory`
+`verified-by: bravebot_agent::turn::a_redirection_reopened_through_a_link_an_earlier_part_made_distrusts_the_file_it_reaches`
 `verified-by: bravebot_agent::workspace::each_alias_in_the_table_reads_back_an_untrusted_write_as_untrusted_unless_it_is_a_listed_gap`
 `verified-by: bravebot_agent::workspace::each_alias_in_the_table_is_refused_as_a_second_writer_unless_it_is_a_listed_gap`
 `verified-by: bravebot_core::file_authority::an_untrusted_write_through_an_equivalent_spelling_is_read_untrusted_under_both`
@@ -611,13 +740,26 @@ only on this host, since the file system here does not hold such a name.
 `verified-by: bravebot_agent::workspace::the_other_names_of_a_file_are_its_hard_links_landing_and_second_path`
 `verified-by: bravebot_agent::workspace::a_hard_link_is_found_by_device_and_inode_and_the_walk_gives_up_at_its_cap`
 `verified-by: bravebot_agent::tools::tests::confinement::a_hard_link_is_refused_when_the_walk_for_its_other_names_gives_up_under_a_write_rule`
+`verified-by: bravebot_agent::tools::tests::confinement::a_name_that_lands_on_a_name_that_is_not_text_is_held_by_every_file_tool_predicate`
+`verified-by: bravebot_agent::tools::tests::confinement::a_link_to_a_directory_whose_name_is_not_utf8_is_held_and_its_lookalike_is_not`
+`verified-by: bravebot_agent::workspace::a_walk_reads_a_landing_that_is_not_text_as_a_lookup_that_did_not_finish`
+`verified-by: bravebot_agent::workspace::a_destination_that_is_not_text_is_its_own_landing_and_is_no_name`
 `verified-by: bravebot_agent::workspace::an_untrusted_write_through_a_canonically_equivalent_spelling_is_read_back_untrusted_under_either`
 `verified-by: bravebot_agent::turn::a_line_naming_one_file_under_two_equivalent_spellings_is_refused_as_a_second_writer`
+`verified-by: bravebot_agent::turn::a_redirection_distrusts_every_name_of_the_file_it_wrote`
+`verified-by: bravebot_agent::turn::a_line_naming_one_file_under_two_of_its_names_is_refused_as_a_second_writer`
+`verified-by: bravebot_agent::turn::a_redirection_enters_a_name_an_earlier_part_of_the_line_gave_the_file`
+`verified-by: bravebot_agent::turn::a_redirection_whose_other_names_were_not_all_found_leaves_the_file_untrusted`
+`verified-by: bravebot_agent::turn::a_trusted_redirection_does_not_lift_a_name_of_the_file_out_of_a_distrusted_directory`
+`verified-by: bravebot_agent::turn::each_alias_in_the_table_reads_back_a_redirection_through_it_as_untrusted_unless_it_is_a_listed_gap`
 `verified-by: bravebot_core::policy::a_vouch_for_the_version_shown_is_spent_on_it`
 `verified-by: bravebot_core::policy::a_vouch_is_not_spent_on_a_version_nobody_was_shown`
 `verified-by: bravebot_core::policy::a_vouch_is_not_spent_after_a_program_started_while_the_question_was_open`
 `verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_yes_is_not_spent_when_a_program_started_while_the_person_was_asked`
 `verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_read_after_a_thrown_away_answer_asks_the_person_again`
+`verified-by: bravebot_agent::turn::a_delegate_whose_vouch_was_thrown_away_is_asked_again_and_reports`
+`verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_yes_the_mode_gave_is_spent_when_a_program_started_while_the_question_was_open`
+`verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_yes_the_mode_gave_is_not_spent_on_a_file_whose_revision_moved_while_the_question_was_open`
 `verified-by: bravebot_agent::workspace::an_endorsed_write_is_refused_when_a_program_started_after_the_read`
 `verified-by: bravebot_agent::workspace::an_endorsed_write_proceeds_when_no_program_started_after_the_read`
 `verified-by: bravebot_agent::workspace::a_program_started_before_the_read_does_not_void_the_write`
@@ -632,6 +774,25 @@ only on this host, since the file system here does not hold such a name.
 `verified-by: bravebot_agent::turn::an_edit_is_made_when_no_run_started_while_it_was_being_asked`
 `verified-by: bravebot_agent::manifest::a_run_that_started_while_a_planned_write_was_being_asked_voids_the_yes`
 `verified-by: bravebot_agent::manifest::a_planned_write_is_made_when_no_run_started_while_it_was_being_asked`
+`verified-by: bravebot_core::file_authority::a_stamp_holds_by_revision_and_by_run_lines_only_where_a_person_was_asked`
+`verified-by: bravebot_agent::workspace::a_run_line_voids_only_a_write_a_person_was_asked_about_and_the_revision_voids_both`
+`verified-by: bravebot_agent::turn::a_run_that_started_while_the_mode_answered_a_write_does_not_void_it`
+`verified-by: bravebot_agent::turn::a_run_that_started_while_the_mode_answered_a_picture_write_does_not_void_it`
+`verified-by: bravebot_agent::turn::a_run_that_started_while_the_mode_answered_a_download_does_not_void_it`
+`verified-by: bravebot_agent::turn::a_run_that_started_while_the_mode_answered_an_edit_does_not_void_it`
+`verified-by: bravebot_agent::manifest::a_run_that_started_while_the_mode_answered_a_planned_write_does_not_void_it`
+`verified-by: bravebot_agent::turn::a_run_line_a_sibling_starts_does_not_void_a_delegates_unasked_write`
+`verified-by: bravebot_agent::turn::a_run_line_a_sibling_starts_does_not_void_a_new_file_in_the_sessions_own_directory`
+`verified-by: bravebot_agent::turn::a_file_that_appears_in_the_sessions_own_directory_after_the_stamp_is_not_overwritten`
+`verified-by: bravebot_agent::turn::a_mode_moved_to_asking_before_the_confirmer_looks_leaves_the_write_compared_as_asked`
+`verified-by: bravebot_agent::turn::a_mode_moved_to_bypass_before_the_confirmer_looks_leaves_the_write_compared_by_revision`
+`verified-by: bravebot_agent::permission_mode::a_write_names_who_answered_it_from_one_look_at_the_mode`
+`verified-by: bravebot_agent::permission_mode::plan_mode_names_itself_for_the_refusal_of_a_write`
+`verified-by: bravebot_agent::turn::a_run_that_started_while_a_protected_write_was_being_asked_voids_the_yes_in_accept_edits`
+`verified-by: bravebot_agent::turn::an_unasked_write_over_a_file_whose_revision_moved_is_refused_without_saying_a_person_was_asked`
+`verified-by: bravebot_agent::workspace::a_refusal_of_a_write_nobody_was_asked_about_does_not_say_the_user_was_asked`
+`verified-by: bravebot_core::policy::a_vouch_a_mode_answered_is_spent_after_a_program_started_beside_it`
+`verified-by: bravebot_agent::turn::a_vouch_the_mode_answered_survives_a_run_line_a_sibling_started`
 `verified-by: bravebot_core::policy::a_path_is_offered_again_only_after_an_answer_was_thrown_away`
 
 **Why writing trusted data never asks.** Trusted data means the turn observed nothing untrusted,
@@ -697,7 +858,7 @@ another turn; a pre-turn copy cannot replace it. A record is written by one proc
 ([SESSION-38](sessions.md#SESSION-38)), so the map one process recorded is not replaced by a copy
 another process made before it.
 
-`verified-by: bravebot_tui::app::a_resume_without_the_flag_asks_where_bypass_answered_for_the_record`
+`verified-by: bravebot_tui::app::tests::permissions::a_resume_without_the_flag_asks_where_bypass_answered_for_the_record`
 `verified-by: bravebot_tui::sessions::a_record_written_under_bypass_restores_no_trust_and_no_directory`
 `verified-by: bravebot_cli::plain_retention_tests::failed_plain_turn_excludes_replacement_from_the_next_request`
 `verified-by: bravebot_agent::turn::retention::early_loading_errors_return_current_decisions`
@@ -751,17 +912,17 @@ that vouches for the whole tree at once.
 who has already decided to vouch for the tree, on a screen that names what a yes keeps either way.
 
 `verified-by: bravebot_session::sessions::a_record_resumes_its_rules_under_the_directory_it_is_read_in`
-`verified-by: bravebot_tui::app::a_fresh_session_is_asked_rather_than_inheriting_a_map`
-`verified-by: bravebot_tui::app::a_remembered_answer_settles_a_fresh_session`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_fresh_session_is_asked_rather_than_inheriting_a_map`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_remembered_answer_settles_a_fresh_session`
 `verified-by: bravebot_ui_bridge::remembered_trust::a_remembered_yes_settles_the_next_session_started_there`
-`verified-by: bravebot_tui::app::a_resume_starts_with_the_map_its_own_record_kept`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_resume_starts_with_the_map_its_own_record_kept`
 `verified-by: bravebot_ui_bridge::remembered_trust::a_resume_takes_its_own_map_before_a_kept_answer`
 `verified-by: bravebot_tui::sessions::a_resume_keeps_the_answer_about_confined_lines_for_its_own_directory_only`
 `verified-by: bravebot_ui_bridge::remembered_trust::a_yes_from_a_window_that_showed_the_sentence_is_kept_saying_so`
 `verified-by: bravebot_ui_bridge::remembered_trust::a_yes_from_a_client_that_did_not_show_the_sentence_is_kept_without_it`
 `verified-by: bravebot_ui_bridge::opening_tests::a_kept_answer_settles_a_window_with_what_its_entry_says`
 `verified-by: bravebot_ui_bridge::opening_tests::an_answer_allows_confined_lines_only_for_a_yes_to_a_question_that_said_so`
-`verified-by: bravebot_tui::app::a_record_from_before_maps_were_kept_is_asked_about`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_record_from_before_maps_were_kept_is_asked_about`
 `verified-by: bravebot_session::sessions::a_record_that_predates_the_map_has_none_rather_than_an_empty_one`
 `verified-by: bravebot_session::sessions::a_distrusted_path_inside_a_trusted_tree_survives_the_record`
 `verified-by: bravebot_session::sessions::two_recorded_spellings_of_one_path_resume_as_untrusted`
@@ -810,8 +971,8 @@ every permission says the flag answered, which is what is in force, and never wr
 `verified-by: bravebot_tui::trust_prompt::two_interrupts_that_arrived_together_close_nothing`
 `verified-by: bravebot_tui::trust_prompt::bypassing_trusts_the_workspace_instead_of_asking`
 `verified-by: bravebot_tui::trust_prompt::every_other_mode_leaves_the_question_to_the_person`
-`verified-by: bravebot_tui::app::a_resume_keeps_its_own_map_even_where_the_mode_would_answer`
-`verified-by: bravebot_tui::app::bypass_answers_before_a_remembered_answer_is_read`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_resume_keeps_its_own_map_even_where_the_mode_would_answer`
+`verified-by: bravebot_tui::app::tests::permissions::bypass_answers_before_a_remembered_answer_is_read`
 `verified-by: bravebot_tui::trust_prompt::r_answers_nothing`
 `verified-by: bravebot_tui::trust_prompt::the_prompt_that_cannot_keep_a_yes_says_so`
 `verified-by: bravebot_tui::trust_prompt::a_question_that_cannot_keep_a_yes_takes_y_at_every_scroll`
@@ -914,7 +1075,8 @@ check and caught the attempt. The prompt that grants the most was the one saying
 together: the directory becomes reachable, since an absolute path is otherwise refused whatever the
 map says, and it is recorded as trusted. It lasts the session, `--resume` carries both halves, and `/clear` closes it.
 A directory already inside the project is refused. A directory a resume cannot open again, because
-it has moved or gone, is said so rather than passed over.
+it has moved or gone, or because its name does not lead to the directory the session added, is
+said so rather than passed over.
 
 The path is absolute, begins with `~` for the home directory, or is relative to the working
 directory, which is the primary root and is the directory `/cd` moves. A `~` is read first, so
@@ -989,6 +1151,22 @@ the working directory with `/cd` closes an added directory that the new one is a
 resume that cannot reopen a directory says so and reopens the rest. This is on Unix only; on Windows
 the directory's identity is not read and a pair is a Known cost.
 
+The session record keeps the device and inode of each added directory beside its name, and a resume
+reopens a directory only where its name still leads to that identity ([SANDBOX-18](sandboxing.md#SANDBOX-18)).
+The name is resolved once, and the resolved path is the one compared with the record and the one
+opened. A name that leads to another directory is reported as one that cannot be reopened and
+is not opened. A record that holds no identity for a name restores no directory on Unix and is
+reported the same way. Where no identity is read, as on Windows, nothing is stored and the compare
+has nothing to hold: an added directory comes back by its path as a directory and not a link,
+keeps the rules recorded beneath it, and this is a known cost there. A directory that is not
+reopened keeps no rule from the record: the rules recorded beneath its name are not restored,
+except a rule that distrusts a path and the rules of a project root that is itself at or beneath
+the name. A rule written for the directory the session added does not vouch for whatever the name
+leads to at the resume, and a later
+`/add-dir` of that name is asked about as any new directory is. The desktop holds the identity of
+each folder from when it was opened, added or restored, and its save writes that held identity, not
+the one the name leads to at the save.
+
 **Why.** Either half alone is no use, one leaving a rule about files nothing can open and the other
 leaving a directory that prompts on every edit. It closes with the session for the reason every
 other answer here does (TRUST-6): leaving a tree reachable once nothing vouches for it would
@@ -1010,30 +1188,33 @@ outlive the answer that allowed it. Closing one takes both halves for the same r
 `verified-by: bravebot_agent::workspace::a_second_path_that_passed_the_first_check_is_refused_under_the_lock`
 `verified-by: bravebot_agent::workspace::another_spelling_of_an_ancestor_of_the_root_is_refused_and_the_plain_ancestor_is_not`
 `verified-by: bravebot_agent::workspace::moving_the_root_onto_a_second_path_of_an_added_directory_closes_it`
-`verified-by: bravebot_agent::tools::a_request_path_grant_to_another_path_to_the_working_directory_is_refused`
-`verified-by: bravebot_tui::app::add_dir_refuses_another_path_to_the_working_directory`
+`verified-by: bravebot_agent::tools::tests::the_tool_table::a_request_path_grant_to_another_path_to_the_working_directory_is_refused`
+`verified-by: bravebot_tui::app::tests::trust_paths::add_dir_refuses_another_path_to_the_working_directory`
 `verified-by: bravebot_tui::sessions::a_second_path_to_a_tree_is_reported_on_resume_and_not_reopened`
+`verified-by: bravebot_tui::sessions::a_directory_relinked_since_is_reported_on_resume_and_not_reopened`
+`verified-by: bravebot_tui::sessions::a_record_with_no_identity_for_a_directory_does_not_reopen_it`
+`verified-by: bravebot_tui::sessions::a_rule_for_a_directory_that_was_not_reopened_is_not_restored`
 `verified-by: bravebot_core::trust::withdrawing_trust_keeps_every_rule_that_lowers_a_path`
 `verified-by: bravebot_core::trust::withdrawing_trust_beneath_a_trusted_rule_leaves_the_path_undecided`
 `verified-by: bravebot_core::trust::withdrawing_trust_reaches_every_spelling_a_folding_volume_reads_as_one`
 `verified-by: bravebot_core::trust::withdrawing_trust_reaches_every_canonically_equivalent_spelling`
-`verified-by: bravebot_tui::app::add_dir_close_withdraws_the_reach_and_the_rule_together`
-`verified-by: bravebot_tui::app::add_dir_opens_a_relative_name_as_it_opens_the_absolute_one`
-`verified-by: bravebot_tui::app::add_dir_records_trust_under_the_directory_a_relative_name_resolves_to`
-`verified-by: bravebot_tui::app::add_dir_of_the_parent_opens_and_trusts_the_directory_holding_the_project`
-`verified-by: bravebot_tui::app::a_relative_name_means_the_working_directory_after_a_cd`
-`verified-by: bravebot_tui::app::add_dir_refuses_a_relative_name_as_it_refuses_the_absolute_one`
-`verified-by: bravebot_tui::app::add_dir_refuses_a_relative_name_that_reaches_a_credential_location`
-`verified-by: bravebot_tui::app::add_dir_close_takes_a_relative_name_as_it_takes_the_absolute_one`
-`verified-by: bravebot_tui::app::add_dir_close_by_a_relative_name_is_not_redirected_by_a_link_put_where_the_directory_was`
-`verified-by: bravebot_tui::app::a_climbing_relative_name_opens_and_closes_the_directory_it_names`
-`verified-by: bravebot_tui::app::a_relative_name_is_cleaned_of_its_leading_dots_and_of_nothing_after_a_name`
-`verified-by: bravebot_tui::app::a_relative_name_is_refused_against_a_working_directory_whose_name_is_not_text`
-`verified-by: bravebot_tui::app::add_dir_reads_a_leading_tilde_as_the_home_before_a_name_under_the_project`
-`verified-by: bravebot_tui::app::add_dir_refuses_a_relative_name_where_reads_stay_in_the_workspace`
+`verified-by: bravebot_tui::app::tests::trust_paths::add_dir_close_withdraws_the_reach_and_the_rule_together`
+`verified-by: bravebot_tui::app::tests::trust_paths::add_dir_opens_a_relative_name_as_it_opens_the_absolute_one`
+`verified-by: bravebot_tui::app::tests::trust_paths::add_dir_records_trust_under_the_directory_a_relative_name_resolves_to`
+`verified-by: bravebot_tui::app::tests::trust_paths::add_dir_of_the_parent_opens_and_trusts_the_directory_holding_the_project`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_relative_name_means_the_working_directory_after_a_cd`
+`verified-by: bravebot_tui::app::tests::trust_paths::add_dir_refuses_a_relative_name_as_it_refuses_the_absolute_one`
+`verified-by: bravebot_tui::app::tests::trust_paths::add_dir_refuses_a_relative_name_that_reaches_a_credential_location`
+`verified-by: bravebot_tui::app::tests::trust_paths::add_dir_close_takes_a_relative_name_as_it_takes_the_absolute_one`
+`verified-by: bravebot_tui::app::tests::trust_paths::add_dir_close_by_a_relative_name_is_not_redirected_by_a_link_put_where_the_directory_was`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_climbing_relative_name_opens_and_closes_the_directory_it_names`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_relative_name_is_cleaned_of_its_leading_dots_and_of_nothing_after_a_name`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_relative_name_is_refused_against_a_working_directory_whose_name_is_not_text`
+`verified-by: bravebot_tui::app::tests::trust_paths::add_dir_reads_a_leading_tilde_as_the_home_before_a_name_under_the_project`
+`verified-by: bravebot_tui::app::tests::trust_paths::add_dir_refuses_a_relative_name_where_reads_stay_in_the_workspace`
 `verified-by: bravebot_agent::workspace::opening_and_moving_to_a_directory_refuse_a_bad_name_the_same_way`
 `verified-by: bravebot_agent::turn::under_bypass_a_granted_path_is_open_to_the_file_tools`
-`verified-by: bravebot_tui::app::add_dir_of_a_directory_holding_the_project_says_it_ends_checkouts`
+`verified-by: bravebot_tui::app::tests::remainder::add_dir_of_a_directory_holding_the_project_says_it_ends_checkouts`
 `verified-by: bravebot_cli::main::a_directory_holding_the_working_directory_is_said_to_end_checkouts`
 `verified-by: bravebot_agent::workspace::a_new_file_can_be_created_in_an_added_directory`
 `verified-by: bravebot_agent::turn::a_turn_can_read_a_file_in_an_added_directory`
@@ -1136,8 +1317,8 @@ way, and once that directory is opened the same path, as typed, reaches the file
 refusal for leaving the workspace offers nothing, since opening a directory would not make that
 path work: a climb off the top of the file system or onto a name that is not UTF-8, and an absolute
 path that a link carries out. So does a path whose directory is, or lies inside, a
-credential location, since `/add-dir` refuses to open one ([SANDBOX-18](sandboxing.md#SANDBOX-18))
-and `request_path` refuses to lend one ([PATHREQ-7](tools/request-path.md#PATHREQ-7)). A read of a
+credential or persistence location, since `/add-dir` refuses to open one ([SANDBOX-18](sandboxing.md#SANDBOX-18))
+and, for a write, `request_path` refuses to lend one ([PATHREQ-7](tools/request-path.md#PATHREQ-7)). A read of a
 file there is offered the drop alone, a write is offered the unconfined line alone where the
 session accepts one, and a name for the directory itself is offered nothing.
 An absolute path that is written inside the working directory or an opened directory, with each `..`
@@ -1205,6 +1386,8 @@ so and names the call, and elsewhere it names `/add-dir` alone
 
 Putting a file back is a write, and where it lands is decided when it is put back rather than when
 it was written. That holds for a rewind and for a file a command line wrote being put back as it was.
+Its trust is decided under every name the file has ([TRUST-4](#TRUST-4)), and it takes no writer
+reservation.
 A file of a directory opened beside the working directory has to land in one, and any other file in
 the working directory, so a directory on the path that has since become a link elsewhere gets the
 path refused and named, whether putting it back would write the file or remove it. Removing a file
@@ -1229,6 +1412,7 @@ tree makes of it then, and a pull in between can turn a directory on it into a l
 `verified-by: bravebot_agent::turn::a_refused_write_outside_the_workspace_names_the_unconfined_line_only_where_it_is_accepted`
 `verified-by: bravebot_agent::workspace::a_refusal_that_opening_a_directory_would_not_cure_offers_nothing`
 `verified-by: bravebot_agent::workspace::a_refusal_inside_a_credential_location_offers_no_directory_to_open`
+`verified-by: bravebot_agent::workspace::a_refusal_inside_a_persistence_location_offers_no_directory_to_open`
 `verified-by: bravebot_agent::workspace::an_absolute_path_inside_the_workspace_is_refused_by_saying_it_is_inside`
 `verified-by: bravebot_agent::workspace::a_path_that_leaves_the_workspace_is_still_refused_as_leaving_it`
 `verified-by: bravebot_agent::turn::a_read_naming_the_working_directory_in_full_is_told_to_name_it_relative`
@@ -1382,13 +1566,13 @@ them.
 `verified-by: bravebot_agent::workspace::moving_closes_the_directory_left_behind`
 `verified-by: bravebot_agent::workspace::moving_closes_an_added_directory_that_overlaps_the_new_one`
 `verified-by: bravebot_agent::workspace::moving_leaves_an_unrelated_added_directory_open`
-`verified-by: bravebot_tui::app::changing_directory_moves_the_workspace_and_vouches_for_where_it_moved`
-`verified-by: bravebot_tui::app::changing_directory_leaves_the_previous_answer_where_it_was_given`
-`verified-by: bravebot_tui::app::moving_keeps_the_programs_vouched_for_and_the_prompts_already_drawn`
-`verified-by: bravebot_tui::app::moving_into_a_directory_keeps_the_answers_given_inside_it`
-`verified-by: bravebot_tui::app::a_rule_granted_in_one_checkout_is_not_in_force_after_moving_to_another`
-`verified-by: bravebot_tui::app::an_answer_to_show_a_file_does_not_cover_the_file_by_that_name_after_moving`
-`verified-by: bravebot_tui::app::a_relative_name_is_refused_against_a_working_directory_whose_name_is_not_text`
+`verified-by: bravebot_tui::app::tests::trust_paths::changing_directory_moves_the_workspace_and_vouches_for_where_it_moved`
+`verified-by: bravebot_tui::app::tests::trust_paths::changing_directory_leaves_the_previous_answer_where_it_was_given`
+`verified-by: bravebot_tui::app::tests::trust_paths::moving_keeps_the_programs_vouched_for_and_the_prompts_already_drawn`
+`verified-by: bravebot_tui::app::tests::trust_paths::moving_into_a_directory_keeps_the_answers_given_inside_it`
+`verified-by: bravebot_tui::app::tests::permissions::a_rule_granted_in_one_checkout_is_not_in_force_after_moving_to_another`
+`verified-by: bravebot_tui::app::tests::permissions::an_answer_to_show_a_file_does_not_cover_the_file_by_that_name_after_moving`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_relative_name_is_refused_against_a_working_directory_whose_name_is_not_text`
 
 ## A scratch directory outside the workspace
 
@@ -1457,8 +1641,11 @@ account's own, but on Linux it is ordinarily the world-writable `/tmp`, where a 
 composes is one another account can create first, or leave pointing at a file of theirs. Refusing a
 name already taken is what keeps a write from going through one of those, and the mode is what keeps
 another account away from what lands inside, because a file arriving there comes in at a umask
-whether this program opened it for a redirection or a program wrote it itself. It is what the editor
-hand-off already does with the one file it has to write ([incognito.md](incognito.md#INCOG-8)). The
+whether this program opened it for a redirection or a program wrote it itself. The editor hand-off
+creates its one file the same way, at `0600` and refusing a name already taken, but makes it in a
+directory under the account's cache directory and not in the temporary directory
+([INPUT-14](terminal-input.md#INPUT-14)), because a stage that can write the temporary directory can
+replace a file there whatever its mode and name, and the editor's text is read back. The
 mode is Unix's alone: the Windows temporary path is ordinarily the account's own and takes its
 permissions from that, and the refusal to reuse a name covers the rest.
 
@@ -1485,6 +1672,31 @@ with `/add-dir`, `--add-dir` or `additionalDirectories` or reopened by a resume:
 inode of the directory at the time it was opened, added or reopened, with the name. A copy of the
 workspace made for a delegate or a checkout carries the records. A stage's grant of such a directory
 holds only while its name still leads to that directory ([SANDBOX-18](sandboxing.md#SANDBOX-18)).
+The session record keeps the device and inode of each added directory, and a resume reopens one only
+where its name leads to the identity the record holds ([TRUST-9](#TRUST-9)), so the identity a
+reopened directory is recorded with is the one the person added.
+
+A delegate is given a directory of its own inside the session's, made as the delegate starts. Its
+name is the delegate's number, which the driver assigns (`d2`, and `d1.1` for a delegate the first
+started), so no word a planner or a delegate wrote reaches the path, and a delegate that a delegate
+starts has its directory beside its parent's and not inside it. A delegate in a checkout is given
+its directory in the session's and not in the checkout. It is made at a mode that lets nobody else
+in, and it is created rather than adopted: a name already taken is refused and what is there is left
+as it was. Nothing is made while the name of the session's directory no longer leads to the
+directory the session made ([SANDBOX-18](sandboxing.md#SANDBOX-18)). Where the directory cannot be
+made the delegate goes on with the session's, told that other delegates write there as well
+([instructions.md](instructions.md)), and a session that has no directory gives its delegates none.
+
+**Why a directory for each delegate.** The delegates of one call run at the same time. Given the
+session's directory, two of them write the same name there and one reads back what the other wrote,
+which a delegate then reports as its own work. A directory for each makes a name one delegate
+chooses a name in its own directory, with no instruction a model has to follow. The number is the
+driver's own and is unique among the delegates running at once, which is why it is the name and a
+word from the task is not. Beside the parent's rather than inside it, and in the session's rather
+than in a checkout, because a directory ends with the delegate that owns it: inside its parent's it
+would go when the parent did, under a delegate still running, and inside a checkout a commit from
+the checkout could take it. The session's directory is made as the session opens, so a delegate's
+needs no further lock; what stands in for one is refusing a name already taken.
 
 `verified-by: bravebot_agent::scratch::a_session_is_given_a_directory_of_its_own`
 `verified-by: bravebot_agent::scratch::a_name_something_else_holds_is_refused`
@@ -1501,6 +1713,15 @@ holds only while its name still leads to that directory ([SANDBOX-18](sandboxing
 `verified-by: bravebot_tui::status::the_sessions_scratch_directory_is_reported_for_what_it_is`
 `verified-by: bravebot_tui::status::a_session_with_no_scratch_directory_reports_none`
 `verified-by: bravebot_ui_bridge::dispatch::a_desktop_session_is_given_a_directory_of_its_own`
+`verified-by: bravebot_agent::scratch::a_delegate_is_given_a_directory_named_for_its_number_that_goes_when_it_ends`
+`verified-by: bravebot_agent::scratch::delegates_and_a_nested_delegate_are_each_given_a_directory_of_their_own`
+`verified-by: bravebot_agent::scratch::a_delegate_directory_that_is_already_taken_is_refused_and_left_alone`
+`verified-by: bravebot_agent::scratch::a_delegate_directory_is_not_made_through_a_name_that_leads_elsewhere`
+`verified-by: bravebot_agent::turn::each_delegate_of_one_call_is_given_its_own_scratch_directory`
+`verified-by: bravebot_agent::turn::a_delegate_in_a_checkout_is_given_its_own_scratch_directory_in_the_sessions`
+`verified-by: bravebot_agent::turn::a_delegate_of_a_delegate_is_given_a_scratch_directory_of_its_own`
+`verified-by: bravebot_agent::turn::a_delegate_whose_directory_cannot_be_made_is_given_the_sessions_and_told_it_is_shared`
+`verified-by: bravebot_agent::turn::a_delegate_of_a_session_with_no_scratch_directory_is_told_nothing_of_one_and_still_starts`
 
 <a id="TRUST-15"></a>
 ### TRUST-15: nothing in the session's directory outlives the session
@@ -1511,12 +1732,29 @@ resume, a fork, the session `/clear` begins and the copy `/branch` carries on in
 ([SESSION-31](sessions.md#SESSION-31)) each open a new directory, and the one belonging to the
 session they followed is removed rather than handed on.
 
-Ending the session waits a quarter of a second at most for the directory to go. The removal runs on
+A delegate's directory goes as the delegate ends, with everything written in it, whichever way it
+ends: an answer, a failure, a stop by the person or its bound. A panic in its thread removes it
+too wherever panics unwind, which is every build but a release one. A release build aborts on a
+panic, so the process ends with the directory still there, and it goes with the session's directory
+at the next start ([TRUST-25](#TRUST-25)). It is removed only while its name still leads to the
+directory the delegate was given, so a directory or a link a program put at that name is left
+alone, and goes with the session's directory when the session ends.
+What one delegate wrote is not there for a delegate that starts after it ends.
+
+Ending the session waits a quarter of a second at most for the directory to go, and for the
+directory of its temporary checkouts ([CHECKOUT-6](checkouts.md#CHECKOUT-6)), which is waited for
+once as a whole and not once per checkout. The removal runs on
 a thread of its own that keeps the directory's lock until it has finished, so a directory too large
 to go in that time is still being removed while the process runs, and a session opening beside it
 does not take it for a leftover ([TRUST-25](#TRUST-25)). If the process ends first, what remains is
 what a killed session leaves, and the next session to open takes it. On Windows, where nothing takes
 what a session leaves, ending the session waits for the whole removal.
+
+The checkouts a session with no state directory made ([CHECKOUT-6](checkouts.md#CHECKOUT-6)) are
+in a directory of their own, which goes the same way: the `worktrees/<id>/` entry of each checkout is
+removed first, and then that directory, with every checkout in it, is removed under the same bound
+and not one checkout after another. What is left when the process ends is a
+directory that no entry in the person's repository names.
 
 **Why.** A resume can come days later, and bytes surviving that gap are a cache nothing evicts.
 There is nothing to reconstruct anyway, since the name carries what tells one directory from its
@@ -1524,7 +1762,8 @@ neighbours rather than the session's identifier. What a cleared context wrote is
 session after it should find lying there either.
 
 **Why the wait is bounded.** A directory can hold a large tree, and a person leaving should not wait
-on removing one. The sweep ([TRUST-25](#TRUST-25)) already takes a directory whose session is gone,
+on removing one, or the trees of several checkouts one after another. The sweep
+([TRUST-25](#TRUST-25)) already takes a directory whose session is gone,
 so handing it the remainder adds no way for one to be left that a killed session did not already
 have.
 
@@ -1537,10 +1776,18 @@ behind, and there is no ordering to get right between removing it and still bein
 `verified-by: bravebot_agent::scratch::ending_a_session_does_not_wait_for_a_directory_that_is_slow_to_go`
 `verified-by: bravebot_agent::scratch::leaving_waits_for_a_directory_that_goes_quickly`
 `verified-by: bravebot_agent::scratch::a_directory_being_removed_stays_held_until_it_is_gone`
+`verified-by: bravebot_agent::workspace::checkouts::leaving_does_not_wait_for_a_temporary_checkout_that_is_slow_to_go`
+`verified-by: bravebot_agent::workspace::checkouts::no_entry_names_a_checkout_that_is_gone_when_the_removal_stops`
 `verified-by: bravebot_agent::scratch::no_two_sessions_are_given_the_same_directory`
-`verified-by: bravebot_tui::app::branching_replaces_the_sessions_directory_only_where_a_copy_was_made`
-`verified-by: bravebot_tui::app::clearing_and_a_handoff_each_replace_the_sessions_directory`
-`verified-by: bravebot_tui::app::a_session_begun_from_a_record_is_given_a_directory_of_its_own`
+`verified-by: bravebot_agent::scratch::a_delegate_directory_is_removed_when_the_delegate_panics`
+`verified-by: bravebot_agent::scratch::a_delegate_directory_replaced_by_a_link_is_not_followed_when_the_delegate_ends`
+`verified-by: bravebot_agent::scratch::a_directory_put_at_the_delegates_name_is_not_removed_when_the_delegate_ends`
+`verified-by: bravebot_agent::turn::a_delegate_that_failed_leaves_no_scratch_directory_behind`
+`verified-by: bravebot_agent::turn::a_delegate_a_person_stopped_leaves_no_scratch_directory_behind`
+`verified-by: bravebot_agent::turn::a_delegate_held_to_its_bound_leaves_no_scratch_directory_behind`
+`verified-by: bravebot_tui::app::tests::trust_paths::branching_replaces_the_sessions_directory_only_where_a_copy_was_made`
+`verified-by: bravebot_tui::app::tests::trust_paths::clearing_and_a_handoff_each_replace_the_sessions_directory`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_session_begun_from_a_record_is_given_a_directory_of_its_own`
 
 <a id="TRUST-16"></a>
 ### TRUST-16: the session's directory is reachable, and its reach grants no trust
@@ -1549,6 +1796,13 @@ A path under the session's own directory resolves, so a file there is read, writ
 searched by its absolute path. What that reach covers is that directory: the temporary directory it
 sits in is not reachable, a path leaving it is refused as one leaving the project is (TRUST-10), and
 it is not one of the directories the user opened by name.
+
+A delegate's reach is the session's directory as well, and not only the directory it was given. A
+delegate reads, writes, lists and searches the files its parent left there, and a path under the
+directory of a sibling delegate resolves for it by that path, since the reach is the whole directory
+the session made. The directory each delegate is given keeps a name one delegate chooses from
+being the name another chooses. It does not keep a delegate from naming another's directory by its
+path, and a delegate that does is held to the gates any path in the session's directory is held to.
 
 Neither `/add-dir` nor `/cd` takes it, and a directory inside it is refused the same way. Adding it
 would write a rule over a directory whose whole point is carrying none, and it is reachable without
@@ -1579,8 +1833,8 @@ said about the workspace is what this session already decided about the files a 
 taking it here asks what the workspace asks and no more.
 
 The rules recorded inside the directory still weaken the answer, because a line whose output is
-untrusted distrusts the file it redirected into, under the name the line spelled
-([tools/command-line.md](tools/command-line.md)). Without that a turn could read its own untrusted
+untrusted distrusts the file it redirected into, under every name the file has
+([tools/command-line.md](tools/command-line.md#CMDLINE-5)). Without that a turn could read its own untrusted
 output back as trusted through the directory around it, which is the case worth having right in a
 place intermediate files are written.
 
@@ -1630,19 +1884,24 @@ says out loud is reach somebody discovers by accident.
 `verified-by: bravebot_core::policy::an_untrusted_file_in_the_sessions_own_directory_stays_untrusted`
 `verified-by: bravebot_core::policy::a_name_climbing_out_of_the_sessions_own_directory_is_not_answered_for_it`
 `verified-by: bravebot_core::policy::a_line_reading_the_sessions_own_directory_still_sees_the_rules_inside_it`
+`verified-by: bravebot_agent::workspace::a_file_in_a_directory_inside_the_sessions_own_directory_is_reachable_by_its_absolute_path`
 
 <a id="TRUST-17"></a>
-### TRUST-17: a program a `run` starts is told where the session's directory is
+### TRUST-17: a program a `run` starts is told where its own directory is
 
-Every stage of a line is spawned with `BRAVEBOT_SCRATCH_DIR` holding the path of the directory this
-session was given (TRUST-14), in the background as in the foreground. An assignment of that name on
+Every stage of a line is spawned with `BRAVEBOT_SCRATCH_DIR` holding the path of the directory the
+run was given (TRUST-14), in the background as in the foreground. For the planner of a session that
+is the session's directory. For a delegate that was given a directory of its own it is that one, so
+the programs of two delegates are told two paths, and for a delegate that keeps the session's it is
+the session's. An assignment of that name on
 the line wins, as the same assignment in front of a program wins in a shell
 ([tools/command-line.md](tools/command-line.md)). A session that has no directory of its own sets
 nothing, so a program finds the name absent rather than pointing at a directory that is not there.
 
 **Given as the session opens, not asked for by a tool.** The directory is there before the first
 line runs and its path is in the environment each stage is spawned with, so a program that wants
-somewhere to write finds it without anything having been called first. The planner is told the
+somewhere to write finds it without anything having been called first. A delegate's directory is
+made as the delegate starts, before its first line. The planner is told the
 same way and at the same point, as one of the facts the system prompt states about this machine
 ([instructions.md](instructions.md)), since a variable nothing knows to read is a variable nothing
 reads.
@@ -1691,8 +1950,8 @@ programs left and writes entries onto files that are not the session's. A `TEMP`
 itself assigns is the line's, as `TMPDIR` is. With no directory of its own the session keeps the
 account's temporary directory.
 
-`verified-by: bravebot_agent::confine::a_windows_stage_is_given_a_temporary_directory_of_the_sessions_and_not_the_accounts`
-`verified-by: bravebot_agent::confine::a_stage_is_told_the_sessions_temporary_directory_and_the_lines_own_wins`
+`verified-by: bravebot_agent::confine::tests::a_windows_stage_is_given_a_temporary_directory_of_the_sessions_and_not_the_accounts`
+`verified-by: bravebot_agent::confine::tests::a_stage_is_told_the_sessions_temporary_directory_and_the_lines_own_wins`
 `verified-by: bravebot_agent::confine::a_stage_is_given_the_sessions_temp_and_cannot_write_the_accounts`
 `verified-by: bravebot_agent::exec::a_stage_is_told_where_the_sessions_own_directory_is`
 `verified-by: bravebot_agent::exec::a_background_stage_is_told_where_the_sessions_own_directory_is`
@@ -1700,6 +1959,9 @@ account's temporary directory.
 `verified-by: bravebot_agent::exec::a_session_with_no_directory_of_its_own_names_none`
 `verified-by: bravebot_agent::exec::a_stage_keeps_the_temporary_directory_this_process_has`
 `verified-by: bravebot_agent::turn::a_program_a_turn_runs_is_told_where_the_sessions_directory_is`
+`verified-by: bravebot_agent::turn::each_delegate_of_one_call_is_given_its_own_scratch_directory`
+`verified-by: bravebot_agent::turn::eight_delegates_of_one_call_each_read_back_the_text_they_wrote_to_body_md`
+`verified-by: bravebot_agent::turn::a_confined_stage_of_a_delegate_writes_in_its_own_directory_and_nowhere_else`
 
 ## How a path is named to the map
 
@@ -1712,12 +1974,14 @@ backslash is a legal filename byte where paths are, so a file called `C:\notes` 
 project and its name has to reach the project's rules. Resolving a platform's path into a key
 therefore takes the host's answer about what separates, which the map does not ask. Where a
 backslash separates, a name rooted at a drive letter is keyed from `/`, with the drive as its first
-segment: `C:\work`, and `\\?\C:\work` as the platform resolves it, are both `/C:/work`. The working
+segment: `C:\work`, and `\\?\C:\work` as the platform resolves it, are both `/C:/work`, and so is a
+name on this machine's own share of the drive, `\\localhost\C$\work`, `\\?\UNC\localhost\C$\work` or
+`\\127.0.0.1\C$\work`, since Windows opens one file by every one of them. The working
 directory is keyed that way, and so are a directory opened by name and a path landing in no open
 directory, so the answer given about the project covers the project and nothing else on the drive.
 Every other name the map is asked about is keyed the same way: a listing's entries, a command
 line's operands, the session's own directory, a file an undo puts back and a rule replayed from a
-saved session. A share and a
+saved session. A share on another host, one of this machine's that is not a drive, and a
 device path have no such spelling, and every door that opens a directory by name, `/cd` as much as
 `/add-dir`, refuses a resolved name it cannot spell from `/` rather than handing over one that
 would be read as a path inside the project.
@@ -1748,7 +2012,13 @@ spelling under a recorded name, and nothing covers either.
 
 A `..` component keeps the name it was given. Confinement refuses such a path rather than resolving
 it (TRUST-10), so it is refused before anything reads it, and reducing it here would be guessing at
-which file it named.
+which file it named. A redirection in a `run` line is the one path that reaches the key without
+that refusal, because the line is confined by where the destination lands, so `> d/../dd.txt`
+writes `dd.txt` and is keyed as typed, a name no file tool reads. The line therefore records the
+destination under the typed key and under each name `Workspace::names_reached` gives: the spelling
+with each `..` taken out where no link is on the way (`dd.txt`), and the place the path lands. All
+of them are entered in one reservation
+([TRUST-4](#TRUST-4), [CMDLINE-5](tools/command-line.md#CMDLINE-5)).
 
 Where the path lands decides which directory's name it takes and the spelling decides the rest, and
 each half answers a different question. A name spelled inside the project that lands out of it
@@ -1794,6 +2064,10 @@ The Unicode comparison joins two different directories on a volume that keeps `c
 is asked about both and the weaker answer decides. That lowers trust and adds refusals and never
 raises trust, and a directory that differs in a letter, or whose name only starts like the
 workspace's, is not joined ([PATH-007](../best-practices/paths.md#PATH-007)). Case is not folded.
+A distrust or an undecided boundary the map holds under the working directory spelled in another
+Unicode form is still found for the relative name, since a lookup compares the keys of such a rule
+in canonical form and not by the bytes of the working directory. A trust held under another form is
+not found for the relative name, because a trust decides only the spelling it was written about.
 
 **Why.** Without the reduction a directory reached by a second spelling of its own name is covered
 by nothing, so a file the user vouched for is quarantined under half its names; on macOS that is
@@ -1820,6 +2094,7 @@ run whose output lands there is labelled by the answer about the project.
 `verified-by: bravebot_core::spelling::a_name_shaped_like_a_drive_is_a_file_where_a_slash_is_the_only_separator`
 `verified-by: bravebot_core::spelling::a_name_is_below_a_root_spelled_in_another_unicode_form`
 `verified-by: bravebot_core::spelling::what_is_below_the_root_is_the_name_as_spelled_whichever_comparison_found_the_root`
+`verified-by: bravebot_core::trust::a_rule_under_another_unicode_form_of_the_root_decides_the_relative_name`
 `verified-by: bravebot_core::policy::an_operand_that_holds_a_root_that_is_not_text_is_named_as_the_project`
 `verified-by: bravebot_agent::workspace::a_name_in_another_unicode_form_of_the_root_is_below_the_workspace_root`
 `verified-by: bravebot_core::policy::a_listing_of_a_distrusted_directory_on_a_drive_letter_is_untrusted`
@@ -1846,6 +2121,11 @@ run whose output lands there is labelled by the answer about the project.
 `verified-by: bravebot_agent::workspace::a_repo_map_of_a_vouched_directory_reached_through_a_link_holds_its_files`
 `verified-by: bravebot_core::spelling::a_name_is_below_a_verbatim_root_whichever_way_the_drive_path_is_spelled`
 `verified-by: bravebot_core::spelling::a_drive_spelling_is_not_below_a_root_where_a_slash_is_the_only_separator`
+`verified-by: bravebot_core::spelling::a_name_with_no_slash_spelling_is_not_keyed_as_a_full_path`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_keyed_as_the_drive_path_it_names`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_below_a_verbatim_root_it_lands_in`
+`verified-by: bravebot_agent::workspace::a_name_on_this_machines_own_share_is_asked_of_the_map_as_the_drive_path_it_names`
+`verified-by: bravebot_core::spelling::a_name_on_a_share_is_left_alone_where_a_slash_is_the_only_separator`
 `verified-by: bravebot_agent::workspace::a_name_typed_with_a_drive_letter_is_below_the_workspace_root_that_resolved_to_a_verbatim_path`
 `verified-by: by-construction (the host's answer about what separates reaches the two doors through Workspace, which holds BACKSLASH_SEPARATES, which is cfg!(windows), unless a test supplies another with with_door_host, and reaches the replay of a saved rule through restored_rules in crates/session/src/sessions.rs. The wrappers are driven with the Windows answer by the tests above. The other uses of BACKSLASH_SEPARATES in crates/agent/src (a search for the name lists them) have no test of their own that gives them the Windows answer)`
 
@@ -1995,7 +2275,7 @@ answers at every draw. Until then the question says how many rows are left. Wher
 the yes may not be kept, the question says that the answer cannot be kept and that a session started
 here later asks again, names no file, and `y` in the terminal interface trusts this session only and is taken at once; the desktop interface's yes
 there waits on the rows it shows, as above. A no
-writes nothing, and the question once answered offers nothing more.
+writes nothing, and the question once answered offers nothing more. A paired device that answers through the local host is asked as where the yes may not be kept: its question names no file, and its yes trusts that session only and is never kept ([local-host.md](local-host.md#HOST-16)).
 
 **Kept.** A yes writes the rule a yes writes, for this session, and appends one line to
 `~/.bravebot/trusted/<key>.jsonl`, keyed as the other per-directory records are. The key is the
@@ -2062,6 +2342,7 @@ is not read. The narrowing is to what a yes could mean in that directory and not
 grant elsewhere: this directory, this one of the directories that has had that name, and the rule a
 yes writes rather than everything the session went on to record.
 
+`verified-by: bravebot_ui_bridge::device_listener::a_phones_trust_yes_holds_for_its_session_alone_and_stops_it_until_the_person_approves`
 `verified-by: bravebot_agent::trusted::a_kept_answer_is_read_back_by_the_next_session_there`
 `verified-by: bravebot_agent::trusted::an_answer_about_a_directory_with_a_very_long_path_is_kept_read_back_and_forgotten`
 `verified-by: bravebot_agent::trusted::a_long_directory_is_not_answered_by_a_record_kept_for_another_long_directory`
@@ -2104,9 +2385,9 @@ yes writes rather than everything the session went on to record.
 `verified-by: bravebot_ui_bridge::remembered_trust::a_resume_takes_its_own_map_before_a_kept_answer`
 `verified-by: bravebot_agent::incognito::no_trusted_directory_is_written_down`
 `verified-by: bravebot_agent::incognito::a_directory_an_earlier_session_kept_is_still_trusted`
-`verified-by: bravebot_tui::app::a_remembered_answer_settles_a_fresh_session`
-`verified-by: bravebot_tui::app::bypass_answers_before_a_remembered_answer_is_read`
-`verified-by: bravebot_tui::app::a_resume_starts_with_the_map_its_own_record_kept`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_remembered_answer_settles_a_fresh_session`
+`verified-by: bravebot_tui::app::tests::permissions::bypass_answers_before_a_remembered_answer_is_read`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_resume_starts_with_the_map_its_own_record_kept`
 `verified-by: bravebot_cli::plain::a_remembered_answer_settles_a_session_in_lines_without_asking`
 `verified-by: bravebot_cli::plain::a_yes_in_lines_is_kept_and_settles_the_next_session_without_asking`
 `verified-by: bravebot_cli::plain::a_no_or_the_end_of_the_input_in_lines_keeps_nothing`
@@ -2118,9 +2399,9 @@ yes writes rather than everything the session went on to record.
 `verified-by: bravebot_cli::main::a_kept_answer_about_another_directory_trusts_a_one_shot_run_nowhere`
 `verified-by: bravebot_cli::main::a_kept_answer_about_the_repository_root_trusts_a_one_shot_run_in_a_package`
 `verified-by: bravebot_cli::running::a_one_shot_run_in_a_directory_with_a_kept_answer_reads_a_project_file_as_trusted`
-`verified-by: bravebot_tui::app::a_yes_is_kept_and_the_next_session_there_is_not_asked`
-`verified-by: bravebot_tui::app::a_no_is_not_kept_and_the_next_session_there_is_asked`
-`verified-by: bravebot_tui::app::a_yes_the_record_refuses_says_so_and_a_yes_with_no_record_says_nothing`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_yes_is_kept_and_the_next_session_there_is_not_asked`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_no_is_not_kept_and_the_next_session_there_is_asked`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_yes_the_record_refuses_says_so_and_a_yes_with_no_record_says_nothing`
 `verified-by: bravebot_agent::trusted::a_yes_is_written_and_read_back_by_the_next_session_there`
 `verified-by: bravebot_agent::trusted::a_no_and_a_yes_with_no_record_write_nothing`
 `verified-by: bravebot_agent::trusted::a_yes_that_cannot_be_written_says_so`
@@ -2158,9 +2439,9 @@ the name. A line left about an earlier directory at the path would be read by no
 the file would still say they had vouched for it.
 
 `verified-by: bravebot_tui::status::the_report_says_a_directory_is_trusted_by_a_remembered_answer`
-`verified-by: bravebot_tui::app::forgetting_trust_makes_the_next_session_here_ask`
-`verified-by: bravebot_tui::app::forgetting_trust_where_nothing_is_kept_says_so`
-`verified-by: bravebot_tui::app::forgetting_trust_below_a_remembered_root_takes_the_roots_answer_back`
+`verified-by: bravebot_tui::app::tests::trust_paths::forgetting_trust_makes_the_next_session_here_ask`
+`verified-by: bravebot_tui::app::tests::trust_paths::forgetting_trust_where_nothing_is_kept_says_so`
+`verified-by: bravebot_tui::app::tests::trust_paths::forgetting_trust_below_a_remembered_root_takes_the_roots_answer_back`
 `verified-by: bravebot_tui::status::the_report_names_the_root_whose_remembered_answer_settles_the_directory`
 `verified-by: bravebot_ui_bridge::remembered_trust::a_remembered_worktree_root_answers_for_a_directory_below_it`
 `verified-by: bravebot_ui_bridge::remembered_trust::forgetting_a_remembered_answer_makes_the_next_session_there_ask`
@@ -2221,7 +2502,10 @@ On Unix, [CHECKOUT-16](checkouts.md#CHECKOUT-16) sweeps delegates' checkouts und
 the state directory with a lock of the same kind, taken as each is created, removing one that no
 session record for its workspace lists and no running session holds. It takes only a directory
 named `c` and digits, not a link, owned by the account that owns `checkouts/<key>` and at the mode
-a claimed checkout is left at, and it leaves every other name and every one it cannot lock.
+a claimed checkout is left at, and it leaves every other name and every one it cannot lock. The
+directory of the checkouts a session with no state directory made
+([CHECKOUT-6](checkouts.md#CHECKOUT-6)) is one of the directories this build names, so a killed
+session's is removed whole, with whatever of its checkouts was left.
 
 A session waits a second at most for its own directory's lock. One that cannot have it by then, or
 on a file system that refuses a lock on a directory, keeps its directory at `1700`, which is as
@@ -2265,6 +2549,7 @@ large as whatever a turn unpacked there, and nothing in the opening session need
 `verified-by: bravebot_agent::scratch::the_temporary_directory_is_swept_once_and_then_only_the_accounts_own`
 `verified-by: bravebot_agent::scratch::a_directory_nothing_holds_is_taken_for_a_leftover`
 `verified-by: bravebot_agent::scratch::a_checkouts_directory_nothing_holds_is_taken_for_a_leftover`
+`verified-by: bravebot_agent::scratch::a_half_removed_checkouts_directory_is_taken_for_a_leftover`
 `verified-by: bravebot_agent::scratch::a_live_sessions_directory_is_left_alone`
 `verified-by: bravebot_agent::scratch::a_directory_still_being_made_is_left_alone`
 `verified-by: bravebot_agent::scratch::another_accounts_directory_is_left_alone`
@@ -2302,9 +2587,19 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
 
   A redirection is the one exception: the harness opens that file itself, so what a line writes
   through `>` or `>>` is recorded
-  ([tools/command-line.md](tools/command-line.md#CMDLINE-5)), under the name the line spelled and
-  with the keying cost every other write has (below). A file the program opens on its own, which
+  ([tools/command-line.md](tools/command-line.md#CMDLINE-5)), under every name the destination has
+  ([TRUST-4](#TRUST-4)), which includes each name `Workspace::names_reached` gives (the spelling
+  with each `..` taken out where no link is on the way, and the place the path lands), and with the
+  keying cost every other write has (below). A trusted line that appends with `>>` through a `..`
+  spelling leaves the file untrusted under every name it was entered under, which costs the person a
+  vouch to trust it again. A file the program opens on its own, which
   is `cmd -o notes.txt` or anything a build writes, is not.
+
+  A line started with `background: true`, and a line a person moved to the background, has no
+  redirection ([RUN-15](tools/run.md#RUN-15), [RUN-25](tools/run.md#RUN-25)), so the harness opens no
+  destination for it and enters no name of one. What such a line's programs write is the file a
+  program opens on its own, which is the cost of the previous sentence and is not looked at under any
+  name.
 
   `/export` is the other file this process opens itself. It is not recorded, because a rule recorded
   here is gone in a fresh session while the file stays. It is kept free of what a screen alone was
@@ -2430,6 +2725,22 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
     operand left out are each untrusted, with two controls). The words of a held line are verified
     by `a_held_line_is_asked_about_every_name_of_a_word_and_fails_closed` and
     `a_held_recursive_copy_of_a_directory_holding_an_untrusted_file_asks` (crates/core/src/policy.rs).
+  - `read_git` asks under every name of the repository's directory, with `/.git` after each for
+    `.git` and, for a status, as a subtree for the tree ([GIT-2](tools/read-git.md#GIT-2),
+    [GIT-11](tools/read-git.md#GIT-11)), and under every name of each path an answer showed
+    ([GIT-3](tools/read-git.md#GIT-3)), through `Policy::trusts_beneath_under_names` and
+    `Policy::observe_repository_under_names`, in the capture that labels the answer. The names of
+    `.git` are those of the repository's directory with `/.git` after them, so a link or a hard link
+    made inside `.git` is not looked up as a name of its own, and a file that exists only in a
+    commit has no other name to look up. A path of a delegate's checkout that a history answer is
+    also labelled by is asked under the name the driver recorded it by alone
+    ([CHECKOUT-12](checkouts.md#CHECKOUT-12)). A repository whose `.git` has a link inside it that a
+    read follows is declined whole ([GIT-8](tools/read-git.md#GIT-8)).
+  - The lookup of a spelling under a second path to an open tree is the one a read and a write use
+    (`bravebot_agent::workspace::a_name_is_respelled_under_each_open_directory_that_is_the_same_directory`),
+    and no test opens a second path to a tree and then runs `read_git`, a rewind, a `/hunks` put back
+    or `make_checkout` through it. Those four ask under the spelling too, through the same function,
+    and that is not pinned for them.
 - **A refusal reaches a name the volume may hold apart, and a vouch does not lift it.** The round
   trip TRUST-4 closes requires that a file marked untrusted under one spelling is not read back as
   trusted under another, so a refusal is about every canonically equivalent spelling of its name
@@ -2441,8 +2752,13 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   variants, so the refusal stays in force until a vouch replaces it under the spelling it was
   written about.
 - **A share has no key, so a directory on one cannot be opened by name.** Every rule is keyed
-  under a `/`-spelled name (TRUST-18). A drive letter has one and a share and a device path do not,
-  so `/add-dir` and `/cd` refuse a resolved path on either: admitting one would key its rule under a
+  under a `/`-spelled name (TRUST-18). A drive letter has one, and so does this machine's own share
+  of one (`\\localhost\C$\x`, `localhost.`, and any address in `127.0.0.0/8` such as
+  `\\127.0.0.1\C$\x`). A share on any other host and a device path
+  do not. The machine's own host name (`\\MYPC\C$\x`), its own address on a network interface
+  and an `ipv6-literal.net` name for `::1` are not known to the crate that spells
+  a name, so a name through any of them is a share on another host here and a deny rule about the file does
+  not reach it. `/add-dir` and `/cd` refuse a resolved path on either: admitting one would key its rule under a
   name read as a path inside the project, where the answer given about the project at startup
   covers every file in it. Two names that refusal does not reach are read that way anyway. A
   working directory on a share is not opened through a door, so nothing refuses it, and its rules
@@ -2455,3 +2771,49 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   applies the rule to the name without the whitespace, and resuming cannot correct it. A record
   this build writes keeps names as written. A person who wants a resumed session without such a
   rule starts a new one.
+- **A trust reaches names NTFS holds apart from the name it was written about.** A map told the
+  volume folds case compares a trust by `fold_simple`, which joins `ſ` (U+017F) with `s`, `ı`
+  (U+0131) with `i` and the Kelvin sign (U+212A) with `k`. APFS opens those as the ASCII letter and
+  NTFS does not, so on NTFS `src/a.md` and `ſrc/a.md` are two files and a trust written for the
+  first decides the second, which nobody was asked about. On a Windows host (Windows 11
+  build 26200, NTFS, measured by the tests named below) the volume opens no character outside
+  ASCII as an ASCII letter and joins 973 pairs of
+  characters below U+10000 (1,946 characters, each in one pair only). Every one of them is joined by
+  `fold_simple` and by `fold_case`, so a refusal reaches each name the volume joins and the
+  direction that withholds trust has no gap. The other direction is the cost: below U+10000 the
+  fold joins 268 pairs the volume holds apart. Six have an ASCII letter (the three characters, each
+  with the upper and the lower case of its letter) and 262 are between other characters, among them the Greek
+  variant forms (`ϐ`, `ϑ`, `ϕ`, `ϖ`, `ϰ`, `ϱ`, `ϵ`, `ς` with their letters), Georgian Mtavruli
+  against Mkhedruli, Cherokee, Cyrillic Extended, Latin Extended letters such as `ɒ` and `Ɒ`, the Angstrom sign with `Å`, the micro sign with the Greek mu, and `ß` with
+  `ẞ`. A character above U+FFFF was not asked about. The table is the volume's, so it follows the
+  Windows version that formatted it.
+
+  The cost is accepted and the fold is not narrowed. Leaving the three characters apart fixes 6 of
+  the 268 pairs, still joins the 262 others, and stops a trust of `src/a.md` from covering
+  `ſrc/a.md` on APFS, where both are one file. Leaving every non-ASCII letter apart for a trust,
+  which is the narrowest fold, stops a trust of `Café.md` from covering `CAFÉ.md` on APFS and on
+  NTFS, where both are one file, and so adds a question for every non-ASCII name that is spelled in
+  two cases. It needs a second fold beside `fold_simple`, which `Name::is`,
+  `copy_beneath`, `withdraw_beneath` and the permission rule's `fold` all call, and a change to
+  `key_step_allowed` and to the functions `make check-security` reads. The map is told whether the
+  volume folds case and not which volume it is, so no narrower reading is available for NTFS
+  alone. A person who keeps a file named with one of these characters beside a file named with the
+  ASCII letter, in a tree where only the ASCII-named file was vouched for, is not asked about the
+  other file on NTFS. The `allow` list of the permission rules reads a path through the same fold, so
+  `Edit(src/a.md)` also grants `ſrc/a.md` there. A map that does not fold case, and one that could
+  not ask the volume, does not join them. A refusal recorded under either spelling decides both,
+  since the weakest rule among the spellings of a name decides each. On NTFS that refusal reaches a
+  name the volume does not open as that file (a distrust of `src/a.md` also refuses `ſrc/a.md`),
+  which costs a question and never a grant, as TRUST-2 accepts for every refusal. A reader who wants
+  the other reading changes `fold_simple` for a trust in `crates/core/src/trust.rs` and this entry,
+  the `Long s` row of TRUST-2 and the tests named below in the same commit.
+
+  Pinned on Windows by `bravebot_agent::trust_fold_volume::a_trust_for_one_name_labels_a_file_ntfs_holds_apart_from_it_as_trusted`
+  (a file under each lookalike, made on the volume, is read as trusted after a trust of the ASCII
+  name), `bravebot_agent::trust_fold_volume::the_trust_fold_joins_exactly_three_non_ascii_characters_with_ascii_letters_ntfs_holds_apart`
+  (the ASCII pairs the fold joins and the volume does not are these six and no other, and the volume
+  opens none as an ASCII letter) and `bravebot_agent::trust_fold_volume::a_refusal_about_one_name_decides_every_name_ntfs_joins_with_it`
+  (a distrust of one of the 1,946 characters the volume joins decides the other, in both orders),
+  and on every host by `bravebot_core::trust::a_trust_reaches_the_names_the_simple_fold_joins_and_a_refusal_under_them_wins`.
+  CI runs the three Windows tests in the `Awkward names on Windows` job. The probe is
+  `crates/agent/test-support/volume_folds.rs`, shared with `program_word_fold`.

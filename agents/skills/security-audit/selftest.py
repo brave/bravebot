@@ -2871,7 +2871,8 @@ def key_tree(**bodies):
     """Sources holding the functions that key a name, each with the body given or a clean one.
 
     `normalise`, `key` (the trust map's), `file_authority_key` and `key_of` are the names a body is
-    given under, and the helpers that fold and decompose a name are there with clean bodies. The
+    given under, and the helpers that fold, decompose, read and write a name are there with clean
+    bodies. The
     map's `key` sits in an `impl` and a second function follows it, so a body that ran on would be
     read for a construct that belongs to the neighbour.
     """
@@ -2895,6 +2896,18 @@ def key_tree(**bodies):
             "}",
             "pub(crate) fn canonical_form(key: &str, folds_case: bool) -> Cow<'_, str> {",
             "    Cow::Borrowed(key)",
+            "}",
+            "fn names_something(segment: &[char]) -> bool {",
+            "    !segment.is_empty()",
+            "}",
+            "fn push_segment(key: &mut Vec<char>, segment: &[char], wrote: bool) {",
+            "    key.extend(segment)",
+            "}",
+            "fn chars_of(s: &str) -> Vec<char> {",
+            "    s.chars().collect()",
+            "}",
+            "fn string_of(chars: Vec<char>) -> String {",
+            "    chars.into_iter().collect()",
             "}",
             "impl TrustStore {",
             "    pub(crate) fn key(&self, path: &str) -> String {",
@@ -3278,6 +3291,153 @@ def test_run_files_have_owners():
             )
         )
         == ["unowned-workflow-file"],
+    )
+    for name, steps in (
+        ("python3 -I", "      - run: python3 -I contrib/measure-flakes.py\n"),
+        ("python3 -u -I", "      - run: python3 -u -I contrib/measure-flakes.py\n"),
+        ("python3 -W error", "      - run: python3 -W error contrib/measure-flakes.py\n"),
+        (
+            "a quoted variable and -I",
+            '      - run: |\n          set -eu\n          "$PYTHON" -I contrib/measure-flakes.py\n',
+        ),
+    ):
+        tree = {
+            ".github/workflows/t.yml": "jobs:\n  j:\n    steps:\n" + steps,
+            "contrib/measure-flakes.py": "",
+        }
+        found = owned("/.github/workflows/ @a\n", tree)
+        check(
+            f"a script run with options before its path ({name}) and no owner is an error",
+            kinds(found) == ["unowned-workflow-file"]
+            and found[0]["evidence"][0].endswith("runs contrib/measure-flakes.py"),
+            str([one["evidence"] for one in found]),
+        )
+    check(
+        "-c names no file, so the word after it is not read as one",
+        owned(
+            "/.github/workflows/ @a\n",
+            {
+                ".github/workflows/t.yml": "jobs:\n  j:\n    steps:\n      - run: python3 -c contrib/x.py\n",
+                "contrib/x.py": "",
+            },
+        )
+        == [],
+    )
+
+
+WORKFLOW_HEAD = "jobs:\n  j:\n    steps:\n"
+
+
+def unisolated(steps):
+    """The findings of `check_python_runs_isolated` for a workflow whose steps are `steps`, which
+    begin on line 4."""
+    tree = {".github/workflows/t.yml": WORKFLOW_HEAD + steps}
+    return with_cwd(in_tree(tree), lambda: list(audit.check_python_runs_isolated()))
+
+
+def lines_of(found):
+    return [one["evidence"][0].split(" ")[0] for one in found]
+
+
+def test_python_runs_isolated():
+    found = unisolated("      - run: python3 contrib/affected-checks.py --github-output\n")
+    check(
+        "a step running the classifier by path without an isolating option is an error that "
+        "names the file, the line and the fix",
+        kinds(found) == ["python-path-not-isolated"]
+        and found[0]["severity"] == "error"
+        and lines_of(found) == [".github/workflows/t.yml:4"]
+        and "contrib/affected-checks.py" in found[0]["evidence"][0]
+        and "python3 -I contrib/affected-checks.py" in found[0]["fix"],
+        str(found),
+    )
+    for name, steps in (
+        ("-I", "      - run: python3 -I contrib/affected-checks.py --github-output\n"),
+        ("-P", "      - run: python3 -P contrib/affected-checks.py --github-output\n"),
+        ("-I in a cluster of flags", "      - run: python3 -uI contrib/x.py\n"),
+        ("-I after another flag", "      - run: python3 -u -I contrib/x.py\n"),
+        ("-I on a quoted variable", '      - run: |\n          "$PYTHON" -I contrib/x.py\n'),
+        ("PYTHONSAFEPATH before the command", "      - run: PYTHONSAFEPATH=1 python3 contrib/x.py\n"),
+        (
+            "PYTHONSAFEPATH given to env",
+            "      - run: env PYTHONSAFEPATH=1 python3 contrib/x.py\n",
+        ),
+        (
+            "PYTHONSAFEPATH in the step's env, above the run",
+            "      - env:\n          PYTHONSAFEPATH: 1\n        run: python3 contrib/x.py\n",
+        ),
+        (
+            "PYTHONSAFEPATH in the step's env, below the run",
+            "      - name: x\n        run: python3 contrib/x.py\n        env:\n          PYTHONSAFEPATH: '1'\n",
+        ),
+    ):
+        check(f"a step running a script with {name} is not reported", unisolated(steps) == [], str(unisolated(steps)))
+
+    for name, steps, lines in (
+        ("python on a Windows leg", "      - run: python contrib/x.py\n", [4]),
+        ("a versioned interpreter", "      - run: python3.12 contrib/x.py\n", [4]),
+        ("a variable that names the interpreter", '      - run: |\n          set -eu\n          "$PYTHON" contrib/x.py --runs 1\n', [6]),
+        ("a variable in braces", "      - run: ${PYTHON} contrib/x.py\n", [4]),
+        ("the second line of a block", "      - run: |\n          set -eu\n          python3 contrib/x.py\n", [6]),
+        ("a flag before the path", "      - run: python3 -u contrib/x.py\n", [4]),
+        ("a flag with a value before the path", "      - run: python3 -W error contrib/x.py\n", [4]),
+        ("the path on a continued line", "      - run: |\n          python3 \\\n            contrib/x.py\n", [5]),
+        ("after a command separator", "      - run: cd x && python3 contrib/x.py\n", [4]),
+        ("in a substitution", "      - run: out=$(python3 contrib/x.py)\n", [4]),
+        ("after a condition", "      - run: |\n          if true; then python3 contrib/x.py; fi\n", [5]),
+        ("a folded block", "      - run: >\n          python3 contrib/x.py\n          --flag\n", [5]),
+        ("an empty PYTHONSAFEPATH", "      - run: PYTHONSAFEPATH= python3 contrib/x.py\n", [4]),
+        (
+            "a PYTHONSAFEPATH given as an expression, which may be empty",
+            "      - run: python3 contrib/x.py\n        env:\n          PYTHONSAFEPATH: ${{ inputs.safe }}\n",
+            [4],
+        ),
+        (
+            "a quoted PYTHONSAFEPATH expression",
+            "      - env:\n          PYTHONSAFEPATH: '${{ inputs.safe }}'\n        run: python3 contrib/x.py\n",
+            [6],
+        ),
+        (
+            "an option written after the script, which is the script's own",
+            "      - run: python3 contrib/x.py -I\n",
+            [4],
+        ),
+        (
+            "the second of two commands when the first is isolated",
+            "      - run: |\n          python3 -I contrib/a.py\n          python3 contrib/b.py\n",
+            [6],
+        ),
+        (
+            "a step after one whose env sets PYTHONSAFEPATH",
+            "      - env:\n          PYTHONSAFEPATH: 1\n        run: python3 contrib/a.py\n"
+            "      - run: python3 contrib/b.py\n",
+            [7],
+        ),
+    ):
+        found = unisolated(steps)
+        check(
+            f"a step running a script by path is reported for {name}",
+            lines_of(found) == [f".github/workflows/t.yml:{line}" for line in lines],
+            str(found),
+        )
+
+    for name, steps in (
+        ("-c", "      - run: python3 -c 'print(1)'\n"),
+        ("-m", "      - run: python3 -m pytest tests\n"),
+        ("standard input", "      - run: python3 - <<'EOF'\n          print(1)\n          EOF\n"),
+        ("a version query", "      - run: python3 --version\n"),
+        ("a comment", "      # python3 contrib/x.py\n      - run: echo done\n"),
+        ("a step name", "      - name: python3 contrib/x.py\n        run: echo done\n"),
+        ("an echo of the command", "      - run: echo 'run python3 contrib/x.py'\n"),
+        ("a script run by its shebang", "      - run: contrib/x.py --selftest\n"),
+        ("a variable given no Python file", '      - run: "$CARGO" build --release\n'),
+    ):
+        check(f"a step with {name} names no script and is not reported", unisolated(steps) == [], str(unisolated(steps)))
+
+    check(
+        "the tree's own workflows run every Python script by path in isolated mode",
+        with_cwd(ROOT, lambda: list(audit.check_python_runs_isolated())) == [],
+        str(with_cwd(ROOT, lambda: [one["evidence"] for one in audit.check_python_runs_isolated()])),
     )
 
 
@@ -5938,6 +6098,168 @@ def test_a_new_program_lookup_is_not_unlisted():
             str(kinds(found)),
         )
 
+    value = "fn a() {\n    let r = names.map(bravebot_sandbox::programs::find);\n}\n"
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": value})
+    check(
+        "a lookup passed as a function value in a file the list does not name is an error",
+        kinds(found) == ["program-lookup-unlisted"] and found[0]["severity"] == audit.ERROR,
+        str(kinds(found)),
+    )
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, listed: one + value})
+    check(
+        "a function value beside a counted lookup in a listed file is an error",
+        kinds(found) == ["program-lookup-unlisted"],
+        str(kinds(found)),
+    )
+    with_walk = "fn a() {\n    let r = bravebot_sandbox::programs::find_in_with(name, &path, &w, &u);\n}\n"
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": with_walk})
+    check(
+        "a `find_in_with` lookup in a file the list does not name is an error",
+        kinds(found) == ["program-lookup-unlisted"],
+        str(kinds(found)),
+    )
+    imported_find = "use bravebot_sandbox::programs::find;\nfn a() {\n    let r = find(name);\n}\n"
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": imported_find})
+    check(
+        "a bare `find` in a file that imports it from `programs` is an error",
+        kinds(found) == ["program-lookup-unlisted"],
+        str(kinds(found)),
+    )
+    found = audit_lookups(
+        {
+            "crates/cli/src/main.rs": recorded,
+            "crates/new/src/lib.rs": "use bravebot_sandbox::programs::{find, find_in};\nfn a() {}\n",
+        }
+    )
+    check("an import is not a lookup", found == [], str(kinds(found)))
+    found = audit_lookups(
+        {"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": "fn find(x: u8) {}\nfn a() {\n    find(1);\n}\n"}
+    )
+    check("a bare `find` with no import from `programs` is not a lookup", found == [], str(kinds(found)))
+    for name, text in {
+        "renamed": "use bravebot_sandbox::programs as p;\nfn a() {\n    p::find(x);\n}\n",
+        "glob": "use bravebot_sandbox::programs::*;\n",
+        "a name renamed in a group": "use bravebot_sandbox::programs::{find as look, start};\n",
+        "wrapped over lines": "use bravebot_sandbox::programs::{\n    find as look,\n    start,\n};\n",
+    }.items():
+        found = audit_lookups({"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": text})
+        check(
+            f"an import of `programs` {name} is an error",
+            "program-lookup-alias" in kinds(found),
+            str(kinds(found)),
+        )
+    found = audit_lookups(
+        {
+            "crates/cli/src/main.rs": recorded,
+            "crates/new/src/lib.rs": "use bravebot_sandbox::programs::{Inherits, start};\nuse std::io::*;\n",
+        }
+    )
+    check("an import of `programs` by name, and a glob of another module, is not an alias", found == [], str(kinds(found)))
+
+    def main_with(before, after=""):
+        return (
+            "fn keep_out_where_this_ran() {}\nfn main() -> ExitCode {\n"
+            f"{before}    keep_out_where_this_ran();\n{after}    match args.first() {{}}\n}}\n"
+        )
+
+    for name, before in {
+        "a lookup": "    let _ = bravebot_sandbox::programs::find(OsStr::new(\"x\"));\n",
+        "a lookup passed as a value": "    let _ = Some(x).map(bravebot_sandbox::programs::find);\n",
+        "a helper": "    settle_flags(&mut args);\n",
+        "a helper in a module": "    plain::announce();\n",
+        "a macro": "    let _ = load_things!(x);\n",
+    }.items():
+        found = audit_lookups({"crates/cli/src/main.rs": main_with(before)})
+        check(
+            f"a main that runs {name} before it records is an error",
+            "program-lookup-before-record" in kinds(found) and found[0]["severity"] == audit.ERROR,
+            str(kinds(found)),
+        )
+    found = audit_lookups(
+        {
+            "crates/cli/src/main.rs": main_with(
+                "    let _ = bravebot_sandbox::programs::find(OsStr::new(\"x\"));\n",
+            ),
+            "crates/new/src/lib.rs": one,
+            listed: one,
+            "crates/cli/src/push_identity.rs": one,
+        }
+    )
+    check(
+        "a lookup in `main` before the record is an error although the file is listed for a lookup",
+        "program-lookup-before-record" in kinds(found),
+        str(kinds(found)),
+    )
+    found = audit_lookups(
+        {
+            "crates/cli/src/main.rs": main_with(
+                "    if let Some(note) = refuse_same_user_inspection().notice() {\n"
+                '        eprintln!("bravebot: {note}");\n    }\n'
+                "    let _ = bravebot_sandbox::crash::disable_core_dumps();\n"
+                "    if let Err(error) = bravebot_sandbox::process::withhold_inherited_descriptors() {\n"
+                '        eprintln!("bravebot: {error}");\n    }\n'
+            )
+        }
+    )
+    check("the calls `main` makes before the record are clean", found == [], str(kinds(found)))
+    check(
+        "every call the main makes before the record is in `PRE_RECORD_CALLS`",
+        set(audit.PRE_RECORD_CALLS)
+        == {"refuse_same_user_inspection", "eprintln", "disable_core_dumps", "withhold_inherited_descriptors"},
+        str(sorted(audit.PRE_RECORD_CALLS)),
+    )
+    found = audit_lookups({"crates/cli/src/main.rs": main_with("", "    settle_flags(&mut args);\n")})
+    check("a helper called after the record is not an error", found == [], str(kinds(found)))
+    helper = (
+        "fn helper() {\n    keep_out_where_this_ran();\n}\nfn main() {\n    helper();\n    match args.first() {}\n}\n"
+    )
+    found = audit_lookups({"crates/cli/src/main.rs": helper})
+    check(
+        "a record made inside a helper and not in `main` is an error",
+        "program-lookup-record-missing" in kinds(found),
+        str(kinds(found)),
+    )
+    found = audit_lookups(
+        {"crates/cli/src/main.rs": recorded + "fn later() {\n    let _ = bravebot_sandbox::programs::find(x);\n}\n"}
+    )
+    check(
+        "a call in a function after `main` is not read as before the record",
+        "program-lookup-before-record" not in kinds(found),
+        str(kinds(found)),
+    )
+
+    walk = "fn a() {\n    let d = std::env::split_paths(&path);\n}\n"
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, "crates/new/src/lib.rs": walk})
+    check(
+        "a walk of `PATH` in a file the walk list does not name is an error",
+        kinds(found) == ["program-walk-unlisted"] and found[0]["severity"] == audit.ERROR,
+        str(kinds(found)),
+    )
+    walked = next(iter(audit.WALKS_LISTED))
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, walked: walk})
+    check("a listed file with its counted walk is clean", found == [], str(kinds(found)))
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, walked: walk + walk})
+    check("a second walk in a listed file is an error", kinds(found) == ["program-walk-unlisted"], str(kinds(found)))
+    found = audit_lookups({"crates/cli/src/main.rs": recorded, walked: "fn a() {}\n"})
+    check(
+        "a listed file that holds no walk is an error",
+        kinds(found) == ["program-walk-allowance-unused"] and found[0]["severity"] == audit.ERROR,
+        str(kinds(found)),
+    )
+    quiet_walk = (
+        "fn a() {\n    // std::env::split_paths(&path)\n}\n"
+        "#[cfg(test)]\nmod t {\n    fn b() { std::env::split_paths(&p); }\n}\n"
+    )
+    found = audit_lookups(
+        {
+            "crates/cli/src/main.rs": recorded,
+            "crates/new/src/lib.rs": quiet_walk,
+            "crates/new/tests/walks.rs": walk,
+            str(audit.PROGRAMS_FILE): walk,
+        }
+    )
+    check("a walk in a comment, in test code, under `tests` and in `programs.rs` is not counted", found == [], str(kinds(found)))
+
 
 def test_the_inherited_environment_lane_lists_each_start_with_its_selectors():
     """The lane starts from every `programs::start` and says which selectors argument each passes."""
@@ -6595,6 +6917,7 @@ TESTS = (
     test_grant_is_behind_an_environment,
     test_required_checks_are_the_gates,
     test_run_files_have_owners,
+    test_python_runs_isolated,
     test_construction_pinned,
     test_the_gate_that_reads_a_number_is_counted,
     test_the_gates_that_trust_a_planner_argument_are_counted,

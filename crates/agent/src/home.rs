@@ -196,8 +196,8 @@ fn platform_cache() -> Option<PathBuf> {
 /// The most bytes a key from [`key_for`] has.
 ///
 /// A key is one file name or one directory name, and a file system takes at most 255 bytes of a
-/// name. A caller adds `.jsonl` to it, and [`replace`] adds `.<process>.<write>.tmp` beside the file
-/// while it rewrites it, which together are at most 42 bytes, so a key of this length leaves a name
+/// name. A caller adds `.jsonl` to it, and [`replace`] adds `.<32 hex digits>.tmp` beside the file
+/// while it rewrites it, which together are 43 bytes, so a key of this length leaves a name
 /// with all of them under the limit.
 const MOST_KEY_BYTES: usize = 200;
 
@@ -223,10 +223,100 @@ const KEY_DIGEST_BYTES: usize = 16;
 /// not text and the one its replacement characters spell, have two keys. Whichever form a key has,
 /// the record holds the real path, and what the record says is decided by that and not by the key.
 ///
+/// A `\\?\` prefix on a drive path is dropped first, by
+/// [`bravebot_sandbox::rules::without_verbatim_prefix`], so the resolved spelling a session root has
+/// on Windows, `\\?\C:\work`, and the ordinary one the shell's directory has, `C:\work`, have one
+/// key. Without that, the resume line printed from the session's root names a store that the
+/// shell's own directory does not find. What an earlier version filed under the prefixed key is
+/// moved to this one by [`adopt_earlier_key`].
+///
 /// One definition rather than one per subsystem: the session store and the record of command lines
 /// somebody asked to be remembered are both kept per working directory, and two spellings of the
 /// same key would put a session under one name and the answers given in it under another.
 pub fn key_for(project: &Path) -> String {
+    key_of(&bravebot_sandbox::rules::without_verbatim_prefix(
+        project.to_path_buf(),
+    ))
+}
+
+/// The key an earlier version gave a Windows drive directory, which spelled it with the `\\?\`
+/// prefix because every session root was resolved by the file system, or `None` for a path that
+/// has no such spelling.
+///
+/// What a record written before [`key_for`] dropped the prefix is filed under, which
+/// [`adopt_earlier_key`] moves to the key in use.
+fn earlier_key_for(project: &Path) -> Option<String> {
+    let plain = bravebot_sandbox::rules::without_verbatim_prefix(project.to_path_buf());
+    let text = plain.to_str()?;
+    let bytes = text.as_bytes();
+    let a_drive_path =
+        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
+    a_drive_path.then(|| key_of(Path::new(&format!(r"\\?\{text}"))))
+}
+
+/// Move what an earlier version filed for `project` under its `\\?\` key to the key in use, so a
+/// session or a record made before [`key_for`] dropped the prefix is found under it.
+///
+/// `parent` is the directory holding one entry per working directory, and `extension` is what
+/// follows the key in the entry's name: `".jsonl"` for a file, `""` for a directory. An entry that
+/// is not there, or a path with no earlier key, leaves everything as it was. Where the key in use
+/// has no entry the earlier one is renamed to it. Where both are directories, each item inside the
+/// earlier one that the other lacks is moved across, so a session started under the new key and
+/// one made before are both listed. Where both are files the earlier is left, since two records
+/// cannot be joined without reading them.
+///
+/// Each entry names the real path it was made for, so a moved one answers for the same directory.
+/// Nothing is moved in an [incognito] session, which writes nothing. Best effort: an entry that
+/// cannot be moved stays where it is and is not found, which is what it was before.
+///
+/// [incognito]: bravebot_core::incognito
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a move that fails leaves the entry under the name it had, which is where it was found before the move was tried, and the lookup goes on with what is there"
+)]
+pub fn adopt_earlier_key(parent: &Path, project: &Path, extension: &str) {
+    if bravebot_core::incognito::engaged() {
+        return;
+    }
+    let Some(earlier) = earlier_key_for(project) else {
+        return;
+    };
+    let from = parent.join(format!("{earlier}{extension}"));
+    let to = parent.join(format!("{}{extension}", key_for(project)));
+    if from == to || std::fs::symlink_metadata(&from).is_err() {
+        return;
+    }
+    if std::fs::symlink_metadata(&to).is_err() {
+        let _ = std::fs::rename(&from, &to);
+        return;
+    }
+    if is_real_directory(&from) && is_real_directory(&to) {
+        for moved in directories_in(&from).into_iter().chain(files_in(&from)) {
+            let Some(name) = moved.file_name() else {
+                continue;
+            };
+            let target = to.join(name);
+            if std::fs::symlink_metadata(&target).is_err() {
+                let _ = std::fs::rename(&moved, &target);
+            }
+        }
+        let _ = std::fs::remove_dir(&from);
+    }
+}
+
+/// The plain files directly inside `directory`, by their own names.
+fn files_in(directory: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| std::fs::symlink_metadata(path).is_ok_and(|found| found.is_file()))
+        .collect()
+}
+
+/// The key of `project` as spelled, with no prefix dropped.
+fn key_of(project: &Path) -> String {
     use sha2::{Digest as _, Sha256};
     let mangled: String = project
         .display()
@@ -390,21 +480,223 @@ pub fn write_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 /// Write `text` over `path` through a temporary file beside it, so an interrupted write leaves the
 /// file as it was and a reader never sees half of it.
 ///
-/// The temporary file is named for this process and this write, since two sessions writing at once
-/// would otherwise write into one file and rename whatever the pair of them left there. It is
-/// removed when the write or the rename fails.
+/// The temporary file is made by [`create_temporary`]: a name of its own that this write created,
+/// so two sessions writing at once never write into one file and a name another process planted
+/// is never written through. It is removed when the write or the rename fails.
 pub fn replace(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
-    static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(format!(".{}.{write}.tmp", std::process::id()));
-    let temporary = std::path::PathBuf::from(temporary);
-    let written =
-        write_file(&temporary, text.as_ref()).and_then(|()| std::fs::rename(&temporary, path));
+    replace_through(path, path, text.as_ref())
+}
+
+/// [`replace`] for a file whose temporary is named for `stem` and not for the file: `target` is
+/// replaced by what is written to a file [`create_temporary`] makes beside `stem`, which has to be
+/// on the same file system as `target`.
+///
+/// Public for a writer in another crate whose temporary is named for something other than the
+/// file, such as a session's id, so that its sweep can recognise the name.
+pub fn replace_through(stem: &Path, target: &Path, text: &[u8]) -> std::io::Result<()> {
+    let (temporary, mut file) = create_temporary(stem)?;
+    let written = file.write_all(text).and_then(|()| {
+        // Closed before the rename, which Windows refuses while a handle is open on either name.
+        drop(file);
+        std::fs::rename(&temporary, target)
+    });
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
     written
+}
+
+/// Write `text` as `name` in `directory` as [`replace`] does, where `directory` is a directory
+/// somebody already judged and no link may lead the write anywhere else.
+///
+/// On a Unix platform `directory` is opened once, one component at a time with a link refused at
+/// each, and the temporary file, the rename and the clean-up are all made relative to that open
+/// directory. The temporary file is created exclusively under a name from [`temporary_name`], and
+/// a taken name is replaced by another as [`create_temporary`] does. A link made at any level of
+/// `directory` after the judgement therefore fails the write rather than redirecting it, and
+/// nothing resolves the directory a second time. `directory` is
+/// expected to be a resolved path. Elsewhere the path is resolved by each call, as [`replace`]
+/// does.
+pub fn replace_in(
+    directory: &Path,
+    name: &std::ffi::OsStr,
+    text: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let held = open_without_links(directory)?;
+        let (temporary, file) = create_temporary_in(&held, name)?;
+        let written = std::fs::File::from(file)
+            .write_all(text.as_ref())
+            .and_then(|()| {
+                rustix::fs::renameat(&held, &temporary, &held, name).map_err(Into::into)
+            });
+        if written.is_err() {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the write's own error is returned, and the temporary file may not exist"
+            )]
+            let _ = rustix::fs::unlinkat(&held, &temporary, rustix::fs::AtFlags::empty());
+        }
+        written
+    }
+    #[cfg(not(unix))]
+    {
+        replace(&directory.join(name), text)
+    }
+}
+
+/// [`create_temporary`] relative to the open directory `held`: a file beside `name` that no other
+/// process had made, created exclusively and never through a link, readable only by this user.
+#[cfg(unix)]
+fn create_temporary_in(
+    held: &rustix::fd::OwnedFd,
+    name: &std::ffi::OsStr,
+) -> std::io::Result<(std::ffi::OsString, rustix::fd::OwnedFd)> {
+    create_temporary_in_named(held, || temporary_name(name))
+}
+
+/// [`create_temporary_in`] with the names to try chosen by the caller, so a test can offer names
+/// that are taken.
+#[cfg(unix)]
+fn create_temporary_in_named(
+    held: &rustix::fd::OwnedFd,
+    mut next: impl FnMut() -> std::ffi::OsString,
+) -> std::io::Result<(std::ffi::OsString, rustix::fd::OwnedFd)> {
+    use rustix::fs::{Mode, OFlags};
+    let mut last = None;
+    for _ in 0..TEMPORARY_ATTEMPTS {
+        let temporary = next();
+        match rustix::fs::openat(
+            held,
+            &temporary,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        ) {
+            Ok(file) => return Ok((temporary, file)),
+            Err(err) if err == rustix::io::Errno::EXIST => last = Some(err.into()),
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
+}
+
+/// Open `directory` for a write relative to it, refusing a link at every component.
+#[cfg(unix)]
+fn open_without_links(directory: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
+    use rustix::fs::{Mode, OFlags};
+    use std::path::Component;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut held = rustix::fs::open(
+        if directory.is_absolute() { "/" } else { "." },
+        flags,
+        Mode::empty(),
+    )?;
+    for part in directory.components() {
+        match part {
+            Component::Normal(name) => {
+                held = rustix::fs::openat(&held, name, flags, Mode::empty())?;
+            }
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+            Component::ParentDir => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "a directory to write in is named without `..`",
+                ));
+            }
+        }
+    }
+    Ok(held)
+}
+
+/// How many names [`create_temporary`] tries before it gives up.
+///
+/// A name's component comes from [`unpredictable`], so a taken name is one another process
+/// planted on purpose, not a collision. Giving up after a few costs a stage that fills names with
+/// links a failed write and nothing else.
+const TEMPORARY_ATTEMPTS: usize = 16;
+
+/// Create a file beside `stem`, named `stem`, a component from [`unpredictable`] and `.tmp`, that
+/// no other process had made, and return its name with the file open for writing, readable only by
+/// this user.
+///
+/// The file is created exclusively (`O_CREAT | O_EXCL`), which refuses a name that is taken and
+/// does not follow a link standing there, a dangling one included. A directory a confined stage may
+/// write lets it plant names, so the name must not be one the stage can compute: a name made from
+/// the process number and a counter can be, since the process number is readable from `/proc`. The
+/// component is not derived from either, and the exclusive creation makes a name that was planted
+/// fail the attempt rather than be written through. A taken name is replaced by another up to
+/// [`TEMPORARY_ATTEMPTS`] times, and then the `AlreadyExists` is returned.
+pub(crate) fn create_temporary(stem: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    create_named(stem, exclusively)
+}
+
+/// [`create_temporary`] with the way the file is opened chosen by the caller, for a platform whose
+/// private file is made another way.
+fn create_named(
+    stem: &Path,
+    open: fn(&Path) -> std::io::Result<std::fs::File>,
+) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let mut last = None;
+    for _ in 0..TEMPORARY_ATTEMPTS {
+        let name = PathBuf::from(temporary_name(stem.as_os_str()));
+        match open(&name) {
+            Ok(file) => return Ok((name, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => last = Some(err),
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
+}
+
+/// `stem`, a component from [`unpredictable`] and `.tmp`: the name of the next temporary file.
+fn temporary_name(stem: &std::ffi::OsStr) -> std::ffi::OsString {
+    let mut name = stem.to_owned();
+    name.push(format!(".{:032x}.tmp", unpredictable()));
+    name
+}
+
+/// Create `path` readable only by this user, refusing a name that is taken.
+fn exclusively(path: &Path) -> std::io::Result<std::fs::File> {
+    open_private(
+        std::fs::OpenOptions::new().write(true).create_new(true),
+        path,
+    )
+}
+
+/// A 128-bit value for a file name, as two 64-bit hashes.
+///
+/// Each half is a SipHash output under the keys of a new `RandomState`, which the standard library
+/// takes from the operating system once per thread and steps on each call, over a counter, the
+/// clock and the process number. It is not a cryptographic random number generator and is not
+/// claimed to hold against a process that reads this one's memory. It needs no dependency, and two
+/// calls in one process differ. `vet::random_name` and `plugin_git::Scratch::under` each hash into
+/// a 64-bit name of 16 hexadecimal digits; a name here is 128 bits, 32 digits, so it is made from
+/// two hashes.
+fn unpredictable() -> u128 {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let half = |half: u64| {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u64(half);
+        hasher.write_u64(call);
+        hasher.write_u128(nanos);
+        hasher.write_u32(std::process::id());
+        u128::from(hasher.finish())
+    };
+    (half(0) << 64) | half(1)
+}
+
+/// Write `text` to `file` and sync it to disk, then close it.
+fn write_synced(mut file: std::fs::File, text: &[u8]) -> std::io::Result<()> {
+    file.write_all(text)?;
+    // On disk before the rename, or a crash just after it can leave the name on an empty
+    // file where a filesystem orders the rename first.
+    file.sync_all()
 }
 
 /// Write `text` as `file` in `directory`, for a file holding a secret, through a temporary file
@@ -412,22 +704,23 @@ pub fn replace(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
 /// [`replace`] in creating `directory` first and in syncing the temporary file to disk before the
 /// rename.
 ///
-/// The temporary file is named for this process and removed when any step fails, so a failed
-/// write leaves the file that was there and no copy of the secret beside it.
+/// The temporary file is made by [`create_temporary`] and removed when any step fails, so a failed
+/// write leaves the file that was there and no copy of the secret beside it. Windows creates it
+/// through [`bravebot_skus::store::create_private`], which creates the name exclusively
+/// (`CREATE_NEW`) with the list that grants it to this account only in the one open, so a taken
+/// name is refused there as it is on Unix.
 pub(crate) fn replace_private(directory: &Path, file: &str, text: &str) -> std::io::Result<()> {
     create_directory(directory)?;
     let path = directory.join(file);
-    let temporary = directory.join(format!("{file}.{}.tmp", std::process::id()));
-    // The file is closed at the end of the closure, before the rename, which Windows refuses while
+    #[cfg(unix)]
+    let created = create_temporary(&path);
+    #[cfg(not(unix))]
+    let created = create_named(&path, bravebot_skus::store::create_private);
+    let (temporary, handle) = created?;
+    // The file is closed when `write_synced` returns, before the rename, which Windows refuses while
     // a handle is still open on either name.
-    let written = bravebot_skus::store::create_private(&temporary)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
-            // On disk before the rename, or a crash just after it can leave the name on an empty
-            // file where a filesystem orders the rename first.
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&temporary, &path));
+    let written =
+        write_synced(handle, text.as_bytes()).and_then(|()| std::fs::rename(&temporary, &path));
     if written.is_err() {
         std::fs::remove_file(&temporary).unwrap_or_default();
     }
@@ -729,10 +1022,9 @@ mod tests {
     }
 
     /// The longest a file name beside a key can get: the key, `.jsonl`, and the temporary name
-    /// [`replace`] gives the file while it rewrites it, with the largest process number and write
-    /// count it can print.
+    /// [`replace`] gives the file while it rewrites it.
     fn longest_name_for(key: &str) -> String {
-        format!("{key}.jsonl.{}.{}.tmp", u32::MAX, u64::MAX)
+        format!("{key}.jsonl.{:032x}.tmp", u128::MAX)
     }
 
     /// TRUST-23: a directory three components of 255 bytes deep has a name no file system takes as
@@ -775,6 +1067,117 @@ mod tests {
         let key = key_for(Path::new(&over));
         assert_ne!(key, over.replace('/', "-"));
         assert!(key.starts_with("-xxxx"), "{key}");
+    }
+
+    /// The directory a session ran in is the resolved root, which Windows spells `\\?\C:\work`, and
+    /// the directory the person resumes from is read as `C:\work`. One directory has one key, so
+    /// the resume line printed at the end of the session finds the session. A network path keeps its
+    /// prefix and is another place than the same text without it.
+    #[test]
+    fn the_verbatim_and_the_ordinary_spelling_of_a_drive_path_have_one_key() {
+        assert_eq!(
+            key_for(Path::new(r"\\?\C:\Users\me\work")),
+            key_for(Path::new(r"C:\Users\me\work"))
+        );
+        assert_eq!(key_for(Path::new(r"C:\Users\me\work")), "C--Users-me-work");
+        assert_ne!(
+            key_for(Path::new(r"\\?\UNC\server\share")),
+            key_for(Path::new(r"UNC\server\share"))
+        );
+    }
+
+    /// What an earlier version filed under the `\\?\` key is found under the key in use. A
+    /// directory is renamed whole, a file likewise, and the entry is gone from the earlier name.
+    #[test]
+    fn an_entry_filed_under_the_prefixed_key_is_found_under_the_plain_one() {
+        let scratch = Scratch::new("home-adopt");
+        let project = Path::new(r"C:\Users\me\work");
+        let earlier = key_of(Path::new(r"\\?\C:\Users\me\work"));
+        assert_ne!(earlier, key_for(project), "the fixture needs two keys");
+
+        let directories = scratch.path.join("sessions");
+        std::fs::create_dir_all(directories.join(&earlier)).unwrap();
+        std::fs::write(directories.join(&earlier).join("one.json"), "{}").unwrap();
+        adopt_earlier_key(&directories, project, "");
+        assert!(
+            directories
+                .join(key_for(project))
+                .join("one.json")
+                .is_file()
+        );
+        assert!(!directories.join(&earlier).exists());
+
+        let files = scratch.path.join("remembered");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join(format!("{earlier}.jsonl")), "line\n").unwrap();
+        adopt_earlier_key(&files, project, ".jsonl");
+        assert_eq!(
+            std::fs::read_to_string(files.join(format!("{}.jsonl", key_for(project)))).unwrap(),
+            "line\n"
+        );
+        assert!(!files.join(format!("{earlier}.jsonl")).exists());
+    }
+
+    /// A session made under the plain key before the earlier ones were moved, and the earlier ones,
+    /// are all listed afterwards. An item present under both names is left where it is.
+    #[test]
+    fn two_directories_for_one_project_are_merged_without_replacing_anything() {
+        let scratch = Scratch::new("home-adopt-merge");
+        let project = Path::new(r"C:\work");
+        let earlier = key_of(Path::new(r"\\?\C:\work"));
+        let now = scratch.path.join(key_for(project));
+        let before = scratch.path.join(&earlier);
+        std::fs::create_dir_all(&now).unwrap();
+        std::fs::create_dir_all(&before).unwrap();
+        std::fs::write(now.join("new.json"), "new").unwrap();
+        std::fs::write(before.join("old.json"), "old").unwrap();
+        std::fs::write(before.join("new.json"), "stale").unwrap();
+
+        adopt_earlier_key(&scratch.path, project, "");
+
+        assert_eq!(
+            std::fs::read_to_string(now.join("old.json")).unwrap(),
+            "old"
+        );
+        assert_eq!(
+            std::fs::read_to_string(now.join("new.json")).unwrap(),
+            "new"
+        );
+        assert!(
+            before.join("new.json").exists(),
+            "{before:?} still holds the one it could not move"
+        );
+    }
+
+    /// Two files for one project cannot be joined without reading them, so neither is replaced or
+    /// removed.
+    #[test]
+    fn two_files_for_one_project_are_each_left_as_they_were() {
+        let scratch = Scratch::new("home-adopt-files");
+        let project = Path::new(r"C:\work");
+        let earlier = scratch
+            .path
+            .join(format!("{}.jsonl", key_of(Path::new(r"\\?\C:\work"))));
+        let now = scratch.path.join(format!("{}.jsonl", key_for(project)));
+        std::fs::write(&earlier, "before\n").unwrap();
+        std::fs::write(&now, "now\n").unwrap();
+
+        adopt_earlier_key(&scratch.path, project, ".jsonl");
+
+        assert_eq!(std::fs::read_to_string(&earlier).unwrap(), "before\n");
+        assert_eq!(std::fs::read_to_string(&now).unwrap(), "now\n");
+    }
+
+    /// A path with no prefixed spelling has no earlier key, and nothing is touched for it. Neither
+    /// is a network path, whose key was never given with the prefix dropped.
+    #[test]
+    fn only_a_drive_path_has_an_earlier_key() {
+        assert!(earlier_key_for(Path::new("/Users/me/work")).is_none());
+        assert!(earlier_key_for(Path::new(r"\\?\UNC\server\share")).is_none());
+        assert_eq!(
+            earlier_key_for(Path::new(r"C:\work")),
+            earlier_key_for(Path::new(r"\\?\C:\work")),
+        );
     }
 
     /// The same path has the same key every time, since the record is looked for under it by a
@@ -953,6 +1356,70 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).expect("read"), "a prompt\n");
     }
 
+    /// A write relative to a directory refuses a link at any level of it, so the directory a caller
+    /// judged is the one written, and it writes whole, private and leaves nothing beside it where
+    /// the rename fails. A write that resolves the directory by name follows the link.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_replacement_in_a_judged_directory_follows_no_link_to_it() {
+        let scratch = Scratch::new("home-replace-in");
+        let real = scratch.path.join("real");
+        std::fs::create_dir_all(&real).expect("directory");
+        let name = std::ffi::OsStr::new("settings.json");
+        replace_in(&real, name, "one\n").expect("written");
+        replace_in(&real, name, "two\n").expect("replaced");
+        assert_eq!(std::fs::read_to_string(real.join(name)).unwrap(), "two\n");
+        assert_eq!(mode_of(&real.join(name)), 0o600);
+        assert_eq!(std::fs::read_dir(&real).unwrap().count(), 1);
+
+        let elsewhere = scratch.path.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).expect("directory");
+        std::fs::write(elsewhere.join(name), "theirs\n").expect("file");
+        let last = scratch.path.join("last");
+        let above = scratch.path.join("above");
+        std::os::unix::fs::symlink(&elsewhere, &last).expect("link");
+        std::os::unix::fs::symlink(&scratch.path, &above).expect("link");
+        for through in [last, above.join("elsewhere")] {
+            assert!(replace_in(&through, name, "mine\n").is_err(), "{through:?}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(elsewhere.join(name)).unwrap(),
+            "theirs\n"
+        );
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 1);
+
+        // A directory in the way makes the rename fail, after the temporary file was written.
+        std::fs::create_dir_all(real.join("blocked").join("inside")).expect("blocker");
+        assert!(replace_in(&real, std::ffi::OsStr::new("blocked"), "x").is_err());
+        assert_eq!(std::fs::read_dir(&real).unwrap().count(), 2);
+    }
+
+    /// A name that is not UTF-8 and the name its lossy rendering spells are two files, and a
+    /// replacement writes the one it was given (PATH-003). Rejects a name rendered lossily on its
+    /// way to the directory. Linux only, because other hosts refuse the bytes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_replacement_writes_the_name_given_and_not_its_lossy_rendering() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let scratch = Scratch::new("home-replace-in-bytes");
+        let bytes = std::ffi::OsStr::from_bytes(b"settings-\xff");
+        let lookalike = std::ffi::OsStr::new("settings-\u{FFFD}");
+        replace_in(&scratch.path, bytes, "bytes\n").expect("written");
+        replace_in(&scratch.path, lookalike, "lookalike\n").expect("written");
+        replace_in(&scratch.path, bytes, "bytes again\n").expect("replaced");
+        assert_eq!(
+            std::fs::read_to_string(scratch.path.join(bytes)).expect("read"),
+            "bytes again\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(scratch.path.join(lookalike)).expect("read"),
+            "lookalike\n"
+        );
+        assert_eq!(std::fs::read_dir(&scratch.path).expect("listed").count(), 2);
+    }
+
     #[test]
     fn a_replaced_file_is_whole_and_private_and_a_failed_one_leaves_nothing_beside_it() {
         let scratch = Scratch::new("home-replace");
@@ -1096,6 +1563,259 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, held.join("linked")).expect("link");
 
         assert!(directories_in(&held).is_empty());
+    }
+
+    /// STATE-1: a link another process planted where the temporary file of a replacement could be
+    /// named from the process number and the write count is not written through. A process that can
+    /// read this one's number from `/proc` and guess the write count would otherwise have the
+    /// replacement truncate any file this account can write, and leave the real name as a link to it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_replacement_writes_through_no_link_planted_at_a_guessable_temporary_name() {
+        let scratch = Scratch::new("home-replace-planted");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        loosen(&victim, 0o644);
+        for write in 0..4096 {
+            let name = format!("file.{}.{write}.tmp", std::process::id());
+            std::os::unix::fs::symlink(&victim, scratch.path.join(name)).expect("plant");
+        }
+        let file = scratch.path.join("file");
+
+        replace(&file, "new").expect("written");
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(
+            mode_of(&victim),
+            0o644,
+            "the mode of the file the link led to"
+        );
+        assert!(!is_link(&file), "the real name became a link");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "new");
+    }
+
+    /// STATE-1: the same for a key file, at a name made from the process number alone.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_private_replacement_writes_through_no_link_planted_at_a_predictable_temporary_name() {
+        let scratch = Scratch::new("home-replace-private-planted");
+        let directory = scratch.path.join("state");
+        std::fs::create_dir_all(&directory).expect("directory");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        loosen(&victim, 0o644);
+        let name = format!("key.{}.tmp", std::process::id());
+        std::os::unix::fs::symlink(&victim, directory.join(name)).expect("plant");
+
+        replace_private(&directory, "key", "secret").expect("written");
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(
+            mode_of(&victim),
+            0o644,
+            "the mode of the file the link led to"
+        );
+        let file = directory.join("key");
+        assert!(!is_link(&file), "the key became a link");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "secret");
+    }
+
+    /// STATE-1: a temporary file is created exclusively. A link standing at the name, whether it
+    /// leads to a file or to nothing, makes the creation fail and the file it leads to is not
+    /// opened. A creation that followed it would truncate the first and make the second.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_temporary_file_is_not_created_through_a_link_standing_at_its_name() {
+        let scratch = Scratch::new("home-exclusive");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        let to_a_file = scratch.path.join("to-a-file");
+        let to_nothing = scratch.path.join("to-nothing");
+        std::os::unix::fs::symlink(&victim, &to_a_file).expect("link");
+        std::os::unix::fs::symlink(scratch.path.join("absent"), &to_nothing).expect("link");
+
+        for planted in [&to_a_file, &to_nothing] {
+            let refused = exclusively(planted).expect_err("a taken name was opened");
+            assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        }
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert!(!scratch.path.join("absent").exists(), "a link was followed");
+    }
+
+    /// STATE-1: a name that is taken makes the write try another, and a stage that takes every name
+    /// it is offered costs a failed write with `AlreadyExists` after a bounded number of tries.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_taken_temporary_name_is_replaced_by_another_up_to_a_bound() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static TAKEN_ONCE: AtomicUsize = AtomicUsize::new(0);
+        static TAKEN_ALWAYS: AtomicUsize = AtomicUsize::new(0);
+        let scratch = Scratch::new("home-retry");
+        let stem = scratch.path.join("file");
+
+        let (name, _) = create_named(&stem, |path| {
+            if TAKEN_ONCE.fetch_add(1, Ordering::Relaxed) == 0 {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            exclusively(path)
+        })
+        .expect("a second name was not tried");
+        assert_eq!(TAKEN_ONCE.load(Ordering::Relaxed), 2);
+        assert!(name.exists());
+
+        let refused = create_named(&stem, |_| {
+            TAKEN_ALWAYS.fetch_add(1, Ordering::Relaxed);
+            Err(std::io::ErrorKind::AlreadyExists.into())
+        })
+        .expect_err("every name was taken");
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(TAKEN_ALWAYS.load(Ordering::Relaxed), TEMPORARY_ATTEMPTS);
+    }
+
+    /// STATE-1 and MCP-SERVERS: the temporary file of a write relative to a judged directory is
+    /// created exclusively there. A name that is taken, whether by a link to a file, a link to
+    /// nothing or a plain file, makes the creation fail and is not opened, truncated or made, and
+    /// the write goes on to the next name. A creation that opened a taken name for writing would
+    /// truncate the file at a link's end, make the file a dangling link names, or write over a plain
+    /// file another process made.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_temporary_file_in_a_judged_directory_is_not_created_at_a_taken_name() {
+        let scratch = Scratch::new("home-exclusive-in");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        let plain = scratch.path.join("plain");
+        std::fs::write(&plain, "theirs").expect("plain");
+        std::os::unix::fs::symlink(&victim, scratch.path.join("to-a-file")).expect("link");
+        std::os::unix::fs::symlink(scratch.path.join("absent"), scratch.path.join("to-nothing"))
+            .expect("link");
+        let held = open_without_links(&scratch.path).expect("directory");
+
+        let mut offered = ["to-a-file", "to-nothing", "plain", "fresh"].into_iter();
+        let (name, file) = create_temporary_in_named(&held, || {
+            std::ffi::OsString::from(offered.next().expect("a name was offered"))
+        })
+        .expect("a fresh name was not tried after the taken ones");
+        assert_eq!(name, "fresh");
+        drop(file);
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(std::fs::read_to_string(&plain).expect("read"), "theirs");
+        assert!(!scratch.path.join("absent").exists(), "a link was followed");
+        assert!(scratch.path.join("fresh").exists());
+    }
+
+    /// STATE-1: a stage that takes every name offered costs a failed write with `AlreadyExists`
+    /// after [`TEMPORARY_ATTEMPTS`] names, with the file at the taken name untouched.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_judged_directory_with_every_temporary_name_taken_fails_the_write() {
+        let scratch = Scratch::new("home-exclusive-in-bound");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        std::os::unix::fs::symlink(&victim, scratch.path.join("taken")).expect("link");
+        let held = open_without_links(&scratch.path).expect("directory");
+
+        let mut tried = 0;
+        let refused = create_temporary_in_named(&held, || {
+            tried += 1;
+            std::ffi::OsString::from("taken")
+        })
+        .expect_err("a taken name was opened");
+
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(tried, TEMPORARY_ATTEMPTS);
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+    }
+
+    /// STATE-1 and MCP-SERVERS: the replacement `mcp enable` and `mcp disable` make is not written
+    /// through a link planted at a name made from the process number and a count. Rejects a
+    /// temporary in a judged directory that is named for the process and opened without
+    /// `O_EXCL`, which truncates the file at the link's end and renames the link over the file.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_replacement_in_a_judged_directory_writes_through_no_link_planted_at_a_guessable_name() {
+        let scratch = Scratch::new("home-replace-in-planted");
+        let victim = scratch.path.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        loosen(&victim, 0o644);
+        for write in 0..4096 {
+            let name = format!("file.{}.{write}.tmp", std::process::id());
+            std::os::unix::fs::symlink(&victim, scratch.path.join(name)).expect("plant");
+        }
+        let name = std::ffi::OsStr::new("file");
+
+        replace_in(&scratch.path, name, "new").expect("written");
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+        assert_eq!(
+            mode_of(&victim),
+            0o644,
+            "the mode of the file the link led to"
+        );
+        let file = scratch.path.join(name);
+        assert!(!is_link(&file), "the real name became a link");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "new");
+        assert_eq!(mode_of(&file), 0o600);
+    }
+
+    /// STATE-1: no name of a temporary file is made from the process number and a count, which
+    /// another process can compute. Many temporaries for one file are all distinct, each is `.tmp`
+    /// after 32 hexadecimal digits, and none starts with the process number.
+    ///
+    /// The regression it rejects is a component built from the process number, a clock reading or a
+    /// counter and padded to 32 digits: each is a value another process computes, and the format
+    /// alone passes it. Read as two 64-bit halves, such a component has a half that is zero,
+    /// constant or a few steps from the same half of the one before it, and a random component has
+    /// none of those but with a probability of about 2^-28.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_temporary_name_is_not_derived_from_the_process_number() {
+        let scratch = Scratch::new("home-random-name");
+        let stem = scratch.path.join("file");
+        let pid = std::process::id().to_string();
+        let mut seen = std::collections::HashSet::new();
+        let mut halves: Vec<(u64, u64)> = Vec::new();
+        for _ in 0..64 {
+            let (name, _) = create_temporary(&stem).expect("a temporary");
+            let name = name
+                .file_name()
+                .expect("a name")
+                .to_string_lossy()
+                .into_owned();
+            let component = name
+                .strip_prefix("file.")
+                .and_then(|rest| rest.strip_suffix(".tmp"))
+                .unwrap_or_else(|| panic!("{name} is not file.<component>.tmp"));
+            assert_eq!(component.len(), 32, "{name}");
+            assert!(
+                component.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "{name} is not 32 hexadecimal digits"
+            );
+            assert!(
+                !name.starts_with(&format!("file.{pid}.")),
+                "{name} is made from the process number"
+            );
+            assert!(seen.insert(name.clone()), "{name} was made twice");
+            let (first, second) = component.split_at(16);
+            halves.push((
+                u64::from_str_radix(first, 16).expect("hexadecimal"),
+                u64::from_str_radix(second, 16).expect("hexadecimal"),
+            ));
+        }
+        for pair in halves[..8].windows(2) {
+            let (first, second) = (pair[0], pair[1]);
+            assert!(
+                first.0.abs_diff(second.0) > 1 << 32,
+                "two names in a row share their first half or step it: {first:x?} {second:x?}"
+            );
+            assert!(
+                first.1.abs_diff(second.1) > 1 << 32,
+                "two names in a row share their second half or step it: {first:x?} {second:x?}"
+            );
+        }
     }
 
     #[test]

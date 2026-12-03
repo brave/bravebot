@@ -108,6 +108,8 @@ ahead of what came of it. A reason of several lines is cut to its first. A call 
 headed by the call itself. The reason stays once the call is over, and a resumed session draws it
 too. The desktop window draws the reason after the call on the call's own row.
 
+A look at a background job (`job_output`) is drawn with the job's name and the command line it runs, as a `run` call is, so a long wait says what it is waiting for. A job whose line declares a credential is drawn by name alone, and so is a job in a resumed session.
+
 A `run` call shows its command line, so a command that needs no prompt is still visible. A command
 of several lines is shown as its first line and `...`. A command line that carries a credential you
 declared, on any of its lines, is shown as the verb alone, because `run` refuses such a line before
@@ -294,7 +296,7 @@ to what it is set to. `NO_COLOR=0` is somebody who set it.
 | Variable | What it does |
 |---|---|
 | `NO_COLOR` | every role is drawn in your terminal's own ink, and none is added |
-| `NO_MOTION` | the glyph beside a running turn stands still instead of cycling, and the face on the opening screen stops blinking and glancing |
+| `NO_MOTION` | the glyph beside a running turn stands still instead of cycling, and the face on the opening screen stops blinking and glancing, and no longer answers a click |
 
 `NO_COLOR` outranks the theme in force: the background, the mixed shades, the named slots, the
 gradient across the wordmark and the pixel face beside it are all given up, and the terminal is not asked about its background
@@ -309,6 +311,10 @@ than a fill, since a list you cannot see your place in cannot be walked.
 Under `NO_MOTION` the glyph is still drawn, and the elapsed time and the token counts still change: a
 figure that moves when the thing it measures moves is information rather than animation. A row with
 nothing in it would be indistinguishable from a program that had hung.
+
+## The face on the opening screen
+
+A click on the pixel face beside the wordmark makes it blink, the next click makes it look to the other side, and the clicks alternate after that. The face goes back to its own schedule after a moment. Where `NO_MOTION` is set, or the face is not drawn (no colour, or a screen too narrow for it), a click does nothing.
 
 ## In Apple's Terminal
 
@@ -514,7 +520,7 @@ Without the mouse, the terminal's own selection is the way (see
 reply, `/copy block` a code block and `/copy text` a reply as drawn, and `v` in the scroller opens the
 whole transcript in your editor.
 
-### What a click does
+## What a click does
 
 A click is a left press and a release on one cell with nothing swept between them. A drag is a
 selection, and so is a double click on text that is no target. A double click on a target acts once:
@@ -577,6 +583,7 @@ the rest.
 |---|---|---|
 | the session's name | puts `/rename` and the name in the box, for you to edit and send. It leaves a line you have begun alone, and says so | `/rename` |
 | the model row, the effort row | opens the `/model` or `/effort` picker | `/model`, `/effort` |
+| the sandbox row | opens the list of sandbox modes, as a bare `/sandbox` does | `/sandbox` |
 | the context reading | says what `/context` says | `/context` |
 | a started MCP server | lists the servers, as `/mcp` does | `/mcp` |
 | a started language server | says which are running, as `/lsp` does | `/lsp` |
@@ -600,7 +607,7 @@ the queue, and is carried out when the command has ended.
 
 | Click | What it does | The same from the keyboard |
 |---|---|---|
-| the permission mode | moves to the next mode, and never into bypassing every check, which only the key reaches | Shift-Tab |
+| the permission mode | moves to the next mode, as the key does, including auto, accepting runs and bypassing | Shift-Tab |
 | a hint that names a key: `ctrl-t show trail`, `? for shortcuts` (on an empty line), `ctrl-x info`, `ctrl-l to open`, `alt-l or /outputs to open`, `ctrl-b to background`, `ctrl-end to return`, `esc to cancel` in shell mode, `ctrl-v to paste` | does what the key does, and only where the key does | the key the hint names |
 | the text of the prompt box | puts the caret there. Not in vi's style of box | the arrow keys |
 | a row of the commands, skills or files offered as you type | the first click moves the cursor to it and the second puts it in the box without running anything | Up, Down and Tab |
@@ -611,7 +618,7 @@ Parts of the row that only report, such as the context reading and what a copy t
 
 | Click | What it does | The same from the keyboard |
 |---|---|---|
-| a row of the `/effort`, `/config`, `/theme` and `/model` pickers | the first click moves the cursor to it, and `/theme` shows the theme under it. The second takes it, when it is on the same row | Up, Down and Enter |
+| a row of the `/effort`, `/config`, `/theme`, `/model` and `/sandbox` pickers | the first click moves the cursor to it, and `/theme` shows the theme under it. The second takes it, when it is on the same row | Up, Down and Enter |
 | a row of the `/sidebar` checklist | turns that section of the info panel on or off, on the one click | Up, Down, Space and Enter |
 | a prompt in the search over earlier prompts | the first click moves the cursor to it and the second puts it in the box, sending nothing | Up, Down and Enter |
 | a session in the [Sessions screen](sessions-screen.md#the-mouse) or the list `bravebot sessions` opens | the first click moves the cursor to it and the second opens it as Enter does, or attaches to it. A click on a tab of the Sessions screen chooses it | Up, Down and Enter |
@@ -630,7 +637,7 @@ leaves the rows where they are, scrolled or not, so a double click in place take
 The wheel and the keys move the rows as they did, and a second click counts only on the row the first
 one chose.
 
-### The scrollbar
+## The scrollbar
 
 While the mouse is captured and the transcript is longer than the room for it, a scrollbar stands in
 the last column of the transcript, in the plain view and not in the scroller, a delegate's view, the
@@ -642,7 +649,7 @@ goes: above or below the column is the first row or the last. It answers while a
 part of the text, so a drag across it copies nothing from it. The wheel, the arrow keys and the page
 keys do the same from the keyboard.
 
-### Hover
+## Hover
 
 Where your terminal reports the pointer moving, which most do, the thing under the pointer that a
 click acts on is drawn underlined and in bold, so you can see what is clickable before you click. The
@@ -654,7 +661,7 @@ not an action: moving the pointer selects nothing, clicks nothing and scrolls no
 goes when you press a key, leave the window, resize it or press a button. A terminal that does not
 report the movement never shows it and loses nothing else.
 
-### The right-click menu
+## The right-click menu
 
 A right click on a reply, on a delegate's block or inside a selection you hold opens a small menu at
 the pointer. It stays inside the screen and wraps nothing.
@@ -676,7 +683,7 @@ in a delegate's view. The menu has no key of its own because everything in it ha
 for a terminal that keeps the right click for a menu of its own or reports a ctrl-click as one, as
 macOS Terminal does.
 
-### Giving the mouse back to the terminal
+## Giving the mouse back to the terminal
 
 While the session has the mouse captured, a drag is the session's and the wheel scrolls the
 transcript. Hold your terminal's bypass modifier, Shift on most terminals and Option on macOS iTerm2

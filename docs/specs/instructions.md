@@ -286,21 +286,29 @@ clock, so it differs on every start. A path in the prompt would make the first r
 process write the whole prompt to the cache again and read none of it, which is every one-shot run
 and every resumed session. Two sessions that differ only in their directory compose the same prompt.
 
+The sentence about the directory depends on who reads the prompt. A session's prompt says the session has a directory of its own. A delegate's prompt says the delegate has a directory to itself, that no other delegate writes there, and that it is removed when the delegate ends. The prompt of a delegate that keeps the session's directory says other delegates write there as well and that every file name is to carry a unique id. None of the three holds a path, so the delegates of one session compose one prompt, and the session's sentence is the same in every session.
+
 The message is a notice, so it is not drawn as something the person said and no cut falls in front
 of it. It is not part of a snapshot, so a session restored in another process says its new
 directory after the one in its record, and the message says it replaces any path an earlier one
-gave. A delegate is told as well, in its own conversation. A compaction that takes the message out
+gave. A delegate is told as well, in its own conversation, and what it is told is the directory it was given: one of its own inside the session's, and not the session's ([trust-map.md](trust-map.md)). Its message says the directory is the delegate's alone and is removed when the delegate ends, and the path in it is built from the delegate's number, which the driver assigns. A delegate that could not be given one of its own is told the session's, and its message says the other delegates of the session write there as well and that every file name is to carry a unique id. A delegate that starts delegates, and a delegate in a checkout, are told the same way. A compaction that takes the message out
 of the request puts its words at the end of the summary, as it does a delegate's task
 ([COMPACT-19](compaction.md#COMPACT-19)), so the request names the directory after every cut.
 
 One of them carries an imperative, and those are the terms on which one is admitted here: gated on
 what the probe found, and naming the one case rather than stating a preference. The session's own
-directory is stated with what to put in it. The rest are facts alone and nothing is asked of the
+directory is stated with what to put in it, and the instruction to put a unique id in every file
+name is stated only to a delegate that keeps the session's directory, which is the one case where
+another delegate may write the same name. The rest are facts alone and nothing is asked of the
 planner on their account.
 
 What an installed GitHub CLI is for is said on the same terms, and to the turn a person is watching
 rather than in this block: the commands that read a pull request or an issue, with fetching the URL
-named as the fallback for a CLI nobody has logged in with. A delegate reads this block word for word
+named as the fallback for a CLI nobody has logged in with. It also names the forms a scope of
+[RUN-20](tools/run.md#RUN-20) covers, since a person can approve a repository's reads with one key
+only for lines written that way: `--repo` on every line but `gh api`, `--json` with no `--jq` and no
+`--template`, a number as an argument of its own, and the review threads read by the one query the
+table holds, written out from the table's own text. A delegate reads this block word for word
 and is offered neither road, no `fetch_url` at all and no `run` without the capability for it
 ([DELEGATE-4](delegation.md#DELEGATE-4)), so an imperative choosing between them is stated where
 those tools are.
@@ -354,6 +362,15 @@ part of the project and writes one into the project instead, which is the file a
 a reviewer each have to deal with. Saying nothing where there is no such directory is the same
 argument the other way: a path to a directory that is not there costs a turn the run that finds out.
 
+A delegate is told a directory of its own because the delegates of one call run at the same time. Told
+the session's, two of them can write the same file name, and a delegate that read its file back could
+print the text another delegate wrote under that name. A directory for each
+removes the shared names without relying on a model to follow an instruction. The instruction to put
+a unique id in every file name is kept for the case where a directory of its own could not be made,
+because there the names are shared again. The directory's name comes from the delegate's number and
+the path is placed in the delegate's own conversation, so no word a planner or a delegate wrote
+reaches it and nothing the delegate wrote reaches the planner by this route.
+
 The GitHub CLI is the one whose fact would change nothing on its own, which is why the imperative
 goes with it. A URL arrives, there is a tool for URLs, and taking it fetches a whole page to read a
 fraction of it. The saving is the bytes and not the round: unvouched `run` output is `(U,priv)` just
@@ -363,6 +380,11 @@ cover, which [FETCH-4](tools/fetch-url.md#FETCH-4) refuses unless a rule names t
 Naming the commands is what makes the fact worth its line, and naming GitHub rather than local tools
 in general is what makes it decide anything: a preference that holds for every service is a line on
 every turn that settles no case.
+
+The forms a scope covers are named because a model left to itself writes `--jq` into most `gh`
+lines, and a line with it is in no scope, so it is asked about every time however the person
+answered before. The sentence widens nothing: what a scope covers is the table's, and a line the
+planner writes another way is asked about as it was.
 
 The fact is still stated to a delegate, because whether a program is installed is true of the machine
 whoever is asking, and a delegate that may run one can use it. What is withheld there is only the
@@ -397,6 +419,12 @@ it is the planner's.
 `verified-by: bravebot_agent::preamble::two_sessions_that_differ_only_in_their_own_directory_compose_one_prompt`
 `verified-by: bravebot_agent::preamble::a_session_with_no_directory_of_its_own_has_nothing_to_name`
 `verified-by: bravebot_agent::turn::the_sessions_directory_is_named_once_in_the_conversation_and_not_in_the_system_prompt`
+`verified-by: bravebot_agent::turn::each_delegate_of_one_call_is_given_its_own_scratch_directory`
+`verified-by: bravebot_agent::turn::eight_delegates_of_one_call_each_read_back_the_text_they_wrote_to_body_md`
+`verified-by: bravebot_agent::turn::a_delegates_own_directory_is_named_once_in_every_request_across_compactions`
+`verified-by: bravebot_agent::turn::a_delegate_whose_directory_cannot_be_made_is_given_the_sessions_and_told_it_is_shared`
+`verified-by: bravebot_agent::turn::a_delegate_of_a_session_with_no_scratch_directory_is_told_nothing_of_one_and_still_starts`
+`verified-by: bravebot_agent::preamble::the_system_prompt_says_whose_scratch_directory_it_is_for_a_session_and_each_kind_of_delegate`
 `verified-by: bravebot_agent::conversation::the_scratch_note_survives_compaction_once`
 `verified-by: bravebot_agent::conversation::a_scratch_note_the_cut_leaves_in_place_is_not_sent_again`
 `verified-by: bravebot_agent::preamble::a_session_with_no_directory_of_its_own_is_told_of_none`
@@ -407,17 +435,21 @@ it is the planner's.
 `verified-by: bravebot_agent::preamble::whether_the_github_cli_is_installed_is_said_either_way`
 `verified-by: bravebot_agent::preamble::a_github_url_is_sent_to_the_cli_only_where_the_probe_found_one`
 `verified-by: bravebot_agent::preamble::an_installed_github_cli_still_names_fetch_url_as_the_fallback`
+`verified-by: bravebot_agent::preamble::the_github_guidance_names_the_forms_a_scope_covers`
 `verified-by: bravebot_agent::preamble::the_road_a_github_url_takes_is_not_in_the_block_a_delegate_reads`
 `verified-by: bravebot_agent::turn::the_road_for_a_github_url_goes_out_with_the_fact_it_rests_on`
 `verified-by: bravebot_agent::preamble::whether_the_jenkins_cli_is_installed_is_said_either_way_and_apart_from_the_github_cli`
 `verified-by: bravebot_agent::preamble::a_jenkins_build_is_sent_to_the_cli_only_where_the_probe_found_one`
 `verified-by: bravebot_agent::turn::the_system_prompt_names_the_front_end_the_caller_named_and_none_otherwise`
-`verified-by: bravebot_tui::app::every_task_the_terminal_builds_names_the_terminal_front_end`
+`verified-by: bravebot_tui::app::tests::instructions::every_task_the_terminal_builds_names_the_terminal_front_end`
 `verified-by: bravebot_ui_bridge::acp::the_planner_is_told_an_editor_hosts_the_session`
 `verified-by: bravebot_ui_bridge::rounds::a_desktop_turn_is_told_the_person_is_using_the_desktop_app`
 `verified-by: bravebot_agent::preamble::an_installed_jenkins_cli_says_what_to_do_when_it_is_not_logged_in`
 `verified-by: bravebot_agent::preamble::what_the_jenkins_cli_is_for_is_not_in_the_block_a_delegate_reads`
 `verified-by: bravebot_agent::turn::the_road_for_a_jenkins_build_goes_out_with_the_fact_it_rests_on`
+`verified-by: bravebot_agent::scratch::two_reserved_names_for_the_same_root_and_kind_differ`
+`verified-by: bravebot_cli::running::two_process_starts_send_the_same_system_message_and_tools`
+`verified-by: bravebot_cli::running::a_resumed_process_sends_the_system_message_and_tools_a_new_one_does`
 
 <a id="INSTR-10"></a>
 ### INSTR-10: words from the command line have the last word on precedence, and a replacement reaches the opening alone
@@ -431,7 +463,9 @@ well as the one a person's turn does.
 
 `--system-prompt` replaces the opening of the system prompt, which is the paragraph saying what kind
 of assistant this is, and leaves the rest of the prompt as it is: the instructions for reading a
-tool's output, the facts of INSTR-9, the mode, the goal and every source above.
+tool's output, the facts of INSTR-9, the mode, the goal and every source above. A delegate shares its
+parent's system message ([DELEGATE-35](delegation.md#DELEGATE-35)), so the replaced opening and the
+appended words both reach it in that message.
 
 Both are held by the running process and resolved into each turn's system prompt like every other
 source, so INSTR-5 holds for them: they are not put in the stored conversation, and a session
@@ -452,7 +486,7 @@ opening is replaceable because what follows it is what the other clauses rely on
 `verified-by: bravebot_agent::turn::appended_words_come_after_the_projects_instructions`
 `verified-by: bravebot_agent::turn::a_replaced_opening_takes_the_place_of_the_opening_alone`
 `verified-by: bravebot_agent::turn::system_prompt_words_reach_every_turn_and_are_not_stored`
-`verified-by: bravebot_agent::turn::a_delegate_reads_the_appended_words_and_not_the_replaced_opening`
+`verified-by: bravebot_agent::turn::a_delegate_is_sent_the_parents_replaced_opening_and_appended_words`
 
 <a id="INSTR-11"></a>
 ### INSTR-11: an `@path` import in the project's instructions is replaced by the file's text
@@ -537,8 +571,9 @@ A style's words stand in for the opening of the system prompt, as `--system-prom
 ([CLI-19](cli.md#CLI-19), [INSTR-10](#INSTR-10)), and for nothing after it. Where both are present
 the words of `--system-prompt` are used and the style's are not, because a person who typed the flag
 for this run has given the more specific instruction. Every turn of the session carries the style
-in force when it begins, `/loop` ticks and `/goal` rounds included. A delegate is not given one,
-and nothing else reads it: not the aside, the summariser, the goal judge, the classifier that vets
+in force when it begins, `/loop` ticks and `/goal` rounds included. A delegate shares its parent's
+system message ([DELEGATE-35](delegation.md#DELEGATE-35)), so it carries the parent's style words
+there. Nothing else reads it: not the aside, the summariser, the goal judge, the classifier that vets
 a slot, a processor or the planner of a manifest run. A pick made under `--system-prompt` is held and
 the person is told it does not show.
 
@@ -573,21 +608,21 @@ change of the file.
 `verified-by: bravebot_agent::styles::a_project_link_an_empty_file_a_long_file_and_a_bad_name_are_not_styles`
 `verified-by: bravebot_agent::styles::a_deny_rule_over_a_project_style_neither_offers_nor_resolves_it`
 `verified-by: bravebot_agent::turn::a_project_style_opens_the_prompt_only_where_the_trust_map_vouches`
-`verified-by: bravebot_tui::app::a_project_style_is_listed_and_picked_by_name_only_where_one_was_vouched_for`
-`verified-by: bravebot_tui::state::the_project_styles_are_read_once_per_style_line_and_held_after_it`
+`verified-by: bravebot_tui::app::tests::instructions::a_project_style_is_listed_and_picked_by_name_only_where_one_was_vouched_for`
+`verified-by: bravebot_tui::state::tests::the_project_styles_are_read_once_per_style_line_and_held_after_it`
 `verified-by: bravebot_agent::turn::a_style_from_a_file_opens_the_prompt_and_yields_to_system_prompt`
 `verified-by: bravebot_agent::turn::a_turn_records_the_output_style_that_opened_it`
-`verified-by: bravebot_tui::app::every_turn_the_terminal_starts_carries_the_style_in_force_ticks_and_goal_rounds_included`
-`verified-by: bravebot_tui::app::the_side_requests_the_terminal_sends_carry_no_style_and_only_a_turns_task_does`
-`verified-by: bravebot_tui::app::a_style_file_in_the_home_directory_is_listed_and_picked_by_name`
+`verified-by: bravebot_tui::app::tests::instructions::every_turn_the_terminal_starts_carries_the_style_in_force_ticks_and_goal_rounds_included`
+`verified-by: bravebot_tui::app::tests::instructions::the_side_requests_the_terminal_sends_carry_no_style_and_only_a_turns_task_does`
+`verified-by: bravebot_tui::app::tests::instructions::a_style_file_in_the_home_directory_is_listed_and_picked_by_name`
 `verified-by: bravebot_config::settings::a_project_layer_cannot_name_the_style`
 `verified-by: bravebot_config::settings::a_style_that_is_blank_or_not_a_string_names_nothing`
-`verified-by: bravebot_tui::app::a_style_the_settings_name_is_in_force_from_the_first_turn_and_a_wrong_name_is_said`
-`verified-by: bravebot_tui::app::the_style_command_takes_a_name_or_nothing`
-`verified-by: bravebot_tui::app::a_prompt_containing_the_style_command_or_a_longer_word_is_still_a_prompt`
-`verified-by: bravebot_tui::app::a_style_picked_under_a_replaced_opening_says_it_does_not_show`
-`verified-by: bravebot_tui::app::a_style_named_to_the_command_reaches_the_next_turn_and_only_a_known_name_does`
-`verified-by: bravebot_agent::turn::a_delegate_carries_no_style_the_parent_has`
+`verified-by: bravebot_tui::app::tests::instructions::a_style_the_settings_name_is_in_force_from_the_first_turn_and_a_wrong_name_is_said`
+`verified-by: bravebot_tui::app::tests::instructions::the_style_command_takes_a_name_or_nothing`
+`verified-by: bravebot_tui::app::tests::instructions::a_prompt_containing_the_style_command_or_a_longer_word_is_still_a_prompt`
+`verified-by: bravebot_tui::app::tests::instructions::a_style_picked_under_a_replaced_opening_says_it_does_not_show`
+`verified-by: bravebot_tui::app::tests::instructions::a_style_named_to_the_command_reaches_the_next_turn_and_only_a_known_name_does`
+`verified-by: bravebot_agent::turn::a_delegate_is_sent_the_parents_style_and_records_none_of_its_own`
 `verified-by: bravebot_agent::turn::with_a_style_in_force_a_write_is_still_put_to_the_person`
 `verified-by: bravebot_agent::turn::with_a_style_in_force_plan_mode_still_refuses_a_write`
 `verified-by: bravebot_agent::turn::a_style_in_force_is_not_sent_to_the_classifier_that_vets_a_run`
@@ -596,7 +631,7 @@ change of the file.
 `verified-by: bravebot_agent::aside::a_question_is_sent_under_its_own_system_prompt_and_no_style`
 `verified-by: bravebot_agent::compact::the_summariser_is_sent_under_its_own_system_prompt_and_no_style`
 `verified-by: bravebot_agent::manifest::a_style_in_force_is_not_sent_to_the_planner_of_a_manifest_run`
-`verified-by: bravebot_tui::app::a_resumed_session_starts_in_the_style_the_settings_name_and_not_the_earlier_pick`
+`verified-by: bravebot_tui::app::tests::instructions::a_resumed_session_starts_in_the_style_the_settings_name_and_not_the_earlier_pick`
 
 <a id="INSTR-13"></a>
 ### INSTR-13: a project's skill directories are read least specific first, at the root only
@@ -687,6 +722,13 @@ the root adds nothing. The text of the files they name is read on the first turn
 session as on any other, through the trust map. A fork carries the names with the conversation it
 copies ([SESSION-3](sessions.md#SESSION-3)). [INSTR-16](#INSTR-16) reads the files of the same
 record.
+
+A delegate carries a nested `AGENTS.md` only as its parent's system message held it at the start of
+the round that spawned it ([DELEGATE-35](delegation.md#DELEGATE-35)): the delegate's system message is
+the parent's, so a file the parent read earlier in the session is in it where the parent's turn
+began after the read, and a file read in the round that spawned the delegate is in neither. The
+delegate's own reads add nothing to its system message either. The spelling rule above holds for a
+delegate as for its parent.
 
 **Why.** A package in a monorepo has conventions the project's root file cannot state without
 every turn carrying every package's. Reading downward only into directories the planner chose, and
@@ -998,6 +1040,19 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
 - **The date is UTC, not local.** The offset is not knowable without a timezone database, and a
   dependency for one line of the prompt is the worse trade. A planner near midnight may be a day
   out, which matters to nothing that is not already asking the user.
+- **The first request after midnight UTC does not read the system prompt from the prompt cache.**
+  The date is in the system prompt and changes once a day, so the first request of each new day
+  writes the system prompt again, and with it the conversation. On the Anthropic wire the tool
+  schemas have a mark of their own in front of the system prompt and stay cached. The date stays in
+  the prompt: it is one line, and the cost is one write a day. A delegate's system message holds
+  the same date line as its parent's ([DELEGATE-35](delegation.md#DELEGATE-35)), so a request
+  after midnight UTC writes again for the parent and for each delegate.
+- **The first request of each new process writes the end of its conversation to the prompt cache.**
+  The conversation's cache mark goes on the last user message, which in a new process is or follows
+  the message that names the session's directory. The system prompt and the tool schemas are read
+  from the cache. The write is the conversation after the system prompt, which is short for a
+  one-shot run. The mark stays on the last user message so that a round ending in a tool result
+  carries the mark the first round of the turn wrote.
 - **A project cannot turn off a global `AGENTS.md`.** The project's file has the last word, but
   the global one is still in front of the planner and can still be followed where the project
   says nothing that contradicts it. Deleting the global file, or narrowing it, is the only way to

@@ -7,6 +7,7 @@
 //
 // `playwright-core` is loaded when a launch happens, so the helpers that only take a page can be
 // tested without a browser driver installed.
+import assert from 'node:assert/strict'
 
 /** The directory the drivers write their screenshots to. */
 export const SHOTS_DIR = '/tmp/bravebot-ui'
@@ -21,6 +22,8 @@ export const COMPOSER_SEND = '.composer .send'
 export const COMPOSER_NAME = 'Message the agent'
 /** A reply from the agent in the transcript. */
 export const ASSISTANT_BUBBLE = '.bubble.assistant'
+/** A prompt from the person in the transcript. */
+export const USER_BUBBLE = '.bubble.user'
 /** The button on a bot's row that opens its page. */
 export const BOT_OPEN_BUTTON = '.bot-open-button'
 /** The greeting a bot's page shows before its first turn. */
@@ -131,6 +134,34 @@ export async function openFirstSession(app, page, { settle = 1500 } = {}) {
   await approveTrustIfAsked(page)
 }
 
+/**
+ * The held-turn helpers of a driver whose model service holds a reply until the driver lets it go.
+ * `hold()` returns a promise for the service handler to await, `release()` settles every promise
+ * held so far, and `waiting` lists the ones still held, so `waiting.length > 0` says a turn has
+ * reached the model.
+ */
+export function heldTurns() {
+  const waiting = []
+  const hold = () => new Promise((resolve) => waiting.push(resolve))
+  const release = () => waiting.splice(0).forEach((resolve) => resolve())
+  return { hold, release, waiting }
+}
+
+/**
+ * A polling wait on `page`: `until(check, what)` runs `check` now and then every 50 ms, returns when
+ * it is truthy, and fails with `what` after `tries` checks, which is `defaultTries` unless the call
+ * gives its own.
+ */
+export function untilIn(page, defaultTries = 200) {
+  return async (check, what, tries = defaultTries) => {
+    for (let n = 0; n < tries; n++) {
+      if (await check()) return
+      await page.waitForTimeout(50)
+    }
+    assert.fail(what)
+  }
+}
+
 /** The `check` helper every driver prints with, and the list of what failed. */
 export function checker() {
   const problems = []
@@ -139,6 +170,23 @@ export function checker() {
     if (!ok) problems.push(what)
   }
   return { check, problems }
+}
+
+/**
+ * Wait for the page to stop animating before a screenshot. A control that has just been enabled
+ * fades into its colours, and a capture taken mid-fade shows it looking disabled, so this waits
+ * two animation frames and then every finite animation of the document and of each shadow root.
+ * An animation that is cancelled while waited for is ignored, and one that never ends is not
+ * waited for.
+ */
+export async function settleAnimations(page) {
+  await page.evaluate(async () => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const roots = [document, ...[...document.querySelectorAll('*')].flatMap((element) => element.shadowRoot ? [element.shadowRoot] : [])]
+    await Promise.all(roots.flatMap((root) => root.getAnimations())
+      .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+      .map((animation) => animation.finished.catch(() => {})))
+  })
 }
 
 export const launchArguments = (userData) => ['.', ...(userData ? [`--user-data-dir=${userData}`] : [])]
@@ -171,6 +219,68 @@ export async function showSessions(page) {
     .catch(() => undefined)
   await page.waitForTimeout(250)
 }
+
+// One CDP session per page. A drag is a stream of `Input.dispatchDragEvent` calls, and the
+// browser keeps its state for it per session, so the whole of a drag and a cancel of it go through
+// the same one.
+const dragSessions = new WeakMap()
+async function dragSession(page) {
+  let session = dragSessions.get(page)
+  if (!session) {
+    session = await page.context().newCDPSession(page)
+    dragSessions.set(page, session)
+  }
+  return session
+}
+
+/**
+ * Drag `files` (absolute paths) over the middle of the first element `selector` matches, by default
+ * the composer's text box, and let go there unless `drop` is false. It is a trusted drag driven
+ * through Chromium's input pipeline, so the preload sees the `drop` an operating system drag would
+ * make. Chromium lets go only onto a target whose answer to the last dragover allowed a drop, and
+ * that answer comes back from the renderer asynchronously, so three dragovers, spaced out, go
+ * before the drop, as a person's stream of them does.
+ */
+export async function dragFiles(page, files, { selector = COMPOSER_INPUT, drop = true } = {}) {
+  const cdp = await dragSession(page)
+  const box = await page.locator(selector).first().boundingBox()
+  const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2)
+  const data = { items: [], files, dragOperationsMask: 1 }
+  await cdp.send('Input.dispatchDragEvent', { type: 'dragEnter', x, y, data })
+  for (let i = 0; i < 3; i++) {
+    await cdp.send('Input.dispatchDragEvent', { type: 'dragOver', x, y, data })
+    await page.waitForTimeout(100)
+  }
+  if (drop) await cdp.send('Input.dispatchDragEvent', { type: 'drop', x, y, data })
+}
+
+/** End a drag of `files` that `dragFiles` left open with `drop: false`. It rejects when the browser does. */
+export async function cancelDrag(page, files) {
+  const cdp = await dragSession(page)
+  await cdp.send('Input.dispatchDragEvent', { type: 'dragCancel', x: 0, y: 0, data: { items: [], files, dragOperationsMask: 1 } })
+}
+
+/**
+ * A solid picture of `size` pixels in `colour` (RGBA bytes), or noise, which no PNG encoder can
+ * shrink, as base64 PNG. The main process draws it.
+ */
+export const picture = (app, size, colour, noise = false) => app.evaluate(({ nativeImage }, [size, colour, noise]) => {
+  const pixels = Buffer.alloc(size * size * 4)
+  for (let i = 0; i < size * size; i++) {
+    pixels.set(noise ? [Math.random() * 256, Math.random() * 256, Math.random() * 256, 0xff] : colour, i * 4)
+  }
+  return nativeImage.createFromBitmap(pixels, { width: size, height: size }).toPNG().toString('base64')
+}, [size, colour, noise])
+
+/** Put a base64 PNG, and optionally text beside it, on the operating system's clipboard. */
+export const copyImage = (app, png, text) => app.evaluate(async ({ clipboard, ClipboardItem }, [png, text]) => {
+  const entry = { 'image/png': new Blob([Buffer.from(png, 'base64')], { type: 'image/png' }) }
+  if (text) entry['text/plain'] = text
+  await clipboard.write([new ClipboardItem(entry)])
+}, [png, text])
+
+/** The menu's Paste: `webContents.paste()` on the first window. */
+export const menuPaste = (app) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.paste())
 
 /** Each driver sets its own wait after this returns. */
 export async function launchLive(start = launch) {

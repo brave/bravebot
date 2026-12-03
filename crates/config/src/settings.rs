@@ -143,6 +143,21 @@ const START_IN_AUTO_KEY: &str = "permissions.startInAuto";
 /// The name of [`START_IN_AUTO_KEY`] inside the `permissions` block.
 const START_IN_AUTO_NAME: &str = "startInAuto";
 
+/// The block of keys that govern the editor front end (`bravebot acp`).
+///
+/// Named as a constant because the parse of the merged root, the list of keys this build reads and
+/// the list of keys it reads inside the block all spell it here.
+const ACP_BLOCK: &str = "acp";
+
+/// The key that lets an editor use the closed list of slash commands, as a person's own settings
+/// file or the file `--settings` names states it (ACP-13).
+///
+/// Named as a constant for the reason [`START_IN_AUTO_KEY`] is.
+const SLASH_COMMANDS_KEY: &str = "acp.slashCommands";
+
+/// The name of [`SLASH_COMMANDS_KEY`] inside the `acp` block.
+const SLASH_COMMANDS_NAME: &str = "slashCommands";
+
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
 ///
@@ -254,6 +269,9 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // not put to the person, so which sessions open there is the person's to say and not a
     // checkout's, whose file arrives with a clone and would be choosing who answers (AUTO-1).
     (START_IN_AUTO_KEY, Entitled::OwnOrNamed),
+    // Turning it on lets an editor run commands the person's prompt names, and a checkout's file
+    // arrives with a clone, so it cannot choose which front ends accept a command (ACP-13).
+    (SLASH_COMMANDS_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -569,6 +587,7 @@ const PERMISSIONS_BLOCK: &str = "permissions";
 /// file that tried to declare a server ([`Settings::mcp_declared`]), and a key named twice in one
 /// report is one mistake somebody has to work out is not two.
 const READ_KEYS: &[&str] = &[
+    ACP_BLOCK,
     "advisorModel",
     "agent",
     "askIdleSeconds",
@@ -784,6 +803,11 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session that
     /// opens asking (MODE-1).
     start_in_auto: Option<bool>,
+    /// What `acp.slashCommands` said, if it said a boolean.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is an editor that
+    /// is offered no commands (ACP-13).
+    slash_commands: Option<bool>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
@@ -1159,8 +1183,12 @@ impl RunDeadlines {
 pub struct RuleSources(Vec<RuleSource>);
 
 impl RuleSources {
-    /// The file that wrote the rule `anchored` in `list`, and the rule as that file spelled it,
-    /// as [`Settings::rule_source`] answers.
+    /// The file that wrote the rule `anchored` in `list` (`deny`, `ask` or `allow`), and the
+    /// rule as that file spelled it, or `None` where no layer wrote it.
+    ///
+    /// `anchored` is the text [`Settings::permissions`] holds, which differs from what the file
+    /// said for a `Read` or `Edit` rule written with a single leading slash. Where two layers wrote
+    /// the same rule, the weakest layer that did is named.
     pub fn source(&self, list: &str, anchored: &str) -> Option<(&Path, &str)> {
         source_of(&self.0, list, anchored)
     }
@@ -1194,7 +1222,7 @@ fn find_rule_source<'a>(
         .find(|source| source.list == list && source.anchored == anchored)
 }
 
-/// The file and spelling [`RuleSources::source`] and [`Settings::rule_source`] answer with.
+/// The file and spelling [`RuleSources::source`] answers with.
 fn source_of<'a>(
     sources: &'a [RuleSource],
     list: &str,
@@ -2105,6 +2133,10 @@ impl Settings {
     /// root that already holds what won. Reading each layer separately and combining the results
     /// afterwards would need this logic twice, once per block, and the second copy is where the two
     /// would drift.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one statement for each block a settings root holds"
+    )]
     pub(crate) fn from_map(root: &serde_json::Map<String, serde_json::Value>) -> Self {
         let env: BTreeMap<String, String> = object(root, "env")
             .map(|block| {
@@ -2153,6 +2185,8 @@ impl Settings {
         settings.ask_idle_seconds = positive(root.get("askIdleSeconds"));
         settings.start_in_auto =
             object(root, PERMISSIONS_BLOCK).and_then(|block| flag(block, START_IN_AUTO_NAME));
+        settings.slash_commands =
+            object(root, ACP_BLOCK).and_then(|block| flag(block, SLASH_COMMANDS_NAME));
         // A count past what a `u32` holds is more delegates than a turn could start, which is
         // no bound at all, so it is read as the largest the kernel counts rather than dropped.
         settings.max_running_delegates = positive(root.get("maxRunningDelegates"))
@@ -2645,26 +2679,16 @@ impl Settings {
             .map(|(path, rule)| (path.as_path(), rule.as_str()))
     }
 
-    /// The file that wrote the rule `anchored` in `list` (`deny`, `ask` or `allow`), and the
-    /// rule as that file spelled it, or `None` where no layer wrote it.
-    ///
-    /// `anchored` is the text [`Settings::permissions`] holds, which differs from what the file
-    /// said for a `Read` or `Edit` rule written with a single leading slash. Where two layers wrote
-    /// the same rule, the weakest layer that did is named.
-    pub fn rule_source(&self, list: &str, anchored: &str) -> Option<(&Path, &str)> {
-        source_of(&self.rule_sources, list, anchored)
-    }
-
     /// Each rule in force and the file that wrote it, for a caller that keeps them without the
-    /// rest of the settings. Its lookups answer as [`Settings::rule_source`] and
-    /// [`Settings::rule_reason`] do.
+    /// rest of the settings. Its lookups are [`RuleSources::source`] and [`RuleSources::reason`],
+    /// which answer as [`Settings::rule_reason`] does.
     pub fn rule_sources(&self) -> RuleSources {
         RuleSources(self.rule_sources.clone())
     }
 
     /// Why the person wrote the rule `anchored` in `list`, where their own file said (PERM-1).
     ///
-    /// `anchored` is keyed as [`Settings::rule_source`] keys it. `None` where the entry was a plain
+    /// `anchored` is keyed as [`RuleSources::source`] keys it. `None` where the entry was a plain
     /// line, where it carried no readable reason, and where the layer that wrote it was not the
     /// person's own file: a reason is display text and is shown as the person's own words, so a
     /// checkout's is not read at all.
@@ -2995,6 +3019,7 @@ impl Settings {
             && self.language.is_none()
             && self.ask_idle_seconds.is_none()
             && self.start_in_auto.is_none()
+            && self.slash_commands.is_none()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
             && self.references.is_empty()
@@ -3131,6 +3156,15 @@ impl Settings {
         self.start_in_auto == Some(true)
     }
 
+    /// Whether the settings in force let an editor use the closed list of slash commands, which
+    /// only the person's own file and the file `--settings` names can say (ACP-13).
+    ///
+    /// `false` where nothing is stated, where the value is not a boolean, and where it is `false`.
+    /// A checkout's file and the managed file are never obeyed: see [`Settings::not_obeyed_all`].
+    pub fn slash_commands(&self) -> bool {
+        self.slash_commands == Some(true)
+    }
+
     /// The directories the `references` block names, by alias (REFER-1).
     pub fn references(&self) -> &[Reference] {
         &self.references
@@ -3246,6 +3280,7 @@ impl Settings {
             .chain(self.style.is_some().then_some("style"))
             .chain(self.ask_idle_seconds.is_some().then_some("askIdleSeconds"))
             .chain(self.start_in_auto.is_some().then_some(START_IN_AUTO_KEY))
+            .chain(self.slash_commands.is_some().then_some(SLASH_COMMANDS_KEY))
             .chain(self.language.is_some().then_some("language"))
             .chain(self.prompt_cache_ttl.is_some().then_some("promptCacheTtl"))
             .chain(self.editor_mode.is_some().then_some("editorMode"))
@@ -4207,6 +4242,9 @@ const PERMISSIONS_READ: &[&str] = &[
     START_IN_AUTO_NAME,
 ];
 
+/// The keys of the `acp` block this build reads.
+const ACP_READ: &[&str] = &[SLASH_COMMANDS_NAME];
+
 /// The keys of the `run` block this build reads.
 const RUN_READ: &[&str] = &[
     "defaultSeconds",
@@ -4234,6 +4272,9 @@ fn unread_inside_blocks(root: &serde_json::Map<String, serde_json::Value>) -> Ve
     );
     unread_in(&mut unread, "sandbox.filesystem", filesystem, |key| {
         FILESYSTEM_LISTS.iter().any(|list| list.key() == key)
+    });
+    unread_in(&mut unread, ACP_BLOCK, object(root, ACP_BLOCK), |key| {
+        ACP_READ.contains(&key)
     });
     unread_in(&mut unread, "run", object(root, "run"), |key| {
         RUN_READ.contains(&key)
@@ -4334,6 +4375,7 @@ fn merge(document: &mut Document, over: serde_json::Map<String, serde_json::Valu
                     || key == "search"
                     || key == "tui"
                     || key == "download"
+                    || key == ACP_BLOCK
                     || key == WEB_SEARCH_BLOCK =>
             {
                 for (name, value) in above {
@@ -4363,6 +4405,7 @@ fn merge(document: &mut Document, over: serde_json::Map<String, serde_json::Valu
                 if key == "run"
                     || key == "permissions"
                     || key == "tui"
+                    || key == ACP_BLOCK
                     || key == WEB_SEARCH_BLOCK =>
             {
                 displaced.push(value);
@@ -5132,6 +5175,14 @@ fn home_named(named: impl IntoIterator<Item = Option<std::ffi::OsString>>) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Settings {
+        /// The file that wrote the rule `anchored` in `list` and the rule as that file spelled
+        /// it, as [`RuleSources::source`] answers for the settings' own rules.
+        fn rule_source(&self, list: &str, anchored: &str) -> Option<(&Path, &str)> {
+            source_of(&self.rule_sources, list, anchored)
+        }
+    }
 
     /// A home as the environment hands one over.
     fn named(home: &str) -> Option<std::ffi::OsString> {
@@ -11547,6 +11598,7 @@ mod tests {
         ("attribution", false, false),
         ("askIdleSeconds", false, false),
         ("permissions.startInAuto", false, false),
+        ("acp.slashCommands", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
@@ -12888,6 +12940,131 @@ mod tests {
         );
         assert!(managed.names_start_in_auto());
         assert!(managed.is_empty(), "the key must pin nothing");
+    }
+
+    /// ACP-13: only a boolean `true` under `acp` lets an editor use the slash commands. Absent,
+    /// `false`, a quoted word, a number, `null`, a list, the name outside the block and inside
+    /// another block all leave it off. Rejects: a default of `true`, a key read as a word or a truthy
+    /// value, and a top-level or `permissions` copy honoured.
+    #[test]
+    fn only_a_boolean_true_under_acp_turns_the_slash_commands_on() {
+        let settings = Settings::parse(r#"{"acp": {"slashCommands": true}}"#);
+        assert!(settings.slash_commands());
+        assert!(!settings.is_empty());
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["acp.slashCommands"]);
+        assert_eq!(settings.unread_keys().count(), 0);
+
+        for text in [
+            r#"{"acp": {"slashCommands": false}}"#,
+            r#"{"acp": {"slashCommands": "true"}}"#,
+            r#"{"acp": {"slashCommands": 1}}"#,
+            r#"{"acp": {"slashCommands": null}}"#,
+            r#"{"acp": {"slashCommands": ["true"]}}"#,
+            r#"{"acp": "slashCommands"}"#,
+            r#"{"slashCommands": true}"#,
+            r#"{"permissions": {"slashCommands": true}}"#,
+            r#"{"tui": {"slashCommands": true}}"#,
+            "{}",
+        ] {
+            assert!(
+                !Settings::parse(text).slash_commands(),
+                "{text:?} turned the slash commands on"
+            );
+        }
+        assert!(!Settings::default().slash_commands());
+    }
+
+    /// ACP-13: a name beside `slashCommands` in the `acp` block is reported as unread, so a
+    /// misspelling is not taken for a setting in force. Rejects: the block read without its list of
+    /// names.
+    #[test]
+    fn an_unknown_name_in_the_acp_block_is_reported_as_unread() {
+        let settings = Layers::new("acp-unread")
+            .global(r#"{"acp": {"slashCommands": true, "slashCommand": true}}"#)
+            .read();
+        assert_eq!(
+            settings
+                .unread_keys()
+                .map(|(_, key)| key)
+                .collect::<Vec<_>>(),
+            ["acp.slashCommand"]
+        );
+    }
+
+    /// ACP-13: which commands an editor may use is the person's to say, so a checkout's layers
+    /// cannot turn them on and each is reported, while the home layer and a named file can.
+    /// Rejects: a project or local layer read for the key, a checkout's `true` beating the person's
+    /// `false`, a checkout's `false` beating the person's `true`, and a checkout copy dropped
+    /// without being reported.
+    #[test]
+    fn a_checkout_layer_cannot_turn_the_slash_commands_on() {
+        let on = r#"{"acp": {"slashCommands": true}}"#;
+        let off = r#"{"acp": {"slashCommands": false}}"#;
+        let key = "acp.slashCommands";
+
+        let home = Layers::new("slash-commands-home").global(on).read();
+        assert!(home.slash_commands());
+        assert_eq!(home.not_obeyed(key).count(), 0);
+
+        let nothing = Layers::new("slash-commands-nothing").read();
+        assert!(!nothing.slash_commands());
+
+        let checkout = Layers::new("slash-commands-checkout")
+            .project(on)
+            .local(on)
+            .read();
+        assert!(!checkout.slash_commands());
+        assert_eq!(checkout.not_obeyed(key).count(), 2);
+
+        let beside_the_persons_own = Layers::new("slash-commands-checkout-false")
+            .global(on)
+            .project(off)
+            .local(off)
+            .read();
+        assert!(beside_the_persons_own.slash_commands());
+        assert_eq!(beside_the_persons_own.not_obeyed(key).count(), 2);
+
+        let beside_a_refusal = Layers::new("slash-commands-checkout-true")
+            .global(off)
+            .project(on)
+            .read();
+        assert!(!beside_a_refusal.slash_commands());
+        assert_eq!(beside_a_refusal.not_obeyed(key).count(), 1);
+
+        let named = Layers::new("slash-commands-named").named(on).read();
+        assert!(named.slash_commands());
+        assert_eq!(named.not_obeyed(key).count(), 0);
+
+        let inside = Layers::new("slash-commands-named-inside")
+            .named_inside_the_workspace(on)
+            .read();
+        assert!(inside.slash_commands());
+        assert_eq!(inside.not_obeyed(key).count(), 0);
+    }
+
+    /// ACP-13: the managed file is not one of the layers the key is read from, so an
+    /// administrator's `true` turns nothing on, and it does not take away the person's own, and the
+    /// file's naming it is recorded for `doctor`. Rejects: the managed layer being read for the key.
+    #[test]
+    fn a_managed_file_cannot_turn_the_slash_commands_on() {
+        let managed = pinned("slash-commands", r#"{"acp": {"slashCommands": true}}"#);
+        assert!(
+            !Layers::new("slash-commands-managed-only")
+                .read()
+                .under(&managed)
+                .slash_commands()
+        );
+        assert!(
+            Layers::new("slash-commands-managed-beside-home")
+                .global(r#"{"acp": {"slashCommands": true}}"#)
+                .read()
+                .under(&managed)
+                .slash_commands()
+        );
+        assert!(managed.names_slash_commands());
+        assert!(managed.is_empty(), "the key must pin nothing");
+        let quiet = pinned("slash-commands-off", r#"{"acp": {"slashCommands": false}}"#);
+        assert!(!quiet.names_slash_commands());
     }
 
     /// INSTR-17: naming a directory to read skills from is the person's, so a checkout's layers

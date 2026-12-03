@@ -1,6 +1,6 @@
 /**
  * A client program for `bravebot-host` that a person or a test types commands into: the host test
- * client of stage 5a. Its standard input and output are the channel the host made for it, so it
+ * client. Its standard input and output are the channel the host made for it, so it
  * takes its commands from `--input` (the terminal by default) and writes what it sees to standard
  * error, each line starting with `host-client NAME:`.
  *
@@ -109,7 +109,15 @@ let announcedQuestion = -1
 /** Whether this client may answer a question of the kind the view calls `kind`. */
 const mayAnswer = (kind: string): boolean => (answers as readonly string[]).includes(kind)
 
+let saidWatching = ''
+
 function show(view: ViewState): void {
+  // The devices watching are said when they change, so a yes typed later can name them.
+  const watching = session?.devices.join(', ') ?? ''
+  if (watching !== saidWatching) {
+    saidWatching = watching
+    say(`devices watching: ${watching || 'none'}`)
+  }
   say(`view ${view.sequence} turn ${view.turn} status ${view.status} actor ${view.actor ?? '-'}`)
   const pending = view.pending
   // A question another client answered, or a turn ended, is no longer waiting for a line.
@@ -123,7 +131,20 @@ function show(view: ViewState): void {
   }
   asking = { kind: 'question', request: pending.request, ask: pending.kind === 'ask' }
   say(`question ${pending.kind} ${pending.request}: ${plain(pending.data)}; type ${pending.kind === 'ask' ? 'reject to decline' : 'approve or reject'}`)
+  if (pending.asksAboutDevices === true) sayWatching(session?.devices ?? [], 'approve')
 }
+
+/**
+ * Name the paired devices watching the session that a yes would stop, and how to let them go on
+ * seeing it. A yes that names none stops each of them.
+ */
+function sayWatching(devices: readonly string[], yes: string): void {
+  if (devices.length === 0) return
+  say(`watching: ${devices.join(', ')}; a yes stops them seeing this session unless you name them, as in \`${yes} ${devices[0]}\``)
+}
+
+/** The device names after the answer word in `words`. */
+const named = (words: readonly string[]): string[] => words.filter((word) => word.length > 0)
 
 function begin(held: AgentSession): void {
   session = held
@@ -135,6 +156,9 @@ function begin(held: AgentSession): void {
     if (mayAnswer('trust')) {
       asking = { kind: 'trust' }
       say(`trust question: ${plain(held.startupTrust)}; type yes or no`)
+      const trust = held.startupTrust
+      const asksAboutDevices = trust !== null && typeof trust === 'object' && !Array.isArray(trust) && trust.asksAboutDevices === true
+      if (asksAboutDevices) sayWatching(held.devices, 'yes')
     } else {
       say('this folder is not trusted yet; answer the question on the computer the host runs on')
     }
@@ -172,7 +196,7 @@ async function command(line: string): Promise<boolean> {
   if (verb === 'trust') {
     const word = rest[0]
     if (word !== 'yes' && word !== 'no') return say('trust needs yes or no'), true
-    await held.answerTrust(word === 'yes')
+    await held.answerTrust(word === 'yes', word === 'yes' ? named(rest.slice(1)) : [])
     say(`trust answered ${word}`)
   } else if (verb === 'decide') {
     // An answer given without waiting to be shown the question, for a question this client was not
@@ -180,7 +204,7 @@ async function command(line: string): Promise<boolean> {
     const request = Number(rest[0])
     const word = rest[1]
     if (!Number.isInteger(request) || (word !== 'approve' && word !== 'reject')) return say('decide needs a request and approve or reject'), true
-    await held.decide(request, word)
+    await held.decide(request, word, word === 'approve' ? named(rest.slice(2)) : [])
     say(`${word} request ${request}`)
   } else if (verb === 'send') {
     const sent = await held.send(text)
@@ -196,19 +220,27 @@ async function command(line: string): Promise<boolean> {
   return true
 }
 
+/** Whether `question` is still the one on screen, unanswered. */
+function stillWaiting(question: NonNullable<typeof asking>): boolean {
+  const held = session
+  if (held === null) return false
+  return question.kind === 'trust' ? held.startupTrust !== null : held.view.pending?.request === question.request
+}
+
 /** Whether `line` is the answer to `question`, and not a command. */
 function isAnswer(line: string, question: NonNullable<typeof asking>): boolean {
-  const word = line.trim().toLowerCase()
+  const word = line.trim().toLowerCase().split(/\s+/)[0] ?? ''
   return question.kind === 'trust' ? word === 'yes' || word === 'no' : word === 'approve' || word === 'reject'
 }
 
 /** Answer the question on screen with `line`, which is an answer to it. */
 async function answer(line: string, question: NonNullable<typeof asking>): Promise<void> {
-  const word = line.trim().toLowerCase()
+  const [first = '', ...rest] = line.trim().split(/\s+/)
+  const word = first.toLowerCase()
   const held = session
   if (held === null) return
   if (question.kind === 'trust') {
-    await held.answerTrust(word === 'yes')
+    await held.answerTrust(word === 'yes', word === 'yes' ? named(rest) : [])
     say(`trust answered ${word}`)
     return
   }
@@ -218,7 +250,11 @@ async function answer(line: string, question: NonNullable<typeof asking>): Promi
     say(`declined request ${question.request}`)
     return
   }
-  await held.decide(question.request, word === 'approve' ? 'approve' : 'reject')
+  await held.decide(
+    question.request,
+    word === 'approve' ? 'approve' : 'reject',
+    word === 'approve' ? named(rest) : [],
+  )
   say(`${word} request ${question.request}`)
 }
 
@@ -258,7 +294,14 @@ lines.on('line', (line) => {
       const question = asking
       if (question !== null && isAnswer(line, question)) {
         asking = null
-        await answer(line, question)
+        try {
+          await answer(line, question)
+        } catch (error) {
+          // An answer the host refuses leaves the question waiting, so the next line may answer
+          // it again.
+          if (asking === null && stillWaiting(question)) asking = question
+          throw error
+        }
       } else if (line.trim() !== '' && !(await command(line))) endClient()
     } catch (error) {
       say(`failed: ${describe(error)}`)

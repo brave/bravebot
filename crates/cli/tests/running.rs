@@ -1032,6 +1032,50 @@ fn a_processor_model_nothing_serves_is_refused_before_the_run() {
     );
 }
 
+/// CLI-34, BACKEND-3. A processor model written for a service bravebot knows, with no `provider`
+/// block of that id, stops the run before the first round and names the missing block, on an
+/// endpoint that is a deployment of the person's own and answers for any name. Nothing listens at
+/// the endpoint, so a run that was not stopped would end on a connection failure, not row 3.
+///
+/// Rejects dropping the `Serving::Unconfigured` arm of `put_processor_model_in_force`, which puts
+/// the model in force and lets the run start, and an arm that words the refusal as the model
+/// having no service at all, which does not name the block to add.
+#[test]
+fn a_processor_model_for_a_service_with_no_block_is_refused_before_the_run() {
+    let scratch = Scratch::new("cli-running-processor-model-no-block");
+    let environment = [
+        ("SERVICES_KEY_AICHAT", "a-services-key"),
+        ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+        ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+    ];
+    let output = bravebot(
+        &scratch.path,
+        &environment,
+        &[
+            "-p",
+            "say something",
+            "--processor-model",
+            "ollama/some-model",
+        ],
+    );
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(
+        stdout.is_empty(),
+        "the reply stream carried the explanation instead: {stdout}"
+    );
+    assert!(
+        stderr.contains("ollama/some-model")
+            && stderr.contains("is set as the processor model")
+            && stderr.contains("no provider block named ollama"),
+        "the refusal did not say which block is missing: {stderr}"
+    );
+    assert!(
+        !stderr.contains("127.0.0.1:1"),
+        "the run went to the endpoint with a processor model for a service with no block: {stderr}"
+    );
+}
+
 /// One streamed reply that asks to call `tool`, from the model the request asked for.
 fn a_tool_call_from(model: &str, tool: &str, arguments: &str) -> String {
     a_streamed_frame(&serde_json::json!({"model": model, "choices": [{
@@ -4071,6 +4115,44 @@ fn doctor_ends_on_the_configuration_status_where_nothing_will_serve_a_turn() {
     );
 }
 
+/// BACKEND-3, CLI-7: a model written for a service bravebot knows, with no `provider` block of that
+/// id, is refused by `--model` and reported by `doctor` with the id named, on an endpoint that is a
+/// deployment of the person's own. That is the endpoint that answers for any name, so the refusal
+/// is the check on the name and not a result of nothing being configured. Nothing listens at the
+/// endpoint, so a run that was not refused would end on a connection failure, not row 3.
+#[test]
+fn a_model_for_a_service_with_no_block_is_refused_by_a_run_and_reported_by_doctor() {
+    let environment = [
+        ("SERVICES_KEY_AICHAT", "a-services-key"),
+        ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+        ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+    ];
+    let scratch = Scratch::new("cli-running-unconfigured-service");
+    let output = bravebot(
+        &scratch.path,
+        &environment,
+        &["-p", "say something", "--model", "ollama/some-model"],
+    );
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("ollama/some-model")
+            && stderr.contains("no provider block named ollama")
+            && stderr.contains("bravebot doctor"),
+        "the run did not say which block is missing: {stderr}"
+    );
+
+    let configured = Scratch::new("cli-running-unconfigured-service-doctor")
+        .with_settings(r#"{"model": "ollama/some-model"}"#);
+    let output = bravebot(&configured.path, &environment, &["doctor"]);
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("ollama/some-model") && stdout.contains("no provider block named ollama"),
+        "the report did not say which block is missing: {stdout}"
+    );
+}
+
 /// The point of the flag: one object on stdout, in the reply's place, holding what a caller would
 /// otherwise have had to read out of English on stderr. A failure before the turn is a result too,
 /// since a caller that had to tell an empty stdout from a result has the prose surface back.
@@ -4107,6 +4189,55 @@ fn a_run_asked_for_a_result_object_puts_one_on_stdout() {
         stderr.contains("ai-chat.example.invalid"),
         "the explanation went nowhere: {stderr}"
     );
+}
+
+/// CLI-12: one `spawn_agent` call whose `each` names three entries starts three delegates, and the
+/// result object says three. The calls list holds one `spawn_agent` entry, so a count taken from
+/// the calls would say one.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_result_object_counts_every_delegate_one_call_started() {
+    let gateway = a_gateway(r#"["tools"]"#, |body| {
+        let answered = body.contains(r#""role":"tool""#);
+        let frame = match (body.contains("You are a delegated agent"), answered) {
+            (false, false) => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","tool_calls":[{
+                    "index":0,"id":"call-1","type":"function","function":{
+                        "name":"spawn_agent",
+                        "arguments":serde_json::json!({
+                            "kind": "reader", "task": "say hello",
+                            "each": ["one", "two", "three"],
+                            "why": "fan out"}).to_string()}}]},
+                "finish_reason":"tool_calls"}]}),
+            _ => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","content":"all done"},
+                "finish_reason":"stop"}]}),
+        };
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    });
+    let scratch = Scratch::new("cli-running-json-delegates").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    let output = bravebot_started_in(
+        &scratch.path,
+        &project,
+        AT_A_GATEWAY,
+        &["--json", "--dangerously-skip-permissions", "-p", "fan out"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
+    assert_eq!(
+        stdout.matches(r#"{"tool":"spawn_agent""#).count(),
+        1,
+        "the run did not make exactly one spawn_agent call: {stdout}"
+    );
+    assert!(stdout.contains(r#""delegates":3,"#), "{stdout}");
 }
 
 /// A gateway whose model asks to write `out.txt` and, once that call has an answer in the
@@ -6882,15 +7013,27 @@ fn in_a_terminal_run(
 /// Written whole before the run asks anything. The terminal holds typed lines until something reads
 /// them, which is what a person typing ahead gets too, so each question reads the next line.
 #[cfg(unix)]
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
-#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn in_a_terminal_answering(
     home: &Path,
     environment: &[(&str, &str)],
     arguments: &[&str],
     answers: &str,
 ) -> Output {
-    let mut terminal = in_a_terminal_command(home, None, environment, arguments);
+    in_a_terminal_answering_started_in(home, None, environment, arguments, answers)
+}
+
+/// The same, started in a directory of the test's choosing, for [`bravebot_started_in`]'s reason.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn in_a_terminal_answering_started_in(
+    home: &Path,
+    cwd: Option<&Path>,
+    environment: &[(&str, &str)],
+    arguments: &[&str],
+    answers: &str,
+) -> Output {
+    let mut terminal = in_a_terminal_command(home, cwd, environment, arguments);
     let mut child = terminal
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -11125,6 +11268,605 @@ fn auth_login_in_an_incognito_session_refuses_what_its_command_refuses() {
     assert!(stderr.contains("AWS_REGION"), "{stderr}");
 }
 
+/// A stand-in for the Google Cloud CLI. `auth application-default print-access-token` gives a
+/// placeholder token once `auth application-default login` has run until `revoke --quiet` removes
+/// the sign-in, and `login` writes a sign-in line and succeeds, or ends without signing in where
+/// `$HOME/gcloud-login-fails` exists. Every
+/// start is appended to `$HOME/gcloud-log`. Only shell built-ins run, so the program needs nothing
+/// on its reduced `PATH`.
+#[cfg(unix)]
+const GCLOUD_THAT_SIGNS_IN: &str = r#"echo "$*" >> "$HOME/gcloud-log"
+case "$3" in
+  print-access-token)
+    if [ -e "$HOME/gcloud-signed" ]; then echo placeholder-gcloud-token; else exit 1; fi ;;
+  login)
+    echo 'Go to the following link in your browser: https://accounts.example.invalid/placeholder'
+    if [ -e "$HOME/gcloud-login-fails" ]; then echo 'placeholder-gcloud-secret' >&2; exit 1; fi
+    : > "$HOME/gcloud-signed" ;;
+  revoke)
+    [ "$4" = --quiet ] || exit 2
+    rm -f "$HOME/gcloud-signed" ;;
+  *) exit 2 ;;
+esac"#;
+
+/// Put the stand-in Google Cloud CLI under `scratch`, and return the `PATH` that finds it, with the
+/// system directories `script` is found in after it.
+#[cfg(unix)]
+fn gcloud_stand_in(scratch: &Scratch) -> String {
+    let bin = scratch.path.join("bin");
+    stand_in(&bin, "gcloud", GCLOUD_THAT_SIGNS_IN);
+    format!("{}:/usr/bin:/bin", bin.display())
+}
+
+/// A `PATH` of one directory made under `scratch` that holds a link to each of `programs` and
+/// nothing else, so a case about a missing Google Cloud CLI depends on nothing the machine has
+/// installed. Each program is linked from the first directory of this process's own `PATH` that has
+/// it. The Google Cloud CLI's packages install it in `/usr/bin`, which a `PATH` of the system
+/// directories would find.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn path_holding_only(scratch: &Scratch, programs: &[&str]) -> String {
+    let only = scratch.path.join("no-gcloud-bin");
+    std::fs::create_dir_all(&only).expect("create the directory the path holds");
+    let ambient = std::env::var_os("PATH").unwrap_or_default();
+    for program in programs {
+        let found = std::env::split_paths(&ambient)
+            .map(|directory| directory.join(program))
+            .find(|candidate| candidate.is_file())
+            .expect("each program is on this process's PATH");
+        std::os::unix::fs::symlink(found, only.join(program)).expect("link the program");
+    }
+    only.display().to_string()
+}
+
+/// What the stand-in Google Cloud CLI was started with, one start a line.
+#[cfg(unix)]
+fn gcloud_starts(scratch: &Scratch) -> Vec<String> {
+    std::fs::read_to_string(scratch.path.join("gcloud-log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// CLI-18 and BACKEND-65: picking the Google way from the list asks for the project, runs the
+/// Google Cloud CLI's login with each line it writes shown, and records a `provider.google-vertex`
+/// block that states the project and no key. The settings the person had are kept, no key is stored,
+/// and a second sign-in finds the block there, asks for no project, finds a token already given,
+/// opens no browser and records nothing again.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_login_google_signs_in_with_the_cli_and_records_the_project_and_no_key() {
+    let scratch = Scratch::new("cli-running-auth-google").with_settings(r#"{"model": "opus"}"#);
+    let path = gcloud_stand_in(&scratch);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", path.as_str()));
+    let cwd = checkout_in(&scratch);
+    let answering = |arguments: &[&str], answers: &str| {
+        in_a_terminal_answering_started_in(
+            &scratch.path,
+            Some(&cwd),
+            &environment,
+            arguments,
+            answers,
+        )
+    };
+
+    let output = answering(&["auth", "login"], "google\nexample-project-1\n");
+    let (transcript, _) = said(&output);
+    if cfg!(target_os = "linux") {
+        assert_eq!(output.status.code(), Some(0), "{transcript}");
+    }
+    assert!(transcript.contains("7. google"), "{transcript}");
+    assert!(
+        transcript.contains("Go to the following link in your browser"),
+        "the CLI's line was not shown: {transcript}"
+    );
+    assert!(transcript.contains("signed in to Google"), "{transcript}");
+    assert_eq!(
+        gcloud_starts(&scratch),
+        [
+            "auth application-default print-access-token",
+            "auth application-default login",
+            "auth application-default print-access-token"
+        ]
+    );
+    let recorded = std::fs::read_to_string(scratch.settings()).expect("the settings file");
+    let value: serde_json::Value = serde_json::from_str(&recorded).expect("json");
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "model": "opus",
+            "provider": {"google-vertex": {
+                "options": {"project": "example-project-1", "location": "global"}
+            }}
+        }),
+        "{recorded}"
+    );
+    assert!(
+        !scratch.path.join(".bravebot/gateway-keys.json").exists(),
+        "a key was stored"
+    );
+    for text in [&transcript, &recorded] {
+        assert!(!text.contains("placeholder-gcloud-token"), "{text}");
+    }
+
+    let again = answering(&["auth", "login", "google"], "");
+    let (transcript, _) = said(&again);
+    if cfg!(target_os = "linux") {
+        assert_eq!(again.status.code(), Some(0), "{transcript}");
+    }
+    assert!(transcript.contains("no browser was opened"), "{transcript}");
+    assert!(
+        transcript.contains("already configured by a provider block"),
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("Google Cloud project that has"),
+        "the project was asked for: {transcript}"
+    );
+    assert_eq!(
+        gcloud_starts(&scratch).len(),
+        4,
+        "a second sign-in started the login again: {:?}",
+        gcloud_starts(&scratch)
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.settings()).expect("the settings file"),
+        recorded,
+        "a second sign-in wrote the file"
+    );
+}
+
+/// CLI-18: a login that ends without a sign-in records nothing and quotes nothing the CLI wrote
+/// beyond the lines it shows, and a project the endpoint cannot be built from is refused before the
+/// CLI starts at all.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_login_google_records_nothing_when_the_login_fails_or_the_project_is_refused() {
+    let scratch = Scratch::new("cli-running-auth-google-fails").with_file("gcloud-login-fails", "");
+    let path = gcloud_stand_in(&scratch);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", path.as_str()));
+    let cwd = checkout_in(&scratch);
+    let answering = |answers: &str| {
+        in_a_terminal_answering_started_in(
+            &scratch.path,
+            Some(&cwd),
+            &environment,
+            &["auth", "login", "google"],
+            answers,
+        )
+    };
+
+    let output = answering("example-project-1\n");
+    let (transcript, _) = said(&output);
+    if cfg!(target_os = "linux") {
+        assert_eq!(output.status.code(), Some(1), "{transcript}");
+    }
+    assert!(transcript.contains("did not complete"), "{transcript}");
+    // The CLI's own lines are shown as they arrive (BACKEND-9) and the failure sentence is fixed
+    // words: the line the CLI wrote is on the screen once, not repeated in the failure.
+    assert_eq!(
+        transcript.matches("placeholder-gcloud-secret").count(),
+        1,
+        "{transcript}"
+    );
+    let failure = transcript
+        .lines()
+        .find(|line| line.contains("did not complete"))
+        .expect("the failure line");
+    assert!(!failure.contains("placeholder-gcloud-secret"), "{failure}");
+    assert!(
+        !scratch.settings().exists(),
+        "a failed sign-in recorded a block"
+    );
+
+    let before = gcloud_starts(&scratch).len();
+    let output = answering("a/b\n");
+    let (transcript, _) = said(&output);
+    if cfg!(target_os = "linux") {
+        assert_eq!(output.status.code(), Some(2), "{transcript}");
+    }
+    assert!(
+        transcript.contains("not a Google Cloud project id"),
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("a/b\n"),
+        "the project was repeated: {transcript}"
+    );
+    assert_eq!(
+        gcloud_starts(&scratch).len(),
+        before,
+        "the CLI was started for a project that was refused"
+    );
+    assert!(!scratch.settings().exists());
+}
+
+/// CLI-18: with no Google Cloud CLI on `PATH` the command says so, names where to get it, asks for
+/// no project and writes nothing. The `PATH` holds `script` and `sh` and no other program, so a
+/// machine with a `gcloud` of its own does not change the case. An implementation that asked for the
+/// project before looking for the CLI, or that ran a login with no program, fails the assertions on
+/// the transcript and the settings file.
+#[cfg(unix)]
+#[test]
+fn auth_login_google_says_where_to_get_the_cli_when_it_is_missing() {
+    let scratch = Scratch::new("cli-running-auth-google-missing");
+    let path = path_holding_only(&scratch, &["script", "sh"]);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", path.as_str()));
+    let cwd = checkout_in(&scratch);
+
+    let output = in_a_terminal_answering_started_in(
+        &scratch.path,
+        Some(&cwd),
+        &environment,
+        &["auth", "login", "google"],
+        "\nexample-project-1\n",
+    );
+
+    let (transcript, _) = said(&output);
+    if cfg!(target_os = "linux") {
+        assert_eq!(output.status.code(), Some(1), "{transcript}");
+    }
+    assert!(
+        transcript.contains("cloud.google.com/sdk/docs/install"),
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("Google Cloud project that has"),
+        "the project was asked for: {transcript}"
+    );
+    assert!(!scratch.settings().exists());
+}
+
+/// CLI-18 and INCOG-7: with no terminal the command is refused with the argument status, and in an
+/// incognito session it is refused with the failure status, both before the Google Cloud CLI is
+/// started and before anything is written. A word after the way is refused and named.
+#[cfg(unix)]
+#[test]
+fn auth_login_google_is_refused_without_a_terminal_and_while_incognito_before_the_cli_starts() {
+    let scratch = Scratch::new("cli-running-auth-google-refused");
+    let path = gcloud_stand_in(&scratch);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", path.as_str()));
+
+    for (arguments, code, said_this) in [
+        (&["auth", "login", "google"][..], 2, "needs a terminal"),
+        (
+            &["auth", "login", "google", "example-project-1"][..],
+            2,
+            "example-project-1",
+        ),
+        (
+            &["--incognito", "auth", "login", "google"][..],
+            1,
+            "incognito",
+        ),
+    ] {
+        let output = bravebot_beside_the_stand_in(&scratch, &environment, arguments);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(code), "{arguments:?}: {stderr}");
+        assert!(stdout.is_empty(), "{arguments:?}: {stdout}");
+        assert!(stderr.contains(said_this), "{arguments:?}: {stderr}");
+    }
+    assert!(
+        stderr_forms_name_the_way(&scratch, &environment),
+        "the forms a script types do not name the Google way"
+    );
+    assert!(gcloud_starts(&scratch).is_empty(), "the CLI was started");
+    assert!(!scratch.settings().exists());
+}
+
+/// Whether a refusal of the command lists `bravebot auth login google` among the forms.
+#[cfg(unix)]
+fn stderr_forms_name_the_way(scratch: &Scratch, environment: &[(&str, &str)]) -> bool {
+    let output = bravebot_beside_the_stand_in(scratch, environment, &["auth"]);
+    said(&output).1.contains("bravebot auth login google")
+}
+
+/// A settings file whose `google-vertex` block is what `auth login google` records.
+#[cfg(unix)]
+const A_RECORDED_GOOGLE_BLOCK: &str = r#"{"model": "opus", "provider": {"google-vertex": {"options": {"project": "example-project-1", "location": "global"}}}}"#;
+
+/// CLI-23 and BACKEND-65: `auth status google` asks the Google Cloud CLI for a token and never for a
+/// sign-in. It is signed in where the CLI gives one (exit 0), not signed in with the command to run
+/// where it gives none (exit 1, and the login was not started), unusable where the CLI is missing,
+/// and not signed in with no project named, where the CLI is not asked at all. The same in an
+/// incognito session, and nothing the CLI printed is on a line.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_status_google_asks_the_cli_for_a_token_without_signing_in() {
+    let scratch =
+        Scratch::new("cli-running-auth-status-google").with_settings(A_RECORDED_GOOGLE_BLOCK);
+    let path = gcloud_stand_in(&scratch);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", path.as_str()));
+
+    let (code, stdout, stderr) = status_beside_the_stand_in(&scratch, &environment, &["google"]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stdout.starts_with("google: not signed in: "), "{stdout}");
+    assert!(stdout.contains("bravebot auth login google"), "{stdout}");
+    assert_eq!(
+        gcloud_starts(&scratch),
+        ["auth application-default print-access-token"],
+        "asking started a sign-in"
+    );
+    assert!(!scratch.path.join("gcloud-signed").exists());
+
+    std::fs::write(scratch.path.join("gcloud-signed"), "").expect("sign in");
+    for arguments in [&["google"][..], &[]] {
+        let (code, stdout, stderr) = status_beside_the_stand_in(&scratch, &environment, arguments);
+        assert_eq!(code, Some(0), "{arguments:?}: {stdout}{stderr}");
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.starts_with("google: signed in: ")),
+            "{arguments:?}: {stdout}"
+        );
+        assert!(!stdout.contains("placeholder-gcloud-token"), "{stdout}");
+    }
+    let incognito = bravebot_beside_the_stand_in(
+        &scratch,
+        &environment,
+        &["--incognito", "auth", "status", "google"],
+    );
+    let (stdout, stderr) = said(&incognito);
+    assert_eq!(incognito.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.starts_with("google: signed in: "), "{stdout}");
+    assert!(
+        gcloud_starts(&scratch)
+            .iter()
+            .all(|start| start == "auth application-default print-access-token"),
+        "a status started something else: {:?}",
+        gcloud_starts(&scratch)
+    );
+
+    let no_project =
+        Scratch::new("cli-running-auth-status-google-no-project").with_file("gcloud-signed", "");
+    let path = gcloud_stand_in(&no_project);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", path.as_str()));
+    let (code, stdout, stderr) = status_beside_the_stand_in(&no_project, &environment, &["google"]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stdout.starts_with("google: not signed in: "), "{stdout}");
+    assert!(
+        gcloud_starts(&no_project).is_empty(),
+        "the CLI was asked with no project"
+    );
+
+    let missing = Scratch::new("cli-running-auth-status-google-missing")
+        .with_settings(A_RECORDED_GOOGLE_BLOCK);
+    let path = path_holding_only(&missing, &[]);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", path.as_str()));
+    let (code, stdout, stderr) = status_beside_the_stand_in(&missing, &environment, &["google"]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stdout.starts_with("google: unusable: "), "{stdout}");
+    assert!(stdout.contains("gcloud"), "{stdout}");
+}
+
+/// SANDBOX-30 over the process: `auth status google` asks the installed Google Cloud CLI for a
+/// token, and not one in a `bin` of the checkout or of the directory it runs in. It opens no
+/// session, so nothing but the record `main` makes before the command is dispatched leaves those
+/// directories out.
+///
+/// Rejects a `main` that records the directory after the command is chosen: the planted `gcloud`
+/// is then found first and its marker is made.
+#[cfg(unix)]
+#[test]
+fn auth_status_google_starts_no_gcloud_from_the_checkout_it_runs_in() {
+    let scratch = Scratch::new("cli-running-auth-status-google-planted")
+        .with_settings(A_RECORDED_GOOGLE_BLOCK)
+        .with_file("gcloud-signed", "");
+    let planted = plant_and_install(&scratch, &[("gcloud", GCLOUD_THAT_SIGNS_IN)]);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", planted.path.as_str()));
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &planted.here,
+        &environment,
+        &["auth", "status", "google"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    planted.assert_none_started(&format!("{stdout}{stderr}"));
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.starts_with("google: signed in: "), "{stdout}");
+    assert_eq!(
+        gcloud_starts(&scratch),
+        ["auth application-default print-access-token"],
+        "the installed gcloud was not the one asked"
+    );
+}
+
+/// CLI-18: the list of ways shows the Google way as held where a project the CLI signs in is named
+/// and the CLI gives a token, which it is asked without a browser and which is never printed, and
+/// shows nothing held where it gives none.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn auth_login_list_shows_google_held_where_the_cli_gives_a_token() {
+    let scratch =
+        Scratch::new("cli-running-auth-list-google").with_settings(A_RECORDED_GOOGLE_BLOCK);
+    let path = gcloud_stand_in(&scratch);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", path.as_str()));
+    let cwd = checkout_in(&scratch);
+    let list = || {
+        let output = in_a_terminal_answering_started_in(
+            &scratch.path,
+            Some(&cwd),
+            &environment,
+            &["auth", "login"],
+            "\n",
+        );
+        said(&output).0
+    };
+    let line_of = |transcript: &str| {
+        transcript
+            .lines()
+            .find(|line| line.contains("7. google"))
+            .unwrap_or_else(|| panic!("google is not listed: {transcript}"))
+            .to_string()
+    };
+
+    let before = line_of(&list());
+    assert!(!before.contains("(signed in)"), "{before}");
+    std::fs::write(scratch.path.join("gcloud-signed"), "").expect("sign in");
+    let transcript = list();
+    let held = line_of(&transcript);
+    assert!(held.ends_with("(signed in)"), "{held}");
+    assert!(
+        !transcript.contains("placeholder-gcloud-token"),
+        "{transcript}"
+    );
+    assert!(
+        gcloud_starts(&scratch)
+            .iter()
+            .all(|start| start == "auth application-default print-access-token"),
+        "drawing the list started a login: {:?}",
+        gcloud_starts(&scratch)
+    );
+}
+
+/// CLI-18 and INCOG-7: `auth logout google` takes out the block sign-in recorded, in an incognito
+/// session as well, and says the Google Cloud CLI's own sign-in is left until it is ended with
+/// `gcloud auth application-default revoke`; the stand-in is never started. A block with a key
+/// variable is the person's and is left byte for byte, and with nothing recorded it says so and
+/// exits 0.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_logout_google_removes_the_recorded_block_and_leaves_the_cli_sign_in() {
+    let scratch = Scratch::new("cli-running-auth-logout-google")
+        .with_settings(A_RECORDED_GOOGLE_BLOCK)
+        .with_file("gcloud-signed", "");
+    let path = gcloud_stand_in(&scratch);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", path.as_str()));
+
+    let output = bravebot_beside_the_stand_in(
+        &scratch,
+        &environment,
+        &["--incognito", "auth", "logout", "google"],
+    );
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("no longer names a google-vertex project"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("gcloud auth application-default revoke"),
+        "{stdout}"
+    );
+    let left: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(scratch.settings()).expect("settings"))
+            .expect("json");
+    assert_eq!(left, serde_json::json!({"model": "opus", "provider": {}}));
+    assert!(gcloud_starts(&scratch).is_empty(), "logout started the CLI");
+    assert!(scratch.path.join("gcloud-signed").exists());
+
+    let again = bravebot_beside_the_stand_in(&scratch, &environment, &["auth", "logout", "google"]);
+    let (stdout, stderr) = said(&again);
+    assert_eq!(again.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.contains("nothing was removed"), "{stdout}");
+
+    let persons = r#"{"provider": {"google-vertex": {"env": ["A_VERTEX_KEY"], "options": {"project": "example-project-1"}}}}"#;
+    std::fs::write(scratch.settings(), persons).expect("settings");
+    let kept = bravebot_beside_the_stand_in(&scratch, &environment, &["auth", "logout", "google"]);
+    let (stdout, stderr) = said(&kept);
+    assert_eq!(kept.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.contains("left as it is"), "{stdout}");
+    assert_eq!(
+        std::fs::read_to_string(scratch.settings()).expect("settings"),
+        persons
+    );
+
+    let extra =
+        bravebot_beside_the_stand_in(&scratch, &environment, &["auth", "logout", "google", "now"]);
+    assert_eq!(extra.status.code(), Some(2), "{}", said(&extra).1);
+    assert!(
+        gcloud_starts(&scratch).is_empty(),
+        "a logout with no terminal started the CLI: {:?}",
+        gcloud_starts(&scratch)
+    );
+}
+
+/// CLI-18: at a terminal `auth logout google` asks whether to end the Google Cloud CLI's sign-in as
+/// well. A yes runs `gcloud auth application-default revoke --quiet` and nothing else, and the
+/// stand-in then gives no token; any other answer leaves it signed in and starts nothing. The
+/// recorded block is removed either way, and a CLI that fails the revoke ends the command with the
+/// failure status without repeating what it wrote. The regression it rejects is a logout that
+/// revokes shared credentials without being told to.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_logout_google_ends_the_cli_sign_in_only_on_a_yes() {
+    let scratch = Scratch::new("cli-running-auth-logout-google-revoke")
+        .with_settings(A_RECORDED_GOOGLE_BLOCK)
+        .with_file("gcloud-signed", "");
+    let path = gcloud_stand_in(&scratch);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", path.as_str()));
+    let cwd = checkout_in(&scratch);
+    let answering = |answers: &str| {
+        in_a_terminal_answering_started_in(
+            &scratch.path,
+            Some(&cwd),
+            &environment,
+            &["auth", "logout", "google"],
+            answers,
+        )
+    };
+
+    let output = answering("n\n");
+    let (transcript, _) = said(&output);
+    assert!(
+        transcript.contains("End the Google Cloud CLI's sign-in"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("left in place"), "{transcript}");
+    assert!(
+        gcloud_starts(&scratch).is_empty(),
+        "{:?}",
+        gcloud_starts(&scratch)
+    );
+    assert!(scratch.path.join("gcloud-signed").exists());
+    let left: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(scratch.settings()).expect("settings"))
+            .expect("json");
+    assert_eq!(left, serde_json::json!({"model": "opus", "provider": {}}));
+
+    // The end of the input as the answer is covered by the unit test: the BSD `script` holds the
+    // input open, so a run that reads it waits for a line that never comes.
+    let output = answering("y\n");
+    let (transcript, _) = said(&output);
+    if cfg!(target_os = "linux") {
+        assert_eq!(output.status.code(), Some(0), "{transcript}");
+    }
+    assert!(transcript.contains("were revoked"), "{transcript}");
+    assert_eq!(
+        gcloud_starts(&scratch),
+        ["auth application-default revoke --quiet"]
+    );
+    assert!(
+        !scratch.path.join("gcloud-signed").exists(),
+        "the stand-in still gives a token"
+    );
+    assert!(
+        !transcript.contains("placeholder-gcloud-token"),
+        "{transcript}"
+    );
+}
+
 /// A stand-in for the AWS CLI on profiles `work` and `lapsed`. `aws sso login` succeeds on both,
 /// and afterwards `work` exports a credential and `lapsed` still does not, as a profile whose role
 /// is gone would. The credential is a placeholder.
@@ -11676,12 +12418,12 @@ fn gateway_keys(scratch: &Scratch) -> PathBuf {
 }
 
 /// The ids `auth login gateway` offers where `TWO_GATEWAYS` are configured: those, then each known
-/// service no block of them names, read from the table a session reaches them by.
+/// service no block of them names, read from the table a session reaches them by, then Vertex AI.
 fn the_ids_offered_beside_two_gateways() -> String {
     let known: Vec<&str> = bravebot_config::provider::known_ids()
         .filter(|id| *id != "openrouter")
         .collect();
-    format!("openrouter, work, {}", known.join(", "))
+    format!("openrouter, work, {}, google-vertex", known.join(", "))
 }
 
 /// CLI-18 and INCOG-7: every refusal the gateway way can make without asking anything is made
@@ -11690,6 +12432,7 @@ fn the_ids_offered_beside_two_gateways() -> String {
 /// what follows `--key=` are not repeated, since each is most likely the key, typed where somebody
 /// took it for the argument.
 #[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn auth_login_gateway_is_refused_before_a_key_is_asked_for() {
     let scratch = Scratch::new("cli-running-auth-gateway-refused").with_settings(TWO_GATEWAYS);
     let key_as_a_flag = format!("--key={A_STORED_KEY}");
@@ -11711,6 +12454,11 @@ fn auth_login_gateway_is_refused_before_a_key_is_asked_for() {
             2,
             "never a command-line argument",
         ),
+        (
+            &["auth", "login", "gateway", "google-vertex", A_STORED_KEY][..],
+            2,
+            "never a command-line argument",
+        ),
         (&["auth", "login", "gateway", "--key"][..], 2, "--key"),
         (
             &["auth", "login", "gateway", key_as_a_flag.as_str()][..],
@@ -11729,7 +12477,17 @@ fn auth_login_gateway_is_refused_before_a_key_is_asked_for() {
             "needs a terminal",
         ),
         (
+            &["auth", "login", "gateway", "google-vertex"][..],
+            2,
+            "needs a terminal",
+        ),
+        (
             &["--incognito", "auth", "login", "gateway", "work"][..],
+            1,
+            "incognito",
+        ),
+        (
+            &["--incognito", "auth", "login", "gateway", "google-vertex"][..],
             1,
             "incognito",
         ),
@@ -11888,6 +12646,101 @@ fn auth_logout_gateway_forgets_a_key_stored_for_a_known_service_no_block_names()
         std::fs::read_to_string(scratch.settings()).expect("the settings"),
         recorded,
         "forgetting a key changed the settings"
+    );
+}
+
+/// CLI-18: a key stored for Google Vertex AI, with no block naming it, is forgotten by name or as
+/// the only one stored, and the line names the host of express mode, which it still works at until it
+/// is revoked there, in place of the sentence for a key whose issuer is not known. Where a block states
+/// a location the host is that block's. The entry stays in settings.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_logout_gateway_forgets_a_key_stored_for_google_vertex_naming_its_host() {
+    for (how, settings, host) in [
+        ("no block", None, "aiplatform.googleapis.com"),
+        (
+            "a block with a location",
+            Some(
+                r#"{"provider": {"google-vertex": {"options":
+                    {"project": "example-project-1", "location": "us-east5"}}}}"#,
+            ),
+            "us-east5-aiplatform.googleapis.com",
+        ),
+    ] {
+        let mut scratch = Scratch::new("cli-running-auth-gateway-logout-vertex").with_state(
+            "gateway-keys.json",
+            &stored_keys(&["google-vertex", "openai"]),
+        );
+        if let Some(settings) = settings {
+            scratch = scratch.with_settings(settings);
+        }
+        let keys = gateway_keys(&scratch);
+        let output = bravebot(
+            &scratch.path,
+            NOTHING_CONFIGURED,
+            &["auth", "logout", "gateway", "google-vertex"],
+        );
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(0), "{how}: {stderr}");
+        assert!(
+            !stdout.contains(A_STORED_KEY) && !stderr.contains(A_STORED_KEY),
+            "{how}: printed the key: {stdout}{stderr}"
+        );
+        assert!(
+            stdout.contains(host) && stdout.contains("still works at"),
+            "{how}: {stdout}"
+        );
+        let left = std::fs::read_to_string(&keys).expect("the key left");
+        assert!(
+            left.contains("openai") && !left.contains("google-vertex"),
+            "{how}: {left}"
+        );
+    }
+}
+
+/// CLI-18 and CLI-23: Vertex AI is asked about by name where nothing names it, is not signed in with
+/// no key or with a key no block names, and is signed in once the block the sign-in records is there.
+#[test]
+fn auth_status_gateway_asks_about_google_vertex_where_no_block_names_it() {
+    let scratch = Scratch::new("cli-running-auth-status-vertex");
+    let (code, stdout, stderr) =
+        status_of(&scratch, NOTHING_CONFIGURED, &["gateway", "google-vertex"]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("gateway google-vertex: not signed in: no key is stored for google-vertex")
+            && stdout.contains("bravebot auth login gateway google-vertex"),
+        "{stdout}"
+    );
+
+    let scratch = scratch.with_state("gateway-keys.json", &stored_keys(&["google-vertex"]));
+    let (code, stdout, stderr) =
+        status_of(&scratch, NOTHING_CONFIGURED, &["gateway", "google-vertex"]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("a key is stored for google-vertex")
+            && stdout.contains("no provider block names it"),
+        "{stdout}"
+    );
+
+    let scratch = scratch.with_settings(r#"{"provider": {"google-vertex": {}}}"#);
+    let (code, stdout, stderr) =
+        status_of(&scratch, NOTHING_CONFIGURED, &["gateway", "google-vertex"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!(
+        stdout,
+        "gateway google-vertex: signed in: stored by bravebot auth login gateway (never printed)\n"
+    );
+
+    // The express block with the key forgotten is not signed in, as no key is the one thing the
+    // service refuses.
+    let scratch = Scratch::new("cli-running-auth-status-vertex-express")
+        .with_settings(r#"{"provider": {"google-vertex": {}}}"#);
+    let (code, stdout, stderr) =
+        status_of(&scratch, NOTHING_CONFIGURED, &["gateway", "google-vertex"]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("gateway google-vertex: not signed in"),
+        "{stdout}"
     );
 }
 
@@ -12168,7 +13021,10 @@ fn auth_status_gateway_refuses_an_id_that_names_none_without_repeating_it() {
     let known: Vec<&str> = bravebot_config::provider::known_ids().collect();
     let (code, stdout, stderr) = status_of(&bare, NOTHING_CONFIGURED, &["gateway", A_STORED_KEY]);
     assert_eq!(code, Some(2), "{stdout}{stderr}");
-    assert!(stderr.contains(&known.join(", ")), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{}, google-vertex", known.join(", "))),
+        "{stderr}"
+    );
     assert_eq!(stdout, "");
     let (code, stdout, _) = status_of(&bare, NOTHING_CONFIGURED, &["gateway"]);
     assert_eq!(code, Some(1), "{stdout}");
@@ -12328,7 +13184,7 @@ fn auth_status_refuses_what_asks_about_no_sign_in() {
     }
     let (_, _, stderr) = status_of(&scratch, NOTHING_CONFIGURED, &["elsewhere"]);
     assert!(
-        stderr.contains("bravebot auth status [brave|bedrock|gateway [id]|chatgpt|xai]"),
+        stderr.contains("bravebot auth status [brave|bedrock|gateway [id]|chatgpt|xai|google]"),
         "{stderr}"
     );
 
@@ -12336,13 +13192,13 @@ fn auth_status_refuses_what_asks_about_no_sign_in() {
     // the language the interface is in.
     let (_, _, english) = status_of(&scratch, NOTHING_CONFIGURED, &["import"]);
     assert!(
-        english.contains("name brave, bedrock, gateway, chatgpt or xai"),
+        english.contains("name brave, bedrock, gateway, chatgpt, xai or google"),
         "{english}"
     );
     let in_french = [NOTHING_CONFIGURED, &[("BRAVEBOT_LOCALE", "fr")]].concat();
     let (_, _, french) = status_of(&scratch, &in_french, &["import"]);
     assert!(
-        french.contains("nommez brave, bedrock, gateway, chatgpt ou xai"),
+        french.contains("nommez brave, bedrock, gateway, chatgpt, xai ou google"),
         "{french}"
     );
 }
@@ -13232,7 +14088,7 @@ fn an_openai_key_is_in_no_file_a_run_writes_and_nothing_it_prints() {
                 "the refused run never asked the gateway: {stderr}"
             );
             assert!(
-                stderr.contains("returned HTTP 401"),
+                stderr.contains("the service would not accept the credentials (HTTP 401)"),
                 "the refused run did not report the refusal: {stderr}"
             );
         }
@@ -13247,6 +14103,73 @@ fn an_openai_key_is_in_no_file_a_run_writes_and_nothing_it_prints() {
                 !text.contains(KEY),
                 "the key is in {path:?} after the {case} run"
             );
+        }
+    }
+}
+
+/// CLI-12, BACKEND-37: a one-shot run whose credentials the service refuses reports it as the
+/// terminal does, in text and in `--json`: that the service would not accept the credentials, with
+/// the status, and the commands that show the sign-in or key in use and the endpoint. The address of
+/// the service and the words it wrote are not in either, and the request is not a premium one, so
+/// the premium key's commands are not named. The status of the run is the failure status and the
+/// result object carries its identifier.
+///
+/// The regressions it rejects are the report that names the address and the status and no command
+/// (`<url> returned HTTP 401`), a remedy that is dropped for one of the two statuses, the premium
+/// key's commands named for a request that carried none, and the service's own words in the report.
+#[test]
+fn a_refused_credential_is_reported_by_the_one_shot_run_as_the_terminal_says_it() {
+    for status in [401u16, 403] {
+        for json in [false, true] {
+            let gateway = a_gateway(r#"["tools"]"#, move |_| {
+                http(status, r#"{"error": {"message": "WORDS-OF-THE-SERVICE"}}"#)
+            });
+            let settings = format!(
+                r#"{{"provider": {{"openrouter": {{"env": ["OPENROUTER_API_KEY"],
+                    "options": {{"baseURL": "http://127.0.0.1:{}/api/v1"}}}}}},
+                    "model": "openrouter/reasons-only"}}"#,
+                gateway.port
+            );
+            let scratch = Scratch::new(&format!("cli-running-refused-credential-{status}-{json}"))
+                .with_settings(&settings);
+            let mut environment = NOTHING_CONFIGURED.to_vec();
+            environment.push(("OPENROUTER_API_KEY", "placeholder-variable-key"));
+            let mut arguments = vec!["-p", "say something"];
+            if json {
+                arguments.push("--json");
+            }
+
+            let output = bravebot(&scratch.path, &environment, &arguments);
+
+            let (stdout, stderr) = said(&output);
+            let case = format!("{status}, json {json}: {stdout}{stderr}");
+            assert_eq!(output.status.code(), Some(1), "{case}");
+            let sentence = format!(
+                "the service would not accept the credentials (HTTP {status}). Run \
+                 `bravebot auth status` to see the sign-in or key in use, and `bravebot doctor` \
+                 to see the endpoint"
+            );
+            assert!(
+                stderr
+                    .lines()
+                    .any(|found| found == format!("BB1001: {sentence}")),
+                "{case}"
+            );
+            if json {
+                let result: serde_json::Value = serde_json::from_str(stdout.trim_end()).unwrap();
+                assert_eq!(result["message"], sentence.as_str(), "{case}");
+                assert_eq!(result["identifier"], "BB1001", "{case}");
+            }
+            for said in [&stdout, &stderr] {
+                for left_out in [
+                    "returned HTTP",
+                    "127.0.0.1",
+                    "WORDS-OF-THE-SERVICE",
+                    "auth login brave",
+                ] {
+                    assert!(!said.contains(left_out), "{left_out} in {case}");
+                }
+            }
         }
     }
 }
@@ -15843,7 +16766,7 @@ fn the_sandbox_flag_reaches_what_the_planner_is_told_of_a_run() {
 
     let strict = asked_under("strict");
     assert!(
-        strict.contains("may reach only the directories"),
+        strict.contains("may read and write only the session's directories"),
         "{strict}"
     );
     let workspace_write = asked_under("workspace-write");
@@ -15931,16 +16854,23 @@ done
 #[cfg(unix)]
 fn a_gateway_asking_about_a_symbol() -> Gateway {
     a_gateway(r#"["tools"]"#, |body| {
-        let frame = match body.contains(r#""role":"tool""#) {
-            true => serde_json::json!({"model":"reasons-only","choices":[{
-                "index":0,"delta":{"role":"assistant","content":"all done"},
-                "finish_reason":"stop"}]}),
-            false => serde_json::json!({"model":"reasons-only","choices":[{
+        // `lsp` is held back for `load_tool`, so the model loads it, then asks, then is done.
+        let frame = match body.matches(r#""role":"tool""#).count() {
+            0 => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","tool_calls":[{
+                    "index":0,"id":"call-0","type":"function","function":{
+                        "name":"load_tool",
+                        "arguments":"{\"name\":\"lsp\",\"why\":\"to find a definition\"}"}}]},
+                "finish_reason":"tool_calls"}]}),
+            1 => serde_json::json!({"model":"reasons-only","choices":[{
                 "index":0,"delta":{"role":"assistant","tool_calls":[{
                     "index":0,"id":"call-1","type":"function","function":{
                         "name":"lsp",
                         "arguments":"{\"operation\":\"goToDefinition\",\"path\":\"src/a.rs\",\"line\":1,\"character\":12}"}}]},
                 "finish_reason":"tool_calls"}]}),
+            _ => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","content":"all done"},
+                "finish_reason":"stop"}]}),
         };
         let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
         format!(
@@ -16003,6 +16933,14 @@ fn a_one_shot_run_starts_a_language_server_only_under_bypass_with_the_sandbox_of
             .asked
             .recv_timeout(Duration::from_secs(60))
             .expect("the run reached the gateway");
+        #[expect(
+            clippy::expect_used,
+            reason = "a test: a round that never arrives fails it with the message"
+        )]
+        let _loaded = gateway
+            .asked
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the planner was sent the result of loading lsp");
         let answered = gateway
             .asked
             .recv_timeout(Duration::from_secs(60))
@@ -20063,6 +21001,200 @@ fn requests(gateway: &Gateway) -> Vec<String> {
     bodies
 }
 
+/// What a chat request sends ahead of the conversation: its system messages and its tool schemas.
+/// A prompt cache is matched from the first byte of a request, so these two are the part that has
+/// to be the same in every process for the second to read what the first wrote.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_standing_prefix(body: &str) -> (Vec<serde_json::Value>, serde_json::Value) {
+    let request: serde_json::Value = serde_json::from_str(body).expect("a request body is JSON");
+    let system: Vec<serde_json::Value> = request["messages"]
+        .as_array()
+        .expect("a request carries messages")
+        .iter()
+        .take_while(|message| message["role"] == "system")
+        .cloned()
+        .collect();
+    assert!(
+        !system.is_empty(),
+        "the request has no system message: {body}"
+    );
+    let tools = request["tools"].clone();
+    assert!(
+        tools.as_array().is_some_and(|tools| !tools.is_empty()),
+        "the request carries no tool schemas: {body}"
+    );
+    (system, tools)
+}
+
+/// The first request a new process sends for `arguments`, as a one-shot task in the checkout the
+/// run helpers start in.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_first_request_of_a_process(
+    gateway: &Gateway,
+    scratch: &Scratch,
+    arguments: &[&str],
+) -> String {
+    let _ = requests(gateway);
+    let mut all = vec!["--trust-workspace", "--json"];
+    all.extend_from_slice(arguments);
+    let output = bravebot(&scratch.path, AT_A_GATEWAY, &all);
+    let (stdout, stderr) = said(&output);
+    assert!(output.status.success(), "{arguments:?}: {stdout}{stderr}");
+    requests(gateway)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("{arguments:?} sent no request: {stdout}{stderr}"))
+}
+
+/// INSTR-9: two processes started one after the other send the same system message and the same
+/// tool schemas, with and without `--safe` and with `--incognito`. The directory a session has to
+/// itself has a different name in each process, and a prompt cache is matched from the first byte,
+/// so a per-start value anywhere in these two makes every new process write the whole prefix again
+/// and read none of it. The requests as a whole differ, because the directory is named in the
+/// conversation, so the comparison cannot be of one request with itself.
+#[test]
+fn two_process_starts_send_the_same_system_message_and_tools() {
+    let gateway = a_gateway(r#"["tools"]"#, answered("a reply"));
+    let scratch = Scratch::new("cli-running-stable-prefix").with_settings(&settings_for(&gateway));
+    let temporary = a_temporary_directory_beside(&scratch.path);
+    let temporary = temporary.to_string_lossy();
+
+    for arguments in [
+        &["-p", "say something"][..],
+        &["--safe", "-p", "say something"][..],
+        &["--incognito", "-p", "say something"][..],
+        &["--incognito", "--safe", "-p", "say something"][..],
+    ] {
+        let first = the_first_request_of_a_process(&gateway, &scratch, arguments);
+        let second = the_first_request_of_a_process(&gateway, &scratch, arguments);
+
+        let (first_system, first_tools) = the_standing_prefix(&first);
+        let (second_system, second_tools) = the_standing_prefix(&second);
+        assert_eq!(
+            first_system, second_system,
+            "{arguments:?}: the system message differs between two starts"
+        );
+        assert_eq!(
+            first_tools, second_tools,
+            "{arguments:?}: the tool schemas differ between two starts"
+        );
+        assert!(
+            !serde_json::Value::Array(first_system)
+                .to_string()
+                .contains(&*temporary),
+            "{arguments:?}: the system message names the temporary directory: {first}"
+        );
+        assert!(
+            first.contains("The scratch directory of this session is")
+                && second.contains("The scratch directory of this session is"),
+            "{arguments:?}: a request does not say where the session's directory is"
+        );
+        assert_ne!(
+            first, second,
+            "{arguments:?}: two starts sent identical requests, so the directory was not named per process"
+        );
+    }
+}
+
+/// INSTR-9: a process that carries on a recorded session with `--resume` or `--continue` sends the
+/// system message and tool schemas a new session sends. The directory a resumed session names is
+/// the new process's, and the one in its record is not named.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_resumed_process_sends_the_system_message_and_tools_a_new_one_does() {
+    let gateway = a_gateway(r#"["tools"]"#, answered("a reply"));
+    let scratch =
+        Scratch::new("cli-running-stable-prefix-resumed").with_settings(&settings_for(&gateway));
+    let _ = requests(&gateway);
+    let (output, stdout, stderr) = a_recorded_run(&scratch, &["--trust-workspace", "-p", "FIRST"]);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    let id = session_of(&stdout).expect("the first run named its session");
+    let fresh = requests(&gateway)
+        .into_iter()
+        .next()
+        .expect("the first run sent a request");
+
+    let resumed =
+        the_first_request_of_a_process(&gateway, &scratch, &["--resume", &id, "-p", "SECOND"]);
+    let continued =
+        the_first_request_of_a_process(&gateway, &scratch, &["--continue", "-p", "THIRD"]);
+
+    let expected = the_standing_prefix(&fresh);
+    for (how, sent) in [("--resume", &resumed), ("--continue", &continued)] {
+        assert!(
+            sent.contains("FIRST"),
+            "{how} did not carry the session: {sent}"
+        );
+        assert_eq!(
+            the_standing_prefix(sent),
+            expected,
+            "{how} sent a different system message or tool schemas than a new session"
+        );
+    }
+}
+
+/// BACKEND-27, INSTR-9: the two requests of a turn that makes one tool call send the same
+/// tool schemas and the same system message, in a recorded session and under `--incognito`, and
+/// the two modes send the same ones. A prompt cache is matched from the first byte of a request,
+/// so a byte that differs in either between the requests of one turn, or between the modes, makes
+/// the second request write what the first one wrote. The requests as a whole differ (the second
+/// carries the call and its result), so the comparison is of the standing prefix alone.
+///
+/// Rejects: a tool list or system message that is built again for each round with something that
+/// changes between rounds, such as the number of rounds so far or a time, and one that the
+/// incognito flag changes.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn both_requests_of_a_one_read_turn_send_the_same_tools_and_system_message_in_either_mode() {
+    let (gateway, scratch, cwd) = a_project_whose_notes_the_model_reads("cli-running-two-requests");
+    let mut sent_by_mode = Vec::new();
+    for flags in [&[][..], &["--incognito"][..]] {
+        let _ = requests(&gateway);
+        let mut arguments = vec![
+            "--trust-workspace",
+            "--json",
+            "--dangerously-skip-permissions",
+        ];
+        arguments.extend_from_slice(flags);
+        arguments.extend_from_slice(&["-p", "read the notes"]);
+        let output = bravebot_started_in(&scratch.path, &cwd, AT_A_GATEWAY, &arguments);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(0), "{flags:?}: {stdout}{stderr}");
+        let bodies = requests(&gateway);
+        assert_eq!(
+            bodies.len(),
+            2,
+            "{flags:?}: a turn with one read did not make two requests: {bodies:?}"
+        );
+        assert!(
+            bodies[1].contains("THE-WORDS-IN-THE-PROJECT-NOTES"),
+            "{flags:?}: the second request does not carry the read's result: {}",
+            bodies[1]
+        );
+        let first = the_standing_prefix(&bodies[0]);
+        let second = the_standing_prefix(&bodies[1]);
+        assert_eq!(
+            first.0, second.0,
+            "{flags:?}: the system message changed between the two requests of a turn"
+        );
+        assert_eq!(
+            first.1, second.1,
+            "{flags:?}: the tool schemas changed between the two requests of a turn"
+        );
+        sent_by_mode.push(first);
+    }
+    let recorded = sent_by_mode.first().expect("the recorded run");
+    let incognito = sent_by_mode.last().expect("the incognito run");
+    assert_eq!(
+        recorded.0, incognito.0,
+        "--incognito changed the system message"
+    );
+    assert_eq!(
+        recorded.1, incognito.1,
+        "--incognito changed the tool schemas"
+    );
+}
+
 /// PLUGIN-4, CLI-31: a one-shot task opening with `/` is sent to the model as words and is not
 /// carried out as a command, so `/plugin add <directory>` as the task installs nothing: no
 /// directory or record appears under the state directory's `plugins`, and the planner's request
@@ -21231,6 +22363,146 @@ fn a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them() {
     assert_eq!(first["timing"]["1"]["activity"], one_request, "{first}");
     assert_eq!(second["timing"]["1"]["activity"], one_request, "{second}");
     assert_eq!(second["timing"]["2"]["activity"], one_request, "{second}");
+}
+
+/// A gateway that answers `reply` to every request and states DeepSeek's two top-level counts in
+/// its final usage object: 8 of the 10 prompt tokens were hits and 2 were misses. It states none of
+/// the standard fields for the prompt total or the cache.
+fn a_gateway_reporting_deepseek_cache_counts(reply: &'static str) -> Gateway {
+    a_gateway(r#"["tools"]"#, move |_| {
+        let frame = serde_json::json!({"model":"reasons-only","choices":[{
+            "index":0,"delta":{"role":"assistant","content":reply},"finish_reason":"stop"}],
+            "usage":{"completion_tokens":1,
+                     "prompt_cache_hit_tokens":8,"prompt_cache_miss_tokens":2}});
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+}
+
+/// SESSION-11, BACKEND-31: a one-shot run behind a gateway that states DeepSeek's hit and miss
+/// counts and none of the standard fields records the prompt as their sum and the hit as the cache
+/// read, in the split and in the turn's activity.
+///
+/// The fault this rejects is a reader that takes only `prompt_tokens_details`, which records a
+/// prompt of zero and no cache block for this gateway.
+#[test]
+fn a_one_shot_run_records_the_cache_counts_a_deepseek_gateway_states() {
+    let gateway = a_gateway_reporting_deepseek_cache_counts("done");
+    let scratch = Scratch::new("cli-running-deepseek-cache").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+
+    let id = a_writing_run(&scratch, &project, &["-p", "FIRST-QUESTION"]);
+    let record = the_record(&scratch, &id);
+    assert_eq!(
+        record["split"],
+        serde_json::json!({"read": 10, "written": 1,
+                           "cache": {"read_tokens": 8, "written_tokens": 0}}),
+        "{record}"
+    );
+    assert_eq!(
+        record["timing"]["1"]["activity"],
+        serde_json::json!({"requests": 1, "written_tokens": 1,
+                           "cache_read_tokens": 8, "cache_written_tokens": 0,
+                           "compactions": 0}),
+        "{record}"
+    );
+}
+
+/// SESSION-11: a one-shot run records the backend that answered it, and a run that continues the
+/// session writes the backend that answered the continued turn over the word the record held.
+///
+/// The faults this rejects are a new record with no service and a continued run that keeps the
+/// record's word. The record is edited to name Bedrock between the runs, so the continued run's
+/// word is told apart from the first run's.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_one_shot_run_records_its_service_and_a_continued_one_writes_its_own() {
+    let gateway = a_gateway_reporting_its_cache("done");
+    let scratch = Scratch::new("cli-running-service").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+
+    let id = a_writing_run(&scratch, &project, &["-p", "FIRST-QUESTION"]);
+    let mut first = the_record(&scratch, &id);
+    assert_eq!(first["service"], "gateway", "{first}");
+
+    first["service"] = serde_json::json!("bedrock");
+    std::fs::write(
+        the_record_file(&scratch, &id),
+        serde_json::to_vec(&first).expect("encode"),
+    )
+    .expect("write the record");
+    assert_eq!(
+        a_writing_run(&scratch, &project, &["-p", "SECOND-QUESTION", "--continue"]),
+        id
+    );
+    let second = the_record(&scratch, &id);
+    assert_eq!(second["service"], "gateway", "{second}");
+}
+
+/// SESSION-11 in a session in lines: a turn that reached a backend records which one answered it.
+///
+/// The fault this rejects is a session in lines that saves its record without the service, which the
+/// one-shot test above cannot see because the two interfaces keep the record by separate code. A
+/// session in lines keeps a record only in a background session's process, so the turn is run
+/// there.
+#[cfg(unix)]
+#[test]
+fn a_session_in_lines_records_the_service_that_answered_its_turn() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    a_stopped_session_with_one_turn(&home, &gateway);
+
+    let record = saved_record_in(&home.0, SESSION_ID);
+    assert_eq!(record["turns"], 1, "{record}");
+    assert_eq!(record["service"], "gateway", "{record}");
+}
+
+/// CLI-37, LOCALE-2: the hit rate is written with the catalog's decimal separator and percent
+/// form, as the terminal's own cache rate is, so a French run prints `50,0 %` where an English one
+/// prints `50.0%`. The fault this rejects is a hit rate written in the English form whatever the
+/// catalog.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_writes_the_hit_rate_in_the_number_form_of_its_catalog() {
+    let scratch = Scratch::new("cli-running-stats-hit-rate-french");
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    let canonical = project.canonicalize().expect("canonical project");
+    let store = scratch
+        .path
+        .join(".bravebot/sessions")
+        .join(bravebot_agent::home::key_for(&canonical));
+    std::fs::create_dir_all(&store).expect("a store");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock after the epoch")
+        .as_secs();
+    let cached = serde_json::json!({
+        "id": "cached", "title": "work", "directory": canonical.display().to_string(),
+        "updated": now, "turns": 1, "tokens": 250, "model": "m", "service": "bedrock",
+        "split": {"read": 200, "written": 50, "cache": {"read_tokens": 100, "written_tokens": 0}},
+    });
+    std::fs::write(store.join("cached.json"), cached.to_string()).expect("seed the record");
+
+    let french = bravebot_started_in(
+        &scratch.path,
+        &project,
+        &[("BRAVEBOT_LOCALE", "fr")],
+        &["stats"],
+    );
+    let (stdout, stderr) = said(&french);
+    assert!(french.status.success(), "{stderr}");
+    assert!(stdout.contains("50,0 %"), "{stdout}");
+
+    let english = bravebot_started_in(&scratch.path, &project, &[], &["stats"]);
+    let (stdout, stderr) = said(&english);
+    assert!(english.status.success(), "{stderr}");
+    assert!(stdout.contains("50.0%"), "{stdout}");
 }
 
 /// CLI-25 and SESSION-19: a continued task leaves a point to rewind it to, behind the points the
@@ -23292,7 +24564,7 @@ fn a_limited_delegate_asked_for_a_program(
 }
 
 /// CLI-26: a delegate is offered the tools the flags left, and a call of its own to one they took
-/// away is refused as an unknown name.
+/// away is refused by the driver as a tool its kind may not call (DELEGATE-35).
 #[cfg(unix)]
 #[test]
 fn a_delegate_is_limited_by_the_flags_the_run_was_given() {
@@ -23324,8 +24596,8 @@ fn a_delegate_is_limited_by_the_flags_the_run_was_given() {
         }
         let answered = answered.expect("the delegate's call was answered with a second request");
         assert!(
-            answered.contains("no such tool 'run'"),
-            "{flags:?}: the delegate's call to run was not refused as an unknown name: {answered}"
+            answered.contains("the checker delegate may not call run;"),
+            "{flags:?}: the delegate's call to run was not refused as one its kind may not call: {answered}"
         );
         assert!(!made, "{flags:?}: the delegate ran a program");
     }
@@ -23742,15 +25014,16 @@ fn a_one_shot_run_says_why_a_server_that_never_answered_its_handshake_was_left_o
 /// end-to-end half of `a_handshake_that_outlasts_its_time_though_each_request_answers_is_left_out_as_too_slow`
 /// in `bravebot-agent`: the note is built there and written by the one-shot start.
 ///
-/// The server answers `initialize` at once and each `tools/list` page after 1.6 seconds, every
-/// page naming a next one, so no request outlasts the declared bound of 2 seconds and the eight
-/// pages the client reads take longer than the handshake is given. The run is given up on after 11
-/// seconds. The controls are the model's request, made without the server's tool, so the run went
-/// on, and the run's length, which is far under what a start that never gives up would take. The
+/// The server answers `initialize` at once and each `tools/list` page after 3 seconds, every
+/// page naming a next one, so no request outlasts the declared bound of 5 seconds, with 2 seconds
+/// to spare for a loaded machine, and the eight pages the client reads take longer than the
+/// handshake is given. The handshake is given up on after 20 seconds. The controls are the model's
+/// request, made without the server's tool, so the run went on, and the run's length, which is far
+/// under what a start that never gives up would take. The
 /// exact give-up time (the factor and the five seconds) is pinned by the two `bravebot-agent` tests
-/// named above and in SERVERS-15. This test's lower bound of 10 seconds does not catch a slack of
-/// zero, which still gave a run of 11 seconds here, because the run also spends about 5 seconds
-/// outside the handshake; it is not tightened, since that part varies by machine.
+/// named above and in SERVERS-15. This test's lower bound of 19 seconds does not catch a slack of
+/// zero, which still gave a run of about 20 seconds here, because the run also spends about 5
+/// seconds outside the handshake; it is not tightened, since that part varies by machine.
 ///
 /// The wrong implementations this rejects are a start that never gives up on a handshake that keeps
 /// paging, one that leaves the server out and says nothing, and one that says it with the
@@ -23769,13 +25042,13 @@ fn a_one_shot_run_says_a_server_whose_handshake_never_ends_was_given_up_on_as_to
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"fake","version":"1"}}}\n' "$id" ;;
-    *'"tools/list"'*) sleep 1.6; printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[],"nextCursor":"more"}}\n' "$id" ;;
+    *'"tools/list"'*) sleep 3; printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[],"nextCursor":"more"}}\n' "$id" ;;
   esac
 done"#;
     let argv = vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()];
     let declared = serde_json::json!({"servers": {"weather": {
         "transport": "stdio", "argv": argv, "variables": ["PATH"],
-        "startup_timeout_secs": 2}}})
+        "startup_timeout_secs": 5}}})
     .to_string();
     let declaration = bravebot_config::mcp::Declarations::parse(&declared)
         .expect("the declarations read")
@@ -23815,15 +25088,15 @@ done"#;
         panic!("the run did not say once why weather was left out: {stderr:?}");
     };
     assert!(
-        note.contains(&t!(servers_too_slow, alias = "weather", seconds = 2).to_string()),
+        note.contains(&t!(servers_too_slow, alias = "weather", seconds = 5).to_string()),
         "the note is not the one for a handshake given up on, naming the bound: {note:?}"
     );
     assert!(
-        took >= Duration::from_secs(10),
+        took >= Duration::from_secs(19),
         "the start gave up on the handshake before its time was up: {took:?}\n{stderr}"
     );
     assert!(
-        took < Duration::from_secs(40),
+        took < Duration::from_secs(60),
         "the run waited on a handshake that never ended: {took:?}\n{stderr}"
     );
 }
@@ -24569,18 +25842,18 @@ fn a_trigger_run_opens_asking_where_the_setting_opens_sessions_in_auto() {
 fn a_no_shell_run_does_not_send_the_planner_from_read_git_to_run() {
     let (control, _, _) = a_limited_run_asked_for_a_program("cli-running-git-run-control", &[]);
     assert!(
-        control.contains("elsewhere it says so and you use run"),
+        control.contains("elsewhere use run"),
         "the control run's read_git never names run: {control}"
     );
     let (limited, _, _) =
         a_limited_run_asked_for_a_program("cli-running-git-run-limited", &["--no-shell"]);
     assert!(
-        !limited.contains("elsewhere it says so and you use run")
+        !limited.contains("elsewhere use run")
             && !limited.contains("For --follow, blame or anything else use run."),
         "read_git still sends the planner to run: {limited}"
     );
     assert!(
-        limited.contains("no tool on your list reads that history instead"),
+        limited.contains("elsewhere no tool on your list reads that history"),
         "read_git does not say nothing on the list reads that history: {limited}"
     );
 }
@@ -24826,6 +26099,7 @@ fn a_sign_in_that_cannot_be_forgotten_draws_its_path_as_pictures() {
     for (service, file) in [
         ("chatgpt", "chatgpt-account.json"),
         ("xai", "xai-account.json"),
+        ("google", "google-account.json"),
     ] {
         let scratch = Scratch::new(&format!("cli-running-logout-{service}-\u{1b}[2Jescapes"))
             .with_state(&format!("{file}/inside"), "not a sign-in");
@@ -25306,6 +26580,70 @@ fn permissions_check_follows_the_casefold_flag_of_the_directory_and_not_of_its_p
                 other,
                 ["decision: no rule matches, so the ordinary gates decide"],
                 "{name}: .ENV is not a file here"
+            ),
+        }
+    }
+}
+
+/// PERM-3 and CLI-30 on real directories below the working directory: `permissions check` decides
+/// `Read D/.ENV` by the casefold flag of `D` and not of the working directory. Skipped where
+/// `chattr +F` cannot be set (ext4 or f2fs with casefold, an empty directory, the privilege). `D` is
+/// made inside the flagged workspace, so it inherits the flag, and the flag is cleared where the
+/// layout wants an ordinary `D`; a clear that fails is a skip. The fault this rejects: the working
+/// directory's answer used for `D/.ENV`, in either layout.
+#[cfg(target_os = "linux")]
+#[test]
+fn permissions_check_follows_the_casefold_flag_of_a_directory_below_the_working_directory() {
+    let set_flag = |directory: &Path, wanted: bool| {
+        Command::new("chattr")
+            .arg(if wanted { "+F" } else { "-F" })
+            .arg(directory)
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    for (name, workspace_folds, folds) in [
+        ("ordinary-workspace-casefold-child", false, true),
+        ("casefold-workspace-ordinary-child", true, false),
+    ] {
+        let scratch = Scratch::new(&format!("cli-running-permissions-check-child-{name}"))
+            .with_settings(r#"{"permissions": {"deny": ["Read(D/.env)"]}}"#);
+        let workspace = scratch.path.join("Workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        if workspace_folds && !set_flag(&workspace, true) {
+            eprintln!("skipped {name}: this filesystem cannot set the casefold flag");
+            continue;
+        }
+        let child = workspace.join("D");
+        std::fs::create_dir(&child).unwrap();
+        // The flag is set on an ordinary workspace's child, and cleared from a flagged one's.
+        if !set_flag(&child, folds) {
+            eprintln!("skipped {name}: this filesystem cannot set the casefold flag on D");
+            continue;
+        }
+        std::fs::write(child.join(".env"), "SECRET=1\n").unwrap();
+        assert_eq!(
+            child.join(".ENV").exists(),
+            folds,
+            "{name}: D did not fold as the layout says"
+        );
+        let denied = [
+            "decision: deny".to_string(),
+            "rule: Read(D/.env)".to_string(),
+            format!("file: {}", scratch.settings().display()),
+        ];
+        assert_eq!(
+            permissions_check(&scratch, &workspace, &["Read", "D/.env"]),
+            denied,
+            "{name}"
+        );
+        let other = permissions_check(&scratch, &workspace, &["Read", "D/.ENV"]);
+        match folds {
+            true => assert_eq!(other, denied, "{name}: D/.ENV opens the file D/.env names"),
+            false => assert_eq!(
+                other,
+                ["decision: no rule matches, so the ordinary gates decide"],
+                "{name}: D/.ENV is not a file here"
             ),
         }
     }
@@ -26429,6 +27767,100 @@ fn a_goal_run_sends_the_work_back_until_the_judge_says_met() {
         stderr.contains("the goal is met: the tests ran"),
         "{stderr}"
     );
+}
+
+/// CLI-35: every request the planner sends in a goal run holds the messages of the planner's
+/// request before it byte for byte and adds to them, across the rounds the judge sends back, so
+/// the cache entry a round writes is read by the next one. The first round lists a directory and
+/// the second does too, so the earlier requests end at a tool result as well as at an answer.
+///
+/// Rejects: a goal run that rewrites an earlier message when it sends the work back, such as
+/// rendering the condition or the date again, or replacing the earlier answer.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn each_planner_request_of_a_goal_run_extends_the_one_before_it() {
+    let gateway = a_gateway_for_a_goal(&["NOT MET\nred", "NOT MET\nred", "MET\ngreen"], 2);
+
+    let (output, requests) = a_goal_run("cli-running-goal-prefix", &gateway, &[]);
+
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    // The cache breakpoint sits on the last message of a request, so it moves between requests and
+    // turns that message's content into a block list. The comparison is of what a message says.
+    let as_said = |message: &serde_json::Value| {
+        let mut message = message.clone();
+        if let Some(blocks) = message["content"].as_array().cloned() {
+            let text: String = blocks
+                .iter()
+                .filter_map(|block| block["text"].as_str())
+                .collect();
+            message["content"] = serde_json::Value::String(text);
+        }
+        message.to_string()
+    };
+    let planner: Vec<serde_json::Value> = requests
+        .iter()
+        .filter(|body| !body.contains(THE_JUDGES_WORDS))
+        .map(|body| serde_json::from_str(body).expect("a JSON body"))
+        .collect();
+    assert!(
+        planner.len() >= 5,
+        "the run did not send three rounds with two listings: {stderr}"
+    );
+    for (at, pair) in planner.windows(2).enumerate() {
+        let earlier = pair[0]["messages"].as_array().expect("messages");
+        let later = pair[1]["messages"].as_array().expect("messages");
+        assert!(
+            later.len() > earlier.len(),
+            "planner request {} added nothing to the one before it",
+            at + 1
+        );
+        for (index, message) in earlier.iter().enumerate() {
+            assert_eq!(
+                as_said(message),
+                as_said(&later[index]),
+                "message {index} of planner request {at} was rewritten before request {} sent it",
+                at + 1
+            );
+        }
+    }
+}
+
+/// SCHED-6: the first round of a `--goal` run carries the person's line, and the goal sends the
+/// work back while the condition is unmet, so that round is told the goal takes the next look
+/// rather than that nothing will ask again. The round the goal sends back is the driver's
+/// sentence, which nothing sends again. Neither is offered `schedule_next`. The regression it
+/// rejects: a one-shot goal run telling the person that no later look is coming while the goal is
+/// about to send the work back.
+#[test]
+fn the_first_round_of_a_goal_run_is_told_the_goal_takes_the_next_look() {
+    let gateway = a_gateway_for_a_goal(&["NOT MET\nstill red", "MET\nnow"], 0);
+
+    let (output, requests) = a_goal_run("cli-running-goal-later-look", &gateway, &[]);
+
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let turns: Vec<&String> = requests
+        .iter()
+        .filter(|body| !body.contains(THE_JUDGES_WORDS))
+        .collect();
+    assert_eq!(turns.len(), 2, "{stderr}");
+    let goal = "This session's goal sends the work back";
+    let nothing = "Nothing asks about this line again";
+    assert!(
+        turns[0].contains(goal) && !turns[0].contains(nothing),
+        "the person's line was not told the goal takes the next look: {}",
+        turns[0]
+    );
+    assert!(
+        turns[1].contains(nothing) && !turns[1].contains(goal),
+        "the driver's sentence was told the goal sends it again: {}",
+        turns[1]
+    );
+    for turn in turns {
+        assert!(!turn.contains(r#""name":"schedule_next""#), "{turn}");
+        assert!(turn.contains(r#""name":"read_file""#), "{turn}");
+    }
 }
 
 /// GROUND-4: a one-shot run's judge reads the driver's count of what the rounds since the goal was
@@ -27955,6 +29387,10 @@ fn a_lines_run_refuses_a_rule_proposal() {
     let gateway = a_gateway_following(
         vec![
             Model::Calls(
+                "load_tool",
+                serde_json::json!({"name": "propose_rule", "why": "to propose a rule"}).to_string(),
+            ),
+            Model::Calls(
                 "propose_rule",
                 serde_json::json!({
                     "text": "Always use tabs.",
@@ -27984,14 +29420,14 @@ fn a_lines_run_refuses_a_rule_proposal() {
     );
     let sent = bodies(&gateway);
     assert!(
-        sent[1].contains("Nobody could be asked to keep the rule"),
+        sent[2].contains("Nobody could be asked to keep the rule"),
         "unexpected response to planner: {}",
-        sent[1]
+        sent[2]
     );
     assert!(
-        !sent[1].contains("The user chose: Keep this rule"),
+        !sent[2].contains("The user chose: Keep this rule"),
         "the planner was told the rule was kept: {}",
-        sent[1]
+        sent[2]
     );
 }
 
@@ -28804,14 +30240,14 @@ fn stats_rows(stdout: &str) -> Vec<Vec<String>> {
 }
 
 /// The figures on the last row of a `stats` table, which is the total: sessions, turns, tokens,
-/// read, written and unsplit.
+/// read, written, unsplit, cache read and cache written. The hit rate after them is not a count.
 fn stats_total(stdout: &str) -> Vec<u64> {
     let rows = stats_rows(stdout);
     let total = rows
         .last()
         .unwrap_or_else(|| panic!("no total in: {stdout}"));
     assert_eq!(total[0], "Total", "{stdout}");
-    total[1..]
+    total[1..total.len() - 1]
         .iter()
         .map(|figure| figure.parse().expect("a figure"))
         .collect()
@@ -28835,7 +30271,7 @@ fn stats_adds_up_every_projects_sessions_and_the_day_and_project_narrow_the_tota
     assert!(everything.status.success(), "{stderr}");
     assert_eq!(
         stats_total(&stdout),
-        [3, 15, 1_280, 700, 300, 280],
+        [3, 15, 1_280, 700, 300, 280, 0, 0],
         "{stdout}"
     );
     assert!(
@@ -28862,7 +30298,7 @@ fn stats_adds_up_every_projects_sessions_and_the_day_and_project_narrow_the_tota
     assert!(recent.status.success(), "{stderr}");
     assert_eq!(
         stats_total(&stdout),
-        [2, 10, 1_030, 700, 300, 30],
+        [2, 10, 1_030, 700, 300, 30, 0, 0],
         "{stdout}"
     );
     assert!(stdout.contains("last 3 days"), "{stdout}");
@@ -28873,7 +30309,7 @@ fn stats_adds_up_every_projects_sessions_and_the_day_and_project_narrow_the_tota
     assert!(here.status.success(), "{stderr}");
     assert_eq!(
         stats_total(&stdout),
-        [2, 8, 1_250, 700, 300, 250],
+        [2, 8, 1_250, 700, 300, 250, 0, 0],
         "{stdout}"
     );
     assert!(stdout.contains(&one.display().to_string()), "{stdout}");
@@ -28882,11 +30318,14 @@ fn stats_adds_up_every_projects_sessions_and_the_day_and_project_narrow_the_tota
     let named = spending.stats(&one, &["--project", &two.display().to_string()]);
     let (stdout, stderr) = said(&named);
     assert!(named.status.success(), "{stderr}");
-    assert_eq!(stats_total(&stdout), [1, 7, 30, 0, 0, 30], "{stdout}");
+    assert_eq!(stats_total(&stdout), [1, 7, 30, 0, 0, 30, 0, 0], "{stdout}");
 
     // Both narrowings at once leave what is in both.
     let both = spending.stats(&one, &["--days", "3", "--project"]);
-    assert_eq!(stats_total(&said(&both).0), [1, 3, 1_000, 700, 300, 0]);
+    assert_eq!(
+        stats_total(&said(&both).0),
+        [1, 3, 1_000, 700, 300, 0, 0, 0]
+    );
 
     assert_eq!(spending.records(), before, "a stats run changed a record");
 }
@@ -28910,10 +30349,16 @@ fn stats_by_model_has_a_row_for_each_model_and_one_for_a_record_that_names_none(
     assert_eq!(
         stats_rows(&stdout),
         [
-            words(&["unknown", "1", "8", "8000", "0", "0", "8000"]),
-            words(&["small", "1", "4", "400", "0", "0", "400"]),
-            words(&["big", "2", "3", "30", "0", "0", "30"]),
-            words(&["Total", "4", "15", "8430", "0", "0", "8430"]),
+            words(&[
+                "unknown", "unknown", "1", "8", "8000", "0", "0", "8000", "0", "0", "-"
+            ]),
+            words(&[
+                "small", "unknown", "1", "4", "400", "0", "0", "400", "0", "0", "-"
+            ]),
+            words(&[
+                "big", "unknown", "2", "3", "30", "0", "0", "30", "0", "0", "-"
+            ]),
+            words(&["Total", "4", "15", "8430", "0", "0", "8430", "0", "0", "-"]),
         ],
         "{stdout}"
     );
@@ -28945,7 +30390,7 @@ fn stats_reports_how_the_tokens_of_one_shot_runs_divided() {
         &["-p", "write out.txt"],
     );
     assert_eq!(first.status.code(), Some(4), "{:?}", said(&first));
-    assert_eq!(stats(), [1, 1, 51, 42, 9, 0], "the first run's split");
+    assert_eq!(stats(), [1, 1, 51, 42, 9, 0, 0, 0], "the first run's split");
 
     let second = bravebot_started_in(
         &scratch.path,
@@ -28956,7 +30401,7 @@ fn stats_reports_how_the_tokens_of_one_shot_runs_divided() {
     assert!(second.status.success(), "{:?}", said(&second));
     assert_eq!(
         stats(),
-        [1, 2, 85, 72, 13, 0],
+        [1, 2, 85, 72, 13, 0, 0, 0],
         "the continued turn's split was not added to the record's"
     );
 
@@ -28988,6 +30433,196 @@ fn stats_reports_how_the_tokens_of_one_shot_runs_divided() {
     );
 }
 
+/// CLI-37: a `--models` table names the service beside the model and adds the cache figures up.
+///
+/// Two one-shot runs at a gateway that says 6 of each request's 10 prompt tokens came from its
+/// cache and 2 were written to it, a record of the same model from Bedrock with a cache block, and a
+/// record from before the cache block and the service were kept. The hit rate is taken over the
+/// tokens the three cache-carrying sessions read, 6 + 6 + 100 served of 10 + 10 + 200, 50.9%, and
+/// not over the 620 read with the older record's 400, which would make it 18.0%. The older record
+/// is counted apart on stderr, and stdout is the table alone (CLI-5).
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_names_the_service_and_takes_the_hit_rate_over_the_sessions_with_cache_figures() {
+    let gateway = a_gateway_reporting_its_cache("done");
+    let scratch = Scratch::new("cli-running-stats-cache").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    let first = a_writing_run(&scratch, &project, &["-p", "FIRST-QUESTION"]);
+    let second = a_writing_run(&scratch, &project, &["-p", "SECOND-QUESTION"]);
+    assert_ne!(first, second, "the second run continued the first");
+    assert_eq!(
+        the_record(&scratch, &first)["service"],
+        "gateway",
+        "the record does not name the service that answered"
+    );
+
+    let store = scratch
+        .path
+        .join(".bravebot/sessions")
+        .join(bravebot_agent::home::key_for(
+            &project.canonicalize().expect("canonical project"),
+        ));
+    let directory = project
+        .canonicalize()
+        .expect("canonical project")
+        .display()
+        .to_string();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock after the epoch")
+        .as_secs();
+    let bedrock = serde_json::json!({
+        "id": "bedrock", "title": "work", "directory": directory, "updated": now,
+        "turns": 1, "tokens": 250, "model": "reasons-only", "service": "bedrock",
+        "split": {"read": 200, "written": 50, "cache": {"read_tokens": 100, "written_tokens": 0}},
+    });
+    let older = serde_json::json!({
+        "id": "older", "title": "work", "directory": directory, "updated": now,
+        "turns": 1, "tokens": 450, "model": "reasons-only",
+        "split": {"read": 400, "written": 50},
+    });
+    std::fs::write(store.join("bedrock.json"), bedrock.to_string()).expect("seed bedrock");
+    std::fs::write(store.join("older.json"), older.to_string()).expect("seed the older record");
+
+    let output = bravebot_started_in(&scratch.path, &project, &[], &["stats", "--models"]);
+
+    let (stdout, stderr) = said(&output);
+    assert!(output.status.success(), "{stderr}");
+    let words = |row: &[&str]| row.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        stats_rows(&stdout),
+        [
+            words(&[
+                "reasons-only",
+                "unknown",
+                "1",
+                "1",
+                "450",
+                "400",
+                "50",
+                "0",
+                "0",
+                "0",
+                "-"
+            ]),
+            words(&[
+                "reasons-only",
+                "bedrock",
+                "1",
+                "1",
+                "250",
+                "200",
+                "50",
+                "0",
+                "100",
+                "0",
+                "50.0%"
+            ]),
+            words(&[
+                "reasons-only",
+                "gateway",
+                "2",
+                "2",
+                "22",
+                "20",
+                "2",
+                "0",
+                "12",
+                "4",
+                "60.0%"
+            ]),
+            words(&[
+                "Total", "4", "4", "722", "620", "102", "0", "112", "4", "50.9%"
+            ]),
+        ],
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains(
+            "1 session carries no cache figures and is left out of the hit rate. On a service that \
+             states none: 0. Naming no service, so possibly older than the cache figures: 1."
+        ),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("left out"), "{stdout}");
+}
+
+/// A gateway that answers `done` to every request with `usage` as the reply's usage block.
+fn a_gateway_stating_usage(usage: serde_json::Value) -> Gateway {
+    a_gateway(r#"["tools"]"#, move |_| {
+        let frame = serde_json::json!({"model":"reasons-only","choices":[{
+            "index":0,"delta":{"role":"assistant","content":"done"},"finish_reason":"stop"}],
+            "usage":usage.clone()});
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+}
+
+/// SESSION-11, CLI-37: a gateway that states a cache read of zero is a miss, and its record keeps a
+/// cache block of zeros, so `stats` counts it in the hit rate. A gateway that states no cache figure
+/// leaves no block, and `stats` counts its session as one on a service that states none. The silent
+/// gateway sends a details object with no cache figure in it, as a service that states other details
+/// does.
+///
+/// The faults this rejects: a record that leaves out a block of zeros, which makes the hit rate
+/// `-` and counts the miss as silent, and a reader that takes a details object for a stated cache
+/// figure, which writes a block for a silent service and makes it a miss.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_stated_cache_miss_is_kept_and_counted_and_a_silent_service_is_counted_apart() {
+    let missing = a_gateway_stating_usage(serde_json::json!({
+        "prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":0}}));
+    let silent = a_gateway_stating_usage(serde_json::json!({
+        "prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":{"audio_tokens":0}}));
+    let scratch =
+        Scratch::new("cli-running-stats-cache-miss").with_settings(&settings_for(&missing));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+
+    let missed = a_writing_run(&scratch, &project, &["-p", "FIRST-QUESTION"]);
+    std::fs::write(scratch.settings(), settings_for(&silent)).expect("point at the silent one");
+    let unstated = a_writing_run(&scratch, &project, &["-p", "SECOND-QUESTION"]);
+
+    let missed_record = the_record(&scratch, &missed);
+    assert_eq!(
+        missed_record["split"],
+        serde_json::json!({"read": 10, "written": 1,
+                           "cache": {"read_tokens": 0, "written_tokens": 0}}),
+        "{missed_record}"
+    );
+    let unstated_record = the_record(&scratch, &unstated);
+    assert_eq!(
+        unstated_record["split"],
+        serde_json::json!({"read": 10, "written": 1}),
+        "{unstated_record}"
+    );
+    assert_eq!(unstated_record["service"], "gateway", "{unstated_record}");
+
+    let output = bravebot_started_in(&scratch.path, &project, &[], &["stats"]);
+
+    let (stdout, stderr) = said(&output);
+    assert!(output.status.success(), "{stderr}");
+    let words = |row: &[&str]| row.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        stats_rows(&stdout),
+        [words(&[
+            "Total", "2", "2", "22", "20", "2", "0", "0", "0", "0.0%"
+        ])],
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains(
+            "1 session carries no cache figures and is left out of the hit rate. On a service that \
+             states none: 1. Naming no service, so possibly older than the cache figures: 0."
+        ),
+        "{stderr}"
+    );
+}
+
 /// CLI-37: a file in the store that is not a record is counted and not named, and adds to no
 /// figure. Nothing about the file but how many reaches either stream.
 #[test]
@@ -29005,7 +30640,7 @@ fn stats_counts_a_record_it_cannot_read_without_naming_it() {
 
     let (stdout, stderr) = said(&output);
     assert!(output.status.success(), "{stderr}");
-    assert_eq!(stats_total(&stdout), [1, 2, 20, 0, 0, 20], "{stdout}");
+    assert_eq!(stats_total(&stdout), [1, 2, 20, 0, 0, 20, 0, 0], "{stdout}");
     assert!(
         stderr.contains(
             "2 entries in the sessions directory could not be read as records and are not counted."
@@ -29079,7 +30714,7 @@ fn stats_runs_under_incognito_and_counts_the_records_written_before() {
 
     let (stdout, stderr) = said(&output);
     assert!(output.status.success(), "{stderr}");
-    assert_eq!(stats_total(&stdout), [1, 2, 20, 0, 0, 20], "{stdout}");
+    assert_eq!(stats_total(&stdout), [1, 2, 20, 0, 0, 20, 0, 0], "{stdout}");
     assert_eq!(spending.records(), before);
 }
 

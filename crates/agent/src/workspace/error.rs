@@ -80,6 +80,10 @@ pub enum WorkspaceError {
     /// The file may have changed since the approval was drawn, because it was written or because a
     /// `run` line started meanwhile (TRUST-4), so the approved change no longer applies.
     Stale { path: String },
+    /// The file was written, or a `run` line started, after a write nobody was asked about was
+    /// prepared (TRUST-4). No question was put to a person, so nothing was voided by an answer;
+    /// the call can be repeated.
+    StaleUnasked { path: String },
     /// Another effect already holds the path, so this write was refused rather than interleaved.
     Contended { path: String },
     /// The destination leads to a different file now than when the person was asked, or a rule
@@ -130,6 +134,12 @@ impl WorkspaceError {
     /// the policy layer composed, and what may be in one is that layer's question rather than
     /// this one's.
     pub fn describe(&self, named: &str) -> String {
+        self.describe_beside(named, crate::tools::Beside::every())
+    }
+
+    /// As [`Self::describe`], naming `read_file` on [`Self::NotUtf8`] only where `beside` says
+    /// that tool is offered (TOOL-6).
+    pub fn describe_beside(&self, named: &str, beside: crate::tools::Beside) -> String {
         match self {
             Self::Denied(d) => d.to_string(),
             Self::Escapes {
@@ -241,6 +251,21 @@ impl WorkspaceError {
                  drop the file on the window to have it read with their next message"
             ),
             Self::Escapes {
+                remedy: Remedy::Persistence,
+                ..
+            } => format!(
+                "'{named}' resolves outside the workspace, in a place a program reads at login or \
+                 launch, which cannot be opened to the file tools; refusing to touch it"
+            ),
+            Self::Escapes {
+                remedy: Remedy::PersistenceDrop,
+                ..
+            } => format!(
+                "'{named}' resolves outside the workspace, in a place a program reads at login or \
+                 launch, which cannot be opened to the file tools; refusing to touch it. The \
+                 person can drop the file on the window to have it read with their next message"
+            ),
+            Self::Escapes {
                 remedy: Remedy::Kept,
                 ..
             } => format!(
@@ -266,6 +291,14 @@ impl WorkspaceError {
                      again if its contents matter, then repeat the call"
                 )
             }
+            Self::StaleUnasked { .. } => {
+                format!(
+                    "'{named}' may have been written, or a command started, since this write was \
+                     prepared, so nothing was written. This did not come from an approval \
+                     question: nobody was asked. Repeat the call; read the file again first if \
+                     its contents matter"
+                )
+            }
             Self::Contended { .. } => {
                 format!("another write to '{named}' is still in progress, so nothing was written")
             }
@@ -280,11 +313,20 @@ impl WorkspaceError {
             Self::Binary { .. } => {
                 format!("'{named}' is a binary file, so it cannot be read as text")
             }
-            Self::NotUtf8 { .. } => format!(
-                "'{named}' is text in an encoding other than UTF-8, which this call does not \
-                 handle: writing it back would change the file's encoding. read_file shows such \
-                 a file decoded"
-            ),
+            Self::NotUtf8 { .. } => {
+                if beside.holds(crate::tools::Named::ReadFile) {
+                    format!(
+                        "'{named}' is text in an encoding other than UTF-8, which this call does not \
+                         handle: writing it back would change the file's encoding. read_file shows such \
+                         a file decoded"
+                    )
+                } else {
+                    format!(
+                        "'{named}' is text in an encoding other than UTF-8, which this call does not \
+                         handle: writing it back would change the file's encoding"
+                    )
+                }
+            }
             Self::TooLarge { limit, .. } => format!(
                 "'{named}' is larger than the {} MiB an attachment may be",
                 limit / (1024 * 1024)
@@ -328,6 +370,7 @@ impl WorkspaceError {
             Remedy::OpenEndsCheckouts => Remedy::DropOrOpenEndsCheckouts,
             Remedy::Kept => Remedy::Drop,
             Remedy::Credential => Remedy::CredentialDrop,
+            Remedy::Persistence => Remedy::PersistenceDrop,
             other => other,
         };
         Self::Escapes { path, remedy }
@@ -341,6 +384,7 @@ impl WorkspaceError {
             | Self::Io { path, .. }
             | Self::Unreadable { path, .. }
             | Self::Stale { path }
+            | Self::StaleUnasked { path }
             | Self::Contended { path }
             | Self::Redirected { path }
             | Self::Protected { path }
@@ -366,7 +410,8 @@ pub enum Remedy {
     /// None is offered: the path climbs with `..` through a link, off the top of the file system
     /// or onto a name that is not UTF-8; it is written inside the root or an opened directory and a
     /// link carries it out, whatever the link leads to; it names a credential location, which
-    /// cannot be opened; or what was refused is a rewind. A command's redirection is given the
+    /// cannot be opened, or a persistence location, which cannot either; or what was refused is a
+    /// rewind. A command's redirection is given the
     /// remedy a file tool's write to the same path is given.
     ///
     /// For a path a link carries out the remedy never follows where the link leads, since a link
@@ -418,6 +463,16 @@ pub enum Remedy {
     /// [`Remedy::Credential`] for a call that reads the file, where a drop is the one way to have
     /// it read.
     CredentialDrop,
+    /// The directory a file is in, or a name nothing is at yet would be created in, is or lies
+    /// inside a persistence location, which `/add-dir` and `--add-dir` refuse (SANDBOX-18,
+    /// SANDBOX-30), so no directory is offered. Chosen apart from [`Remedy::Credential`] because
+    /// its sentence says the place holds credentials, which a startup or launcher directory does
+    /// not. A write is still pointed at the unconfined line where the session accepts one. A path
+    /// that names such a directory is [`Remedy::Nothing`].
+    Persistence,
+    /// [`Remedy::Persistence`] for a call that reads the file, where a drop is the one way to have
+    /// it read.
+    PersistenceDrop,
     /// `permissions.readsStayInWorkspace` refuses opening a directory, and the call is not a read,
     /// which a drop would not serve (PERM-16).
     Kept,
@@ -444,6 +499,7 @@ impl Remedy {
             | Self::OpenItself
             | Self::OpenItselfEndsCheckouts => Some(Self::Nothing),
             Self::CredentialDrop => Some(Self::Credential),
+            Self::PersistenceDrop => Some(Self::Persistence),
             Self::Drop => Some(Self::Kept),
             Self::Nothing
             | Self::StateDirectory
@@ -451,6 +507,7 @@ impl Remedy {
             | Self::Inside
             | Self::InsideClimb
             | Self::Credential
+            | Self::Persistence
             | Self::Kept => None,
         }
     }
@@ -483,6 +540,12 @@ impl Remedy {
             Self::CredentialDrop => {
                 "drop the file, since its directory is or lies inside a credential location"
             }
+            Self::Persistence => {
+                "none, since its directory is or lies inside a persistence location"
+            }
+            Self::PersistenceDrop => {
+                "drop the file, since its directory is or lies inside a persistence location"
+            }
             Self::Kept => {
                 "none, since permissions.readsStayInWorkspace refuses opening its directory"
             }
@@ -504,5 +567,31 @@ impl std::error::Error for WorkspaceError {}
 impl From<Denial> for WorkspaceError {
     fn from(value: Denial) -> Self {
         Self::Denied(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WorkspaceError;
+    use crate::tools::{Beside, Named};
+
+    /// TOOL-6: `WorkspaceError::NotUtf8` names `read_file` only where the turn's list holds it.
+    #[test]
+    fn not_utf8_names_read_file_only_where_offered() {
+        let error = WorkspaceError::NotUtf8 {
+            path: "notes.txt".to_string(),
+        };
+        let with_read = error.describe_beside("notes.txt", Beside::every());
+        let without_read =
+            error.describe_beside("notes.txt", Beside::every().without(Named::ReadFile));
+        assert!(
+            with_read.contains("read_file shows such a file decoded"),
+            "{with_read}"
+        );
+        assert!(
+            without_read.contains("writing it back would change the file's encoding")
+                && !without_read.contains("read_file"),
+            "{without_read}"
+        );
     }
 }

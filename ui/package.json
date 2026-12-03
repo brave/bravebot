@@ -1,6 +1,6 @@
 {
   "name": "bravebot-ui",
-  "version": "0.23.0",
+  "version": "0.25.0",
   "description": "A macOS and Linux desktop interface to bravebot",
   "license": "MPL-2.0",
   "private": true,
@@ -36,6 +36,7 @@
     "drive:exposure": "pnpm run bridge && electron-vite build && node scripts/drive-exposure.mjs",
     "drive:mcp": "pnpm run bridge && electron-vite build && node scripts/drive-mcp.mjs",
     "drive:connectors": "pnpm run bridge && electron-vite build && node scripts/drive-connectors.mjs",
+    "drive:plugins": "pnpm run bridge && electron-vite build && node scripts/drive-plugins.mjs",
     "drive:rules": "pnpm run bridge && electron-vite build && node scripts/drive-rules.mjs",
     "drive:rule-check": "pnpm run bridge && electron-vite build && node scripts/drive-rule-check.mjs",
     "drive:permission-mode": "pnpm run bridge && electron-vite build && node scripts/drive-permission-mode.mjs",
@@ -47,6 +48,7 @@
     "drive:ask": "pnpm run bridge && electron-vite build && node scripts/drive-ask.mjs",
     "drive:manifest": "pnpm run bridge && electron-vite build && node scripts/drive-manifest.mjs",
     "drive:at-mentions": "pnpm run bridge && electron-vite build && node scripts/drive-at-mentions.mjs",
+    "drive:address": "pnpm run bridge && electron-vite build && node scripts/drive-address.mjs",
     "drive:folders": "pnpm run bridge && electron-vite build && node scripts/drive-folders.mjs",
     "drive:project-questions": "pnpm run bridge && electron-vite build && node scripts/drive-project-questions.mjs",
     "package": "pnpm run bridge && electron-vite build && node scripts/package.mjs",
@@ -78,7 +80,8 @@
     "drive:note-changelog-awake": "pnpm run build && node scripts/drive-note-changelog-awake.mjs",
     "drive:agent-settings": "pnpm run build && node scripts/drive-agent-settings.mjs",
     "drive:agent-rpc": "pnpm run bridge && node scripts/drive-agent-rpc.mjs",
-    "drive:prototype": "pnpm run bridge && pnpm --dir ../packages/agent-client run build && electron-vite build && node scripts/drive-prototype.mjs"
+    "drive:prototype": "pnpm run bridge && pnpm --dir ../packages/agent-client run build && electron-vite build && node scripts/drive-prototype.mjs",
+    "drive:prototype-phones": "pnpm run bridge && cargo build -p bravebot-listener --example phone --features testing && pnpm --dir ../packages/agent-client run build && electron-vite build && node scripts/drive-prototype-phones.mjs"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",

@@ -55,6 +55,13 @@ impl Answerers {
         matches!(self.0.lock().as_deref(), Ok(Who::Anyone))
     }
 
+    /// Whether the client asked can draw a plugin hook's question (HOOK-11). True only for the stdio
+    /// transports, whose one client answers everything. A host client is not asked, whatever kinds it
+    /// was named to answer. A lock another thread panicked holding answers no.
+    pub fn draws_plugin_hooks(&self) -> bool {
+        matches!(self.0.lock().as_deref(), Ok(Who::Anyone))
+    }
+
     /// From now on only these kinds can be answered. Questions already waiting are not touched.
     /// Fails where the set cannot be written, so a caller does not report a client ready to
     /// answer when it is not.
@@ -70,6 +77,21 @@ impl Answerers {
     /// From now on no question can be answered.
     pub fn nobody(&self) -> Result<(), Failure> {
         self.only(&[])
+    }
+
+    /// From now on only the kinds `compute` gives can be answered, or nothing changes where it gives
+    /// none. `compute` runs while the set is held, so a change another thread makes to who can
+    /// answer falls before it or after it, and kinds worked out before that change cannot replace
+    /// what it set.
+    pub fn set_by(&self, compute: impl FnOnce() -> Option<Vec<Kind>>) -> Result<(), Failure> {
+        let mut who = self
+            .0
+            .lock()
+            .map_err(|_| Failure::bad_request("who can answer cannot be changed"))?;
+        if let Some(kinds) = compute() {
+            *who = Who::Only(kinds);
+        }
+        Ok(())
     }
 }
 
@@ -106,6 +128,18 @@ mod tests {
         assert!(!Answerers::none().draws_unconfined_runs());
     }
 
+    /// HOOK-11: a host client is not asked about a plugin's hook even where it is named to answer
+    /// that kind. A check that reads `can_answer` alone would ask it.
+    #[test]
+    fn only_the_default_set_draws_plugin_hooks() {
+        let answerers = Answerers::default();
+        assert!(answerers.draws_plugin_hooks());
+        answerers.only(&[Kind::PluginHook]).unwrap();
+        assert!(answerers.can_answer(Kind::PluginHook));
+        assert!(!answerers.draws_plugin_hooks());
+        assert!(!Answerers::none().draws_plugin_hooks());
+    }
+
     #[test]
     fn a_clone_is_the_same_set() {
         let answerers = Answerers::default();
@@ -129,5 +163,44 @@ mod tests {
         assert!(answerers.only(&[Kind::Write]).is_err());
         assert!(answerers.nobody().is_err());
         assert!(!answerers.can_answer(Kind::Write));
+    }
+
+    /// A change another thread makes while the kinds are being worked out waits for them and lands
+    /// after them, so it is the one that stands. Kinds set from what was read first would replace
+    /// it, and a connection that had just left could still be waited on to answer.
+    #[test]
+    fn a_change_made_while_kinds_are_worked_out_lands_after_them() {
+        let answerers = Answerers::default();
+        let other = answerers.clone();
+        let (started, changing) = std::sync::mpsc::channel();
+        let (done, changed) = std::sync::mpsc::channel();
+        answerers
+            .set_by(|| {
+                std::thread::spawn(move || {
+                    started.send(()).unwrap();
+                    other.only(&[Kind::Write]).unwrap();
+                    done.send(()).unwrap();
+                });
+                changing
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                // Nothing tells this thread the other is waiting on the set; the change it makes
+                // may not land before these kinds are given, which is what is under test.
+                assert!(
+                    changed
+                        .recv_timeout(std::time::Duration::from_millis(200))
+                        .is_err(),
+                    "the change landed while the kinds were worked out"
+                );
+                Some(vec![Kind::Run])
+            })
+            .unwrap();
+        changed
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(answerers.can_answer(Kind::Write));
+        assert!(!answerers.can_answer(Kind::Run));
+        answerers.set_by(|| None).unwrap();
+        assert!(answerers.can_answer(Kind::Write));
     }
 }

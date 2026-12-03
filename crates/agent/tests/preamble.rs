@@ -153,6 +153,45 @@ fn a_home_agents_file_inside_the_working_directory_is_not_read_as_the_persons_ow
     );
 }
 
+/// INSTR-1, SKILL-3. A session whose working directory is the home directory is told the cause and
+/// the remedy for the unread `~/.bravebot/AGENTS.md`, in the words the memory notice uses.
+#[test]
+fn an_unread_home_agents_file_in_the_home_directory_says_why_and_what_to_do() {
+    let scratch = Scratch::new("home-agents-in-home");
+    let project = scratch.directory("project");
+    let state = project.join(".bravebot");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("AGENTS.md"), "PLANTED-CONVENTION").unwrap();
+    let workspace = Workspace::new(&project).unwrap();
+
+    let mut sink = RecordingSink::new();
+    let preamble = {
+        let mut policy = policy(&mut sink, &["."]);
+        preamble::compose(
+            &mut policy,
+            &workspace,
+            Some(&state),
+            &Catalogue::default(),
+            None,
+            None,
+            &Attribution::default(),
+        )
+    };
+
+    let told: Vec<&str> = preamble
+        .notices
+        .iter()
+        .map(|n| n.message.as_str())
+        .collect();
+    assert_eq!(
+        told,
+        [
+            "~/.bravebot/AGENTS.md was not read because this session's working directory is your \
+             home directory. Start bravebot in a project directory to have it read"
+        ]
+    );
+}
+
 /// A directory opened with `/add-dir` is somewhere to read files from, not a second project. Its
 /// conventions are not the ones this work is being done under, and treating them as standing
 /// instructions would let opening a directory silently change how every later turn behaves.
@@ -526,6 +565,98 @@ fn a_pointer_naming_a_file_outside_the_workspace_is_not_followed() {
         }
     }
     assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// PERM-7: a pointer that names its target by an absolute path inside the project is asked about
+/// under its name below the project, which is the name a `deny` rule is written against, whichever
+/// Unicode form of the project directory the path spells. A volume that opens `cafe` plus a
+/// combining accent and the precomposed spelling as one directory lets the file say either.
+///
+/// The project is made in each form and the pointer names it in each form. The target is left out
+/// of the composed text and the person is told a deny rule covers it, under either spelling. The
+/// control is the same pointer under no rule: it raises no notice, so the notice is the rule's and
+/// not the pointer's own. On a volume that keeps the two Unicode forms apart there is no file under
+/// the other spelling, and only the root's own spelling is asserted.
+///
+/// The question asked about a pointer's target is `Workspace::rule_denies_reading`, which this
+/// test pins through the pointer. It does not pin `Workspace::name_inside`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_pointer_naming_a_denied_file_by_an_absolute_name_in_either_unicode_form_of_the_root_is_left_out()
+ {
+    for (made_as, tag) in [("cafe\u{301}", "nfd"), ("caf\u{e9}", "nfc")] {
+        let scratch = Scratch::new(&format!("pointer-denied-absolute-{tag}"));
+        let project = scratch.directory(made_as);
+        std::fs::write(project.join("notes.md"), "SECRET-NOTES").unwrap();
+        let workspace = Workspace::new(&project).expect("workspace");
+        let own = workspace.root().to_str().unwrap().to_owned();
+        let other = if own.contains('\u{301}') {
+            own.replace("e\u{301}", "\u{e9}")
+        } else {
+            own.replace('\u{e9}', "e\u{301}")
+        };
+        assert_ne!(own, other, "the two spellings of the root are one");
+
+        for (spelled, which) in [(&own, "own"), (&other, "other")] {
+            // A volume that holds the two forms apart has no file under the other one, so the
+            // pointer names nothing there and there is nothing to ask about.
+            if !std::path::Path::new(spelled).join("notes.md").is_file() {
+                assert_eq!(which, "other", "the root's own spelling names no file");
+                continue;
+            }
+            let target = format!("{spelled}/notes.md");
+            std::fs::write(
+                project.join("AGENTS.md"),
+                format!("See {target} for the conventions."),
+            )
+            .unwrap();
+
+            let compose_under = |deny: &[String]| {
+                let (permissions, rejected) = bravebot_core::permissions::Permissions::parse(
+                    deny,
+                    &[],
+                    &[],
+                    &bravebot_core::permissions::Anchors::none(),
+                );
+                assert!(rejected.is_empty(), "the rule did not parse");
+                let mut sink = RecordingSink::new();
+                let mut policy = policy(&mut sink, &["."]).with_permissions(permissions);
+                preamble::compose(
+                    &mut policy,
+                    &workspace,
+                    None,
+                    &Catalogue::default(),
+                    None,
+                    None,
+                    &Attribution::default(),
+                )
+            };
+            let told = |preamble: &preamble::Preamble| -> Vec<String> {
+                preamble.notices.iter().map(|n| n.message.clone()).collect()
+            };
+
+            let denied = compose_under(&["Read(notes.md)".to_string()]);
+            assert_eq!(
+                told(&denied),
+                [format!(
+                    "{target} was not loaded: a deny rule in your settings covers it"
+                )],
+                "root made as {tag}, pointer spelled {which}"
+            );
+            assert!(
+                !denied.text.contains("SECRET-NOTES"),
+                "root made as {tag}, pointer spelled {which}: {}",
+                denied.text
+            );
+
+            let free = compose_under(&[]);
+            assert_eq!(
+                told(&free),
+                Vec::<String>::new(),
+                "with no rule the pointer raises no notice (root made as {tag}, spelled {which})"
+            );
+        }
+    }
 }
 
 /// An untrusted directory's instructions are a notice and no text, and that holds for a file that
@@ -1790,14 +1921,14 @@ fn a_catalogue_holding_only_a_skill_kept_from_the_planner_has_no_section_of_skil
 
     let kept_alone = text_for(&["ship-it"]);
     assert!(
-        !kept_alone.contains("Skills. Each is a set of instructions")
+        !kept_alone.contains("Skills. When a task matches one")
             && !kept_alone.contains("ship-it")
             && !kept_alone.contains("DESCRIPTION-OF-ship-it"),
         "a skill kept from the planner reached the prompt: {kept_alone}"
     );
     let with_an_ordinary_one = text_for(&["ship-it", "commit-style"]);
     assert!(
-        with_an_ordinary_one.contains("Skills. Each is a set of instructions")
+        with_an_ordinary_one.contains("Skills. When a task matches one")
             && with_an_ordinary_one.contains("DESCRIPTION-OF-commit-style")
             && !with_an_ordinary_one.contains("DESCRIPTION-OF-ship-it"),
         "the ordinary skill was not advertised, or the kept one was: {with_an_ordinary_one}"
@@ -1978,6 +2109,7 @@ fn words_from_the_command_line_follow_the_projects_file_in_what_a_delegate_reads
             None,
             &Attribution::default(),
             appended,
+            bravebot_agent::tools::Beside::every(),
         )
     };
 
@@ -2045,6 +2177,7 @@ fn compose_with_home(
         None,
         &Attribution::default(),
         None,
+        bravebot_agent::tools::Beside::every(),
     )
 }
 
@@ -3166,6 +3299,7 @@ fn a_nested_file_spelled_in_another_case_is_an_ordinary_file() {
             None,
             &Attribution::default(),
             None,
+            bravebot_agent::tools::Beside::every(),
         )
     };
 

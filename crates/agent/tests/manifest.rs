@@ -118,7 +118,11 @@ fn as_sse(reply: &str) -> String {
     if !content.is_empty() {
         frame(json!({"choices": [{"delta": {"content": content}}]}));
     }
-    frame(json!({"choices": [{"finish_reason": "stop"}]}));
+    let mut final_frame = json!({"choices": [{"finish_reason": "stop"}]});
+    if let Some(usage) = parsed.get("usage") {
+        final_frame["usage"] = usage.clone();
+    }
+    frame(final_frame);
     frames.push_str("data: [DONE]\n\n");
     frames
 }
@@ -153,6 +157,17 @@ fn processor_reply(document: &str) -> String {
 /// The first planning call's answer: the goal in plain words.
 fn shape(text: &str) -> String {
     says(text)
+}
+
+/// One assistant reply carrying exactly this text and a usage report of this many completion
+/// tokens.
+fn says_with_output_tokens(content: &str, completion: u64) -> String {
+    json!({
+        "model": "test-model",
+        "usage": {"prompt_tokens": 1, "completion_tokens": completion},
+        "choices": [{"message": {"role": "assistant", "content": content}}]
+    })
+    .to_string()
 }
 
 /// The second planning call's answer: the manifest itself.
@@ -486,6 +501,7 @@ fn a_plan_nobody_approved_runs_nothing() {
 /// The planner picks from capability names. A tool name in its catalogue would be a name it
 /// could invent variations of, and the mapping to code is the driver's to make.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_planner_is_shown_capabilities_and_no_tool_names() {
     let scratch = Scratch::new("catalogue");
     std::fs::write(scratch.path.join("a.md"), "hello").unwrap();
@@ -502,7 +518,7 @@ fn the_planner_is_shown_capabilities_and_no_tool_names() {
     let mut sink = RecordingSink::new();
     run(&config, &workspace, "show me a.md", &mut sink).expect("runs");
 
-    let _shaping = received.recv().expect("the shape request");
+    let shaping = received.recv().expect("the shape request");
     let planning = received.recv().expect("the fit request");
     for name in ["FILE_READ", "TRANSFORM", "ANSWER"] {
         assert!(planning.contains(name), "{name} should be advertised");
@@ -510,11 +526,54 @@ fn the_planner_is_shown_capabilities_and_no_tool_names() {
     for name in ["read_file", "spawn_processor", "edit_file", "todo_write"] {
         assert!(!planning.contains(name), "{name} leaked into the catalogue");
     }
-    // No tool list on the request either, so there is nothing for a planner to call.
-    assert!(
-        !planning.contains("\"tools\""),
-        "the planner was given tools"
-    );
+    // No tool list on either request, so there is nothing for a planner to call, and nothing held
+    // back for it to load first (TOOL-8): a plan needs no load step.
+    for (round, body) in [("shape", &shaping), ("fit", &planning)] {
+        assert!(
+            !body.contains("\"tools\""),
+            "the {round} request gave the planner tools"
+        );
+        assert!(
+            !body.contains("load_tool"),
+            "the {round} request named a loader"
+        );
+    }
+}
+
+/// A planner that has not been told a file can be copied from a slot a read filled concludes that
+/// every slot is for one file only, and refuses the plan. The request that asks for the JSON says
+/// both halves: a read slot may be written to any path, and a transform's answer goes back to its
+/// own file only. The first request, which asks for the goal in plain words, is not the one that
+/// has to say it.
+#[test]
+fn the_fit_request_says_a_read_slot_can_be_copied_and_a_transforms_answer_cannot() {
+    let scratch = Scratch::new("copy-prompt");
+    std::fs::write(scratch.path.join("a.md"), "hello").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve(vec![
+        any_shape(),
+        plan(json!([
+            {"capability": "FILE_READ", "args": {"path": "a.md", "out_slot": "doc"}},
+            {"capability": "FILE_WRITE", "args": {"path": "b.md", "from_slot": "doc"}},
+        ])),
+    ]);
+    let config = config_for(&endpoint);
+    let mut sink = RecordingSink::new();
+    run(&config, &workspace, "copy a.md to b.md", &mut sink).expect("runs");
+
+    let _shaping = received.recv().expect("the shape request");
+    let planning = received.recv().expect("the fit request");
+    for sentence in [
+        "FILE_WRITE from_slot can write that slot to any workspace path",
+        "read the whole of it into a slot and write that slot to the new path, with no TRANSFORM between the two",
+        "back to that file and to no other",
+    ] {
+        assert!(
+            planning.contains(sentence),
+            "the fit request lacks: {sentence}"
+        );
+    }
 }
 
 /// BACKEND-15: both planning requests of a manifest run go out with no tool list even when the model
@@ -903,6 +962,44 @@ fn injected_text_in_a_file_cannot_add_a_step() {
         received.try_recv().is_err(),
         "the injection bought another model call"
     );
+}
+
+/// A planning call that follows one whose usage stated the largest number reports the largest
+/// number as its live output figure, and nothing overflows.
+#[test]
+fn a_planning_output_figure_past_the_largest_number_is_reported_as_the_largest() {
+    let scratch = Scratch::new("planning-figure-saturates");
+    std::fs::write(scratch.path.join("a.md"), "first file").unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (endpoint, _received) = serve(vec![
+        says_with_output_tokens("1. Read a file. 2. Say what it holds.", u64::MAX),
+        says_with_output_tokens(
+            &json!({"steps": [
+                {"capability": "FILE_READ", "args": {"path": "a.md", "out_slot": "one"}},
+                {"capability": "ANSWER", "args": {"from_slot": "one"}},
+            ]})
+            .to_string(),
+            3,
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let _outcome = manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("read the file and say what it holds"),
+        skipping_permissions!(),
+        &mut reporter,
+        &mut sink,
+        TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+
+    assert_eq!(reporter.written.last().copied(), Some(u64::MAX));
 }
 
 /// The driver starts exactly the steps the plan holds, once each and in the plan's order, and no
@@ -1370,6 +1467,52 @@ fn a_write_step_carries_its_counts_and_the_file_it_landed_on() {
     assert_eq!(counted.len(), 1, "{:?}", reporter.finished);
     assert_eq!((counted[0].added, counted[0].removed), (1, 1));
     assert!(counted[0].landed.ends_with("in.md"), "{:?}", counted[0]);
+}
+
+/// Issue 3477: a write step of a manifest that changed a file carries the whole old and new text
+/// of the file, as a `write_file` call of a turn does. The regression it rejects is a step that
+/// finishes with counts and no texts, which leaves the editor no diff to draw.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_write_step_carries_the_old_and_new_text_of_the_file() {
+    let scratch = Scratch::new("write-step-texts");
+    std::fs::write(scratch.path.join("in.md"), "raw text").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve(vec![
+        any_shape(),
+        plan(json!([
+            {"capability": "FILE_READ", "args": {"path": "in.md", "out_slot": "raw"}},
+            {"capability": "TRANSFORM", "args": {"reads": ["raw"], "instruction": "shout", "out_slot": "loud"}},
+            {"capability": "FILE_WRITE", "args": {"path": "in.md", "from_slot": "loud"}},
+        ])),
+        processor_reply("RAW TEXT"),
+    ]);
+    let config = config_for(&endpoint);
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("shout in.md"),
+        skipping_permissions!(),
+        &mut reporter,
+        &mut sink,
+        TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("the run");
+
+    let texted: Vec<_> = reporter
+        .finished
+        .iter()
+        .filter_map(|call| call.texts.as_ref())
+        .collect();
+    assert_eq!(texted.len(), 1, "{:?}", reporter.finished);
+    assert_eq!(texted[0].old.as_deref(), Some("raw text"));
+    assert_eq!(texted[0].new, "RAW TEXT");
 }
 
 /// MANIFEST-10, PROMPT-1: the line a step shows while it runs spells the file it names as the
@@ -2031,6 +2174,110 @@ fn a_planned_answer_cannot_be_written_to_a_file_it_is_not_about() {
         std::fs::read_to_string(scratch.path.join("in.md")).unwrap(),
         original,
         "the document it was about was changed instead"
+    );
+}
+
+/// A slot a file read fills holds the file's own text and is not a processor's answer, so a plan
+/// that writes it to a second path copies the file. The source has lines the scripted planner
+/// cannot know, so a body written as a literal would not match, and the run makes the two planning
+/// requests and nothing else.
+#[test]
+fn a_file_read_into_a_slot_is_copied_to_another_path() {
+    let scratch = Scratch::new("copy-read-slot");
+    let original: String = (1..=60)
+        .map(|n| format!("line {n} of the source\n"))
+        .collect();
+    std::fs::write(scratch.path.join("source.txt"), &original).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve(vec![
+        any_shape(),
+        plan(json!([
+            {"capability": "FILE_READ", "args": {"path": "source.txt", "out_slot": "src"}},
+            {"capability": "FILE_WRITE", "args": {"path": "copy.txt", "from_slot": "src"}},
+        ])),
+    ]);
+    let config = config_for(&endpoint);
+    let mut sink = RecordingSink::new();
+
+    let outcome = run(
+        &config,
+        &workspace,
+        "copy source.txt to copy.txt",
+        &mut sink,
+    )
+    .expect("a read slot is written to a second path");
+
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("copy.txt")).unwrap(),
+        original,
+        "the copy differs from the source"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("source.txt")).unwrap(),
+        original,
+        "the source was changed"
+    );
+    assert_eq!(
+        outcome.steps, 2,
+        "the driver ran a step the plan did not have"
+    );
+    assert_eq!(
+        received.try_iter().count(),
+        2,
+        "a copy made a request besides the two planning requests"
+    );
+}
+
+/// A plan may read the file into one slot, write that slot to the second path, and ask a transform
+/// over the same slot only for the reply to show. The transform's answer is for `source.txt` and
+/// is shown, never written, so it does not stop the copy. The write takes the slot the read
+/// filled, which holds the source's lines the scripted processor does not repeat.
+#[test]
+fn a_copy_from_the_read_slot_is_not_stopped_by_a_transform_that_only_supplies_the_reply() {
+    let scratch = Scratch::new("copy-with-reply");
+    let original: String = (1..=60)
+        .map(|n| format!("line {n} of the source\n"))
+        .collect();
+    std::fs::write(scratch.path.join("source.txt"), &original).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve(vec![
+        any_shape(),
+        plan(json!([
+            {"capability": "FILE_READ", "args": {"path": "source.txt", "out_slot": "src"}},
+            {"capability": "TRANSFORM", "args": {"reads": ["src"], "instruction": "reply with the word: done", "out_slot": "reply"}},
+            {"capability": "FILE_WRITE", "args": {"path": "copy.txt", "from_slot": "src"}},
+            {"capability": "ANSWER", "args": {"from_slot": "reply"}},
+        ])),
+        says("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let mut sink = RecordingSink::new();
+
+    let outcome = run(
+        &config,
+        &workspace,
+        "copy source.txt to copy.txt",
+        &mut sink,
+    )
+    .expect("the copy and the reply both run");
+
+    assert_eq!(outcome.reply_for_display(), "done");
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("copy.txt")).unwrap(),
+        original,
+        "the copy differs from the source"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("source.txt")).unwrap(),
+        original,
+        "the source was changed"
+    );
+    assert_eq!(
+        received.try_iter().count(),
+        3,
+        "shape, plan and one processor call"
     );
 }
 

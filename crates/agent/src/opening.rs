@@ -42,14 +42,15 @@ impl Whence {
 /// Whether `mode` answers the opening questions itself, so none is put to anybody.
 ///
 /// Only bypassing does: it approves every write and every run, so stopping at a question about a
-/// workspace would be the one thing it did not answer. Auto still asks here.
+/// workspace would be the one thing it did not answer. Auto and accepting runs still ask here.
 pub fn mode_answers(mode: PermissionMode) -> bool {
     match mode {
         PermissionMode::Bypass => true,
         PermissionMode::Ask
         | PermissionMode::AcceptEdits
         | PermissionMode::Plan
-        | PermissionMode::Auto => false,
+        | PermissionMode::Auto
+        | PermissionMode::AcceptRuns => false,
     }
 }
 

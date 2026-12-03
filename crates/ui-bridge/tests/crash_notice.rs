@@ -2,8 +2,10 @@
 //! the bridge in the record the terminal's notice reads.
 //!
 //! Whether reports are on is the process's, set once by `begin`, so each in-process case runs as a
-//! child of this test binary with a fresh start. A test build has no address of its own, so
-//! `bravebot-rpc` itself can only show the answer of a launch that is not reporting.
+//! child of this test binary with a fresh start. A build has a crash report address only where
+//! `BACKTRACE_SUBMIT_URL` was set when it was made (CRASH-3), so `bravebot-rpc` itself shows the
+//! answer of a launch that is not reporting for `BRAVEBOT_CRASH_REPORTS=0` in every build, and for
+//! a build with no address only in a build that has none.
 
 #![allow(
     clippy::disallowed_methods,
@@ -143,15 +145,19 @@ fn ask(home: &Path, environment: &[(&str, &str)], methods: &[&str]) -> Vec<Value
     answers
 }
 
-/// CRASH-9: `bravebot-rpc` answers both methods, and a launch that is not reporting, which is every
-/// test build and any launch with `BRAVEBOT_CRASH_REPORTS=0`, says the notice is not due and records
-/// nothing.
+/// CRASH-9: `bravebot-rpc` answers both methods, and a launch that is not reporting says the notice
+/// is not due and records nothing. A launch is not reporting with `BRAVEBOT_CRASH_REPORTS=0` in any
+/// build, and with no switch only in a build that has no crash report address. The address is baked
+/// when the build is made, and this binary and `bravebot-rpc` are built with the same one, so the
+/// `no-address` case runs where `crash_report_endpoint` is `None` and the `switched-off` case runs
+/// in every build.
 #[test]
 fn the_bridge_says_nothing_while_it_is_not_reporting() {
-    for (name, environment) in [
-        ("no-address", &[][..]),
-        ("switched-off", &[("BRAVEBOT_CRASH_REPORTS", "0")][..]),
-    ] {
+    let mut cases = vec![("switched-off", &[("BRAVEBOT_CRASH_REPORTS", "0")][..])];
+    if bravebot_config::crash_report_endpoint().is_none() {
+        cases.insert(0, ("no-address", &[][..]));
+    }
+    for (name, environment) in cases {
         let home = home(name);
         assert_eq!(
             ask(

@@ -24,11 +24,16 @@
 
 use crate::protocol::{ErrorCode, Failure, Request};
 use crate::turn::Kind;
+pub use bravebot_core::device::Operation as Access;
 
-/// A method the host offers, and the parameters a request for it may carry.
+/// A method the host offers, the parameters a request for it may carry, and whether it reads a
+/// session or changes one.
 pub struct Operation {
     pub method: &'static str,
     pub fields: &'static [&'static str],
+    /// What a device's grant has to cover for the device to ask it. A `read` grant covers only
+    /// [`Access::Read`].
+    pub access: Access,
 }
 
 /// The methods a client of the host may call.
@@ -36,74 +41,94 @@ pub const OFFERED: &[Operation] = &[
     Operation {
         method: "agent.info",
         fields: &["session"],
+        access: Access::Read,
     },
     Operation {
         method: "instance.info",
         fields: &[],
+        access: Access::Read,
     },
     // The release notes compiled into this program. Reads nothing and needs no session.
     Operation {
         method: "changelog.read",
         fields: &[],
+        access: Access::Read,
     },
     Operation {
         method: "session.new",
         fields: &["directory"],
+        access: Access::Control,
     },
     Operation {
         method: "session.view.start",
         fields: &["session", "version"],
+        access: Access::Read,
     },
     // A new snapshot of a session's view, for a client that missed an update.
     Operation {
         method: "session.view.resync",
         fields: &["session"],
+        access: Access::Read,
     },
     Operation {
         method: "session.close",
         fields: &["session"],
+        access: Access::Control,
     },
     // Joins a session another connection opened. The host answers it itself.
     Operation {
         method: "session.attach",
         fields: &["session"],
+        access: Access::Read,
     },
     // The one answer that widens what a session may read that a client of the host gives, and only
-    // a client the person gave `trust` on the host's command line ([`Answer::Trust`]). Such a client
-    // is a program the person named, started over a channel it shares with the host alone, so its
-    // answer is the person's own (see the client contract: startup trust is a local-client
-    // capability). A client that is not that, such as one reached over a network, is not offered it.
+    // a client the person gave `trust` on the host's command line ([`Answer::Trust`]), or a paired
+    // device whose grant is `control`. Such a client is a program the person named, started over a
+    // channel it shares with the host alone, so its answer is the person's own (see the client
+    // contract: startup trust is a local-client capability). A `control` device is one the person
+    // paired and gave control, and its yes holds for that session alone and is never kept
+    // (decision 17). No other client is offered it.
+    // `devices` names the paired devices watching the session that the person lets go on seeing it
+    // past what their ceiling holds, which a device itself may not name (decision 18).
     Operation {
         method: "trust.reply",
-        fields: &["session", "trusted"],
+        fields: &["session", "trusted", "devices"],
+        access: Access::Control,
     },
     Operation {
         method: "turn.send",
         fields: &["session", "prompt", "messageId"],
+        access: Access::Control,
     },
     Operation {
         method: "turn.lookup",
         fields: &["session", "messageId"],
+        access: Access::Read,
     },
     Operation {
         method: "turn.cancel",
         fields: &["session", "target"],
+        access: Access::Control,
     },
     Operation {
         method: "confirm.reply",
         fields: &["session", "request", "decision"],
+        access: Access::Control,
     },
     Operation {
         method: "run.reply",
-        fields: &["session", "request", "decision"],
+        fields: &["session", "request", "decision", "devices"],
+        access: Access::Control,
     },
     Operation {
         method: "fetch.reply",
-        fields: &["session", "request", "decision"],
+        fields: &["session", "request", "decision", "devices"],
+        access: Access::Control,
     },
     Operation {
         method: "ask.reply",
         fields: &["session", "request", "answers"],
+        access: Access::Control,
     },
 ];
 
@@ -255,6 +280,9 @@ pub const DENIED: &[&str] = &[
     "permissions.list",
     "permissions.check",
     "permissions.revoke",
+    // Each definition's memory path and its standing in the session's map, which names absolute
+    // paths under the project as `permissions.list` does.
+    "memory.list",
     "hooks.inspect",
     "language.get",
     "language.set",
@@ -281,6 +309,16 @@ pub const DENIED: &[&str] = &[
     "connectors.connect",
     "connectors.disconnect",
     "connectors.remove",
+    // Installed plugins. Only a person at the window installs, turns on or off, or removes one
+    // (PLUGIN-1, PLUGIN-11), so a client of the host may not reach any of them.
+    "plugins.list",
+    "plugins.enable",
+    "plugins.disable",
+    "plugins.remove",
+    "plugins.add",
+    "plugins.update",
+    "plugins.reply",
+    "plugins.cancel",
     "bot.define",
     "bot.list",
     "bot.migrate",
@@ -316,19 +354,36 @@ pub const DENIED: &[&str] = &[
     "caffeinate.confirm",
     // Read files or attach them to a turn.
     "mentions.offer",
+    "mentions.take",
     "mentions.named",
     "drops.classify",
     "pastes.check",
+    "pastes.scale",
     "pastes.clean",
     // Work that runs without a request, or a plan walked as one run.
     "watches.list",
     "watches.add",
     "watches.stop",
     "watches.poll",
+    // The condition a chat works towards is a line a person typed into the window's own composer
+    // (CMD-1, GOAL-1). A client of the host is a program, and a program never types that line.
+    "session.goal",
+    // Puts that goal to its judge and sends the work back, which the window asks for once it has
+    // sent the prompts the person queued, so a goal never gets ahead of the person.
+    "session.goal.continue",
     // Lists and changes the schedule entries kept on this machine, for a line a person typed into
     // the window's own composer (CMD-1). A client of the host is a program, and a program never
     // types that line.
     "schedule.command",
+    // Starts, lists and ends the loops of a session, for a `/loop` line a person typed into the
+    // window's own composer (CMD-1). A program never types that line.
+    "loop.command",
+    // A `/after` line, which takes a place among the same loops (LOOP-18).
+    "after.command",
+    "loops.list",
+    // The loop clock, which sends a due tick as a turn. Called by the desktop's main process and
+    // by nothing else, as `watches.poll` is.
+    "loops.poll",
     "manifest.run",
     "manifest.read",
     "manifest.reply",
@@ -373,6 +428,7 @@ pub const DENIED: &[&str] = &[
     "server.reply",
     "exposure.reply",
     "host.reply",
+    "plugin-hook.reply",
     "mcp-server.reply",
     "mcp-tools.reply",
     "mcp-call.reply",
@@ -383,6 +439,15 @@ pub const DENIED: &[&str] = &[
     "rules.reply",
     "folder.reply",
 ];
+
+/// What a device's grant has to cover for it to ask `method`. A method the host does not offer is
+/// [`Access::Control`], so a method nobody has classified is never taken for a read.
+pub fn access_of(method: &str) -> Access {
+    OFFERED
+        .iter()
+        .find(|operation| operation.method == method)
+        .map_or(Access::Control, |operation| operation.access)
+}
 
 fn refused(message: String) -> Failure {
     Failure::new(ErrorCode::NotAllowed, message)
@@ -558,6 +623,25 @@ mod tests {
         assert_eq!(failure.code, ErrorCode::NotAllowed);
     }
 
+    /// Rejects `session.goal` for a client of the host: the condition is a line a person typed
+    /// (CMD-1, GOAL-1), so no program may set, pause or clear it.
+    #[test]
+    fn the_goal_command_is_denied_to_a_client_of_the_host() {
+        assert!(DENIED.contains(&"session.goal"));
+        let refused = check(&request(
+            "session.goal",
+            json!({"session": "s1", "argument": "cargo test exits 0"}),
+        ))
+        .err()
+        .map(|failure| failure.code);
+        assert_eq!(refused, Some(ErrorCode::NotAllowed));
+        assert!(DENIED.contains(&"session.goal.continue"));
+        let refused = check(&request("session.goal.continue", json!({"session": "s1"})))
+            .err()
+            .map(|failure| failure.code);
+        assert_eq!(refused, Some(ErrorCode::NotAllowed));
+    }
+
     /// Rejects `session.btw`, `session.recap` and `session.aside.cancel` for a client of the host:
     /// a program never types the `/btw` or `/recap` line (CMD-1), so the methods are the window's
     /// alone.
@@ -569,6 +653,52 @@ mod tests {
                 .err()
                 .expect("refused");
             assert_eq!(failure.code, ErrorCode::NotAllowed, "{method}");
+        }
+    }
+
+    /// Each method the host offers reads or controls as written here. Opening, closing, sending,
+    /// cancelling and every reply change a session, so a `read` device may ask none of them
+    /// (decision 16 of `docs/design/mobile/decisions-and-tradeoffs.md`). A method added to the offer
+    /// fails this until its access is written here, and a control moved to read fails it too.
+    #[test]
+    fn each_offered_method_reads_or_controls_as_written_here() {
+        let written = [
+            ("agent.info", Access::Read),
+            ("instance.info", Access::Read),
+            ("changelog.read", Access::Read),
+            ("session.new", Access::Control),
+            ("session.view.start", Access::Read),
+            ("session.view.resync", Access::Read),
+            ("session.close", Access::Control),
+            ("session.attach", Access::Read),
+            ("trust.reply", Access::Control),
+            ("turn.send", Access::Control),
+            ("turn.lookup", Access::Read),
+            ("turn.cancel", Access::Control),
+            ("confirm.reply", Access::Control),
+            ("run.reply", Access::Control),
+            ("fetch.reply", Access::Control),
+            ("ask.reply", Access::Control),
+        ];
+        let offered: Vec<_> = OFFERED
+            .iter()
+            .map(|operation| (operation.method, operation.access))
+            .collect();
+        assert_eq!(offered, written);
+        for operation in OFFERED {
+            assert_eq!(access_of(operation.method), operation.access);
+        }
+    }
+
+    /// A method the host does not offer needs a `control` grant, whether the bridge has it or not.
+    #[test]
+    fn a_method_the_host_does_not_offer_needs_control() {
+        for method in DENIED
+            .iter()
+            .copied()
+            .chain(["no.such.method", "", "pair.begin"])
+        {
+            assert_eq!(access_of(method), Access::Control, "{method}");
         }
     }
 

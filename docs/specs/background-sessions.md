@@ -98,7 +98,7 @@ opens idle. `/bg` typed while a turn is running waits for the turn to end ([CMD-
 since the record is written then. Both start the session in the working directory they ran in, and
 `/bg` keeps the permission mode the foreground session was in ([BG-8](#BG-8)).
 
-`/bg` is refused, and the foreground session carries on, in bypass or auto ([BG-8](#BG-8)), in an incognito
+`/bg` is refused, and the foreground session carries on, in bypass, auto or accepting runs ([BG-8](#BG-8)), in an incognito
 session or one with no record yet, after an option that `--bg` refuses (such as `--no-shell` or
 `--settings`) was given at the command line, after `/sandbox` moved the session to a sandbox mode
 other than the one start-up chose, and while a loop, a goal or a watch is running, because the
@@ -133,12 +133,12 @@ and does not start one either.
 that may start unwatched work, so the only thing that may is a person, and the line they typed is
 the whole of what they asked for.
 
-`verified-by: bravebot_tui::app::the_background_command_is_never_a_prompt_and_waits_for_the_turn`
-`verified-by: bravebot_tui::app::the_background_command_carries_the_record_and_the_mode`
-`verified-by: bravebot_tui::app::the_background_command_is_refused_in_bypass`
-`verified-by: bravebot_tui::app::the_background_command_is_refused_without_a_record_or_with_work_it_would_drop`
-`verified-by: bravebot_tui::app::the_background_command_is_refused_after_an_option_it_cannot_pass_on`
-`verified-by: bravebot_tui::app::the_background_command_is_refused_after_sandbox_moved_the_mode`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_background_command_is_never_a_prompt_and_waits_for_the_turn`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_background_command_carries_the_record_and_the_mode`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_background_command_is_refused_in_bypass`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_background_command_is_refused_without_a_record_or_with_work_it_would_drop`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_background_command_is_refused_after_an_option_it_cannot_pass_on`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_background_command_is_refused_after_sandbox_moved_the_mode`
 `verified-by: bravebot_cli::background::the_host_is_started_with_the_mode_it_runs_in`
 `verified-by: bravebot_cli::running::a_handed_over_session_runs_in_the_mode_it_was_given`
 `verified-by: bravebot_cli::running::bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal`
@@ -314,7 +314,9 @@ The refusal says that a session nobody is watching does not run in a mode that a
 question, and names a one-shot run as the way to ask for that. `/bg` from a session in auto is
 refused too, since a session nobody is watching has no one to put a question to when the classifier
 does not allow it. A person whose `permissions.startInAuto` is `true` meets that refusal in every new
-session until the mode key leaves auto ([AUTO-1](auto-mode.md#AUTO-1)).
+session until the mode key leaves auto ([AUTO-1](auto-mode.md#AUTO-1)). `/bg` from a session that
+accepts runs is refused, since nobody would see the commands a session nobody is watching started
+unasked ([MODE-15](permission-modes.md#MODE-15)).
 `--dangerously-bypass-approvals-and-sandbox` with `--bg` is refused too, naming the flag as one the
 background session does not receive.
 
@@ -341,8 +343,8 @@ warned about for.
 `verified-by: bravebot_cli::background::the_mode_line_names_each_mode_a_background_session_runs_in`
 `verified-by: bravebot_cli::plain::a_standing_vetting_answer_does_not_reach_a_hosted_session`
 `verified-by: bravebot_cli::running::an_allow_rule_does_not_answer_a_write_a_background_session_holds`
-`verified-by: bravebot_tui::app::the_background_command_is_refused_in_auto`
-`verified-by: bravebot_tui::app::the_background_command_is_refused_in_bypass`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_background_command_is_refused_in_auto`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_background_command_is_refused_in_bypass`
 `verified-by: bravebot_cli::auto_start::only_the_terminal_client_and_the_windows_bridge_read_the_setting`
 
 <a id="BG-9"></a>
@@ -358,7 +360,9 @@ attached to.
 One terminal is attached at a time. A second `attach` is refused and names the session. Closing the
 terminal, losing its connection or typing `/detach` ends the attachment and nothing
 else: a turn that is running keeps running, and a held prompt stays held. The line `/detach` is not
-sent to the session.
+sent to the session. The terminal looks at whether its input has ended every quarter of a second
+while it waits for the session to send, so it leaves when its input ends or `/detach` is typed
+though the session sends nothing and nothing wakes its read.
 
 The channel between the terminal and the process is local to the machine. It is restricted to the
 person's account, and to a program that holds the session's secret ([BG-15](#BG-15)), and carries content with the label it was released under, so the terminal marks
@@ -377,6 +381,7 @@ conversation.
 
 `verified-by: bravebot_cli::host::a_line_sent_as_the_prompt_is_drawn_is_taken`
 `verified-by: bravebot_cli::plain::a_line_is_waited_for_before_what_asks_for_it_is_written`
+`verified-by: bravebot_cli::background::an_attached_terminal_whose_input_ended_stops_though_the_session_sends_nothing`
 
 <a id="BG-10"></a>
 ### BG-10: a reply is the next prompt and answers nothing that was asked
@@ -754,6 +759,11 @@ it is stated.
   idle. `bravebot sessions` shows it idle and a second stop ends it.
 - **A session outside a repository shares its directory.** [BG-14](#BG-14) separates sessions only
   where git can.
+- **A desktop chat with a live loop is handed over and its loops end with it.** The desktop's
+  Continue in Background… ([CMD-34](commands.md#CMD-34)) counts a chat's watches and its goal and
+  does not count its loops, which `/bg` counts, so the chat is closed with its loops live and the
+  background session starts with none. A person who wants the loops to go on starts them again in
+  the background session.
 - **Unix first.** The attach channel is a socket in a directory only its owner can enter. Where that
   cannot be restricted, [BG-1](#BG-1) refuses a background session.
 - **Lines need a pipe on a terminal.** `bravebot sessions` draws the list there, so a person who

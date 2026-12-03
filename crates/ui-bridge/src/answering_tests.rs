@@ -21,7 +21,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Every kind of question. A kind added to `Kind` must be added here, or the loss of every client
 /// that could answer it is not tested for it.
-const KINDS: [Kind; 15] = [
+const KINDS: [Kind; 16] = [
     Kind::Write,
     Kind::Run,
     Kind::Output,
@@ -36,6 +36,7 @@ const KINDS: [Kind; 15] = [
     Kind::McpCall,
     Kind::McpMove,
     Kind::Host,
+    Kind::PluginHook,
     Kind::Ask,
 ];
 
@@ -190,15 +191,22 @@ fn only_the_kinds_an_attached_client_can_answer_are_asked() {
         turn.waiting(),
         Some(Question {
             id: request,
-            kind: Kind::Write
+            kind: Kind::Write,
+            local_only: false,
         })
     );
     assert!(
         turn.running
-            .answer(request, Reply::Write(Decision::Approve))
+            .answer(request, Reply::Write(WriteDecision::approve()))
     );
     let reply = turn.settled(asking);
-    assert!(matches!(reply, Some(Reply::Write(Decision::Approve))));
+    assert!(matches!(
+        reply,
+        Some(Reply::Write(WriteDecision {
+            decision: Decision::Approve,
+            ..
+        }))
+    ));
 }
 
 /// The loss of every client that could answer, after a question is registered, refuses that
@@ -326,7 +334,13 @@ fn narrowing_sets_who_can_answer_before_it_looks_for_a_question_to_refuse() {
 
     let reply = turn.settled(asking);
     assert!(
-        matches!(reply, None | Some(Reply::Write(Decision::Reject))),
+        matches!(
+            reply,
+            None | Some(Reply::Write(WriteDecision {
+                decision: Decision::Reject,
+                ..
+            }))
+        ),
         "{reply:?}"
     );
     assert!(turn.waiting().is_none(), "a question waits for nobody");
@@ -703,4 +717,548 @@ fn a_host_client_answering_runs_is_not_asked_about_an_unconfined_run() {
         turn.running
             .answer(request, Reply::Run(RunDecision::reject()))
     );
+}
+
+/// HOOK-11: a plugin's hook is asked about only where the session asks about hooks and one client
+/// answers everything. An editor over ACP is such a client with the flag off, and a host client may
+/// have the flag without being one, so a check that drops either half fails here.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plugin_hook_is_asked_about_only_by_a_session_that_asks_and_one_client_that_answers_all() {
+    let hosted = Answerers::default();
+    hosted.only(&KINDS).unwrap();
+    for (asks, answerers, put) in [
+        (true, Answerers::default(), true),
+        (false, Answerers::default(), false),
+        (true, hosted.clone(), false),
+        (true, Answerers::none(), false),
+        (false, hosted, false),
+    ] {
+        let mut turn = a_turn(&answerers);
+        let mut confirmer = turn
+            .confirmer
+            .take()
+            .expect("the confirmer is free")
+            .asking_about_hooks(asks);
+        assert_eq!(confirmer.can_ask_about_a_hook(), put);
+        let request = HookRequest {
+            plugin: "formatter".into(),
+            moment: "turn-started",
+            argv: vec!["/bin/true".into()],
+            records: true,
+        };
+        if put {
+            turn.confirmer = Some(confirmer);
+            let decision = turn.answered(
+                "plugin-hook.request",
+                Reply::PluginHook(Decision::Approve),
+                move |c| c.confirm_hook(&request),
+            );
+            assert_eq!(decision, Decision::Approve);
+            continue;
+        }
+        let (done, decided) = mpsc::channel();
+        std::thread::spawn(move || {
+            done.send(confirmer.confirm_hook(&request)).ok();
+        });
+        let decision = decided
+            .recv_timeout(PATIENCE)
+            .expect("the hook question was left waiting");
+        assert_eq!(decision, Decision::Reject);
+        assert!(turn.nothing_was_published(), "the hook question was shown");
+        assert!(turn.waiting().is_none());
+        assert_eq!(
+            turn.ids.load(Ordering::SeqCst),
+            0,
+            "a question number was used for a question never asked"
+        );
+    }
+}
+
+/// What a scope watch was told, in order, answering `kinds` each time.
+fn a_watch(
+    kinds: Option<Vec<Kind>>,
+) -> (
+    crate::widening::ScopeWatch,
+    Arc<Mutex<Vec<crate::widening::Widening>>>,
+) {
+    let told: Arc<Mutex<Vec<crate::widening::Widening>>> = Arc::default();
+    let noting = Arc::clone(&told);
+    let watch: crate::widening::ScopeWatch = Arc::new(move |session: &str, widening| {
+        assert_eq!(session, "s1");
+        noting.lock().unwrap().push(widening.clone());
+        kinds.clone()
+    });
+    (watch, told)
+}
+
+/// Decision 18: a fetch the person approves is a grant no ceiling holds, so the scope watch is told
+/// of it before the confirmer returns the yes, which is before anything the fetch brings back is
+/// sent, and who can answer is narrowed to what the watch answers. A fetch refused tells it nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_approved_fetch_tells_the_scope_watch_before_the_yes_is_acted_on() {
+    let fetch = || bravebot_agent::confirm::FetchRequest {
+        url: "https://example.com/".into(),
+        host: "example.com".into(),
+        redirected_from: None,
+        classified: Default::default(),
+    };
+    for (answer, grants) in [(Decision::Approve, true), (Decision::Reject, false)] {
+        let answerers = Answerers::default();
+        let mut turn = a_turn(&answerers);
+        let (watch, told) = a_watch(Some(vec![Kind::Run]));
+        let mut confirmer = turn
+            .confirmer
+            .take()
+            .expect("the confirmer is free")
+            .watched_by(Some(watch));
+        let (done, decided) = mpsc::channel();
+        std::thread::spawn(move || {
+            let decision = confirmer.confirm_fetch(&fetch());
+            done.send(decision).ok();
+        });
+        let shown = turn.the_question_shown_as("fetch.request");
+        let request = shown["request"].as_u64().expect("a number");
+        assert!(
+            told.lock().unwrap().is_empty(),
+            "told before the person answered"
+        );
+        assert!(turn.running.answer(request, Reply::Fetch(answer)));
+        let decision = decided
+            .recv_timeout(PATIENCE)
+            .expect("the fetch was left waiting");
+        assert_eq!(decision, answer);
+        // The grant names the question it answers, so the host can tell it from another's.
+        let told_of: Vec<_> = grants
+            .then_some(crate::widening::Widening::Granted(
+                crate::widening::Grant::Fetch,
+                Some(request),
+            ))
+            .into_iter()
+            .collect();
+        assert_eq!(*told.lock().unwrap(), told_of);
+        let narrowed = grants;
+        assert_eq!(answerers.can_answer(Kind::Fetch), !narrowed, "{answer:?}");
+        assert!(answerers.can_answer(Kind::Run));
+    }
+}
+
+/// Decision 18: a line the person approves to run with no sandbox is a grant no ceiling holds, and
+/// the scope watch is told of it. A line run confined is held to the sandbox the session's scope
+/// names, so a yes to it tells the watch nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_approved_unconfined_run_tells_the_scope_watch_and_a_confined_one_does_not() {
+    use bravebot_core::command::{Pipeline, Stage};
+    let a_run = |unconfined: bool| RunRequest {
+        unconfined,
+        confined: None,
+        key_choice: None,
+        ..RunRequest::from_pipeline(
+            &Pipeline::new(vec![Stage::new("git", vec!["status".into()])]),
+            &["/usr/bin/git".into()],
+            "/tmp",
+        )
+    };
+    for unconfined in [true, false] {
+        let answerers = Answerers::default();
+        let mut turn = a_turn(&answerers);
+        let (watch, told) = a_watch(None);
+        let mut confirmer = turn
+            .confirmer
+            .take()
+            .expect("the confirmer is free")
+            .watched_by(Some(watch));
+        let (done, decided) = mpsc::channel();
+        std::thread::spawn(move || {
+            let decision = confirmer.confirm_run(&a_run(unconfined));
+            done.send(decision).ok();
+        });
+        let shown = turn.the_question_shown_as("run.request");
+        let request = shown["request"].as_u64().expect("a number");
+        assert!(
+            turn.running
+                .answer(request, Reply::Run(RunDecision::approve()))
+        );
+        let decision = decided
+            .recv_timeout(PATIENCE)
+            .expect("the run was left waiting");
+        assert!(decision.approved());
+        let told_of: Vec<_> = unconfined
+            .then_some(crate::widening::Widening::Granted(
+                crate::widening::Grant::UnconfinedRun,
+                Some(request),
+            ))
+            .into_iter()
+            .collect();
+        assert_eq!(*told.lock().unwrap(), told_of, "unconfined: {unconfined}");
+    }
+}
+
+/// Decision 19: a write whose body nobody vouched for is not shown to a device, so where no
+/// connection that is not a device can answer, it is refused before it is asked, with nothing shown
+/// and no question number used, rather than left waiting on a device that is not offered it. Where
+/// one can answer, and for a body somebody vouched for, it is asked as before. A write with the
+/// remark an isolated processor wrote is refused the same way, even with its body unmarked.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it() {
+    use bravebot_agent::confirm::{Intent, Remark, WriteRequest};
+    use bravebot_agent::diff::Diff;
+    let a_write = |untrusted: bool, remarked: bool| WriteRequest {
+        written_since_checkout: false,
+        path: "notes.md".to_string(),
+        contents: "new\n".to_string(),
+        existing: None,
+        diff: Diff::compute("", "new\n"),
+        intent: Intent::Create,
+        untrusted,
+        remark: remarked.then(|| Remark {
+            preview: vec!["a remark".into()],
+            lines: 1,
+            label: "(U,pub)".into(),
+        }),
+        protected: false,
+        credentials: Vec::new(),
+        may_always: false,
+        record: None,
+        may_edit: false,
+    };
+    for (untrusted, remarked, local, asked) in [
+        (true, false, false, false),
+        (false, true, false, false),
+        (true, false, true, true),
+        (false, false, false, true),
+    ] {
+        let answerers = Answerers::default();
+        let mut turn = a_turn(&answerers);
+        let locally: crate::device_view::Locally = Arc::new(move |session: &str, kind: Kind| {
+            assert_eq!((session, kind), ("s1", Kind::Write));
+            local
+        });
+        let mut confirmer = turn
+            .confirmer
+            .take()
+            .expect("the confirmer is free")
+            .answered_locally_by(Some(locally));
+        let (done, decided) = mpsc::channel();
+        std::thread::spawn(move || {
+            done.send(confirmer.confirm_write(&a_write(untrusted, remarked)))
+                .ok();
+        });
+        if asked {
+            let shown = turn.the_question_shown_as("confirm.request");
+            let request = shown["request"].as_u64().expect("a number");
+            assert!(
+                turn.running
+                    .answer(request, Reply::Write(WriteDecision::approve()))
+            );
+            decided
+                .recv_timeout(PATIENCE)
+                .expect("the write was left waiting");
+        } else {
+            let decision = decided
+                .recv_timeout(PATIENCE)
+                .expect("the write was left waiting");
+            assert!(
+                !decision.approved(),
+                "untrusted {untrusted}, remarked {remarked}, local {local}"
+            );
+            assert!(turn.nothing_was_published(), "the question was shown");
+            assert_eq!(turn.ids.load(Ordering::SeqCst), 0);
+        }
+    }
+}
+
+/// A question a device is not offered, asked while a connection that is not a device could answer
+/// it, is refused when the last such connection goes, and the turn gets its no rather than waiting
+/// on a device that is not shown it. A question any connection may answer stays waiting then.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_question_only_a_local_connection_may_answer_is_refused_when_the_last_one_goes() {
+    use bravebot_agent::confirm::{Intent, WriteRequest};
+    use bravebot_agent::diff::Diff;
+    let a_write = |untrusted: bool| WriteRequest {
+        written_since_checkout: false,
+        path: "notes.md".to_string(),
+        contents: "new\n".to_string(),
+        existing: None,
+        diff: Diff::compute("", "new\n"),
+        intent: Intent::Create,
+        untrusted,
+        remark: None,
+        protected: false,
+        credentials: Vec::new(),
+        may_always: false,
+        record: None,
+        may_edit: false,
+    };
+    for untrusted in [true, false] {
+        let answerers = Answerers::default();
+        let mut turn = a_turn(&answerers);
+        let locally: crate::device_view::Locally = Arc::new(|_: &str, _: Kind| true);
+        let mut confirmer = turn
+            .confirmer
+            .take()
+            .expect("the confirmer is free")
+            .answered_locally_by(Some(locally));
+        let (done, decided) = mpsc::channel();
+        std::thread::spawn(move || {
+            done.send(confirmer.confirm_write(&a_write(untrusted))).ok();
+        });
+        let shown = turn.the_question_shown_as("confirm.request");
+        let request = shown["request"].as_u64().expect("a number");
+        let mut refused = None;
+        turn.running
+            .refuse_local_only_unless(&[Kind::Run], |id| refused = Some(id));
+        if untrusted {
+            assert_eq!(refused, Some(request));
+            let decision = decided
+                .recv_timeout(PATIENCE)
+                .expect("the write was left waiting");
+            assert!(!decision.approved());
+        } else {
+            assert_eq!(
+                refused, None,
+                "a question any connection may answer was refused"
+            );
+            assert!(turn.waiting().is_some());
+            assert!(
+                turn.running
+                    .answer(request, Reply::Write(WriteDecision::approve()))
+            );
+            decided
+                .recv_timeout(PATIENCE)
+                .expect("the write was left waiting");
+        }
+    }
+}
+
+/// A fetch a redirect led to is not offered to a device, so where no connection that is not a
+/// device can answer, it is refused unasked; one the planner asked for is asked as before.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_redirected_fetch_is_refused_unasked_where_only_a_device_could_answer_it() {
+    for (redirected, asked) in [(Some("example.com".to_string()), false), (None, true)] {
+        let answerers = Answerers::default();
+        let mut turn = a_turn(&answerers);
+        let locally: crate::device_view::Locally = Arc::new(|_: &str, _: Kind| false);
+        let mut confirmer = turn
+            .confirmer
+            .take()
+            .expect("the confirmer is free")
+            .answered_locally_by(Some(locally));
+        let fetch = bravebot_agent::confirm::FetchRequest {
+            url: "https://elsewhere.example/".into(),
+            host: "elsewhere.example".into(),
+            redirected_from: redirected.clone(),
+            classified: Default::default(),
+        };
+        let (done, decided) = mpsc::channel();
+        std::thread::spawn(move || {
+            done.send(confirmer.confirm_fetch(&fetch)).ok();
+        });
+        if asked {
+            let shown = turn.the_question_shown_as("fetch.request");
+            let request = shown["request"].as_u64().expect("a number");
+            assert!(
+                turn.running
+                    .answer(request, Reply::Fetch(Decision::Approve))
+            );
+            assert_eq!(
+                decided
+                    .recv_timeout(PATIENCE)
+                    .expect("the fetch was left waiting"),
+                Decision::Approve
+            );
+        } else {
+            assert_eq!(
+                decided
+                    .recv_timeout(PATIENCE)
+                    .expect("the fetch was left waiting"),
+                Decision::Reject
+            );
+            assert!(
+                turn.nothing_was_published(),
+                "the redirected fetch was shown"
+            );
+        }
+    }
+}
+
+/// A device's answer to a question it is not offered is refused where the question is held, under
+/// the lock that registers it, so a reply that arrives before the host records the question as
+/// withheld still cannot answer it. The question stays waiting, and an answer from a connection
+/// that is not a device applies. A device's answer to a question it is offered applies.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_device_cannot_answer_a_question_it_is_not_offered_however_soon_it_replies() {
+    use crate::running::Answered;
+    for local_only in [true, false] {
+        let answerers = Answerers::default();
+        let turn = a_turn(&answerers);
+        *turn.running.pending.lock().expect("the lock") = Some(Question {
+            id: 1,
+            kind: Kind::Write,
+            local_only,
+        });
+        let mut consumed = false;
+        let from_device = turn.running.answer_from(
+            1,
+            Reply::Write(WriteDecision::approve()),
+            crate::running::Replier::Device,
+            || consumed = true,
+        );
+        if local_only {
+            assert_eq!(from_device, Answered::NotOffered);
+            assert!(!consumed, "the refused answer was recorded");
+            assert!(turn.waiting().is_some(), "the question was consumed");
+            assert!(
+                turn.running
+                    .answer(1, Reply::Write(WriteDecision::approve())),
+                "a local answer was refused"
+            );
+        } else {
+            assert_eq!(from_device, Answered::Applied);
+            assert!(consumed);
+        }
+        assert!(turn.waiting().is_none());
+    }
+}
+
+impl Turn {
+    /// Put a question with `confirm` from another thread, answer it with `reply` once it is shown
+    /// as `event`, and return what the confirmer handed back to the agent.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn answered<T: Send + 'static>(
+        &mut self,
+        event: &str,
+        reply: Reply,
+        confirm: impl FnOnce(&mut BridgeConfirmer) -> T + Send + 'static,
+    ) -> T {
+        let mut confirmer = self.confirmer.take().expect("the confirmer is free");
+        let (done, decided) = mpsc::channel();
+        std::thread::spawn(move || {
+            let decision = confirm(&mut confirmer);
+            done.send((confirmer, decision)).ok();
+        });
+        let shown = self.the_question_shown_as(event);
+        let request = shown["request"].as_u64().expect("a number");
+        assert!(
+            self.running.answer(request, reply),
+            "the answer was refused"
+        );
+        let (confirmer, decision) = decided
+            .recv_timeout(PATIENCE)
+            .expect("the question was left waiting");
+        self.confirmer = Some(confirmer);
+        decision
+    }
+}
+
+/// PROMPT-12: a note sent with the answer to a write reaches the agent with the answer.
+#[test]
+fn a_noted_write_answer_reaches_the_agent_with_its_note() {
+    use bravebot_agent::confirm::{Intent, WriteRequest};
+    use bravebot_agent::diff::Diff;
+    let a_write = || WriteRequest {
+        written_since_checkout: false,
+        path: "notes.md".to_string(),
+        contents: "new\n".to_string(),
+        existing: None,
+        diff: Diff::compute("", "new\n"),
+        intent: Intent::Create,
+        untrusted: false,
+        remark: None,
+        protected: false,
+        credentials: Vec::new(),
+        may_always: false,
+        record: None,
+        may_edit: false,
+    };
+    for sent in [
+        WriteDecision::reject().with_note("use config.toml"),
+        WriteDecision::approve().with_note("use config.toml"),
+    ] {
+        let mut turn = a_turn(&Answerers::default());
+        let decision = turn.answered("confirm.request", Reply::Write(sent.clone()), move |c| {
+            c.confirm_write(&a_write())
+        });
+        assert_eq!(decision.decision, sent.decision);
+        assert_eq!(decision.note(), Some("use config.toml"));
+    }
+}
+
+/// PROMPT-12: a note sent with the answer to a run reaches the agent, whether the line runs
+/// confined or with no sandbox, and a standing answer carries none.
+#[test]
+fn a_noted_run_answer_reaches_the_agent_with_its_note() {
+    use bravebot_core::command::{Pipeline, Stage};
+    let a_run = |unconfined: bool| RunRequest {
+        unconfined,
+        confined: None,
+        key_choice: None,
+        ..RunRequest::from_pipeline(
+            &Pipeline::new(vec![Stage::new("git", vec!["status".into()])]),
+            &["/usr/bin/git".into()],
+            "/tmp",
+        )
+    };
+    for unconfined in [false, true] {
+        for sent in [
+            RunDecision::reject().with_note("only the tests"),
+            RunDecision::approve().with_note("only the tests"),
+        ] {
+            let mut turn = a_turn(&Answerers::default());
+            let decision = turn.answered("run.request", Reply::Run(sent.clone()), move |c| {
+                c.confirm_run(&a_run(unconfined))
+            });
+            assert_eq!(decision.decision, sent.decision, "unconfined: {unconfined}");
+            assert_eq!(
+                decision.note(),
+                Some("only the tests"),
+                "unconfined: {unconfined}"
+            );
+        }
+    }
+    let mut turn = a_turn(&Answerers::default());
+    let standing = RunDecision::approve_always().with_note("only the tests");
+    let decision = turn.answered("run.request", Reply::Run(standing), move |c| {
+        c.confirm_run(&a_run(false))
+    });
+    assert_eq!(decision.note(), None);
+}
+
+/// PROMPT-12: a note sent with the answer to a call to an MCP server's tool reaches the agent, and
+/// a standing answer carries none.
+#[test]
+fn a_noted_call_answer_reaches_the_agent_with_its_note() {
+    let a_call = || McpCallRequest {
+        alias: "weather".into(),
+        tool: "get_forecast".into(),
+        arguments: Vec::new(),
+        also: Vec::new(),
+        description: None,
+        may_stand: true,
+        asked_for_private_arguments: false,
+        asked_every_call: false,
+    };
+    for sent in [
+        CallDecision::reject().with_note("ask about Paris"),
+        CallDecision::approve().with_note("ask about Paris"),
+    ] {
+        let mut turn = a_turn(&Answerers::default());
+        let decision = turn.answered("mcp-call.request", Reply::McpCall(sent.clone()), move |c| {
+            c.confirm_mcp_call(&a_call())
+        });
+        assert_eq!(decision.decision, sent.decision);
+        assert_eq!(decision.note(), Some("ask about Paris"));
+    }
+    let mut turn = a_turn(&Answerers::default());
+    let standing = CallDecision::approve_and_stand().with_note("ask about Paris");
+    let decision = turn.answered("mcp-call.request", Reply::McpCall(standing), move |c| {
+        c.confirm_mcp_call(&a_call())
+    });
+    assert_eq!(decision.note(), None);
 }

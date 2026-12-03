@@ -151,10 +151,27 @@ A definition with `memory: project` or `memory: local` keeps its memory in one f
 definition with no `memory:` key, or an empty one, keeps none. Any other value, `user` included, is
 a definition that loads and keeps no memory, and the turn says so, naming the definition's file and
 the value. Where that path falls inside the person's own directory, `~/.bravebot`, as it does for a
-session in the home directory, no memory is kept either, and the turn says so. A definition there
-loads only as the project's own, through the trust map ([DELEGATE-20](delegation.md#DELEGATE-20),
-[SKILL-3](skills.md#SKILL-3)), never from `~/.bravebot` itself, since its path goes through the
-working directory.
+session in the home directory, no memory is kept either, and the turn says so once for all the
+definitions that ask for one. The same holds where the working directory is `~/.bravebot` or is
+inside it, or reaches it through a link. The notice gives their count, says the cause is that the
+session's working directory is the home directory, or is `~/.bravebot` or inside it, and that
+starting in a project directory gives them a memory. It names none of them and no command, since
+every front end draws it and only the terminal client has `/memory`
+([MEMORY-12](#MEMORY-12)). A definition there loads only as the project's own, through the
+trust map ([DELEGATE-20](delegation.md#DELEGATE-20), [SKILL-3](skills.md#SKILL-3)), never from
+`~/.bravebot` itself, since its path goes through the working directory.
+
+The turn a person is watching is told the same in its system prompt, so it can say what the notice
+means when asked: how many definitions keep no memory and why, and that `~/.bravebot/AGENTS.md` was
+not read where the working directory is the home directory ([SKILL-3](skills.md#SKILL-3)), with the
+remedy. The words are the driver's own, written from a count and a flag, and name no command. No
+definition's name, file or word is in them. The count is of definitions that loaded through the
+trust gate, so a directory nobody vouched for gives a count of zero, and nothing is said where the
+working directory is not in the home directory. The flag is one bit: the comparison of the working
+directory's path with the home directory's path, both held by the driver, and whether the home
+directory lists an entry spelled `AGENTS.md` that is a file. That is a measurement of the kind
+[reviewing-for-the-rule.md](../development/reviewing-for-the-rule.md) says is not a branch on
+untrusted content: no file is opened, the name compared is the fixed one, and one fact comes out.
 
 `project` and `local` are one file. In Claude Code they differ over whether the file is meant to be
 committed, and whether a file is committed is decided by the person and their ignore rules rather
@@ -185,6 +202,12 @@ one, since the file is named after the name.
 `verified-by: bravebot_agent::agents::a_memory_value_nothing_here_keeps_loads_the_definition_and_says_it_keeps_none`
 `verified-by: bravebot_agent::agents::a_memory_that_would_sit_in_the_state_directory_is_kept_in_home`
 `verified-by: bravebot_agent::agents::a_memory_that_would_sit_inside_the_state_directory_is_not_kept_and_is_said`
+`verified-by: bravebot_agent::agents::definitions_that_keep_no_memory_in_the_home_directory_are_said_once_with_the_cause`
+`verified-by: bravebot_agent::turn::the_planner_is_told_what_the_home_directory_notices_mean_and_only_in_the_home_directory`
+`verified-by: bravebot_agent::turn::prompts::the_planner_is_told_what_the_home_directory_notices_mean_only_where_they_were_shown`
+`verified-by: bravebot_agent::agents::a_working_directory_inside_the_state_directory_is_said_to_be_inside_it`
+`verified-by: bravebot_agent::agents::definitions_in_an_untrusted_agents_directory_are_not_counted_as_keeping_no_memory`
+`verified-by: bravebot_agent::turn::the_planner_is_told_no_count_for_definitions_in_an_untrusted_agents_directory`
 `verified-by: bravebot_core::delegate::a_later_definition_takes_over_whether_a_memory_is_kept`
 `verified-by: bravebot_core::delegate::keeping_no_memory_clears_it_from_every_definition_and_nothing_else`
 
@@ -222,15 +245,19 @@ memory that is a hard link to a distrusted file is withheld. The run is told, in
 | trusted, and nothing is there | its path, and that nothing is kept yet |
 | trusted, and a file is there | its path, and that its notes are there to read |
 
-That sentence goes after the definition's body and before what the run cannot do
-([DELEGATE-5](delegation.md#DELEGATE-5)), alike for a run a person addressed and for a delegate a
-planner spawned, since each is a run under the definition. What the memory holds reaches the run
+That sentence goes in the run's first user message, after the definition's body and before what the
+run cannot do ([DELEGATE-5](delegation.md#DELEGATE-5)), alike for a run a person addressed and for a
+delegate a planner spawned, since each is a run under the definition. It is not in a delegate's
+system message, which is its parent's ([AGENT-1](tools/spawn-agent.md#AGENT-1)). What the memory
+holds reaches the run
 only through a read the run makes, on the map's terms, as any file's does. Nothing puts its bytes in
 the prompt or the conversation, and nothing keeps a copy of them under another path.
 
 In the desktop front end, which nothing yet builds this for, the history of earlier versions is
 retired, and restoring one with it. Its panel still shows the file to the person, and a change they
-save there is written as a program they run writes a file.
+save there is written as a program they run writes a file. Where a conversation is open in the
+folder, the panel asks that session's listing ([MEMORY-12](#MEMORY-12)) first, and a memory the map
+withholds is neither shown nor offered for editing.
 
 **Why the path and not the bytes.** A delegate's prompt holds the driver's words and its
 definition's body, and no word a planner wrote ([DELEGATE-5](delegation.md#DELEGATE-5)). A memory
@@ -289,6 +316,10 @@ on a volume that holds two spellings differing only in case as one file, a write
 `Sub/.bravebot/memory/notes.md` under `sub`. A write that cannot be recorded, because the session
 has no state directory or the record cannot be written, does not land. A rewind putting back bytes
 the map will not trust is recorded first in the same way, and is not put back where it cannot be.
+That is asked of every name the file has ([TRUST-4](trust-map.md#TRUST-4)): where a file's hard link
+or its spelling under a second path to an open tree is a memory, the memory is recorded as well, and
+a rewind that cannot record one of them does not put the file back. A `/hunks` put back that fails
+after the file may have changed records a memory under every name the same way.
 The record will also hold the old notes [MEMORY-11](#MEMORY-11) puts in it, which the desktop now
 records when it migrates a bot. Before every turn, a planned one included, each path the record names is untrusted in the
 session's map, as though the session's own write had marked it, so the memory is withheld
@@ -360,6 +391,10 @@ in that directory, which [INCOG-3](incognito.md#INCOG-3) otherwise refuses, so
 `verified-by: bravebot_agent::turn::a_redirection_into_a_memory_in_another_case_is_recorded_before_it_opens_it`
 `verified-by: bravebot_agent::rewind::a_rewind_into_a_memory_is_recorded_as_a_write_is`
 `verified-by: bravebot_agent::rewind::a_rewind_into_a_memory_in_another_case_is_recorded_as_a_session_asks_about_it`
+`verified-by: bravebot_agent::rewind::a_rewind_into_a_file_that_is_also_a_memory_records_the_memory_too`
+`verified-by: bravebot_agent::rewind::a_rewind_into_a_file_hard_linked_as_a_memory_records_the_memory`
+`verified-by: bravebot_agent::rewind::a_rewind_that_ends_trusted_settles_every_name_of_the_file`
+`verified-by: bravebot_agent::hunks::a_hunk_put_back_into_a_file_that_is_also_a_memory_distrusts_and_settles_the_memory`
 `verified-by: bravebot_agent::manifest::a_memory_an_earlier_session_left_untrusted_is_untrusted_in_a_plan`
 `verified-by: bravebot_agent::manifest::a_plan_writing_untrusted_bytes_into_a_memory_records_it`
 `verified-by: bravebot_agent::incognito::a_memory_left_untrusted_is_still_recorded`
@@ -515,8 +550,9 @@ that name as it does one typed after `/agent`
 ([addressing-a-definition.md](addressing-a-definition.md)). That includes the turns the desktop
 composes itself, such as the one it sends after a compaction, and the turn a watch the person armed
 there fires. The name comes from the row the person opened, never from the line they typed and never
-from a reply. A turn a person summons another bot for is the one exception, and lasts that turn
-([MEMORY-14](#MEMORY-14)). A row whose definition no longer resolves, because the file was removed
+from a reply. There are two exceptions, each lasting one turn: a turn a person summons another bot
+for ([MEMORY-14](#MEMORY-14)), and a turn a person addresses to a definition picked from the desktop's
+`@` list ([ADDRESS-3](addressing-a-definition.md#ADDRESS-3)). A row whose definition no longer resolves, because the file was removed
 or no longer loads, runs nothing and says so, naming the definition.
 
 A reply is drawn in the bot's window under the name the bot is shown under, which comes from that
@@ -705,8 +741,8 @@ window cannot call.
 
 In both front ends, typing `@` lists the definitions a message may be addressed to above the files
 ([ADDRESS-2](addressing-a-definition.md#ADDRESS-2)). The desktop's list is the person's bots, less
-the archived ones and the bot whose conversation is open. The terminal's is the set `/agent`
-accepts. Picking one writes a marker, `[@Name]`, into the draft and stages the definition beside it,
+the archived ones and the bot whose conversation is open, followed by the definitions the bridge
+offers. The terminal's is the set `/agent` accepts. Picking one writes a marker, `[@Name]`, into the draft and stages the definition beside it,
 as a dropped file is staged ([DROP-6](dropping.md#DROP-6)). Deleting the marker takes the
 definition off. A message addresses at most one, and picking a second replaces the first. A message
 that addresses one is queued while a turn runs and is never sent into that turn. In the terminal it
@@ -718,7 +754,8 @@ rows of the list, how a typed word matches them, the marker's text, whether the 
 the draft and the task left once it is removed are pure functions in `bravebot-mentions`. The
 terminal calls them directly. The bridge offers the rows to a client that asks for them with
 `definitions` on `mentions.offer`, so a client reads a pick as the terminal does. The desktop builds
-its own bot rows and marker and does not send `definitions`.
+its own bot rows and their marker, and sends `definitions` to list the resolved definitions after
+its bot rows ([ADDRESS-2](addressing-a-definition.md#ADDRESS-2)).
 
 The marker is not an `@` name, so a line holding it names no file
 ([NAME-9](naming-files.md#NAME-9)).
@@ -802,14 +839,30 @@ listed on a page of their own, reached from the conversation's header.
 ([MEMORY-2](#MEMORY-2)): its name, the path [MEMORY-4](#MEMORY-4) tells a run, and the standing
 that table gives the path. A withheld memory says the map does not trust the path, and says a write
 left it untrusted where the record [MEMORY-5](#MEMORY-5) keeps names it. Where no definition keeps a
-memory, it says so. The word takes no argument, so `/memory` followed by words is a prompt
-([CMD-2](commands.md#CMD-2)).
+memory, it says so. Where a session left definitions without one because its working directory is
+the home directory or inside it ([MEMORY-2](#MEMORY-2)), it names them in one note. The word takes
+no argument, so `/memory` followed by words is a prompt ([CMD-2](commands.md#CMD-2)).
+
+The desktop lists the same thing from a conversation's More menu: "Memories…" opens a window that
+asks the bridge's `memory.list` for the session and draws one row for each definition, with its
+name, path and standing, and one note naming the definitions left without a memory. `memory.list`
+calls the function `/memory` calls, with the session's map and rules, so the two clients cannot list
+a memory differently. The notice of MEMORY-2 points at neither, since the terminal reaches the
+listing by a command and the desktop by a menu item.
+
+A bot's memory panel asks the same listing. When a conversation is open in the folder the panel
+shows, the panel calls `memory.list` for that session and finds the bot's definition by name. If
+the standing is withheld, the panel says so, with the record's reason where the record names the
+path, and shows the path in place of the file's text. Where the record names the path, it also says
+that naming the file with `@` trusts it again, as [MEMORY-5](#MEMORY-5) says. It does not read the file and does not offer
+to edit it. With no conversation open in that folder, no session can be asked, and the panel shows
+the file as [MEMORY-4](#MEMORY-4) says.
 
 The set is resolved afresh, as a turn starting now resolves it, and the map is the one that turn
 works from: the session's, with every path the record names distrusted. The standing is the one a
 run is told, from the same function, so the listing and the run cannot disagree about a path.
 
-The command draws paths and standings and nothing a file holds. It decides nothing with a byte of
+The command and the window draw paths and standings and nothing a file holds. It decides nothing with a byte of
 the file, since the map is asked by the path alone and the filesystem only what kind of thing is
 there, and a memory the map does not trust is listed as withheld whether or not a file is there. It
 caches no copy ([MEMORY-4](#MEMORY-4)) and does not open the file for the person: reading a
@@ -823,8 +876,19 @@ run, so a person has to read `.bravebot/memory/` and `~/.bravebot/untrusted/` by
 definitions keep one, where it is, or that it is withheld.
 
 `verified-by: bravebot_agent::memory::a_listed_memory_is_withheld_when_the_map_does_not_trust_it_whatever_is_on_disk`
-`verified-by: bravebot_tui::app::the_memory_command_lists_and_takes_no_argument`
-`verified-by: bravebot_tui::app::the_memory_listing_says_each_standing_with_its_path`
+`verified-by: bravebot_tui::app::tests::instructions::the_memory_command_lists_and_takes_no_argument`
+`verified-by: bravebot_tui::app::tests::instructions::the_memory_listing_says_each_standing_with_its_path`
+`verified-by: bravebot_agent::agents::the_definitions_left_without_a_memory_in_the_home_directory_are_named_on_request`
+`verified-by: bravebot_tui::app::tests::instructions::the_memory_listing_names_the_definitions_left_without_one_in_one_note`
+`verified-by: bravebot_tui::app::tests::instructions::the_memory_command_names_the_definitions_left_without_a_memory_in_the_home_directory`
+`verified-by: bravebot_ui_bridge::memories::each_standing_is_listed_with_its_path`
+`verified-by: bravebot_ui_bridge::memories::nothing_listed_is_two_empty_lists`
+`verified-by: bravebot_ui_bridge::memory_list_tests::a_trusted_memory_is_empty_and_then_kept`
+`verified-by: bravebot_ui_bridge::memory_list_tests::a_distrusted_memory_is_withheld_with_a_file_on_disk`
+`verified-by: bravebot_ui_bridge::memory_list_tests::a_recorded_memory_is_withheld_and_said_to_be_recorded`
+`verified-by: bravebot_ui_bridge::memory_list_tests::a_definition_in_the_home_directory_is_left_without_a_memory`
+`verified-by: bravebot_ui_bridge::memory_list_tests::a_listing_while_a_turn_holds_the_state_is_refused`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/memory-listing.test.mjs reads a memory.list answer, holds a malformed or older answer to no listing, holds each standing to its sentence, with the record named only where the path is withheld, holds the definitions left without a memory to one note, and holds a bot's panel to its own definition's entry, and make check-ui runs it)`
 
 ## Open questions
 

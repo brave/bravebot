@@ -40,7 +40,7 @@ was, and the conversation budget stays where it was too.
 | | `maxRetries` | how many times a request is sent again after a failure worth another attempt, 2 where unstated, or 5 after a rate limit that named no wait (bravebot's own field) |
 | | `retryWindowMs` | how long after its first failure a request whose connection failed is still sent again, in milliseconds, 300000 where neither this nor `maxRetries` is stated (bravebot's own field) |
 | | `idleTimeoutMs` | how long a reply may go quiet before it is given up on, in milliseconds, 120000 where unstated (bravebot's own field) |
-| | `setCacheKey` | `true` to send a `prompt_cache_key` in each chat-completions request, the same value for every request of a session and another value in the next session, for a service that routes by it to serve a session's prompt cache. Off where unstated, since it lets the host tie a session's requests together (bravebot's own field) |
+| | `setCacheKey` | `true` to send a `prompt_cache_key` in each chat-completions request, the same value for every request of a session and another value in the next session, for a service that routes by it to serve a session's prompt cache. A request to `openrouter.ai` also carries the value as a top-level `session_id`, which OpenRouter groups a session's requests by. Off where unstated, since it lets the host tie a session's requests together (bravebot's own field) |
 | | `apiKey` | a token written into the file directly |
 | | `keyFile` | the absolute path of a file that holds the token and nothing else, as [The credential](#the-credential) says (bravebot's own field) |
 | | `headers` | extra request headers, keyed by header name |
@@ -269,6 +269,11 @@ Ollama wants no API key, so its block names none:
 }
 ```
 
+A model written `ollama/<name>` while no `provider` block is named `ollama` is refused before any
+request is sent, with a message naming the block to add. The same holds for the other ids bravebot
+recognises: `openrouter`, `openai`, `anthropic`, `lmstudio`, `llama-server`, `google-vertex`,
+`cloudflare-workers-ai`, `cloudflare-ai-gateway` and `amazon-bedrock`.
+
 `baseURL` is written down because `ollama` is not one of the names an endpoint is
 [compiled in](#where-the-requests-go) for. `npm` names Ollama's own SDK, so bravebot speaks Ollama's
 own API at `/api` rather than its OpenAI-compatible one, and each request asks for the model's context
@@ -399,7 +404,8 @@ not exist and a network that is not up yet cannot be told apart by the failure.
 
 A reply that stopped before it was finished, or that the service reported as failing part way
 through, is sent again twice, because each attempt is billed. A reply that is still arriving is
-given up on when nothing has come for two minutes. All three are figures you can change for one
+given up on when nothing has come for two minutes. A reply that goes quiet before any of its body has
+arrived is sent again as a failed connection is. All three are figures you can change for one
 gateway in its `options`:
 
 ```json

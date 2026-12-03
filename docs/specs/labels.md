@@ -19,10 +19,10 @@ guards:
       - crates/agent/src/manifest.rs: 4
       - crates/agent/src/mcp.rs: 2
       - crates/agent/src/skills.rs: 1
-      - crates/agent/src/tools.rs: 31
+      - crates/agent/src/tools.rs: 32
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/turn.rs: 1
-      - crates/agent/src/workspace.rs: 19
+      - crates/agent/src/workspace.rs: 20
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/workspace.rs: 47
       - crates/aichat/src/anthropic.rs: 6
@@ -53,9 +53,10 @@ guards:
       - crates/agent/src/mcp.rs: 4
       - crates/agent/src/processor.rs: 1
       - crates/agent/src/servers.rs: 1
-      - crates/agent/src/tools.rs: 31
+      - crates/agent/src/tools.rs: 30
       - crates/agent/src/tools/recall.rs: 1
       - crates/agent/src/tools/tests/arguments.rs: 1
+      - crates/agent/src/tools/tests/delegate_offers.rs: 1
       - crates/agent/src/tools/tests/editing.rs: 5
       - crates/agent/src/tools/tests/questions.rs: 1
       - crates/agent/src/tools/tests/scheduling.rs: 3
@@ -64,7 +65,7 @@ guards:
       - crates/agent/src/turn.rs: 6
       - crates/agent/src/vet.rs: 2
       - crates/agent/src/workspace.rs: 4
-      - crates/agent/tests/workspace.rs: 72
+      - crates/agent/tests/workspace.rs: 75
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
@@ -87,7 +88,7 @@ guards:
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
       - crates/agent/src/styles.rs: 1
-      - crates/agent/src/tools.rs: 16
+      - crates/agent/src/tools.rs: 17
       - crates/agent/src/tools/tests/activity.rs: 3
       - crates/agent/src/tools/tests/editing.rs: 9
       - crates/agent/src/tools/tests/todos.rs: 1
@@ -97,7 +98,8 @@ guards:
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/turn.rs: 2
-      - crates/agent/tests/workspace.rs: 312
+      - crates/agent/tests/trust_fold_volume.rs: 1
+      - crates/agent/tests/workspace.rs: 330
       - crates/core/src/policy.rs: 32
       - crates/core/src/value.rs: 3
       - crates/ui-bridge/tests/workspace.rs: 2
@@ -180,7 +182,7 @@ guards:
       - crates/core/src/policy.rs: 7
   - symbol: Policy::render_pair_in_place
     sites:
-      - crates/agent/src/tools.rs: 1
+      - crates/agent/src/tools.rs: 2
       - crates/core/src/policy.rs: 1
   - symbol: note_for
     sites:
@@ -188,7 +190,7 @@ guards:
   - symbol: Policy::label_model_output
     sites:
       - crates/agent/src/mcp.rs: 1
-      - crates/agent/src/tools.rs: 6
+      - crates/agent/src/tools.rs: 7
       - crates/agent/src/tools/recall.rs: 3
       - crates/core/src/policy.rs: 26
   - symbol: Policy::adopt_model_output
@@ -239,7 +241,7 @@ guards:
   - symbol: Policy::read_planner_argument
     sites:
       - crates/agent/src/mcp.rs: 1
-      - crates/agent/src/tools.rs: 18
+      - crates/agent/src/tools.rs: 19
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/tools/web_search.rs: 1
       - crates/agent/src/workspace.rs: 1
@@ -585,6 +587,19 @@ An argument naming something the driver minted is held the same way, since the p
 who picks which of those names a call is about. [routing.md](routing.md) is where that case is
 settled.
 
+The text of a call whose arguments do not parse ([TOOL-7](tools/tool-surface.md#TOOL-7)) is read
+through the same gate, and the error quotes a piece of it back to the planner only where the gate
+released it. The gate releases it only while the context has met nothing untrusted, which is the
+condition under which the row for what the planner wrote in [LABEL-8](#LABEL-8) gives it a trusted
+label. So the quote is trusted because of that row. The result that quotes it takes that row's label
+from the context, through `Policy::label_model_output`, so it is private where the context holds
+private content, and is not given the trusted public label of the rest of a refusal. The screen is
+told the error without the quote. From a context that has met untrusted content nothing is quoted.
+The name the call gave for its tool is what the planner wrote as well, and is not gated, so the
+error never repeats it: it names the tool by the schema or server tool offered under that name, and
+otherwise says "a tool call". The piece is cut at the parser's position and its control and
+invisible characters are written out; no effect depends on it.
+
 One exception is named, and it is narrow: within a manifest plan a person approved, the calls of an
 `apply` step whose tools the person marked plan-covered are selected by a processor that read
 untrusted content, among calls of the plan's tools, arguments and lists, each acceptable on its own,
@@ -604,6 +619,8 @@ within the caps the plan states ([manifest.md](manifest.md#MANIFEST-17)).
 `verified-by: bravebot_agent::tools::tests::arguments::a_job_name_is_read_from_a_trusted_context`
 `verified-by: bravebot_agent::tools::tests::arguments::a_job_name_is_refused_once_the_context_has_met_something_untrusted`
 `verified-by: bravebot_agent::tools::tests::arguments::a_skill_name_is_refused_once_the_context_has_met_something_untrusted`
+`verified-by: bravebot_agent::tools::tests::arguments::the_text_of_an_unparsed_call_is_not_repeated_once_the_context_has_met_something_untrusted`
+`verified-by: bravebot_agent::tools::tests::arguments::the_text_of_an_unparsed_call_keeps_the_label_of_the_context_that_wrote_it`
 `verified-by: bravebot_agent::tools::tests::references::a_context_that_has_met_something_untrusted_collects_nothing_from_the_planners_arguments`
 `verified-by: bravebot_agent::tools::tests::references::a_command_the_planner_wrote_names_the_items_it_works_on_even_where_the_call_then_fails`
 `verified-by: bravebot_agent::manifest_server_calls::a_step_whose_tools_are_all_marked_runs_on_the_plans_approval`
@@ -680,6 +697,11 @@ a better label than its inputs had: that is laundering, whichever crate it happe
 derived from untrusted input needs to be trusted for something to work, the
 design is wrong, not the label.
 
+A name added to a question the trust map is asked can only lower a label. `read_git` asks about a
+repository and the paths an answer showed under every name each has ([GIT-3](tools/read-git.md#GIT-3),
+[TRUST-4](trust-map.md#TRUST-4)), and `Policy::observe_repository_under_names` takes the meet of the
+answers, so the label is never better than the one for the name the planner typed.
+
 `verified-by: bravebot_core::value::relabel_may_degrade`
 `verified-by: bravebot_core::value::relabel_may_not_upgrade`
 `verified-by: bravebot_core::value::relabel_refuses_incomparable_labels`
@@ -687,6 +709,8 @@ design is wrong, not the label.
 `verified-by: bravebot_core::label::degradation_never_raises_integrity_or_lowers_confidentiality`
 `verified-by: bravebot_core::label::trusted_input_cannot_launder_untrusted`
 `verified-by: bravebot_core::label::top_of_taint_degrades_from_everything`
+`verified-by: bravebot_core::policy::a_repository_answer_is_asked_under_every_name_of_the_git_directory_and_each_path`
+`verified-by: bravebot_agent::workspace::a_commit_shown_through_a_link_is_untrusted_where_the_map_distrusts_the_file_it_lands_on`
 
 <a id="LABEL-8"></a>
 ### LABEL-8: a first label comes from provenance, and is not an upgrade
@@ -697,6 +721,14 @@ the table below. Each is the **first** label such a value ever receives, assigne
 the policy layer tracked.
 
 If you find yourself relabelling a value that already has a label, stop: that is LABEL-7.
+
+The first label of an answer of `read_git` comes from the trust map's answers for `.git` and the
+paths shown, under the names the file system gives each of them ([GIT-3](tools/read-git.md#GIT-3)).
+The path names an answer shows are read from the tree objects of a repository the map vouched for,
+and they choose which files are looked up. No byte of a blob or of a file's contents decides which
+names are asked or what the label is. That is sound because the lookups only add names to the
+questions the map is asked, and an added name can only lower the label, so a path name that adds a
+lookup cannot make an answer trusted that the name typed would not.
 
 The sentence holds for every model this program requests, and the program keeps it true by not
 requesting one it does not hold for. A model that searches the web before it replies, which OpenAI's
@@ -756,7 +788,7 @@ and the content has no say in it.
 | what a session fetched with a tool of what a person held out in the browser, a selection, a link or a tab | untrusted and private, as any part of a server's tool result is. Holding it out gives the bytes no label: they are the page's whichever hand selected them, a selection includes the text the page hides, and the extension that keeps them is not the driver ([BROWSER-39](browser.md#BROWSER-39)) | `verified-by: bravebot_agent::browser_group_servers::what_a_person_held_out_in_the_browser_is_a_reference_and_the_planner_never_holds_it` `verified-by: bravebot_agent::browser_group_servers::an_item_held_out_reaches_the_planner_only_when_a_person_has_read_it_and_every_call_after_is_put_to_the_person` |
 | a picture or a PDF `vet_content` let through | trusted and private, from `Policy::promote_vetted_picture`, on the endorsement that let it through, as promoted text is, and the slot keeps what it had; it goes to the planner in a message of its own rather than joining the user's, so it takes a label where a paste takes none | `verified-by: bravebot_core::policy::a_picture_is_promoted_once_by_any_endorsement_and_attached_as_itself` |
 | a picture pasted at the keyboard | none, because it joins the user's own message, which carries none either, so it is recorded instead | `verified-by: bravebot_core::policy::a_pasted_image_is_recorded_in_the_audit_trail` |
-| pasted text | none, for the same reason, but with the characters a terminal draws as nothing taken out first and counted on the screen ([PASTE-10](pasting.md#PASTE-10)): a character map that reads no meaning from the text and decides no effect | `verified-by: bravebot_tui::state::a_paste_loses_the_characters_a_terminal_draws_as_nothing_and_says_how_many` |
+| pasted text | none, for the same reason, but with the characters a terminal draws as nothing taken out first and counted on the screen ([PASTE-10](pasting.md#PASTE-10)): a character map that reads no meaning from the text and decides no effect | `verified-by: bravebot_tui::state::tests::a_paste_loses_the_characters_a_terminal_draws_as_nothing_and_says_how_many` |
 | a prompt typed while a turn is running | none, for the same reason, and recorded the same way | `verified-by: bravebot_core::policy::an_interjection_is_recorded_in_the_audit_trail` |
 | a line sent while a turn is running on an input channel the person vouched for with `--trust-input-lines` | none, for the reason a typed line gets none: the flag the person typed is the vouching, and the trail records it as that and not as typed ([CLI-36](cli.md#CLI-36)) | `verified-by: bravebot_core::policy::a_vouched_line_is_recorded_as_that_and_does_not_lower_the_context` `verified-by: bravebot_agent::turn::a_line_from_a_vouched_channel_is_recorded_as_vouched_for_and_not_as_typed` |
 | the words of an `answer` line to a question of one prompt, on an input channel the person vouched for with `--trust-input-lines` | trusted and private, as an answer a person typed is, because the flag the person typed is the vouching. The trail records it as words from a vouched channel and not as typed, and a position among the choices the planner offered is recorded as neither. A channel nobody vouched for has its words refused ([CLI-36](cli.md#CLI-36)) | `verified-by: bravebot_agent::tools::tests::questions::words_from_a_vouched_channel_are_recorded_as_that_and_a_position_is_not` `verified-by: bravebot_cli::running::words_are_refused_on_a_channel_nobody_vouched_for` |
@@ -865,14 +897,15 @@ arrives at all.
 
 ## Known costs
 
-- **Ten places do look at untrusted bytes in order to decide something.** Three are in the policy
+- **Eleven places do look at untrusted bytes in order to decide something.** Three are in the policy
   layer, the fourth is the search, which is in `bravebot-agent`, the fifth is the diagnostics
   sentence, the sixth is `read_git` and the seventh is the text-or-binary sniff and decoding of a
   read, which are in `bravebot-agent` too, the eighth is the choice of which parts of a tool
   result are taken, which is in `bravebot-mcp`, the ninth is the read of a processor's answer
   for one number or for an `apply` step's rows, and the numbering of the list those rows point
-  into, which are in `bravebot-choice`, and the tenth is the trigger listener's reading
-  of a request's framing and path, which is in `bravebot-cli`. The clauses above say
+  into, which are in `bravebot-choice`, the tenth is the trigger listener's reading
+  of a request's framing and path, which is in `bravebot-cli`, and the eleventh is the device
+  listener's reading of a connection before it is a device, which is in `bravebot-listener`. The clauses above say
   nothing may, so these are exceptions, and they are written down rather than left to be found.
 
   The first is splitting a processor's answer. A processor hands back a single piece of text that
@@ -1025,17 +1058,24 @@ arrives at all.
   that buys them is on this list:
 
   - **Set the result's line and byte counts.** Within the caps the search keeps, which are 200
-    matches, 1,000 context lines and 200 files in a tally, with a line cut at 500 bytes. The
+    matches, 1,000 context lines and 200 files in a tally, with a line cut at 500 bytes and the
+    lines of one result held to 20,000 characters. The
     planner is shown both numbers for any quarantined content ([LABEL-3](#LABEL-3)), and an attacker
     who owns a file already sets them for a read of it.
   - **Make the search report itself incomplete.** By filling the cap on matches, the cap on context
-    lines or the cap on files in a tally, or by making files slow enough to read that the time cap
+    lines, the cap on files in a tally or the 20,000 characters of a result, or by making files slow
+    enough to read that the time cap
     stops the walk before it reaches the rest. The planner is told the result is incomplete and,
-    where the cap on matches was the reason, is given the offset for the next page, which is the
-    offset it asked for plus the cap. Being given that offset also tells it which cap was reached.
-    That is the fact of being cut short, which cap did it, and a number made of the offset the
-    planner supplied and the cap. It can cost the planner searches, since each page reads the tree
-    again, and nothing else.
+    where the cap on matches or the size of the result was the reason, is given the offset for the
+    next page, which is the offset it asked for plus the number of matches that were returned.
+    Where the cap on matches was the reason that number is the cap, and where the size was it is how
+    many matched lines of the lengths the attacker chose fit in 20,000 characters, so the offset
+    also tells the planner roughly how long those lines were. Being given that offset also tells it
+    which cap was reached.
+    That is the fact of being cut short, which cap did it, the rough length of the lines that
+    matched, and a number made of the offset the
+    planner supplied and the number returned. It can cost the planner searches, since each page reads
+    the tree again, and nothing else.
   - **Tell the planner how many matches there are.** Only when the planner asks for a page past the
     last match, and then as one number, which the caps above do not bound.
   - **Choose which matches fall on which page, and make one of their own files contribute
@@ -1103,7 +1143,9 @@ arrives at all.
   a blob in it holds the bytes of the working-tree file it was committed from, which may be a path
   the map distrusts. A `search` tests each line of such a blob against the pattern, a `diff`
   compares both sides of it to decide the hunks and whether the two are too different to compare,
-  and `show` checks whether it is binary to choose between a description and its text. The
+  and `show` checks whether it is binary to choose between a description and its text, and counts
+  its lines to decide where a show from an `offset` or up to a `limit` stops, whether lines are
+  left after it, and whether the `offset` is past the file's end. The
   comparison is in `bravebot-agent`, which is the driver too ([LABEL-4](#LABEL-4)). Where every
   path an answer shows is vouched for, the bytes are trusted and the comparison is the case
   [LABEL-5](#LABEL-5) allows. The rest of this entry is about an answer that also shows a path
@@ -1116,21 +1158,27 @@ arrives at all.
   buys them is on this list:
 
   - **Set the answer's line and byte counts.** Within the caps `read_git` keeps: 2,000 lines, 2,000
-    characters a line and 1 MiB a blob, 4 MiB a side of a diff, and the count cap. The planner is shown both numbers for
+    characters a line, 20,000 bytes a page of a log with messages, 1 MiB a blob, 4 MiB a side of a
+    diff, and the count cap. The planner is shown both numbers for
     any quarantined content ([LABEL-3](#LABEL-3)), and an attacker who owns a file already sets
     them for a read of it.
   - **Make the answer report itself incomplete.** By filling a cap, or by making the walk run to
     its deadline, or a diff run to its bound of four million steps. The planner is told the answer
-    is incomplete and nothing else: the skip that lists the next page is printed inside the
-    quarantined body, so unlike the search's offset it does not reach the planner.
+    is incomplete and nothing else: the skip that lists the next page, the offset that prints the
+    next lines of a cut show of a file, and the line count a show from an offset past the file's
+    end gives, are each printed inside the quarantined body, so unlike the search's offset none of
+    them reaches the planner.
   - **Tell the planner by a count whether the pattern it chose matched.** The line count of a
     search over a single distrusted blob is one number the blob decided.
   - **Choose which matches or hunks fall on which page, and make one of their own files print
     nothing.** The first happens inside the body the planner cannot read. The second is a blob that
     is binary or past the size cap, which a search names or describes and does not print.
 
-  What is **not** on the list: the label, which depends only on the paths shown, each recorded
-  before its blob is read, any destination, any argument of a later call, and a line of the blob. The pattern, the path and the skip are the
+  What is **not** on the list: the label, which depends only on the paths shown and on `.git`, each
+  recorded before its blob is read and each asked under every name its file or directory has (the
+  names are the file system's, found from names and metadata and never from a blob's bytes,
+  [TRUST-4](trust-map.md#TRUST-4)), any destination, any argument of a later call, and a line of the
+  blob. The pattern, the path, the skip, the offset and the limit are the
   planner's own arguments and no byte of a blob reaches them. This entry cannot take the search's
   wording that the result is labelled "before any file is opened" or that which files the walk
   reaches is never decided by a byte of a file. `read_git` labels an answer after the walk has
@@ -1145,7 +1193,7 @@ arrives at all.
   that crate is the driver as well.
 
   The two claims the entry rests on, that only the counts and the incomplete notice follow what the
-  blob holds and that the skip stays in the body, are pinned under
+  blob holds and that the skip and a show's continuing offset stay in the body, are pinned under
   [GIT-14](tools/read-git.md#GIT-14).
 
 - **The seventh is the text-or-binary decision on a read of a file nobody vouched for.** For a path
@@ -1391,8 +1439,38 @@ arrives at all.
   by nothing here. A header, a path suffix or a byte of the body that selects a trigger, an event, a
   flag, a directory or a limit is a violation, and not one of these four.
 
+- **The eleventh is the device listener's reading of a connection that is not yet a device.** The
+  host started with `--listen` ([LISTEN](device-listener.md)) accepts a connection from a program
+  nobody vouched for and decides from what it sends whether to go on. The listener is in
+  `bravebot-listener`, which is not the driver, depends on no crate that opens a session, and holds
+  no `declassify`. Four of its decisions are taken from bytes the sender wrote.
+
+  - **The key.** `public_key_hash` in `crates/listener/src/identity.rs` reads the one position of
+    the certificate that holds the public key, and names no key for any shape but a P-256 key. The
+    hash it returns is looked up in the registry the person made, and the lookup decides whether the
+    connection goes on.
+  - **The first line.** A connection that is not a paired device may send one line, which
+    `first_line` and `begin_of` in `crates/listener/src/server.rs` read: at most 4,096 bytes within
+    the time of the handshake, as JSON with the method `pair.begin`, a `proof` of hexadecimal digits
+    and optionally a `label`. A line that is too long, late or of another shape ends the connection.
+    The label is carried to the person's screen escaped and is compared with nothing.
+  - **The proof and the code.** The proof is checked against a value the host computes from the
+    window's secret, the connection's TLS exporter value and the sender's key hash, and the code
+    typed on the host against one computed from the same inputs. Each check takes the same time
+    whatever the sender sent, and a mismatch closes the window.
+  - **The lines of a paired device.** A paired device is the person's own phone, and its lines are
+    read as a client's are, by method. A line the host can read as a request asks to read or to
+    control as the host's allowlist says for its method, and every other line asks to control.
+    That is the operation the gate is asked about. The service the host gives a device holds no way
+    to a session, a bridge or a tool, and answers a method with a fixed answer or a fixed refusal.
+
+  Nothing a device sends reaches a turn, a prompt or a tool, and no byte of it reaches the planner.
+  A branch in the listener on any other byte of a connection, or a service that gives a device a way
+  to a session without the host's scope check and its policy of what a device is sent
+  ([local-host.md](local-host.md)), is a violation and not one of these four.
+
 - **A bounded listing's counts of the files and the subdirectories left out of each directory it
-  cut are not one of the ten.** A listing with a depth takes at most 200 files and at most 200
+  cut are not one of the eleven.** A listing with a depth takes at most 200 files and at most 200
   subdirectories from any one directory ([LIST-5](tools/list-files.md#LIST-5)). The walk sorts a
   directory's files by name, drops each file the include pattern does not match or a permission
   rule covers, and keeps the first 200 of the rest, so which 200 are kept is decided by the name
@@ -1432,8 +1510,29 @@ arrives at all.
   any of these conditions. A name in that sentence, or a choice of which directory to cut or how to
   word the sentence made from a name, is a violation and not covered here.
 
+- **A listing's walk is stopped by a clock and skips a directory a pattern's prefix rules out, and
+  neither is one of the eleven.** `Workspace::list` gives the walk a deadline, `search.maxSeconds`
+  from the time of the call ([LIST-4](tools/list-files.md#LIST-4)). `walk_filtered` asks the clock
+  before each file and each subdirectory it takes, and stops when it has run out. That is a
+  comparison of the time with the deadline, which no name enters, and it decides where the walk
+  stops and never which names it keeps. The walk records only that it stopped, as one flag released
+  inside the existing release in `list_files` with the cap and the unreadable-directory flag, and the
+  flag reaches the planner as one fixed sentence with no name. A search's walk and a repository
+  map's have no clock. The walk also does not open a subdirectory when the pattern cannot match
+  beneath it ([LIST-3](tools/list-files.md#LIST-3)). `Wanted::could_hold_an_admitted_path` decides
+  that from the expanded pattern and the subdirectory's relative name, both readings, by
+  `glob::could_match_beneath`: it compares the pattern's segments with the directory's segments,
+  which are the two inputs `Wanted::admits` compares for a file. It runs after the permission rules
+  and after the 200-subdirectory count and the depth stop, so which directories a bounded walk
+  takes, names and leaves out is the same as with no pattern, and it skips only the descent. The
+  pattern is the planner's argument and a directory's name is a name the walk already compares in
+  `walk_filtered`, so the condition is on the include pattern and the name order of the
+  directory, which the sentence above already lists. No file's bytes are read, and a name in a
+  sentence, or a choice of what the walk keeps made from a name other than the pattern's comparison
+  with it, is a violation and not covered here.
+
 - **The reason a checkout's refused filesystem entry is named is chosen from the entry's spelling,
-  and is not one of the ten.** A `run` is not started while an entry of `sandbox.filesystem.denyRead`
+  and is not one of the eleven.** A `run` is not started while an entry of `sandbox.filesystem.denyRead`
   or `denyWrite` cannot be applied ([SANDBOX-25](sandboxing.md#SANDBOX-25)). Where the project or
   local settings file of a checkout wrote that entry, the sentence the planner reads names the list,
   one reason and the file, and not the spelling. The reason is one of five sentences the driver
@@ -1448,7 +1547,7 @@ arrives at all.
   What the planner can learn is which of those five the first refused entry hit: one of five, about
   2.3 bits, and for the last one that the wildcard's directory held more entries than a pattern may
   visit. This is a branch on bytes a checkout wrote whose result reaches the planner, and it is
-  recorded here for that reason. It is not counted among the ten because the same function, reading
+  recorded here for that reason. It is not counted among the eleven because the same function, reading
   the same text, already decided that the entry is refused and the stage not started, which the
   planner was already told, and because the sentence chosen carries no byte of the entry. The file
   that holds the entry is a checkout's file the person did not trust, and its author wrote the entry
@@ -1460,7 +1559,7 @@ arrives at all.
   purpose is a violation and not covered here.
 
 - **Whether a `run` line is refused for standing for too many names, or for reading too many
-  directories, is not one of the ten, and is one bit per call about a directory nobody vouched
+  directories, is not one of the eleven, and is one bit per call about a directory nobody vouched
   for.** [CMDLINE-4](tools/command-line.md#CMDLINE-4) bounds a word at 100 arguments and a walk at
   4,096 directories. The compile compares the number of names the patterns matched with the first,
   and the number of directories it read with the second, and a line past either is refused. The
@@ -1539,3 +1638,15 @@ arrives at all.
   names match a pattern it chose. The count is a number and the bound is fixed, so the comparison
   with 100 is the only decision the driver takes from it. Quoting the pattern passes it to the
   program unmatched and is not refused.
+
+- **The goal gate has a second consumer, the rubric judge of `skill eval`.** `turn::goal` is
+  called by the goal judge of a session and by `judge_rubrics` in `crates/cli/src/skill_eval.rs`
+  ([SKILLEVAL-7](skill-evals.md#SKILLEVAL-7)). Both read the judge's reply only as a `Verdict`
+  the gate released ([GOAL-5](goal.md#GOAL-5)). A run that read a file nobody vouched for gives
+  the judge a reference to it and not its bytes, the request has no tools, and where the exchange
+  had met untrusted content the verdict comes back quarantined and the rubric has no result. The
+  case file's rubric is read through its skill's trust. The driver branches on the `Verdict`
+  variants the gate released and on the `Rubric` enum built from them: it passes a rubric where at
+  least two of the three released verdicts are a pass, and it counts a rubric with a withheld
+  verdict apart from one with no verdict because the request was denied or failed. It reads the
+  text of neither.

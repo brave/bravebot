@@ -246,21 +246,46 @@ pub trait ExSink {
 }
 }
 
-// What a contract may say about a policy's release plan, which is fixed before any content is
-// seen: whether it names a slot, and whether it names a slot with a destination. Uninterpreted, and
-// `Policy::precommitted` and `Policy::precommitted_into` are assumed to answer them.
+// The note a person typed beside an answer, until `Policy::take_note` hands it on. `Policy` is
+// opaque to Verus, so this is uninterpreted, and `Policy::keep_note` is assumed to set it.
 #[cfg(verus_keep_ghost)]
 verus! {
-pub uninterp spec fn spec_precommitted<'sink, S: Sink>(
-    policy: Policy<'sink, S>,
-    slot: SlotId,
-) -> bool;
+pub uninterp spec fn spec_note<'sink, S: Sink>(policy: Policy<'sink, S>) -> Option<Labelled<String>>;
+}
 
-pub uninterp spec fn spec_precommitted_into<'sink, S: Sink>(
+// What a contract may say about a policy's release plan, which is fixed before any content is
+// seen. `Policy` is opaque to Verus, so which plan it holds is uninterpreted, and
+// `Policy::release_plan` is assumed to return it. Whether the plan names a slot, or a slot with a
+// destination, is proved of `ReleasePlan` itself.
+#[cfg(verus_keep_ghost)]
+verus! {
+pub uninterp spec fn spec_release_plan<'sink, S: Sink>(policy: Policy<'sink, S>) -> ReleasePlan;
+
+pub open spec fn spec_precommitted<'sink, S: Sink>(policy: Policy<'sink, S>, slot: SlotId) -> bool {
+    spec_release_plan(policy).spec_names(slot)
+}
+
+pub open spec fn spec_precommitted_into<'sink, S: Sink>(
     policy: Policy<'sink, S>,
     slot: SlotId,
     destination: Seq<char>,
-) -> bool;
+) -> bool {
+    spec_release_plan(policy).spec_names_into(slot, destination)
+}
+
+impl ReleasePlan {
+    /// The plan names `slot` as a source.
+    pub closed spec fn spec_names(self, slot: SlotId) -> bool {
+        exists|at: int| 0 <= at < self.sources@.len() && #[trigger] self.sources@[at] == slot
+    }
+
+    /// The plan names `slot` with exactly `destination`.
+    pub closed spec fn spec_names_into(self, slot: SlotId, destination: Seq<char>) -> bool {
+        exists|at: int|
+            0 <= at < self.into@.len() && #[trigger] self.into@[at].0 == slot && self.into@[at].1@
+                == destination
+    }
+}
 }
 
 // Whether a policy holds a single-use endorsement for a tool's field at an exact value, which only
@@ -351,8 +376,9 @@ pub struct ExDenial(Denial);
 /// SANDBOX-29).
 ///
 /// A fixed set of facts about the session, chosen by the driver where it refuses, so the trail can
-/// say which setting withheld a request that the planner is told no setting for. The one piece of
-/// text carried is a sandbox mode's own name.
+/// say which setting withheld a request that the planner is told no setting for, and one fact about
+/// the compiled line ([`RunRequestCause::EveryStageAssigned`]), which the planner is told. The one
+/// piece of text carried is a sandbox mode's own name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunRequestCause {
     /// The sandbox mode does not take the request, named by its own name.
@@ -370,9 +396,14 @@ pub enum RunRequestCause {
     Delegate,
     /// The session names no profile directory for a request to be recorded under.
     NoProfileDirectory,
-    /// No line has run with a sandbox and failed in this turn, and none was refused because its
-    /// program could not be confined, so there is no refusal for the request to follow.
+    /// No line has run in the foreground with a sandbox and failed in this turn, and none, in the
+    /// foreground or the background, was refused because its program could not be confined, so
+    /// there is no refusal for the request to follow. A line run in the background that fails
+    /// earns nothing.
     NoConfinedAttempt,
+    /// Every stage of the line has an assignment in front of its program, and such a stage is
+    /// given no requested name, so the request would add nothing.
+    EveryStageAssigned,
 }
 
 impl fmt::Display for RunRequestCause {
@@ -388,8 +419,12 @@ impl fmt::Display for RunRequestCause {
             Self::Delegate => f.write_str("a delegate may not ask"),
             Self::NoProfileDirectory => f.write_str("the session has no profile directory"),
             Self::NoConfinedAttempt => f.write_str(
-                "no line has run with a sandbox and failed, or been refused because it could \
-                     not be confined, this turn",
+                "no line has run in the foreground with a sandbox and failed, or been refused \
+                     because it could not be confined, this turn",
+            ),
+            Self::EveryStageAssigned => f.write_str(
+                "every stage of the line has an assignment in front of its program, and such a \
+                 stage is given no requested name",
             ),
         }
     }
@@ -588,11 +623,54 @@ impl Grants {
 }
 
 /// What a turn is allowed to release, fixed before any untrusted content is observed.
-#[derive(Debug, Default, Clone)]
+///
+/// Built only by [`ReleasePlan::allow`] and [`ReleasePlan::allow_into`], before a turn begins, and
+/// read by [`ReleasePlan::contains`] and [`ReleasePlan::allows_into`]. Nothing a turn does adds to
+/// it, so a slot content named cannot become releasable.
+#[derive(Debug, Default)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReleasePlan {
-    sources: BTreeSet<SlotId>,
+    sources: Vec<SlotId>,
     /// Slots a connector act may carry, each with the one destination it may go to.
-    into: BTreeSet<(SlotId, String)>,
+    into: Vec<(SlotId, String)>,
+}
+
+// Written out rather than derived, because Verus refuses a derived `Clone` on a type holding one
+// whose fields it does not read.
+impl Clone for ReleasePlan {
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn clone(&self) -> Self {
+        Self {
+            sources: self.sources.clone(),
+            into: self.into.clone(),
+        }
+    }
+}
+
+/// `lead` followed by `note`.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+fn joined(lead: &str, note: &str) -> String {
+    format!("{lead}{note}")
+}
+
+/// Whether two slot ids name the same slot.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (*a == *b),
+))]
+fn same_slot(a: &SlotId, b: &SlotId) -> bool {
+    a == b
+}
+
+/// Whether a destination is the one a plan named, byte for byte.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (a@ == b@),
+))]
+fn same_destination(a: &str, b: &str) -> bool {
+    a == b
 }
 
 impl ReleasePlan {
@@ -601,23 +679,73 @@ impl ReleasePlan {
     }
 
     /// Declare a slot releasable. Only slots listed here may be declassified.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn allow(mut self, slot: SlotId) -> Self {
-        self.sources.insert(slot);
+        if !self.sources.contains(&slot) {
+            self.sources.push(slot);
+        }
         self
-    }
-
-    pub fn contains(&self, slot: &SlotId) -> bool {
-        self.sources.contains(slot)
     }
 
     /// Declare a slot releasable to one connector destination, and to nowhere else.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn allow_into(mut self, slot: SlotId, destination: impl Into<String>) -> Self {
-        self.into.insert((slot, destination.into()));
+        let named = (slot, destination.into());
+        if !self.into.contains(&named) {
+            self.into.push(named);
+        }
         self
     }
+}
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl ReleasePlan {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == self.spec_names(*slot),
+    ))]
+    pub fn contains(&self, slot: &SlotId) -> bool {
+        let mut at = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                at <= self.sources.len(),
+                forall|before: int| 0 <= before < at ==> #[trigger] self.sources@[before] != *slot,
+            decreases self.sources.len() - at,
+        ))]
+        while at < self.sources.len() {
+            // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+            let named = same_slot(&self.sources[at], slot);
+            if named {
+                return true;
+            }
+            at += 1;
+        }
+        false
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == self.spec_names_into(*slot, destination@),
+    ))]
     fn allows_into(&self, slot: &SlotId, destination: &str) -> bool {
-        self.into.contains(&(slot.clone(), destination.to_string()))
+        let mut at = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                at <= self.into.len(),
+                forall|before: int| 0 <= before < at ==> !(#[trigger] self.into@[before].0 == *slot
+                    && self.into@[before].1@ == destination@),
+            decreases self.into.len() - at,
+        ))]
+        while at < self.into.len() {
+            let (named, to) = &self.into[at];
+            // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+            let to_here = same_slot(named, slot) && same_destination(to, destination);
+            if to_here {
+                return true;
+            }
+            at += 1;
+        }
+        false
     }
 }
 
@@ -655,6 +783,13 @@ pub enum Destination {
 pub enum AfterCeilingStop {
     /// Told the planner why and asked it once more.
     AskedAgain,
+    /// Told the planner why and asked it once more, that one request at the effort level `to` in
+    /// place of `from`, after a reply that thought until the ceiling. The words a level is sent
+    /// as, which a person chose off a list and are not content.
+    AskedAgainAtLowerEffort {
+        from: &'static str,
+        to: &'static str,
+    },
     /// Kept what the reply wrote as the turn's answer, which stops where the reply did.
     KeptTheText,
     /// Ended the turn on the stop, the reply having written nothing to keep.
@@ -1426,6 +1561,9 @@ pub struct Policy<'sink, S: Sink> {
     /// Whether nobody can be asked in this run, a one-shot command or a pipeline (CLI-1), so a
     /// refusal for a path outside the workspace names no directory to open and no file to drop.
     nobody_to_ask: bool,
+    /// Whether an offer to vouch that `read_file` makes can be answered in this run: somebody can
+    /// be asked, or the mode answers it unasked. Copied onto each reference made here.
+    vouch_answerable: bool,
     /// The names this run's definition, and every one above it, allowed it to start, where any
     /// named some (DELEGATE-30). The set a turn resolves is narrowed to these wherever it is
     /// installed, and a delegate it starts carries them on, so a child cannot start what the file
@@ -1602,6 +1740,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             reading_offered: true,
             reading_files_offered: true,
             nobody_to_ask: false,
+            vouch_answerable: true,
             spawns: None,
             write_limits: Vec::new(),
             spawned: 0,
@@ -1624,24 +1763,32 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         &self.routing
     }
 
-    /// Whether the release plan names `slot` as a source.
+    /// The release plan this turn began with.
     #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            *r == spec_release_plan(*self),
+    ))]
+    fn release_plan(&self) -> &ReleasePlan {
+        &self.release
+    }
+
+    /// Whether the release plan names `slot` as a source.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             r == spec_precommitted(*self, *slot),
     ))]
     fn precommitted(&self, slot: &SlotId) -> bool {
-        self.release.contains(slot)
+        self.release_plan().contains(slot)
     }
 
     /// Whether the release plan names `slot` with `destination`.
-    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             r == spec_precommitted_into(*self, *slot, destination@),
     ))]
     fn precommitted_into(&self, slot: &SlotId, destination: &str) -> bool {
-        self.release.allows_into(slot, destination)
+        self.release_plan().allows_into(slot, destination)
     }
 
     #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
@@ -2751,6 +2898,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             reading_offered: self.reading_offered,
             reading_files_offered: self.reading_files_offered,
             nobody_to_ask: self.nobody_to_ask,
+            vouch_answerable: self.vouch_answerable,
             spawns: self.spawns.clone(),
             write_limits: self.write_limits.clone(),
             spawned: self.spawned,
@@ -3558,6 +3706,21 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.nobody_to_ask
     }
 
+    /// Say that an offer to vouch that `read_file` makes cannot be answered in this run: nobody
+    /// can be asked and the mode does not answer it (CLI-1), so a reference made from here on does
+    /// not send the planner to it. Told by the turn when its list is settled, as
+    /// [`Policy::without_vetting`] is. [`Policy::nobody_to_ask`] is a separate fact: an unattended
+    /// run in bypass has nobody to ask and still has the offer answered, by the mode.
+    pub fn without_an_answer_to_a_vouch(&mut self) {
+        self.vouch_answerable = false;
+    }
+
+    /// Whether an offer to vouch that `read_file` makes can be answered in this run, which text
+    /// that sends the planner to that offer reads.
+    pub fn vouch_is_answerable(&self) -> bool {
+        self.vouch_answerable
+    }
+
     /// Whether a reference the run holds can be given to a processor: the run is offered
     /// `spawn_processor`. Text that tells the planner what to do with a reference reads this where
     /// it is written by hand.
@@ -3582,7 +3745,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     }
 
     /// A reference made now, marked as sending nobody to a tool the run is not offered:
-    /// `vet_content`, `spawn_processor`, `write_file` or `read_output`.
+    /// `vet_content`, `spawn_processor`, `write_file` or `read_output`, nor to an offer to vouch in
+    /// a run where nobody can answer it.
     fn made_here(&self, reference: crate::reference::Reference) -> crate::reference::Reference {
         let reference = if self.vetting_offered {
             reference
@@ -3604,10 +3768,15 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         } else {
             reference.without_reading()
         };
-        if self.reading_files_offered {
+        let reference = if self.reading_files_offered {
             reference
         } else {
             reference.without_read_file()
+        };
+        if self.vouch_answerable {
+            reference
+        } else {
+            reference.without_an_answer_to_a_vouch()
         }
     }
 
@@ -3873,32 +4042,94 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.integrity_beneath_in_force(path) == Some(Integrity::Trusted)
     }
 
+    /// [`Policy::trusts_beneath`] for a directory that has other names than `path` (TRUST-2,
+    /// TRUST-4): the map trusts everything beneath `path`, holds no distrust beneath any of
+    /// `other_names`, and `names_complete`. A name the map has no rule for says nothing, as for
+    /// [`Policy::measure_path_under_names`], so a vouch for the name typed is not taken back by a
+    /// name that landed outside every rule (TRUST-18). The answer under another name can lower the
+    /// answer and never raise it.
+    ///
+    /// `names_complete` is false where the lookup of the directory's other names could not finish,
+    /// which reads as not trusted, since a name that was not found may carry a distrust. The names
+    /// are the file system's answer about a path the planner typed and no file's contents reach
+    /// this.
+    pub fn trusts_beneath_under_names(
+        &self,
+        path: &str,
+        other_names: &[String],
+        names_complete: bool,
+    ) -> bool {
+        names_complete && self.trusts_beneath(path) && !self.a_subtree_is_distrusted(other_names)
+    }
+
+    /// Whether the map holds a distrust at or beneath any of `names`. A name no rule covers says
+    /// nothing, but a distrust recorded beneath it still counts.
+    fn a_subtree_is_distrusted(&self, names: &[String]) -> bool {
+        names.iter().any(|name| {
+            self.trust
+                .integrity_beneath_or(&self.keyed(name), Integrity::Trusted)
+                == Integrity::Untrusted
+        })
+    }
+
     /// Record an observation of a repository's history, labelled by the whole of `git_dir` and by
     /// each working-tree path the answer showed.
     ///
     /// An answer is a function of every object it followed, not only of the files one question
     /// opened, so `git_dir` is asked about as a subtree. A path it showed answers too, since a file
     /// the map distrusts in the working tree holds the same bytes as the blob that committed it.
+    ///
+    /// Asked under one name each. A caller whose repository or paths have other names uses
+    /// [`Policy::observe_repository_under_names`].
     pub fn observe_repository<'p>(
         &mut self,
         capability: Capability,
         git_dir: &str,
         shown: impl IntoIterator<Item = &'p str>,
     ) -> Gated<Label> {
+        self.observe_repository_under_names(
+            capability,
+            (git_dir, &[], true),
+            shown.into_iter().map(|path| (path, &[][..], true)),
+        )
+    }
+
+    /// [`Policy::observe_repository`] for a repository and working-tree paths that have other
+    /// names than the ones they were asked under (TRUST-2, TRUST-4).
+    ///
+    /// `git_dir` is the key of the repository's `.git`, the keys of its other names and whether the
+    /// lookup of them finished. Each shown item is a path, its other names and the same flag. The
+    /// answer is trusted only where `git_dir` is trusted as a subtree and holds no distrust beneath
+    /// any other name, and every shown path is trusted and none of its other names is distrusted.
+    /// A lookup that did not finish reads as untrusted. Only names are added, so the label can be
+    /// lower than [`Policy::observe_repository`] gives and never higher.
+    pub fn observe_repository_under_names<'p>(
+        &mut self,
+        capability: Capability,
+        git_dir: (&str, &[String], bool),
+        shown: impl IntoIterator<Item = (&'p str, &'p [String], bool)>,
+    ) -> Gated<Label> {
         let base = capability.output_label().ok_or_else(|| Denial {
             principle: Principle::Capability,
             message: format!("'{capability}' produces no observation to label"),
         })?;
 
+        let (git_dir, git_dir_names, git_dir_complete) = git_dir;
         let mut integrity = self
             .integrity_beneath_in_force(git_dir)
             .unwrap_or(Integrity::Untrusted);
+        if !git_dir_complete || self.a_subtree_is_distrusted(git_dir_names) {
+            integrity = Integrity::Untrusted;
+        }
         let mut visited = 0usize;
-        for path in shown {
+        for (path, other_names, names_complete) in shown {
             visited += 1;
-            let this = self
+            let mut this = self
                 .integrity_in_force(path)
                 .unwrap_or(Integrity::Untrusted);
+            if !names_complete || self.a_name_is_distrusted(other_names) {
+                this = Integrity::Untrusted;
+            }
             integrity = integrity.meet(this);
         }
 
@@ -4847,9 +5078,15 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             "no reasoning arrived"
         };
         let then = match then {
-            AfterCeilingStop::AskedAgain => "the planner was told why and asked again",
-            AfterCeilingStop::KeptTheText => "what it wrote is the answer, and the turn ends there",
-            AfterCeilingStop::Ended => "the turn ends on it, with nothing written",
+            AfterCeilingStop::AskedAgain => "the planner was told why and asked again".to_string(),
+            AfterCeilingStop::AskedAgainAtLowerEffort { from, to } => format!(
+                "the planner was told why and asked again at effort {to} in place of {from}, \
+                 for that one request"
+            ),
+            AfterCeilingStop::KeptTheText => {
+                "what it wrote is the answer, and the turn ends there".to_string()
+            }
+            AfterCeilingStop::Ended => "the turn ends on it, with nothing written".to_string(),
         };
         self.allow(
             "ceiling",
@@ -5201,6 +5438,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// Promoted exactly as the model's own choice of file already is, and for the same reasons:
     /// the read changes nothing and cannot leave the workspace. What comes back is `(T,pub)` and
     /// may be used as a read's path and nothing else.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
+    ))]
     pub fn promote_reference_for_read(
         &mut self,
         tool: &str,
@@ -5209,11 +5450,17 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         slots: &crate::slot::SlotStore,
     ) -> Gated<Labelled<String>> {
         let path = self.path_of_reference(tool, field, slot, slots)?;
+        self.allow_promoted_reference(tool, field, slot, &path);
+        Ok(Labelled::trusted(path))
+    }
+
+    /// The trail line for a reference promoted for a read.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    fn allow_promoted_reference(&mut self, tool: &str, field: &str, slot: &SlotId, path: &str) {
         self.allow(
             "promote",
             format!("{tool}.{field}: {slot} names {path}, for a non-destructive read"),
         );
-        Ok(Labelled::trusted(path))
     }
 
     /// The file a reference names, for a person to approve as a destination.
@@ -5250,6 +5497,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// Refuses a directory a listing stopped at for the same reason and one more: a write aimed at
     /// one would take the person's single-use endorsement for a file over a directory they own,
     /// and spend it on an effect that cannot succeed.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
     fn path_of_reference(
         &mut self,
         tool: &str,
@@ -6428,7 +6676,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 rounds,
                 "it was stopped before it answered".to_string(),
             ),
-            Finish::Failed { took, rounds, why } => {
+            Finish::Failed {
+                took, rounds, why, ..
+            } => {
                 let spent_up = match out_of_tokens {
                     Some((budget, _)) => format!(", having spent its token budget of {budget}"),
                     None => String::new(),
@@ -8934,6 +9184,11 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// `answered_by` is the name of the mode that answered, or `None` for a person. The rule
     /// written is the same either way. The trail credits the user with naming the file only for
     /// the second (TRACE-7).
+    ///
+    /// The count of `run` lines is compared only for a person's answer, as it is for a write
+    /// (TRUST-4): only a person read the preview, and a mode that vouches for a path does so
+    /// whatever the file holds, so a line a sibling delegate started meanwhile changes nothing it
+    /// answered about. The revision is compared for both.
     pub fn vouch_if_unchanged(
         &mut self,
         path: &str,
@@ -8941,7 +9196,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         answered_by: Option<&'static str>,
     ) -> bool {
         let vouched = self.capture_files(|policy, capture| {
-            if capture.stamp_of(path) != shown_at {
+            if !shown_at.still_holds(capture.stamp_of(path), answered_by.is_none()) {
                 return false;
             }
             match answered_by {
@@ -9556,7 +9811,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             held: containment == Containment::Held
                 && self.confined_lines_were_allowed(plan)
                 && (self.read_proven(plan).is_some() || !self.names_a_distrusted_path(plan)),
-            remembered: self.remembered.covers(plan),
+            remembered: self
+                .remembered
+                .covers_while(plan, self.context_label().is_public()),
         };
         let reason = run_reason(facts);
         if reason == RunReason::DirectoryTrust {
@@ -9921,13 +10178,41 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// taken replaces it rather than joining it.
     ///
     /// [PROMPT-12]: ../../../docs/specs/prompting.md
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures
+            spec_note(*final(self)) is Some,
+            crate::value::spec_label_of(&spec_note(*final(self))->Some_0)
+                == crate::spec::trusted_public(),
+    ))]
     pub fn record_note(&mut self, tool: &str, lead: &str, note: &str) {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
         let label = Label::new(Integrity::Trusted, Confidentiality::Public);
+        self.allow_note(tool, label, note);
+        let text = joined(lead, note);
+        self.keep_note(Labelled::new(text, label));
+    }
+
+    /// The trail line for a note a person typed.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures
+            spec_note(*final(self)) == spec_note(*old(self)),
+    ))]
+    fn allow_note(&mut self, tool: &str, label: Label, note: &str) {
         self.allow(
             "answer",
             format!("{tool}: the user added a note to their answer, recorded {label}: {note}"),
         );
-        self.told = Some(Labelled::new(format!("{lead}{note}"), label));
+    }
+
+    /// Keep `note` for [`Policy::take_note`], in place of any note kept before.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures
+            spec_note(*final(self)) == Some(note),
+    ))]
+    fn keep_note(&mut self, note: Labelled<String>) {
+        self.told = Some(note);
     }
 
     /// Record that a dropped picture was scaled down and re-encoded before it was carried
@@ -10487,14 +10772,31 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that a delegate named a tool its kind may not call and the call was refused at
+    /// dispatch, before anything ran and before anyone was asked.
+    ///
+    /// The refusal is answered before any other gate sees the call, for the reason
+    /// [`Policy::refuse_write_in_mode`] gives. `kind` is the delegate's kind, fixed by the driver.
+    /// The tool's name is the model's own text, so the reason holds fixed words and the kind only.
+    pub fn refuse_tool_outside_a_delegate(&mut self, kind: &str) {
+        let _ = self.deny(
+            "delegate_tools",
+            Principle::Capability,
+            format!(
+                "the {kind} delegate called a tool its kind may not call, so nothing ran and nobody was asked"
+            ),
+        );
+    }
+
     /// Record that a `run` call asked for reach past the session's profile and the session
     /// refused it (SANDBOX-26, SANDBOX-29).
     ///
     /// The planner is told one sentence that names no setting, so without this the trail holds
     /// nothing that says which setting withheld the request (TRACE-1), and the turn reads as clean.
     /// `argument` is the `run` argument, `unconfined` or `scopes`, and `causes` is every reason that
-    /// held, in the fixed order the caller lists them. Each is a fact about the session and none is
-    /// text a call or a tool produced (TRACE-2).
+    /// held, in the fixed order the caller lists them. Each is a fact about the session, or about the
+    /// compiled line where every stage has an assignment in front of it, and none is text a call or
+    /// a tool produced (TRACE-2).
     ///
     /// Returns the causes joined the same way the trail records them, so a caller can put the same
     /// words in the note the person watching is told, without a second place that spells a cause
@@ -10536,6 +10838,25 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// is fixed text and names nothing the call carried (TRACE-2).
     pub fn refuse_unapproved_write(&mut self, call: &str) {
         self.refuse_unapproved(call, "write", "nothing was written");
+    }
+
+    /// Record that a write was refused because the file may have been written, or a `run` line
+    /// started, after the write was prepared, so nothing was written (TRACE-1, TRUST-4).
+    ///
+    /// `person_asked` is whether a person was put the question in between. The two sentences differ
+    /// only there, so a write nobody was asked about is never recorded as a person's no or as an
+    /// answer a person gave. `call` is the tool, or a plan's step and its tool. The sentence is
+    /// fixed text and names nothing the call carried (TRACE-2).
+    pub fn refuse_stale_write(&mut self, call: &str, person_asked: bool) {
+        let asked = match person_asked {
+            true => "the file may have changed while a person was being asked",
+            false => "the file may have changed since the write was prepared and nobody was asked",
+        };
+        let _ = self.deny(
+            "stale_write",
+            Principle::Capability,
+            format!("{call}: {asked}, so nothing was written"),
+        );
     }
 
     /// Record that a fetch was put to the person and not approved, so nothing was fetched
@@ -16904,6 +17225,58 @@ five
         assert!(!policy.plan_needs_approval(&a_plan()));
     }
 
+    /// RUN-20: a scope's line that gives a label sends that name to the server, so a saved scope
+    /// answers it only while the planner's context is public. A line of the same scope that gives
+    /// no name answers in either context. The fault it rejects is a name slot that answers after
+    /// private content was shown, which would send what was read out with nobody asked.
+    #[test]
+    fn a_scope_line_that_names_a_label_is_answered_only_while_the_context_is_public() {
+        let line = |args: &[&str]| plan_of(vec![step_named("gh", args)]);
+        let listed = line(&["issue", "list", "--repo", "brave/bravebot"]);
+        let scope = crate::remembered::scopes::offered_for(&listed).unwrap();
+        let mut record = crate::remembered::Remembered::new();
+        record.record_scope(scope, "an-earlier-session");
+        let labelled = line(&[
+            "issue",
+            "list",
+            "--label",
+            "bug",
+            "--repo",
+            "brave/bravebot",
+        ]);
+        let closed = line(&[
+            "issue",
+            "list",
+            "--state",
+            "closed",
+            "--repo",
+            "brave/bravebot",
+        ]);
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        policy.recall(record.clone());
+        assert!(
+            !policy.plan_needs_approval(&labelled),
+            "a public context asked"
+        );
+        assert!(!policy.plan_needs_approval(&closed));
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .holding(Confidentiality::Private);
+        policy.recall(record);
+        assert!(
+            policy.plan_needs_approval(&labelled),
+            "a name went out unasked after private content was shown"
+        );
+        assert!(
+            !policy.plan_needs_approval(&closed),
+            "a line with no name was asked about in a private context"
+        );
+    }
+
     /// RUN-20: a scope remembered past the session stops the asking for each sub-command of its
     /// group on the same repository with another number, and for nothing near it.
     #[test]
@@ -22346,6 +22719,112 @@ five
         assert_eq!(label, Label::untrusted_private());
     }
 
+    /// TRUST-4. A repository and the paths an answer showed are asked about under their other
+    /// names as well, and the answer is trusted only where every name is. A name with no rule
+    /// says nothing, a distrust recorded beneath it counts, and a lookup that did not finish
+    /// reads as untrusted. With no other names it is `observe_repository`.
+    #[test]
+    fn a_repository_answer_is_asked_under_every_name_of_the_git_directory_and_each_path() {
+        let mut store = TrustStore::new("/work");
+        store.trust(".");
+        store.distrust("real/vendor");
+        store.distrust("other/.git/objects");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing_with("task", "edit"),
+            ReleasePlan::new(),
+            all_capabilities(),
+            &mut sink,
+        )
+        .unwrap()
+        .with_trust(store);
+        let none: &[String] = &[];
+        let real_vendor = ["real/vendor/b.js".to_string()];
+        let outside = ["/elsewhere/a.rs".to_string()];
+        let other_git = ["other/.git".to_string()];
+        let mut observe = |git: (&str, &[String], bool), shown: Vec<(&str, &[String], bool)>| {
+            policy
+                .observe_repository_under_names(Capability::FileRead, git, shown)
+                .unwrap()
+        };
+
+        assert_eq!(
+            observe(("link/.git", none, true), vec![("link/a.rs", none, true)]),
+            Label::trusted_private(),
+            "control: no name is distrusted"
+        );
+        assert_eq!(
+            observe(
+                ("link/.git", none, true),
+                vec![("link/vendor/b.js", &real_vendor, true)]
+            ),
+            Label::untrusted_private(),
+            "a shown path whose other name is distrusted"
+        );
+        assert_eq!(
+            observe(("link/.git", &other_git, true), vec![]),
+            Label::untrusted_private(),
+            "a distrust beneath another name of .git, which no shown path reaches"
+        );
+        assert_eq!(
+            observe(
+                ("link/.git", none, true),
+                vec![("link/a.rs", &outside, true)]
+            ),
+            Label::trusted_private(),
+            "a name no rule covers says nothing"
+        );
+        assert_eq!(
+            observe(("link/.git", none, false), vec![]),
+            Label::untrusted_private(),
+            "a lookup of the names of .git that did not finish"
+        );
+        assert_eq!(
+            observe(("link/.git", none, true), vec![("link/a.rs", none, false)]),
+            Label::untrusted_private(),
+            "a lookup of the names of a shown path that did not finish"
+        );
+    }
+
+    /// TRUST-4. A directory is trusted beneath only where the map says so under the name typed
+    /// and under each other name, and a lookup that did not finish is not trusted.
+    #[test]
+    fn a_subtree_is_trusted_beneath_only_under_every_name() {
+        let mut store = TrustStore::new("/work");
+        store.trust(".");
+        store.distrust("real/.git/objects");
+        let mut sink = RecordingSink::new();
+        let policy = Policy::begin(
+            routing_with("task", "edit"),
+            ReleasePlan::new(),
+            all_capabilities(),
+            &mut sink,
+        )
+        .unwrap()
+        .with_trust(store);
+        let none: &[String] = &[];
+        let real = ["real/.git".to_string()];
+        let nowhere = ["/elsewhere/.git".to_string()];
+
+        assert!(policy.trusts_beneath_under_names("link/.git", none, true));
+        assert!(
+            !policy.trusts_beneath_under_names("link/.git", &real, true),
+            "a distrust beneath another name"
+        );
+        assert!(
+            policy.trusts_beneath_under_names("link/.git", &nowhere, true),
+            "a name no rule covers says nothing"
+        );
+        assert!(
+            !policy.trusts_beneath_under_names("link/.git", none, false),
+            "a lookup that did not finish"
+        );
+        assert!(
+            !policy.trusts_beneath_under_names("real/.git", none, true),
+            "the name typed is still asked"
+        );
+    }
+
     /// LSP-3, the half that makes the tool useful. A language server's answer about a file nobody
     /// vouched for is labelled untrusted like any other observation of it, and that label is what
     /// governs the *text*. The location is structure and is reported anyway, which is the clause's
@@ -25572,6 +26051,7 @@ five
                     took,
                     rounds: 9,
                     why: "unavailable",
+                    cause: None,
                 },
             );
             let said: Vec<String> = sink
@@ -26154,8 +26634,8 @@ five
         #[test]
         fn a_refused_run_request_names_its_argument_and_every_cause_that_held() {
             use super::RunRequestCause::{
-                Delegate, ManagedClosedNetwork, NoConfinement, NoPlatformSandbox,
-                NoProfileDirectory, SandboxMode, UntrustedWorkspace,
+                Delegate, EveryStageAssigned, ManagedClosedNetwork, NoConfinement,
+                NoPlatformSandbox, NoProfileDirectory, SandboxMode, UntrustedWorkspace,
             };
             let mut sink = RecordingSink::new();
             let mut turn = open_policy(&mut sink);
@@ -26171,6 +26651,7 @@ five
             turn.refuse_run_request("scopes", &[NoConfinement]);
             turn.refuse_run_request("scopes", &[NoProfileDirectory]);
             turn.refuse_run_request("scopes", &[NoPlatformSandbox]);
+            turn.refuse_run_request("scopes", &[EveryStageAssigned]);
             assert!(!turn.finish(), "a turn that refused a request ended clean");
             let refused: Vec<(&str, Principle, &str)> = sink
                 .events()
@@ -26212,6 +26693,13 @@ five
                         Principle::Confinement,
                         "run.scopes: the request was refused and the line did not run: this \
                          platform has no sandbox to confine runs with"
+                    ),
+                    (
+                        "sandbox",
+                        Principle::Confinement,
+                        "run.scopes: the request was refused and the line did not run: every \
+                         stage of the line has an assignment in front of its program, and such a \
+                         stage is given no requested name"
                     ),
                 ]
             );
@@ -26263,6 +26751,48 @@ five
                         "approval",
                         Principle::Capability,
                         "step 2: write_file: the write was not approved, so nothing was written"
+                    ),
+                ]
+            );
+        }
+
+        /// TRACE-1, TRUST-4: a write refused because the file may have changed since it was
+        /// prepared is a refusal under `stale_write`, in fixed words that say whether a person was
+        /// asked, and the turn does not end as clean. The regression it rejects is a stale refusal
+        /// that leaves no entry, and one that says a person was asked of a write nobody was asked
+        /// about.
+        #[test]
+        fn a_write_refused_as_stale_is_a_refusal_that_says_whether_a_person_was_asked() {
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink);
+            turn.refuse_stale_write("write_file", false);
+            turn.refuse_stale_write("step 2: write_file", true);
+            assert!(!turn.finish(), "a turn with a stale write ended clean");
+            let refused: Vec<(&str, Principle, &str)> = sink
+                .events()
+                .iter()
+                .filter_map(|event| match event {
+                    Event::GateBlocked {
+                        gate,
+                        reason,
+                        principle,
+                        ..
+                    } => Some((*gate, *principle, reason.as_str())),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                refused,
+                [
+                    (
+                        "stale_write",
+                        Principle::Capability,
+                        "write_file: the file may have changed since the write was prepared and nobody was asked, so nothing was written"
+                    ),
+                    (
+                        "stale_write",
+                        Principle::Capability,
+                        "step 2: write_file: the file may have changed while a person was being asked, so nothing was written"
                     ),
                 ]
             );
@@ -26484,6 +27014,20 @@ five
                     took,
                     rounds: 37,
                     why: "unavailable",
+                    cause: None,
+                },
+            );
+            // Which part of the request a transport failure ended is told to the planner and the
+            // person, and the trail keeps the category alone.
+            turn.record_delegate_end_within(
+                id,
+                120,
+                None,
+                Finish::Failed {
+                    took,
+                    rounds: 37,
+                    why: "transport",
+                    cause: Some("idle-gap"),
                 },
             );
             turn.record_delegate_end_within(id, 120, None, Finish::Lost);
@@ -26508,6 +27052,7 @@ five
                     "d1: ended after 1563.0s and 12 of 120 rounds: it was stopped before it \
                      answered",
                     "d1: ended after 1563.0s and 37 of 120 rounds: it did not finish (unavailable)",
+                    "d1: ended after 1563.0s and 37 of 120 rounds: it did not finish (transport)",
                     "d1: ended without handing anything back, so how long it ran and how many of \
                      its 120 rounds it made are not known",
                 ]
@@ -27321,6 +27866,35 @@ five
             assert!(
                 trail.contains("changed while the question was being answered"),
                 "nothing says why a file the person trusted came back quarantined: {trail}"
+            );
+        }
+
+        /// A `run` line that starts while the mode's answer is being given does not void it: nobody
+        /// was shown a preview, so the line cannot have made one untrue, and the rule the mode
+        /// writes is the same whatever the file holds. The trail credits the mode. Rejects comparing
+        /// the whole stamp for a mode's answer, which refuses a vouch under bypass because a
+        /// sibling delegate started a line.
+        #[test]
+        fn a_vouch_a_mode_answered_is_spent_after_a_program_started_beside_it() {
+            let mut sink = RecordingSink::new();
+            let (spent, trusted) = {
+                let mut policy = open_policy(&mut sink);
+                let shown_at = policy.capture_files(|_, capture| capture.stamp_of("vendor/lib.js"));
+                policy.file_authority().note_program_started();
+                (
+                    policy.vouch_if_unchanged("vendor/lib.js", shown_at, Some("bypass")),
+                    policy.trust().is_trusted("vendor/lib.js"),
+                )
+            };
+            assert!(
+                spent,
+                "a mode's answer was voided by a line started beside it"
+            );
+            assert!(trusted, "the mode's vouch was not written");
+            let trail = format!("{:?}", sink.events());
+            assert!(
+                trail.contains("bypass mode answered the offer to vouch"),
+                "the mode was not credited: {trail}"
             );
         }
     }

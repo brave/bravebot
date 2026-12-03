@@ -1,9 +1,11 @@
 import { Watches } from './Watches'
+import { LoopStatus } from './LoopStatus'
 import type { Enhancement } from '../enhancing'
 import type { Handoff } from '../handoff'
 import type { FileAttachment } from '../../shared/files'
 import { Permissions } from './Permissions'
-import { Fragment, memo, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
+import { Memories } from './Memories'
+import { createContext, Fragment, memo, useContext, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { useEvent } from '../hooks'
 import { IconButton } from './IconButton'
 import { DroppedChip } from './DroppedChip'
@@ -44,11 +46,13 @@ import { Alert, Button, Collapse, Icon, Input, Label, ProgressRing, type IconNam
 import { middleTruncate } from '../truncate'
 import { reconnectingWords, type RetryDue } from '../retry'
 import { pointForPrompt, undoRow } from '../rewind'
-import { Answers, Approve } from './Approval'
+import { Answers, Approve, useNote, type NoteOptions } from './Approval'
 import { showToast } from '../toasts'
-import { EMPTY_STAGING, named, pasteText, stageDrop, stagePaste, stageSummon, stageText, withoutMarker, type Staging, type SummonedBot } from '../staging'
+import { EMPTY_STAGING, named, pasteText, stageDefinition, stageDrop, stagePaste, stageSummon, stageText, withoutMarker, type AddressedDefinition, type Staging, type SummonedBot } from '../staging'
+import type { Taken } from '../../shared/mentions'
 import { placeCards, summonedIn, summonMarker, type Placement, type Summon } from '../../shared/summons'
 import type { Drop } from '../../shared/drops'
+import { GOAL_COMMANDS, type GoalTone } from '../../shared/goal'
 import type { Paste, PastedText } from '../../shared/pastes'
 import { PastedTextPreview } from './PastedTextPreview'
 
@@ -64,6 +68,8 @@ interface Live {
   /** When a failed request waiting to be sent again will be, while the phase is `reconnecting` (VIEW-43). */
   retry?: RetryDue | null
   checking: Checking | null
+  /** Whether the running work is a check of the goal rather than a turn (GOAL-3). */
+  goalChecking?: boolean
   hook: Hook | null
   composing: string | null
   thinking: string
@@ -94,6 +100,8 @@ interface Live {
   handoff?: Handoff | null
   /** The chat this one was handed off from (SESSION-34). */
   handedOffFrom?: { id: string; title: string } | null
+  /** What a resumed session left open (OPEN-6). */
+  openLoops?: string | null
 }
 
 /**
@@ -107,6 +115,8 @@ export type Answer = (
   request: number,
   approve: boolean,
   remember?: boolean,
+  /** Words sent with a plain yes or no to a write, a run or a call (PROMPT-12). */
+  note?: string,
 ) => void
 
 /** How a series of answers travels back up. */
@@ -397,6 +407,7 @@ export function Transcript({
   const scrollSave = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [watches, setWatches] = useState(false)
   const [permissions, setPermissions] = useState(false)
+  const [memories, setMemories] = useState(false)
   const [previewPath, setPreviewPath] = useState<string | null>(null)
   const [peeking, setPeeking] = useState<PastedText | null>(null)
   useEffect(() => {
@@ -414,8 +425,14 @@ export function Transcript({
     setSearching(false)
     document.querySelector<HTMLElement>('.transcript-head .find-open')?.focus()
   }
+  // While a question waits, every scroll the window starts is instant. An animated scroll carries
+  // every row of a card across the window, and the card would count each one as read (PROMPT-4).
+  // `instant` and not `auto`, so a `scroll-behavior` set on `.entries` cannot animate it. A ref, so
+  // the handlers registered once read the question waiting now.
+  const waiting = useRef(pending)
+  waiting.current = pending
   const jump = (element: HTMLElement | null) => element?.scrollIntoView({ block: 'nearest',
-    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    behavior: waiting.current ? 'instant' : window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   const latest = () => { following.current = true; setUnseen(false); jump(bottom.current) }
   useEffect(() => { void window.bravebot.readRecents().then(setRecents).catch(() => {}) }, [live?.handle])
   useLayoutEffect(() => {
@@ -594,10 +611,14 @@ export function Transcript({
     return true
   })
   /** Stage a bot picked from the `@` list to answer this message (MEMORY-14). */
-  const summon = useEvent((picked: SummonedBot, word: string | null) => {
+  const summon = useEvent((picked: SummonedBot, taken: Taken) => {
     if (!live) return
-    const next = stageSummon(live.staging ?? EMPTY_STAGING, picked, draft, word)
-    if (next) restage(live.handle, next)
+    restage(live.handle, stageSummon(live.staging ?? EMPTY_STAGING, picked, taken))
+  })
+  /** Stage a definition picked from the `@` list to answer this message alone (ADDRESS-2). */
+  const address = useEvent((picked: AddressedDefinition, taken: Taken) => {
+    if (!live) return
+    restage(live.handle, stageDefinition(live.staging ?? EMPTY_STAGING, picked, taken))
   })
   // The bots a message here may summon: every one in use but the one whose conversation this is.
   const summonable = useMemo(() => bots
@@ -616,13 +637,19 @@ export function Transcript({
     [summons, live?.summary.directory, live?.summary.id])
   const entries = useMemo(() => live ? t.summonedAt(live.entries, recorded) : NO_ENTRIES, [live?.entries, recorded])
   // The face over the working row is the bot answering the turn that runs: the one summoned for
-  // its prompt where there is one.
+  // its prompt where there is one. A turn addressed to a definition is not the bot's, and a
+  // definition has no face, so its working row has none.
   const answering = useMemo(() => {
     const slug = live?.running ? t.summonedFor(entries) : undefined
+    if (slug === undefined && live?.running && t.addressedFor(entries) !== undefined) return null
     return slug ? faces.get(slug) ?? null : bot
   }, [live?.running, entries, faces, bot])
   // A plan card waiting for its answer, during which the working row is not shown.
   const awaitingPlan = useMemo(() => entries.some((entry) => entry.kind === 'manifest' && entry.decision === null), [entries])
+  // Made again only when the session or whether it is busy changes, so the memoised composer is
+  // not drawn again for it. A line `/after` holds waits for a running turn and for queued lines.
+  const loopsBusy = Boolean(live?.running) || queued.length > 0
+  const loopRow = useMemo(() => live ? <LoopStatus session={live.handle} busy={loopsBusy} /> : null, [live?.handle, loopsBusy])
   // Entered and left once per element crossed, so counted rather than toggled.
   const dragDepth = useRef(0)
   const [dragging, setDragging] = useState(false)
@@ -753,6 +780,9 @@ export function Transcript({
           <IconMenu icon="more-vertical" label="More" tooltip={false} className="conversation-more" data-test="conversation-more">
             <leo-menu-item onClick={() => afterMenu(() => setPermissions(true))}>
               <span className="menu-icon-row"><Icon name="shield-done" />Permissions…</span>
+            </leo-menu-item>
+            <leo-menu-item data-test="memories-open" onClick={() => afterMenu(() => setMemories(true))}>
+              <span className="menu-icon-row"><Icon name="file-text" />Memories…</span>
             </leo-menu-item>
             <leo-menu-item onClick={() => afterMenu(() => setWatches(true))}>
               <span className="menu-icon-row"><Icon name="eye-on" />File watches…</span>
@@ -913,6 +943,7 @@ export function Transcript({
         <SessionNotices
           forkedFrom={live.forkedFrom}
           handedOffFrom={live.handedOffFrom ?? null}
+          openLoops={live.openLoops ?? null}
           kept={live.trustRemembered ?? null}
           vetting={live.autoVetting === true}
           rules={live.rules ?? null}
@@ -946,8 +977,9 @@ export function Transcript({
           <WorkingRow
             key={live.handle}
             bot={answering}
-            word={(now) => workingWord(live.phase, live.checking, live.composing, live.hook, live.retry ?? null, now)}
-            tokens={live.tokens}
+            // A goal's check has its own word, and writes no reply, so it shows no token count.
+            word={live.goalChecking ? () => GOAL_CHECK_WORD : (now) => workingWord(live.phase, live.checking, live.composing, live.hook, live.retry ?? null, now)}
+            tokens={live.goalChecking ? 0 : live.tokens}
             turn={Object.values(live.turns).filter((turn) => turn.status === 'running').at(-1)?.turn ?? null}
             onAudit={onAudit}
             thinking={live.thinking}
@@ -1021,6 +1053,7 @@ export function Transcript({
           onPasteText={pastedText}
           summonable={summonable}
           onSummon={summon}
+          onAddress={address}
           onPreview={preview}
           onPeek={peek}
           queued={queued}
@@ -1034,6 +1067,7 @@ export function Transcript({
           onCheckBackend={checkBackend}
           onDiagnostics={diagnostics}
           notice={notice}
+          loops={loopRow}
           footer={footer}
         />
       </div>
@@ -1042,6 +1076,7 @@ export function Transcript({
       <div className="composer-spacer" aria-hidden="true" />
       {watches && <Watches session={live.handle} onClose={() => setWatches(false)} />}
       {permissions && <Permissions session={live.handle} onClose={() => setPermissions(false)} onRemembered={(kept) => onTrustRemembered(live.handle, kept)} />}
+      {memories && <Memories session={live.handle} onClose={() => setMemories(false)} />}
       {previewPath && <FilePreview session={live.handle} path={previewPath} onClose={() => setPreviewPath(null)} />}
       {peeking && <PastedTextPreview pasted={peeking} onClose={() => setPeeking(null)} />}
     </main>
@@ -1110,6 +1145,40 @@ function ExportMenu({
       ))}
     </IconMenu>
   )
+}
+
+/** The working row's word while the goal is out to the judge. */
+export const GOAL_CHECK_WORD = 'Checking whether the goal is met'
+
+/** The mark of each kind of goal notice (`GoalTone`). */
+export const GOAL_ICONS: Record<GoalTone, IconName> = {
+  plain: 'flag',
+  met: 'check-circle-filled',
+  warning: 'warning-triangle-outline',
+  paused: 'pause-circle',
+  refused: 'warning-triangle-outline',
+}
+
+/**
+ * A goal sentence with each whole command it names drawn as one code span, every time it appears.
+ * The commands are a fixed list, found where they stand, as `FailureSentence` finds its one.
+ */
+export function GoalSentence({ text }: { text: string }): React.JSX.Element {
+  const parts: React.ReactNode[] = []
+  let at = 0
+  while (at < text.length) {
+    let next = -1
+    let found = ''
+    for (const command of GOAL_COMMANDS) {
+      const index = text.indexOf(command, at)
+      if (index >= 0 && (next < 0 || index < next)) { next = index; found = command }
+    }
+    if (next < 0) break
+    parts.push(text.slice(at, next), <code key={next}>{found}</code>)
+    at = next + found.length
+  }
+  parts.push(text.slice(at))
+  return <>{parts}</>
 }
 
 function phaseWord(phase: Waiting): string {
@@ -1291,6 +1360,7 @@ const EntryList = memo(function EntryList({
   const undoing = useMemo(() => undoRow(entries, rewind), [entries, rewind])
   const undo = useMemo(() => rewind[0] && { running, onUndo: () => onRewind(rewind[0]!.steps) }, [rewind, running, onRewind])
   const answeredBy = useMemo(() => t.summonedReplies(entries), [entries])
+  const addressedBy = useMemo(() => t.addressedReplies(entries), [entries])
   // The open-loops line a reply or error card ended its turn with, by that card's id. Drawn
   // between the card and its footer so the footer stays the turn's last row (OPEN-3).
   const loopsAfter = useMemo(() => {
@@ -1307,6 +1377,7 @@ const EntryList = memo(function EntryList({
       const id = run.kind === 'run' ? run.id : run.entry.id
       const placed = cards?.before.get(id)
       const summoner = run.kind === 'one' ? answeredBy.get(run.entry.id) : undefined
+      const addressee = run.kind === 'one' && summoner === undefined ? addressedBy.get(run.entry.id) : undefined
       if (drawnUnder.has(id)) return null
       const loops = run.kind === 'one' ? loopsAfter.get(run.entry.id) : undefined
       return <Fragment key={id}>
@@ -1331,6 +1402,7 @@ const EntryList = memo(function EntryList({
           )}
         >
           {summoner !== undefined && <SummonLabel slug={summoner} faces={faces} />}
+          {addressee !== undefined && <AddressLabel name={addressee} />}
           {run.entry.kind === 'turn-start' ? <TurnNotices details={turns[run.entry.number]} onDisclosure={onTurnDisclosure} /> : <Row
             entry={run.entry}
             onRecover={onRecover}
@@ -1402,11 +1474,41 @@ function SummonLabel({ slug, faces }: { slug: string; faces: Map<string, Face> }
 }
 
 /**
+ * An agent's name in a Nala label, with the agent mark the `@` list and the sidebar's Agents entry
+ * give it, since an agent has no face.
+ */
+function AgentLabel({ name, tooltip, test }: { name: string; tooltip: string; test: string }): React.JSX.Element {
+  return (
+    <Label color="neutral" className="bot-label agent-label" data-test={test} data-tooltip={tooltip}>
+      <span slot="icon-before" className="bot-label-face"><Icon name="robot" /></span>
+      <span className="bot-label-name">{name}</span>
+    </Label>
+  )
+}
+
+/** The agent that answered a message alone, over its reply (ADDRESS-3), its icon on the reply's left text edge. */
+function AddressLabel({ name }: { name: string }): React.JSX.Element {
+  return (
+    <div className="summon-label address-label">
+      <AgentLabel name={name} tooltip={`Answered by ${name}`} test="address-label" />
+    </div>
+  )
+}
+
+/**
  * A message's words, with the marker of the bot it summoned drawn as that bot's label where the
  * person typed it. The marker is looked up by the name the bot has now, so a message that was
  * sent under another name is shown as typed.
  */
-function SaidText({ text, summoned, face }: { text: string; summoned: string | undefined; face: Face | undefined }): React.JSX.Element {
+function SaidText({ text, summoned, face, addressed }: { text: string; summoned: string | undefined; face: Face | undefined; addressed?: string }): React.JSX.Element {
+  // A prompt addressed to an agent is the task alone, as the bridge records it, so the agent it
+  // was addressed to is drawn at its start where the person's marker stood.
+  if (addressed !== undefined && summoned === undefined) {
+    return <>
+      <AgentLabel name={addressed} tooltip={`${addressed} answers this message`} test="address-mention" />
+      {' '}{text}
+    </>
+  }
   const marker = summoned !== undefined && face ? summonMarker(face.name, summoned) : null
   const at = marker === null ? -1 : text.indexOf(marker)
   if (marker === null || at < 0 || !face) return <>{text}</>
@@ -1428,6 +1530,7 @@ const LONG_PROMPT_LINES = 8
 function UserBubble({
   text,
   summoned,
+  addressed,
   face,
   revealed,
   forkable,
@@ -1436,6 +1539,7 @@ function UserBubble({
 }: {
   text: string
   summoned: string | undefined
+  addressed: string | undefined
   face: Face | undefined
   revealed: boolean
   forkable: boolean
@@ -1449,7 +1553,7 @@ function UserBubble({
   return (
     <div className="bubble user">
       <div className={`bubble-text${expanded ? '' : ' folded'}`}>
-        <SaidText text={text} summoned={summoned} face={face} />
+        <SaidText text={text} summoned={summoned} face={face} addressed={addressed} />
       </div>
       {long && (
         <Button
@@ -1738,10 +1842,12 @@ function Questions({
  * of every export: a note this window wrote about a session is not something the session said.
  * The fork link is a button and not a link, because nothing in this window navigates.
  */
-export function SessionNotices({ forkedFrom, handedOffFrom = null, kept, vetting, rules, refused = [], onOpenParent, onManage }: {
+export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = null, kept, vetting, rules, refused = [], onOpenParent, onManage }: {
   forkedFrom: { title: string; prompt: number } | null
   /** The chat this one was started from with Hand Off to New Chat… (SESSION-34). */
   handedOffFrom?: { id: string; title: string } | null
+  /** What a resumed session left open, as the bridge's translated sentence says it (OPEN-6). */
+  openLoops?: string | null
   kept: KeptTrust | null
   vetting: boolean
   rules: SettingsRules | null
@@ -1751,8 +1857,19 @@ export function SessionNotices({ forkedFrom, handedOffFrom = null, kept, vetting
   onManage: () => void
 }): React.JSX.Element | null {
   const unheld = t.notInForce(rules, refused) || t.grantedRules(rules)
-  if (!forkedFrom && !handedOffFrom && !kept && !vetting && !unheld) return null
-  return (
+  // What a resumed session left open stays at the top of the scroll area, since the chat opens
+  // at its end and the note is about where it stood (OPEN-6).
+  const pinned = openLoops && (
+    <div className="session-notices pinned">
+      <p className="session-banner session-notice open-loops" role="note" data-test="open-loops">
+        <Icon name="list-checks" />
+        <span className="notice-text">{openLoops}</span>
+      </p>
+    </div>
+  )
+  if (!forkedFrom && !handedOffFrom && !kept && !vetting && !unheld) return pinned || null
+  return (<>
+    {pinned}
     <div className="session-notices">
       {handedOffFrom && (
         <p className="session-banner session-notice" role="note" data-test="handed-off-from" data-tooltip={`Record ${handedOffFrom.id}`}>
@@ -1789,7 +1906,7 @@ export function SessionNotices({ forkedFrom, handedOffFrom = null, kept, vetting
       )}
       {unheld && rules && <RulesBanner rules={rules} refused={refused} />}
     </div>
-  )
+  </>)
 }
 
 /**
@@ -1995,18 +2112,52 @@ function ThreeAnswers({
 }): React.JSX.Element {
   return (
     <>
-      <Button kind="plain-faint" size="small" className="reject" onClick={() => onDecide(kind, request, false)}>
+      <NotedReject kind={kind} request={request} onDecide={onDecide}>
         {reject}
-      </Button>
+      </NotedReject>
       {always && (
         <Approve kind="outline" className="approve always" standing tooltip={alwaysTooltip} onClick={() => onDecide(kind, request, true, true)}>
           {always}
         </Approve>
       )}
-      <Approve onClick={() => onDecide(kind, request, true)}>
+      <NotedApprove kind={kind} request={request} onDecide={onDecide}>
         {approve}
-      </Approve>
+      </NotedApprove>
     </>
+  )
+}
+
+/**
+ * The plain no, sent with the note typed in its answers row (PROMPT-12). Outside a noting row
+ * there is no note and it answers as a bare no.
+ */
+export function NotedReject({ kind, request, onDecide, children }: {
+  kind: t.Asked
+  request: number
+  onDecide: Answer
+  children: React.ReactNode
+}): React.JSX.Element {
+  const note = useNote()
+  return (
+    <Button kind="plain-faint" size="small" className="reject"
+      onClick={() => note ? onDecide(kind, request, false, false, note) : onDecide(kind, request, false)}>
+      {children}
+    </Button>
+  )
+}
+
+/** The plain yes, sent with the note typed in its answers row (PROMPT-12). It waits as `Approve` does. */
+export function NotedApprove({ kind, request, onDecide, children }: {
+  kind: t.Asked
+  request: number
+  onDecide: Answer
+  children: React.ReactNode
+}): React.JSX.Element {
+  const note = useNote()
+  return (
+    <Approve onClick={() => note ? onDecide(kind, request, true, false, note) : onDecide(kind, request, true)}>
+      {children}
+    </Approve>
   )
 }
 
@@ -2039,12 +2190,14 @@ function PlanEnded({ ended }: { ended: ManifestError }): React.JSX.Element {
     ? 'You stopped this run'
     : ended.problem
       ? 'The run stopped'
-      : failureSummary(ended.category ?? ended.kind, null, ended.accountMessage).title
+      : failureSummary(ended.category ?? ended.kind, null, ended.accountMessage, ended.failureMessage, ended.failureCause).title
   const detail: React.ReactNode = ended.stopped
     ? 'Steps that finished before the stop remain in the project. The run was not saved.'
     : ended.problem ?? (ended.accountMessage
       ? <FailureSentence text={ended.accountMessage} command={ended.accountCommand} />
-      : failureSummary(ended.category ?? ended.kind).description)
+      : ended.failureMessage
+        ? <FailureSentence text={ended.failureMessage} codes={ended.failureCodes} />
+        : failureSummary(ended.category ?? ended.kind).description)
   const attempt = ended.attempt
   return (
     <div className={`plan-ended ${ended.stopped ? 'quiet' : 'failed'}`}>
@@ -2211,6 +2364,7 @@ function Card({
         <UserBubble
           text={entry.text}
           summoned={entry.summoned}
+          addressed={entry.addressed}
           face={face}
           revealed={revealed === true}
           forkable={forkable}
@@ -2231,7 +2385,7 @@ function Card({
       return <OpenLoopsLine text={entry.text} />
 
     case 'narration':
-      return <div className={entry.refused ? 'narration refused' : 'narration'}><Icon name="file-text" /><span><FailureSentence text={entry.text} command={entry.command} /></span></div>
+      return <div className={entry.refused ? 'narration refused' : 'narration'}><Icon name={entry.refused ? 'warning-triangle-outline' : 'file-text'} /><span><FailureSentence text={entry.text} command={entry.command} /></span></div>
 
     case 'ask-settled':
       // The kernel's words for each question and what became of it, in the register of the other
@@ -2280,8 +2434,43 @@ function Card({
 
     case 'watch':
       return <div className="watch-turn"><Icon name="eye-on" /><strong>{entry.text}</strong><span>Automatic turn · file contents still follow normal read permissions</span></div>
+    case 'goal-turn':
+      // The prompt of a turn the goal started, which the person did not type: a line in the
+      // register of a watch's turn rather than their bubble. Reached only from `goal.carried`. The
+      // head is one line, and the sentence it sent waits under a collapsed Details, as on a card.
+      return (
+        <div className="watch-turn goal-turn" data-test="goal-turn">
+          <Icon name="flag" /><strong>Goal not met yet, so the work carries on</strong><span>Automatic turn · sent by /goal</span>
+          <div className="goal-turn-details">
+            <Collapse className="card-details" title="Details" isOpen={undefined}>
+              <p className="goal-turn-prompt">{entry.text}</p>
+            </Collapse>
+          </div>
+        </div>
+      )
+    case 'goal-notice':
+      return (
+        <div className={`goal-notice ${entry.tone}`} data-test="goal-notice">
+          <Icon name={GOAL_ICONS[entry.tone]} />
+          <div className="goal-notice-lines">
+            {entry.text.split('\n').map((line, at) => <div key={at}><GoalSentence text={line} /></div>)}
+          </div>
+        </div>
+      )
+    case 'loop-tick':
+      // The line the tick sends, cut to one line with the whole of it in the tooltip, then how
+      // many ticks in a row found nothing.
+      return (
+        <div className="watch-turn loop-turn" data-test="loop-tick">
+          <Icon name="clock" />
+          <strong>{entry.head}</strong>
+          <span aria-hidden="true">·</span>
+          <span className="loop-turn-prompt" data-tooltip={entry.line}>{entry.line}</span>
+          {entry.quiet && <span className="loop-turn-quiet">· {entry.quiet}</span>}
+        </div>
+      )
     case 'error':
-      return <ErrorCard category={entry.category} accountMessage={entry.accountMessage} accountCommand={entry.accountCommand} attempts={entry.attempts} status={entry.status} cutOff={entry.cutOff} detail={entry.text} onRetry={onRecover} onModel={onChooseModel} />
+      return <ErrorCard category={entry.category} accountMessage={entry.accountMessage} accountCommand={entry.accountCommand} failureMessage={entry.failureMessage} failureCodes={entry.failureCodes} failureCause={entry.failureCause} attempts={entry.attempts} status={entry.status} cutOff={entry.cutOff} detail={entry.text} onRetry={onRecover} onModel={onChooseModel} />
 
     case 'replayed-tool':
       // No outcome, because the record does not keep one. Drawn quietly for the same
@@ -2362,18 +2551,19 @@ function Card({
           className={`confirm ${request.untrusted ? 'untrusted' : ''}`}
           answerable={answerable}
           subject={request.shownPath}
-          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You approved this write' : 'You refused this write' }}
+          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You approved this write' : 'You refused this write', note: entry.note }}
           head={<CardHead icon="edit-box" intent={INTENT_WORD[request.intent]} deciding
             subject={<code className="path" data-tooltip={request.shownPath}>{request.shownPath}</code>}
             counts={<span className="counts" aria-label={`${stats.added} added, ${stats.removed} removed`}><span className="stat added">+{stats.added}</span><span className="stat removed">−{stats.removed}</span></span>}
             trust={request.untrusted && <Label mode="loud" color="yellow" className="trust-label"><Icon name="warning-triangle-filled" slot="icon-before" />Untrusted source</Label>} />}
+          noting={{ refusal: 'Don’t write', refuse: (note) => onDecide('confirm', request.request, false, false, note) }}
           actions={<>
-            <Button kind="plain-faint" size="small" className="reject" onClick={() => onDecide('confirm', request.request, false)}>
+            <NotedReject kind="confirm" request={request.request} onDecide={onDecide}>
               Don’t write
-            </Button>
-            <Approve onClick={() => onDecide('confirm', request.request, true)}>
+            </NotedReject>
+            <NotedApprove kind="confirm" request={request.request} onDecide={onDecide}>
               {request.existing ? 'Apply this change' : 'Create this file'}
-            </Approve>
+            </NotedApprove>
           </>}
         >
           {request.untrusted && (
@@ -2428,13 +2618,15 @@ function Card({
           decided={decision === null ? null : {
             tone: decision,
             text: decision === 'reject' ? 'You refused this command' : remember ? 'You ran this and vouched for the programs' : 'You ran this once',
+            note: entry.note,
           }}
           head={<CardHead icon="window-console" intent={commands === 1 ? 'Run a command' : `Run ${commands} commands`} deciding
             subject={<code className="path" data-tooltip={request.shownDirectory}>{request.shownDirectory}</code>} />}
+          noting={{ refusal: 'Don’t run', standing: request.canBeRemembered, refuse: (note) => onDecide('run', request.request, false, false, note) }}
           actions={<>
-            <Button kind="plain-faint" size="small" className="reject" onClick={() => onDecide('run', request.request, false)}>
+            <NotedReject kind="run" request={request.request} onDecide={onDecide}>
               Don’t run
-            </Button>
+            </NotedReject>
             {/* Separate from "Run once" rather than a checkbox beside it: remembering
                 answers every later question about these programs, so it should take its
                 own deliberate press. The tooltip says exactly what it would cover. */}
@@ -2447,9 +2639,9 @@ function Card({
                 Trust command and output
               </Approve>
             )}
-            <Approve onClick={() => onDecide('run', request.request, true)}>
+            <NotedApprove kind="run" request={request.request} onDecide={onDecide}>
               Run once
-            </Approve>
+            </NotedApprove>
           </>}
         >
           {/* The line the planner wrote, above the plan and as context. It is not what the
@@ -3015,10 +3207,12 @@ function Card({
               : remember
                 ? 'You allowed this call and later ones to this tool in this project'
                 : request.also.length > 0 ? 'You allowed this call and the later ones listed with it' : 'You allowed this call',
+            note: entry.note,
           }}
           head={<CardHead icon="plug" intent="Call tool" deciding
             subject={<code className="path">{request.name}</code>}
             counts={<span className="counts">MCP</span>} />}
+          noting={{ refusal: 'Don’t call', standing: request.mayStand, refuse: (note) => onDecide('mcp-call', request.request, false, false, note) }}
           actions={<ThreeAnswers
             kind="mcp-call"
             request={request.request}
@@ -3165,6 +3359,58 @@ function Card({
       )
     }
 
+    case 'plugin-hook': {
+      const { request, decision } = entry
+      return (
+        // The folded line names the moment, the app's own word, and not the plugin, whose name is
+        // drawn only inside its marked container.
+        <DecisionCard
+          className="confirm untrusted plugin-hook"
+          answerable={answerable}
+          subject={request.moment}
+          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You allowed this plugin’s hook' : 'You refused this plugin’s hook' }}
+          head={<CardHead icon="browser-extensions" intent="Run plugin hook" deciding
+            trust={<Label mode="loud" color="yellow" className="trust-label"><Icon name="warning-triangle-filled" slot="icon-before" />Untrusted source</Label>} />}
+          actions={<YesOrNo kind="plugin-hook" request={request.request} onDecide={onDecide} reject="Don’t run it" approve={request.records ? 'Allow and save' : 'Allow for this conversation'} />}
+        >
+          <HiddenCharacters note={request.hiddenNote} />
+
+          <div className="permission-scope" data-deciding="all">
+            <strong>Plugin:</strong>
+            <div className="plugin-hook-name"><code>{request.plugin}</code></div>
+          </div>
+
+          <div className="permission-scope" data-deciding="all">
+            <strong>Moment:</strong>
+            <div className="plugin-hook-moment"><code>{request.moment}</code></div>
+          </div>
+
+          {/* Each word whole and on its own, never joined: a yes is for exactly these words. */}
+          <div className="permission-scope" data-deciding="all">
+            <strong>Runs, one word to a row:</strong>
+            <ol className="plugin-hook-argv">
+              {request.argv.map((word, index) => (
+                <li key={index}>
+                  <code>{word}</code>
+                </li>
+              ))}
+            </ol>
+          </div>
+
+          <p className="permission-scope" data-deciding="all">
+            This hook starts a program the plugin carries, with your own access, at
+            every <code>{request.moment}</code>.
+          </p>
+
+          <p className="permission-scope" data-deciding="all">
+            {request.records
+              ? 'A yes is saved in ~/.bravebot/hooks-approved, so this exact hook and these plugin files are not asked about again. A no is not saved, and a later conversation asks again.'
+              : 'A yes lasts until this conversation ends and is not saved. A no is not asked again in this conversation.'}
+          </p>
+        </DecisionCard>
+      )
+    }
+
     case 'mcp-started': {
       const { servers, notes } = entry.started
       return (
@@ -3296,29 +3542,45 @@ function CardHead({ icon, intent, subject, counts, trust, deciding = false }: {
 }
 
 /**
+ * What a window draws above the answers of the question waiting, if anything: the desktop as a
+ * client of the host puts the phones a yes would stop there. Nothing by default.
+ */
+export const AlongsideAnswers = createContext<React.ReactNode>(null)
+
+/**
  * The frame of a decision card.
  *
  * Undecided, it shows the whole question and its answers. Decided, it folds to the one line that
  * says what became of it, and can be opened again to see what was agreed to. A question whose
  * turn ended keeps the whole card with `Unanswered` in the answers' place, because a fold would
- * put away evidence that was never settled.
+ * put away evidence that was never settled. While it can still be answered, a row the window
+ * supplies through `AlongsideAnswers` sits above the answers.
  */
-function DecisionCard({ className, head, decided, subject, answerable, actions, children }: {
+function DecisionCard({ className, head, decided, subject, answerable, actions, noting, children }: {
   className: string
   head: React.ReactNode
-  decided: { tone: 'approve' | 'reject'; text: string } | null
+  /** `note` is what went with the answer (PROMPT-12), cut to the line folded and whole opened. */
+  decided: { tone: 'approve' | 'reject'; text: string; note?: string } | null
   subject?: string
   answerable: boolean
   actions: React.ReactNode
+  /** Given only by the write, run and call cards: the note field's options (PROMPT-12). */
+  noting?: NoteOptions
   children: React.ReactNode
 }): React.JSX.Element {
   const [shown, setShown] = useState(false)
+  const alongside = useContext(AlongsideAnswers)
   const settled = answerable && decided !== null
   const line = settled && decided && (
     <div className={`decided ${decided.tone}`}>
       <Icon name={decided.tone === 'approve' ? 'check-normal' : 'close'} />
       <span className="decided-text">{decided.text}</span>
       {subject && !shown && <code className="decided-subject" data-tooltip={subject}>{middleTruncate(subject, 56)}</code>}
+      {decided.note && (
+        <span className="decided-note" data-whole={shown} data-tooltip={shown ? undefined : decided.note}>
+          with the note “{decided.note}”
+        </span>
+      )}
       <Button kind="plain-faint" size="tiny" className="decided-toggle" aria-expanded={shown} onClick={() => setShown((open) => !open)}>
         {shown ? 'Hide' : 'Show'}
       </Button>
@@ -3328,7 +3590,8 @@ function DecisionCard({ className, head, decided, subject, answerable, actions, 
   return <div className={className}>
     {head}
     <div className="card-body">{children}</div>
-    {!answerable ? <Unanswered /> : decided === null ? <Answers>{actions}</Answers> : line}
+    {answerable && decided === null && alongside}
+    {!answerable ? <Unanswered /> : decided === null ? <Answers noting={noting}>{actions}</Answers> : line}
   </div>
 }
 
@@ -3367,6 +3630,8 @@ function waitingOn(kind: t.Asking['kind']): string {
       return 'Answer the moved MCP server'
     case 'host':
       return 'Answer the hosts'
+    case 'plugin-hook':
+      return 'Answer the plugin’s hook'
     case 'vouch':
       return 'Answer the vouch'
     case 'ask':

@@ -8,6 +8,8 @@
  * test can call it without a window.
  */
 
+import type { LoopRow } from '../shared/loop'
+
 /** What `session.report.cost` answers. */
 export interface CostReport {
   total: number
@@ -40,7 +42,20 @@ export type ContextSection ='system' | 'instructions' | 'skills' | 'tools' | 'ty
 export interface ReportNotice {
   title: string
   subtitle?: string
+  /** The report as plain text, for copying and for a notice drawn as text. */
   body: string
+  /** The same report as label and value pairs, where it is drawn as a two-column list. */
+  rows?: NoticeRow[]
+}
+
+/**
+ * One pair of a notice drawn as a list. An empty label continues the row above. `value` is kept on
+ * one line where it fits; `rest`, where set, follows it and is cut to the line.
+ */
+export interface NoticeRow {
+  label: string
+  value: string
+  rest?: string
 }
 
 const SECTION_NAMES: Record<ContextSection, string> = {
@@ -145,12 +160,51 @@ export interface StatusReport {
   title: string | null
   turns: number
   tokens: number
+  /** The goal the chat works towards, absent where none is set (GOAL-13). */
+  goal?: StatusGoal
   /** Set while a turn runs: it holds the trust map and the vouched programs, so `rules` is null (CMD-8). */
   rulesHeldByTurn: boolean
   rules: {
     paths: { path: string; shownPath: string; integrity: string }[]
     commands: { display: string; shownDirectory: string }[]
   } | null
+}
+
+/**
+ * The goal as `session.report.status` states it: the bridge's counts, from when the goal was set,
+ * with the running turn's tokens in the spend (GOAL-13).
+ */
+export interface StatusGoal {
+  condition: string
+  rounds: number
+  left: number
+  paused: boolean
+  stalled: boolean
+  elapsedSeconds: number
+  spentTokens: number
+}
+
+/** Whole seconds as the terminal's `/status` says them: `42s`, or `3m 05s`. */
+export function elapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
+  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`
+}
+
+/**
+ * The goal's rows under its condition: how many rounds have gone and are left, then how long it
+ * has been set and what the chat has spent since.
+ */
+function goalRows(goal: StatusGoal): Row[] {
+  const rounds = goal.rounds === 0
+    ? 'not judged yet'
+    : `sent back ${goal.rounds} ${goal.rounds === 1 ? 'time' : 'times'}`
+  const state = goal.paused ? ' · paused, /goal resume arms it' : goal.stalled ? ' · stopped: rounds made no tool call' : ''
+  return [
+    ['Goal', goal.condition],
+    // The same count the Goal panel gives, with its unit.
+    ['', `${rounds} · ${goal.left} of ${goal.rounds + goal.left} rounds left${state}`],
+    ['', `set ${elapsed(goal.elapsedSeconds)} ago · ${tokens(goal.spentTokens)} spent`],
+  ]
 }
 
 const PERMISSION_NAMES: Record<string, string> = {
@@ -178,7 +232,7 @@ const HELD_BY_THE_TURN = 'held by the running turn'
  * The notice Session Status… opens, the desktop's `/status` (CMD-8). While a turn runs, the trust
  * map and the vouched programs are said to be held by it, and neither is stated.
  */
-export function statusNotice(report: StatusReport): ReportNotice {
+export function statusNotice(report: StatusReport, loops: readonly LoopRow[] = []): ReportNotice {
   const rows: Row[] = [['Session', report.title || 'untitled, nothing sent yet']]
   if (report.sessionId) rows.push(['Session id', report.sessionId])
   rows.push(['Directory', report.project])
@@ -190,13 +244,23 @@ export function statusNotice(report: StatusReport): ReportNotice {
   rows.push(['Permissions', PERMISSION_NAMES[report.permissionMode] ?? report.permissionMode])
   rows.push(['Sandbox', SANDBOX_NAMES[report.sandboxMode] ?? report.sandboxMode])
   rows.push(['Spent', `${turns(report.turns)} · ${tokens(report.tokens)}`])
+  if (report.goal) rows.push(...goalRows(report.goal))
+  // One row per loop under its number, from `loops.list` (LOOP-13); none where the session has none.
+  // The times come first and the line last, so a long line is what the row cuts.
+  const lines = new Map<number, string>()
+  for (const loop of loops) {
+    lines.set(rows.length, loop.prompt)
+    rows.push([`Loop ${loop.number}`, `${loop.once ? 'sent once' : loop.pace} · ${loop.when}`])
+  }
+  const shown = (subtitle?: string): ReportNotice => ({
+    title: 'Session status',
+    ...(subtitle ? { subtitle } : {}),
+    body: table(rows.map(([label, value], at) => [label, lines.has(at) ? `${value} · ${lines.get(at)}` : value])),
+    rows: rows.map(([label, value], at) => ({ label, value, ...(lines.has(at) ? { rest: lines.get(at)! } : {}) })),
+  })
   if (report.rulesHeldByTurn || !report.rules) {
     rows.push(['Trust', HELD_BY_THE_TURN], ['Programs', HELD_BY_THE_TURN])
-    return {
-      title: 'Session status',
-      subtitle: 'The running turn holds the trust and the vouched programs. They are shown once it ends.',
-      body: table(rows),
-    }
+    return shown('The running turn holds the trust and the vouched programs. They are shown once it ends.')
   }
   const { paths, commands } = report.rules
   if (paths.length === 0) rows.push(['Trust', 'nothing vouched for'])
@@ -208,7 +272,7 @@ export function statusNotice(report: StatusReport): ReportNotice {
   for (const [index, command] of commands.entries()) {
     rows.push([index === 0 ? 'Trusted commands' : '', `${command.display} · in ${command.shownDirectory}`])
   }
-  return { title: 'Session status', body: table(rows) }
+  return shown()
 }
 
 /** The figures `session.stats` answers for its total and for each model row (CLI-37). */
@@ -220,40 +284,58 @@ export interface StatsSpent {
   written: number
   /** Tokens of sessions that kept no split into read and written. */
   unsplit: number
+  /** What the service read out of its cache and wrote into it, over the sessions that carry the figures. */
+  cacheRead: number
+  cacheWritten: number
+  /** Cache read over the tokens those sessions read, in tenths of a percent; null where they read nothing. */
+  hitRatePermille: number | null
+  /** The same as the terminal prints it, `-` where it is null. The bridge words it. */
+  hitRate: string
 }
+
+/** The fixed word a record keeps for the backend that answered (SESSION-11), or null for none. */
+export type StatsService = 'aichat' | 'bedrock' | 'gateway' | 'chatgpt' | 'xai'
 
 /**
  * What `session.stats` answers: what the recorded sessions spent, as `bravebot stats --models`
- * totals it (CLI-37). The bridge has already grouped and cleaned the model rows. `model` is null
- * for the sessions whose record names no model.
+ * totals it (CLI-37). The bridge has already grouped and cleaned the model rows. A row is one model
+ * and the service that answered it; `model` is null for the sessions whose record names no model,
+ * and `service` for those whose record names no service. `serviceWord` is the word the terminal
+ * shows for the service, and `withoutCache.note` the terminal's note on the sessions the hit rate
+ * leaves out, null where there are none; the bridge words both.
  */
 export interface StatsReport {
   directory: string | null
   days: number | null
   total: StatsSpent
-  models: (StatsSpent & { model: string | null })[]
+  models: (StatsSpent & { model: string | null; service: StatsService | null; serviceWord: string })[]
   unreadable: number
+  /** The sessions the hit rate leaves out: those on a service that states none, and those naming no service. */
+  withoutCache: { sessions: number; silent: number; older: number; note: string | null }
 }
 
-/** A row of the spend table: a label, its six figures, and whether it is the Total row. */
+/** A row of the spend table: a label, the service word (empty on Total), its figures, and whether it is the Total row. */
 export interface StatsRow extends StatsSpent {
   label: string
+  service: string
   total: boolean
 }
 
 function spent(figures: StatsSpent): StatsSpent {
-  const { sessions, turns, tokens, read, written, unsplit } = figures
-  return { sessions, turns, tokens, read, written, unsplit }
+  const { sessions, turns, tokens, read, written, unsplit, cacheRead, cacheWritten, hitRatePermille, hitRate } = figures
+  return { sessions, turns, tokens, read, written, unsplit, cacheRead, cacheWritten, hitRatePermille, hitRate }
 }
 
 /**
- * The rows of the spend table in the order the terminal prints them: each model in the order the
- * bridge sent, a model of null labelled `unknown` (`stats-model-unknown`), then `Total`
- * (`stats-row-total`).
+ * The rows of the spend table in the order the terminal prints them: each model and service in the
+ * order the bridge sent, with the service's word as the bridge sent it, a model of null labelled
+ * `unknown` (`stats-model-unknown`), then `Total` (`stats-row-total`).
  */
 export function statsRows(report: StatsReport): StatsRow[] {
-  const rows: StatsRow[] = report.models.map((row) => ({ label: row.model ?? 'unknown', total: false, ...spent(row) }))
-  rows.push({ label: 'Total', total: true, ...spent(report.total) })
+  const rows: StatsRow[] = report.models.map((row) => ({
+    label: row.model ?? 'unknown', service: row.serviceWord, total: false, ...spent(row),
+  }))
+  rows.push({ label: 'Total', service: '', total: true, ...spent(report.total) })
   return rows
 }
 

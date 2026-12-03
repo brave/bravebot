@@ -1,13 +1,13 @@
 ---
 sidebar_position: 2.1
 title: Permission modes
-description: Asking, accepting edits, plan, auto and bypass modes, their limits and unanswered prompts, desktop controls and how long a mode lasts.
+description: Asking, accepting edits, plan, auto, accepting runs and bypass modes, their limits and unanswered prompts, desktop controls and how long a mode lasts.
 ---
 
 # Permission modes
 
-**Shift-Tab** walks the session through five modes, and the one in force is drawn under the input
-box. A mode is a standing answer to the [questions a session puts to you](permissions.md), given once
+**Shift-Tab** walks the session through five modes, and through a sixth, accepting runs, while the
+sandbox is off. The one in force is drawn under the input box. A mode is a standing answer to the [questions a session puts to you](permissions.md), given once
 instead of one at a time.
 
 | Mode | What it answers |
@@ -16,6 +16,7 @@ instead of one at a time.
 | **accepting edits** | the write prompt, except for a write that would create a credential |
 | **plan mode** | it refuses a write rather than asking about one |
 | **auto** | the write prompt as accepting edits does, and a command the sandbox confines and the first fetch of a URL when a classifier allows it |
+| **accepting runs** | only with the sandbox off: the write prompt as accepting edits does, and every command but a few; what a command prints stays quarantined |
 | **bypassing** | every permission question, including the two that decide trust |
 
 **Asking is where a session opens**, and it is what holds when nobody has chosen. Two choices of your
@@ -72,6 +73,7 @@ whether it names the path or reaches it through a symbolic or hard link, includi
 the same line made. No rule, trusted directory or remembered line answers it, auto mode's classifier is not
 asked, and your answer is not kept for later lines. A program that sends input lines, an editor and an unattended run are not offered it as a question to answer for good, and an
 unattended run refuses it. Under bypassing it is approved unasked.
+The file named with `--settings` is protected too, wherever it sits and even before it exists, because the next launch with the flag reads its `allow` rules, `sandbox.mode` and `run.network` as yours. On macOS a program a `run` starts cannot write it at all. On Linux and Windows nothing can hold one file back from a program that may write its directory, so a named file inside the working directory, or inside a directory opened with `--add-dir`, `/add-dir` or `--sandbox-allow-write`, is read as a checkout's file: it grants no `allow` rule, `sandbox.mode` or `run.network`, its `deny` and `ask` rules still apply, and `bravebot doctor` and the opening of the session say so. Keep the file outside those directories for it to grant.
 Putting old bytes back with `/undo`, `/rewind` or `/hunks` is such a write: it is asked the same way,
 and the desktop app, which has no question for it, refuses it.
 
@@ -119,7 +121,7 @@ goes to the model the planner is already running on. The questions that stay wit
 questions a mode may not answer, are put to you as in asking.
 
 Shift-Tab reaches auto after plan mode and before bypassing, and a click on the mode under the input
-box passes it by. `--auto` opens a one-shot run or a session in it, and is refused beside
+box moves to it in the same way. `--auto` opens a one-shot run or a session in it, and is refused beside
 `--dangerously-skip-permissions` or `--accept-edits`, and where the line starts neither. The
 `permissions.startInAuto` setting opens a session in it (below). No other setting selects the mode,
 `/plan` does not set it, a background session cannot be in it, and a recorded session does not
@@ -147,12 +149,45 @@ answers your prompts. A flag on the line wins over the setting, and a session an
 local-host client opens, a one-shot run, a background session, a scheduled run and a trigger open as
 they did before. The setting is described in [configuration](../customize/configuration.md#permissionsstartinauto).
 
-Shift-Tab leaves auto. The next press goes to bypassing where it is reachable, and the one after to
-asking. Where a settings file made bypassing unreachable the next press goes to asking, and in the
+Shift-Tab leaves auto. The next press goes to bypassing where it is reachable, or to accepting
+runs first where the sandbox is off, and the one after to asking. Where a settings file made
+bypassing unreachable that press goes to asking, and in the
 desktop application the shortcut goes to asking. `/bg` is refused from a session in auto, so a
 session that opens there needs the key pressed first. An administrator has no key yet that stops a
 person's own file from opening sessions in auto
 ([#3568](https://github.com/brave/bravebot/issues/3568)).
+
+## Accepting runs
+
+The mode for working with the sandbox off without being asked about every command. Under
+`--sandbox off` or `/sandbox off` no command is confined, so neither a [trusted directory](trust.md)
+nor auto's classifier answers one, and every other mode short of bypassing puts each command to you.
+With the sandbox on, those two already answer the commands the sandbox holds, so the mode is not
+offered.
+
+Accepting runs approves every command without asking and writes as accepting edits does. A command
+that feeds your own data to a program (`< file` or a reference), and one whose `>` lands on a
+protected path such as `.git/hooks`, are still put to you. A `deny` rule still refuses. An `ask` rule
+does not stop this mode, as it does not stop bypassing: write a `deny` rule for a command that must
+never run.
+
+It answers the command's question and nothing after it. A command approved this way is not vouched
+for, so what it prints stays behind a reference and reading it is asked as in any other mode. Files
+nobody vouched for stay behind a reference too, and fetches, requests to reach a path outside the
+workspace, MCP servers and the questions a session opens with are put to you. That is the difference from bypassing, which shows the planner every file
+and every output as trusted: here an instruction planted in a file or in a command's output does not
+reach the planner unless you or a check release it.
+
+To stop being asked about output as well, turn on [auto-vetting](vetting.md): a command that asks to
+read what it printed then gets it back in the same result whenever the check finds nothing, and you
+are asked only when the check objects.
+
+Shift-Tab reaches it after auto and before bypassing, only while the sandbox is off. It comes after
+auto because it starts commands with nobody asked, and bypassing stays the last press. Turning the
+sandbox back on with `/sandbox` takes the session back to asking and says so. A click on the mode
+under the input box reaches it as the key does, the desktop application does not offer it, no flag or setting
+opens a session in it, `/bg` is refused from it, and a resumed session opens asking. The [audit trail](audit-trail.md) credits each
+command it answered to the mode.
 
 ## Bypassing
 
@@ -162,7 +197,7 @@ bravebot --dangerously-skip-permissions
 
 The flag opens the session in that mode, and it wins over `permissions.startInAuto`. Without it a
 session opens asking, or in auto where the setting or `--auto` says so, and Shift-Tab reaches the
-mode on the fourth press from asking, after plan mode and auto, and on the next press from auto. Nothing is asked when it gets there: the line under the
+mode on the fourth press from asking, after plan mode and auto, and on the next press from auto, with one more press each where the sandbox is off and accepting runs is between. Nothing is asked when it gets there: the line under the
 input box names it in colour, and one more press is back to asking. With auto-vetting on, the press
 that enters it also prints one line in the transcript saying that a read a check does not pass is
 refused and not asked about ([Vetting](vetting.md)); no other press prints anything. A settings file that sets

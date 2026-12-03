@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use super::MAX_TOOL_ROUNDS;
 use crate::conversation::Composed;
+use crate::open_loops::Loops;
 use crate::tools;
 
 /// The interface a person is using to talk to the planner, as the front end that builds the task
@@ -84,6 +85,113 @@ pub struct RunLimits {
     pub tokens: Option<u64>,
 }
 
+/// What takes the next look at a turn's line once the turn ends, as the caller says it.
+///
+/// More than a flag, because "nothing asks again" and "something else of this session's asks
+/// again" are both reasons the turn may not arrange a look itself, and they want different words:
+/// a turn told nothing will ask again says so to the person, which is false where the session's
+/// own loop, goal or watch is about to start another turn. Read only where the turn is not a tick.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LaterLook {
+    /// Nothing will ask this turn's line again: a caller that runs a turn and stops, or a line
+    /// this program wrote rather than the person.
+    #[default]
+    Nothing,
+    /// The caller sends this turn's line again after a wait the turn asks for, so the turn
+    /// arranges its own later look.
+    ThisTurnArranges,
+    /// The person typed the line while this session's loop is running. The loop starts its next
+    /// tick on its own line, and a wait this turn asked for would be dropped.
+    UnderALoop,
+    /// The person typed the line while this session works towards a goal. The goal sends the
+    /// work back on its own, and a wait this turn asked for would be dropped.
+    UnderAGoal,
+    /// The person typed the line while this session holds a standing watch. The watch starts a
+    /// turn when its file changes, and a wait this turn asked for would be dropped.
+    UnderAWatch,
+}
+
+impl LaterLook {
+    /// What takes the next look at a line, from what the caller knows of the line and of the
+    /// session it was typed into. The one place the rule is written, so the terminal, the desktop
+    /// bridge and a one-shot `--goal` run cannot drift apart on it (SCHED-6).
+    ///
+    /// The order is the rule. A line this program wrote is one nothing sends again, whatever the
+    /// session holds: a loop, goal or watch repeats or answers the person's line, never the
+    /// driver's sentence. Then a loop, a goal and a watch, in that order: a session keeps one of
+    /// the three at a time, and the order settles a state that holds more than one. A goal the
+    /// person paused sends nothing back until it is resumed, so a line under one is answered as
+    /// one nothing sends again. Only where the session holds none of the three does the caller's
+    /// own habit decide: a caller that sends the line again after a wait has the turn arrange it.
+    ///
+    /// Every input is the session's own state or who wrote the line, never the line itself.
+    pub fn for_line(line: AboutTheLine) -> Self {
+        if !line.the_persons {
+            LaterLook::Nothing
+        } else if line.loop_live {
+            LaterLook::UnderALoop
+        } else {
+            match line.goal {
+                GoalHeld::InForce => LaterLook::UnderAGoal,
+                GoalHeld::Paused => LaterLook::Nothing,
+                GoalHeld::None if line.watch_live => LaterLook::UnderAWatch,
+                GoalHeld::None if line.sent_again_after_a_wait => LaterLook::ThisTurnArranges,
+                GoalHeld::None => LaterLook::Nothing,
+            }
+        }
+    }
+
+    /// Whether the turn arranges its own later look, which is the one case a wait it asks for is
+    /// kept.
+    pub fn this_turn_arranges(self) -> bool {
+        self == LaterLook::ThisTurnArranges
+    }
+}
+
+/// What [`LaterLook::for_line`] is told: who wrote the line, what the caller does with a wait,
+/// and what the session holds as the line is sent. Each client reads these from its own state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact about the line or the session, set by the client and \
+              read once by `LaterLook::for_line`"
+)]
+pub struct AboutTheLine {
+    /// The person wrote the line, rather than this program (`/init`, `/review`, a goal's
+    /// carry-on, a watch's firing).
+    pub the_persons: bool,
+    /// The caller sends the line again after a wait the turn asks for, which the terminal and the
+    /// desktop bridge do for a line the person typed, and a one-shot run does not.
+    pub sent_again_after_a_wait: bool,
+    /// A loop is live in the session.
+    pub loop_live: bool,
+    /// What the session holds of a goal.
+    pub goal: GoalHeld,
+    /// A standing watch is live in the session.
+    pub watch_live: bool,
+}
+
+/// Whether a session holds a goal, and whether the person paused it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GoalHeld {
+    /// No goal is set.
+    #[default]
+    None,
+    /// A goal is set and sends the work back while its condition is unmet.
+    InForce,
+    /// A goal is set and the person paused it, so it sends nothing back until it is resumed.
+    Paused,
+}
+
+/// What a delegate takes from the turn that started it so that its requests share a prefix with
+/// that turn's: the tool list as built and the system prompt without the kept facts, which a
+/// delegate is never given.
+#[derive(Debug, Clone)]
+pub struct Inherited {
+    pub tools: Vec<bravebot_aichat::protocol::Tool>,
+    pub system: crate::request_view::Prompt,
+}
+
 /// What a turn is asked to do.
 #[derive(Debug, Clone)]
 pub struct Task {
@@ -114,9 +222,10 @@ pub struct Task {
     /// a caller that knows, from how it was started, that it has no one to ask; the system prompt
     /// then tells the planner to say in its reply what the person can do on another run (TURN-16).
     pub nobody_answers: bool,
-    /// What the planner is told at the start of the turn about the open loops of earlier ones,
-    /// where they changed since it was last told (OPEN-4).
-    pub open_loops: Option<String>,
+    /// The open loops of earlier turns the planner is told of at the start of the turn, where they
+    /// changed since it was last told (OPEN-4). The running jobs it names are read again when the
+    /// message is sent.
+    pub open_loops: Option<Loops>,
     /// Whether the caller shows the person the open loops at the end of a turn, which then says
     /// nothing of its own about changes left unbuilt (OPEN-3).
     pub shows_open_loops: bool,
@@ -264,6 +373,20 @@ pub struct Task {
     /// once the turn returns. A one-shot run, `--plain`, a goal run and a manifest run drop them, so
     /// the planner is not offered a tool whose "recorded" would be untrue.
     pub keeps_links: bool,
+    /// Whether every built-in this turn would offer is offered in full from its first request,
+    /// with none held back for `load_tool` (TOOL-8).
+    ///
+    /// `false` unless a caller says so, so every front end holds back what is outside the core
+    /// list. No front end sets it: a manifest run's planning requests carry no tool list at all
+    /// (MANIFEST-5), so they have nothing to hold back. A test of a held-back tool's own behaviour
+    /// sets it so the script does not have to load the tool first. The delegates the turn starts
+    /// take it as they take its deadlines. Read from the task alone, never from anything the turn
+    /// reads.
+    pub every_tool_in_full: bool,
+    /// The tool list and system prompt of the turn that started this delegate, as that turn's next
+    /// request sends them, so the delegate's request begins with the same bytes (DELEGATE-35).
+    /// `None` for every turn that is not a delegate started by one, which builds its own.
+    pub inherited: Option<Inherited>,
     /// The front end the person is using, where the caller says so (INSTR-9).
     ///
     /// `None` unless a caller says so, and then the prompt says nothing about one: a default would
@@ -340,6 +463,9 @@ pub struct Task {
     /// Read at a round boundary and treated as that round's limit: the delegate loses its tools
     /// and answers with what it has (DELEGATE-25). `None` for a turn, which has the stop keys.
     pub stop: Option<bravebot_core::cancel::DelegateStop>,
+    /// Where a delegate stands in the order its call's first requests go out in (DELEGATE-35).
+    /// `None` for a turn and for a call that started one delegate.
+    pub(crate) first_request: Option<crate::delegate::FirstRequest>,
     /// How much of what a program printed may enter this turn's conversation, or `None` for the
     /// built-in cap.
     ///
@@ -452,13 +578,17 @@ pub struct Task {
     /// says how many slots are free, because the bound is the session's and only the session can
     /// count it.
     pub arming: crate::watch::Arming,
-    /// Whether this caller will send this turn's line again after a wait the turn asks for.
+    /// What takes the next look at this turn's line once it ends.
     ///
-    /// `false` by default, which is every caller that runs a turn and stops: a one-shot run, the
-    /// desktop bridge, anything with nothing holding the line afterwards. Such a turn is offered
-    /// no way to arrange a later look and a call to that tool is answered as an unknown name,
-    /// because the wait would be discarded and the confirmation would be telling somebody a
-    /// watch exists that does not (SCHED-6).
+    /// [`LaterLook::Nothing`] by default, which is every caller that runs a turn and stops and
+    /// says nothing: a delegate, a one-shot run without `--goal`, anything with nothing holding
+    /// the line afterwards. A caller that keeps a goal or watches says so through
+    /// [`LaterLook::for_line`], as the terminal, the desktop bridge and a `--goal` run do. Only
+    /// [`LaterLook::ThisTurnArranges`] offers the turn a way to arrange a later look. Every other
+    /// answer withholds it and a call to that tool is answered as an unknown name, because the
+    /// wait would be discarded and the confirmation would be telling somebody a watch exists that
+    /// does not (SCHED-6). Those answers differ in what the turn is told about the next look: none
+    /// at all, or the one this session's loop, goal or watch takes on its own.
     ///
     /// Supplied per turn rather than per session, because the answer differs turn by turn on a
     /// caller that keeps a line at all: a loop repeats a line somebody endorsed, so a turn
@@ -466,7 +596,7 @@ pub struct Task {
     ///
     /// Read only where `tick` is `None`. A tick is already the thing being asked again, and what
     /// it may say about the next one is the loop's own question.
-    pub looking_again: bool,
+    pub later_look: LaterLook,
     /// The condition this session is working towards, where a person set one.
     ///
     /// `None` for a turn with no goal. It changes one thing: the planner is told what the session
@@ -535,6 +665,20 @@ pub struct Task {
     /// `None` for a caller that reached none. A delegate is handed its parent's and offered the
     /// tools of the servers its spec holds, which for a kind that holds no servers is none.
     pub mcp: Option<crate::mcp::Session>,
+    /// How much longer than they were measured the turn and each of its delegates are read as
+    /// having run, in the minutes the planner is told (DELEGATE-9). Zero for every caller but a
+    /// test, which has no other way to have run three minutes without waiting them out.
+    #[doc(hidden)]
+    pub clocks_read_ahead: ClocksReadAhead,
+}
+
+/// The time added to the turn's own measured duration and to each delegate's, for a test of the
+/// minutes the planner is told.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClocksReadAhead {
+    pub turn: std::time::Duration,
+    pub delegate: std::time::Duration,
 }
 
 /// One tick of a loop, as the turn running it needs to know about it.
@@ -640,6 +784,8 @@ impl Task {
             retriever: None,
             courier: None,
             keeps_links: false,
+            every_tool_in_full: false,
+            inherited: None,
             front_end: None,
             default_repository: None,
             model: None,
@@ -653,7 +799,7 @@ impl Task {
             arming: crate::watch::Arming::Unavailable,
             // And nothing will ask again unless a caller says it will, for the same reason: a
             // default cannot know whether anything is still holding the line once this returns.
-            looking_again: false,
+            later_look: LaterLook::Nothing,
             working_towards: None,
             // Bounded unless a caller says otherwise. The unbounded case needs somebody watching,
             // and a default cannot know whether anybody is, so the default is the one that is
@@ -663,6 +809,7 @@ impl Task {
             spend_limit: crate::spend_limit::SpendLimit::default(),
             spent_before: 0,
             stop: None,
+            first_request: None,
             // The built-in cap, which is a caller that read no settings file saying nothing about
             // what a command's output may spend.
             output_cap: None,
@@ -693,6 +840,7 @@ impl Task {
             model_outranks_a_definition: false,
             servers: Vec::new(),
             mcp: None,
+            clocks_read_ahead: ClocksReadAhead::default(),
         }
     }
 
@@ -742,19 +890,19 @@ impl Task {
         self
     }
 
-    /// Say that the caller shows the open loops, and give the planner `said` about them at the
-    /// start of the turn where there is something to say (OPEN-3, OPEN-4).
-    pub fn with_open_loops(mut self, said: Option<String>) -> Self {
-        self.open_loops = said;
+    /// Say that the caller shows the open loops, and tell the planner of `loops` at the start of
+    /// the turn where there is something to say (OPEN-3, OPEN-4).
+    pub fn with_open_loops(mut self, loops: Option<Loops>) -> Self {
+        self.open_loops = loops;
         self.shows_open_loops = true;
         self
     }
 
-    /// Give the planner `said` about the open loops at the start of the turn (OPEN-4), for a caller
-    /// that does not show them to the person itself. The turn still ends with its own line about
-    /// changes left unbuilt (TURN-4).
-    pub fn telling_open_loops(mut self, said: Option<String>) -> Self {
-        self.open_loops = said;
+    /// Tell the planner of `loops` at the start of the turn (OPEN-4), for a caller that does not
+    /// show them to the person itself. The turn still ends with its own line about changes left
+    /// unbuilt (TURN-4).
+    pub fn telling_open_loops(mut self, loops: Option<Loops>) -> Self {
+        self.open_loops = loops;
         self
     }
 
@@ -906,6 +1054,13 @@ impl Task {
         self
     }
 
+    /// Offer every built-in this turn would offer in full, with none held back for `load_tool`
+    /// (TOOL-8). See [`Task::every_tool_in_full`].
+    pub fn offering_every_tool_in_full(mut self) -> Self {
+        self.every_tool_in_full = true;
+        self
+    }
+
     /// Say which front end the person is using, so the planner is told (INSTR-9).
     pub fn in_front_end(mut self, front_end: FrontEnd) -> Self {
         self.front_end = Some(front_end);
@@ -923,6 +1078,23 @@ impl Task {
     pub fn addressing(mut self, name: Option<String>) -> Self {
         self.addressing = name;
         self
+    }
+
+    /// The tool names a call is dispatched under, where the turn was confined to some: the
+    /// definition a person addressed, or the `tools:` line a delegate was started with. `None`
+    /// where neither narrowed the turn. A name outside it is answered as any unknown name is
+    /// (DELEGATE-19, MODE-9), so the offer is not all that holds a narrowing.
+    pub(crate) fn confined_to<'a>(
+        &'a self,
+        addressed: Option<&'a bravebot_core::delegate::Addressed>,
+    ) -> Option<&'a [String]> {
+        addressed
+            .map(bravebot_core::delegate::Addressed::tools)
+            .or_else(|| {
+                self.delegate
+                    .as_ref()
+                    .and_then(bravebot_core::delegate::DelegateSpec::tools)
+            })
     }
 
     /// Say that the definition [`Task::addressing`] names is the one the session stands under,
@@ -1013,6 +1185,15 @@ impl Task {
     /// Let a person stop this delegate alone, without stopping the turn that started it.
     pub fn stoppable_by(mut self, stop: bravebot_core::cancel::DelegateStop) -> Self {
         self.stop = Some(stop);
+        self
+    }
+
+    /// Put this delegate in the order its call's first requests go out in (DELEGATE-35).
+    pub(crate) fn with_first_request(
+        mut self,
+        first_request: Option<crate::delegate::FirstRequest>,
+    ) -> Self {
+        self.first_request = first_request;
         self
     }
 
@@ -1139,9 +1320,22 @@ impl Task {
         self
     }
 
-    /// Say whether this caller will send this turn's line again after a wait the turn asks for.
+    /// Say whether this caller will send this turn's line again after a wait the turn asks for:
+    /// [`LaterLook::ThisTurnArranges`] where it will and [`LaterLook::Nothing`] where nothing
+    /// asks again. A caller whose own loop, goal or watch takes the next look says so with
+    /// [`Task::later_look`] instead.
     pub fn looking_again(mut self, looking_again: bool) -> Self {
-        self.looking_again = looking_again;
+        self.later_look = if looking_again {
+            LaterLook::ThisTurnArranges
+        } else {
+            LaterLook::Nothing
+        };
+        self
+    }
+
+    /// Say what takes the next look at this turn's line once it ends.
+    pub fn later_look(mut self, later_look: LaterLook) -> Self {
+        self.later_look = later_look;
         self
     }
 
@@ -1202,6 +1396,20 @@ impl Task {
     /// delegate's grant comes from its spec, so this says nothing to one.
     pub fn with_servers(mut self, servers: Vec<bravebot_core::capability::ServerAlias>) -> Self {
         self.servers = servers;
+        self
+    }
+
+    /// Read the turn as having run `turn` longer than it was measured to, and each delegate it
+    /// starts as having run `delegate` longer, in the minutes the planner is told (DELEGATE-9).
+    /// For a test: three minutes cannot be waited out.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_clocks_read_ahead(
+        mut self,
+        turn: std::time::Duration,
+        delegate: std::time::Duration,
+    ) -> Self {
+        self.clocks_read_ahead = ClocksReadAhead { turn, delegate };
         self
     }
 

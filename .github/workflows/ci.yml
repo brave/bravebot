@@ -45,7 +45,6 @@ jobs:
     outputs:
       rust: ${{ steps.affected.outputs.rust }}
       ui: ${{ steps.affected.outputs.ui }}
-      mobile: ${{ steps.affected.outputs.mobile }}
       build: ${{ steps.affected.outputs.build }}
       installers: ${{ steps.affected.outputs.installers }}
       docs: ${{ steps.affected.outputs.docs }}
@@ -68,7 +67,7 @@ jobs:
 
       - name: Decide which checks this change needs
         id: affected
-        run: python3 contrib/affected-checks.py --github-output
+        run: python3 -I contrib/affected-checks.py --github-output
 
   check:
     name: Format, lint, and test
@@ -147,13 +146,19 @@ jobs:
           mkdir -p "$archives"
           set -- "$archives"/*.deb
           if [ -e "$1" ]; then
-            if sudo timeout 180 dpkg -i "$@"; then
+            # The cache holds the packages the image lacked. dpkg refuses to unpack a package whose
+            # Breaks names an installed package (#4676, #4679). --force-breaks lets dpkg unpack all
+            # the listed packages and then configure them. It can exit 0 with an installed package
+            # that one of them Breaks still broken; the later steps that run the programs detect that.
+            if sudo timeout 180 dpkg -i --force-breaks "$@"; then
               exit 0
             fi
             echo "installing the cached packages failed, falling back to apt" >&2
           fi
           for attempt in 1 2 3 4; do
-            if sudo timeout 180 sh -c "apt-get update && apt-get install -y --no-install-recommends -o Dir::Cache::archives=$archives xdg-utils libglib2.0-bin kde-cli-tools dbus"; then
+            # --fix-broken lets apt repair a package a failed dpkg run left unpacked and not
+            # configured (#4676, #4679).
+            if sudo timeout 180 sh -c "apt-get update && apt-get install -y --fix-broken --no-install-recommends -o Dir::Cache::archives=$archives xdg-utils libglib2.0-bin kde-cli-tools dbus"; then
               exit 0
             fi
             echo "apt attempt $attempt failed or timed out" >&2
@@ -219,6 +224,58 @@ jobs:
             find "$store" -mindepth 1
             exit 1
           fi
+
+  # ubuntu-24.04 ships kde-cli-tools 5.27.12 (Plasma 5, KIO 5). In that package `kde-open5` is a
+  # link to `kde-open`, and the Plasma 6 package also ships a `kde-open5` link, so the job selects
+  # the program with BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5 and the test then runs it with the Plasma 5
+  # settings (it sets them when the program's file name is `kde-open5`).
+  kde-open5-observation:
+    name: Run kde-open5 with each name set to a marker handler
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust
+        # Pinned to a full commit SHA, which is the control this rule is really after.
+        # dtolnay/rust-toolchain publishes no semver release to name alongside it: its refs
+        # are branches (`stable`, `master`, `1.104.0`) plus a single `v1` tag.
+        # nosemgrep: brave-third-party-action-not-pinned-to-commit-sha
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+
+      - name: Cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install kde-cli-tools and dbus
+        timeout-minutes: 15
+        run: |
+          for attempt in 1 2 3 4; do
+            if sudo timeout 180 sh -c "apt-get update && apt-get install -y --fix-broken --no-install-recommends kde-cli-tools dbus"; then
+              exit 0
+            fi
+            echo "apt attempt $attempt failed or timed out" >&2
+            sleep 5
+          done
+          exit 1
+
+      # With BRAVEBOT_OBSERVE_KDE_OPEN set the test fails when no `kde-open` program is found, when
+      # the baseline run starts no handler, and when a name that made the program run the planted
+      # handler is not one the opener removes. The names it observed are in the log as
+      # `kde-open observed:` lines. The first commands print which programs the package installed.
+      - name: Run kde-open5 with each name set to a marker handler
+        env:
+          BRAVEBOT_OBSERVE_KDE_OPEN: "1"
+          BRAVEBOT_KDE_OPEN_PROGRAM: kde-open5
+        run: |
+          command -v kde-open kde-open5 kde-open6 || true
+          dpkg -s kde-cli-tools | grep -E '^(Package|Version):' || true
+          ls -l "$(command -v kde-open5)" || true
+          dbus-run-session -- cargo test -p bravebot-tui --lib kde_open_run_with_each_name --locked -- --nocapture
 
   # The macOS confinement backend is compiled on no other platform, so without this job the
   # whole Seatbelt half of crates/sandbox, and every test that pins it, is neither built, run,
@@ -340,7 +397,11 @@ jobs:
           mkdir -p "$archives"
           set -- "$archives"/*.deb
           if [ -e "$1" ]; then
-            if sudo timeout 180 dpkg -i "$@"; then
+            # The cache holds the packages the image lacked. dpkg refuses to unpack a package whose
+            # Breaks names an installed package (#4676, #4679). --force-breaks lets dpkg unpack all
+            # the listed packages and then configure them. It can exit 0 with an installed package
+            # that one of them Breaks still broken; the later steps that run the programs detect that.
+            if sudo timeout 180 dpkg -i --force-breaks "$@"; then
               exit 0
             fi
             echo "installing the cached packages failed, falling back to apt" >&2
@@ -349,7 +410,9 @@ jobs:
             if [ "$attempt" -ge 3 ]; then
               sudo sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|http://archive.ubuntu.com/ubuntu/|' /etc/apt/sources.list.d/*.sources
             fi
-            if sudo timeout 180 sh -c "apt-get update && apt-get install -y --no-install-recommends -o Dir::Cache::archives=$archives gcc-mingw-w64-x86-64-win32"; then
+            # --fix-broken lets apt repair a package a failed dpkg run left unpacked and not
+            # configured (#4676, #4679).
+            if sudo timeout 180 sh -c "apt-get update && apt-get install -y --fix-broken --no-install-recommends -o Dir::Cache::archives=$archives gcc-mingw-w64-x86-64-win32"; then
               exit 0
             fi
             echo "apt attempt $attempt failed or timed out" >&2
@@ -395,7 +458,7 @@ jobs:
       # their advisory audit here. `pnpm audit` reads pnpm-lock.yaml and needs no install.
       - name: Audit the lockfiles for known advisories
         run: |
-          for dir in ui docs/website packages/agent-client mobile; do
+          for dir in ui docs/website packages/agent-client; do
             (cd "$dir" && pnpm audit --audit-level=high)
           done
 
@@ -539,6 +602,18 @@ jobs:
 
       - name: Check that every code-selecting variable has its tests
         run: make check-code-selectors
+
+  # Whether every function under crates/ that tests a path against the credential locations also
+  # tests it against the persistence locations, or is listed with the issue that tracks the
+  # difference. Standard library Python, so it needs no toolchain.
+  refused-locations:
+    name: Refused locations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check that the judges of a path refuse the same locations
+        run: make check-refused-locations
 
   # Builds against the declared minimum toolchain. The pinned cross-build container
   # ships an older Rust than most developers have locally, so without this a feature
@@ -836,13 +911,19 @@ jobs:
           mkdir -p "$archives"
           set -- "$archives"/*.deb
           if [ -e "$1" ]; then
-            if sudo timeout 180 dpkg -i "$@"; then
+            # The cache holds the packages the image lacked. When the image has an older libasound2t64
+            # and libasound2-data, those are both new, the data package Breaks the old library, and
+            # dpkg stops at the Breaks and leaves the new library unconfigured (#4676).
+            # --force-breaks lets it unpack both before it configures either.
+            if sudo timeout 180 dpkg -i --force-breaks "$@"; then
               exit 0
             fi
             echo "installing the cached packages failed, falling back to apt" >&2
           fi
           for attempt in 1 2 3 4; do
-            if sudo timeout 180 sh -c "apt-get update && apt-get install -y -o Dir::Cache::archives=$archives xvfb libgtk-3-0 libnss3 libasound2t64"; then
+            # --fix-broken: a dpkg run that failed part way leaves a package unpacked and not
+            # configured, and apt refuses to install anything until that is repaired.
+            if sudo timeout 180 sh -c "apt-get update && apt-get install -y --fix-broken -o Dir::Cache::archives=$archives xvfb libgtk-3-0 libnss3 libasound2t64"; then
               exit 0
             fi
             echo "apt attempt $attempt failed or timed out" >&2
@@ -870,41 +951,42 @@ jobs:
       - name: Build and test the session client
         run: make check-agent-client
 
-  # The React Native app's types and tests against the session client it links, which this job
-  # builds first. No device or simulator is involved, so a native build is not checked here.
+  # The crates the phone apps link, checked for the Android and iOS targets. `ring`, which the
+  # session client links through bravebot-listener, compiles C for each target, so the job runs
+  # where both C compilers are: macOS has Apple's SDK, and GitHub's macOS image has an Android NDK
+  # in ANDROID_NDK_LATEST_HOME. MOBILE_REQUIRED makes the job fail if either is missing rather
+  # than pass on the targets it skipped.
   mobile:
     name: Mobile app
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mobile != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The committed Gradle wrapper jar is a binary that runs on every Android build. This checks
-      # it against the checksums of Gradle's published wrappers.
-      - name: Validate the Gradle wrapper
-        # Pinned to a full commit SHA, which is the control this rule is really after.
+      - name: Set up Rust
+        # Pinned to a full commit SHA; see the note in the `check` job above.
         # nosemgrep: brave-third-party-action-not-pinned-to-commit-sha
-        uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
-          node-version: "24"
+          toolchain: stable
+          targets: aarch64-linux-android,x86_64-linux-android,aarch64-apple-ios,aarch64-apple-ios-sim
+          # `make check-mobile` formats and lints UniFFI's generator.
+          components: rustfmt, clippy
 
-      - name: Enable pnpm
-        id: pnpm
-        run: |
-          corepack enable
-          echo "store=$(cd mobile && pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache the pnpm store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        # Saved from main only; see the note in the `check` job above.
         with:
-          path: ${{ steps.pnpm.outputs.store }}
-          key: pnpm-store-mobile-${{ runner.os }}-${{ hashFiles('mobile/pnpm-lock.yaml', 'packages/agent-client/pnpm-lock.yaml') }}
-          restore-keys: pnpm-store-mobile-${{ runner.os }}-
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The root workspace, and UniFFI's generator, which is a workspace of its own.
+          workspaces: |
+            .
+            uniffi-bindgen
 
-      - name: Type-check and test the mobile app
+      - name: Check the crates the phone links for the phone targets
+        env:
+          MOBILE_REQUIRED: aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
         run: make check-mobile
 
   # The desktop app where it runs rather than cross-compiled for it. The helper's walk refuses
@@ -965,6 +1047,12 @@ jobs:
         run: |
           pnpm --dir ui install --frozen-lockfile
           BRAVEBOT_BUILD_UNCONFIGURED=1 pnpm --dir ui run build
+
+      # Electron's own Windows start, with a handler that expands a name SANDBOX-30 lists. It
+      # registers and removes a scheme under HKCU. The Front end job skips it (not Windows).
+      - name: Electron's own start without the Windows names
+        timeout-minutes: 10
+        run: cd ui && node --test --test-timeout=540000 scripts/external-open-electron-windows.test.mjs
 
       - name: Walkthrough regression
         timeout-minutes: 10
@@ -1192,11 +1280,12 @@ jobs:
   # The job also runs the tests that pin how a `deny` or `ask` command rule folds the spellings of a
   # program that Windows ignores, and refuses an 8.3 short name (#3926). They pass on every host,
   # but a test that passes on the Linux host does not show the name handling is the same on a
-  # Windows host. The step before the last runs the check of a named settings file, the record of
+  # Windows host. The third step from the end runs the check of a named settings file, the record of
   # directories a stage may write and the test that a program found off Unix is started as the file
-  # it resolved to (SANDBOX-30, PERM-14, CMDLINE-8, #3901). The last step asks the volume which
+  # it resolved to (SANDBOX-30, PERM-14, CMDLINE-8, #3901). The second from the end asks the volume which
   # characters it opens as an ASCII letter and whether a deny rule covers the program word spelled
-  # with each (PERM-5).
+  # with each (PERM-5). The last step asks the volume which characters it opens as one file and
+  # holds the trust map's folds against that (TRUST-2).
   names-windows:
     name: Awkward names on Windows
     runs-on: windows-latest
@@ -1263,6 +1352,19 @@ jobs:
             permissions::tests::a_full_path_rule_inside_the_workspace_covers_its_relative_names_on_windows \
             | tee "$RUNNER_TEMP/full-path-rule.log"
           grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/full-path-rule.log"
+
+      - name: Test a name on this machine's own share is keyed as the drive path inside a workspace the host canonicalizes with a prefix
+        # The workspace root is `\\?\C:\..` and the share spelling canonicalizes to
+        # `\\?\UNC\localhost\..`, so only a Windows host shows both names reduced to one key
+        # (TRUST-18, PERM-3).
+        run: |
+          mkdir -p "$RUNNER_TEMP/names"
+          export TMP="$(cygpath -w "$RUNNER_TEMP/names")"
+          export TEMP="$TMP"
+          cargo test -p bravebot-agent --locked --lib -- --exact \
+            workspace::tests::a_name_on_this_machines_own_share_is_asked_of_the_map_as_the_drive_path_it_names \
+            | tee "$RUNNER_TEMP/own-share-key.log"
+          grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/own-share-key.log"
 
       - name: Test a resumed record's rules on the host where a backslash separates
         # A record's rules replay under the host's own answer about what separates, which only this
@@ -1343,6 +1445,19 @@ jobs:
             a_deny_rule_covers_exactly_the_pinned_spellings_and_the_extra_ones_are_listed \
             --nocapture | tee "$RUNNER_TEMP/program-word.log"
           grep -q 'test result: ok. 2 passed' "$RUNNER_TEMP/program-word.log"
+
+      - name: Test the trust fold against the names the volume joins
+        # Makes a file for every character below U+10000 and reads back which character made each
+        # existing one. The tests ask a refusal about every pair the volume joins, pin the three
+        # characters a trust joins with an ASCII letter that the volume holds apart, and read a
+        # file under one of them as trusted by a trust for the ASCII name (TRUST-2, #4002).
+        run: |
+          cargo test -p bravebot-agent --locked --test trust_fold_volume -- --exact \
+            a_trust_for_one_name_labels_a_file_ntfs_holds_apart_from_it_as_trusted \
+            a_refusal_about_one_name_decides_every_name_ntfs_joins_with_it \
+            the_trust_fold_joins_exactly_three_non_ascii_characters_with_ascii_letters_ntfs_holds_apart \
+            --nocapture | tee "$RUNNER_TEMP/trust-fold.log"
+          grep -q 'test result: ok. 3 passed' "$RUNNER_TEMP/trust-fold.log"
 
   # The installers a release ships, built as a release builds them from the cross-built helpers,
   # and each installed on a runner of its own architecture by the job after this one. Beside each

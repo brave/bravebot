@@ -13,9 +13,17 @@ governs:
   - crates/session/src/store.rs
   - crates/update/src/lib.rs
   - crates/session/src/sessions.rs
+  - crates/session/src/jobs.rs
   - crates/session/src/retention.rs
+  - crates/browser/src/install.rs
   - crates/agent/src/findings.rs
   - crates/skus/src/store.rs
+  - crates/skus/src/chatgpt/account.rs
+  - crates/skus/src/chatgpt/renew.rs
+  - crates/config/src/replace.rs
+  - crates/config/src/hooks_approved.rs
+  - crates/config/src/mcp.rs
+  - crates/agent/src/plugins.rs
   - crates/diag/src/lib.rs
   - crates/lsp/src/server.rs
   - crates/ui-bridge/src/store.rs
@@ -40,6 +48,10 @@ somebody asked to be kept all live here, and so does the record of the definitio
 session left untrusted, `untrusted/` ([MEMORY-5](definition-memory.md#MEMORY-5)). The rules and facts a person's sessions remember live here too, as `projects/<id>/` and `facts/` ([recall.md](recall.md)), written readable by their owner alone and refused to programs like the rest of the directory.
 The diagnostic logs, `logs/`, are written there too ([diagnostic-log.md](diagnostic-log.md)). Which Bedrock models refused the ask to show thinking is kept there as `bedrock-refusals.json`
 ([BACKEND-63](backends.md#BACKEND-63)). The directories a confined stage may write are kept there as `stage-writes`, one line each, so that a later process leaves them out of the search for programs ([sandboxing.md](sandboxing.md#SANDBOX-30)). `bravebot bug-report` writes into the working directory and adds nothing here.
+An OpenShell sandbox's policy files are written in `openshell-policies/`, a directory of its own
+that is created with mode 0700 and not under `sessions/`, so a confined stage cannot write it
+([SANDBOX-33](sandboxing.md#SANDBOX-33)); the record of the sandboxes made is kept beside it as
+`openshell-sandboxes` ([SERVERS-24](mcp-servers.md#SERVERS-24)).
 [definition-memory.md](definition-memory.md) proposes one more, which nothing yet builds: the
 definition a desktop bot is made as. [checkouts.md](checkouts.md) proposes another, which nothing
 yet builds either: the checkouts delegates are given, `checkouts/`, which hold a project's files
@@ -124,6 +136,34 @@ One write through the file helper lands outside the directory: an export
 ([SESSION-17](sessions.md#SESSION-17)) writes a transcript into the working directory and asks for
 the same mode, because what it holds is what the record holds.
 
+A file that is replaced by the writers named here is written to a temporary file beside it and
+renamed over it: the agent's helpers, the sign-ins and the credential files of the crate that holds
+them, the approval files the configuration crate rewrites when a plugin's answers are withdrawn, a
+plugin's record, a session's record, whose temporary is named for the session, the roster entry of a
+background session (`state.json` in its directory under `jobs/`), and the update-check cache. The
+browser relay's installer stages its host manifest the same way in the browser's manifest
+directory, which is outside the state directory. One writer is not covered by what follows and is
+listed under Known costs. The temporary file is created exclusively (`O_CREAT | O_EXCL`; `CREATE_NEW` on Windows, in the one open that also
+grants the file to one account, so there is no interval between the creation and the grant in
+which the name could be replaced), so a name that is taken, a link included and one that leads to nothing, makes the attempt fail and
+is never written through. Its name has a component of 32 hexadecimal digits that a process which
+has only the process number and a guess at the count cannot name before the file is made. The
+agent's helper takes it from two hashes under keys the operating system supplied, over a counter,
+the clock and the process number, and the crate holding the sign-ins and the browser relay take it
+from the operating system's random source. A taken name is replaced by another a bounded number of times, and then
+the write fails. A temporary that a failed write or rename leaves is removed. A program a stage
+runs may be able to write into the directory, and a name made from the process number, a counter
+or a fixed word, which `/proc` or this specification shows, would let it plant a link there and
+have the write truncate any file this account can write. The crates that cannot call the agent's
+helper ([layering.md](layering.md)) each hold their own creation of the temporary, and each is
+pinned by its own tests below. The file replaced keeps the permissions it had where the writer
+says so (the `plugin` lines of `mcp-approved`), and is otherwise 0600 on Unix, except the browser's
+host manifest, which Brave has to read and which takes the mode the umask gives a new file.
+
+The file of a session's record has the name `<id>.<32 hexadecimal digits>.tmp` while it is being
+written. The removal of a session and the sweep of [STATE-4](#STATE-4) recognise that name, and the
+one of the form `<id>.tmp` that an older build left, by reading the name alone.
+
 `verified-by: bravebot_agent::home::a_directory_is_created_reachable_only_by_its_owner`
 `verified-by: bravebot_agent::home::a_directory_left_open_by_an_older_build_is_narrowed`
 `verified-by: bravebot_agent::home::narrowing_stops_at_the_state_directory`
@@ -131,6 +171,34 @@ the same mode, because what it holds is what the record holds.
 `verified-by: bravebot_agent::home::a_file_is_written_readable_only_by_its_owner`
 `verified-by: bravebot_agent::home::a_file_left_readable_by_an_older_build_is_narrowed`
 `verified-by: bravebot_agent::home::an_appended_file_is_readable_only_by_its_owner`
+`verified-by: bravebot_agent::home::a_temporary_file_is_not_created_through_a_link_standing_at_its_name`
+`verified-by: bravebot_agent::home::a_taken_temporary_name_is_replaced_by_another_up_to_a_bound`
+`verified-by: bravebot_agent::home::a_temporary_name_is_not_derived_from_the_process_number`
+`verified-by: bravebot_agent::home::a_replacement_writes_through_no_link_planted_at_a_guessable_temporary_name`
+`verified-by: bravebot_agent::home::a_private_replacement_writes_through_no_link_planted_at_a_predictable_temporary_name`
+`verified-by: bravebot_skus::store::a_write_goes_through_no_link_planted_at_the_name_a_temporary_used_to_have`
+`verified-by: bravebot_skus::store::a_private_file_is_not_created_through_a_link_standing_at_its_name`
+`verified-by: bravebot_skus::store::a_taken_temporary_name_is_replaced_by_another_up_to_a_bound`
+`verified-by: bravebot_skus::store::a_temporary_name_is_not_derived_from_the_process_number`
+`verified-by: bravebot_skus::chatgpt::renew::a_renewal_writes_through_no_link_planted_at_the_name_a_temporary_used_to_have`
+`verified-by: bravebot_skus::chatgpt::account::the_temporary_of_a_name_that_is_not_utf8_is_named_from_its_bytes`
+`verified-by: bravebot_config::replace::a_temporary_file_is_not_created_through_a_link_standing_at_its_name`
+`verified-by: bravebot_config::replace::a_taken_temporary_name_is_replaced_by_another_up_to_a_bound`
+`verified-by: bravebot_config::replace::a_temporary_name_is_not_derived_from_the_process_number`
+`verified-by: bravebot_config::replace::a_failed_replacement_leaves_no_temporary_beside_the_file`
+`verified-by: bravebot_config::hooks_approved::a_withdrawal_writes_through_no_link_planted_at_the_old_temporary_name`
+`verified-by: bravebot_config::hooks_approved::a_withdrawal_leaves_no_temporary_and_uses_no_fixed_name`
+`verified-by: bravebot_config::mcp::a_plugins_withdrawal_writes_through_no_link_at_the_old_temporary_name`
+`verified-by: bravebot_agent::plugins::a_record_is_not_written_through_a_link_planted_at_its_old_temporary_name`
+`verified-by: bravebot_session::sessions::a_save_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_session::sessions::an_amendment_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_session::sessions::a_stored_rename_is_not_written_through_a_link_at_the_old_temporary_name`
+`verified-by: bravebot_session::jobs::an_entry_is_not_written_through_a_link_at_a_temporary_name`
+`verified-by: bravebot_update::lib::a_record_is_not_written_through_a_link_at_a_temporary_name`
+`verified-by: bravebot_browser::install::a_manifest_is_not_written_through_a_link_at_a_name_from_the_process_number`
+`verified-by: bravebot_browser::install::a_failed_replacement_leaves_no_staged_file`
+`verified-by: bravebot_browser::install::a_taken_staged_name_is_replaced_by_another_up_to_a_bound`
+`verified-by: bravebot_browser::install::a_staged_name_is_not_derived_from_the_process_number`
 `verified-by: bravebot_tui::state_directory::the_prompt_history_is_readable_only_by_its_owner`
 `verified-by: bravebot_tui::state_directory::a_rewritten_history_is_readable_only_by_its_owner`
 `verified-by: bravebot_tui::state_directory::a_recorded_choice_is_readable_only_by_its_owner`
@@ -298,7 +366,9 @@ of a server on it touches, because the directory's own time does not move while 
 deeper inside. An index with no such file was written before it existed: it is given one when first
 seen and removed once a whole period has passed from then. A trail or a temporary file whose record
 is gone goes by its own age, and so does a lock with no record, except one a process holds
-([SESSION-38](sessions.md#SESSION-38)).
+([SESSION-38](sessions.md#SESSION-38)). A record's temporary file is `<id>.<32 hexadecimal digits>.tmp`,
+or `<id>.tmp` where an older build wrote it, and the sweep reads the name alone to tell whose it is
+([STATE-1](#STATE-1)).
 
 The record of the session that is starting, new or resumed, the record of any session a background
 process is running, and the index of the workspace the starting session is in are kept at any age.
@@ -311,7 +381,7 @@ Left where they are at any age: the rules a person granted, the answers to the s
 past a session, the memories left untrusted, the acceptances of findings, the prompt history, the
 settings, standing instructions, skills, the premium key and the ChatGPT and xAI sign-ins, which a
 person asked to keep or wrote themselves. The record of Bedrock models that refused the ask to show thinking is left too: it
-bounds its own entries by their age ([BACKEND-63](backends.md#BACKEND-63)). The record of directories a stage may write is left too, and a person clears it by deleting the file ([sandboxing.md](sandboxing.md#SANDBOX-30)). The diagnostic logs are bounded by their own rule
+bounds its own entries by their age ([BACKEND-63](backends.md#BACKEND-63)). The record of directories a stage may write is left too, and a person clears it by deleting the file ([sandboxing.md](sandboxing.md#SANDBOX-30)). A file in `openshell-policies/`, which a process ended by a signal can leave, is left too: the sweep removes the three kinds of file above and no other, and a policy file holds a host list and a program path from an approved declaration, no secret ([SANDBOX-33](sandboxing.md#SANDBOX-33)). The diagnostic logs are bounded by their own rule
 ([diagnostic-log.md](diagnostic-log.md)).
 
 Removal stops at the state directory, and the sessions it looks in are the state directory's own: a
@@ -359,6 +429,7 @@ age does not end them.
 `verified-by: bravebot_session::retention::the_shortest_period_still_keeps_what_was_written_today`
 `verified-by: bravebot_session::retention::a_file_stamped_in_the_future_is_kept`
 `verified-by: bravebot_session::retention::a_trail_or_temporary_file_with_no_record_goes_by_its_own_age`
+`verified-by: bravebot_session::sessions::a_leftover_temporary_file_goes_with_its_session_and_by_its_own_age`
 `verified-by: bravebot_session::retention::a_lock_with_no_record_goes_by_its_own_age_and_a_held_one_stays`
 `verified-by: bravebot_session::retention::a_name_that_is_not_text_is_left_and_the_file_its_lossy_rendering_names_is_not_removed`
 `verified-by: bravebot_session::retention::the_sweep_does_not_follow_a_link_out_of_the_state_directory`
@@ -450,3 +521,15 @@ age does not end them.
   inside a directory it cannot traverse. What the file modes add is a second answer for the case
   where the directory's own mode is wrong, which is the case a machine that has run an older build
   is in until the first write narrows it.
+- **One writer keeps a name an attacker can know, and is not covered by the exclusive temporary of
+  STATE-1.** `paths::write_private` in `crates/browser/src/paths.rs` stages the relay's secret and
+  extension id at `.<name>.<process number>` in the relay's own directory, which is created with mode
+  0700. It removes whatever stands at that name and then creates the file exclusively, so it never
+  writes through a link. A program that can write that directory can plant a name between the
+  removal and the creation and make the write fail. The directory is not under the state directory.
+- **A temporary left by a process that ends during a write is not swept.** The roster entry's
+  temporary in a directory under `jobs/`, the update-check cache's temporary in the state directory
+  and the browser installer's staged manifest have random names, so a later write does not replace
+  one, and the sweep of [STATE-4](#STATE-4) removes the three kinds of file it names and no other. A
+  write that fails while the process survives removes its temporary. Each leftover is a few hundred
+  bytes of a roster entry, a version stamp or the manifest.

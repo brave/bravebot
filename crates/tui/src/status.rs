@@ -154,6 +154,9 @@ pub struct Facts<'a> {
     pub sockets_with_a_path_reachable: bool,
     /// The sandbox mode programs `run` starts are held to now, which `/sandbox` can change.
     pub sandbox_mode: bravebot_sandbox::SandboxMode,
+    /// The mode in force with the flag, file or `/sandbox` that chose it, as
+    /// [`crate::sandbox_command::detail`] words it.
+    pub sandbox_chosen: String,
     /// The MCP servers the session started.
     pub servers: &'a crate::state::Servers,
     /// How much the session is asking before it acts, as the mode key last left it.
@@ -279,6 +282,7 @@ pub fn named_mode(
         PermissionMode::Plan => Some(t!(mode_plan)),
         PermissionMode::Bypass => Some(t!(mode_bypass)),
         PermissionMode::Auto => Some(t!(mode_auto)),
+        PermissionMode::AcceptRuns => Some(t!(mode_accept_runs)),
     }
 }
 
@@ -793,6 +797,13 @@ fn sandbox_lines(facts: &Facts<'_>) -> Vec<Line> {
         }),
     );
 
+    // What chose the mode, which the panel's row and the list opened by a bare `/sandbox` do not
+    // say (SANDBOX-22).
+    lines.push(Line::new(
+        t!(status_sandbox_mode),
+        facts.sandbox_chosen.clone(),
+    ));
+
     // Only where it is closed, for the reason the mode and the vetting lines are: an open network is
     // what every session had, and a line saying so on each would be skimmed past. The note says who
     // closed it, because the way to open it again depends on that.
@@ -931,7 +942,7 @@ fn running_lines(facts: &Facts<'_>) -> Vec<Line> {
             status_goal_usage,
             note = note,
             elapsed = crate::indicator::format_elapsed(goal.elapsed(std::time::Instant::now())),
-            tokens = tokens(goal.spent(facts.tokens + facts.tokens_in_flight))
+            tokens = tokens(goal.spent(facts.tokens.saturating_add(facts.tokens_in_flight)))
         );
         lines.push(Line::new(t!(status_goal), goal.condition()).with_note(note));
     }
@@ -1017,12 +1028,27 @@ fn usage_lines(facts: &Facts<'_>) -> Vec<Line> {
         // Only the parts that happened. A session that never ran a tool has nothing to say about
         // tool time, and a zero beside it invites the reader to work out whether it means "none" or
         // "not measured".
+        // The remainder carries its share of the wall time, drawn with the figure so the reader
+        // does not divide it. The share is rounded down and uses the same helper as /cost.
+        let overhead = facts.timing.overhead_ms();
         for (millis, note) in [
-            (facts.timing.inference_ms, t!(status_time_inference)),
-            (facts.timing.tools_ms, t!(status_time_tools)),
-            (facts.timing.stalled_ms, t!(status_time_stalled)),
-            (facts.timing.file_wait_ms, t!(status_time_file_wait)),
-            (facts.timing.overhead_ms(), t!(status_time_overhead)),
+            (
+                facts.timing.inference_ms,
+                t!(status_time_inference).to_string(),
+            ),
+            (facts.timing.tools_ms, t!(status_time_tools).to_string()),
+            (facts.timing.stalled_ms, t!(status_time_stalled).to_string()),
+            (
+                facts.timing.file_wait_ms,
+                t!(status_time_file_wait).to_string(),
+            ),
+            (
+                overhead,
+                t!(
+                    status_time_overhead,
+                    percent = bravebot_agent::breakdown::share(overhead, facts.timing.wall_ms)
+                ),
+            ),
         ] {
             if millis >= 1_000 {
                 lines.push(
@@ -1368,14 +1394,7 @@ fn abbreviate_against(path: &Path, home: Option<&std::ffi::OsStr>) -> String {
 
 /// Tokens, in the units a person reads them in.
 pub(crate) fn tokens(count: u64) -> String {
-    if count < 1_000 {
-        return t!(count_tokens, count = count);
-    }
-    // The one fraction the interface shows, so the one place a language that does not write a
-    // point between a whole number and its fraction has anything to say about it.
-    let thousands =
-        format!("{:.1}", count as f64 / 1_000.0).replace('.', t!(number_decimal_separator));
-    t!(count_tokens_thousands, thousands = thousands)
+    bravebot_i18n::figures::format_tokens(count)
 }
 
 /// The aliases of the servers `session` holds that only a manifest run calls.
@@ -1496,6 +1515,23 @@ mod tests {
         }
     }
 
+    /// SANDBOX-22: `/status` says which flag, file or `/sandbox` chose the mode in force, since a
+    /// bare `/sandbox` opens the list and says nothing. Rejects: a report with no row naming it, and
+    /// one that leaves out the mode the choice was for.
+    #[test]
+    fn the_status_names_what_chose_the_sandbox_mode() {
+        let config = config_for("https://ai-chat.bsg.brave.com", None);
+        let trust = TrustStore::new("/work");
+        let mut facts = facts(&config, &trust);
+        facts.sandbox_chosen = "strict from /sandbox".to_string();
+        let shown = report(&facts)
+            .lines
+            .into_iter()
+            .find(|line| line.label.trim() == t!(status_sandbox_mode))
+            .map(|line| line.value);
+        assert_eq!(shown.as_deref(), Some("strict from /sandbox"));
+    }
+
     /// SANDBOX-3: `/status` says a session's programs reach every unix socket that has a path where
     /// the kernel leaves them open, under `workspace-write`, with why beside it. The regressions it
     /// rejects: no line on such a kernel, a line where the kernel governs the sockets, and a line
@@ -1566,6 +1602,7 @@ mod tests {
             // reports. The test about the line sets it itself.
             sockets_with_a_path_reachable: false,
             sandbox_mode: bravebot_sandbox::SandboxMode::WorkspaceWrite,
+            sandbox_chosen: "workspace-write (the default)".to_string(),
             servers: &NO_SERVERS,
             // Asking, which is what every session does unless somebody changed it. The tests about
             // the line set this themselves.
@@ -2486,6 +2523,7 @@ mod tests {
                             args: vec![bravebot_core::remembered::RememberedArg::Literal(format!(
                                 "check{nth}"
                             ))],
+                            options: Vec::new(),
                             environment: Vec::new(),
                             routes: Vec::new(),
                         },
@@ -4424,6 +4462,32 @@ mod tests {
         );
     }
 
+    /// The remainder says what share of the wall time it is, rounded down, so the reader sees a
+    /// turn whose delegates ran for a long time as mostly unaccounted for without dividing.
+    ///
+    /// Rejects an implementation that draws no share, one that rounds it up (67 for two thirds),
+    /// and one that takes the share of the model's time and not of the wall time (200).
+    #[test]
+    fn the_unaccounted_row_says_its_share_of_the_wall_time() {
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let mut spent = facts(&config, &trust);
+        spent.timing = bravebot_agent::timing::Timing {
+            wall_ms: 300_000,
+            inference_ms: 100_000,
+            ..Default::default()
+        };
+        let shown = rendered(&report(&spent));
+        assert!(
+            shown.contains(&t!(status_time_overhead, percent = 66)),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("unaccounted for, 66% of the time"),
+            "{shown}"
+        );
+    }
+
     /// A session that has measured nothing has nothing to say about where its time went, and a
     /// panel of zeroes reads as a broken feature rather than as a session that has not started.
     #[test]
@@ -4472,6 +4536,7 @@ mod tests {
         hit.cached = Some(bravebot_aichat::protocol::Cached {
             read_tokens: 41_200,
             written_tokens: 1_800,
+            stated: true,
         });
 
         let shown = rendered(&report(&hit));
@@ -4526,7 +4591,7 @@ mod tests {
     fn the_panel_says_which_cache_lifetime_the_settings_asked_for() {
         use bravebot_config::CacheTtl;
 
-        let words = ["5 minutes", "1 hour", "the service's own"];
+        let words = ["5 minutes", "1 hour", "1 hour for the tools"];
         let cases = [
             (Some(CacheTtl::FiveMinutes), words[0]),
             (Some(CacheTtl::OneHour), words[1]),
@@ -4540,11 +4605,16 @@ mod tests {
             turn.cached = Some(bravebot_aichat::protocol::Cached {
                 read_tokens: 0,
                 written_tokens: 2_400,
+                stated: true,
             });
 
             let shown = rendered(&report(&turn));
             assert!(shown.contains("lifetime asked of the service"), "{shown}");
             for word in words {
+                // The default's line names "1 hour" as well, so that word is not checked against it.
+                if chosen.is_none() && word == words[1] {
+                    continue;
+                }
                 assert_eq!(
                     shown.contains(word),
                     word == expected,
@@ -4580,6 +4650,7 @@ mod tests {
         first.cached = Some(bravebot_aichat::protocol::Cached {
             read_tokens: 0,
             written_tokens: 2_400,
+            stated: true,
         });
 
         let shown = rendered(&report(&first));

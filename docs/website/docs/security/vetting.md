@@ -90,8 +90,11 @@ In every other case the content stays behind its reference and the result says t
 return it. That includes any other word from the check and a check that could not be made, and it
 names neither. Nobody is asked at the call. Where you answer `vet_content` yourself, `read` changes
 nothing: you are asked only if the planner calls `vet_content`. A picture is never released this way,
-content longer than one result may hold stays behind its reference with the reason, and content of
-zero bytes is reported as empty without a check. A `list_files` call that asks this way, where the
+content longer than one result may hold, 16 KiB unless `run.maxOutput` sets another size, stays
+behind its reference. The result says why, how large the content is and about how many tokens
+`vet_content` would add to every later request, and for a fetch it names `run` with `curl` and a
+filter as a way to see part of the page. Content of zero bytes is reported as empty without a check. A
+`list_files` call that asks this way, where the
 mode or a check answers, holds the listing as one reference so that one release covers it; where it
 is kept back, that one reference comes back in place of one for each entry. `read` must be `true`
 or `false`, and a call that
@@ -155,7 +158,7 @@ A yes about a picture is weaker than a yes about text. A file can hold bytes no 
 metadata, or a PDF's text layer, and a model may be handed them. Opening it also hands attacker-owned bytes
 to your viewer, outside every confinement Brave Bot has.
 
-A delegate is not offered it because the prompt would belong to you, about content you never asked to
+A delegate cannot call it because the prompt would belong to you, about content you never asked to
 see, in the middle of work you are not reading. The rows you are shown for a picture a delegate holds
 do not suggest it either. The second row says instead that the delegate cannot ask you to look at the
 picture, and whether it can write it to a file for you to open, which it can where it has the

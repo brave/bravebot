@@ -40,14 +40,21 @@ test('the Linux icons include each size the Windows icon holds, and the one for 
   }
 })
 
-// The packager compiles `icon.icon` only when it sits beside the `.icns` it was given, and a
-// bundle without it shows the `.icns` on macOS 26 as well, which has no glass and no tile.
-test('the Icon Composer document sits beside the .icns and every layer it names exists', () => {
-  const document = join(UI_BUILD, 'icon.icon')
-  assert.ok(existsSync(join(UI_BUILD, 'icon.icns')))
+// The Icon Composer document is the source `Assets.car` and the `.icns` are compiled from, so a
+// layer it names and does not hold is one the next compile cannot draw.
+test('every layer the Icon Composer document names exists', () => {
+  const document = join(UI_BUILD, 'icon-composer', 'icon.icon')
   const layers = JSON.parse(readFileSync(join(document, 'icon.json'), 'utf8')).groups.flatMap((group) => group.layers)
   assert.ok(layers.length > 0)
   for (const layer of layers) assert.ok(existsSync(join(document, 'Assets', layer['image-name'])), `${layer['image-name']} is a layer with no file`)
+})
+
+// The packager copies `Assets.car` into a Mac bundle as it is, and a bundle without one shows the
+// `.icns` on macOS 26 as well, which has no glass and no tile. A compiled asset catalog is a BOM
+// file, which is all that can be read of it off a Mac.
+test('the compiled asset catalog a Mac bundle carries is checked in beside the .icns', () => {
+  assert.ok(existsSync(join(UI_BUILD, 'icon.icns')))
+  assert.equal(readFileSync(join(UI_BUILD, 'Assets.car')).subarray(0, 8).toString('latin1'), 'BOMStore')
 })
 
 // `app.dock.setIcon` cannot load an `.icns`, so the development run reads `icon.png`, which has

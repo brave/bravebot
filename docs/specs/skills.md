@@ -108,7 +108,10 @@ itself one of the project skill directories read, whose own notices already acco
 The two are compared as directories, so no entry's name is held or compared.
 
 The same holds for the other files read from `~/.bravebot`. `~/.bravebot/AGENTS.md` whose path goes
-through the workspace is not put in the system prompt, and the person is told it was not read.
+through the workspace is not put in the system prompt, and the person is told it was not read. Where
+the working directory is the home directory, the notice says that is the cause and to start in a
+project directory, the cause and remedy the memory notice of
+[MEMORY-2](definition-memory.md#MEMORY-2) gives.
 A file in `~/.bravebot/agents` whose path goes through it is not a definition, and those passed
 over are counted as skills are ([DELEGATE-20](delegation.md#DELEGATE-20)). A file in
 `~/.bravebot/styles` whose path goes through it is not a style, is not offered by `/style` and is
@@ -124,6 +127,7 @@ not found by name.
 `verified-by: bravebot_agent::skills::a_home_directory_spelled_in_another_case_is_inside_the_workspace_it_is`
 `verified-by: bravebot_agent::skills::a_home_skill_passed_over_is_counted_beside_a_project_skill_of_the_same_name`
 `verified-by: bravebot_agent::preamble::a_home_agents_file_inside_the_working_directory_is_not_read_as_the_persons_own`
+`verified-by: bravebot_agent::preamble::an_unread_home_agents_file_in_the_home_directory_says_why_and_what_to_do`
 `verified-by: bravebot_agent::agents::a_definition_in_a_working_directory_that_holds_the_home_directory_is_not_loaded`
 `verified-by: bravebot_agent::styles::a_style_file_the_workspace_can_write_is_not_read_as_the_persons_own`
 
@@ -321,7 +325,9 @@ Its name is the heading lowercased, with each run of characters other than lette
 written as one hyphen and `-2`, `-3` added to a heading that repeats. A section loads with
 `load_skill` by that name, matched exactly against the sections of the compiled page, so it is
 never a path. A page of 12000 characters or fewer loads whole. A section is not split further, so
-a section of more than 12000 characters loads whole.
+no published section is longer than 12000 characters: a page whose section grows past that is
+divided with another `##` heading, and a test fails until it is. A section selected by
+`::section:` is held to the same size for every heading below the page's title.
 
 The clause headings of `docs/specs/` are carried the same way. The index has one more line, for the
 page `bravebot-help/specs`, which lists every spec with its title and the number of its clauses. The
@@ -354,7 +360,7 @@ wording of a rule is answered from its heading, and the program holds the clause
 `verified-by: bravebot_agent::help::every_long_page_has_sections_to_load_it_by`
 `verified-by: bravebot_agent::help::a_section_is_found_by_its_exact_name_and_nothing_else`
 `verified-by: bravebot_agent::help::the_index_gives_the_size_of_every_page_and_says_which_load_by_section`
-`verified-by: bravebot_agent::tools::a_long_documentation_page_loads_by_section_through_the_tool`
+`verified-by: bravebot_agent::tools::tests::loading_skills::a_long_documentation_page_loads_by_section_through_the_tool`
 `verified-by: bravebot_agent::help::a_spec_page_holds_the_heading_of_a_clause_and_names_its_file`
 `verified-by: bravebot_agent::help::a_spec_page_is_found_by_its_exact_name_and_nothing_else`
 `verified-by: bravebot_agent::help::the_list_of_specs_names_a_page_that_loads_for_each_spec`
@@ -362,9 +368,9 @@ wording of a rule is answered from its heading, and the program holds the clause
 `verified-by: bravebot_agent::spec_headings::only_a_clause_heading_outside_a_code_fence_is_a_heading`
 `verified-by: bravebot_agent::spec_headings::a_fence_is_closed_only_by_the_same_mark_at_least_as_long`
 `verified-by: bravebot_agent::spec_headings::a_page_names_its_file_and_says_when_the_spec_is_only_proposed`
-`verified-by: bravebot_agent::tools::a_spec_page_loads_by_the_name_the_list_gives_it`
-`verified-by: bravebot_agent::tools::a_documentation_page_loads_by_the_name_the_index_gives_it`
-`verified-by: bravebot_agent::tools::a_users_skill_of_the_help_name_takes_the_pages_with_it`
+`verified-by: bravebot_agent::tools::tests::loading_skills::a_spec_page_loads_by_the_name_the_list_gives_it`
+`verified-by: bravebot_agent::tools::tests::loading_skills::a_documentation_page_loads_by_the_name_the_index_gives_it`
+`verified-by: bravebot_agent::tools::tests::loading_skills::a_users_skill_of_the_help_name_takes_the_pages_with_it`
 `verified-by: bravebot_agent::help::every_index_size_counts_the_loaded_body_in_characters`
 `verified-by: bravebot_agent::help::headings_list_only_real_headings_and_address_repeated_text_exactly`
 `verified-by: bravebot_agent::help::headings_respect_tilde_fences_indentation_and_closing_marks`
@@ -374,12 +380,14 @@ wording of a rule is answered from its heading, and the program holds the clause
 `verified-by: bravebot_agent::help::the_index_teaches_sizes_and_the_two_ways_to_reach_a_section`
 `verified-by: bravebot_agent::help::the_outline_and_the_heading_list_agree_on_which_lines_are_inside_a_fence`
 `verified-by: bravebot_agent::help::every_long_pages_outline_is_small_and_each_name_loads_exactly_its_section`
+`verified-by: bravebot_agent::help::no_heading_below_a_pages_title_loads_more_than_the_page_limit`
+`verified-by: bravebot_agent::tools::tests::loading_skills::long_help_sections_load_within_the_whole_page_limit_through_the_tool`
 `verified-by: bravebot_agent::help::spec_pages_carry_only_their_source_headings_in_file_order`
-`verified-by: bravebot_agent::tools::compiled_help_dispatch_loads_every_advertised_page_and_rejects_near_misses`
-`verified-by: bravebot_agent::tools::compiled_help_dispatch_is_trusted_and_opens_no_files_or_directories`
-`verified-by: bravebot_agent::tools::custom_help_dispatch_shadows_pages_headings_sections_and_specs`
-`verified-by: bravebot_agent::tools::excluded_help_catalogues_refuse_every_compiled_route_and_ordinary_skill_selectors`
-`verified-by: bravebot_agent::tools::the_files_view_answer_loads_through_headings_and_one_small_section`
+`verified-by: bravebot_agent::tools::tests::loading_skills::compiled_help_dispatch_loads_every_advertised_page_and_rejects_near_misses`
+`verified-by: bravebot_agent::tools::tests::loading_skills::compiled_help_dispatch_is_trusted_and_opens_no_files_or_directories`
+`verified-by: bravebot_agent::tools::tests::loading_skills::custom_help_dispatch_shadows_pages_headings_sections_and_specs`
+`verified-by: bravebot_agent::tools::tests::loading_skills::excluded_help_catalogues_refuse_every_compiled_route_and_ordinary_skill_selectors`
+`verified-by: bravebot_agent::tools::tests::loading_skills::the_files_view_answer_loads_through_headings_and_one_small_section`
 
 <a id="SKILL-14"></a>
 ### SKILL-14: an interface listing skills is shown the set a turn would advertise, read the same way
@@ -468,7 +476,9 @@ unless its own definition names one.
 ### SKILL-16: a value that cannot be used is reported and the skill still loads
 
 An `effort` naming none of the five levels, and a `model` needing a sign-in this machine has not
-made, are each said and the skill is offered anyway, on whatever the session was already running.
+made or written for a service with no `provider` block of its id
+([BACKEND-3](backends.md#BACKEND-3)), are each said and the skill is offered anyway, on whatever the
+session was already running.
 The same holds for a word [SKILL-20](#SKILL-20) cannot read, except that the skill is then kept from
 the planner rather than offered to it.
 The notice names the file and the value as the file wrote it, both of which are the words of a source
@@ -500,6 +510,7 @@ learn that this program found the directory and left it alone.
 `verified-by: bravebot_cli::running::doctor_names_a_shared_skill_directory_it_left_alone`
 `verified-by: bravebot_cli::running::doctor_reads_a_named_shared_skill_directory_and_names_an_unread_key_in_it`
 `verified-by: bravebot_agent::turn::a_skill_whose_model_needs_a_sign_in_keeps_the_sessions_model_and_says_so`
+`verified-by: bravebot_agent::turn::a_skill_whose_model_names_a_service_with_no_block_keeps_the_sessions_model_and_names_it`
 
 <a id="SKILL-18"></a>
 ### SKILL-18: a skill of the user's own is found with `search_skills`, not listed by default
@@ -606,13 +617,26 @@ and `effort` apply from the first round, since it is in force before the first r
 skill the planner loads. The trail records the skill by name with the size of what went, and the
 person is told it was loaded, since no tool call is drawn for it ([SKILL-11](#SKILL-11)).
 
+**Named without the slash.** Where a prompt a person typed holds a word equal to the bare name of a
+skill kept from the planner, split, trimmed and matched exactly as a `/name` is, and the prompt does
+not also name that skill as `/name`, the person is told before the first request that the skill
+loads only when they type `/name`. The skill is not loaded and the turn goes on. The note goes to
+the person alone, so nothing of the skill, its name included, reaches the planner by it. A skill
+whose name holds a space or a control character draws no note, since `/name` cannot be typed for it.
+A skill in force as the mode `/mode` keeps applied draws no note, since it is in the system prompt
+of the turn ([SKILL-21](#SKILL-21)).
+The turn gives the note on each line that names the skill. The terminal client does not show again a
+note it has already shown in the session, until `/clear`, as for every notice. The desktop app shows
+the turn's notices when the turn ends.
+
 **Under a definition.** An addressed definition's `skills` line limits what its planner may load. It
 does not stop a skill the person names in their own line, which is supplied as in any other turn.
 
 **Refused always.** `load_skill` selects from the set a turn found and never selects a skill kept
 from the planner, whether or not the person named it in that turn: the instructions were supplied for
 the line, so a call is answered as for a name that matches nothing and says nothing about a skill the
-planner was never told of. A delegate is offered none. The prompt of a delegate's task, a prompt the
+planner was never told of. A call to `load_skill` from a delegate is refused at dispatch
+([DELEGATE-35](delegation.md#DELEGATE-35)). The prompt of a delegate's task, a prompt the
 driver composed and a name inside a file or a tool result name nothing. The line is the person's own
 prompt and the names are the driver's, so nothing a file or a tool said decides what is supplied.
 
@@ -626,8 +650,9 @@ same key under the same name.
 
 **What it does not do.** The costs of this design are listed under Known costs: a line typed while a
 turn runs, the files beside a skill in a later turn, a loop's repeated line, a name inside a line that
-says not to run it, and a name that cannot be typed. A definition's
-`skills` line that names such a skill offers it to no delegate, and says so when the session starts.
+says not to run it, a name that cannot be typed, and a common word that is also a kept skill's name.
+A definition's `skills` line that names such a skill offers it to no delegate, and says so when the
+session starts.
 
 `verified-by: bravebot_agent::skills::only_a_true_value_keeps_a_skill_from_the_planner`
 `verified-by: bravebot_agent::skills::a_value_that_is_neither_true_nor_false_keeps_the_skill_from_the_planner_and_is_reported`
@@ -637,6 +662,14 @@ says not to run it, and a name that cannot be typed. A definition's
 `verified-by: bravebot_agent::skills::a_catalogue_of_kept_skills_alone_advertises_nothing`
 `verified-by: bravebot_agent::preamble::a_catalogue_holding_only_a_skill_kept_from_the_planner_has_no_section_of_skills`
 `verified-by: bravebot_agent::skills::a_line_names_a_kept_skill_only_by_its_whole_name_after_a_slash`
+`verified-by: bravebot_agent::skills::a_line_names_a_kept_skill_bare_only_by_its_whole_typeable_name`
+`verified-by: bravebot_agent::turn::a_kept_skill_named_without_its_slash_is_not_loaded_and_the_person_is_told_to_type_it`
+`verified-by: bravebot_agent::turn::a_kept_skill_the_line_also_names_with_its_slash_draws_no_note_to_type_it`
+`verified-by: bravebot_agent::turn::the_note_to_type_a_kept_skill_with_its_slash_is_said_before_the_turn_answers`
+`verified-by: bravebot_agent::turn::every_line_that_names_a_kept_skill_bare_draws_the_note`
+`verified-by: bravebot_agent::turn::a_kept_skill_in_force_as_the_mode_draws_no_note_when_a_line_names_it_bare`
+`verified-by: bravebot_agent::turn::a_kept_skill_named_bare_is_neither_found_nor_loaded_by_the_planner_that_looks_for_it`
+`verified-by: bravebot_agent::turn::a_delegate_task_that_names_a_kept_skill_bare_draws_no_note_and_loads_nothing`
 `verified-by: bravebot_agent::skills::a_trailing_comment_is_not_part_of_the_value`
 `verified-by: bravebot_agent::turn::a_skill_the_person_named_cannot_also_be_loaded_by_the_planner`
 `verified-by: bravebot_agent::turn::every_skill_a_line_names_is_supplied_and_no_other`
@@ -688,8 +721,31 @@ a project was vouched for from outliving the vouching.
 `verified-by: bravebot_agent::turn::a_skill_mode_is_in_the_system_prompt_of_every_turn_and_only_once`
 `verified-by: bravebot_agent::turn::a_skill_mode_that_the_gate_or_the_catalogue_does_not_hold_is_not_applied_and_is_said`
 `verified-by: bravebot_session::sessions::a_session_records_the_skill_mode_and_its_fork_and_resume_keep_it`
-`verified-by: bravebot_tui::app::a_resumed_session_is_in_the_mode_its_record_names`
-`verified-by: bravebot_tui::render::the_box_names_the_mode_while_one_is_in_force`
+`verified-by: bravebot_tui::app::tests::instructions::a_resumed_session_is_in_the_mode_its_record_names`
+`verified-by: bravebot_tui::render::tests::the_box_names_the_mode_while_one_is_in_force`
+
+<a id="SKILL-22"></a>
+### SKILL-22: `watching` is a built-in skill holding how a request about change is answered
+
+The built-in skill `watching` ([SKILL-12](#SKILL-12)) is listed beside `loop` in every session. Its
+body is the account of watching that [RUN-18](tools/run.md#RUN-18) requires: a file and a program
+are watched by different means, the first look is taken now, where the next look comes from, and
+what to say about a later look. Its description names one condition, per [SKILL-13](#SKILL-13): the
+planner is asked to watch something or to say when it changes. `run`'s description names the skill
+for that request, before the first look.
+
+The body is the same in every turn and names no tool that arranges a look, since
+[SCHED-6](tools/schedule-next.md#SCHED-6) offers one in some turns and not others. `read_file`'s
+description says which case this turn is ([READ-6](tools/read-file.md#READ-6)).
+
+**Why.** Guidance read only in a turn asked to watch something would, in `run`'s description, be
+sent on every request. A built-in skill costs its name and one line in the prompt, and a
+`load_skill` round in the turns that need it. A skill and not a refusal or a result, because a
+watch request has no failed call to answer: the mistake it prevents is a turn that reads once,
+reports, and makes no further call.
+
+`verified-by: bravebot_agent::skills::the_watching_skill_is_listed_and_carries_the_two_techniques`
+`verified-by: bravebot_agent::deferred_tools::the_first_request_routes_a_watch_request_to_a_skill_it_lists`
 
 ## Known costs
 
@@ -714,9 +770,23 @@ a project was vouched for from outliving the vouching.
   needs a file beside it asks the person to name the skill again. A project's skill has no such limit,
   since the trust map decides each of its files.
 
-- **A kept skill whose name holds a space or a control character is never loaded.** No word of a
-  line can equal such a name, so the key leaves the skill with nobody able to load it, and the box
-  does not offer it either ([CMD-9](commands.md#CMD-9)).
+- **A kept skill whose name holds a space or a control character cannot be named by typing.** A
+  line is split into words at whitespace, so no word of it equals a name holding a space. No key
+  types a control character into the box, so a person cannot type a name holding one; a line holds
+  one only where it came by another route, such as a paste. The key therefore leaves the skill with
+  nobody able to load it by typing its name, and the box does not offer it either
+  ([CMD-9](commands.md#CMD-9)).
+
+- **A word of a line that equals a kept skill's name draws the note to type `/name`, whatever the
+  line meant by it.** Where a skill kept from the planner is named `deploy`, the line "deploy the
+  branch" tells the person that the skill loads only when they type `/deploy` ([SKILL-20](#SKILL-20)),
+  although the line did not ask for the skill. The driver compares words with names and reads no
+  sentence, so it does not tell the two uses apart. The note loads nothing and the turn goes on. A
+  person who does not want the note gives the skill a name that is not a common word.
+
+- **In the desktop app the note to type `/name` arrives after the turn has run.** The desktop app
+  shows the turn's notices when the turn ends, so a person there cannot stop the turn on the note
+  and send the line again before the planner has spent its rounds ([SKILL-20](#SKILL-20)).
 
 - **Each turn that names the skill supplies it again.** A loop resends the line the person typed, so
   one that names a skill carries a copy of its instructions for every tick until a compaction sends

@@ -568,6 +568,8 @@ const ALL: [&str; 6] = [
 /// offered in full, which shows that it was the sum that decided. Loading one group's tool brings
 /// that definition and no other group's.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn several_groups_are_deferred_by_their_combined_size_and_one_loads_alone() {
     // What the tools weigh in full, for the setting to sit between one server and all of them.
     let scratch = Scratch::new("weigh");
@@ -670,7 +672,19 @@ fn several_groups_are_deferred_by_their_combined_size_and_one_loads_alone() {
     );
     let sent = rounds(&chat);
     let names = offered_names(&sent[0]);
-    assert!(!names.contains(&"load_tool".to_string()), "{names:?}");
+    let request: Value = serde_json::from_str(&sent[0]).expect("a request");
+    let loader = request["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .find(|tool| tool["function"]["name"] == "load_tool")
+        .and_then(|tool| tool["function"]["description"].as_str())
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        !loader.contains("tabs-read:"),
+        "a group offered in full was listed for loading: {loader}"
+    );
     assert!(names.contains(&wire("tabs-read", "list_tabs")), "{names:?}");
     assert!(
         names.contains(&wire("tabs-read", "list_frames")),
@@ -694,10 +708,10 @@ fn a_looker_naming_the_tabs_group(home: &Scratch) {
 
 /// A delegate's definition narrows the servers its parent holds (DELEGATE-24) by alias. The turn
 /// holds the servers of two groups and is offered the tools of both, and the worker it spawns under
-/// a definition naming `brave-tabs-read` is offered that group's tools and not the other's, though
-/// both are the one program with a different `--group`.
+/// a definition naming `brave-tabs-read` is sent the same list (DELEGATE-35), so the group its
+/// definition left off is narrowed at dispatch and not in the list.
 #[test]
-fn a_worker_whose_definition_names_one_group_is_offered_only_that_groups_tools() {
+fn a_worker_whose_definition_names_one_group_is_sent_its_parents_list() {
     let scratch = Scratch::new("delegate");
     let home = Scratch::new("delegate-home");
     a_looker_naming_the_tabs_group(&home);
@@ -750,8 +764,8 @@ fn a_worker_whose_definition_names_one_group_is_offered_only_that_groups_tools()
         "the worker was not offered the tool of the group its definition named: {delegate:?}"
     );
     assert!(
-        !delegate.contains(&wire("page-read", "read_page")),
-        "the worker was offered the tool of a group its definition left off: {delegate:?}"
+        delegate.contains(&wire("page-read", "read_page")),
+        "the worker's list differs from its parent's, which breaks the shared prefix: {delegate:?}"
     );
 }
 

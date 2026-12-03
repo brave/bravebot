@@ -119,7 +119,7 @@ fn a_streamed_request_puts_back_what_was_kept_and_keeps_what_was_found() {
         .as_secs();
     std::fs::write(
         scratch.file(),
-        format!(r#"{{"thinking_shown":{{"{SEEDED}":{stamp}}}}}"#),
+        format!(r#"{{"adaptive_thinking_shown":{{"{SEEDED}":{stamp}}}}}"#),
     )
     .expect("seed a record");
     let seeded = std::fs::read(scratch.file()).expect("the record");

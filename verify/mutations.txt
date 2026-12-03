@@ -257,6 +257,14 @@ mutation: same_texts reads two different arguments as the same
 file: crates/core/src/compare.rs
 replace: let same = same_text(&a[at], &b[at]); => let same = true;
 
+mutation: RememberedArg::admits reads a number between two texts as admitting any argument
+file: crates/core/src/remembered.rs
+replace: crate::compare::is_number_between(before, after, seen) => true
+
+mutation: RememberedArg::admits reads a number between two texts as a plain number
+file: crates/core/src/remembered.rs
+replace: crate::compare::is_number_between(before, after, seen) => crate::compare::is_number(seen)
+
 mutation: RememberedStep::matches covers a step carrying an expansion
 file: crates/core/src/remembered.rs
 replace: expansions.is_empty() => true
@@ -275,7 +283,7 @@ replace: && crate::compare::same_routes(held_routes, routes) => && true
 
 mutation: RememberedStep::matches covers a step under any arguments
 file: crates/core/src/remembered.rs
-replace: && every_arg_admits(held_args, args) => && true
+replace: && every_arg_admits(held_args, &args[..held_args.len()]) => && true
 
 mutation: Shape::matches covers a line joined another way
 file: crates/core/src/remembered.rs
@@ -287,7 +295,7 @@ replace: if !same_text(name, other_name) || !same_text(value, other_value) { => 
 
 mutation: Remembered::covers reads a scope's lines as covering every line
 file: crates/core/src/remembered.rs
-replace: some_entry_covers(entries, plan) || some_scope_covers(scopes, plan) => some_entry_covers(entries, plan) || !scopes.is_empty()
+replace: some_entry_covers(entries, plan, true) || some_scope_covers(scopes, plan, true) => some_entry_covers(entries, plan, true) || !scopes.is_empty()
 
 mutation: step_vouched lets a step through without asking about the steps inside its `$(...)`
 file: crates/core/src/programs.rs
@@ -323,11 +331,11 @@ replace: if !held[at].admits(&seen[at]) { => if false {
 
 mutation: every_step_matches reads two different steps as matching
 file: crates/core/src/remembered.rs
-replace: if !held[at].matches(&seen[at]) { => if false {
+replace: if !held[at].matches_while(&seen[at], public) { => if false {
 
 mutation: Shape::matches reads only the left side of a join
 file: crates/core/src/remembered.rs
-replace: joined && held_left.matches(left) && held_right.matches(right) => joined && held_left.matches(left)
+replace: && held_right.matches_while(right, public) => && true
 
 mutation: ruling_of lets a matching allow beat a matching deny
 file: crates/core/src/permissions.rs
@@ -710,6 +718,10 @@ mutation: Approvals::rank ranks auto as bypassing
 file: crates/core/src/scope.rs
 replace: } else if self == Self::Auto { => } else if self == Self::Bypass {
 
+mutation: Approvals::rank ranks accepting runs as bypassing
+file: crates/core/src/scope.rs
+replace: } else if self == Self::AcceptRuns { => } else if self == Self::Bypass {
+
 mutation: Scope::covers lets a confined run line start unasked after the ceiling asked
 file: crates/core/src/scope.rs
 replace: confined_lines: current.confined_lines && !self.confined_lines, => confined_lines: current.confined_lines || !self.confined_lines,
@@ -729,3 +741,351 @@ replace: || !holds_all(&self.undecided, &current.undecided), => ,
 mutation: Scope::covers lets a tool the ceiling still asked about go unasked
 file: crates/core/src/scope.rs
 replace: standing_answers: !holds_all(&self.standing_answers, &current.standing_answers), => standing_answers: !holds_all(&current.standing_answers, &self.standing_answers),
+
+mutation: Grant::allows lets a read grant control
+file: crates/core/src/device.rs
+replace: self == Self::Control => true
+
+mutation: Grant::allows refuses a read grant its own reading
+file: crates/core/src/device.rs
+replace: true => false
+
+mutation: Standing::authorizes allows a revoked device
+file: crates/core/src/device.rs
+replace: Verdict::Revoked => Verdict::Allowed
+
+mutation: Standing::authorizes allows a device nobody paired
+file: crates/core/src/device.rs
+replace: Verdict::NotPaired => Verdict::Allowed
+
+mutation: Standing::authorizes allows a grant that is too narrow
+file: crates/core/src/device.rs
+replace: Verdict::GrantTooNarrow => Verdict::Allowed
+
+mutation: covers_bytes reads a plain string prefix as a segment, so src covers srcfoo
+file: crates/core/src/trust.rs
+replace: path[prefix.len()] == b'/' => true
+
+mutation: covers_bytes lets the empty key cover a full path
+file: crates/core/src/trust.rs
+replace: return path.is_empty() || path[0] != b'/'; => return true;
+
+mutation: covers_bytes skips comparing the bytes of the prefix
+file: crates/core/src/trust.rs
+replace: let differs = path[at] != prefix[at]; => let differs = false;
+
+mutation: covers_bytes reads any one-byte key as the root
+file: crates/core/src/trust.rs
+replace: let root = prefix.len() == 1 && prefix[0] == b'/'; => let root = prefix.len() == 1;
+
+mutation: ReleasePlan::contains names every slot releasable
+file: crates/core/src/policy.rs
+replace: let named = same_slot(&self.sources[at], slot); => let named = true;
+
+mutation: ReleasePlan::allows_into releases a slot to a destination the plan did not name with it
+file: crates/core/src/policy.rs
+replace: let to_here = same_slot(named, slot) && same_destination(to, destination); => let to_here = same_slot(named, slot);
+
+mutation: Policy::record_note keeps the note a person typed as untrusted
+file: crates/core/src/policy.rs
+replace: let label = Label::new(Integrity::Trusted, Confidentiality::Public); => let label = Label::new(Integrity::Untrusted, Confidentiality::Public);
+
+mutation: Policy::promote_reference_for_read promotes the path at the slot's own label
+file: crates/core/src/policy.rs
+replace: Ok(Labelled::trusted(path)) => Ok(Labelled::new(path, Label::new(Integrity::Untrusted, Confidentiality::Public)))
+
+mutation: adapt stops dividing delta, so the bias it returns is past what digits_of may be given
+file: crates/core/src/punycode.rs
+replace: delta /= BASE - T_MIN; => delta /= 1 + delta / delta;
+
+mutation: adapt skips halving delta, so adding a part of it to itself can wrap
+file: crates/core/src/punycode.rs
+replace: let mut delta = if first { delta / DAMP } else { delta / 2 }; => let mut delta = if first { delta / DAMP } else { delta };
+
+mutation: digits_of takes a bias past the largest adapt returns, so k can pass bias by more than the digits allow
+file: crates/core/src/punycode.rs
+replace: let bias = bias.min(MOST_BIAS); => let bias = bias;
+
+mutation: digits_of divides what is left by too little, so k keeps growing until it wraps
+file: crates/core/src/punycode.rs
+replace: q = (q - t) / (BASE - t); => q = (q - t) / 2;
+
+mutation: digits_of stops at a threshold of 36 or more, so the last digit it pushes can be past z9
+file: crates/core/src/punycode.rs
+replace: } else if k >= bias + T_MAX { => } else if k >= bias + T_MAX + 20 {
+
+mutation: seatbelt_literal leaves a quotation mark in a path unescaped, so the path can end the literal and write profile syntax
+file: crates/sandbox-rules/src/quote.rs
+replace: let escapes = character == '\\' || character == '"'; => let escapes = character == '\\';
+
+mutation: seatbelt_literal leaves a backslash in a path unescaped, so it cancels the escape of a quotation mark after it
+file: crates/sandbox-rules/src/quote.rs
+replace: let escapes = character == '\\' || character == '"'; => let escapes = character == '"';
+
+mutation: quoted writes a quotation mark in an argument without doubling the backslashes before it, so the argument ends early
+file: crates/sandbox-rules/src/quote.rs
+replace: push_backslashes(&mut quoted, backslashes + 1); => push_backslashes(&mut quoted, 1);
+
+mutation: quoted does not double the backslashes before the closing quotation mark, so they escape it and the argument runs on
+file: crates/sandbox-rules/src/quote.rs
+replace: push_backslashes(&mut quoted, backslashes); => push_backslashes(&mut quoted, 0);
+
+mutation: seatbelt::rules opens a profile by allowing everything, so a rule it leaves out grants instead of refusing
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: out.push(any(Action::Deny, Operation::Default)); => out.push(any(Action::Allow, Operation::Default));
+
+mutation: seatbelt::rules allows the process information of every process, which reads another process's environment
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: push(&mut out, any(Action::Deny, Operation::ProcessInfo), parts); => push(&mut out, any(Action::Allow, Operation::ProcessInfo), parts);
+
+mutation: seatbelt::rules lets a process read the pidinfo of any process, not only its own
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: target: Target::SelfProcess, => target: Target::Any,
+
+mutation: seatbelt::rules lets the trust services be looked up with the network closed, so trustd fetches a URL for the stage
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: if !parts.network { => if false {
+
+mutation: seatbelt::rules lets a read row that refuses be written as one that grants
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: action: action(row.allows), => action: Action::Allow,
+
+mutation: seatbelt::rules grants a read of everything beneath the root directory where it grants only the root itself
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: target: Target::Literal("/".to_string()), => target: Target::Subpath("/".to_string()),
+
+mutation: Write::operation writes a refusal to make a name as a rule about reading, so the profile it is in reads a path no read row grants
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: // Making a name, which a refusal names to keep a refused path from being moved there. => Self::Create => Operation::FileRead,
+
+mutation: seatbelt::rules writes the socket rows as rules about listening, which lets a stage listen at any socket path under a write row
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: push_rows(out, &parts.sockets, Operation::NetworkOutbound, parts); => push_rows(out, &parts.sockets, Operation::NetworkInbound, parts);
+
+mutation: seatbelt::rules grants the resolver to a stage held to the proxy's port, past the host list
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: let any_address = to.is_none(); => let any_address = true;
+
+mutation: seatbelt::rules lets a stage that may listen on loopback listen on any address
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: target: Target::LocalIp(LOOPBACK.to_string()), => target: Target::LocalIp(RESOLVER.to_string()),
+
+mutation: seatbelt::rules lets every process start another, whether or not the policy allows it
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: if parts.subprocesses { => if true {
+
+mutation: seatbelt::rules lets a process signal any process of the account, the session's included
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: target: Target::SameSandbox, => target: Target::Any,
+
+mutation: seatbelt::rules lets a stage with the network open listen on loopback, which the policy did not grant
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: if parts.loopback { => if parts.loopback || parts.network {
+
+mutation: seatbelt::rules writes the socket rows and the egress row with the network closed
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: if parts.network { => if true {
+
+mutation: seatbelt::rules lets a stage held to the proxy's port connect to any local port, which can carry it past the host list
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: if parts.egress_to.is_none() { => if true {
+
+mutation: seatbelt::rules lets a stage held to the proxy's port connect to every address
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: let to = parts.egress_to.clone(); => let to = None;
+
+mutation: seatbelt::rules writes a refusal that holds a name in place as a rule that allows the write
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: action: hold.action, => action: Action::Allow,
+
+mutation: seatbelt::rules lets a stage connect to the sockets under its read rows, which the write rows alone reach
+file: crates/sandbox-rules/src/seatbelt.rs
+replace: push_rows(out, &parts.sockets, Operation::NetworkOutbound, parts); => push_rows(out, &parts.reads, Operation::NetworkOutbound, parts);
+
+mutation: Stamp::still_holds ignores the count of run lines where a person was asked, so a line started while they were asked voids nothing
+file: crates/core/src/file_authority.rs
+replace: self.revision == now.revision && (!person_asked || self.programs == now.programs) => self.revision == now.revision
+
+mutation: paging::within adds the counts without asking whether they fit, so a sum past usize wraps to a small number that reads as fitting
+file: crates/core/src/paging.rs
+replace: if used > most || more > most - used { => if false {
+
+mutation: paging::within lets a page pass its bound by one byte
+file: crates/core/src/paging.rs
+replace: if used > most || more > most - used { => if used > most || more > most - used + 1 {
+
+mutation: counts::saturating_token_sum adds the counts without asking whether they fit, so a sum past u64 panics a debug build and wraps in a release build to a number below both counts
+file: crates/core/src/counts.rs
+replace: if a > u64::MAX - b { => if false {
+
+mutation: counts::saturating_token_sum answers zero where the sum would pass the largest number, so a count that cannot be held reads as no tokens
+file: crates/core/src/counts.rs
+replace: return u64::MAX; => return 0;
+
+mutation: counts::saturating_token_sum drops the second count where the sum would pass the largest number it holds, and answers the first
+file: crates/core/src/counts.rs
+replace: return u64::MAX; => return a;
+
+mutation: excerpt::window starts at the first character however far the position is from it, so the piece has no bound before the position
+file: crates/core/src/excerpt.rs
+replace: let start = if at > BEFORE { at - BEFORE } else { 0 }; => let start = 0;
+
+mutation: excerpt::window ends AFTER characters past the position without asking whether the text goes that far, so the window reaches past the end
+file: crates/core/src/excerpt.rs
+replace: let end = if len - at > AFTER { at + AFTER } else { len }; => let end = at + AFTER;
+
+mutation: excerpt::window takes a position past the end as it is, so the count of characters after it underflows
+file: crates/core/src/excerpt.rs
+replace: let at = if at < len { at } else { len }; => let at = at;
+
+mutation: excerpt::window quotes the whole text where there is no position, however long it is
+file: crates/core/src/excerpt.rs
+replace: let end = if len < HEAD { len } else { HEAD }; => let end = len;
+
+mutation: excerpt::byte_at adds the column to the line start without asking whether the text goes that far, so the byte it names can be past the end
+file: crates/core/src/excerpt.rs
+replace: if line_start > len || offset > len - line_start { => if line_start > len {
+
+mutation: excerpt::ends_by asks only whether a character starts before the byte, so a character the byte falls inside is counted as ended
+file: crates/core/src/excerpt.rs
+replace: width <= byte && at <= byte - width => at <= byte
+
+mutation: normalise keeps a `.` segment, so `src/./a.md` is a rule apart from `src/a.md` and spells past it
+file: crates/core/src/trust.rs
+replace: let dot = segment.len() == 1 && segment[0] == '.'; => let dot = false;
+
+mutation: normalise keeps an empty segment, so `src//a.md` is a rule apart from `src/a.md` and spells past it
+file: crates/core/src/trust.rs
+replace: !segment.is_empty() && !dot => !dot
+
+mutation: normalise drops the leading slash of an absolute path, so it is keyed as a name under the working directory
+file: crates/core/src/trust.rs
+replace: let absolute = !chars.is_empty() && chars[0] == '/'; => let absolute = false;
+
+mutation: normalise joins two segments with no separator, so `a/bc` and `ab/c` are one rule
+file: crates/core/src/trust.rs
+replace: let after_a_segment = wrote; => let after_a_segment = false;
+
+mutation: tail_beneath counts every byte of a segment as one, so a rule copied under another directory lands at a shorter path than it had
+file: crates/core/src/trust.rs
+replace: let ends_a_segment = key[at] == '/'; => let ends_a_segment = true;
+
+mutation: tail_beneath keeps the leading slash of a key, so a rule copied under another directory lands at `to//tail`
+file: crates/core/src/trust.rs
+replace: while at < key.len() && key[at] == '/' { => while false {
+
+mutation: segments_in counts every character as a segment, so tail_beneath skips more of a key than the prefix covers
+file: crates/core/src/trust.rs
+replace: in_segment = true; => in_segment = false;
+
+mutation: SandboxMode::confines leaves an off stage confined and every other one unconfined
+file: crates/sandbox-rules/src/mode.rs
+replace: self != Self::Off => self == Self::Off
+
+mutation: SandboxMode::reads_the_machine reads the machine under strict, which is to read nothing else on it
+file: crates/sandbox-rules/src/mode.rs
+replace: !windows && has_home && self != Self::Strict => !windows && has_home
+
+mutation: SandboxMode::reads_the_machine reads the machine in a session that names no home, with no credential row to subtract
+file: crates/sandbox-rules/src/mode.rs
+replace: !windows && has_home && self != Self::Strict => !windows && self != Self::Strict
+
+mutation: SandboxMode::writes_the_session writes the session's directories under read-only
+file: crates/sandbox-rules/src/mode.rs
+replace: // Under `read-only` the session's directories are read and not written. => Self::ReadOnly => true,
+
+mutation: SandboxMode::writes_every_cache writes every cache under read-only
+file: crates/sandbox-rules/src/mode.rs
+replace: reads_the_machine && self != Self::ReadOnly => reads_the_machine
+
+mutation: SandboxMode::writes_a_toolchain_cache writes a toolchain's cache under read-only
+file: crates/sandbox-rules/src/mode.rs
+replace: // Under `read-only` a toolchain brings its list and writes no cache. => Self::ReadOnly => true,
+
+mutation: SandboxMode::writes_what_was_granted gives a grant for writing its write under read-only
+file: crates/sandbox-rules/src/mode.rs
+replace: // Under `read-only` a grant for writing gives its read. => Self::ReadOnly => true,
+
+mutation: SandboxMode::writes_without_a_request gives a strict stage every path a request for writing would be granted
+file: crates/sandbox-rules/src/mode.rs
+replace: allowed && self == Self::WorkspaceWrite && reads_the_machine => allowed && reads_the_machine
+
+mutation: SandboxMode::keeps_the_network_for_a_reason gives a read-only stage the network back through a reason
+file: crates/sandbox-rules/src/mode.rs
+replace: // Under `read-only` no stage is given a reason to keep the network. => Self::ReadOnly => true,
+
+mutation: SandboxMode::lends_the_remote_scope lends a read-only stage the remote scope, so it pushes
+file: crates/sandbox-rules/src/mode.rs
+replace: // Under `read-only` `git push` and `gh pr create` fail. => Self::ReadOnly => true,
+
+mutation: SandboxMode::needs_sockets_governed starts a read-only stage on a kernel that lets it reach every unix socket
+file: crates/sandbox-rules/src/mode.rs
+replace: matches!(self, Self::Strict | Self::ReadOnly) => matches!(self, Self::Strict)
+
+mutation: SandboxMode::network_in_force leaves the network open under read-only
+file: crates/sandbox-rules/src/mode.rs
+replace: // `read-only` holds back what a program changes off this machine as well as on it. => Self::ReadOnly => setting,
+
+mutation: SandboxMode::reads ranks off on Windows as reading no more of the machine than strict, so a strict pin keeps off
+file: crates/sandbox-rules/src/mode.rs
+replace: // On Windows `off` is the one mode that reads the machine. => (Self::Off, true) => 0,
+
+mutation: SandboxMode::writes ranks read-only as writing what strict does, so a read-only pin keeps strict
+file: crates/sandbox-rules/src/mode.rs
+replace: // `read-only` writes nothing of the session's, which every other mode writes. => Self::ReadOnly => 1,
+
+mutation: SandboxMode::looser_than_on reads a mode that reads less as one that reads more
+file: crates/sandbox-rules/src/mode.rs
+replace: self.reads(windows) > other.reads(windows), => self.reads(windows) < other.reads(windows),
+
+mutation: SandboxMode::is_looser_than reads a mode no looser as looser, so a managed pin refuses the mode it pins
+file: crates/sandbox-rules/src/mode.rs
+replace: self.looser_than(other).is_some() => self.looser_than(other).is_none()
+
+mutation: RememberedStep::matches covers a step with anything after its arguments
+file: crates/core/src/remembered.rs
+replace: && options_admit(held_options, &args[held_args.len()..], public) => && true
+
+mutation: options_admit_from reads an option as usable twice
+file: crates/core/src/remembered.rs
+replace: let named = !used[at] => let named = true
+
+mutation: options_admit_from reads an option's flag as any argument
+file: crates/core/src/remembered.rs
+replace: && crate::compare::same_text(&held[at].flag, &seen[from]) => && true
+
+mutation: options_admit_from reads any value as one its option admits
+file: crates/core/src/remembered.rs
+replace: && (!takes || (from + 1 < seen.len() && held[at].value.admits(&seen[from + 1]))) => && (!takes || from + 1 < seen.len())
+
+mutation: every_required_used reads a missing required option as used
+file: crates/core/src/remembered.rs
+replace: if held[at].required && !used[at] { => if false {
+
+mutation: OptionValue::admits reads a list of fields as any text
+file: crates/core/src/remembered.rs
+replace: crate::compare::is_field_list(seen) => true
+
+mutation: one_of reads any text as one of the list
+file: crates/core/src/remembered.rs
+replace: if crate::compare::same_text(texts[at].as_str(), seen) { => if true {
+
+mutation: RememberedArg::admits lets an id slot admit any text
+file: crates/core/src/remembered.rs
+replace: // Digits only, as a number slot is, with a larger bound. => Self::Id => true,
+
+mutation: options_admit_from admits a name in a private context
+file: crates/core/src/remembered.rs
+replace: && (public || !held[at].value.is_name()); => && (true || !held[at].value.is_name());
+
+mutation: OptionValue::is_name reads a name as not one
+file: crates/core/src/remembered.rs
+replace: matches!(self, Self::Name) => false
+
+mutation: OptionValue::admits reads any text as a name
+file: crates/core/src/remembered.rs
+replace: crate::compare::is_name(seen) => true
+
+mutation: Remembered::covers_while reads a private context as public for a scope
+file: crates/core/src/remembered.rs
+replace: some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, public) => some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, true)

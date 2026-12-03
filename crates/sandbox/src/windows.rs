@@ -36,6 +36,7 @@
 
 use crate::SandboxError;
 use crate::policy::{Capabilities, ConfinementLevel, SandboxPolicy};
+use bravebot_sandbox_rules::quote::{command_line, is_written_quoted};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -520,80 +521,6 @@ fn profile_name(process: u32, sequence: u64, nonce: u64) -> String {
 #[cfg(test)]
 const LONGEST_PROFILE_NAME: usize = 64;
 
-/// The command line `CreateProcessW` is given, which is the one thing on this platform
-/// that is a string rather than a vector.
-///
-/// Windows starts a process from a single command line and leaves the program to split
-/// it, so an argument containing a space or a quotation mark is two arguments unless it
-/// is quoted here. A policy's paths reach this as arguments, so an unquoted one is a path
-/// deciding what the program was asked to do ([SANDBOX-4]).
-///
-/// The rules are the ones `CommandLineToArgvW` parses back, which is what the C runtime
-/// and every language runtime on this platform use: an argument [`is_written_quoted`] is
-/// quoted, a backslash run immediately before the closing
-/// quotation mark is doubled, and a backslash run before an embedded quotation mark is doubled
-/// and the quotation mark escaped. A backslash anywhere else is literal, so a path is not
-/// rewritten by being quoted. Any other argument is written as it is, since `cmd.exe` reads its
-/// own switches from the command line and does not find `/c` once it is quoted. What `cmd.exe`
-/// does with the rest of its line is not decided by quoting, so [`refusal_for_program`] refuses
-/// the lines it would read differently.
-///
-/// [SANDBOX-4]: ../../../docs/specs/sandboxing.md
-fn command_line(program: &str, args: &[String]) -> String {
-    let mut line = quoted(program);
-    for arg in args {
-        line.push(' ');
-        if is_written_quoted(arg) {
-            line.push_str(&quoted(arg));
-        } else {
-            line.push_str(arg);
-        }
-    }
-    line
-}
-
-/// Whether [`command_line`] writes `arg` between quotation marks: it is empty, or holds a space,
-/// a tab, a quotation mark, a character `cmd.exe` reads as its own (`& | < > ^ % ( ) !`), or a
-/// `*` or `?`, which a program built with the MinGW or MSVC wildcard runtime expands into file
-/// names where the argument is left unquoted.
-fn is_written_quoted(arg: &str) -> bool {
-    arg.is_empty()
-        || arg.contains([
-            ' ', '\t', '"', '&', '|', '<', '>', '^', '%', '(', ')', '!', '*', '?',
-        ])
-}
-
-/// One argument, written so `CommandLineToArgvW` gives it back unchanged.
-fn quoted(arg: &str) -> String {
-    let mut quoted = String::with_capacity(arg.len() + 2);
-    quoted.push('"');
-    let mut backslashes = 0usize;
-    for character in arg.chars() {
-        match character {
-            '\\' => {
-                backslashes += 1;
-                quoted.push('\\');
-            }
-            '"' => {
-                // The run before a quotation mark is doubled so it is read as backslashes
-                // rather than as escapes, and the quotation mark is escaped so it is read
-                // as content rather than as the end of the argument.
-                quoted.extend(std::iter::repeat_n('\\', backslashes + 1));
-                backslashes = 0;
-                quoted.push('"');
-            }
-            other => {
-                backslashes = 0;
-                quoted.push(other);
-            }
-        }
-    }
-    // The run before the closing quotation mark is doubled for the same reason.
-    quoted.extend(std::iter::repeat_n('\\', backslashes));
-    quoted.push('"');
-    quoted
-}
-
 /// The environment block `CreateProcessW` is handed for `environment`, or `None` for this
 /// process's own.
 ///
@@ -601,7 +528,10 @@ fn quoted(arg: &str) -> String {
 /// written through `encode` so the rule is checked on every platform rather than on the
 /// one whose strings are UTF-16. A name or a value with a terminator inside it is refused,
 /// since the platform reads to the first one and would hand over a different variable,
-/// and so is a name holding `=`, which the platform reads as the end of the name.
+/// and so is a name holding `=` after its first character, which the platform reads as the end
+/// of the name. A name may begin with `=`: the platform reads a name from its second character,
+/// and the per-drive working directories (`=C:`) and `=ExitCode` are named that way, so
+/// refusing them would refuse every process started from a session that inherited one.
 fn environment_block(
     environment: &crate::process::Environment,
     encode: impl Fn(&std::ffi::OsStr) -> Vec<u16>,
@@ -626,7 +556,8 @@ fn environment_block(
     for (name, value) in variables.iter() {
         let name = encode(name);
         let value = encode(value);
-        if name.is_empty() || name.contains(&u16::from(b'=')) {
+        // The first unit is skipped: a leading `=` belongs to the name.
+        if name.is_empty() || name[1..].contains(&u16::from(b'=')) {
             return Err(refused("a name the platform would not read back"));
         }
         if name.contains(&0) || value.contains(&0) {
@@ -1545,6 +1476,33 @@ mod tests {
         );
     }
 
+    /// A name beginning with `=` is how the platform names the working directory of a drive
+    /// (`=C:`) and the last exit code (`=ExitCode`). A session started from a shell holds them,
+    /// and a block without them is still a valid one, so they are carried and not refused.
+    #[test]
+    fn a_name_beginning_with_an_equals_sign_is_written_as_it_is() {
+        let written = environment_block(
+            &crate::process::Environment::Only(
+                crate::process::Variables::new()
+                    .with("PATH", r"C:\Tools")
+                    .with("=C:", r"C:\bravebot")
+                    .with("=ExitCode", "00000000"),
+            ),
+            utf16,
+        );
+        assert!(
+            matches!(written, Ok(Some(_))),
+            "named variables were not written as a block: {written:?}"
+        );
+        let block = written.ok().flatten().unwrap_or_default();
+
+        // `=` sorts before letters, and the name is written ahead of the `=` that ends it.
+        assert_eq!(
+            block_text(&block),
+            "=C:=C:\\bravebot\0=ExitCode=00000000\0PATH=C:\\Tools\0\0"
+        );
+    }
+
     /// An empty environment is a block holding nothing, and this process's own is no
     /// block at all, which is how the platform is asked to pass it on.
     #[test]
@@ -1572,7 +1530,13 @@ mod tests {
     /// the one named.
     #[test]
     fn a_variable_the_platform_would_misread_is_refused() {
-        for (name, value) in [("A=B", "value"), ("NAME", "one\0two"), ("", "value")] {
+        for (name, value) in [
+            ("A=B", "value"),
+            ("=A=B", "value"),
+            ("NAME", "one\0two"),
+            ("=NAME", "one\0two"),
+            ("", "value"),
+        ] {
             assert!(
                 environment_block(
                     &crate::process::Environment::Only(

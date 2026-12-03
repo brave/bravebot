@@ -94,7 +94,7 @@ to watch it.
 `verified-by: bravebot_agent::watch::a_look_is_measured_against_the_one_before_it_rather_than_against_the_first`
 `verified-by: bravebot_agent::watch::the_look_taken_when_a_watch_is_armed_is_what_the_next_one_is_measured_against`
 `verified-by: bravebot_agent::tools::tests::watching::the_first_look_is_taken_at_the_call_and_not_after_the_turn`
-`verified-by: bravebot_tui::state::a_change_begins_a_turn_with_no_turn_running_to_notice_it`
+`verified-by: bravebot_tui::state::tests::a_change_begins_a_turn_with_no_turn_running_to_notice_it`
 
 <a id="FSWATCH-2"></a>
 ### FSWATCH-2: a watch names one path, settled when it is armed
@@ -196,10 +196,10 @@ the one prompt in this system nobody can label would be the one carrying bytes o
 `verified-by: bravebot_agent::watch::a_fires_prompt_carries_the_watch_and_the_path_and_nothing_off_the_filesystem`
 `verified-by: bravebot_agent::watch::a_fires_prompt_does_not_endorse_the_path_it_names`
 `verified-by: bravebot_agent::watch::a_fire_for_each_change_says_one_of_three_fixed_things_about_the_path`
-`verified-by: bravebot_tui::state::a_removal_and_an_appearance_are_each_reported_as_what_they_were`
-`verified-by: bravebot_tui::state::a_fires_prompt_carries_the_watch_and_the_path_and_nothing_else`
-`verified-by: bravebot_tui::app::a_path_named_in_a_fires_prompt_vouches_for_nothing`
-`verified-by: bravebot_tui::app::a_line_typed_with_no_fire_in_flight_is_the_persons_and_names_its_files`
+`verified-by: bravebot_tui::state::tests::a_removal_and_an_appearance_are_each_reported_as_what_they_were`
+`verified-by: bravebot_tui::state::tests::a_fires_prompt_carries_the_watch_and_the_path_and_nothing_else`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::a_path_named_in_a_fires_prompt_vouches_for_nothing`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::a_line_typed_with_no_fire_in_flight_is_the_persons_and_names_its_files`
 
 <a id="FSWATCH-5"></a>
 ### FSWATCH-5: a fire waits for an idle session and never interrupts, and changes while a turn runs are one fire
@@ -213,10 +213,10 @@ session, and the same holds for a tick of a loop. Coalescing follows from what a
 reports that the path looks written to, which is one fact however many times it was written, so a
 queue of held fires would be several turns all reporting the same sentence.
 
-`verified-by: bravebot_tui::state::a_fire_waits_for_the_turn_in_flight_and_for_what_is_queued`
+`verified-by: bravebot_tui::state::tests::a_fire_waits_for_the_turn_in_flight_and_for_what_is_queued`
 `verified-by: bravebot_agent::watch::changes_seen_before_a_fire_goes_out_are_one_fire`
 `verified-by: bravebot_agent::watch::a_watch_whose_fire_is_running_is_not_due_again`
-`verified-by: bravebot_tui::app::a_fire_whose_turn_failed_stops_being_the_turn_in_flight`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::a_fire_whose_turn_failed_stops_being_the_turn_in_flight`
 
 <a id="FSWATCH-6"></a>
 ### FSWATCH-6: a watch, a loop and a goal are never live together, and a watch asked for under one is refused
@@ -238,10 +238,10 @@ present and means it, so their second request stands and the watches end saying 
 asked for by a turn, and a turn that silently took somebody's goal off would be ending work they
 are waiting on in order to watch a file.
 
-`verified-by: bravebot_tui::state::a_watch_asked_for_under_a_loop_or_a_goal_is_refused_and_says_why`
-`verified-by: bravebot_tui::state::a_person_starting_a_loop_or_a_goal_is_told_the_watches_have_ended`
+`verified-by: bravebot_tui::state::tests::a_watch_asked_for_under_a_loop_or_a_goal_is_refused_and_says_why`
+`verified-by: bravebot_tui::state::tests::a_person_starting_a_loop_or_a_goal_is_told_the_watches_have_ended`
 `verified-by: bravebot_agent::tools::tests::watching::a_session_already_doing_something_untyped_refuses_and_says_which`
-`verified-by: bravebot_tui::state::a_later_look_a_turn_asked_for_is_refused_while_a_watch_is_live`
+`verified-by: bravebot_tui::state::tests::a_later_look_a_turn_asked_for_is_refused_while_a_watch_is_live`
 
 <a id="FSWATCH-7"></a>
 ### FSWATCH-7: a watch is armed only where the path could have been read, and ends if that stops being true
@@ -307,8 +307,8 @@ does not end at the first move for reading as a relative one.
 `verified-by: bravebot_agent::watch::a_move_ends_a_watch_that_has_a_fire_waiting_rather_than_letting_it_go_out`
 `verified-by: bravebot_agent::workspace::a_relative_look_is_out_of_reach_once_the_working_directory_has_moved`
 `verified-by: bravebot_agent::workspace::an_absolute_look_into_a_directory_that_survived_the_move_still_sees_it`
-`verified-by: bravebot_tui::app::changing_directory_ends_a_watch_armed_in_the_one_left_behind`
-`verified-by: bravebot_tui::state::a_watch_that_ends_itself_says_which_of_the_two_endings_it_was`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::changing_directory_ends_a_watch_armed_in_the_one_left_behind`
+`verified-by: bravebot_tui::state::tests::a_watch_that_ends_itself_says_which_of_the_two_endings_it_was`
 
 ## The bounds
 
@@ -344,7 +344,7 @@ saved a file sees the fire as a consequence of saving it.
 `verified-by: bravebot_agent::watch::a_ninth_watch_is_refused_rather_than_dropping_one`
 `verified-by: bravebot_agent::watch::a_second_fire_waits_for_the_floor_after_the_last_ones_turn`
 `verified-by: bravebot_agent::watch::a_path_is_not_looked_at_again_until_the_interval_is_up`
-`verified-by: bravebot_tui::state::a_session_holding_as_many_watches_as_it_keeps_reports_itself_full`
+`verified-by: bravebot_tui::state::tests::a_session_holding_as_many_watches_as_it_keeps_reports_itself_full`
 
 <a id="FSWATCH-9"></a>
 ### FSWATCH-9: seven things end a watch, and each of them says so
@@ -378,14 +378,14 @@ keystroke.
 is live and has seen nothing, and the difference between those two is the whole of what a person
 armed it to learn.
 
-`verified-by: bravebot_tui::state::a_watch_is_ended_by_the_number_the_report_gave_it`
-`verified-by: bravebot_tui::state::stopping_a_fires_turn_ends_the_watch_that_fired`
-`verified-by: bravebot_tui::app::stopping_a_fires_turn_through_the_driver_ends_the_watch_that_fired`
-`verified-by: bravebot_tui::state::stopping_a_turn_that_was_not_a_fire_ends_no_watch`
-`verified-by: bravebot_tui::state::a_person_starting_a_loop_or_a_goal_is_told_the_watches_have_ended`
-`verified-by: bravebot_tui::state::a_watch_that_ends_itself_says_which_of_the_two_endings_it_was`
-`verified-by: bravebot_tui::state::clearing_a_session_ends_every_watch`
-`verified-by: bravebot_tui::app::interrupting_ends_every_watch_before_it_leaves`
+`verified-by: bravebot_tui::state::tests::a_watch_is_ended_by_the_number_the_report_gave_it`
+`verified-by: bravebot_tui::state::tests::stopping_a_fires_turn_ends_the_watch_that_fired`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::stopping_a_fires_turn_through_the_driver_ends_the_watch_that_fired`
+`verified-by: bravebot_tui::state::tests::stopping_a_turn_that_was_not_a_fire_ends_no_watch`
+`verified-by: bravebot_tui::state::tests::a_person_starting_a_loop_or_a_goal_is_told_the_watches_have_ended`
+`verified-by: bravebot_tui::state::tests::a_watch_that_ends_itself_says_which_of_the_two_endings_it_was`
+`verified-by: bravebot_tui::state::tests::clearing_a_session_ends_every_watch`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::interrupting_ends_every_watch_before_it_leaves`
 
 <a id="FSWATCH-10"></a>
 ### FSWATCH-10: a live watch is on the screen, with the turn that armed it
@@ -408,12 +408,12 @@ they asked for it.
 `verified-by: bravebot_tui::status::the_report_lists_every_live_watch_with_the_turn_that_armed_it`
 `verified-by: bravebot_tui::status::a_session_watching_nothing_says_nothing_about_watches`
 `verified-by: bravebot_tui::status::the_report_says_how_long_a_watch_has_left`
-`verified-by: bravebot_tui::state::a_fire_announces_the_watch_it_came_from`
+`verified-by: bravebot_tui::state::tests::a_fire_announces_the_watch_it_came_from`
 `verified-by: bravebot_agent::watch::a_number_is_not_reused_when_the_watch_it_named_ends`
 `verified-by: bravebot_agent::watch::a_live_watch_reports_its_path_the_turn_that_armed_it_and_what_is_left`
-`verified-by: bravebot_tui::state::a_session_with_no_watch_says_so_when_asked`
+`verified-by: bravebot_tui::state::tests::a_session_with_no_watch_says_so_when_asked`
 `verified-by: bravebot_tui::status::the_report_says_a_watch_was_armed_by_the_person`
-`verified-by: bravebot_tui::state::a_watch_the_person_armed_is_listed_as_armed_by_them`
+`verified-by: bravebot_tui::state::tests::a_watch_the_person_armed_is_listed_as_armed_by_them`
 
 <a id="FSWATCH-11"></a>
 ### FSWATCH-11: a watch is never written down, and the process ending is what reaps it
@@ -436,7 +436,7 @@ process. A watch that was a thread, a child process or an entry in a file would 
 be enumerated, stopped, aged out and reaped after a crash, and each of those is a mechanism that
 can be wrong.
 
-`verified-by: bravebot_tui::state::clearing_a_session_ends_every_watch`
+`verified-by: bravebot_tui::state::tests::clearing_a_session_ends_every_watch`
 `verified-by: by-construction (the watches are a field on the live session and are not among the things a session record writes, so there is nothing on disk for a resume to restore and nothing for a later run to clean up)`
 
 <a id="FSWATCH-12"></a>
@@ -454,7 +454,7 @@ one write.
 `verified-by: bravebot_agent::tools::tests::watching::a_path_that_names_nothing_is_armed_to_report_it_appearing`
 `verified-by: bravebot_agent::watch::a_path_with_nothing_at_it_is_armed_and_fires_when_a_file_appears`
 `verified-by: bravebot_agent::watch::a_path_out_of_reach_is_refused_rather_than_armed`
-`verified-by: bravebot_tui::state::a_path_that_cannot_be_looked_at_is_refused_and_said_so`
+`verified-by: bravebot_tui::state::tests::a_path_that_cannot_be_looked_at_is_refused_and_said_so`
 
 <a id="FSWATCH-13"></a>
 ### FSWATCH-13: a person arms a watch by typing its path
@@ -499,20 +499,20 @@ channel opened on a path nobody named.
 `verified-by: bravebot_agent::watch::watching_names_the_live_watch_on_a_path`
 `verified-by: bravebot_tui::watch_command::a_path_arms_a_watch_on_it`
 `verified-by: bravebot_tui::watch_command::anything_else_is_answered_by_saying_what_the_command_takes`
-`verified-by: bravebot_tui::app::the_watch_command_lists_and_stops_and_hands_a_path_to_the_loop`
-`verified-by: bravebot_tui::app::typing_watch_and_a_path_arms_a_watch_that_fires_on_a_write`
-`verified-by: bravebot_tui::app::typing_watch_on_a_directory_is_refused`
-`verified-by: bravebot_tui::app::typing_watch_on_a_path_outside_the_project_is_refused_outside_bypass`
-`verified-by: bravebot_tui::app::typing_watch_with_a_path_while_a_turn_runs_waits_for_the_turn`
-`verified-by: bravebot_tui::app::a_watch_the_person_armed_under_a_relative_path_ends_on_cd`
-`verified-by: bravebot_tui::state::a_person_arms_a_watch_and_it_fires_like_any_other`
-`verified-by: bravebot_tui::state::a_person_cannot_arm_a_watch_under_a_loop_or_a_goal_and_is_told_how_to_clear_it`
-`verified-by: bravebot_tui::state::a_person_arming_a_ninth_watch_is_refused`
-`verified-by: bravebot_tui::app::typing_watch_on_a_path_already_watched_arms_nothing_new`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_watch_command_lists_and_stops_and_hands_a_path_to_the_loop`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::typing_watch_and_a_path_arms_a_watch_that_fires_on_a_write`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::typing_watch_on_a_directory_is_refused`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::typing_watch_on_a_path_outside_the_project_is_refused_outside_bypass`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::typing_watch_with_a_path_while_a_turn_runs_waits_for_the_turn`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::a_watch_the_person_armed_under_a_relative_path_ends_on_cd`
+`verified-by: bravebot_tui::state::tests::a_person_arms_a_watch_and_it_fires_like_any_other`
+`verified-by: bravebot_tui::state::tests::a_person_cannot_arm_a_watch_under_a_loop_or_a_goal_and_is_told_how_to_clear_it`
+`verified-by: bravebot_tui::state::tests::a_person_arming_a_ninth_watch_is_refused`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::typing_watch_on_a_path_already_watched_arms_nothing_new`
 `verified-by: bravebot_agent::watch::watching_does_not_match_a_relative_watch_armed_under_another_directory`
 `verified-by: bravebot_agent::watch::a_path_is_armable_unless_empty_or_holding_a_control_character`
-`verified-by: bravebot_tui::state::a_path_the_person_cannot_reach_is_refused_and_said_so`
-`verified-by: bravebot_tui::state::a_watch_the_person_armed_is_listed_as_armed_by_them`
+`verified-by: bravebot_tui::state::tests::a_path_the_person_cannot_reach_is_refused_and_said_so`
+`verified-by: bravebot_tui::state::tests::a_watch_the_person_armed_is_listed_as_armed_by_them`
 `verified-by: bravebot_tui::status::the_report_says_a_watch_was_armed_by_the_person`
 
 ## Open questions

@@ -16,6 +16,15 @@ governs:
   - crates/tui/src/render.rs
   - crates/tui/src/render/hint.rs
   - crates/tui/src/command_table.rs
+  - crates/agent/src/repeat.rs
+  - crates/ui-bridge/src/loop_command.rs
+  - crates/ui-bridge/src/bridge.rs
+  - ui/src/shared/loop.ts
+  - ui/src/renderer/staging.ts
+  - ui/src/renderer/use-turn.ts
+  - ui/src/renderer/transcript.ts
+  - ui/src/renderer/components/LoopStatus.tsx
+  - ui/src/main/index.ts
 guards:
   - symbol: Session::start_loop
   - symbol: Session::watch_again
@@ -54,9 +63,11 @@ say what the next tick asks.
 own instructions, and the whole point of a loop is that it asks the same question again. The
 person endorsed a line; every tick has to be that line.
 
-`verified-by: bravebot_tui::app::the_loop_command_sends_what_is_left_after_the_interval`
-`verified-by: bravebot_tui::state::the_first_tick_of_a_loop_goes_immediately`
+`verified-by: bravebot_tui::app::tests::commands_words::the_loop_command_sends_what_is_left_after_the_interval`
+`verified-by: bravebot_tui::state::tests::the_first_tick_of_a_loop_goes_immediately`
 `verified-by: bravebot_agent::turn::a_tick_of_a_self_paced_loop_says_when_to_run_again`
+`verified-by: bravebot_ui_bridge::loop_command_tests::the_first_tick_goes_at_once`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_dropped_file_is_put_back_as_its_name`
 
 <a id="LOOP-2"></a>
 ### LOOP-2: a tick is a prompt, never a command
@@ -68,8 +79,9 @@ does not run the status command, and no argument to `/loop` ever reaches the com
 press. A loop that could run commands would be a way to make this program act on a schedule
 nobody was watching, with each firing endorsed by a keystroke made once, long ago.
 
-`verified-by: bravebot_tui::state::a_loop_whose_prompt_looks_like_a_command_still_sends_it_as_a_prompt`
-`verified-by: bravebot_tui::state::a_later_tick_of_a_loop_over_a_command_is_sent_as_a_prompt_and_runs_nothing`
+`verified-by: bravebot_tui::state::tests::a_loop_whose_prompt_looks_like_a_command_still_sends_it_as_a_prompt`
+`verified-by: bravebot_tui::state::tests::a_later_tick_of_a_loop_over_a_command_is_sent_as_a_prompt_and_runs_nothing`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_loop_over_a_command_sends_it_as_a_prompt`
 
 <a id="LOOP-3"></a>
 ### LOOP-3: an interval is read off the front of the argument, or off an `every` clause at its end
@@ -105,7 +117,8 @@ word that only begins with those five letters, such as `everything`, is not the 
 `verified-by: bravebot_tui::loops::a_word_that_merely_ends_with_every_is_not_an_interval`
 `verified-by: bravebot_tui::loops::a_count_too_large_to_be_a_duration_is_not_an_interval`
 `verified-by: bravebot_tui::loops::an_interval_with_nothing_to_send_is_not_a_request`
-`verified-by: bravebot_tui::app::an_interval_with_nothing_after_it_says_what_the_command_needs`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::an_interval_with_nothing_after_it_says_what_the_command_needs`
+`verified-by: bravebot_ui_bridge::loop_command_tests::an_interval_alone_is_unreadable`
 
 ## When a tick fires
 
@@ -123,8 +136,11 @@ has just taken the look it is reporting, so an immediate tick would send the lin
 person had read the first answer and come back with the same look twice. See
 [LOOP-14](#LOOP-14).
 
-`verified-by: bravebot_tui::state::the_first_tick_of_a_loop_goes_immediately`
-`verified-by: bravebot_tui::state::a_watch_a_turn_arranged_sends_nothing_until_the_wait_is_up`
+`verified-by: bravebot_tui::state::tests::the_first_tick_of_a_loop_goes_immediately`
+`verified-by: bravebot_tui::state::tests::a_watch_a_turn_arranged_sends_nothing_until_the_wait_is_up`
+`verified-by: bravebot_ui_bridge::loop_command_tests::the_first_tick_goes_at_once`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_typed_turn_that_asks_to_look_again_starts_an_armed_loop`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/loop-command.test.mjs holds the answer to a start to being drawn above the first tick it sent, whichever of the two arrived first, and make check-ui runs it)`
 
 <a id="LOOP-5"></a>
 ### LOOP-5: the gap is measured from the end of a tick, not from its start
@@ -137,21 +153,32 @@ how often somebody wants to be told something, and telling them takes time too.
 
 `verified-by: bravebot_tui::loops::a_tick_in_flight_is_not_due_again`
 `verified-by: bravebot_tui::loops::the_gap_is_measured_from_the_end_of_a_tick_and_not_its_start`
-`verified-by: bravebot_tui::state::a_tick_that_says_when_to_wake_arms_the_next_one`
+`verified-by: bravebot_tui::state::tests::a_tick_that_says_when_to_wake_arms_the_next_one`
+`verified-by: bravebot_ui_bridge::loop_command_tests::the_next_tick_is_an_interval_after_the_turn_ends`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_self_paced_tick_arms_the_wait_its_turn_asked_for`
 
 <a id="LOOP-6"></a>
 ### LOOP-6: a tick waits for an idle session, and never interrupts
 
 A due tick is held while a turn is running and while anything the person queued is still waiting,
 and goes when both are done. A prompt the person typed in the middle of a loop is not a tick of
-it: it is not asked when the next tick is due, and its ending does not reset the clock.
+it: it is not asked when the next tick is due, and its ending does not reset the clock. The desktop
+holds a due tick as well while a goal check is out to the judge, and sends it once the check has
+settled ([GOAL-11](goal.md#GOAL-11)).
 
 **Why.** A schedule is a request to be asked again, not a licence to interrupt. The person is
 still the one using this session.
 
-`verified-by: bravebot_tui::state::a_tick_waits_for_the_turn_in_flight_and_for_what_is_queued`
-`verified-by: bravebot_tui::state::a_due_tick_is_held_for_a_running_turn_and_a_queued_prompt_and_then_goes`
-`verified-by: bravebot_tui::state::a_prompt_typed_during_a_loop_is_not_a_tick_of_it`
+`verified-by: bravebot_tui::state::tests::a_tick_waits_for_the_turn_in_flight_and_for_what_is_queued`
+`verified-by: bravebot_tui::state::tests::a_due_tick_is_held_for_a_running_turn_and_a_queued_prompt_and_then_goes`
+`verified-by: bravebot_tui::state::tests::a_prompt_typed_during_a_loop_is_not_a_tick_of_it`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_start_waits_for_the_turn_in_flight`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_start_is_refused_where_no_turn_could_start`
+`verified-by: bravebot_ui_bridge::loop_command_tests::nothing_fires_while_the_session_is_busy`
+`verified-by: bravebot_ui_bridge::loop_command_tests::nothing_fires_while_the_window_holds_a_queue`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_typed_turn_between_ticks_leaves_the_loops_alone`
+`verified-by: bravebot_ui_bridge::goal_tests::a_goal_check_out_when_after_replaces_the_goal_neither_ends_nor_starts_a_loop`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/loop-command.test.mjs holds a start the bridge refuses while a turn runs to waiting in the window's queue and being asked again from it, and make check-ui runs it)`
 
 <a id="LOOP-7"></a>
 ### LOOP-7: how fast a loop may go, and how slow
@@ -183,8 +210,10 @@ can say so in its answer, where somebody reads it, rather than by going quiet fo
 `verified-by: bravebot_tui::loops::an_interval_longer_than_a_loop_may_live_is_capped`
 `verified-by: bravebot_tui::loops::an_interval_within_the_bounds_is_reported_as_unadjusted`
 `verified-by: bravebot_tui::loops::a_wait_a_turn_asked_for_is_held_to_the_bounds`
-`verified-by: bravebot_tui::state::an_interval_outside_the_bounds_is_reported_as_the_one_that_will_happen`
+`verified-by: bravebot_tui::state::tests::an_interval_outside_the_bounds_is_reported_as_the_one_that_will_happen`
 `verified-by: bravebot_agent::tools::tests::scheduling::a_wait_outside_the_bounds_is_reported_as_the_one_that_will_happen`
+`verified-by: bravebot_ui_bridge::loop_command_tests::an_interval_under_the_floor_is_raised_and_said`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/loop-command.test.mjs holds an interval the bridge held to the bounds to being said in the answer row, and make check-ui runs it)`
 
 <a id="LOOP-8"></a>
 ### LOOP-8: where the person gave an interval, the driver keeps it and no turn can change it
@@ -210,6 +239,8 @@ silence: it ends the loop at once, with the fallback wake unspent ([LOOP-11](#LO
 `verified-by: bravebot_tui::loops::a_self_paced_turn_that_says_nothing_is_woken_once_more_and_then_the_loop_ends`
 `verified-by: bravebot_tui::loops::a_turn_that_says_when_to_wake_restores_the_fallback`
 `verified-by: bravebot_tui::loops::a_turn_that_says_the_loop_is_finished_ends_it_without_a_keepalive`
+`verified-by: bravebot_ui_bridge::loop_command_tests::two_silent_self_paced_turns_end_the_loop`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_tick_that_says_it_is_finished_ends_the_loop`
 
 <a id="LOOP-10"></a>
 ### LOOP-10: a tick is told that it is one, and which kind of loop it is in
@@ -226,6 +257,7 @@ never has and tells the user it is missing. Both were observed before this claus
 
 `verified-by: bravebot_agent::turn::a_tick_is_told_that_it_is_one_and_which_kind_of_loop_it_is_in`
 `verified-by: bravebot_agent::turn::a_tick_is_told_what_its_kind_of_loop_lasts_on`
+`verified-by: bravebot_ui_bridge::loop_command_tests::the_first_tick_goes_at_once`
 
 ## What ends one
 
@@ -240,6 +272,11 @@ never has and tells the user it is missing. Both were observed before this claus
 | the turn says it is finished | a tick of a self-paced loop that calls `schedule_next` with `stop`, which ends the loop with no further tick |
 | the session moves on | `/clear`, and leaving, which end every loop; so does setting a goal |
 | age | seven days after it started, counted for each loop from its own start |
+
+**On the desktop.** The window's Stop is the interrupt and the stopped turn at once: it cancels the
+turn in flight and ends every loop. The desktop has no `/clear`, and the session moves on by being
+closed, which ends every loop. A new chat is a session of its own and leaves the loops of the one
+before it running.
 
 **Why a key ends all of them.** Ctrl-C and a cancelled turn mean "stop what is happening", and a
 key that left some loops running would send the next prompt as though nothing had been said. Ending
@@ -265,25 +302,35 @@ holds nothing of the loop, so the line does not wait in the queue with the rest
 nothing: a tick is offered no later look of its own, its loop being what asks again, so a wait
 arriving after its loop has gone would otherwise start a new loop on the line just stopped.
 
-`verified-by: bravebot_tui::app::the_loop_command_ends_the_loop_when_asked_to_stop`
-`verified-by: bravebot_tui::app::asking_to_stop_a_loop_during_a_turn_ends_it_as_it_is_typed`
-`verified-by: bravebot_tui::app::interrupting_ends_every_loop_when_several_are_live`
-`verified-by: bravebot_tui::app::a_tick_whose_loop_was_stopped_mid_turn_starts_no_loop`
-`verified-by: bravebot_tui::app::asking_to_stop_a_loop_that_is_not_running_says_so`
-`verified-by: bravebot_tui::app::interrupting_stops_the_loop_before_it_leaves`
-`verified-by: bravebot_tui::app::interrupting_clears_the_line_before_it_stops_the_loop`
-`verified-by: bravebot_tui::state::clearing_the_session_ends_the_loop`
-`verified-by: bravebot_tui::state::stopping_a_loop_says_so_and_says_nothing_when_there_was_none`
-`verified-by: bravebot_tui::state::clearing_a_session_with_no_loop_says_nothing_of_one`
-`verified-by: bravebot_tui::state::a_loop_past_its_age_ends_and_says_so_instead_of_ticking`
-`verified-by: bravebot_tui::app::stopping_a_tick_ends_the_loop_and_says_so`
-`verified-by: bravebot_tui::app::stopping_a_prompt_typed_during_a_loop_ends_the_loop_and_says_so`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_loop_command_ends_the_loop_when_asked_to_stop`
+`verified-by: bravebot_tui::app::tests::commands_mid_turn::asking_to_stop_a_loop_during_a_turn_ends_it_as_it_is_typed`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::interrupting_ends_every_loop_when_several_are_live`
+`verified-by: bravebot_tui::app::tests::commands_mid_turn::a_tick_whose_loop_was_stopped_mid_turn_starts_no_loop`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::asking_to_stop_a_loop_that_is_not_running_says_so`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::interrupting_stops_the_loop_before_it_leaves`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::interrupting_clears_the_line_before_it_stops_the_loop`
+`verified-by: bravebot_tui::state::tests::clearing_the_session_ends_the_loop`
+`verified-by: bravebot_tui::state::tests::stopping_a_loop_says_so_and_says_nothing_when_there_was_none`
+`verified-by: bravebot_tui::state::tests::clearing_a_session_with_no_loop_says_nothing_of_one`
+`verified-by: bravebot_tui::state::tests::a_loop_past_its_age_ends_and_says_so_instead_of_ticking`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::stopping_a_tick_ends_the_loop_and_says_so`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::stopping_a_prompt_typed_during_a_loop_ends_the_loop_and_says_so`
 `verified-by: bravebot_tui::loops::a_loop_older_than_a_week_has_aged_out`
 `verified-by: bravebot_tui::loops::a_turn_that_says_the_loop_is_finished_ends_it_without_a_keepalive`
-`verified-by: bravebot_tui::state::a_turn_that_says_the_loop_is_finished_ends_it_and_says_so`
-`verified-by: bravebot_tui::state::stopping_every_loop_says_how_many_went`
-`verified-by: bravebot_tui::state::a_goal_and_a_clear_end_every_loop`
-`verified-by: bravebot_tui::state::every_loop_past_its_age_ends_and_says_which`
+`verified-by: bravebot_tui::state::tests::a_turn_that_says_the_loop_is_finished_ends_it_and_says_so`
+`verified-by: bravebot_tui::state::tests::stopping_every_loop_says_how_many_went`
+`verified-by: bravebot_tui::state::tests::a_goal_and_a_clear_end_every_loop`
+`verified-by: bravebot_tui::state::tests::every_loop_past_its_age_ends_and_says_which`
+`verified-by: bravebot_ui_bridge::loop_command_tests::stop_takes_a_number_where_several_are_live`
+`verified-by: bravebot_ui_bridge::loop_command_tests::cancelling_a_turn_ends_every_loop`
+`verified-by: bravebot_ui_bridge::loop_command_tests::cancelling_a_tick_ends_every_loop_and_says_so_once`
+`verified-by: bravebot_ui_bridge::loop_command_tests::cancelling_a_typed_prompt_ends_every_loop_and_says_so_once`
+`verified-by: bravebot_ui_bridge::loop_command_tests::closing_a_session_ends_every_loop_and_says_so`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_tick_that_says_it_is_finished_ends_the_loop`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_loop_ends_after_seven_days`
+`verified-by: bravebot_ui_bridge::loop_command_tests::only_a_line_offered_a_later_look_starts_a_loop`
+`verified-by: bravebot_ui_bridge::goal_tests::setting_a_goal_ends_every_loop_and_says_so`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/loop-command.test.mjs holds an ending to saying which loop ended or how many a stop ended, and a /loop stop typed behind a waiting /loop line to waiting behind it, and make check-ui runs it)`
 
 <a id="LOOP-12"></a>
 ### LOOP-12: a loop is never written down
@@ -297,6 +344,7 @@ explain it. The gesture that starts a loop is the gesture that keeps it: while t
 open.
 
 `verified-by: by-construction (the loop is a private field of the interface's session state and is not among the fields written to a session record)`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_reopened_session_has_no_loops`
 
 <a id="LOOP-13"></a>
 ### LOOP-13: what is going to happen is on the screen
@@ -308,10 +356,13 @@ of them:
 
 | Where | What it says |
 |---|---|
-| the row under the input box, whichever mode it is in | that a loop is live, or how many are, and when the next tick is due where a moment is known |
-| the row above the box, once a turn has ended ([WATCH-25](watching.md#WATCH-25)) | the same words, with the other things still active and a light that changes every second |
+| the row under the input box, whichever mode it is in; on the desktop, the loop row docked on the composer | that a loop is live, or how many are, and when the next tick is due where a moment is known |
+| the row above the box, once a turn has ended ([WATCH-25](watching.md#WATCH-25)); the desktop has no such row, and its composer row stands for both | the same words, with the other things still active and a light that changes every second |
 | `/loop`, with no argument | each loop under its number: the repeated line, the pacing, when its next tick is due, and how to end one |
-| `/status` | a row for each loop under its number where there are several: the repeated line, the pacing, and when its next tick is due |
+| `/status`; on the desktop, Session Status… | a row for each loop under its number where there are several: the repeated line, the pacing, and when its next tick is due |
+
+On the desktop a tick is announced as a row in the transcript, and the answer to the `/loop` that
+started it is drawn above that tick's row.
 
 The row counts down to the soonest next tick while one is ahead, and says only that a loop is live,
 or how many, where no moment is known or the moment has passed. It is redrawn at least once a second for as long as a loop
@@ -337,22 +388,27 @@ to `next in 0s` and sitting there reads as a loop that has stalled rather than o
 that has nothing to do, and without it a long watch is twenty identical answers nobody reads.
 
 `verified-by: bravebot_tui::status::the_report_lists_an_after_line_as_sent_later_and_not_as_a_loop`
-`verified-by: bravebot_tui::app::the_bare_loop_command_says_an_after_line_is_sending_later`
-`verified-by: bravebot_tui::render::the_hint_line_says_a_loop_is_live`
-`verified-by: bravebot_tui::render::the_hint_line_says_a_loop_is_live_in_shell_mode_too`
-`verified-by: bravebot_tui::render::the_loop_part_names_a_moment_only_while_one_is_still_ahead`
-`verified-by: bravebot_tui::app::a_session_is_owed_a_frame_once_a_second_and_only_while_something_is_active`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_about_a_loop_in_a_session_with_none`
-`verified-by: bravebot_tui::state::the_loop_report_says_what_is_repeating_and_how_to_end_it`
-`verified-by: bravebot_tui::state::a_session_with_no_loop_says_so_when_asked`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_bare_loop_command_says_an_after_line_is_sending_later`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_a_loop_is_live`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_a_loop_is_live_in_shell_mode_too`
+`verified-by: bravebot_tui::render::tests::the_loop_part_names_a_moment_only_while_one_is_still_ahead`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::a_session_is_owed_a_frame_once_a_second_and_only_while_something_is_active`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_about_a_loop_in_a_session_with_none`
+`verified-by: bravebot_tui::state::tests::the_loop_report_says_what_is_repeating_and_how_to_end_it`
+`verified-by: bravebot_tui::state::tests::a_session_with_no_loop_says_so_when_asked`
 `verified-by: bravebot_tui::status::the_report_says_what_is_repeating_and_when_it_is_next_due`
 `verified-by: bravebot_tui::status::a_session_with_no_loop_does_not_mention_one`
 `verified-by: bravebot_tui::loops::quiet_ticks_are_counted_until_one_reports_something`
-`verified-by: bravebot_tui::state::each_tick_is_announced_with_its_number_and_its_quiet_count`
-`verified-by: bravebot_tui::state::a_tick_names_its_loop_by_the_number_stop_takes`
-`verified-by: bravebot_tui::state::the_report_lists_every_loop_with_its_number`
-`verified-by: bravebot_tui::render::the_loop_part_counts_the_loops_where_several_are_live`
+`verified-by: bravebot_tui::state::tests::each_tick_is_announced_with_its_number_and_its_quiet_count`
+`verified-by: bravebot_tui::state::tests::a_tick_names_its_loop_by_the_number_stop_takes`
+`verified-by: bravebot_tui::state::tests::the_report_lists_every_loop_with_its_number`
+`verified-by: bravebot_tui::render::tests::the_loop_part_counts_the_loops_where_several_are_live`
 `verified-by: bravebot_tui::status::the_report_has_a_row_per_loop_under_its_number`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_start_is_numbered_and_listed`
+`verified-by: bravebot_ui_bridge::loop_command_tests::the_bare_command_reports`
+`verified-by: bravebot_ui_bridge::loop_command_tests::each_listed_loop_says_how_long_it_has_left`
+`verified-by: bravebot_ui_bridge::loop_command_tests::the_first_tick_goes_at_once`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/loop-status.test.mjs holds the composer row to saying nothing with no loops, counting down to the soonest tick while one is ahead, saying only that a loop is live once the moment has passed, counting several loops, being mounted on the composer and redrawn every second, and Session Status… to listing each loop under its number; ui/scripts/loop-command.test.mjs holds a tick row to carrying its loop's number, its own and its quiet count; make check-ui runs both)`
 
 <a id="LOOP-14"></a>
 ### LOOP-14: a turn may start a loop over the person's line, and over no other
@@ -377,11 +433,16 @@ and the turn chooses only when it is sent again.
 there is nowhere for a turn to give one. What it gives is the wait until the next look, and it is
 asked again then, which is exactly what [LOOP-9](#LOOP-9) already bounds.
 
-`verified-by: bravebot_tui::app::only_a_line_the_person_wrote_becomes_a_watch_the_turn_asked_for`
-`verified-by: bravebot_tui::state::a_watch_a_turn_arranged_sends_nothing_until_the_wait_is_up`
-`verified-by: bravebot_tui::state::a_watch_a_turn_arranged_does_not_replace_a_goal`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::only_a_line_the_person_wrote_becomes_a_watch_the_turn_asked_for`
+`verified-by: bravebot_tui::state::tests::a_watch_a_turn_arranged_sends_nothing_until_the_wait_is_up`
+`verified-by: bravebot_tui::state::tests::a_watch_a_turn_arranged_does_not_replace_a_goal`
 `verified-by: bravebot_tui::loops::a_loop_a_turn_asked_for_starts_a_wait_away_rather_than_now`
 `verified-by: bravebot_tui::loops::a_loop_a_turn_asked_for_is_paced_by_the_turns`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_typed_turn_that_asks_to_look_again_starts_an_armed_loop`
+`verified-by: bravebot_ui_bridge::loop_command_tests::only_a_line_offered_a_later_look_starts_a_loop`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_turn_that_asked_to_look_again_under_a_goal_starts_no_loop`
+`verified-by: bravebot_ui_bridge::goal_tests::a_turn_under_a_goal_starts_no_loop_even_when_the_goal_was_set_while_it_ran`
+`verified-by: bravebot_ui_bridge::goal_tests::a_line_typed_under_a_goal_or_a_watch_is_told_which_one_takes_the_next_look`
 
 ## What the argument may be
 
@@ -430,14 +491,18 @@ ending and not taken as one becomes a loop sending `Stop` until somebody presses
 `verified-by: bravebot_tui::loops::an_interval_beside_the_word_still_ends_the_loop`
 `verified-by: bravebot_tui::loops::a_line_that_begins_with_stop_is_still_a_line_to_repeat`
 `verified-by: bravebot_tui::loops::an_interval_with_nothing_to_send_is_not_a_request`
-`verified-by: bravebot_tui::app::the_bare_loop_command_says_what_is_repeating`
-`verified-by: bravebot_tui::app::a_loop_over_a_line_beginning_with_stop_is_still_a_loop`
-`verified-by: bravebot_tui::app::an_interval_with_nothing_after_it_says_what_the_command_needs`
+`verified-by: bravebot_tui::app::tests::commands_words::the_bare_loop_command_says_what_is_repeating`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::a_loop_over_a_line_beginning_with_stop_is_still_a_loop`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::an_interval_with_nothing_after_it_says_what_the_command_needs`
 `verified-by: bravebot_tui::loops::stop_and_a_number_ends_that_loop`
 `verified-by: bravebot_tui::loops::a_number_with_words_around_it_is_still_a_line_to_repeat`
-`verified-by: bravebot_tui::state::stopping_a_loop_by_number_ends_only_that_one`
-`verified-by: bravebot_tui::state::a_bare_stop_with_several_loops_ends_none_of_them`
-`verified-by: bravebot_tui::app::the_loop_command_ends_the_loop_it_names`
+`verified-by: bravebot_tui::state::tests::stopping_a_loop_by_number_ends_only_that_one`
+`verified-by: bravebot_tui::state::tests::a_bare_stop_with_several_loops_ends_none_of_them`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_loop_command_ends_the_loop_it_names`
+`verified-by: bravebot_ui_bridge::loop_command_tests::the_bare_command_reports`
+`verified-by: bravebot_ui_bridge::loop_command_tests::stop_takes_a_number_where_several_are_live`
+`verified-by: bravebot_ui_bridge::loop_command_tests::stop_with_more_words_is_a_line_to_repeat`
+`verified-by: bravebot_ui_bridge::loop_command_tests::an_interval_alone_is_unreadable`
 
 ## Several loops
 
@@ -455,10 +520,12 @@ otherwise end a loop the person did not mean.
 **Why refuse rather than replace.** The person typed all five lines, and a loop that went without
 being asked is one more turn on every tick that nobody chose to stop.
 
-`verified-by: bravebot_tui::state::a_second_loop_leaves_the_first_running_and_has_a_number_of_its_own`
-`verified-by: bravebot_tui::state::a_loop_past_the_cap_is_refused_and_no_loop_is_dropped`
-`verified-by: bravebot_tui::state::a_number_that_was_used_is_not_given_to_a_later_loop`
+`verified-by: bravebot_tui::state::tests::a_second_loop_leaves_the_first_running_and_has_a_number_of_its_own`
+`verified-by: bravebot_tui::state::tests::a_loop_past_the_cap_is_refused_and_no_loop_is_dropped`
+`verified-by: bravebot_tui::state::tests::a_number_that_was_used_is_not_given_to_a_later_loop`
 `verified-by: bravebot_tui::loops::a_number_is_never_issued_twice`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_start_is_numbered_and_listed`
+`verified-by: bravebot_ui_bridge::loop_command_tests::a_sixth_loop_is_refused_and_numbers_are_not_reused`
 
 <a id="LOOP-17"></a>
 ### LOOP-17: due ticks go one at a time, soonest first
@@ -471,9 +538,10 @@ that ends arms the loop whose tick it was and no other.
 cut work half done. Ordering by moment rather than by number keeps a slow loop from holding a fast
 one behind it for longer than its own turn.
 
-`verified-by: bravebot_tui::state::due_ticks_go_one_at_a_time_soonest_first`
-`verified-by: bravebot_tui::state::a_turn_ending_arms_only_the_loop_whose_tick_it_was`
+`verified-by: bravebot_tui::state::tests::due_ticks_go_one_at_a_time_soonest_first`
+`verified-by: bravebot_tui::state::tests::a_turn_ending_arms_only_the_loop_whose_tick_it_was`
 `verified-by: bravebot_tui::loops::the_soonest_due_loop_goes_next_and_a_tie_goes_to_the_older`
+`verified-by: bravebot_ui_bridge::loop_command_tests::the_loop_due_soonest_goes_first`
 
 <a id="LOOP-18"></a>
 ### LOOP-18: `/after` sends a line once, after a delay, and keeps nothing
@@ -509,19 +577,23 @@ of them a tick belongs to, and the person asked for neither.
 `verified-by: bravebot_tui::loops::after_without_a_leading_delay_is_not_a_request`
 `verified-by: bravebot_tui::loops::an_after_delay_outside_the_bounds_is_held_and_reported`
 `verified-by: bravebot_tui::loops::a_line_sent_once_is_due_at_its_delay_and_is_gone_after_its_turn`
-`verified-by: bravebot_tui::state::an_after_line_is_sent_once_when_its_delay_is_up_and_leaves_no_schedule`
-`verified-by: bravebot_tui::state::a_prompt_typed_while_an_after_line_waits_does_not_use_it_up`
-`verified-by: bravebot_tui::state::an_after_line_joins_the_loops_with_a_number_and_counts_towards_the_cap`
-`verified-by: bravebot_tui::app::the_after_command_holds_the_line_and_sends_nothing_now`
-`verified-by: bravebot_tui::render::the_hint_line_says_a_held_after_line_is_sending_later_and_not_looping`
-`verified-by: bravebot_tui::render::the_hint_line_counts_loops_and_not_a_held_after_line`
-`verified-by: bravebot_tui::app::a_loop_stop_typed_behind_a_waiting_after_waits_behind_it`
+`verified-by: bravebot_tui::state::tests::an_after_line_is_sent_once_when_its_delay_is_up_and_leaves_no_schedule`
+`verified-by: bravebot_tui::state::tests::a_prompt_typed_while_an_after_line_waits_does_not_use_it_up`
+`verified-by: bravebot_tui::state::tests::an_after_line_joins_the_loops_with_a_number_and_counts_towards_the_cap`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::the_after_command_holds_the_line_and_sends_nothing_now`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_a_held_after_line_is_sending_later_and_not_looping`
+`verified-by: bravebot_tui::render::tests::the_hint_line_counts_loops_and_not_a_held_after_line`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::a_loop_stop_typed_behind_a_waiting_after_waits_behind_it`
 `verified-by: bravebot_tui::app::tests::pasting::what_an_after_line_named_is_held_as_words_and_names_and_not_as_markers`
-`verified-by: bravebot_tui::app::an_after_line_typed_during_a_turn_is_due_at_once_when_its_delay_passed_before_the_turn_ended`
-`verified-by: bravebot_tui::app::an_after_line_typed_during_a_turn_waits_for_what_is_left_of_its_delay`
-`verified-by: bravebot_tui::app::an_after_line_typed_at_rest_counts_its_delay_from_now`
-`verified-by: bravebot_tui::app::an_after_line_queued_by_the_command_path_counts_its_delay_from_now`
-`verified-by: bravebot_tui::state::the_note_for_an_after_line_typed_earlier_says_the_time_left`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::an_after_line_typed_during_a_turn_is_due_at_once_when_its_delay_passed_before_the_turn_ended`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::an_after_line_typed_during_a_turn_waits_for_what_is_left_of_its_delay`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::an_after_line_typed_at_rest_counts_its_delay_from_now`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::an_after_line_queued_by_the_command_path_counts_its_delay_from_now`
+`verified-by: bravebot_tui::state::tests::the_note_for_an_after_line_typed_earlier_says_the_time_left`
+`verified-by: bravebot_ui_bridge::loop_command_tests::an_after_line_is_sent_once_after_its_delay_and_leaves_no_loop`
+`verified-by: bravebot_ui_bridge::loop_command_tests::an_after_line_counts_towards_the_cap`
+`verified-by: bravebot_ui_bridge::loop_command_tests::an_after_line_is_taken_during_a_turn_and_needs_a_leading_delay`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/loop-command.test.mjs holds /after to taking the loop exit, waiting only behind a waiting loop line and drawing its answer as its own row, and ui/scripts/loop-status.test.mjs holds the composer row to naming a held /after line only where no loop is live and not counting it as one; make check-ui runs both)`
 
 ## Known costs
 

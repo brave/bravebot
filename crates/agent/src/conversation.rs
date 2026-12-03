@@ -506,6 +506,13 @@ pub struct Conversation {
     /// Carried byte for byte and put back after the summary (COMPACT-19). The task is the public
     /// text the kernel gave the delegate, so it comes back at the label of the context it came from.
     carried_task: Option<String>,
+    /// Where a delegate's brief is: the driver's message ahead of the task that says its kind, its
+    /// limits and the tools it cannot call. Recorded by the turn from the fact that it is a
+    /// delegate's that shares its parent's system prompt. Not part of a [`Snapshot`].
+    brief_at: Option<usize>,
+    /// A delegate's brief, once a compaction took the message holding it out of the request, carried
+    /// byte for byte as the task is (COMPACT-19).
+    carried_brief: Option<String>,
     /// Where the turn now running put the end of its opening: what it read for the prompt, and the
     /// prompt. A position in `messages`, so a compaction that moves them clears it.
     opening_end: Option<usize>,
@@ -570,6 +577,9 @@ pub struct Conversation {
     /// Whether the person has been told that a turn summarised because retrieval could not run,
     /// since retrieval last worked (RETRIEVE-7). Not part of a [`Snapshot`]: once per session.
     recall_fallback_said: bool,
+    /// Whether `load_skill` is offered on the current turn, used when carrying cut skills
+    /// across compaction or trimming (TOOL-6).
+    load_skill_offered: bool,
 }
 
 /// A window of a file as `read_file` showed it, for telling a repeat of the same read from a new one.
@@ -661,6 +671,8 @@ impl Conversation {
             carried_task_list: None,
             task_at: None,
             carried_task: None,
+            brief_at: None,
+            carried_brief: None,
             opening_end: None,
             masked_before: 0,
             skills_overview_said: false,
@@ -672,6 +684,7 @@ impl Conversation {
             left_out: 0,
             pinned: Vec::new(),
             prompt_at: None,
+            load_skill_offered: true,
             recall_fallback_said: false,
         }
     }
@@ -944,6 +957,15 @@ impl Conversation {
     pub fn task_given(&mut self) {
         self.task_at = self.messages.len().checked_sub(1);
         self.carried_task = None;
+    }
+
+    /// Record that the message just pushed is a delegate's brief, which a compaction sends again
+    /// with its task (COMPACT-19).
+    ///
+    /// Called by the turn from the fact that the delegate shares its parent's system prompt.
+    pub fn brief_given(&mut self) {
+        self.brief_at = self.messages.len().checked_sub(1);
+        self.carried_brief = None;
     }
 
     /// Record how many tasks the planner's latest list leaves open, as the kernel counted them
@@ -1225,7 +1247,10 @@ impl Conversation {
             .count();
         let carried = self.skills_to_carry(cut, Gone::Summarised);
         let task = self.task_to_carry(cut).or(self.carried_task.as_deref());
-        if given_up < kept + carried.len() + usize::from(task.is_some()) {
+        let brief = self.brief_to_carry(cut).or(self.carried_brief.as_deref());
+        if given_up
+            < kept + carried.len() + usize::from(task.is_some()) + usize::from(brief.is_some())
+        {
             return None;
         }
 
@@ -1241,7 +1266,8 @@ impl Conversation {
             .map(|index| self.sent_bytes(index))
             .chain(carried.iter().map(stored_bytes))
             .sum::<usize>()
-            + task.map_or(0, str::len);
+            + task.map_or(0, str::len)
+            + brief.map_or(0, str::len);
         (freed >= retained).then_some(cut)
     }
 
@@ -1250,6 +1276,16 @@ impl Conversation {
     /// Found from the position the turn recorded and from nothing the task says.
     fn task_to_carry(&self, boundary: usize) -> Option<&str> {
         self.task_at
+            .filter(|&at| at < boundary)
+            .and_then(|at| self.messages.get(at))
+            .and_then(|stored| stored.message.content.as_text())
+    }
+
+    /// A delegate's brief, when a cut at `boundary` would take it out of the request.
+    ///
+    /// Found from the position the turn recorded and from nothing the brief says.
+    fn brief_to_carry(&self, boundary: usize) -> Option<&str> {
+        self.brief_at
             .filter(|&at| at < boundary)
             .and_then(|at| self.messages.get(at))
             .and_then(|stored| stored.message.content.as_text())
@@ -1312,7 +1348,14 @@ impl Conversation {
             // other words, and the rest of one cut short is the person's to ask for again.
             let named = matches!(stored.composed, Some(Composed::SkillNamed { .. }));
             carried.push(Stored {
-                message: Arc::new(Message::user(kept_skill(name, shown, cut, named, gone))),
+                message: Arc::new(Message::user(kept_skill(
+                    name,
+                    shown,
+                    cut,
+                    named,
+                    gone,
+                    self.load_skill_offered,
+                ))),
                 composed: Some(Composed::SkillKept { name: name.clone() }),
                 address: None,
                 source: stored.source.clone(),
@@ -1593,6 +1636,7 @@ impl Conversation {
         };
         for position in [
             &mut self.task_at,
+            &mut self.brief_at,
             &mut self.task_list,
             &mut self.prompt_at,
             &mut self.scratch_at,
@@ -1779,6 +1823,7 @@ impl Conversation {
             return Vec::new();
         }
         let task = self.task_to_carry(cut).or(self.carried_task.as_deref());
+        let brief = self.brief_to_carry(cut).or(self.carried_brief.as_deref());
         let list = match self.task_list {
             Some(at) if at < cut => self.messages[at].message.content.as_text(),
             Some(_) => None,
@@ -1790,8 +1835,12 @@ impl Conversation {
             None => self.carried_scratch.as_deref(),
         };
         let mut pinned = Vec::new();
-        if task.is_some() || list.is_some() || scratch.is_some() {
+        if task.is_some() || brief.is_some() || list.is_some() || scratch.is_some() {
             let mut note = PINNED_PREFIX.to_string();
+            if let Some(brief) = brief {
+                note.push_str("\n\nWhat you were told about yourself, word for word:\n");
+                note.push_str(brief);
+            }
             if let Some(task) = task {
                 note.push_str("\n\nThe task you were given, word for word:\n");
                 note.push_str(task);
@@ -1851,6 +1900,18 @@ impl Conversation {
             Some(at) => self.task_at = Some(at - boundary + 1 + carried.len()),
             None => {}
         }
+        match self.brief_at {
+            Some(at) if at < boundary => {
+                self.carried_brief = self.messages[at]
+                    .message
+                    .content
+                    .as_text()
+                    .map(str::to_string);
+                self.brief_at = None;
+            }
+            Some(at) => self.brief_at = Some(at - boundary + 1 + carried.len()),
+            None => {}
+        }
         // Before the drain, while the message is still there to copy. Only a list the cut takes
         // is carried: one in the kept part is sent word for word already, and would be sent twice.
         match self.task_list {
@@ -1902,6 +1963,10 @@ impl Conversation {
         if let Some(live) = self.live_references() {
             note.push_str("\n\n");
             note.push_str(&live);
+        }
+        if let Some(brief) = &self.carried_brief {
+            note.push_str("\n\nWhat you were told about yourself, word for word:\n");
+            note.push_str(brief);
         }
         if let Some(task) = &self.carried_task {
             note.push_str("\n\nThe task you were given, word for word:\n");
@@ -2295,6 +2360,8 @@ impl Conversation {
             carried_task_list: None,
             task_at: None,
             carried_task: None,
+            brief_at: None,
+            carried_brief: None,
             opening_end: None,
             masked_before: 0,
             skills_overview_said: false,
@@ -2306,8 +2373,14 @@ impl Conversation {
             left_out: snapshot.left_out,
             pinned,
             prompt_at: None,
+            load_skill_offered: true,
             recall_fallback_said: false,
         }
+    }
+
+    /// Record whether `load_skill` is offered on the current turn (TOOL-6).
+    pub fn set_load_skill_offered(&mut self, offered: bool) {
+        self.load_skill_offered = offered;
     }
 
     /// The exchange, for an interface that wants to show what was said.
@@ -2525,20 +2598,32 @@ fn within(text: &str, limit: usize) -> (&str, bool) {
 /// A skill the planner loaded is its own to read again with `load_skill`. One the person named is
 /// not offered to it, so it is told the instructions are for the line that named it and that only the
 /// person can have the rest loaded again.
-fn kept_skill(name: &str, body: &str, cut: bool, named: bool, gone: Gone) -> String {
+fn kept_skill(
+    name: &str,
+    body: &str,
+    cut: bool,
+    named: bool,
+    gone: Gone,
+    load_skill_offered: bool,
+) -> String {
     let gone = match gone {
         Gone::Summarised => "are summarised above",
         Gone::NoLongerSent => "are no longer sent",
     };
-    let ending = match (cut, named) {
-        (false, _) => String::new(),
-        (true, false) => format!(
+    let ending = match (cut, named, load_skill_offered) {
+        (false, _, _) => String::new(),
+        (true, false, true) => format!(
             "\n\nThe rest of this skill was left out to keep the request short. Call load_skill \
              with the name {name} to read all of it."
         ),
-        (true, true) => "\n\nThe rest of this skill was left out to keep the request short. Only \
+        (true, false, false) => {
+            "\n\nThe rest of this skill was left out to keep the request short.".to_string()
+        }
+        (true, true, _) => {
+            "\n\nThe rest of this skill was left out to keep the request short. Only \
              the user can have it loaded again, by naming it in a line they type."
-            .to_string(),
+                .to_string()
+        }
     };
     match named {
         false => format!(
@@ -2630,20 +2715,107 @@ pub const FAILED_TURN: &str = "The previous turn failed and ended before it fini
 pause, and nothing is carrying it on. What it had already done is above in this conversation.";
 
 /// The note for a turn that ended in a failure: [`FAILED_TURN`], then the category and the request
-/// count the driver holds. A count that is not known is left out rather than said as zero.
+/// count the driver holds. A count that is not known is left out rather than said as zero. A
+/// transport failure also says which part of the request it ended, the gap in force where the reply
+/// went quiet past it, and the settings a person changes it with (TURN-13).
 ///
 /// The category is a fixed name and the count is the driver's own, so nothing the service sent
 /// reaches the planner through this. The status of the reply is left out, as it is from every
-/// other failure text the planner is given: the category is what the driver made of it.
+/// other failure text the planner is given: the category is what the driver made of it. The cause
+/// is a kind of error the transport raised, the gap is the person's setting or the network layer's
+/// default, and the setting names are chosen from the backend's variant, so none of them is
+/// anything the service sent.
 fn failed_turn(diagnosis: Diagnosis) -> String {
+    use crate::outcome::{Category, TransportCause};
+    // A reply that began and then went quiet past the gap is incomplete, and its cause is the same
+    // gap a transport failure meets, so it is told the same way (BACKEND-37).
+    let caused = diagnosis.category == Category::Transport
+        || (diagnosis.category == Category::Incomplete
+            && diagnosis.cause == Some(TransportCause::IdleGap));
     let mut note = format!(
         "{FAILED_TURN} Failure category: {}.",
         diagnosis.category.name()
     );
+    if caused && let Some(cause) = transport_cause(diagnosis) {
+        note.push_str(&format!(" Cause: {cause}."));
+    }
     if let Some(attempts) = diagnosis.attempts {
         note.push_str(&format!(" Requests sent for the failed call: {attempts}."));
     }
+    if caused && let Some(settings) = transport_settings(diagnosis) {
+        note.push_str(&format!(" {settings}"));
+    }
+    // The note is written only where the turn put something in the conversation, so there is
+    // always something to continue from.
+    if diagnosis.category == Category::Transport {
+        note.push_str(" A new message from the person continues from what was already done.");
+    }
     note
+}
+
+/// Which part of the request a transport failure ended, in the driver's words, with the gap in
+/// force where the reply went quiet past it.
+fn transport_cause(diagnosis: Diagnosis) -> Option<String> {
+    use crate::outcome::{Span, TransportCause, span_of};
+    let counted = |count: u64, unit: &str| {
+        if count == 1 {
+            format!("{count} {unit}")
+        } else {
+            format!("{count} {unit}s")
+        }
+    };
+    Some(match (diagnosis.cause?, diagnosis.idle_gap) {
+        (TransportCause::Connection, _) => "the connection could not be made".to_string(),
+        (TransportCause::Begin, _) => {
+            "the reply did not begin within the time it was given".to_string()
+        }
+        (TransportCause::IdleGap, Some(gap)) => format!(
+            "the reply went quiet for longer than the gap allowed, which is {}",
+            match span_of(gap) {
+                Span::Milliseconds(milliseconds) => counted(milliseconds, "millisecond"),
+                Span::Seconds(seconds) => counted(seconds, "second"),
+                Span::Minutes(minutes) => counted(minutes, "minute"),
+            }
+        ),
+        (TransportCause::IdleGap, None) => {
+            "the reply went quiet for longer than the gap allowed".to_string()
+        }
+    })
+}
+
+/// The settings a person changes a transport failure with, where the backend that sent the request
+/// has a place for them, as [`Diagnosis::transport_remedy`] chooses them for the failure line too.
+fn transport_settings(diagnosis: Diagnosis) -> Option<&'static str> {
+    use crate::outcome::Remedy;
+    Some(match diagnosis.transport_remedy()? {
+        Remedy::EntryWindowOrRetries => {
+            "The person can keep a failed connection tried for longer with `retryWindowMs` or \
+             `maxRetries` in the options of the provider entry."
+        }
+        Remedy::EntryGapOrRetries => {
+            "The person can wait longer on a quiet reply with `idleTimeoutMs`, or send the \
+             request again more times with `maxRetries`, in the options of the provider entry."
+        }
+        Remedy::EntryGap => {
+            "The person can wait longer on a quiet reply with `idleTimeoutMs` in the options of \
+             the provider entry. This request is not sent again, so a retry count does not change \
+             it."
+        }
+        Remedy::VariableRetries => {
+            "The person can try a failed connection more times with \
+             `BRAVEBOT_BEDROCK_MAX_RETRIES`."
+        }
+        Remedy::VariableGapOrRetries => {
+            "The person can wait longer on a quiet reply with \
+             `BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS`, or send the request again more times with \
+             `BRAVEBOT_BEDROCK_MAX_RETRIES`."
+        }
+        Remedy::VariableGap => {
+            "The person can wait longer on a quiet reply with \
+             `BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS`. This request is not sent again, so a retry count \
+             does not change it."
+        }
+    })
 }
 
 /// How the summary standing in for a compacted exchange begins.
@@ -3376,9 +3548,11 @@ mod tests {
         );
     }
 
-    /// TURN-13: the note carries the category and the request count where it is known, and no other
-    /// field of the diagnosis, the status of the reply included. A count that is not known is not
-    /// said as zero, and a count of zero, which means no request was sent, is said.
+    /// TURN-13: the note about a failure that is not a transport failure carries the category and
+    /// the request count where it is known, and no other field of the diagnosis, the status of the
+    /// reply included. A count that is not known is not said as zero, and a count of zero, which
+    /// means no request was sent, is said. A transport failure with no cause known says the category
+    /// and that a new message continues, and nothing else.
     #[test]
     fn the_note_about_a_failed_turn_holds_the_category_and_request_count_and_nothing_else() {
         use crate::outcome::Category;
@@ -3403,7 +3577,10 @@ mod tests {
 
         let category_only = failed_turn(Diagnosis::of(Category::Transport));
         assert!(
-            category_only.ends_with("Failure category: transport."),
+            category_only.ends_with(
+                "Failure category: transport. A new message from the person continues from what \
+                 was already done."
+            ),
             "{category_only}"
         );
         assert!(!category_only.contains("Requests sent"), "{category_only}");
@@ -3452,6 +3629,235 @@ mod tests {
             !note.contains("Bedrock") && !note.contains("effort"),
             "{note}"
         );
+    }
+
+    /// TURN-13, BACKEND-37: the note about a transport failure says which part of the request it
+    /// ended, the gap in force where the reply went quiet past it, and the settings that change it
+    /// where the backend has a place for them. All of it is the driver's: a kind of error the
+    /// transport raised, the person's own figure, and setting names chosen from the backend's
+    /// variant. The status and the backend are still left out.
+    ///
+    /// The faults this rejects: one note for every transport failure, the gap or `idleTimeoutMs`
+    /// said for a refused connection, a setting named for a backend with no place for it, and a
+    /// cause or a setting given for a failure that is not a transport failure.
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+    fn the_note_about_a_failed_turn_says_why_the_transport_failed_and_what_changes_it() {
+        use crate::outcome::{Category, RetrySetting, TransportCause};
+        use std::time::Duration;
+
+        let quiet = failed_turn(
+            Diagnosis::of(Category::Transport)
+                .with_cause(TransportCause::IdleGap)
+                .with_idle_gap(Duration::from_secs(300))
+                .with_retry_setting(RetrySetting::Entry)
+                .on_backend(crate::BackendKind::Gateway)
+                .with_status(504)
+                .after(2),
+        );
+        assert!(
+            quiet.contains(
+                "Failure category: transport. Cause: the reply went quiet for longer than the gap \
+                 allowed, which is 5 minutes. Requests sent for the failed call: 2."
+            ),
+            "{quiet}"
+        );
+        assert!(
+            quiet.contains("`idleTimeoutMs`") && quiet.contains("`maxRetries`"),
+            "{quiet}"
+        );
+        assert!(
+            !quiet.contains("gateway") && !quiet.contains("504"),
+            "{quiet}"
+        );
+
+        let refused = failed_turn(
+            Diagnosis::of(Category::Transport)
+                .with_cause(TransportCause::Connection)
+                .with_idle_gap(Duration::from_secs(300))
+                .with_retry_setting(RetrySetting::Entry)
+                .after(9),
+        );
+        assert!(
+            refused.contains("Cause: the connection could not be made."),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("`retryWindowMs`") && refused.contains("`maxRetries`"),
+            "{refused}"
+        );
+        assert!(
+            !refused.contains("idleTimeoutMs") && !refused.contains("gap"),
+            "{refused}"
+        );
+
+        let variable = failed_turn(
+            Diagnosis::of(Category::Transport)
+                .with_cause(TransportCause::IdleGap)
+                .with_idle_gap(Duration::from_secs(45))
+                .with_retry_setting(RetrySetting::Variable),
+        );
+        assert!(variable.contains("which is 45 seconds"), "{variable}");
+        assert!(
+            variable.contains("`BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS`")
+                && variable.contains("`BRAVEBOT_BEDROCK_MAX_RETRIES`"),
+            "{variable}"
+        );
+        assert!(!variable.contains("`idleTimeoutMs`"), "{variable}");
+
+        let nowhere = failed_turn(
+            Diagnosis::of(Category::Transport)
+                .with_cause(TransportCause::IdleGap)
+                .with_idle_gap(Duration::from_secs(120)),
+        );
+        assert!(
+            nowhere.ends_with(
+                "which is 2 minutes. A new message from the person continues from what was \
+                 already done."
+            ),
+            "{nowhere}"
+        );
+        // After the settings where there are any, so the note ends with what happens next.
+        assert!(
+            quiet.ends_with(
+                "in the options of the provider entry. A new message from the person continues \
+                 from what was already done."
+            ),
+            "{quiet}"
+        );
+        assert!(
+            !failed_turn(Diagnosis::of(Category::Unavailable).after(2)).contains("continues from"),
+            "a failure that is not a transport failure was told it continues"
+        );
+
+        // A reply that began and then went quiet past the gap is incomplete, and is told the gap and
+        // the settings as a transport failure is. One that stopped another way is told neither, and
+        // neither is told that a new message continues, which only a transport failure says.
+        let began_then_quiet = failed_turn(
+            Diagnosis::of(Category::Incomplete)
+                .with_cause(TransportCause::IdleGap)
+                .with_idle_gap(Duration::from_secs(300))
+                .with_retry_setting(RetrySetting::Entry)
+                .after(3),
+        );
+        assert!(
+            began_then_quiet.contains(
+                "Failure category: incomplete. Cause: the reply went quiet for longer than the gap \
+                 allowed, which is 5 minutes. Requests sent for the failed call: 3."
+            ),
+            "{began_then_quiet}"
+        );
+        assert!(
+            began_then_quiet.contains("`idleTimeoutMs`"),
+            "{began_then_quiet}"
+        );
+        let stopped = failed_turn(
+            Diagnosis::of(Category::Incomplete)
+                .with_retry_setting(RetrySetting::Entry)
+                .after(3),
+        );
+        assert!(
+            stopped
+                .ends_with("Failure category: incomplete. Requests sent for the failed call: 3."),
+            "{stopped}"
+        );
+
+        // A cause and a setting on a failure that is not a transport failure say nothing.
+        let not_transport = Diagnosis::of(Category::Refused)
+            .with_cause(TransportCause::Connection)
+            .with_retry_setting(RetrySetting::Entry)
+            .after(1);
+        assert_eq!(
+            failed_turn(not_transport),
+            failed_turn(Diagnosis::of(Category::Refused).after(1))
+        );
+
+        // A Bedrock reply that went quiet while the service may have been holding a tool's
+        // arguments back is never sent again, so the note names the gap's setting and no count.
+        for (setting, gap, count) in [
+            (RetrySetting::Entry, "`idleTimeoutMs`", "maxRetries"),
+            (
+                RetrySetting::Variable,
+                "`BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS`",
+                "MAX_RETRIES",
+            ),
+        ] {
+            let stalled = failed_turn(
+                Diagnosis::of(Category::Incomplete)
+                    .with_cause(TransportCause::IdleGap)
+                    .with_idle_gap(Duration::from_secs(300))
+                    .with_retry_setting(setting)
+                    .not_sent_again()
+                    .after(1),
+            );
+            assert!(stalled.contains(gap), "{stalled}");
+            assert!(!stalled.contains(count), "{stalled}");
+            assert!(stalled.contains("not sent again"), "{stalled}");
+        }
+
+        // A gap under a second is said in milliseconds.
+        let short = failed_turn(
+            Diagnosis::of(Category::Transport)
+                .with_cause(TransportCause::IdleGap)
+                .with_idle_gap(Duration::from_millis(300)),
+        );
+        assert!(short.contains("which is 300 milliseconds."), "{short}");
+    }
+
+    /// TURN-13, BACKEND-37: the note to the planner and the person's failure line name the same
+    /// settings for every cause, place and whether the request is sent again, because both take
+    /// them from [`Diagnosis::transport_remedy`]. The setting names a note holds between backticks
+    /// are exactly the ones the remedy says.
+    ///
+    /// The fault this rejects: the note keeping a table of its own that names a setting the remedy
+    /// does not, such as `maxRetries` for a request that is not sent again.
+    #[test]
+    fn the_note_names_exactly_the_settings_of_the_remedy() {
+        use crate::outcome::{Category, Remedy, RetrySetting, TransportCause};
+        let named = |remedy: Option<Remedy>| -> Vec<&'static str> {
+            match remedy {
+                None => vec![],
+                Some(Remedy::EntryWindowOrRetries) => vec!["retryWindowMs", "maxRetries"],
+                Some(Remedy::EntryGapOrRetries) => vec!["idleTimeoutMs", "maxRetries"],
+                Some(Remedy::EntryGap) => vec!["idleTimeoutMs"],
+                Some(Remedy::VariableRetries) => vec!["BRAVEBOT_BEDROCK_MAX_RETRIES"],
+                Some(Remedy::VariableGapOrRetries) => vec![
+                    "BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS",
+                    "BRAVEBOT_BEDROCK_MAX_RETRIES",
+                ],
+                Some(Remedy::VariableGap) => vec!["BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS"],
+            }
+        };
+        for category in [Category::Transport, Category::Incomplete] {
+            for cause in [
+                TransportCause::Connection,
+                TransportCause::Begin,
+                TransportCause::IdleGap,
+            ] {
+                for setting in [
+                    RetrySetting::None,
+                    RetrySetting::Entry,
+                    RetrySetting::Variable,
+                ] {
+                    for sent_again in [true, false] {
+                        let diagnosis = Diagnosis::of(category)
+                            .with_cause(cause)
+                            .with_retry_setting(setting);
+                        let diagnosis = match sent_again {
+                            true => diagnosis,
+                            false => diagnosis.not_sent_again(),
+                        };
+                        let note = failed_turn(diagnosis);
+                        let codes: Vec<&str> = note.split('`').skip(1).step_by(2).collect();
+                        assert_eq!(
+                            codes,
+                            named(diagnosis.transport_remedy()),
+                            "{category:?} {cause:?} {setting:?} {sent_again}: {note}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// Four exchanges, the shape most of the compaction tests need.
@@ -6883,5 +7289,17 @@ mod tests {
         assert_eq!(snapshot.retrieval_cut, cut - 1);
         let resumed = Conversation::restored(snapshot);
         assert_eq!(request_texts(&resumed), request_texts(&conversation));
+    }
+
+    #[test]
+    fn kept_skill_names_load_skill_only_where_offered() {
+        let with_tool = kept_skill("euro", "body", true, false, Gone::Summarised, true);
+        let without_tool = kept_skill("euro", "body", true, false, Gone::Summarised, false);
+        assert!(with_tool.contains("Call load_skill"), "{with_tool}");
+        assert!(!without_tool.contains("load_skill"), "{without_tool}");
+        assert!(
+            without_tool.contains("left out to keep the request short"),
+            "{without_tool}"
+        );
     }
 }

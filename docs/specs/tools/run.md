@@ -234,7 +234,7 @@ entries, that output is untrusted. This includes background output when polled. 
 check can quarantine output after an unrelated file decision; it never broadens command approval.
 
 `verified-by: bravebot_agent::turn::foreground_redirection_quarantines_live_reads_and_all_endings`
-`verified-by: bravebot_agent::tools::an_ended_job_revalidates_its_file_proof_before_releasing_output`
+`verified-by: bravebot_agent::tools::tests::job_looks::an_ended_job_revalidates_its_file_proof_before_releasing_output`
 
 <a id="RUN-5"></a>
 ### RUN-5: every run asks, unless every stage was vouched for, remembered, ruled on, proven, or held in a directory the person trusted
@@ -360,6 +360,11 @@ The same holds for a line a stage of which is lent a credential scope a person k
 prompt ([SANDBOX-27](../sandboxing.md#SANDBOX-27)): it is asked about whatever answers the same line
 without the scope, and no answer to it is kept.
 The same holds for a line whose call asks to run with no sandbox ([SANDBOX-29](../sandboxing.md#SANDBOX-29)).
+In a session that accepts the request, a line that asks for a name in `scopes` and has a
+`NAME=value` in front of the program of every stage is refused before anyone is asked, since no
+stage would be given the name ([SANDBOX-26](../sandboxing.md#SANDBOX-26)). Under the mode `off`, and
+in a turn that confines none of its runs, the request is accepted and dropped in a trusted
+workspace, and the line is asked about as a line that asked for nothing is.
 
 **Why.** An unprompted write is worse than an unwanted prompt, so nothing that could be wrong about
 a write may answer the question. The middle two are the same authority the first road has, exercised
@@ -378,6 +383,8 @@ for the same reason: anything it does not fully recognise asks.
 `verified-by: bravebot_core::policy::a_line_reading_an_unvouched_path_still_asks`
 `verified-by: bravebot_core::policy::one_step_nothing_can_account_for_makes_the_whole_line_opaque`
 `verified-by: bravebot_core::policy::a_vouched_line_that_asks_for_a_scope_is_asked_about_anyway`
+`verified-by: bravebot_agent::tools::tests::confinement::a_request_no_stage_would_be_given_is_refused_before_the_person_is_asked`
+`verified-by: bravebot_agent::tools::tests::confinement::a_request_where_no_profile_applies_is_accepted_and_dropped`
 `verified-by: bravebot_core::policy::a_line_lent_a_kept_scope_is_asked_about_whatever_covers_the_line_without_it`
 `verified-by: bravebot_agent::turn::a_kept_credential_scope_asks_about_a_later_vouched_line_and_quarantines_its_output`
 `verified-by: bravebot_core::policy::a_held_line_in_a_directory_whose_yes_said_so_does_not_ask`
@@ -401,14 +408,14 @@ for the same reason: anything it does not fully recognise asks.
 `verified-by: bravebot_core::policy::a_held_line_asks_when_no_root_is_known`
 `verified-by: bravebot_core::trust::a_map_allows_confined_lines_only_after_a_yes_that_said_so`
 `verified-by: bravebot_core::trust::the_answer_about_confined_lines_stays_with_its_directory_and_the_weaker_map_wins`
-`verified-by: bravebot_agent::confine::a_plain_line_is_held_only_where_every_condition_of_the_answer_holds`
-`verified-by: bravebot_agent::confine::one_stage_that_keeps_the_network_or_writes_a_git_directory_unholds_the_line`
-`verified-by: bravebot_agent::confine::a_program_the_plan_could_have_written_is_not_held`
-`verified-by: bravebot_agent::confine::a_program_above_the_session_directory_in_its_checkout_is_not_held`
-`verified-by: bravebot_agent::confine::an_interpreter_handed_a_file_the_plan_could_write_is_not_held`
-`verified-by: bravebot_agent::confine::a_wrapper_or_interpreter_is_known_as_one_that_runs_what_it_is_given`
-`verified-by: bravebot_agent::confine::a_file_name_holding_a_separator_is_looked_up_as_one_name`
-`verified-by: bravebot_agent::confine::a_quoted_name_in_a_command_string_names_the_file_it_runs`
+`verified-by: bravebot_agent::confine::tests::a_plain_line_is_held_only_where_every_condition_of_the_answer_holds`
+`verified-by: bravebot_agent::confine::tests::one_stage_that_keeps_the_network_or_writes_a_git_directory_unholds_the_line`
+`verified-by: bravebot_agent::confine::tests::a_program_the_plan_could_have_written_is_not_held`
+`verified-by: bravebot_agent::confine::tests::a_program_above_the_session_directory_in_its_checkout_is_not_held`
+`verified-by: bravebot_agent::confine::tests::an_interpreter_handed_a_file_the_plan_could_write_is_not_held`
+`verified-by: bravebot_agent::confine::tests::a_wrapper_or_interpreter_is_known_as_one_that_runs_what_it_is_given`
+`verified-by: bravebot_agent::confine::tests::a_file_name_holding_a_separator_is_looked_up_as_one_name`
+`verified-by: bravebot_agent::confine::tests::a_quoted_name_in_a_command_string_names_the_file_it_runs`
 `verified-by: bravebot_agent::trusted::an_answer_kept_before_the_question_said_so_does_not_say_so_until_answered_again`
 `verified-by: bravebot_agent::confined_lines::trust_of_the_directory_answers_a_held_line_and_nothing_else`
 `verified-by: bravebot_core::policy::the_answer_given_for_the_working_directory_does_not_cover_a_checkout`
@@ -658,8 +665,8 @@ meaning is not in its argv, not the setting of a variable.
 `verified-by: bravebot_core::policy::vouching_does_not_follow_a_binary_onto_another_path_it_is_started_by`
 `verified-by: bravebot_core::policy::a_program_started_by_another_name_or_from_the_project_is_not_proven`
 `verified-by: bravebot_session::sessions::the_path_a_command_was_started_by_comes_back_with_it`
-`verified-by: bravebot_agent::confine::a_program_whose_path_is_not_text_is_started_by_its_own_bytes`
-`verified-by: bravebot_agent::confine::an_argument_that_is_not_text_is_carried_by_its_own_bytes`
+`verified-by: bravebot_agent::confine::tests::a_program_whose_path_is_not_text_is_started_by_its_own_bytes`
+`verified-by: bravebot_agent::confine::tests::an_argument_that_is_not_text_is_carried_by_its_own_bytes`
 `verified-by: bravebot_sandbox::linux::a_program_and_an_argument_that_are_not_text_reach_the_command_as_their_bytes`
 `verified-by: bravebot_sandbox::macos::a_program_and_an_argument_that_are_not_text_reach_the_program_as_their_bytes`
 `verified-by: bravebot_sandbox::macos::a_policy_path_that_is_not_text_is_refused_rather_than_granted_as_another`
@@ -1016,10 +1023,10 @@ where it also cannot tell success from failure.
 `verified-by: bravebot_agent::exec::a_stage_ended_by_sigpipe_behind_head_counts_as_closed_and_the_run_succeeded`
 `verified-by: bravebot_agent::exec::only_sigpipe_with_a_later_stage_that_exited_zero_is_forgiven`
 `verified-by: bravebot_agent::exec::a_background_stage_ended_by_sigpipe_behind_head_is_closed`
-`verified-by: bravebot_agent::tools::a_step_closed_by_the_next_is_not_a_failure_and_another_kill_beside_it_is`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_step_closed_by_the_next_is_not_a_failure_and_another_kill_beside_it_is`
 `verified-by: bravebot_agent::turn::the_process_listing_sentence_follows_the_account_of_the_ending_whether_or_not_the_output_is_shown`
-`verified-by: bravebot_agent::tools::each_failed_step_is_named_by_its_place_and_how_it_ended`
-`verified-by: bravebot_agent::tools::a_signal_with_no_name_is_told_by_its_number_alone`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::each_failed_step_is_named_by_its_place_and_how_it_ended`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_signal_with_no_name_is_told_by_its_number_alone`
 `verified-by: bravebot_agent::turn::a_job_output_call_names_the_signal_that_ended_a_finished_job`
 `verified-by: bravebot_agent::exec::a_substitution_ended_by_a_signal_is_refused_naming_the_signal`
 
@@ -1148,8 +1155,8 @@ with its own three wordings ([VET-5](vet-content.md#VET-5)).
 `verified-by: bravebot_agent::turn::sentences::a_list_without_read_output_is_not_told_of_vouching_where_the_mode_answers_runs`
 `verified-by: bravebot_agent::turn::a_turn_left_without_read_output_is_not_told_of_vouching_where_permissions_are_bypassed`
 `verified-by: bravebot_agent::turn::what_an_ended_job_printed_is_not_told_of_vouching_where_permissions_are_bypassed`
-`verified-by: bravebot_agent::tools::the_run_description_on_watching_names_only_the_tools_the_list_holds`
-`verified-by: bravebot_agent::tools::the_run_read_argument_names_read_output_only_where_the_list_holds_it`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_run_description_on_watching_names_only_the_tools_the_list_holds`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_run_read_argument_names_read_output_only_where_the_list_holds_it`
 
 <a id="RUN-15"></a>
 ### RUN-15: a pipeline may be left running, and what started it ends it
@@ -1197,7 +1204,7 @@ started under ([SANDBOX-22](../sandboxing.md#SANDBOX-22)) and is listed and stop
 The copy forgets the reach and host answers the job started with ([PROMPT-8](../prompting.md#PROMPT-8)),
 so a `run` started in the copy is asked about them again, while the programs vouched for come across
 with the record ([RUN-9](#RUN-9)) and are not asked about
-`verified-by: bravebot_tui::app::a_branch_keeps_what_the_record_holds_and_forgets_the_rest`.
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_branch_keeps_what_the_record_holds_and_forgets_the_rest`.
 That test pins the answers the copy keeps and forgets. No test starts a job and then branches, so
 no test covers a job surviving `/branch`.
 
@@ -1275,15 +1282,17 @@ the job names the driver minted.
 `verified-by: bravebot_agent::exec::background_stages_are_chained_so_one_feeds_the_next`
 `verified-by: bravebot_agent::exec::dropping_a_background_pipeline_kills_it`
 `verified-by: bravebot_agent::exec::killing_a_background_job_ends_what_its_stage_started`
-`verified-by: bravebot_agent::tools::jobs_that_ignore_the_request_to_end_share_one_grace_at_the_turns_end`
+`verified-by: bravebot_agent::tools::tests::job_looks::jobs_that_ignore_the_request_to_end_share_one_grace_at_the_turns_end`
 `verified-by: bravebot_agent::exec::a_background_pipeline_with_missing_resolutions_does_not_start`
 `verified-by: bravebot_agent::turn::a_job_a_session_keeps_is_running_in_the_next_turn_and_ends_with_the_session`
 `verified-by: bravebot_agent::turn::a_delegate_handed_the_sessions_jobs_ends_what_it_starts_with_its_own_turn`
-`verified-by: bravebot_tui::state::a_kept_job_is_still_running_and_listed_in_the_next_turn`
-`verified-by: bravebot_tui::state::a_kept_jobs_session_lists_only_what_is_still_running_in_the_next_turn`
-`verified-by: bravebot_tui::state::clearing_the_session_empties_the_job_list_and_goes_on_keeping_jobs`
+`verified-by: bravebot_tui::state::tests::a_kept_job_is_still_running_and_listed_in_the_next_turn`
+`verified-by: bravebot_tui::state::tests::a_kept_jobs_session_lists_only_what_is_still_running_in_the_next_turn`
+`verified-by: bravebot_tui::state::tests::clearing_the_session_empties_the_job_list_and_goes_on_keeping_jobs`
 `verified-by: bravebot_tui::kept_jobs_tests::clearing_the_session_ends_the_program_a_kept_job_was_running`
-`verified-by: bravebot_tui::app::an_incognito_session_keeps_no_jobs_between_turns`
+`verified-by: bravebot_tui::kept_jobs_tests::the_clear_command_ends_the_program_a_kept_job_was_running`
+`verified-by: bravebot_agent::turn::a_job_whose_finish_is_told_is_not_named_as_running_in_the_open_loops`
+`verified-by: bravebot_tui::app::tests::remainder::an_incognito_session_keeps_no_jobs_between_turns`
 `verified-by: bravebot_agent::turn::a_background_server_is_still_running_when_the_next_call_is_made`
 `verified-by: bravebot_agent::turn::a_background_command_must_be_one_pipeline`
 `verified-by: bravebot_agent::turn::a_background_line_is_refused_for_any_redirection_it_carries`
@@ -1297,13 +1306,13 @@ the job names the driver minted.
 `verified-by: bravebot_agent::turn::asking_about_a_job_that_does_not_exist_says_so`
 `verified-by: bravebot_agent::turn::a_job_output_call_naming_a_delegate_says_its_report_arrives_on_its_own`
 `verified-by: bravebot_core::policy::the_delegates_a_run_started_are_the_numbers_it_minted`
-`verified-by: bravebot_agent::tools::a_look_counts_the_lines_the_job_has_handed_over_across_looks`
-`verified-by: bravebot_agent::tools::a_line_cut_between_two_looks_is_counted_once`
-`verified-by: bravebot_agent::tools::the_sentence_beside_a_look_is_the_same_words_for_every_count`
-`verified-by: bravebot_agent::tools::a_look_with_no_trailing_newline_counts_its_last_line_and_the_next_look_does_not_again`
-`verified-by: bravebot_agent::tools::standard_error_between_looks_does_not_shift_the_next_start`
-`verified-by: bravebot_agent::tools::the_notes_that_start_a_job_say_each_look_is_a_slice`
-`verified-by: bravebot_agent::tools::a_look_recorded_against_a_job_that_is_not_held_is_dropped`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_look_counts_the_lines_the_job_has_handed_over_across_looks`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_line_cut_between_two_looks_is_counted_once`
+`verified-by: bravebot_agent::tools::tests::job_looks::the_sentence_beside_a_look_is_the_same_words_for_every_count`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_look_with_no_trailing_newline_counts_its_last_line_and_the_next_look_does_not_again`
+`verified-by: bravebot_agent::tools::tests::job_looks::standard_error_between_looks_does_not_shift_the_next_start`
+`verified-by: bravebot_agent::tools::tests::job_looks::the_notes_that_start_a_job_say_each_look_is_a_slice`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_look_recorded_against_a_job_that_is_not_held_is_dropped`
 
 <a id="RUN-16"></a>
 ### RUN-16: what a background job printed keeps the label its plan was given
@@ -1496,15 +1505,15 @@ the window.
 `verified-by: bravebot_agent::turn::a_line_typed_during_a_delegates_job_output_wait_does_not_end_it`
 `verified-by: bravebot_agent::exec::what_arrived_on_one_pipe_is_not_reported_as_what_arrived_on_the_other`
 `verified-by: bravebot_agent::exec::a_character_split_across_two_pipe_reads_is_handed_over_whole`
-`verified-by: bravebot_agent::tools::a_job_output_wait_outside_the_bounds_is_refused_rather_than_shortened`
-`verified-by: bravebot_agent::tools::the_longest_wait_follows_the_cache_lifetime_chosen`
-`verified-by: bravebot_agent::tools::the_descriptions_quote_the_wait_in_force_and_its_cache_cost`
-`verified-by: bravebot_agent::tools::job_output_offers_a_bounded_wait_rather_than_only_a_snapshot`
-`verified-by: bravebot_agent::tools::until_exit_is_a_boolean_that_needs_a_wait_and_no_kill_beside_it`
-`verified-by: bravebot_agent::tools::job_output_offers_a_wait_that_output_does_not_end`
+`verified-by: bravebot_agent::tools::tests::job_output_waits::a_job_output_wait_outside_the_bounds_is_refused_rather_than_shortened`
+`verified-by: bravebot_agent::tools::tests::job_output_waits::the_longest_wait_follows_the_cache_lifetime_chosen`
+`verified-by: bravebot_agent::tools::tests::job_output_waits::the_descriptions_quote_the_wait_in_force_and_its_cache_cost`
+`verified-by: bravebot_agent::tools::tests::job_output_waits::job_output_offers_a_bounded_wait_rather_than_only_a_snapshot`
+`verified-by: bravebot_agent::tools::tests::job_output_waits::until_exit_is_a_boolean_that_needs_a_wait_and_no_kill_beside_it`
+`verified-by: bravebot_agent::tools::tests::job_output_waits::job_output_offers_a_wait_that_output_does_not_end`
 `verified-by: bravebot_agent::report::a_look_that_waited_is_described_with_both_the_window_and_the_warning`
 `verified-by: bravebot_agent::report::one_second_is_described_in_the_singular`
-`verified-by: bravebot_agent::tools::job_output_says_its_wait_stays_inside_the_turn`
+`verified-by: bravebot_agent::tools::tests::job_output_waits::job_output_says_its_wait_stays_inside_the_turn`
 `verified-by: bravebot_agent::turn::one_job_output_call_that_waits_is_handed_output_arriving_after_it_was_made`
 `verified-by: bravebot_agent::turn::one_job_output_call_that_waits_for_the_exit_is_handed_all_that_a_chatty_job_printed`
 `verified-by: bravebot_agent::turn::a_look_at_a_job_says_it_is_a_slice_with_its_line_range_and_names_the_earlier_looks`
@@ -1518,26 +1527,41 @@ the window.
 `verified-by: bravebot_agent::report::a_stage_stopped_by_a_signal_is_not_described_as_running_or_as_out_of_time`
 `verified-by: bravebot_agent::turn::a_job_output_call_reports_the_code_a_finished_job_exited_with`
 `verified-by: bravebot_agent::report::a_look_that_waited_says_nothing_is_watching_the_job_now`
-`verified-by: bravebot_agent::tools::job_output_says_its_wait_ends_with_the_turn`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::job_output_says_its_wait_ends_with_the_turn`
 
 <a id="RUN-18"></a>
-### RUN-18: the tool's own description routes a request to watch something to one of two techniques
+### RUN-18: the tool's own description routes a request to watch something to the skill that says which of two techniques
 
 `run`'s description must say that a request to watch something, or to be told when it changes, is
-first a question about **what** is being watched, because a file and a program are watched by
-different means. A file takes no command at all: `read_file` hands back a change token and the
-technique is comparing one look's token with the next's, per
-[read-file.md](read-file.md#READ-7). A program's own output is watched here, with `background: true`
-and then `job_output` with `wait_seconds`, per [RUN-17](#RUN-17). Neither reaches past the turn by
-itself: a background job is killed when the turn ends, and comparing a token needs a later look. So
-the description must say to take the first look now and call `schedule_next` at the end of the turn,
-which has the planner asked again after the wait with the person's line unchanged
-([SCHED-6](schedule-next.md#SCHED-6), [LOOP-14](../loop.md#LOOP-14)); and that where the request is
-to watch something or to be told when it changes, and no further look has been scheduled, the answer
-says so. The sentence opens with that condition, and the description must say that any other request
-gets no sentence about a later look. A turn nothing will ask again is told to say plainly that no
-later look is coming under the same condition, as [READ-6](read-file.md#READ-6) has it for
-`read_file`.
+answered by loading the built-in skill `watching` ([SKILL-22](../skills.md#SKILL-22)) before the
+first look, because a file and a program are watched by different means. The skill's body says the
+rest. It must say that the request is first a question about **what** is being watched. A file takes
+no command at all: `read_file` hands back a change token and the technique is comparing one look's
+token with the next's, per [read-file.md](read-file.md#READ-7). A program's own output is watched
+with `run`, with `background: true` and then `job_output` with `wait_seconds`, per
+[RUN-17](#RUN-17). Neither reaches past the turn by itself: a background job is killed when the turn
+ends, and comparing a token needs a later look. So the body must say to take the first look now,
+and that where the later look comes from depends on the turn, which `read_file`'s description says
+([READ-6](read-file.md#READ-6)): a turn that can arrange one arranges it itself rather than telling
+somebody to, inside a loop the next tick is the next look, a line the person typed while the
+session's own loop, goal or standing watch is live is told which of the three starts the next turn
+and what it looks at, and a turn nothing will ask again says plainly that no later look is coming.
+It names no tool that arranges a look, since the body is the
+same in every turn and `schedule_next` is offered in some turns only. And where the request is to
+watch something or to be told when it changes, and no further look has been scheduled, the answer
+says so. That sentence opens with the condition, and the body must say that any other request gets
+no sentence about a later look.
+
+Where the turn cannot load the skill, because its catalogue does not hold it (a definition's
+`skills:` line left it out), holds a skill of the person's or the project's under that name in its
+place, or its list does not hold `load_skill`, `run`'s description carries the
+paragraph itself in place of the sentence that names the skill, naming `read_file` and `job_output`
+only where the list holds each ([TOOL-6](tool-surface.md#TOOL-6)).
+
+**Why a skill and not the description.** A paragraph in `run`'s description would be sent on
+every request of every turn, and it is read only in a turn asked to watch something. The sentence
+that names the skill is the part a planner needs before its first call, and costs one `load_skill`
+round in the turns that need the rest.
 
 **Why the file branch names no command.** The recipe this clause first shipped was `tail -f`, and it
 was wrong twice over. It is not in the read-proven table, so every watch of a file cost an approval
@@ -1546,15 +1570,24 @@ under it looked untouched. A planner that reached for it anyway wrote its own po
 the command-line grammar refused. The token needs no command, no approval, and no program whose
 output would come back quarantined.
 
-**A turn already inside a loop is the third case, and gets a sentence of its own.** There the next
-look is the next tick, so the description has such a turn report what this tick saw and leave the rest
-to the next one, and arrange nothing. Without that sentence a tick reads the instruction above and
-schedules a second look on top of the one its loop is already taking.
+**A turn already inside a loop is the third case.** There the next look is the next tick, so such a
+turn reports what this tick saw and leaves the rest to the next one, and arranges nothing. Without
+that a tick schedules a second look on top of the one its loop is already taking. The skill's body
+says so, and `read_file`'s description says it to a turn that is a tick ([READ-6](read-file.md#READ-6)).
 
-**The window, never a time of day.** The description must have the answer name the window it watched,
+**A line the person typed under the session's own loop, goal or watch is a fourth case.** The
+session drops the wait such a turn would ask for, so it is offered no `schedule_next`, but the live
+loop, goal or watch does start another turn. `read_file`'s description says which one, says that this turn
+does not set the wait, and does not say that nothing will ask again. Under a loop or a watch it has
+the turn take this look and not wait in the foreground for the look the loop or the watch takes.
+A turn told that nothing will ask again tells the person no later look is coming while the
+session's loop is about to take one, and waits in the foreground in place of that look.
+
+**The window, never a time of day.** The body must have the answer name the window it watched,
 or the looks it compared, rather than date either, and must say why: the planner has no clock. It is told today's date and told not
 to ask a program for the time, so an instruction to say when it looked is an invitation to invent an
-hour, which is worse than the sample it was reporting.
+hour, which is worse than the sample it was reporting. The minutes a delegate's notice gives
+([DELEGATE-9](../delegation.md#DELEGATE-9)) are durations and not a time of day, so they do not change this.
 
 **Why a clause about wording.** A tool's description is the only instruction the planner reliably
 reads, so wording that changes behaviour is behaviour; [command-line.md](command-line.md) states that
@@ -1579,9 +1612,14 @@ file changed, a session replied that a loop would be needed and made no tool cal
 worse answer than the single read this pair of clauses set out to correct, because the person was left
 without even the file. Hence the first look happens in the turn that was asked.
 
-`verified-by: bravebot_agent::tools::the_run_description_routes_a_watch_request_to_one_of_the_two_techniques`
-`verified-by: bravebot_agent::tools::no_further_look_is_reported_only_for_a_request_to_watch_or_be_told_of_a_change`
-`verified-by: bravebot_agent::tools::a_turn_nothing_asks_again_announces_no_later_look_only_for_a_watch_request`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_routes_a_watch_request_to_one_of_the_two_techniques`
+`verified-by: bravebot_agent::skills::the_watching_skill_is_listed_and_carries_the_two_techniques`
+`verified-by: bravebot_agent::deferred_tools::the_first_request_routes_a_watch_request_to_a_skill_it_lists`
+`verified-by: bravebot_agent::deferred_tools::a_skill_of_the_persons_own_named_watching_does_not_take_the_route`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_run_description_on_watching_names_only_the_tools_the_list_holds`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::no_further_look_is_reported_only_for_a_request_to_watch_or_be_told_of_a_change`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::a_turn_nothing_asks_again_announces_no_later_look_only_for_a_watch_request`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::what_a_watch_request_is_told_about_the_next_look_matches_what_this_turn_can_arrange`
 
 <a id="RUN-19"></a>
 ### RUN-19: a prompt may record its answer past the session, and it stops only the asking
@@ -1873,8 +1911,8 @@ differ every time is not helped at all, which
 
 Neither `a` nor `r` covers more than one argument list, and no key derives a wider grant from the
 lines a person has already answered. One answer is the exception, and only for a line a table in the
-source lists: `s`, which records the scope the line is in, a named group of lines each with a single
-number left free.
+source lists: `s`, which records the scope the line is in, a named group of lines each with its
+number and the options its entry lists left free.
 
 **Why.** Bounding a family means knowing which argument positions carry a value and which name
 something to run, and nothing available at a prompt can tell those apart. A wrapper puts what runs
@@ -1902,25 +1940,76 @@ about a program, and nothing here can make it. Where the line repeats, nothing i
 and [RUN-19](#RUN-19)'s key is the whole of the answer. The lines that vary are the only ones left,
 and they are the person's because only the person can decide them.
 
-**The one exception: a table of scopes, each a group of sub-commands with a typed slot.** The reason
-above is that nothing at a prompt can tell a value from a program, and it stops holding for a program
-whose argument positions somebody has audited ahead of time. The table is written by hand, one entry
-at a time, never built from the lines a person answered or from anything a program printed, and it is
-a proof in the sense of [command-line.md](command-line.md) rather than something a keypress mints. An
-entry names a program, two words after it, and the position of one slot. The first slot type is a
-decimal integer. A scope is a named group of entries, and the sentences the prompt puts to the person
-for it are written with it. The first scope reads pull requests and issues, and its entries are `gh pr view`, `gh pr diff`, `gh pr checks` and `gh issue view`, each as
-`gh <word> <word> <number> --repo OWNER/REPO`, with the repository the one the line on the screen named.
+**The one exception: a table of scopes, each a group of lines of one shape.** The reason above is
+that nothing at a prompt can tell a value from a program, and it stops holding for a program whose
+argument positions somebody has audited ahead of time. The table is written by hand, one entry at a
+time, never built from the lines a person answered or from anything a program printed, and it is a
+proof in the sense of [command-line.md](command-line.md) rather than something a keypress mints. An
+entry is a program, a fixed list of arguments, and a list of options. Each argument is a word that
+must be equal, a decimal integer, the number of a run, or a decimal integer written between two fixed
+texts inside one argument. Each option is a flag spelled in full and what follows it: nothing, the
+repository, a decimal integer, the number of a run, a list of field names, one of a few fixed
+words, or a name the planner writes. A scope is a named group of entries bound to one repository, and the sentences the prompt puts
+to the person for it are written with it. There are three, all for `gh`, and the repository is the one
+the line on the screen named:
 
-A line is in a scope only when its arguments are exactly that shape for one of the scope's entries:
-the two words, an argument made of decimal digits alone, `--repo`, and an `OWNER/REPO` made of
-letters, digits, `-`, `_` and `.`, neither part empty or starting with `-` or `.`. Nothing else is
-listed. A flag the entry does not name (`--web`, `--json`, `--watch`), the short or `=` spelling of
-`--repo`, a host in the repository, a missing `--repo`, a second number, an environment assignment, a
-redirection, and any pipeline, join or group make the line one the table does not list, and it is
-asked about and recorded exactly as RUN-19 says. Each of the four sub-commands was checked against
-`gh`'s own option list: with the repository fixed and no other flag present, the number selects which
-object is read, and the command reads it. A line gets the same scope whichever entry it matched.
+| Scope | Entries, and the options each takes |
+|---|---|
+| read pull requests and issues | `gh pr view` and `gh issue view`, each with a number, taking `--json` and `--comments`; `gh pr diff` with a number; `gh pr checks` with a number, taking `--json`; `gh pr list`, taking `--json`, `--limit`, a `--state` of `open`, `closed`, `merged` or `all`, and a `--label` and an `--author` name; `gh issue list`, taking `--json`, `--limit`, a `--state` of `open`, `closed` or `all`, and a `--label` and an `--author` name; `gh pr status`, taking `--json`; `gh api` with one of `repos/OWNER/REPO/pulls/<n>`, `.../pulls/<n>/files`, `.../pulls/<n>/comments`, `.../pulls/<n>/reviews`, `.../issues/<n>` and `.../issues/<n>/comments`; and `gh api graphql -f <the review threads query> -f url=https://github.com/OWNER/REPO/pull/<n>` |
+| read runs and releases | `gh run list`, taking `--json`, `--limit`, a `--branch` name and a `--status` of one of the fifteen words `gh` 2.98 lists; `gh release list` and `gh label list`, each taking `--json` and `--limit`; `gh run view` with the number of a run, taking `--json`, `--log-failed` and `--job` with the number of a job |
+| close and reopen pull requests and issues | `gh pr close`, `gh pr reopen`, `gh issue close` and `gh issue reopen`, each with a number |
+
+Every entry but a `gh api` one takes `--repo OWNER/REPO` and has to carry it. A `gh api` entry names
+its repository as the literal `repos/OWNER/REPO/` its endpoint begins with, or as the address of the
+pull request its query reads. `{owner}`, `{repo}` and `{branch}` are not a repository: `gh` fills them
+by reading the checkout's git configuration, which is content nobody vouched for, so a line holding
+one is in no scope. A `gh api` entry takes no option, so a line with `-X`, `-F`, `--input` or any
+other option is in no scope. Every `gh api` entry with an endpoint is a `GET`.
+
+The review threads query is one fixed text, written in the table and matched character for
+character: the review threads of a pull request, each with whether it is resolved or outdated, its
+file and line, and its comments' ids, authors and text. It names no mutation and no subscription. It
+is sent with `-f`, which sends text as text, and its one variable is the address of a pull request on
+the scope's repository, spelled `https://github.com/OWNER/REPO/pull/<n>` and nothing else. `-f` makes
+the request a `POST`, which is how GitHub takes any query, and the query reads. The query comes
+first and the address second, in that order and nothing after them, so no second `-f` can add a
+variable or a second query.
+
+A line is in a scope only when its arguments are one entry's: first the entry's arguments, in the
+entry's order, then nothing but the entry's options, in any order, each at most once, with `--repo`
+among them where the entry carries it. Each word is equal, each number is decimal digits alone and
+small enough to be the number of a pull request or an issue, each number of a run or a job is
+decimal digits alone and fits in 64 bits, each list of field names is letters joined by commas with
+no comma first, last or doubled, each fixed word is one of the entry's, and the repository is spelled
+as below and is the same wherever the line names it. An `OWNER/REPO` is made of letters, digits, `-`,
+`_` and `.`, neither part empty or starting with `-` or `.`. A number inside an endpoint is the text
+between the entry's two fixed texts, so `pulls/1/2/comments`, `pulls/x/comments`,
+`pulls/1/comments?per_page=100` and a leading `/` are in no scope. An option an entry does not list
+(`--web`, `--jq`, `--template`, `--log`, `--watch`, `--paginate`, `--delete-branch`, `--comment`,
+`--reason`), the short or `=` spelling of any option (`-R`, `-L`, `-q`, `--json=number`), an option
+given twice, an option with no value or a value of another kind, a host in the repository, a missing
+repository, a second number, an environment assignment, a redirection, and any pipeline, join or
+group make the line one the table does not list, and it is asked about and recorded exactly as
+RUN-19 says. Each entry and each option was checked against the option list of `gh` 2.98: a read
+entry reads the object its number selects, or lists the objects of its kind, and writes nothing;
+`--json` names the fields `gh` prints and `--limit` and `--state` the objects it lists; a close or
+reopen entry changes that one object's state and writes no text. `--jq` and `--template` are in no
+scope because each evaluates an expression the planner writes, and `gh`'s expressions read the
+environment, so the output of a line carrying one can hold a credential from it. `--search` is in
+no scope because `gh` sends its text inside a group it closes with `)`, and a `)` in the text ends
+that group early, so `x ) OR ( repo:other/repo` reads another repository's objects.
+
+A name is ASCII letters, digits, `-`, `_`, `.` and `/`, at most 100 of them, not starting with `-`.
+`gh` puts a `--label` or an `--author` name inside quotation marks in a search it ties to the
+repository, and sends a `--branch` name as one parameter of a request for the repository's runs. No
+character a name may hold closes a quotation mark or a group, or starts a qualifier, so a name
+reaches no other repository. A name is still the planner's own words sent to GitHub, so a line that
+gives one is covered only while the planner's context holds nothing private, as a search's query is
+([WEBSEARCH-2](web-search.md#WEBSEARCH-2)) and a host kept for fetching is
+([FETCH-3](fetch-url.md#FETCH-3)). Once the context is private the line is asked about whatever the
+record holds. A line of the same scope that gives no name is covered in either context. Commenting,
+reviewing, editing, creating, merging, deleting and approving are in no scope, so each is asked about
+every time. A line gets the same scope whichever entry of it the line matched.
 
 `s` is offered next to `r` only for such a line. It is labelled and described in words, with no
 argument list, no slot and no rule syntax on the screen:
@@ -1929,35 +2018,43 @@ argument list, no slot and no rule syntax on the screen:
   y run it    a always this session    r remember it    s read pull requests and issues in brave/bravebot    n don't    ctrl-c stop the turn
 ```
 
-Under the keys' explanations the prompt names the scope, `Read pull requests and issues in
-brave/bravebot`, and says what it covers (viewing a pull request or an issue and reading a pull
-request's diff and checks, each with any number) and what stays fixed (another repository, another
-flag, and anything that writes are still asked about). It says the answer is saved as one entry in
+Under the keys' explanations the prompt names the scope, such as `Read pull requests and issues in
+brave/bravebot`, and says in words what it covers and what stays fixed. For the read scopes: viewing
+and listing what the table names, with any number and the options it lists in any order; and another
+repository, any other option and anything that writes are still asked about. For the close and reopen scope: closing and reopening a
+pull request or an issue, with any number; and commenting, reviewing, editing, merging, another
+repository and any other option are still asked about. It says the answer is saved as one entry in
 the same file as `r`'s, and that deleting that line takes all of it back.
 
 Answering `s` approves this run and saves the scope as one entry in the record RUN-19 describes. The
 entry holds the scope's name, the repository, and the ordinary lines the scope expands to: one for each
-entry of the group, with the number free, the repository literal and the binary the line on the screen
+entry of the group, with its slots free, the repository literal and the binary the line on the screen
 resolved to. What covers a later line is those lines and not the name, so a table that gains an entry
 in a later build widens no answer already given, and a person who wants to read or edit the lines can.
-A later line is covered when it is one of them: every field but the number is equal, including the
-binary and the path that started it, and that argument is nothing but decimal digits.
-`gh pr view 1082 --repo other/repo` is asked about after a record made for `brave/bravebot`, and so are
-`gh pr view abc`, `gh pr view 1082 --web`, `gh pr merge 1082 --repo brave/bravebot` and `gh issue list
---repo brave/bravebot`. A prompt for a program the table does not list is unchanged: no key, no row, no
+A later line is covered when it is one of them: every field but a slot is equal, including the binary
+and the path that started it, each slot holds what its type admits, and what follows its arguments is
+the line's options, each at most once, in any order, with every one it has to carry. An entry `r`
+records holds no options, so it covers its own arguments and nothing after them. `gh pr view 1082
+--repo other/repo` is asked about after a record made for `brave/bravebot`, and so are `gh pr view
+abc`, `gh pr view 1082 --web`, `gh pr view 1082 --json body --jq .body`, `gh pr merge 1082 --repo
+brave/bravebot` and `gh api repos/{owner}/{repo}/pulls/1082`. A prompt for a program the table does not list is unchanged: no key, no row, no
 sentence. `/status` lists the entry as one item, named in the same words, and not as its lines.
 
-An entry is held as a list of arguments, each a literal or a slot, and is written with a slot as an
-object where a literal is a string. A build that knows no slots fails to read such an entry as a list
+An entry is held as a list of arguments, each a literal or a slot, and a list of options, and is
+written with a slot as an object where a literal is a string. The options are written beside the
+arguments only where there are any, so a line `r` records is written as an earlier build wrote it, and
+a build that does not know the field refuses an entry holding it. A build that knows no slots fails to read such an entry as a list
 of strings and skips it, and a build that finds a slot kind it does not know does the same, so an entry
 this build cannot read covers nothing, as RUN-19 already says of every entry it cannot read. A scope is
 written as one entry of its own, with its lines inside it. A build that does not know scope entries, or
 that finds a group name it does not know, skips it, and so does a build that cannot read one of its
 lines: the other lines of that scope cover nothing either, since a scope covering some of what the
 person answered for would be read back as the whole of it. The same holds for an entry with no lines
-and for one holding a line that is not a sub-command of its group, with the number free, on its
+and for one holding a line that is not an entry of its group, with its slots free, on its
 repository: the name the report gives is always what the lines cover. A group saved when the table
-held fewer sub-commands is read as it was saved. A line an earlier build recorded with a
+held fewer sub-commands is read as it was saved, and so is a group saved before entries had options,
+whose lines hold `--repo` and the repository as their last two arguments: it covers the lines it
+covered when it was answered for, and not those lines with an option added. A line an earlier build recorded with a
 slot is still read, and is listed as the line it is. The refusals RUN-19 makes are made again for `s`,
 where the prompt is drawn and where a keypress is acted on: a line that writes, reads a redirected
 file, runs outside the workspace root or carries an assignment cannot be recorded by either key. The
@@ -1965,12 +2062,12 @@ table is consulted again at that second place, so a front end that sends `s` for
 not list records nothing, and one that sends both keys records the exact line.
 
 What `s` grants is the asking only, as `r` does. A covered line's output keeps the label RUN-4 gives
-it. What it adds to `r` is lines nobody read: other numbers of the same sub-command and the other
-sub-commands of the scope, on the same repository. The repository is read from the argument list the
-planner wrote, which is the planner's own and public, so nothing a program printed decides what is
-covered. Slots other than a decimal integer, a sub-command that writes, a second repository for the
-same entry, another scope, and an entry for a program the table does not list are each a change to the
-table and to this clause, and a scope for any repository is not offered.
+it. What it adds to `r` is lines nobody read: other values of the same slots, the other entries of the
+scope, on the same repository. The repository is read from the argument list the planner wrote, which is the planner's
+own and public, so nothing a program printed decides what is covered. A slot type, an entry or an
+option the table does not list, a second repository for the same entry, another scope, and an entry
+for a program the table does not list are each a change to the table and to this clause, and a scope
+for any repository is not offered.
 
 **What the prompt says instead.** Where the line being asked about is one whose arguments will differ
 next time, the prompt says that a pattern is written in a settings file rather than answered at a
@@ -2050,9 +2147,23 @@ the alternative of withholding it from the case it exists for.
 `verified-by: bravebot_core::remembered::the_slot_admits_a_decimal_integer_and_no_other_argument`
 `verified-by: bravebot_core::remembered::an_exact_entry_for_a_listed_line_does_not_free_its_number`
 `verified-by: bravebot_core::remembered::a_line_the_table_does_not_list_is_in_no_scope`
+`verified-by: bravebot_core::remembered::an_option_or_a_query_the_table_does_not_list_is_in_no_scope`
 `verified-by: bravebot_core::remembered::a_scope_is_bound_to_the_binary_it_was_recorded_for`
 `verified-by: bravebot_core::remembered::a_scope_is_one_answer_however_many_lines_it_holds`
 `verified-by: bravebot_core::remembered::a_scope_draws_each_line_with_its_number_free`
+`verified-by: bravebot_core::remembered::each_group_is_offered_from_its_lines_and_covers_only_them`
+`verified-by: bravebot_core::remembered::a_number_inside_an_endpoint_admits_digits_and_nothing_else`
+`verified-by: bravebot_core::remembered::a_read_back_endpoint_must_be_the_tables_on_the_scopes_repository`
+`verified-by: bravebot_core::remembered::a_listed_option_is_covered_in_any_order_and_with_any_value_of_its_kind`
+`verified-by: bravebot_core::remembered::a_listed_line_is_offered_its_scope_whatever_order_its_options_are_in`
+`verified-by: bravebot_core::remembered::a_run_is_viewed_by_its_number_with_the_options_its_entry_lists`
+`verified-by: bravebot_core::remembered::the_review_threads_query_is_its_fixed_text_with_an_address_on_the_repository`
+`verified-by: bravebot_core::remembered::a_scope_recorded_before_options_existed_reads_back_as_it_was_answered`
+`verified-by: bravebot_core::remembered::a_read_back_option_must_be_the_tables_on_the_scopes_repository`
+`verified-by: bravebot_core::remembered::a_name_is_letters_digits_and_a_few_marks_and_nothing_a_query_reads_as_syntax`
+`verified-by: bravebot_core::remembered::a_line_that_takes_a_name_is_covered_only_while_the_context_is_public`
+`verified-by: bravebot_core::policy::a_scope_line_that_names_a_label_is_answered_only_while_the_context_is_public`
+`verified-by: bravebot_agent::remembered::a_scopes_options_are_written_and_read_back_and_an_earlier_record_still_reads`
 `verified-by: bravebot_core::policy::a_scope_remembered_past_the_session_is_not_asked_about_for_another_number`
 `verified-by: bravebot_agent::remembered::a_scope_is_read_back_covering_the_group_with_any_number`
 `verified-by: bravebot_agent::remembered::deleting_the_one_line_of_a_scope_takes_the_whole_group_back`
@@ -2135,7 +2246,7 @@ states and from nothing the output holds: a size at or below the cap, or none st
 `verified-by: bravebot_config::settings::a_settings_file_names_what_a_commands_output_may_spend`
 `verified-by: bravebot_config::settings::a_cap_of_zero_or_of_nonsense_leaves_the_built_in_one`
 `verified-by: bravebot_config::settings::the_nearest_layer_that_named_an_output_cap_wins`
-`verified-by: bravebot_agent::tools::output_is_cut_to_the_cap_it_was_given`
+`verified-by: bravebot_agent::tools::tests::output_caps::output_is_cut_to_the_cap_it_was_given`
 `verified-by: bravebot_agent::turn::a_configured_output_cap_is_what_a_run_is_cut_to`
 `verified-by: bravebot_agent::turn::a_delegate_runs_under_the_output_cap_of_the_turn_that_spawned_it`
 `verified-by: bravebot_agent::turn::output_too_long_for_its_result_is_read_page_by_page_with_nobody_asked`
@@ -2300,7 +2411,7 @@ decide it.
 `fetch_url` and a server's tool take the same argument and release by `vet_content`'s path
 ([VET-6](vet-content.md#VET-6)).
 
-`verified-by: bravebot_agent::tools::run_takes_one_command_line_and_nothing_else`
+`verified-by: bravebot_agent::tools::tests::run_arguments::run_takes_one_command_line_and_nothing_else`
 `verified-by: bravebot_agent::turn::an_unscreened_unattended_run_that_asks_to_read_is_handed_its_output_in_the_same_result`
 `verified-by: bravebot_agent::turn::a_job_look_that_asks_to_read_is_handed_its_output_where_nobody_is_asked`
 `verified-by: bravebot_agent::turn::a_job_look_that_asks_to_read_what_printed_nothing_makes_no_check`
@@ -2318,7 +2429,7 @@ decide it.
 `verified-by: bravebot_agent::turn::a_stop_during_the_check_on_an_ended_jobs_account_ends_the_turn_stopped`
 `verified-by: bravebot_agent::turn::a_look_after_a_released_account_of_an_ended_job_lists_its_reference`
 `verified-by: bravebot_agent::turn::a_checks_tokens_do_not_warn_a_delegate_whose_run_read_its_own_output`
-`verified-by: bravebot_agent::tools::the_job_output_read_argument_names_read_output_only_where_the_list_holds_it`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_job_output_read_argument_names_read_output_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::turn::a_stop_during_the_check_on_a_run_that_asks_to_read_ends_the_turn_stopped`
 `verified-by: bravebot_agent::turn::an_unscreened_unattended_run_that_does_not_ask_to_read_hands_back_a_reference_and_says_how_to`
 `verified-by: bravebot_agent::turn::a_run_that_asks_to_read_where_a_check_finds_nothing_is_handed_its_output_in_the_same_result`
@@ -2409,8 +2520,8 @@ stop being theirs because the work moved ([DELEGATE-1](../delegation.md)).
 `verified-by: bravebot_agent::exec::a_file_naming_both_holds_the_default_to_the_ceiling_it_named`
 `verified-by: bravebot_agent::exec::a_call_is_held_to_the_ceiling_in_force`
 `verified-by: bravebot_agent::exec::a_ceiling_too_large_to_count_in_seconds_does_not_collapse_every_deadline`
-`verified-by: bravebot_agent::tools::a_configured_deadline_is_what_a_call_runs_under`
-`verified-by: bravebot_agent::tools::the_run_tool_quotes_the_deadlines_in_force`
+`verified-by: bravebot_agent::tools::tests::run_arguments::a_configured_deadline_is_what_a_call_runs_under`
+`verified-by: bravebot_agent::tools::tests::run_arguments::the_run_tool_quotes_the_deadlines_in_force`
 `verified-by: bravebot_agent::turn::a_configured_deadline_is_what_a_run_that_names_none_is_stopped_at`
 `verified-by: bravebot_agent::turn::the_planner_is_told_the_deadlines_the_settings_named`
 `verified-by: bravebot_agent::turn::a_delegate_runs_under_the_deadlines_of_the_turn_that_spawned_it`
@@ -2516,11 +2627,11 @@ whenever it guessed wrong.
 `verified-by: bravebot_agent::tools::tests::arguments::a_foreground_line_with_a_redirection_in_a_substitution_is_not_offered_to_be_moved`
 `verified-by: bravebot_core::cancel::a_handoff_requested_on_one_thread_is_seen_on_another`
 `verified-by: bravebot_core::policy::moving_a_command_to_the_background_is_recorded_in_the_audit_trail`
-`verified-by: bravebot_tui::state::a_press_moves_the_turns_command_once`
-`verified-by: bravebot_tui::state::a_press_after_a_command_ends_does_not_reach_the_next_one`
-`verified-by: bravebot_tui::state::a_turn_ending_takes_the_offer_with_it`
-`verified-by: bravebot_tui::state::a_delegate_offers_nothing_to_move`
-`verified-by: bravebot_tui::state::a_delegates_call_ending_leaves_the_turns_command_movable`
+`verified-by: bravebot_tui::state::tests::a_press_moves_the_turns_command_once`
+`verified-by: bravebot_tui::state::tests::a_press_after_a_command_ends_does_not_reach_the_next_one`
+`verified-by: bravebot_tui::state::tests::a_turn_ending_takes_the_offer_with_it`
+`verified-by: bravebot_tui::state::tests::a_delegate_offers_nothing_to_move`
+`verified-by: bravebot_tui::state::tests::a_delegates_call_ending_leaves_the_turns_command_movable`
 
 <a id="RUN-26"></a>
 ### RUN-26: the person is told when a job starts, how it ended, and when the turn stops it
@@ -2562,15 +2673,15 @@ with nothing going.
 `verified-by: bravebot_agent::turn::a_look_that_stops_a_job_is_its_finish_under_its_name`
 `verified-by: bravebot_agent::turn::a_turn_ending_with_a_job_running_says_so_before_it_stops_it`
 `verified-by: bravebot_agent::turn::every_finish_found_between_rounds_is_reported_before_the_first_is_handed_over`
-`verified-by: bravebot_agent::tools::a_job_that_exited_by_itself_is_reported_by_its_codes_at_the_turns_end`
-`verified-by: bravebot_agent::tools::the_turns_end_does_not_wait_for_a_jobs_pipes_to_drain`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_job_that_exited_by_itself_is_reported_by_its_codes_at_the_turns_end`
+`verified-by: bravebot_agent::tools::tests::job_looks::the_turns_end_does_not_wait_for_a_jobs_pipes_to_drain`
 `verified-by: bravebot_agent::shared::a_delegates_job_is_reported_as_its_own`
 `verified-by: bravebot_tui::remote_confirm::a_job_event_travels_without_an_answer`
 `verified-by: bravebot_tui::status::the_report_lists_every_job_and_how_it_came_to_run_in_the_background`
 `verified-by: bravebot_tui::status::the_report_says_which_delegate_a_job_belongs_to`
 `verified-by: bravebot_tui::status::a_session_with_no_job_says_nothing_about_jobs`
 `verified-by: bravebot_tui::status::a_job_line_keeps_its_spacing_and_is_cut_by_the_columns_it_takes`
-`verified-by: bravebot_tui::state::a_job_printing_status_shaped_lines_changes_no_row_mark_or_count`
+`verified-by: bravebot_tui::state::tests::a_job_printing_status_shaped_lines_changes_no_row_mark_or_count`
 
 <a id="RUN-27"></a>
 ### RUN-27: a person may stop one job, and the planner is told it was the person
@@ -2635,8 +2746,8 @@ the wrong target, could only stop the whole turn and lose the rest of its work.
 `verified-by: bravebot_core::cancel::a_job_stop_reaches_the_turn_and_no_other_job`
 `verified-by: bravebot_core::policy::stopping_a_background_job_is_recorded_in_the_audit_trail`
 `verified-by: bravebot_agent::exec::a_wait_for_more_comes_back_when_the_person_asks_to_stop_any_job_of_the_turn`
-`verified-by: bravebot_agent::tools::a_stop_no_round_read_is_reported_at_the_turns_end_as_the_persons`
-`verified-by: bravebot_agent::tools::a_job_that_exited_before_its_stop_was_read_is_reported_by_its_exit`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_stop_no_round_read_is_reported_at_the_turns_end_as_the_persons`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_job_that_exited_before_its_stop_was_read_is_reported_by_its_exit`
 `verified-by: bravebot_agent::turn::a_job_the_person_stops_is_killed_at_the_next_round_and_the_planner_told_why`
 `verified-by: bravebot_agent::report::a_stop_says_it_can_leave_files_behind_and_a_run_still_going_does_not`
 `verified-by: bravebot_agent::turn::a_look_at_a_job_the_person_stopped_stops_it_and_says_who_did`
@@ -2645,16 +2756,16 @@ the wrong target, could only stop the whole turn and lose the rest of its work.
 `verified-by: bravebot_tui::jobs_command::stop_and_a_name_stops_the_turns_own_job`
 `verified-by: bravebot_tui::jobs_command::a_delegates_number_after_the_name_stops_that_delegates_job`
 `verified-by: bravebot_tui::jobs_command::anything_else_is_answered_by_saying_what_the_command_takes`
-`verified-by: bravebot_tui::state::jobs_lists_each_job_by_the_name_a_stop_takes_and_where_it_is`
-`verified-by: bravebot_tui::state::a_stop_sets_the_jobs_token_and_the_row_waits_for_the_driver`
-`verified-by: bravebot_tui::state::a_stop_reaches_the_job_of_the_delegate_it_names_and_no_other`
-`verified-by: bravebot_tui::state::a_stop_of_a_job_that_is_not_running_says_so_and_sets_nothing`
-`verified-by: bravebot_tui::app::jobs_stop_typed_mid_turn_sets_the_token_of_the_job_it_names`
+`verified-by: bravebot_tui::state::tests::jobs_lists_each_job_by_the_name_a_stop_takes_and_where_it_is`
+`verified-by: bravebot_tui::state::tests::a_stop_sets_the_jobs_token_and_the_row_waits_for_the_driver`
+`verified-by: bravebot_tui::state::tests::a_stop_reaches_the_job_of_the_delegate_it_names_and_no_other`
+`verified-by: bravebot_tui::state::tests::a_stop_of_a_job_that_is_not_running_says_so_and_sets_nothing`
+`verified-by: bravebot_tui::app::tests::remainder::jobs_stop_typed_mid_turn_sets_the_token_of_the_job_it_names`
 `verified-by: bravebot_agent::turn::a_stop_asked_for_between_turns_ends_the_job_and_the_next_turn_says_who_stopped_it`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_between_turns_ends_the_program_and_the_row`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_during_a_turn_leaves_the_stop_to_the_turn`
 `verified-by: bravebot_tui::kept_jobs_tests::a_stop_pending_when_the_turn_ends_is_carried_out_then`
-`verified-by: bravebot_tui::state::a_second_stop_with_no_turn_in_flight_is_not_refused`
+`verified-by: bravebot_tui::state::tests::a_second_stop_with_no_turn_in_flight_is_not_refused`
 
 <a id="RUN-28"></a>
 ### RUN-28: an entry in a person's list may be a pattern over variable names
@@ -2733,7 +2844,7 @@ a processor is for, so that sentence says that a summary or other text made from
 processor's to write. A program cannot summarise an output. It can only cut the output's own
 sentences into the body.
 
-`verified-by: bravebot_agent::tools::the_run_description_points_text_made_from_an_output_at_the_processor`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_points_text_made_from_an_output_at_the_processor`
 `verified-by: bravebot_agent::turn::a_summary_of_a_fetched_page_reaches_the_sending_program_on_its_standard_input`
 
 <a id="RUN-30"></a>
@@ -2780,7 +2891,7 @@ on ([TOOL-6](tool-surface.md#TOOL-6)). They tell the planner what to try. A test
 the request carries them and that a planner which follows them asks the person nothing, and cannot
 show that a model follows them.
 
-`verified-by: bravebot_agent::tools::the_run_description_says_to_probe_a_browsers_debugging_port_before_asking_about_quitting_it`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_says_to_probe_a_browsers_debugging_port_before_asking_about_quitting_it`
 `verified-by: bravebot_agent::turn::a_planner_that_follows_the_run_description_probes_the_debugging_port_and_makes_no_ask_user_call`
 
 ## Open questions

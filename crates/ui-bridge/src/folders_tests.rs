@@ -344,14 +344,134 @@ fn adding_and_closing_a_folder_save_the_record() {
 
     add(&mut bridge, &handle, beside.path()).unwrap();
     let loaded = bravebot_session::sessions::load(&root, &id).unwrap();
-    assert_eq!(
-        loaded.restorable_directories(),
-        [canonical.display().to_string()]
-    );
+    let names: Vec<&str> = loaded
+        .restorable_directories()
+        .iter()
+        .map(|recorded| recorded.name)
+        .collect();
+    assert_eq!(names, [canonical.display().to_string()]);
+    assert!(loaded.restorable_directories()[0].leads_there());
 
     close(&mut bridge, &handle, beside.path()).unwrap();
     let loaded = bravebot_session::sessions::load(&root, &id).unwrap();
     assert!(loaded.restorable_directories().is_empty());
+}
+
+/// SANDBOX-18, TRUST-9: a folder whose name now leads to another directory than the one the record
+/// holds is dropped by a resume and is neither opened in the turn's workspace nor counted as a
+/// directory a stage may write. The regression it rejects: a resume that keeps every recorded
+/// name, or a reopen that adds the writable root whether or not the workspace opened the folder.
+#[cfg(unix)]
+#[test]
+fn a_resumed_folder_whose_name_was_relinked_is_neither_opened_nor_writable() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let directory = test_profile::project("folders-relinked");
+    std::fs::create_dir_all(&directory).unwrap();
+    let root = directory.canonicalize().unwrap();
+    let beside = tempfile::tempdir().unwrap();
+    let canonical = beside.path().canonicalize().unwrap();
+    let mut state = State::fresh(trusted::trusting_the_workspace(&root));
+    state.first_prompt = Some("work".into());
+    state
+        .directories
+        .push(bravebot_agent::ScratchDirectory::observed(canonical.clone()).unwrap());
+    save(
+        &root,
+        &mut state,
+        0,
+        &bravebot_session::audit::Trail::default(),
+    );
+    let id = state.handle.as_ref().unwrap().id().to_string();
+    drop(state);
+    let mut record = bravebot_session::sessions::load(&root, &id).unwrap();
+    assert!(
+        record.restorable_directories()[0].leads_there(),
+        "the fixture record does not lead to the folder before it is relinked"
+    );
+    // The name now leads to a directory other than the one the record holds.
+    record.directory_identities[0].inode ^= 1;
+
+    let resumed = State::resumed(&root, &record, TrustStore::new(&root)).unwrap();
+    let mut workspace = turn_workspace(root.clone(), &Settings::default(), false).unwrap();
+    open_session_directories(&mut workspace, &resumed.directories);
+
+    assert!(
+        resumed.directories.is_empty(),
+        "a resume kept a folder whose name leads to another directory: {:?}",
+        resumed.directory_paths()
+    );
+    assert!(
+        !workspace.added_directories().contains(&canonical),
+        "the relinked folder was opened in the turn's workspace"
+    );
+    assert!(
+        !bravebot_config::added_writable_directories().contains(&canonical),
+        "the relinked folder was counted as a directory a stage may write"
+    );
+}
+
+/// SANDBOX-18: the identity a save writes for a folder is the one it had when the window opened
+/// or restored it, not the one its name leads to at the save. A folder replaced by another
+/// directory while the window is open is recorded as the original, so a later resume refuses the
+/// replacement. The regression it rejects: a save that reads the identity from the name.
+#[cfg(unix)]
+#[test]
+fn a_save_records_the_identity_the_folder_had_when_it_was_opened_not_the_replacement() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let directory = test_profile::project("folders-replaced");
+    std::fs::create_dir_all(&directory).unwrap();
+    let root = directory.canonicalize().unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let parent_path = parent.path().canonicalize().unwrap();
+    let folder = parent_path.join("folder");
+    let replacement = parent_path.join("replacement");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::create_dir(&replacement).unwrap();
+    let original = bravebot_agent::ScratchDirectory::observed(folder.clone()).unwrap();
+    let mut state = State::fresh(trusted::trusting_the_workspace(&root));
+    state.first_prompt = Some("work".into());
+    state.directories.push(original.clone());
+    save(
+        &root,
+        &mut state,
+        0,
+        &bravebot_session::audit::Trail::default(),
+    );
+    let id = state.handle.as_ref().unwrap().id().to_string();
+
+    // The name now leads to a directory made while the first still existed, so the two differ.
+    std::fs::rename(&folder, parent_path.join("moved-away")).unwrap();
+    std::fs::rename(&replacement, &folder).unwrap();
+    assert_ne!(
+        bravebot_agent::ScratchDirectory::observed(folder.clone())
+            .unwrap()
+            .identity(),
+        original.identity(),
+        "the fixture did not replace the folder with another directory"
+    );
+    save(
+        &root,
+        &mut state,
+        1,
+        &bravebot_session::audit::Trail::default(),
+    );
+
+    let loaded = bravebot_session::sessions::load(&root, &id).unwrap();
+    let recorded = loaded.restorable_directories();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(
+        recorded[0].identity,
+        original.identity(),
+        "a save recorded the identity of the directory the name leads to now"
+    );
+    assert!(
+        !recorded[0].leads_there(),
+        "a resume would accept the replacement as the folder"
+    );
 }
 
 /// An undo after an add puts back a file the turn wrote in the added folder. The regression it

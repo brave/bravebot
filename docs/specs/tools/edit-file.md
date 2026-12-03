@@ -27,9 +27,12 @@ person approves a diff of a few lines.
 It refuses when the passage is missing, when it occurs more than once without `replace_all`, and
 when the file changed since it was read. The file has changed when its bytes differ from the ones
 read, and also when its stamp (revision and number of `run` lines started) is no longer the one
-taken with that read, so an edit answered after a `run` line started while the person was asked
-writes nothing, even where the line left the bytes as they were
-([TRUST-4](../trust-map.md#TRUST-4)). The refusal comes before the endorsement is used.
+taken with that read, so an edit a person answered after a `run` line started while the person was
+asked writes nothing, even where the line left the bytes as they were
+([TRUST-4](../trust-map.md#TRUST-4)). An edit nobody was asked about, because the permission mode or
+a rule answered it, compares the revision of the stamp and not the count of `run` lines, since no
+person read a diff that a program could have made untrue. The refusal comes before the endorsement
+is used.
 
 **Why.** A guess would change bytes nobody reviewed, and a stale diff would not describe what
 actually happens.
@@ -39,6 +42,7 @@ actually happens.
 `verified-by: bravebot_agent::turn::a_stale_edit_is_refused`
 `verified-by: bravebot_agent::turn::a_run_that_started_while_an_edit_was_being_asked_voids_the_yes`
 `verified-by: bravebot_agent::turn::an_edit_is_made_when_no_run_started_while_it_was_being_asked`
+`verified-by: bravebot_agent::turn::a_run_that_started_while_the_mode_answered_an_edit_does_not_void_it`
 `verified-by: bravebot_agent::workspace::a_stale_write_does_not_consume_the_endorsement`
 `verified-by: bravebot_agent::turn::an_approved_edit_changes_only_the_matched_passage`
 
@@ -47,8 +51,12 @@ actually happens.
 
 Locating a passage means comparing text, and a comparison is a decision. On a file nobody vouched
 for that decision would be taken from bytes an attacker may have written, so it is refused rather
-than performed. A file a program wrote is in the same state: a `run` line that copied over it or
-redirected into it leaves it labelled as written by a program ([trust-map.md](../trust-map.md)).
+than performed. A file a program wrote is in the same state where the `run` line redirected into it
+with `>` or `>>`: the harness opened that file, so it is labelled as written by a program. A file a
+program opens on its own, such as the destination of `cp` or `tee`, or a file written by a command
+run through `sh -c`, is not labelled, and `edit_file` accepts it where the directory is vouched for
+([trust-map.md](../trust-map.md), Known costs: "A file another process drops into a trusted
+directory is trusted").
 
 The refusal says the file is closed to `edit_file`, prints the label the driver assigned, and says
 that the file is not vouched for or untrusted content was written to it. It then names the routes
@@ -77,6 +85,7 @@ is offered `write_file`, that `write_file` creates or replaces a whole file.
 
 `verified-by: bravebot_agent::turn::editing_an_untrusted_file_is_refused`
 `verified-by: bravebot_agent::turn::editing_a_file_a_program_wrote_is_refused`
+`verified-by: bravebot_agent::turn::a_file_a_program_opened_by_itself_is_not_closed_to_edit_file`
 `verified-by: bravebot_agent::turn::the_refusal_to_edit_an_untrusted_file_names_only_the_tools_the_turn_is_offered`
 `verified-by: bravebot_agent::turn::under_bypass_the_refusal_to_edit_an_unread_file_names_the_read_that_vouches_for_it`
 `verified-by: bravebot_agent::turn::under_bypass_one_read_makes_an_unread_file_editable_without_asking`
@@ -103,7 +112,7 @@ is applied without a prompt ([TRUST-4](../trust-map.md#TRUST-4)), and that elsew
 approves each edit as a diff unless a permission rule or mode answers for them. It does not say
 every edit is put to the user.
 
-`verified-by: bravebot_agent::tools::the_writing_tools_describe_when_the_user_is_asked_and_what_a_write_replaces`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_writing_tools_describe_when_the_user_is_asked_and_what_a_write_replaces`
 `verified-by: bravebot_agent::turn::an_edit_is_reviewed_as_a_diff`
 `verified-by: bravebot_agent::turn::a_reviewed_edit_carries_both_sides_of_the_diff`
 `verified-by: bravebot_agent::turn::edits_far_apart_in_a_long_file_are_approved_as_two_changes`
@@ -294,8 +303,8 @@ what a read of the notebook shows.
 `verified-by: bravebot_agent::turn::an_insert_at_zero_puts_a_markdown_cell_first`
 `verified-by: bravebot_agent::turn::an_insert_after_a_cell_defaults_to_a_code_cell_placed_after_it`
 `verified-by: bravebot_agent::turn::a_delete_removes_only_the_numbered_cell`
-`verified-by: bravebot_agent::tools::a_malformed_cell_argument_is_refused`
-`verified-by: bravebot_agent::tools::a_well_formed_cell_argument_is_accepted_as_what_it_names`
+`verified-by: bravebot_agent::tools::tests::editing::a_malformed_cell_argument_is_refused`
+`verified-by: bravebot_agent::tools::tests::editing::a_well_formed_cell_argument_is_accepted_as_what_it_names`
 `verified-by: bravebot_agent::notebook::a_replace_changes_one_cell_and_keeps_every_other_byte`
 `verified-by: bravebot_agent::notebook::a_replaced_code_cell_loses_its_outputs_and_keeps_its_metadata_and_id`
 `verified-by: bravebot_agent::notebook::a_replace_with_the_same_source_changes_nothing`

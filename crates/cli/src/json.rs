@@ -82,6 +82,10 @@ pub struct Report<'a> {
     pub steps: usize,
     pub tokens: Tokens,
     pub calls: &'a [Call],
+    /// How many delegates the run started, at every level, as the driver counted them when it
+    /// started each one (CLI-12). One `spawn_agent` call can start several, so `calls` cannot say
+    /// this. Added within schema 1.
+    pub delegates: usize,
     pub refusals: &'a [Refusal],
     /// The driver's own words about what loaded and what did not.
     pub notices: &'a [String],
@@ -169,6 +173,7 @@ pub fn render(report: &Report<'_>) -> String {
         ("steps", report.steps.to_string()),
         ("tokens", token_fields(&report.tokens)),
         ("calls", calls),
+        ("delegates", report.delegates.to_string()),
         ("refusals", refusals),
         ("notices", strings(report.notices)),
         (
@@ -228,9 +233,36 @@ pub fn refusal_event(refusal: &Refusal) -> String {
     event("refusal", refusal_pairs(refusal))
 }
 
-/// The run's cumulative token usage changed.
-pub fn usage_event(tokens: &Tokens) -> String {
-    event("usage", vec![("tokens", token_fields(tokens))])
+/// What one model request cost on its own, as the `usage` event's `request` object holds it.
+///
+/// `delegate_depth` is `Some` where a delegate made the request and holds how far below the turn
+/// it sits (one for a delegate the turn spawned).
+#[derive(Default, PartialEq, Clone, Copy, Debug)]
+pub struct RequestTokens {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_written: u64,
+    pub delegate_depth: Option<usize>,
+}
+
+/// The run's cumulative token usage changed. `request` holds the figures of the request that
+/// changed it, where a request did.
+pub fn usage_event(tokens: &Tokens, request: Option<&RequestTokens>) -> String {
+    let mut fields = vec![("tokens", token_fields(tokens))];
+    if let Some(request) = request {
+        let mut own = vec![
+            ("input", request.input.to_string()),
+            ("output", request.output.to_string()),
+            ("cache_read", request.cache_read.to_string()),
+            ("cache_written", request.cache_written.to_string()),
+        ];
+        if let Some(depth) = request.delegate_depth {
+            own.push(("delegate_depth", depth.to_string()));
+        }
+        fields.push(("request", object(&own)));
+    }
+    event("usage", fields)
 }
 
 /// A question the planner asked, put to whatever sends the input lines (CLI-36).
@@ -427,6 +459,7 @@ mod tests {
                 cache_written: 100,
             },
             calls,
+            delegates: 0,
             refusals,
             notices: &[],
             structured: None,
@@ -503,6 +536,7 @@ mod tests {
             steps: 0,
             tokens: Tokens::default(),
             calls: &[],
+            delegates: 0,
             refusals: &[],
             notices: &[],
             structured: None,
@@ -515,7 +549,7 @@ mod tests {
                 r#""identifier":"BB1003","message":"l'adresse n'a pas de schema","#,
                 r#""reply":"","model":"","agent":null,"session":null,"steps":0,"#,
                 r#""tokens":{"total":0,"output":0,"context":0,"cache_read":0,"cache_written":0},"#,
-                r#""calls":[],"refusals":[],"notices":[],"structured":null}"#,
+                r#""calls":[],"delegates":0,"refusals":[],"notices":[],"structured":null}"#,
             )
         );
     }
@@ -550,6 +584,28 @@ mod tests {
             written.contains(r#""agent":null,"session":"1787860306-65099","steps":2"#),
             "{written}"
         );
+    }
+
+    /// A run whose one `spawn_agent` call started four delegates says four. The count is the
+    /// report's own field and not the number of `spawn_agent` entries in `calls`, which here is
+    /// one, so an object that counted calls would say one.
+    #[test]
+    fn a_run_says_how_many_delegates_it_started_apart_from_its_calls() {
+        let calls = [Call {
+            tool: "spawn_agent".to_string(),
+            target: "reader".to_string(),
+            skill: None,
+            refused: false,
+        }];
+        let mut report = finished(Ending::Done, &calls, &[]);
+        report.delegates = 4;
+        let written = render(&report);
+
+        assert!(
+            written.contains(r#""refused":false}],"delegates":4,"refusals":[]"#),
+            "{written}"
+        );
+        assert_eq!(written.matches(r#""delegates":"#).count(), 1, "{written}");
     }
 
     /// Which principle a refusal upholds is what tells a caller whether to retry, ask somebody, or
@@ -672,8 +728,19 @@ mod tests {
             &refusal_line[r#"{"schema":1,"event":"refusal","#.len()..refusal_line.len() - 1]
         ));
         assert_eq!(
-            usage_event(&tokens),
+            usage_event(&tokens, None),
             r#"{"schema":1,"event":"usage","tokens":{"total":9,"output":2,"context":7,"cache_read":1,"cache_written":0}}"#
+        );
+        let request = RequestTokens {
+            input: 7,
+            output: 2,
+            cache_read: 1,
+            cache_written: 0,
+            delegate_depth: Some(1),
+        };
+        assert_eq!(
+            usage_event(&tokens, Some(&request)),
+            r#"{"schema":1,"event":"usage","tokens":{"total":9,"output":2,"context":7,"cache_read":1,"cache_written":0},"request":{"input":7,"output":2,"cache_read":1,"cache_written":0,"delegate_depth":1}}"#
         );
         // The result object is the one line that has no `event`.
         assert!(!object.contains(r#""event""#), "{object}");

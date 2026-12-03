@@ -61,8 +61,8 @@ The structure is set in `styles/shell.css` and `columns.ts`. New surfaces fit in
   header, and the header stays where it is.
 - **Settings.** Settings take the whole window: a page list on the app ground where the sidebar
   is, and the page on a raised card. The chat view stays mounted underneath and is inert. The
-  pages are General, Providers, Connectors and Agent settings; Connectors is a page here and has no entry
-  in the sidebar. The header shows a back arrow only on a page inside a page (a connector's setup,
+  pages are General, Providers, Connectors, Plugins and Agent settings; Connectors is a page here and has
+  no entry in the sidebar. The header shows a back arrow only on a page inside a page (a connector's setup,
   the review before connecting), and it goes back one level; Esc does the same. A top-level page
   has no arrow, and "Back to BraveBot" in the page list leaves settings.
 - **Dividers in settings.** A divider separates two items of a group (rows of a table, a list, a
@@ -77,7 +77,10 @@ The structure is set in `styles/shell.css` and `columns.ts`. New surfaces fit in
   the right of the footer. A secondary action that should stand apart (Cancel, Stop all) carries
   `modal-leading` and goes to the left. A dialog of a sentence or two passes `compact` to `Modal`
   to tighten the vertical spacing around the body; the archive confirmation also keeps Cancel next
-  to the primary action at the right.
+  to the primary action at the right. A dialog that holds a table (Token spend across chats) sets
+  its figures in `--leo-spacing-s` cell padding and puts the table and the notes under it in one
+  box whose height leaves the head and footer on screen at the minimum window. That box always
+  draws a scrollbar, vertical first and horizontal as the fallback.
 
 ## Hard rules
 
@@ -224,6 +227,25 @@ Compose from these before inventing a new pattern.
 - **Toast**: bottom-right of the conversation card. Confirmations clear themselves after four
   seconds; errors stay until dismissed and use `role="alert"`.
 - **Inspector**: one head, one row height and one empty state for every list in it.
+- **Goal section** (`Context.tsx`, `inspector.css`): heads Overview only while a `/goal` is set, so
+  it has no empty state and is not in Choose sections. The condition in meta-strong, one state line
+  with a meta icon centred on its first line (`flag`, or `pause-circle` / `warning-triangle-outline`
+  in `--status-warning` for paused and stalled, with words saying which), then `context-facts` rows
+  with tabular figures on the condition's left edge.
+- **Goal notice** (`.goal-notice`, `activity.css`): what `/goal` answered and each verdict, as a
+  caption notice whose 16px icon sits on the first line and whose single line is the working row's
+  height, so a verdict takes the check's place. Each further line is a block of its own,
+  `--leo-spacing-s` under the one before. Where a goal was met, ended unmet or stalled, the verdict
+  is in secondary ink and the lines under it (the figures, the last reason) in tertiary. `flag` by
+  default, `check-circle-filled` in `--status-success` for MET, `warning-triangle-outline` or
+  `pause-circle` in `--status-warning` for a goal that ended unmet, stalled or is paused. Each whole
+  command it names is one code span at the sentence's size. A check is the working row's phase, with
+  no token count and no row of its own.
+- **Driver's turn row** (`.watch-turn`, `activity.css`): a turn the app started rather than the
+  person (a watch firing, a goal carrying the work on) is a caption meta line with an icon, a
+  strong head and "Automatic turn · …", never a `.bubble.user`. A goal's row has a turn's space
+  above it and `--leo-spacing-2xl` below, and folds the sentence it sent under a collapsed
+  "Details", lined up past the icon.
 - **List rows**: `--session-row-h` rows in the sidebar, three lines of text, a hover control that
   overlays the time, sticky caption-ink group headings.
 - **Menus**: Leo menu items with a leading icon column and a check column (`menus.css`).
@@ -248,6 +270,15 @@ Compose from these before inventing a new pattern.
   small plain Copy button `--leo-spacing-xl` from it, and notes in secondary ink. Cancel (plain-faint)
   and the filled primary action sit at the right of the foot. Padding is `--leo-spacing-3xl`, and the
   page reports its height so the window fits it.
+- **Phones a yes would stop** (`prototype/DeviceChoice.tsx`, `prototype.css`): in the desktop as a
+  client of the host, a question whose yes would stop the paired phones watching shows a group of
+  them, a notice row (a 16px `smartphone` icon and one sentence in meta type and secondary ink) over
+  one unticked Leo `Checkbox` per phone. On a decision card it sits above the answers, through
+  `AlongsideAnswers`, which draws nothing elsewhere; in the trust dialog it sits under the rows
+  saying what each answer does. Nothing is ticked for the person. A phone that stops watching keeps
+  its row, disabled, so nothing moves. A phone that starts watching while the question waits adds a
+  row and moves the answers down, because there is no way to hold room for a phone not yet there; a
+  box that lands under the pointer only ticks, and the yes still waits on the group being seen.
 - **Popover editor** (`AvatarEditor.tsx`, `dialogs.css`): a manual `popover` in the top layer,
   placed under the control that opens it and kept inside the window. A title row with at most one
   plain tiny action, then groups of option cells named by `aria-label` rather than a visible

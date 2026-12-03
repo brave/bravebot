@@ -45,6 +45,7 @@ use crate::label::Integrity;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -111,6 +112,275 @@ impl From<bool> for CaseFolding {
     }
 }
 
+/// The question of whether names looked up directly inside one directory fold case, which the caller
+/// answers since this crate performs no I/O.
+pub trait DirectoryCase: Send + Sync {
+    /// The answer for names looked up directly inside `directory`: a `/`-spelled key, absolute, or
+    /// relative to the workspace root (`""` is the root).
+    fn folding_in(&self, directory: &str) -> CaseFolding;
+
+    /// What the answers derive from, where two sources with the same identity give the same answer
+    /// to every question. `None` (the default) says the source is equal only to itself.
+    fn identity(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Where a comparison gets its [`CaseFolding`]: one answer for every directory, or a question asked
+/// of the caller for the directory a name is looked up in.
+#[derive(Clone)]
+pub enum CaseSource {
+    /// The same answer in every directory.
+    Fixed(CaseFolding),
+    /// Asked per directory.
+    Asked(Arc<dyn DirectoryCase>),
+}
+
+impl Default for CaseSource {
+    fn default() -> Self {
+        Self::Fixed(CaseFolding::Keeps)
+    }
+}
+
+impl std::fmt::Debug for CaseSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Fixed(case) => f.debug_tuple("Fixed").field(case).finish(),
+            Self::Asked(_) => f.write_str("Asked(..)"),
+        }
+    }
+}
+
+impl PartialEq for CaseSource {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Fixed(a), Self::Fixed(b)) => a == b,
+            (Self::Asked(a), Self::Asked(b)) => {
+                Arc::ptr_eq(a, b) || a.identity().is_some_and(|one| b.identity() == Some(one))
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for CaseSource {}
+
+impl CaseSource {
+    /// The same answer in every directory.
+    #[must_use]
+    pub fn fixed(case: CaseFolding) -> Self {
+        Self::Fixed(case)
+    }
+
+    /// An answer asked of `directories` per directory.
+    #[must_use]
+    pub fn asked(directories: impl DirectoryCase + 'static) -> Self {
+        Self::Asked(Arc::new(directories))
+    }
+
+    /// The answer for names looked up directly inside `directory`.
+    #[must_use]
+    pub fn folding_in(&self, directory: &str) -> CaseFolding {
+        match self {
+            Self::Fixed(case) => *case,
+            Self::Asked(directories) => directories.folding_in(directory),
+        }
+    }
+
+    /// This source with every answer read as [`CaseFolding::narrowing`] reads it.
+    fn narrowing(&self) -> Self {
+        match self {
+            Self::Fixed(case) => Self::Fixed(case.narrowing()),
+            Self::Asked(directories) => Self::Asked(Arc::new(Narrowed(Arc::clone(directories)))),
+        }
+    }
+}
+
+/// A [`DirectoryCase`] whose answers are read as [`CaseFolding::narrowing`] reads them.
+struct Narrowed(Arc<dyn DirectoryCase>);
+
+impl DirectoryCase for Narrowed {
+    fn folding_in(&self, directory: &str) -> CaseFolding {
+        self.0.folding_in(directory).narrowing()
+    }
+
+    fn identity(&self) -> Option<String> {
+        self.0.identity().map(|inner| format!("narrowed:{inner}"))
+    }
+}
+
+/// The directory a segment of `path` starting at byte `start` is looked up in, as `path` spells it.
+fn directory_before(path: &str, start: usize) -> &str {
+    let before = path.get(..start).unwrap_or_default();
+    match before.strip_suffix('/') {
+        Some("") => "/",
+        Some(directory) => directory,
+        None => before,
+    }
+}
+
+impl From<CaseFolding> for CaseSource {
+    fn from(case: CaseFolding) -> Self {
+        Self::Fixed(case)
+    }
+}
+
+impl From<&CaseSource> for CaseSource {
+    fn from(source: &CaseSource) -> Self {
+        source.clone()
+    }
+}
+
+impl From<bool> for CaseSource {
+    fn from(folds: bool) -> Self {
+        Self::Fixed(folds.into())
+    }
+}
+
+/// `prefix` and `path` spelled so that [`covers_spelled`] compares them as the volume does, one
+/// segment at a time.
+///
+/// Walks the segments in step. Equal segments stay as they are. Where two segments differ only in
+/// case, the answer for the directory `path` looks the segment up in (`path` as spelled, up to the
+/// segment) decides: a grant (`grant`) folds both segments where the answer [`CaseFolding::folds`],
+/// and a refusal where it [`CaseFolding::restricts`]. The walk stops at the first segment that still
+/// differs, and the rest of both strings stays as written.
+#[must_use]
+pub fn spell_pair(prefix: &str, path: &str, source: &CaseSource, grant: bool) -> (String, String) {
+    let fold: fn(&str) -> String = if grant { fold_simple } else { fold_case };
+    spell_pair_by(prefix, path, source, grant, fold)
+}
+
+/// Whether `name` covers `other` (a rule key), each segment compared under the answer for the
+/// directory `name` looks it up in. A grant (`grant`) folds where the answer folds, a refusal where
+/// it restricts, in `fold`. A fixed source compares the whole key under its one answer.
+fn covers_in(
+    source: &CaseSource,
+    name: &str,
+    rule: &str,
+    grant: bool,
+    fold: fn(&str) -> String,
+) -> bool {
+    match source {
+        CaseSource::Fixed(case) => {
+            let folds = if grant {
+                case.folds()
+            } else {
+                case.restricts()
+            };
+            covers_by(name, rule, folds, fold)
+        }
+        CaseSource::Asked(_) => {
+            let (rule, name) = spell_pair_by(rule, name, source, grant, fold);
+            covers_spelled(&name, &rule)
+        }
+    }
+}
+
+/// Whether `name` covers `rule` (a rule key) as their canonical forms: [`covers_spelled`] over
+/// [`canonical_form`] under a fixed source, and over [`canonical_pair`] under an asked one.
+fn covers_canonical(source: &CaseSource, name: &str, rule: &str) -> bool {
+    match source {
+        CaseSource::Fixed(case) => covers_spelled(
+            &canonical_form(name, case.restricts()),
+            &canonical_form(rule, case.restricts()),
+        ),
+        CaseSource::Asked(_) => {
+            let (rule, name) = canonical_pair(rule, name, source);
+            covers_spelled(&name, &rule)
+        }
+    }
+}
+
+/// `prefix` and `path` with each segment in its canonical form, and folded where only case
+/// separates the two segments and the answer for the directory `path` looks the segment up in
+/// restricts. Unlike [`spell_pair`] it does not stop at a segment that differs.
+fn canonical_pair(prefix: &str, path: &str, source: &CaseSource) -> (String, String) {
+    let mut spelled = (Vec::new(), Vec::new());
+    let mut start = 0;
+    let mut prefix_segments = prefix.split('/');
+    let mut path_segments = path.split('/');
+    loop {
+        match (prefix_segments.next(), path_segments.next()) {
+            (Some(p), Some(q)) => {
+                let directory = directory_before(path, start);
+                start += q.len() + 1;
+                let (mut p, mut q) = (canonical_form(p, false), canonical_form(q, false));
+                if p != q {
+                    let folded_p = canonical_form(&p, true).into_owned();
+                    let folded_q = canonical_form(&q, true).into_owned();
+                    if folded_p == folded_q && source.folding_in(directory).restricts() {
+                        (p, q) = (folded_p.into(), folded_q.into());
+                    }
+                }
+                spelled.0.push(p.into_owned());
+                spelled.1.push(q.into_owned());
+            }
+            (Some(p), None) => spelled.0.push(canonical_form(p, false).into_owned()),
+            (None, Some(q)) => spelled.1.push(canonical_form(q, false).into_owned()),
+            (None, None) => break,
+        }
+    }
+    (spelled.0.join("/"), spelled.1.join("/"))
+}
+
+fn spell_pair_by(
+    prefix: &str,
+    path: &str,
+    source: &CaseSource,
+    grant: bool,
+    fold: fn(&str) -> String,
+) -> (String, String) {
+    let mut spelled = (Vec::new(), Vec::new());
+    let mut start = 0;
+    let mut prefix_segments = prefix.split('/');
+    let mut path_segments = path.split('/');
+    let mut stopped = false;
+    loop {
+        let (p, q) = match (prefix_segments.next(), path_segments.next()) {
+            (Some(p), Some(q)) => (p, q),
+            // Whichever string has segments left keeps them as written.
+            (Some(p), None) => {
+                spelled.0.push(p.to_owned());
+                break;
+            }
+            (None, Some(q)) => {
+                spelled.1.push(q.to_owned());
+                break;
+            }
+            (None, None) => break,
+        };
+        if stopped || p == q {
+            spelled.0.push(p.to_owned());
+            spelled.1.push(q.to_owned());
+        } else {
+            let (folded_p, folded_q) = (fold(p), fold(q));
+            let mut folds = false;
+            if folded_p == folded_q {
+                let answer = source.folding_in(directory_before(path, start));
+                folds = if grant {
+                    answer.folds()
+                } else {
+                    answer.restricts()
+                };
+            }
+            if folds {
+                spelled.0.push(folded_p);
+                spelled.1.push(folded_q);
+            } else {
+                stopped = true;
+                spelled.0.push(p.to_owned());
+                spelled.1.push(q.to_owned());
+            }
+        }
+        start += q.len() + 1;
+    }
+    // Whichever string has segments left keeps them as written.
+    spelled.0.extend(prefix_segments.map(str::to_owned));
+    spelled.1.extend(path_segments.map(str::to_owned));
+    (spelled.0.join("/"), spelled.1.join("/"))
+}
+
 /// A user's decisions about which paths are trustworthy.
 ///
 /// Empty of rules when it is made, which means nothing is trusted and every write is shown to a
@@ -134,7 +404,7 @@ pub struct TrustStore {
     /// this crate performs no I/O. A map made without the answer compares bytes and never extends a
     /// rule to a spelling it was not written about. Where the caller could not ask, a rule that
     /// withholds trust still reaches every spelling and a trust compares bytes.
-    case: CaseFolding,
+    case: CaseSource,
     /// The working directory the person's yes said confined `run` lines may start in without being
     /// asked ([RUN-5]), or `None` where no yes did.
     ///
@@ -161,7 +431,7 @@ impl TrustStore {
         Self {
             root: normalise(&root.as_ref().to_string_lossy()),
             rules: BTreeMap::new(),
-            case: CaseFolding::Keeps,
+            case: CaseSource::default(),
             confined_lines_in: None,
         }
     }
@@ -174,6 +444,13 @@ impl TrustStore {
     /// a distrusted file read as trusted under another case and never widens a trust.
     #[must_use]
     pub fn with_case_folding(mut self, case: CaseFolding) -> Self {
+        self.case = CaseSource::Fixed(case);
+        self
+    }
+
+    /// This map, reading the volume as `case` says for each directory a name is looked up in.
+    #[must_use]
+    pub fn with_case_source(mut self, case: CaseSource) -> Self {
         self.case = case;
         self
     }
@@ -186,19 +463,57 @@ impl TrustStore {
     /// two files, and folding would let a rule about one cover the other.
     #[must_use]
     pub fn folding_case(mut self, folds: bool) -> Self {
-        self.case = folds.into();
+        self.case = CaseSource::Fixed(folds.into());
         self
     }
 
     /// Whether the volume is known to fold case, which is what a trust is compared by.
     pub fn folds_case(&self) -> bool {
-        self.case.folds()
+        self.case_folding().folds()
+    }
+
+    /// The source this map reads the answer from, for a caller that spells a key by segment.
+    #[must_use]
+    pub fn case_source(&self) -> &CaseSource {
+        &self.case
     }
 
     /// What the map knows of the volume's case folding. A caller recording or reserving a file
     /// asks [`CaseFolding::restricts`] of it and not [`TrustStore::folds_case`].
+    ///
+    /// Where the answer is asked per directory, the answer for the working directory's own.
     pub fn case_folding(&self) -> CaseFolding {
-        self.case
+        match &self.case {
+            CaseSource::Fixed(case) => *case,
+            asked @ CaseSource::Asked(_) => asked.folding_in(""),
+        }
+    }
+
+    /// `key` spelled as a refusal reads it, one segment at a time: a segment folds where the
+    /// answer for the directory it is looked up in restricts ([`CaseFolding::restricts`]), and
+    /// every segment is in canonical form. What a reservation is held under.
+    #[must_use]
+    pub fn refusal_spelling(&self, key: &str) -> String {
+        match &self.case {
+            CaseSource::Fixed(case) if case.restricts() => {
+                canonical_form(&fold_simple(key), true).into_owned()
+            }
+            CaseSource::Fixed(_) => canonical_form(key, false).into_owned(),
+            CaseSource::Asked(source) => {
+                let mut start = 0;
+                key.split('/')
+                    .map(|segment| {
+                        let directory = directory_before(key, start);
+                        start += segment.len() + 1;
+                        match source.folding_in(directory).restricts() {
+                            true => canonical_form(&fold_simple(segment), true).into_owned(),
+                            false => canonical_form(segment, false).into_owned(),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("/")
+            }
+        }
     }
 
     /// The key `path` is held under: the full path it names.
@@ -281,23 +596,24 @@ impl TrustStore {
         let from = self.key(from);
         let to = self.key(to);
         let at_root = self.decision_at_key(&from).flatten();
-        // A trust is copied only from a name every volume that folds case joins with `from`, the
-        // way a trust is matched ([`fold_simple`]). A rule that withholds trust is copied from every
-        // name either fold joins with it, as a refusal is read: [`Name::is`] reads it by
+        // A trust is copied only from a name [`fold_simple`] joins with `from`, the way a trust is
+        // matched. A rule that withholds trust is copied from every name either fold joins with it,
+        // as a refusal is read: [`Name::is`] reads it by
         // [`fold_simple`] and [`Name::is_equivalent`] by [`fold_case`], and the two joins differ
         // (`\u{df}` and `\u{1e9e}` are one name to the first and two to the second). Copying a trust
         // from a name only the full fold joins would trust a place under `to` that nobody vouched
         // for.
-        let (grants, withholds) = (self.case.folds(), self.case.restricts());
         let found: Vec<(String, Option<Integrity>)> = self
             .rules
             .iter()
             .filter_map(|(key, decision)| {
                 let covered = match decision {
-                    Some(Integrity::Trusted) => covers_by(&from, key, grants, fold_simple),
+                    Some(Integrity::Trusted) => {
+                        covers_in(&self.case, &from, key, true, fold_simple)
+                    }
                     _ => {
-                        covers_by(&from, key, withholds, fold_case)
-                            || covers_by(&from, key, withholds, fold_simple)
+                        covers_in(&self.case, &from, key, false, fold_case)
+                            || covers_in(&self.case, &from, key, false, fold_simple)
                     }
                 };
                 if !covered {
@@ -335,9 +651,10 @@ impl TrustStore {
     /// Whether any rule was kept.
     pub fn withdraw_beneath(&mut self, under: &str) -> bool {
         let under = self.key(under);
-        let folds = self.case.restricts();
-        let beneath =
-            |key: &str| covers(&under, key, folds) || covers_by(&under, key, folds, fold_simple);
+        let beneath = |key: &str| {
+            covers_in(&self.case, &under, key, false, fold_case)
+                || covers_in(&self.case, &under, key, false, fold_simple)
+        };
         self.rules
             .retain(|key, decision| !beneath(key) || *decision == Some(Integrity::Untrusted));
         self.rules.keys().any(|key| beneath(key))
@@ -358,7 +675,7 @@ impl TrustStore {
     /// `path` answers as trusted by no rule afterwards.
     pub fn withdraw_trust(&mut self, path: &str) -> bool {
         let key = self.key(path);
-        let name = Name::new(&key, self.case.narrowing());
+        let name = Name::new(&key, Cow::Owned(self.case.narrowing()));
         let before = self.rules.len();
         self.rules.retain(|rule, decision| {
             let here = name.is(rule) || name.is_equivalent(rule);
@@ -404,7 +721,7 @@ impl TrustStore {
         Self {
             root: self.root.clone(),
             rules,
-            case: self.case,
+            case: self.case.clone(),
             confined_lines_in,
         }
     }
@@ -475,7 +792,7 @@ impl TrustStore {
     ///
     /// The scan costs one pass over the rules a person's decisions have written.
     fn rule_at(&self, key: &str) -> Option<Option<Integrity>> {
-        let name = Name::new(key, self.case);
+        let name = Name::new(key, Cow::Borrowed(&self.case));
         let matching: Vec<Option<Integrity>> = self
             .rules
             .iter()
@@ -515,16 +832,14 @@ impl TrustStore {
             .unwrap_or(Integrity::Untrusted);
         let path = self.key(path);
         // The meet only narrows, so a volume that could not be asked is read as one that folds.
-        let folds = self.case.restricts();
-        let beneath = canonical_form(&path, folds);
         let mut bearing = Vec::new();
         for (prefix, integrity) in self.keyed() {
             // A trust under an equivalent spelling is counted as well, which changes nothing since
             // it is the top of the meet. The case this exists for is a refusal beneath the
             // directory that was recorded under another form of its name.
-            if covers(&path, prefix, folds)
-                || covers_by(&path, prefix, folds, fold_simple)
-                || covers_spelled(&beneath, &canonical_form(prefix, folds))
+            if covers_in(&self.case, &path, prefix, false, fold_case)
+                || covers_in(&self.case, &path, prefix, false, fold_simple)
+                || covers_canonical(&self.case, &path, prefix)
             {
                 bearing.push(integrity);
             }
@@ -581,7 +896,7 @@ impl TrustStore {
     /// second spelling of one directory would read the rules written under the first as though
     /// they were about somewhere else. `folds_case` is the answer for the volume `to` is on, which
     /// may not be the one the map came from.
-    pub fn rebased(&self, to: &Path, case: impl Into<CaseFolding>) -> Self {
+    pub fn rebased(&self, to: &Path, case: impl Into<CaseSource>) -> Self {
         Self {
             root: normalise(&to.to_string_lossy()),
             rules: self.rules.clone(),
@@ -772,16 +1087,171 @@ pub fn is_absolute_key(key: &str) -> bool {
 /// Whitespace is kept wherever it is. At either end of a segment it is part of the name wherever a
 /// path is bytes, so `note.md ` is a file of its own, apart from `note.md`, and so is a name made
 /// only of whitespace, apart from the directory it is in.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r@ == crate::spec::path_key(path@),
+))]
 pub(crate) fn normalise(path: &str) -> String {
-    let segments = path
-        .split('/')
-        .filter(|segment| !segment.is_empty() && *segment != ".")
-        .collect::<Vec<_>>()
-        .join("/");
-    match is_absolute_key(path) {
-        true => format!("/{segments}"),
-        false => segments,
+    let chars = chars_of(path);
+    let absolute = !chars.is_empty() && chars[0] == '/';
+    let mut key: Vec<char> = Vec::new();
+    if absolute {
+        key.push('/');
     }
+    #[cfg(verus_keep_ghost)]
+    proof_decl! {
+        let ghost root = key@;
+        let ghost mut read: Seq<Seq<char>> = Seq::empty();
+        let ghost mut written: Seq<Seq<char>> = Seq::empty();
+        assert(chars@.take(0) =~= Seq::<char>::empty());
+    }
+    let mut segment: Vec<char> = Vec::new();
+    let mut wrote = false;
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= chars@.len(),
+            chars@ == path@,
+            root == (if absolute { seq!['/'] } else { Seq::<char>::empty() }),
+            crate::spec::split_segments(chars@.take(at as int)) == read.push(segment@),
+            crate::spec::named(read) == written,
+            wrote == (written.len() > 0),
+            key@ == root + crate::spec::joined(written),
+        decreases chars@.len() - at,
+    ))]
+    while at < chars.len() {
+        let character = chars[at];
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(chars@.take(at as int + 1) =~= chars@.take(at as int).push(character));
+            crate::spec::lemma_split_segments_push(chars@.take(at as int), character);
+        }
+        if character == '/' {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                crate::spec::lemma_named_push(read, segment@);
+                crate::spec::lemma_joined_push(written, segment@);
+            }
+            let keep = names_something(&segment);
+            if keep {
+                // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+                let after_a_segment = wrote;
+                push_segment(&mut key, &segment, after_a_segment);
+                wrote = true;
+            }
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                read = read.push(segment@);
+                if keep {
+                    written = written.push(segment@);
+                }
+                assert(key@ =~= root + crate::spec::joined(written));
+            }
+            segment = Vec::new();
+        } else {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(read.push(segment@).update(read.len() as int, segment@.push(character))
+                    =~= read.push(segment@.push(character)));
+            }
+            segment.push(character);
+        }
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(chars@.take(at as int) =~= chars@);
+        crate::spec::lemma_named_push(read, segment@);
+        crate::spec::lemma_joined_push(written, segment@);
+    }
+    let keep = names_something(&segment);
+    if keep {
+        push_segment(&mut key, &segment, wrote);
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        if keep {
+            written = written.push(segment@);
+        }
+        assert(key@ =~= root + crate::spec::joined(written));
+    }
+    string_of(key)
+}
+
+/// Whether a segment of a path names something: an empty segment and a `.` both name the directory
+/// they are in.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::names_something(segment@),
+))]
+fn names_something(segment: &[char]) -> bool {
+    // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+    let dot = segment.len() == 1 && segment[0] == '.';
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        if segment@ == seq!['.'] {
+            assert(segment@.len() == 1 && segment@[0] == '.');
+        }
+        if dot {
+            assert(segment@ =~= seq!['.']);
+        }
+    }
+    !segment.is_empty() && !dot
+}
+
+/// Write `segment` onto the end of `key`, after a `/` where `key` already holds a segment.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures
+        final(key)@ == old(key)@ + (if wrote { seq!['/'] } else { Seq::empty() }) + segment@,
+))]
+fn push_segment(key: &mut Vec<char>, segment: &[char], wrote: bool) {
+    if wrote {
+        key.push('/');
+    }
+    #[cfg(verus_keep_ghost)]
+    proof_decl! {
+        let ghost before = key@;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= segment@.len(),
+            key@ == before + segment@.take(at as int),
+        decreases segment@.len() - at,
+    ))]
+    while at < segment.len() {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(segment@.take(at as int + 1) =~= segment@.take(at as int).push(segment@[at as int]));
+        }
+        key.push(segment[at]);
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(segment@.take(at as int) =~= segment@);
+        assert(final(key)@ =~= old(key)@ + (if wrote { seq!['/'] } else { Seq::empty() }) + segment@);
+    }
+}
+
+/// The characters of `s`, in order.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r@ == s@,
+))]
+fn chars_of(s: &str) -> Vec<char> {
+    s.chars().collect()
+}
+
+/// The string of `chars`, in order.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r@ == chars@,
+))]
+fn string_of(chars: Vec<char>) -> String {
+    chars.into_iter().collect()
 }
 
 /// `key` with its letter case folded out, the way a map that folds case compares names.
@@ -795,13 +1265,17 @@ pub fn fold_case(key: &str) -> String {
         .collect()
 }
 
-/// `key` with its letter case folded out by the mapping that gives every letter exactly one letter,
-/// which is how NTFS compares names.
+/// `key` with its letter case folded out by the mapping that gives every letter exactly one letter.
 ///
 /// [`fold_case`] takes `\u{df}` to `ss`, so it joins `cla\u{df}.md` with `class.md`, which APFS opens
 /// as one file and NTFS holds apart. A letter whose upper or lower case is more than one character
 /// stays as it is here, so a trust, which the map cannot tell the volume's mapping of, reaches only
-/// the spelling it was written about and the spellings every volume that folds case joins with it.
+/// the spelling it was written about and the spellings this mapping joins with it.
+///
+/// This mapping joins more than NTFS does. APFS opens `\u{17f}rc` as `src`; NTFS does not open
+/// `\u{17f}`, `\u{131}` or the Kelvin sign as an ASCII letter, and holds apart 268 pairs of characters
+/// below U+10000 that this joins. Every pair NTFS joins is joined here. A trust therefore reaches
+/// names NTFS holds apart from the vouched name, which TRUST-2 records as a Known cost.
 pub fn fold_simple(key: &str) -> String {
     key.chars()
         .map(|letter| {
@@ -857,28 +1331,47 @@ pub fn canonical_key(key: &str, folds_case: bool) -> Cow<'_, str> {
 /// A name, held in the forms it is compared in, for a lookup that tests it against many rules.
 struct Name<'a> {
     key: &'a str,
-    /// The key with case folded one letter to one letter, where the volume is known to fold it.
+    source: Cow<'a, CaseSource>,
+    /// Where the source is fixed: the key with case folded one letter to one letter, where the
+    /// volume is known to fold it.
     folded: Option<String>,
-    /// The key as a rule that withholds trust reads it, folded where the volume might.
+    /// Where the source is fixed: the key as a rule that withholds trust reads it, folded where the
+    /// volume might.
     canonical: Cow<'a, str>,
-    case: CaseFolding,
 }
 
 impl<'a> Name<'a> {
-    fn new(key: &'a str, case: CaseFolding) -> Self {
+    /// A name compared under `source`. A fixed source is compared as a whole string, with the forms
+    /// made once. An asked one is compared a segment at a time, each under the answer for the
+    /// directory that segment is looked up in, and only where two segments differ by case alone.
+    fn new(key: &'a str, source: Cow<'a, CaseSource>) -> Self {
+        let (folded, canonical) = match &*source {
+            CaseSource::Fixed(case) => (
+                case.folds().then(|| fold_simple(key)),
+                canonical_form(key, case.restricts()),
+            ),
+            CaseSource::Asked(_) => (None, Cow::Borrowed(key)),
+        };
         Self {
             key,
-            folded: case.folds().then(|| fold_simple(key)),
-            canonical: canonical_form(key, case.restricts()),
-            case,
+            source,
+            folded,
+            canonical,
         }
     }
 
-    /// Whether `rule` is this name as every volume that folds case reads it: the same bytes, or the
-    /// same bytes with case folded one letter to one letter ([`fold_simple`]). A rule of either
+    /// Whether `rule` is this name as a map that folds case reads it: the same bytes, or the same
+    /// bytes with case folded one letter to one letter ([`fold_simple`]). A rule of either
     /// polarity about such a name decides it. A name only [`fold_case`] joins, such as `cla\u{df}.md`
     /// and `class.md`, is [`Name::is_equivalent`] and decides by a refusal only.
     fn is(&self, rule: &str) -> bool {
+        if matches!(&*self.source, CaseSource::Asked(_)) {
+            if rule == self.key {
+                return true;
+            }
+            let (rule, key) = spell_pair(rule, self.key, &self.source, true);
+            return rule == key;
+        }
         match &self.folded {
             Some(folded) => fold_simple(rule) == *folded,
             None => rule == self.key,
@@ -894,10 +1387,42 @@ impl<'a> Name<'a> {
     fn is_equivalent(&self, rule: &str) -> bool {
         // Where the volume could not be asked, [`Name::is`] compares bytes, so two ASCII names that
         // differ only in case are still to be joined here.
-        if self.case != CaseFolding::Unknown && self.key.is_ascii() && rule.is_ascii() {
+        let case = match &*self.source {
+            CaseSource::Fixed(case) => *case,
+            CaseSource::Asked(_) => return self.is_equivalent_by_segment(rule),
+        };
+        if case != CaseFolding::Unknown && self.key.is_ascii() && rule.is_ascii() {
             return false;
         }
-        canonical_form(rule, self.case.restricts()) == self.canonical
+        canonical_form(rule, case.restricts()) == self.canonical
+    }
+
+    /// [`Name::is_equivalent`] for an asked source: the segments of `rule` and of the key are
+    /// equal when their canonical forms are, or, where only case separates them, when the answer
+    /// for the directory the key's segment is in restricts. Not [`spell_pair`], which stops at a
+    /// segment that differs only by canonical form and would leave the later ones unfolded.
+    fn is_equivalent_by_segment(&self, rule: &str) -> bool {
+        let mut start = 0;
+        let mut rule_segments = rule.split('/');
+        let mut key_segments = self.key.split('/');
+        loop {
+            match (rule_segments.next(), key_segments.next()) {
+                (None, None) => return true,
+                (Some(p), Some(q)) => {
+                    if p != q && canonical_form(p, false) != canonical_form(q, false) {
+                        if canonical_form(p, true) != canonical_form(q, true) {
+                            return false;
+                        }
+                        let answer = self.source.folding_in(directory_before(self.key, start));
+                        if !answer.restricts() {
+                            return false;
+                        }
+                    }
+                    start += q.len() + 1;
+                }
+                _ => return false,
+            }
+        }
     }
 }
 
@@ -916,6 +1441,7 @@ impl<'a> Name<'a> {
 /// The comparison is in the full fold ([`fold_case`]), which joins every name a volume might, so a
 /// caller using it to narrow (a withdrawal, a meet with the rules beneath a path) reaches the most.
 /// A caller that widens uses [`covers_by`] with [`fold_simple`].
+#[cfg(test)]
 pub(crate) fn covers(prefix: &str, path: &str, folds_case: bool) -> bool {
     covers_by(prefix, path, folds_case, fold_case)
 }
@@ -941,33 +1467,217 @@ fn covers_by(prefix: &str, path: &str, folds_case: bool, fold: fn(&str) -> Strin
 /// Counts segments and not bytes, since a rule can be written in a spelling of a different length
 /// than the prefix it is under (`ss` under `\u{17f}\u{17f}`). `key` is a key [`covers_by`] found under
 /// `prefix`.
-fn tail_beneath<'k>(prefix: &str, key: &'k str) -> &'k str {
-    let skipped = prefix
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .count();
-    key.trim_start_matches('/')
-        .splitn(skipped + 1, '/')
-        .nth(skipped)
-        .unwrap_or("")
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r@ == crate::spec::key_tail(prefix@, key@),
+))]
+fn tail_beneath(prefix: &str, key: &str) -> String {
+    let skipped = segments_in(prefix);
+    let key = chars_of(key);
+    let mut at = 0;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(key@.subrange(0, key@.len() as int) =~= key@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= key@.len(),
+            crate::spec::without_leading_slashes(key@) == crate::spec::without_leading_slashes(
+                key@.subrange(at as int, key@.len() as int),
+            ),
+        decreases key@.len() - at,
+    ))]
+    while at < key.len() && key[at] == '/' {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(key@.subrange(at as int, key@.len() as int).drop_first() =~= key@.subrange(
+                at as int + 1,
+                key@.len() as int,
+            ));
+        }
+        at += 1;
+    }
+    let mut passed: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= key@.len(),
+            passed <= skipped,
+            crate::spec::key_tail(prefix@, key@) == crate::spec::after_segments(
+                key@.subrange(at as int, key@.len() as int),
+                (skipped - passed) as nat,
+            ),
+        decreases key@.len() - at,
+    ))]
+    while passed < skipped && at < key.len() {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(key@.subrange(at as int, key@.len() as int).drop_first() =~= key@.subrange(
+                at as int + 1,
+                key@.len() as int,
+            ));
+        }
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let ends_a_segment = key[at] == '/';
+        if ends_a_segment {
+            passed += 1;
+        }
+        at += 1;
+    }
+    let mut tail: Vec<char> = Vec::new();
+    #[cfg(verus_keep_ghost)]
+    proof_decl! {
+        let ghost start = at;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= at <= key@.len(),
+            tail@ == key@.subrange(start as int, at as int),
+        decreases key@.len() - at,
+    ))]
+    while at < key.len() {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(key@.subrange(start as int, at as int + 1) =~= key@.subrange(
+                start as int,
+                at as int,
+            ).push(key@[at as int]));
+        }
+        tail.push(key[at]);
+        at += 1;
+    }
+    string_of(tail)
+}
+
+/// How many segments `prefix` has that are not empty.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::nonempty_segments(crate::spec::split_segments(prefix@)),
+))]
+fn segments_in(prefix: &str) -> usize {
+    let prefix = chars_of(prefix);
+    let mut count: usize = 0;
+    let mut in_segment = false;
+    let mut at = 0;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let none = crate::spec::split_segments(prefix@.take(0));
+        assert(prefix@.take(0) =~= Seq::<char>::empty());
+        assert(none == seq![Seq::<char>::empty()]);
+        assert(none.drop_last() =~= Seq::<Seq<char>>::empty());
+        assert(crate::spec::nonempty_segments(none.drop_last()) == 0);
+        assert(none.last().len() == 0);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= prefix@.len(),
+            count <= at,
+            crate::spec::split_segments(prefix@.take(at as int)).len() > 0,
+            count == crate::spec::nonempty_segments(
+                crate::spec::split_segments(prefix@.take(at as int)),
+            ),
+            in_segment == (crate::spec::split_segments(prefix@.take(at as int)).last().len() > 0),
+        decreases prefix@.len() - at,
+    ))]
+    while at < prefix.len() {
+        let character = prefix[at];
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            let before = crate::spec::split_segments(prefix@.take(at as int));
+            assert(prefix@.take(at as int + 1) =~= prefix@.take(at as int).push(character));
+            crate::spec::lemma_split_segments_push(prefix@.take(at as int), character);
+            crate::spec::lemma_nonempty_segments_push(before, Seq::empty());
+            crate::spec::lemma_nonempty_segments_update_last(before, before.last().push(character));
+        }
+        if character == '/' {
+            in_segment = false;
+        } else {
+            if !in_segment {
+                count += 1;
+            }
+            in_segment = true;
+        }
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(prefix@.take(at as int) =~= prefix@);
+    }
+    count
 }
 
 /// [`covers`] for two keys already in the form they are compared in.
 fn covers_spelled(prefix: &str, path: &str) -> bool {
+    covers_bytes(prefix.as_bytes(), path.as_bytes())
+}
+
+/// [`covers_spelled`] over the bytes of the two keys.
+///
+/// A `/` is one byte in UTF-8 and never part of a longer character, so comparing bytes is
+/// comparing the segments the two keys spell.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::covers_key(prefix@, path@),
+))]
+fn covers_bytes(prefix: &[u8], path: &[u8]) -> bool {
     // The filesystem root covers everything, and is the one key with no segment of its own.
-    if prefix == "/" {
+    let root = prefix.len() == 1 && prefix[0] == b'/';
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        if prefix@ == seq![b'/'] {
+            assert(prefix@.len() == 1 && prefix@[0] == b'/');
+        }
+        if root {
+            assert(prefix@ =~= seq![b'/']);
+        }
+    }
+    if root {
         return true;
     }
     // The empty key is not a second one of those. It is what a map made against something that is
     // not a path keys its own root under, and a full path is never under such a root.
     if prefix.is_empty() {
-        return !is_absolute_key(path);
+        return path.is_empty() || path[0] != b'/';
     }
-    if path == prefix {
+    if path.len() < prefix.len() {
+        return false;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= prefix.len(),
+            prefix.len() <= path.len(),
+            prefix.len() > 0,
+            prefix@ != seq![b'/'],
+            forall|before: int| 0 <= before < at ==> path@[before] == prefix@[before],
+        decreases prefix.len() - at,
+    ))]
+    while at < prefix.len() {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let differs = path[at] != prefix[at];
+        if differs {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(path@.subrange(0, prefix.len() as int)[at as int] != prefix@[at as int]);
+                if path@ == prefix@ {
+                    assert(path@[at as int] == prefix@[at as int]);
+                }
+            }
+            return false;
+        }
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(path@.subrange(0, prefix.len() as int) =~= prefix@);
+    }
+    if path.len() == prefix.len() {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(path@ =~= prefix@);
+        }
         return true;
     }
-    path.strip_prefix(prefix)
-        .is_some_and(|rest| rest.starts_with('/'))
+    path[prefix.len()] == b'/'
 }
 
 #[cfg(test)]
@@ -1010,7 +1720,7 @@ mod tests {
                 let expected = store
                     .rules
                     .iter()
-                    .filter(|(prefix, _)| covers(prefix, path, store.case.folds()))
+                    .filter(|(prefix, _)| covers(prefix, path, store.case_folding().folds()))
                     .max_by_key(|(prefix, _)| {
                         if prefix.is_empty() || *prefix == "/" {
                             0
@@ -1281,6 +1991,18 @@ mod tests {
         assert!(store.is_trusted("src/foo"));
     }
 
+    /// A directory whose name is one byte covers what is beneath it and nothing else: only the key
+    /// `/` is the root, so a rule about `a` reaches `a/x` and not `b` or `/b`.
+    #[test]
+    fn a_one_letter_directory_covers_only_what_is_beneath_it() {
+        assert!(covers_spelled("a", "a"));
+        assert!(covers_spelled("a", "a/x"));
+        assert!(!covers_spelled("a", "b"));
+        assert!(!covers_spelled("a", "/b"));
+        assert!(!covers_spelled("a", "ab"));
+        assert!(covers_spelled("/", "/b"));
+    }
+
     /// Equivalent spellings of a path must be one rule, or a user could trust `./src` and
     /// be surprised that `src` is still untrusted.
     #[test]
@@ -1461,8 +2183,9 @@ mod tests {
         assert!(!covers("src", "SRCFOO", true));
     }
 
-    /// APFS and NTFS open `\u{17f}rc` as `src`, and `\u{17f}` is its own lower case, so folding by
-    /// lower case alone leaves that spelling past every rule written about the file.
+    /// APFS opens `\u{17f}rc` as `src`, and `\u{17f}` is its own lower case, so folding by lower case
+    /// alone leaves that spelling past every rule written about the file. NTFS does not open it as
+    /// `src`; a trust that reaches it there is the Known cost the next test pins.
     #[test]
     fn a_folding_volume_reads_a_long_s_as_the_letter_it_opens_as() {
         assert!(covers("src/fetched.json", "\u{17f}rc/fetched.json", true));
@@ -1480,6 +2203,46 @@ mod tests {
             store.integrity_beneath("\u{17f}rc"),
             Some(Integrity::Untrusted)
         );
+    }
+
+    /// The one-letter fold a trust is compared by joins `\u{17f}` with `s`, `\u{131}` with `i` and the
+    /// Kelvin sign with `k`, which NTFS holds apart (`trust_fold_volume` asks the volume). On such a
+    /// volume a trust for one name decides a file under the other, a Known cost of TRUST-2. A refusal
+    /// recorded under the lookalike, which is what a write of bravebot's own leaves under the name it
+    /// wrote, decides over the trust, since the weakest rule decides every spelling. A map that holds
+    /// spellings apart, or could not ask the volume, does not read the trust for the other name.
+    #[test]
+    fn a_trust_reaches_the_names_the_simple_fold_joins_and_a_refusal_under_them_wins() {
+        for (vouched, lookalike) in [
+            ("src/a.md", "\u{17f}rc/a.md"),
+            ("inc/a.md", "\u{131}nc/a.md"),
+            ("kit/a.md", "\u{212a}it/a.md"),
+        ] {
+            let mut store = TrustStore::new("/work").folding_case(true);
+            store.trust(vouched);
+            assert_eq!(
+                store.integrity_of(lookalike),
+                Some(Integrity::Trusted),
+                "a trust of {vouched} no longer decides {lookalike}"
+            );
+            store.distrust(lookalike);
+            for name in [vouched, lookalike] {
+                assert_eq!(
+                    store.integrity_of(name),
+                    Some(Integrity::Untrusted),
+                    "a refusal under {lookalike} did not decide {name}"
+                );
+            }
+            for case in [CaseFolding::Keeps, CaseFolding::Unknown] {
+                let mut store = TrustStore::new("/work").with_case_folding(case);
+                store.trust(vouched);
+                assert_eq!(
+                    store.integrity_of(lookalike),
+                    None,
+                    "a trust of {vouched} was read for {lookalike} on a map that {case:?}"
+                );
+            }
+        }
     }
 
     /// Both polarities carry across the spellings of a folding volume, since a distrust that missed
@@ -1999,6 +2762,50 @@ mod tests {
             !store.is_trusted("/Users/me/notes/todo.md"),
             "a differently spelled path became a second rule"
         );
+    }
+
+    /// A distrust recorded under the root spelled in another Unicode form is held under that
+    /// absolute key, and [`TrustStore::named`] hands it back as it is because its byte prefix is not
+    /// the root's. It still decides the relative name, since a lookup compares the keys of a rule
+    /// that withholds trust in canonical form (PERM-7, TRUST-18), and it decides the same file named
+    /// in either form of the root. A trust recorded under the other form decides nothing about the
+    /// relative name.
+    ///
+    /// Fails where the distrust is missed and the file reads as trusted, and where the trust is
+    /// found and the file reads as trusted.
+    #[test]
+    fn a_rule_under_another_unicode_form_of_the_root_decides_the_relative_name() {
+        for (root, other) in [
+            ("/work/caf\u{e9}", "/work/cafe\u{301}"),
+            ("/work/cafe\u{301}", "/work/caf\u{e9}"),
+        ] {
+            let mut store = TrustStore::new(root);
+            store.trust("");
+            store.distrust(&format!("{other}/secret.md"));
+
+            assert!(
+                !store.is_trusted("secret.md"),
+                "root {root:?}, rule {other:?}"
+            );
+            assert!(!store.is_trusted(&format!("{root}/secret.md")));
+            assert!(!store.is_trusted(&format!("{other}/secret.md")));
+            assert!(store.is_trusted("open.md"));
+            assert!(
+                store
+                    .rules()
+                    .any(|(name, integrity)| name == format!("{other}/secret.md")
+                        && integrity == Some(Integrity::Untrusted)),
+                "the rule is handed back under the key it was recorded as"
+            );
+
+            let mut trusting = TrustStore::new(root);
+            trusting.trust(&format!("{other}/open.md"));
+            assert!(
+                !trusting.is_trusted("open.md"),
+                "root {root:?}: a trust under {other:?} decided the relative name"
+            );
+            assert!(trusting.is_trusted(&format!("{other}/open.md")));
+        }
     }
 
     /// The interior spellings too, outside the project as inside it. An added directory holds
@@ -2605,5 +3412,260 @@ mod tests {
             moved.integrity_of("/work/SECRET.md"),
             Some(Integrity::Untrusted)
         );
+    }
+
+    /// Answers by exact directory key; a directory not listed keeps case.
+    struct Dirs(Vec<(&'static str, CaseFolding)>);
+
+    impl DirectoryCase for Dirs {
+        fn folding_in(&self, directory: &str) -> CaseFolding {
+            self.0
+                .iter()
+                .find(|(key, _)| *key == directory)
+                .map_or(CaseFolding::Keeps, |(_, case)| *case)
+        }
+    }
+
+    fn dirs(answers: Vec<(&'static str, CaseFolding)>) -> CaseSource {
+        CaseSource::asked(Dirs(answers))
+    }
+
+    /// A source that names what its answers derive from.
+    struct Named(&'static str);
+
+    impl DirectoryCase for Named {
+        fn folding_in(&self, _directory: &str) -> CaseFolding {
+            CaseFolding::Keeps
+        }
+
+        fn identity(&self) -> Option<String> {
+            Some(self.0.to_string())
+        }
+    }
+
+    /// Two separately built sources over the same identity are equal and a different identity is
+    /// not. Rejects an equality by `Arc::ptr_eq` alone (the first assertion fails) and one that is
+    /// always true (the second fails). A source with no identity equals only itself.
+    #[test]
+    fn asked_sources_with_one_identity_are_equal() {
+        let one = CaseSource::asked(Named("/work"));
+        assert_eq!(one, CaseSource::asked(Named("/work")));
+        assert_ne!(one, CaseSource::asked(Named("/other")));
+        assert_eq!(one.clone(), one);
+        assert_ne!(dirs(Vec::new()), dirs(Vec::new()));
+        assert_ne!(one, CaseSource::fixed(CaseFolding::Keeps));
+    }
+
+    fn folded(source: &CaseSource, grant: bool) -> bool {
+        let (prefix, path) = spell_pair("/w/sub/Name.md", "/w/sub/name.md", source, grant);
+        if prefix == path {
+            return true;
+        }
+        assert_eq!(
+            (prefix.as_str(), path.as_str()),
+            ("/w/sub/Name.md", "/w/sub/name.md")
+        );
+        false
+    }
+
+    /// A root that keeps case does not stop a child directory that folds from folding.
+    #[test]
+    fn spell_pair_folds_in_a_child_that_folds_under_a_root_that_keeps() {
+        let source = dirs(vec![
+            ("", CaseFolding::Keeps),
+            ("/w", CaseFolding::Keeps),
+            ("/w/sub", CaseFolding::Folds),
+        ]);
+        assert!(folded(&source, true));
+        assert!(folded(&source, false));
+    }
+
+    /// A root that folds case does not make a child directory that keeps it fold.
+    #[test]
+    fn spell_pair_keeps_in_a_child_that_keeps_under_a_root_that_folds() {
+        let source = dirs(vec![
+            ("", CaseFolding::Folds),
+            ("/w", CaseFolding::Folds),
+            ("/w/sub", CaseFolding::Keeps),
+        ]);
+        assert!(!folded(&source, true));
+        assert!(!folded(&source, false));
+        // The directory above folds, so a segment there folds and the walk then reaches the child.
+        let (prefix, path) = spell_pair("/w/Sub/Name.md", "/w/sub/Name.md", &source, true);
+        assert_eq!(prefix, path);
+    }
+
+    /// An unknown answer folds for a refusal and not for a grant, whatever the root says.
+    #[test]
+    fn spell_pair_reads_an_unknown_child_as_a_refusal_folds_and_a_grant_does_not() {
+        let source = dirs(vec![
+            ("", CaseFolding::Keeps),
+            ("/w/sub", CaseFolding::Unknown),
+        ]);
+        assert!(!folded(&source, true));
+        assert!(folded(&source, false));
+        let source = dirs(vec![
+            ("", CaseFolding::Unknown),
+            ("/w/sub", CaseFolding::Keeps),
+        ]);
+        assert!(!folded(&source, true));
+        assert!(!folded(&source, false));
+    }
+
+    /// The walk stops at the first segment that still differs and leaves the rest as written.
+    #[test]
+    fn spell_pair_stops_at_the_first_segment_that_still_differs() {
+        let source = CaseSource::fixed(CaseFolding::Folds);
+        let (prefix, path) = spell_pair("/w/Sub/x/Name", "/w/sub/y/name", &source, true);
+        assert_eq!(prefix, "/w/sub/x/Name");
+        assert_eq!(path, "/w/sub/y/name");
+        assert_eq!(CaseSource::default(), CaseSource::Fixed(CaseFolding::Keeps));
+        assert_eq!(
+            CaseSource::from(true),
+            CaseSource::fixed(CaseFolding::Folds)
+        );
+        assert_ne!(dirs(vec![]), dirs(vec![]));
+        assert_eq!(format!("{:?}", CaseSource::from(false)), "Fixed(Keeps)");
+        // A string with segments left over keeps the one the other string ran out at.
+        let (prefix, path) = spell_pair("/w/D/.env", "/w/D", &source, true);
+        assert_eq!((prefix.as_str(), path.as_str()), ("/w/D/.env", "/w/D"));
+        let (prefix, path) = spell_pair("/w/D", "/w/D/.env", &source, true);
+        assert_eq!((prefix.as_str(), path.as_str()), ("/w/D", "/w/D/.env"));
+    }
+
+    /// Rejects reading the root's answer for every directory: a root that keeps case would leave
+    /// a distrust recorded under `D/.env` unfound for `D/.ENV`, which `D` holds as one file.
+    #[test]
+    fn an_asked_source_finds_a_distrust_in_a_child_that_folds_under_a_root_that_keeps() {
+        let source = dirs(vec![
+            ("", CaseFolding::Keeps),
+            ("/work", CaseFolding::Keeps),
+            ("/work/D", CaseFolding::Folds),
+        ]);
+        let mut store = TrustStore::new("/work").with_case_source(source);
+        store.trust("");
+        store.distrust("D/.env");
+        assert_eq!(store.integrity_of("D/.ENV"), Some(Integrity::Untrusted));
+        assert_eq!(store.integrity_of("D/.env/x"), Some(Integrity::Untrusted));
+        // The root keeps case, so a spelling differing in the root's own segment is another file.
+        store.distrust("E/.env");
+        assert_eq!(store.integrity_of("e/.env"), Some(Integrity::Trusted));
+    }
+
+    /// Rejects reading the root's answer for every directory: a root that folds case would grant
+    /// a trust recorded under `D/.env` to `D/.ENV`, which `D` holds as another file.
+    #[test]
+    fn an_asked_source_does_not_grant_a_trust_in_a_child_that_keeps_under_a_root_that_folds() {
+        let source = dirs(vec![
+            ("", CaseFolding::Folds),
+            ("/work", CaseFolding::Folds),
+            ("/work/D", CaseFolding::Keeps),
+        ]);
+        let mut store = TrustStore::new("/work").with_case_source(source);
+        store.trust("D/.env");
+        assert_eq!(store.integrity_of("D/.env"), Some(Integrity::Trusted));
+        assert_eq!(store.integrity_of("D/.ENV"), None);
+        assert!(!store.withdraw_trust("D/.ENV"));
+        assert_eq!(store.integrity_of("D/.env"), Some(Integrity::Trusted));
+        // Where the child folds, the same trust is granted.
+        let source = dirs(vec![
+            ("", CaseFolding::Keeps),
+            ("/work/D", CaseFolding::Folds),
+        ]);
+        let mut store = TrustStore::new("/work").with_case_source(source);
+        store.trust("D/.env");
+        assert_eq!(store.integrity_of("D/.ENV"), Some(Integrity::Trusted));
+    }
+
+    /// The working directory answers `root` and its child `D` answers `child`.
+    fn root_and_child(root: CaseFolding, child: CaseFolding) -> CaseSource {
+        dirs(vec![("", root), ("/work", root), ("/work/D", child)])
+    }
+
+    /// Rejects reading the root's answer for every segment in `copy_beneath`.
+    #[test]
+    fn copy_beneath_reads_each_segment_under_the_answer_for_its_directory() {
+        let source = root_and_child(CaseFolding::Keeps, CaseFolding::Folds);
+        let mut store = TrustStore::new("/work").with_case_source(source);
+        store.trust("");
+        store.distrust("D/SUB/x");
+        store.copy_beneath("D/sub", "F");
+        assert_eq!(store.integrity_of("F/x"), Some(Integrity::Untrusted));
+        let source = root_and_child(CaseFolding::Folds, CaseFolding::Keeps);
+        let mut store = TrustStore::new("/work").with_case_source(source);
+        store.trust("D/SUB/x");
+        store.copy_beneath("D/sub", "F");
+        assert_eq!(store.integrity_of("F/x"), None);
+    }
+
+    /// Rejects reading the root's answer for every segment in `withdraw_beneath`.
+    #[test]
+    fn withdraw_beneath_reads_each_segment_under_the_answer_for_its_directory() {
+        let source = root_and_child(CaseFolding::Keeps, CaseFolding::Folds);
+        let mut store = TrustStore::new("/work").with_case_source(source);
+        store.trust("D/SUB/x");
+        assert!(!store.withdraw_beneath("D/sub"));
+        assert_eq!(store.rules().count(), 0);
+        let source = root_and_child(CaseFolding::Folds, CaseFolding::Keeps);
+        let mut store = TrustStore::new("/work").with_case_source(source);
+        store.trust("D/SUB/x");
+        assert!(!store.withdraw_beneath("D/sub"));
+        assert_eq!(store.rules().count(), 1);
+    }
+
+    /// Rejects reading the root's answer for every segment in `integrity_beneath_or`.
+    #[test]
+    fn integrity_beneath_or_reads_each_segment_under_the_answer_for_its_directory() {
+        let source = root_and_child(CaseFolding::Keeps, CaseFolding::Folds);
+        let mut store = TrustStore::new("/work").with_case_source(source);
+        store.trust("");
+        store.distrust("D/SUB/x");
+        assert_eq!(
+            store.integrity_beneath_or("D/sub", Integrity::Trusted),
+            Integrity::Untrusted
+        );
+        let source = root_and_child(CaseFolding::Folds, CaseFolding::Keeps);
+        let mut store = TrustStore::new("/work").with_case_source(source);
+        store.trust("");
+        store.distrust("D/SUB/x");
+        assert_eq!(
+            store.integrity_beneath_or("D/sub", Integrity::Trusted),
+            Integrity::Trusted
+        );
+    }
+
+    /// Rejects reading the root's answer for every segment in `meet`.
+    #[test]
+    fn meet_keeps_the_answer_for_each_directory() {
+        let source = root_and_child(CaseFolding::Keeps, CaseFolding::Folds);
+        let mut ours = TrustStore::new("/work").with_case_source(source);
+        ours.trust("");
+        ours.distrust("D/.env");
+        let mut theirs = TrustStore::new("/work");
+        theirs.trust("");
+        let met = ours.meet(&theirs);
+        assert_eq!(met.integrity_of("D/.ENV"), Some(Integrity::Untrusted));
+        let source = root_and_child(CaseFolding::Folds, CaseFolding::Keeps);
+        let mut ours = TrustStore::new("/work").with_case_source(source);
+        ours.trust("");
+        ours.distrust("D/.env");
+        let met = ours.meet(&theirs);
+        assert_eq!(met.integrity_of("D/.ENV"), Some(Integrity::Trusted));
+    }
+
+    /// Rejects reading the root's answer for every segment in `rebased`.
+    #[test]
+    fn rebased_keeps_the_answer_for_each_directory() {
+        let moved = |root, child| {
+            let source = dirs(vec![("", root), ("/other", root), ("/other/D", child)]);
+            let mut store = TrustStore::new("/work");
+            store.trust("");
+            store.distrust("/other/D/.env");
+            store.rebased(Path::new("/other"), source)
+        };
+        let store = moved(CaseFolding::Keeps, CaseFolding::Folds);
+        assert_eq!(store.integrity_of("D/.ENV"), Some(Integrity::Untrusted));
+        let store = moved(CaseFolding::Folds, CaseFolding::Keeps);
+        assert_eq!(store.integrity_of("/other/D/.ENV"), None);
     }
 }

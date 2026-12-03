@@ -18,6 +18,7 @@ governs:
   - crates/tui/src/app/side_requests.rs
   - crates/tui/src/app/actions.rs
   - crates/tui/src/app/keys.rs
+  - crates/tui/src/app/mouse.rs
   - crates/agent/src/aside.rs
 documented-by: docs/website/docs/using/interactive-mode.md
 ---
@@ -71,9 +72,9 @@ exists to avoid, reappearing on the screen. With several delegates running it is
 since two of the same kind produce identical lines and nothing on the row says which run touched
 which file.
 
-`verified-by: bravebot_tui::state::a_delegates_work_goes_under_its_own_block_and_not_into_the_turns_lines`
-`verified-by: bravebot_tui::state::each_delegates_work_lands_under_the_delegate_that_did_it`
-`verified-by: bravebot_tui::render::every_delegate_is_drawn_with_its_own_work_under_it`
+`verified-by: bravebot_tui::state::tests::a_delegates_work_goes_under_its_own_block_and_not_into_the_turns_lines`
+`verified-by: bravebot_tui::state::tests::each_delegates_work_lands_under_the_delegate_that_did_it`
+`verified-by: bravebot_tui::render::tests::every_delegate_is_drawn_with_its_own_work_under_it`
 
 <a id="WATCH-2"></a>
 ### WATCH-2: which block a line goes in is what the driver said, never what the line says
@@ -87,8 +88,8 @@ belonged to would be taking that decision from model output, which is the thing 
 refuses everywhere else. Order cannot stand in for it either: several runs report at once, so the
 order lines arrive in is the order the work happened rather than the order it was asked for.
 
-`verified-by: bravebot_tui::state::each_delegates_work_lands_under_the_delegate_that_did_it`
-`verified-by: bravebot_tui::state::the_turns_own_lines_come_back_once_a_delegate_has_finished`
+`verified-by: bravebot_tui::state::tests::each_delegates_work_lands_under_the_delegate_that_did_it`
+`verified-by: bravebot_tui::state::tests::the_turns_own_lines_come_back_once_a_delegate_has_finished`
 
 <a id="WATCH-3"></a>
 ### WATCH-3: the block draws the last few of a delegate's work and counts the rest
@@ -100,10 +101,10 @@ how many it has made.
 would otherwise push the turn off the screen. Three rows without the count read as a delegate
 doing very little, which is what the count answers.
 
-`verified-by: bravebot_tui::state::a_delegates_block_draws_the_last_of_its_work_and_counts_the_rest`
-`verified-by: bravebot_tui::render::a_delegate_that_has_done_more_than_is_drawn_says_so`
-`verified-by: bravebot_tui::state::a_preview_does_not_take_a_calls_place_in_the_block`
-`verified-by: bravebot_tui::render::a_delegates_previews_do_not_cost_its_block_the_rows_and_the_count`
+`verified-by: bravebot_tui::state::tests::a_delegates_block_draws_the_last_of_its_work_and_counts_the_rest`
+`verified-by: bravebot_tui::render::tests::a_delegate_that_has_done_more_than_is_drawn_says_so`
+`verified-by: bravebot_tui::state::tests::a_preview_does_not_take_a_calls_place_in_the_block`
+`verified-by: bravebot_tui::render::tests::a_delegates_previews_do_not_cost_its_block_the_rows_and_the_count`
 
 <a id="WATCH-4"></a>
 ### WATCH-4: what the block has no room for is kept, up to a bound
@@ -118,9 +119,9 @@ delegate runs as long as a turn does, and this is held in memory for a person wh
 It counts lines rather than calls because lines are what the memory holds: bounding only the lines
 added as calls leaves a delegate whose results release a preview each growing without limit.
 
-`verified-by: bravebot_tui::state::a_delegate_keeps_the_work_its_block_has_no_room_for`
-`verified-by: bravebot_tui::state::a_delegate_stops_keeping_its_oldest_work`
-`verified-by: bravebot_tui::state::a_preview_is_held_to_the_same_bound_as_a_call`
+`verified-by: bravebot_tui::state::tests::a_delegate_keeps_the_work_its_block_has_no_room_for`
+`verified-by: bravebot_tui::state::tests::a_delegate_stops_keeping_its_oldest_work`
+`verified-by: bravebot_tui::state::tests::a_preview_is_held_to_the_same_bound_as_a_call`
 
 <a id="WATCH-5"></a>
 ### WATCH-5: a delegate that has finished collapses to what the turn was told
@@ -138,13 +139,13 @@ report is the only thing on the screen that says what the run was for: a delegat
 file says which one there and nowhere else, and a round count in its place leaves a person with a
 number for work done in a directory they own.
 
-`verified-by: bravebot_tui::render::a_finished_delegates_lines_are_still_there_to_be_opened`
-`verified-by: bravebot_tui::state::what_a_delegate_ended_with_closes_its_block`
-`verified-by: bravebot_tui::render::a_finished_delegate_collapses_to_what_the_turn_was_told`
-`verified-by: bravebot_tui::render::a_finished_delegate_says_what_it_reported`
-`verified-by: bravebot_tui::render::a_delegate_that_could_not_finish_reports_nothing`
+`verified-by: bravebot_tui::render::tests::a_finished_delegates_lines_are_still_there_to_be_opened`
+`verified-by: bravebot_tui::state::tests::what_a_delegate_ended_with_closes_its_block`
+`verified-by: bravebot_tui::render::tests::a_finished_delegate_collapses_to_what_the_turn_was_told`
+`verified-by: bravebot_tui::render::tests::a_finished_delegate_says_what_it_reported`
+`verified-by: bravebot_tui::render::tests::a_delegate_that_could_not_finish_reports_nothing`
 `verified-by: bravebot_agent::turn::what_a_delegate_reported_reaches_the_person_watching`
-`verified-by: bravebot_tui::render::a_finished_delegates_work_is_still_there_to_be_opened`
+`verified-by: bravebot_tui::render::tests::a_finished_delegates_work_is_still_there_to_be_opened`
 
 <a id="WATCH-6"></a>
 ### WATCH-6: a reply a delegate is writing is drawn nowhere
@@ -157,8 +158,8 @@ sentence drawn there would read as the planner writing something it never wrote,
 sentence drawn in a delegate's view would be the only thing on that screen the delegate did not
 do.
 
-`verified-by: bravebot_tui::state::a_reply_a_delegate_is_writing_is_not_drawn_over_the_turn`
-`verified-by: bravebot_tui::state::what_a_delegate_says_between_its_tool_calls_is_not_in_the_transcript`
+`verified-by: bravebot_tui::state::tests::a_reply_a_delegate_is_writing_is_not_drawn_over_the_turn`
+`verified-by: bravebot_tui::state::tests::what_a_delegate_says_between_its_tool_calls_is_not_in_the_transcript`
 
 <a id="WATCH-7"></a>
 ### WATCH-7: Ctrl-L opens the agents: the list where there are several rows, the one where there is one
@@ -223,15 +224,15 @@ lasts, and a panel is the wrong container for that.
 `verified-by: bravebot_tui::app::tests::watching::alt_l_inside_the_view_closes_the_outputs_and_switches_from_the_agents`
 `verified-by: bravebot_tui::app::tests::watching::alt_l_over_the_agents_with_no_command_says_so_and_stays`
 `verified-by: bravebot_tui::keybindings::the_outputs_chord_is_alt_l_and_can_be_moved_but_not_onto_another_actions_chord`
-`verified-by: bravebot_tui::state::the_watch_list_holds_the_delegate_and_not_the_command`
-`verified-by: bravebot_tui::state::the_two_lists_hold_their_own_kinds_of_row`
+`verified-by: bravebot_tui::state::tests::the_watch_list_holds_the_delegate_and_not_the_command`
+`verified-by: bravebot_tui::state::tests::the_two_lists_hold_their_own_kinds_of_row`
 `verified-by: bravebot_tui::app::tests::watching::enter_opens_the_delegate_the_list_is_on`
-`verified-by: bravebot_tui::state::watching_opens_on_the_delegate_that_is_working`
-`verified-by: bravebot_tui::state::there_is_nothing_to_watch_until_a_delegate_has_run`
-`verified-by: bravebot_tui::state::several_delegates_are_opened_on_the_list_of_them`
-`verified-by: bravebot_tui::state::one_delegate_is_opened_without_a_list_to_pick_from`
-`verified-by: bravebot_tui::render::the_list_stands_over_the_session_rather_than_replacing_it`
-`verified-by: bravebot_tui::render::a_list_taller_than_the_panel_keeps_the_highlighted_row_on_it`
+`verified-by: bravebot_tui::state::tests::watching_opens_on_the_delegate_that_is_working`
+`verified-by: bravebot_tui::state::tests::there_is_nothing_to_watch_until_a_delegate_has_run`
+`verified-by: bravebot_tui::state::tests::several_delegates_are_opened_on_the_list_of_them`
+`verified-by: bravebot_tui::state::tests::one_delegate_is_opened_without_a_list_to_pick_from`
+`verified-by: bravebot_tui::render::tests::the_list_stands_over_the_session_rather_than_replacing_it`
+`verified-by: bravebot_tui::render::tests::a_list_taller_than_the_panel_keeps_the_highlighted_row_on_it`
 
 <a id="WATCH-8"></a>
 ### WATCH-8: a delegate's view opens on what it was asked and closes on what it answered
@@ -248,20 +249,20 @@ view that stopped at the last call leaves them looking at a command, unable to t
 a failure. Comparing two runs is what having several is for, and stepping through wants to arrive
 at the last one and know that it is the last.
 
-`verified-by: bravebot_tui::state::watching_a_delegate_shows_its_lines_rather_than_the_turns`
-`verified-by: bravebot_tui::state::moving_between_delegates_stops_at_each_end`
-`verified-by: bravebot_tui::state::the_session_is_not_a_step_in_a_delegates_own_view`
-`verified-by: bravebot_tui::state::coming_back_from_a_delegate_puts_the_turns_view_where_it_was_left`
-`verified-by: bravebot_tui::state::the_turns_view_is_not_dragged_by_reading_through_a_delegate`
-`verified-by: bravebot_tui::render::a_delegates_view_draws_its_own_lines_and_not_the_turns`
-`verified-by: bravebot_tui::render::a_finished_delegates_view_ends_on_what_the_turn_was_told`
-`verified-by: bravebot_tui::render::a_delegates_view_opens_on_what_it_was_asked_above_its_lines`
-`verified-by: bravebot_tui::render::a_delegates_view_ends_on_what_it_reported`
-`verified-by: bravebot_tui::render::a_delegates_view_does_not_open_on_the_mark`
+`verified-by: bravebot_tui::state::tests::watching_a_delegate_shows_its_lines_rather_than_the_turns`
+`verified-by: bravebot_tui::state::tests::moving_between_delegates_stops_at_each_end`
+`verified-by: bravebot_tui::state::tests::the_session_is_not_a_step_in_a_delegates_own_view`
+`verified-by: bravebot_tui::state::tests::coming_back_from_a_delegate_puts_the_turns_view_where_it_was_left`
+`verified-by: bravebot_tui::state::tests::the_turns_view_is_not_dragged_by_reading_through_a_delegate`
+`verified-by: bravebot_tui::render::tests::a_delegates_view_draws_its_own_lines_and_not_the_turns`
+`verified-by: bravebot_tui::render::tests::a_finished_delegates_view_ends_on_what_the_turn_was_told`
+`verified-by: bravebot_tui::render::tests::a_delegates_view_opens_on_what_it_was_asked_above_its_lines`
+`verified-by: bravebot_tui::render::tests::a_delegates_view_ends_on_what_it_reported`
+`verified-by: bravebot_tui::render::tests::a_delegates_view_does_not_open_on_the_mark`
 `verified-by: bravebot_tui::app::tests::watching::n_and_p_move_between_delegates`
-`verified-by: bravebot_tui::render::a_delegates_view_names_what_it_was_asked_above_its_lines_and_keeps_it_there`
-`verified-by: bravebot_tui::render::a_delegates_view_draws_its_call_then_the_sentence_the_turn_was_told_then_the_report`
-`verified-by: bravebot_tui::render::nothing_the_turn_is_writing_is_drawn_over_a_delegates_view`
+`verified-by: bravebot_tui::render::tests::a_delegates_view_names_what_it_was_asked_above_its_lines_and_keeps_it_there`
+`verified-by: bravebot_tui::render::tests::a_delegates_view_draws_its_call_then_the_sentence_the_turn_was_told_then_the_report`
+`verified-by: bravebot_tui::render::tests::nothing_the_turn_is_writing_is_drawn_over_a_delegates_view`
 
 <a id="WATCH-9"></a>
 ### WATCH-9: the view takes every key, and the way out is read against the nearest level
@@ -306,8 +307,8 @@ they did not open, and they would need a second press to reach the conversation.
 `verified-by: bravebot_tui::app::tests::watching::q_closes_outright_where_there_is_no_list_to_go_back_to`
 `verified-by: bravebot_tui::app::tests::watching::the_way_back_from_an_answer_the_view_opened_by_itself_closes_it`
 `verified-by: bravebot_tui::app::tests::watching::an_answer_over_a_row_opened_from_the_list_closes_on_the_way_back`
-`verified-by: bravebot_tui::app::escape_from_a_clicked_delegate_returns_to_where_the_click_was`
-`verified-by: bravebot_tui::render::the_footer_says_q_closes_a_row_the_list_did_not_open`
+`verified-by: bravebot_tui::app::tests::mouse_transcript_clicks::escape_from_a_clicked_delegate_returns_to_where_the_click_was`
+`verified-by: bravebot_tui::render::tests::the_footer_says_q_closes_a_row_the_list_did_not_open`
 `verified-by: bravebot_tui::app::tests::watching::escape_leaves_the_view_the_way_q_does`
 `verified-by: bravebot_tui::app::tests::watching::the_view_answers_the_stop_keys_before_a_single_request_does`
 `verified-by: bravebot_tui::app::tests::watching::the_view_answers_the_stop_keys_before_the_goal_check_does`
@@ -320,7 +321,7 @@ they did not open, and they would need a second press to reach the conversation.
 `verified-by: bravebot_tui::app::tests::watching::x_stops_the_delegate_the_view_is_on_and_no_other`
 `verified-by: bravebot_tui::app::tests::watching::x_does_nothing_on_the_list_or_on_a_delegate_that_is_not_working`
 `verified-by: bravebot_tui::app::tests::watching::a_chord_on_x_does_not_stop_a_delegate`
-`verified-by: bravebot_tui::render::the_footer_offers_the_stop_key_while_working_and_says_when_it_is_asked`
+`verified-by: bravebot_tui::render::tests::the_footer_offers_the_stop_key_while_working_and_says_when_it_is_asked`
 
 <a id="WATCH-10"></a>
 ### WATCH-10: what is on the screen changes when a person asks, and not otherwise
@@ -340,20 +341,20 @@ could not keep on the screen. The rest are the program acting on something asked
 which is further still from a person asking for the screen back: the only press a reader made was
 the one that opened the view they are in.
 
-`verified-by: bravebot_tui::state::a_delegate_that_finishes_is_still_the_one_being_watched`
-`verified-by: bravebot_tui::state::a_new_delegate_does_not_take_the_screen_from_the_one_being_read`
-`verified-by: bravebot_tui::state::a_new_delegate_does_not_take_the_screen_from_a_command_being_read`
-`verified-by: bravebot_tui::state::a_new_delegate_does_not_move_the_lists_highlight`
-`verified-by: bravebot_tui::state::a_new_delegate_leaves_an_open_view_where_its_reader_put_it`
-`verified-by: bravebot_tui::state::nothing_the_turn_reports_moves_an_open_view`
-`verified-by: bravebot_tui::state::an_aside_beginning_leaves_an_open_view_where_its_reader_put_it`
-`verified-by: bravebot_tui::state::a_turn_taking_a_queued_prompt_leaves_an_open_view_where_its_reader_put_it`
-`verified-by: bravebot_tui::state::a_turn_the_queue_starts_leaves_an_open_view_where_its_reader_put_it`
-`verified-by: bravebot_tui::state::a_loop_tick_leaves_an_open_view_where_its_reader_put_it`
-`verified-by: bravebot_tui::state::a_watch_firing_leaves_an_open_view_where_its_reader_put_it`
-`verified-by: bravebot_tui::state::a_queued_command_line_leaves_an_open_view_where_its_reader_put_it`
-`verified-by: bravebot_tui::state::a_goal_sending_the_work_back_leaves_an_open_view_where_its_reader_put_it`
-`verified-by: bravebot_tui::state::what_starts_without_a_press_leaves_an_open_scroller_where_its_reader_put_it`
+`verified-by: bravebot_tui::state::tests::a_delegate_that_finishes_is_still_the_one_being_watched`
+`verified-by: bravebot_tui::state::tests::a_new_delegate_does_not_take_the_screen_from_the_one_being_read`
+`verified-by: bravebot_tui::state::tests::a_new_delegate_does_not_take_the_screen_from_a_command_being_read`
+`verified-by: bravebot_tui::state::tests::a_new_delegate_does_not_move_the_lists_highlight`
+`verified-by: bravebot_tui::state::tests::a_new_delegate_leaves_an_open_view_where_its_reader_put_it`
+`verified-by: bravebot_tui::state::tests::nothing_the_turn_reports_moves_an_open_view`
+`verified-by: bravebot_tui::state::tests::an_aside_beginning_leaves_an_open_view_where_its_reader_put_it`
+`verified-by: bravebot_tui::state::tests::a_turn_taking_a_queued_prompt_leaves_an_open_view_where_its_reader_put_it`
+`verified-by: bravebot_tui::state::tests::a_turn_the_queue_starts_leaves_an_open_view_where_its_reader_put_it`
+`verified-by: bravebot_tui::state::tests::a_loop_tick_leaves_an_open_view_where_its_reader_put_it`
+`verified-by: bravebot_tui::state::tests::a_watch_firing_leaves_an_open_view_where_its_reader_put_it`
+`verified-by: bravebot_tui::state::tests::a_queued_command_line_leaves_an_open_view_where_its_reader_put_it`
+`verified-by: bravebot_tui::state::tests::a_goal_sending_the_work_back_leaves_an_open_view_where_its_reader_put_it`
+`verified-by: bravebot_tui::state::tests::what_starts_without_a_press_leaves_an_open_scroller_where_its_reader_put_it`
 
 <a id="WATCH-11"></a>
 ### WATCH-11: the footer speaks in the interface's own words, and the turn's own row names the key
@@ -389,22 +390,22 @@ saying so, which is the case the hint exists for.
 **Why only there.** One key named twice on one screen, once beside the spinner and once at the
 foot, reads as two things to press. The line that is always drawn is the one to put it on.
 
-`verified-by: bravebot_tui::render::the_footer_says_which_delegate_this_is_and_whether_it_is_working`
-`verified-by: bravebot_tui::render::the_footer_says_q_closes_a_row_the_list_did_not_open`
-`verified-by: bravebot_tui::render::stepping_from_one_kind_of_row_to_another_changes_the_header_and_the_footer`
-`verified-by: bravebot_tui::render::one_delegate_is_given_no_position_and_no_key_for_moving`
-`verified-by: bravebot_tui::render::the_footer_gives_the_position_and_the_keys_for_moving_where_there_is_more_than_one_row`
-`verified-by: bravebot_tui::render::the_footer_says_a_delegate_that_reported_has_answered`
-`verified-by: bravebot_tui::render::the_footer_quotes_neither_what_a_delegate_was_asked_nor_what_it_said`
-`verified-by: bravebot_tui::render::the_list_carries_its_own_key_row`
-`verified-by: bravebot_tui::render::the_list_names_every_delegate_and_what_each_was_asked`
-`verified-by: bravebot_tui::render::the_row_that_would_open_is_filled_edge_to_edge`
-`verified-by: bravebot_tui::render::a_narrow_row_keeps_the_count_and_loses_the_end_of_the_task`
-`verified-by: bravebot_tui::render::the_row_that_says_what_the_turn_is_doing_leaves_the_key_to_the_hint_line`
-`verified-by: bravebot_tui::render::the_hint_line_names_the_delegate_key_once_one_has_run`
-`verified-by: bravebot_tui::render::the_hint_line_counts_what_each_way_into_the_view_opens`
-`verified-by: bravebot_tui::render::the_shell_hint_line_names_the_view_key_once_something_can_be_opened`
-`verified-by: bravebot_tui::render::the_shortcut_list_names_the_key_that_watches`
+`verified-by: bravebot_tui::render::tests::the_footer_says_which_delegate_this_is_and_whether_it_is_working`
+`verified-by: bravebot_tui::render::tests::the_footer_says_q_closes_a_row_the_list_did_not_open`
+`verified-by: bravebot_tui::render::tests::stepping_from_one_kind_of_row_to_another_changes_the_header_and_the_footer`
+`verified-by: bravebot_tui::render::tests::one_delegate_is_given_no_position_and_no_key_for_moving`
+`verified-by: bravebot_tui::render::tests::the_footer_gives_the_position_and_the_keys_for_moving_where_there_is_more_than_one_row`
+`verified-by: bravebot_tui::render::tests::the_footer_says_a_delegate_that_reported_has_answered`
+`verified-by: bravebot_tui::render::tests::the_footer_quotes_neither_what_a_delegate_was_asked_nor_what_it_said`
+`verified-by: bravebot_tui::render::tests::the_list_carries_its_own_key_row`
+`verified-by: bravebot_tui::render::tests::the_list_names_every_delegate_and_what_each_was_asked`
+`verified-by: bravebot_tui::render::tests::the_row_that_would_open_is_filled_edge_to_edge`
+`verified-by: bravebot_tui::render::tests::a_narrow_row_keeps_the_count_and_loses_the_end_of_the_task`
+`verified-by: bravebot_tui::render::tests::the_row_that_says_what_the_turn_is_doing_leaves_the_key_to_the_hint_line`
+`verified-by: bravebot_tui::render::tests::the_hint_line_names_the_delegate_key_once_one_has_run`
+`verified-by: bravebot_tui::render::tests::the_hint_line_counts_what_each_way_into_the_view_opens`
+`verified-by: bravebot_tui::render::tests::the_shell_hint_line_names_the_view_key_once_something_can_be_opened`
+`verified-by: bravebot_tui::render::tests::the_shortcut_list_names_the_key_that_watches`
 
 <a id="WATCH-12"></a>
 ### WATCH-12: none of this reaches a model, and a delegate's work is not written down
@@ -429,8 +430,8 @@ and its answer is only ever written where the gate that decides what the planner
 could: nothing lands in the record that could not have been in the exchange beside it.
 
 `verified-by: bravebot_agent::turn::what_a_delegate_read_never_reaches_the_planner_that_asked`
-`verified-by: bravebot_tui::state::clearing_forgets_the_delegates`
-`verified-by: bravebot_tui::state::clearing_closes_the_view_over_a_delegate`
+`verified-by: bravebot_tui::state::tests::clearing_forgets_the_delegates`
+`verified-by: bravebot_tui::state::tests::clearing_closes_the_view_over_a_delegate`
 `verified-by: bravebot_tui::sessions::a_question_asked_beside_the_work_survives_a_resume`
 `verified-by: by-construction (a session's record is built from the conversation and the asides; a delegate's lines and what a command printed are held only by the interface and nothing writes them)`
 
@@ -445,12 +446,12 @@ is drawn in. Where the planner was given the words, the person is shown the same
 and the drawing says which happened rather than deciding it. Marking a report the planner read
 would claim a confinement that is not there; drawing an unread one plain would hide one that is.
 
-`verified-by: bravebot_tui::render::a_report_the_planner_may_not_read_is_marked_where_it_is_drawn`
+`verified-by: bravebot_tui::render::tests::a_report_the_planner_may_not_read_is_marked_where_it_is_drawn`
 `verified-by: bravebot_agent::turn::what_a_delegate_reported_reaches_the_person_watching`
 `verified-by: bravebot_agent::turn::a_report_the_planner_was_handed_a_reference_to_is_kept_from_it_and_drawn_marked`
 `verified-by: bravebot_agent::turn::what_collect_delegates_draws_for_the_person_follows_what_the_planner_was_given`
 `verified-by: bravebot_agent::turn::a_delegate_whose_own_context_met_something_untrusted_reports_a_kept_result_through_a_turn`
-`verified-by: bravebot_tui::render::a_report_the_planner_read_is_drawn_plain`
+`verified-by: bravebot_tui::render::tests::a_report_the_planner_read_is_drawn_plain`
 
 <a id="WATCH-14"></a>
 ### WATCH-14: the session is the first row of the list, and choosing it goes back to the conversation
@@ -470,10 +471,10 @@ reach either and had nothing on the screen telling them how to get back to what 
 asked for the list, not for the way out, and a highlight sitting on the way out turns the next
 press of enter into an exit.
 
-`verified-by: bravebot_tui::render::the_list_holds_the_session_above_the_delegates`
-`verified-by: bravebot_tui::state::moving_up_from_the_first_delegate_in_the_list_reaches_the_session`
-`verified-by: bravebot_tui::state::going_back_to_the_list_lands_on_the_delegate_that_was_open`
-`verified-by: bravebot_tui::state::moving_down_from_the_session_in_the_list_reaches_the_first_delegate`
+`verified-by: bravebot_tui::render::tests::the_list_holds_the_session_above_the_delegates`
+`verified-by: bravebot_tui::state::tests::moving_up_from_the_first_delegate_in_the_list_reaches_the_session`
+`verified-by: bravebot_tui::state::tests::going_back_to_the_list_lands_on_the_delegate_that_was_open`
+`verified-by: bravebot_tui::state::tests::moving_down_from_the_session_in_the_list_reaches_the_first_delegate`
 `verified-by: bravebot_tui::app::tests::watching::opening_the_session_row_goes_back_to_the_conversation`
 
 <a id="WATCH-15"></a>
@@ -500,18 +501,18 @@ the footer and the marks in one implementation.
 things happened would move the row under them every time a command finished.
 
 `verified-by: bravebot_agent::turn::what_a_command_printed_reaches_the_person_watching`
-`verified-by: bravebot_tui::state::a_command_this_session_ran_is_something_the_view_can_open`
-`verified-by: bravebot_tui::state::a_rows_place_in_the_list_does_not_move_when_the_next_command_runs`
-`verified-by: bravebot_tui::state::a_command_row_keeps_whether_the_planner_read_it`
-`verified-by: bravebot_tui::render::a_command_row_says_whether_the_planner_read_it`
-`verified-by: bravebot_tui::state::stepping_through_the_outputs_list_reaches_every_command`
-`verified-by: bravebot_tui::state::the_two_lists_hold_their_own_kinds_of_row`
+`verified-by: bravebot_tui::state::tests::a_command_this_session_ran_is_something_the_view_can_open`
+`verified-by: bravebot_tui::state::tests::a_rows_place_in_the_list_does_not_move_when_the_next_command_runs`
+`verified-by: bravebot_tui::state::tests::a_command_row_keeps_whether_the_planner_read_it`
+`verified-by: bravebot_tui::render::tests::a_command_row_says_whether_the_planner_read_it`
+`verified-by: bravebot_tui::state::tests::stepping_through_the_outputs_list_reaches_every_command`
+`verified-by: bravebot_tui::state::tests::the_two_lists_hold_their_own_kinds_of_row`
 `verified-by: bravebot_tui::app::tests::watching::the_outputs_command_opens_what_commands_printed`
-`verified-by: bravebot_tui::state::a_new_delegate_does_not_take_the_screen_from_a_command_being_read`
-`verified-by: bravebot_tui::render::opening_a_command_shows_what_it_printed`
-`verified-by: bravebot_tui::render::output_the_planner_was_kept_from_is_marked_on_every_row`
-`verified-by: bravebot_tui::render::a_command_that_printed_more_than_is_kept_says_so`
-`verified-by: bravebot_tui::render::the_list_names_a_command_row_as_a_command`
+`verified-by: bravebot_tui::state::tests::a_new_delegate_does_not_take_the_screen_from_a_command_being_read`
+`verified-by: bravebot_tui::render::tests::opening_a_command_shows_what_it_printed`
+`verified-by: bravebot_tui::render::tests::output_the_planner_was_kept_from_is_marked_on_every_row`
+`verified-by: bravebot_tui::render::tests::a_command_that_printed_more_than_is_kept_says_so`
+`verified-by: bravebot_tui::render::tests::the_list_names_a_command_row_as_a_command`
 
 <a id="WATCH-16"></a>
 ### WATCH-16: the view says which kind of thing it is showing
@@ -528,10 +529,10 @@ footer say which of the two it is.
 Whether the planner read something, or will read it back, is the one thing about it that cannot be
 worked out from the bytes.
 
-`verified-by: bravebot_tui::render::the_view_says_which_kind_of_thing_it_is_showing`
-`verified-by: bravebot_tui::render::the_view_says_whether_the_model_read_what_a_command_printed`
-`verified-by: bravebot_tui::render::stepping_from_one_kind_of_row_to_another_changes_the_header_and_the_footer`
-`verified-by: bravebot_tui::render::a_commands_view_names_it_and_counts_the_outputs`
+`verified-by: bravebot_tui::render::tests::the_view_says_which_kind_of_thing_it_is_showing`
+`verified-by: bravebot_tui::render::tests::the_view_says_whether_the_model_read_what_a_command_printed`
+`verified-by: bravebot_tui::render::tests::stepping_from_one_kind_of_row_to_another_changes_the_header_and_the_footer`
+`verified-by: bravebot_tui::render::tests::a_commands_view_names_it_and_counts_the_outputs`
 
 <a id="WATCH-17"></a>
 ### WATCH-17: a command's row and its view say how the run ended
@@ -557,9 +558,9 @@ server told to serve a page prints as it goes and never exits, so [tools/run.md]
 RUN-11 has the limit end the run rather than fail it, and a cross beside it would say something
 about the program that is not true.
 
-`verified-by: bravebot_tui::render::a_command_row_says_how_the_run_ended`
-`verified-by: bravebot_tui::render::a_command_stopped_at_the_limit_is_marked_as_work_still_going`
-`verified-by: bravebot_tui::render::a_commands_view_says_how_the_run_ended`
+`verified-by: bravebot_tui::render::tests::a_command_row_says_how_the_run_ended`
+`verified-by: bravebot_tui::render::tests::a_command_stopped_at_the_limit_is_marked_as_work_still_going`
+`verified-by: bravebot_tui::render::tests::a_commands_view_says_how_the_run_ended`
 `verified-by: bravebot_agent::turn::what_a_command_printed_reaches_the_person_watching`
 
 <a id="WATCH-18"></a>
@@ -590,18 +591,18 @@ Asides panel in the context column, which draws the question above the answer as
 narration line in the transcript ([WATCH-19](#WATCH-19)). The narration is a kind of row no turn
 sends, so neither half reaches the planner from it.
 
-`verified-by: bravebot_tui::state::an_aside_is_something_the_view_can_open`
-`verified-by: bravebot_tui::state::an_aside_keeps_its_place_when_a_delegate_is_spawned_after_it`
-`verified-by: bravebot_tui::state::neither_half_of_an_aside_reaches_the_transcript`
-`verified-by: bravebot_tui::state::opening_an_aside_does_not_draw_a_delegates_lines`
-`verified-by: bravebot_tui::app::answering_a_question_beside_the_work_leaves_the_transcript_alone`
-`verified-by: bravebot_tui::app::an_answer_being_written_beside_the_work_is_not_drawn_over_the_turn`
-`verified-by: bravebot_tui::render::the_list_names_an_aside_row_as_an_aside`
-`verified-by: bravebot_tui::render::the_list_row_of_an_aside_says_whether_the_record_keeps_its_answer`
-`verified-by: bravebot_tui::render::stepping_from_one_kind_of_row_to_another_changes_the_header_and_the_footer`
-`verified-by: bravebot_tui::render::an_asides_view_draws_the_question_and_the_answer`
-`verified-by: bravebot_tui::render::an_asides_view_draws_the_question_above_the_answer`
-`verified-by: bravebot_tui::render::an_asides_view_wraps_an_answer_that_is_one_long_line`
+`verified-by: bravebot_tui::state::tests::an_aside_is_something_the_view_can_open`
+`verified-by: bravebot_tui::state::tests::an_aside_keeps_its_place_when_a_delegate_is_spawned_after_it`
+`verified-by: bravebot_tui::state::tests::neither_half_of_an_aside_reaches_the_transcript`
+`verified-by: bravebot_tui::state::tests::opening_an_aside_does_not_draw_a_delegates_lines`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::answering_a_question_beside_the_work_leaves_the_transcript_alone`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::an_answer_being_written_beside_the_work_is_not_drawn_over_the_turn`
+`verified-by: bravebot_tui::render::tests::the_list_names_an_aside_row_as_an_aside`
+`verified-by: bravebot_tui::render::tests::the_list_row_of_an_aside_says_whether_the_record_keeps_its_answer`
+`verified-by: bravebot_tui::render::tests::stepping_from_one_kind_of_row_to_another_changes_the_header_and_the_footer`
+`verified-by: bravebot_tui::render::tests::an_asides_view_draws_the_question_and_the_answer`
+`verified-by: bravebot_tui::render::tests::an_asides_view_draws_the_question_above_the_answer`
+`verified-by: bravebot_tui::render::tests::an_asides_view_wraps_an_answer_that_is_one_long_line`
 `verified-by: bravebot_agent::turn::asking_beside_the_work_reaches_the_model_and_leaves_the_conversation_alone`
 `verified-by: bravebot_ui_bridge::asking_aside::a_btw_is_not_added_to_the_exchange`
 `verified-by: bravebot_ui_bridge::asking_aside::a_recap_is_not_added_to_the_exchange`
@@ -658,15 +659,15 @@ says the question was stopped or why it failed, and a stopped or failed question
 panel. A `/btw` asked beside a turn adds one more line when it goes out, naming the Asides panel and
 saying the turn goes on. Neither line moves the running turn or the lines queued behind it.
 
-`verified-by: bravebot_tui::app::a_btw_answered_beside_a_turn_is_a_row_and_does_not_open_the_view`
-`verified-by: bravebot_tui::app::btw_typed_mid_turn_goes_out_beside_the_turn_and_is_not_queued`
-`verified-by: bravebot_tui::app::a_btw_answered_after_the_turn_ended_is_a_row_and_a_line_and_leaves_the_view`
-`verified-by: bravebot_tui::app::a_btw_that_failed_after_the_turn_ended_says_why`
-`verified-by: bravebot_tui::state::a_question_asked_at_rest_is_named_on_the_indicator_until_it_ends`
-`verified-by: bravebot_tui::state::answering_a_question_beside_the_work_opens_the_view_on_it`
-`verified-by: bravebot_tui::state::answering_a_question_while_the_view_is_open_keeps_the_turns_own_view`
-`verified-by: bravebot_tui::state::answering_a_question_closes_a_history_search_opened_during_the_wait`
-`verified-by: bravebot_tui::render::an_answer_takes_the_screen_from_a_scroller_opened_while_it_was_awaited`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::a_btw_answered_beside_a_turn_is_a_row_and_does_not_open_the_view`
+`verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::btw_typed_mid_turn_goes_out_beside_the_turn_and_is_not_queued`
+`verified-by: bravebot_tui::app::tests::commands_mid_turn::a_btw_answered_after_the_turn_ended_is_a_row_and_a_line_and_leaves_the_view`
+`verified-by: bravebot_tui::app::tests::commands_mid_turn::a_btw_that_failed_after_the_turn_ended_says_why`
+`verified-by: bravebot_tui::state::tests::a_question_asked_at_rest_is_named_on_the_indicator_until_it_ends`
+`verified-by: bravebot_tui::state::tests::answering_a_question_beside_the_work_opens_the_view_on_it`
+`verified-by: bravebot_tui::state::tests::answering_a_question_while_the_view_is_open_keeps_the_turns_own_view`
+`verified-by: bravebot_tui::state::tests::answering_a_question_closes_a_history_search_opened_during_the_wait`
+`verified-by: bravebot_tui::render::tests::an_answer_takes_the_screen_from_a_scroller_opened_while_it_was_awaited`
 `verified-by: bravebot_ui_bridge::asking_aside::a_btw_beside_a_turn_is_asked_over_the_turns_exchange_and_answered_while_it_runs`
 `verified-by: bravebot_ui_bridge::asking_aside::a_btw_still_out_when_the_turn_ends_is_answered_and_recorded`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/aside-command.test.mjs asserts that a /btw the bridge answers besideTurn:true draws one line naming the Asides panel, that an aside.done arriving while a turn runs adds one line and leaves running, the queue and awaitingOrdinal unchanged, that a stopped or failed question is a line and not an aside, and that a session opened or resumed seeds its asides from the bridge answer; make check-ui runs it)`
@@ -688,8 +689,8 @@ The desktop app's Asides panel says both things in the same cases: under an answ
 not keep, that it is not written down, and under a resumed question with no answer, that the record
 did not keep it.
 
-`verified-by: bravebot_tui::render::an_asides_view_says_when_the_answer_is_not_written_down`
-`verified-by: bravebot_tui::render::a_resumed_aside_with_no_answer_says_the_record_did_not_keep_it`
+`verified-by: bravebot_tui::render::tests::an_asides_view_says_when_the_answer_is_not_written_down`
+`verified-by: bravebot_tui::render::tests::a_resumed_aside_with_no_answer_says_the_record_did_not_keep_it`
 `verified-by: bravebot_tui::sessions::an_answer_the_planner_could_not_have_held_is_not_written_down`
 `verified-by: bravebot_agent::turn::an_answer_over_an_untrusted_exchange_is_shown_and_not_written_down`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/aside-command.test.mjs draws the Asides panel and asserts that an answer with kept false says it is not written down and that a resumed aside with a null answer says the record did not keep it; make check-ui runs it)`
@@ -732,13 +733,13 @@ at yet was missing from the list, and each look was a row of its own. A job that
 printed nothing is still the thing a person needs to know about. A row per look also left the
 earlier rows saying the job was running after it had ended.
 
-`verified-by: bravebot_tui::state::a_job_has_its_row_from_the_moment_it_starts`
-`verified-by: bravebot_tui::state::a_look_and_the_finish_update_the_jobs_row_and_add_none`
-`verified-by: bravebot_tui::state::a_delegates_job_and_the_turns_of_the_same_name_are_two_rows`
-`verified-by: bravebot_tui::state::a_jobs_row_stops_adding_lines_at_a_gap_and_at_what_one_look_keeps`
-`verified-by: bravebot_tui::render::a_delegates_job_says_whose_it_is_and_the_turns_does_not`
-`verified-by: bravebot_tui::state::a_job_printing_status_shaped_lines_changes_no_row_mark_or_count`
-`verified-by: bravebot_tui::state::a_look_at_a_job_with_no_row_of_its_own_adds_no_row`
+`verified-by: bravebot_tui::state::tests::a_job_has_its_row_from_the_moment_it_starts`
+`verified-by: bravebot_tui::state::tests::a_look_and_the_finish_update_the_jobs_row_and_add_none`
+`verified-by: bravebot_tui::state::tests::a_delegates_job_and_the_turns_of_the_same_name_are_two_rows`
+`verified-by: bravebot_tui::state::tests::a_jobs_row_stops_adding_lines_at_a_gap_and_at_what_one_look_keeps`
+`verified-by: bravebot_tui::render::tests::a_delegates_job_says_whose_it_is_and_the_turns_does_not`
+`verified-by: bravebot_tui::state::tests::a_job_printing_status_shaped_lines_changes_no_row_mark_or_count`
+`verified-by: bravebot_tui::state::tests::a_look_at_a_job_with_no_row_of_its_own_adds_no_row`
 `verified-by: bravebot_tui::kept_jobs_tests::a_job_stopped_between_turns_keeps_its_one_row_through_the_next_turns_report`
 `verified-by: bravebot_agent::turn::a_background_job_is_announced_when_it_starts_and_its_finish_carries_its_name`
 `verified-by: bravebot_agent::turn::a_look_that_stops_a_job_is_its_finish_under_its_name`
@@ -760,13 +761,13 @@ name is what the planner reads the job by, and it is the only thing that tells t
 line apart. A job with nothing printed has nothing the model could have read or been kept from, so
 either word would be untrue.
 
-`verified-by: bravebot_tui::render::the_list_names_a_job_row_as_a_background_job`
-`verified-by: bravebot_tui::render::a_job_says_nothing_about_a_reading_until_it_has_printed`
-`verified-by: bravebot_tui::render::a_jobs_view_names_the_job_and_whether_it_still_runs`
-`verified-by: bravebot_tui::render::a_jobs_view_says_how_a_job_that_exited_ended`
-`verified-by: bravebot_tui::state::a_job_the_turn_stopped_reads_as_stopped_with_the_turn`
-`verified-by: bravebot_tui::state::a_turn_ending_ends_its_jobs_and_the_next_counts_only_its_own`
-`verified-by: bravebot_tui::render::a_jobs_live_lines_are_marked_as_unread_even_after_a_look_that_was_read`
+`verified-by: bravebot_tui::render::tests::the_list_names_a_job_row_as_a_background_job`
+`verified-by: bravebot_tui::render::tests::a_job_says_nothing_about_a_reading_until_it_has_printed`
+`verified-by: bravebot_tui::render::tests::a_jobs_view_names_the_job_and_whether_it_still_runs`
+`verified-by: bravebot_tui::render::tests::a_jobs_view_says_how_a_job_that_exited_ended`
+`verified-by: bravebot_tui::state::tests::a_job_the_turn_stopped_reads_as_stopped_with_the_turn`
+`verified-by: bravebot_tui::state::tests::a_turn_ending_ends_its_jobs_and_the_next_counts_only_its_own`
+`verified-by: bravebot_tui::render::tests::a_jobs_live_lines_are_marked_as_unread_even_after_a_look_that_was_read`
 
 <a id="WATCH-24"></a>
 ### WATCH-24: a running job's row gains the lines no look has returned
@@ -787,14 +788,14 @@ model happened to look, which can be many minutes. Measured from the planner's l
 lines are exactly the ones it has not read, so the row never joins two runs of lines with a gap and
 never draws a line twice, and nothing has to be reconciled between a look and the screen.
 
-`verified-by: bravebot_agent::tools::unread_output_leaves_the_planners_cursor_where_it_was`
+`verified-by: bravebot_agent::tools::tests::job_looks::unread_output_leaves_the_planners_cursor_where_it_was`
 `verified-by: bravebot_agent::turn::a_running_job_nobody_has_looked_at_gives_the_screen_its_lines_and_the_look_keeps_them`
 `verified-by: bravebot_agent::turn::an_unvouched_running_jobs_lines_are_drawn_and_never_reach_the_planner`
 `verified-by: bravebot_agent::turn::a_running_job_that_printed_past_the_bound_gives_the_screen_only_the_newest_lines`
-`verified-by: bravebot_tui::state::a_jobs_live_lines_replace_each_other_and_the_next_look_takes_them`
-`verified-by: bravebot_tui::state::a_job_printing_status_shaped_live_lines_changes_no_row_mark_or_count`
-`verified-by: bravebot_tui::state::a_delegates_live_lines_go_to_its_job_and_not_the_turns_of_the_same_name`
-`verified-by: bravebot_tui::render::a_jobs_live_lines_are_marked_as_unread_even_after_a_look_that_was_read`
+`verified-by: bravebot_tui::state::tests::a_jobs_live_lines_replace_each_other_and_the_next_look_takes_them`
+`verified-by: bravebot_tui::state::tests::a_job_printing_status_shaped_live_lines_changes_no_row_mark_or_count`
+`verified-by: bravebot_tui::state::tests::a_delegates_live_lines_go_to_its_job_and_not_the_turns_of_the_same_name`
+`verified-by: bravebot_tui::render::tests::a_jobs_live_lines_are_marked_as_unread_even_after_a_look_that_was_read`
 
 <a id="WATCH-25"></a>
 ### WATCH-25: a session whose turn has ended says in the row above the box that something is still active
@@ -835,13 +836,13 @@ has to spend a turn asking whether the session is still working.
 
 **Why a light and not the spinner.** A turning shape beside `done` says the turn has not finished.
 
-`verified-by: bravebot_tui::render::a_turn_that_ended_with_a_loop_live_says_so_against_the_box_under_its_own_line`
-`verified-by: bravebot_tui::render::a_session_with_nothing_going_on_has_no_still_active_row`
-`verified-by: bravebot_tui::render::each_kind_of_thing_still_active_is_named_in_the_row`
-`verified-by: bravebot_tui::render::the_still_active_row_is_not_drawn_while_a_turn_is_running`
-`verified-by: bravebot_tui::render::a_failed_turn_keeps_its_reason_and_gains_the_still_active_row`
-`verified-by: bravebot_tui::render::a_narrow_terminal_gives_up_the_pointer_then_the_parts_whole`
-`verified-by: bravebot_tui::app::a_session_is_owed_a_frame_once_a_second_and_only_while_something_is_active`
+`verified-by: bravebot_tui::render::tests::a_turn_that_ended_with_a_loop_live_says_so_against_the_box_under_its_own_line`
+`verified-by: bravebot_tui::render::tests::a_session_with_nothing_going_on_has_no_still_active_row`
+`verified-by: bravebot_tui::render::tests::each_kind_of_thing_still_active_is_named_in_the_row`
+`verified-by: bravebot_tui::render::tests::the_still_active_row_is_not_drawn_while_a_turn_is_running`
+`verified-by: bravebot_tui::render::tests::a_failed_turn_keeps_its_reason_and_gains_the_still_active_row`
+`verified-by: bravebot_tui::render::tests::a_narrow_terminal_gives_up_the_pointer_then_the_parts_whole`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::a_session_is_owed_a_frame_once_a_second_and_only_while_something_is_active`
 `verified-by: bravebot_tui::indicator::the_standing_light_changes_every_second`
 `verified-by: bravebot_tui::indicator::the_standing_light_stays_on_where_no_motion_is_asked_for`
 

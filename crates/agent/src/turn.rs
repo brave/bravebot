@@ -47,9 +47,13 @@ mod task;
 
 pub use hooked::Hooked;
 pub(crate) use hooked::trouble_sentences;
-use hooked::{fire_checkout_made, fire_hooks, say_prompt_notices, say_stopped_plugins};
+use hooked::{
+    fire_checkout_made, fire_hooks, fire_turn_moment, say_prompt_notices, say_stopped_plugins,
+};
+#[cfg(test)]
 pub(crate) use prompts::PLANNING;
-use prompts::{FOR_A_PERSON, KEPT_FACTS, KEPT_FACTS_END, OPENING};
+pub(crate) use prompts::planning;
+use prompts::{KEPT_FACTS, KEPT_FACTS_END, OPENING, for_a_person};
 pub use result::*;
 pub use task::*;
 
@@ -261,20 +265,20 @@ const EXPANDED_LINES: usize = 500;
 ///
 /// Far enough back to cover what somebody opens a run to ask about, and bounded because a program
 /// can print without end and these are held in memory for a person who may never look.
-const KEPT_LINES: usize = 2000;
+pub(crate) const KEPT_LINES: usize = 2000;
 
 /// How wide a kept line may be before it is cut.
 ///
 /// Wider than a preview, since this is the view somebody opened to read the thing, and still
 /// bounded: a program printing one line of a million characters must not become a million-cell
 /// row.
-const KEPT_WIDTH: usize = 400;
+pub(crate) const KEPT_WIDTH: usize = 400;
 
 /// The first `cap` lines of `content`, or the last, each cut to `width`, released for a screen.
 ///
 /// One release for the whole shaping, so the trail records that content was released once rather
 /// than leaving it implicit in a loop.
-fn released_lines<S: Sink>(
+pub(crate) fn released_lines<S: Sink>(
     policy: &mut Policy<'_, S>,
     tool: &str,
     content: &Labelled<String>,
@@ -526,6 +530,7 @@ pub fn compact<S: Sink, R: Reporter>(
             None,
             hooked.workspace,
             reporter,
+            Some(cancel),
         );
     }
     done
@@ -618,9 +623,11 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             found: Vec::new(),
             delegated: false,
             confined_to: None,
+            delegate: None,
             offered: None,
             servers: None,
             mcp: None,
+            deferred: None,
             jobs: &mut jobs,
             permission_mode: task.permission_mode.clone(),
             vouched_channel: task.vouched_channel,
@@ -863,8 +870,9 @@ pub fn discover_subscription(
 /// definition named: that model is a cost limit its file set (ADDRESS-11, DELEGATE-22), and a
 /// skill loaded inside the turn does not get to raise it. `pinned_by` is that definition's name.
 ///
-/// A skill's model that needs a sign-in this machine has not made is reported and ignored, and the
-/// turn goes on. The returned lines are the notices to show. A skill that changed nothing returns
+/// A skill's model that needs a sign-in this machine has not made, or that is written for a service
+/// bravebot knows with no `provider` block of that id, is reported and ignored, and the turn goes
+/// on. The returned lines are the notices to show. A skill that changed nothing returns
 /// none.
 fn adopt(
     turn_model: &mut Option<String>,
@@ -896,6 +904,15 @@ fn adopt(
                 skill = skill,
                 model = written,
                 reason = crate::backend::refusal_reason(file, why)
+            ));
+        } else if let Some(id) = config.unconfigured_service(&resolved) {
+            // No configured service serves the name, so the rounds keep the session's own and the
+            // person is told which block is missing (BACKEND-3). The name is the skill file's.
+            said.push(t!(
+                skill_model_unconfigured,
+                skill = skill,
+                model = written,
+                id = id
             ));
         } else if crate::backend::Backend::needs_sign_in(config, &resolved) {
             said.push(t!(
@@ -977,6 +994,25 @@ fn adopt_and_say<R: Reporter + ?Sized>(
             .model
             .clone()
             .map(|written| (skill.to_string(), written));
+    }
+}
+
+/// Notice naming unlisted skills, suggesting `search_skills` only where it is offered (TOOL-6).
+fn skills_overview_notice(others: &[&str], search_skills_offered: bool) -> String {
+    let count = tools::tally(others.len(), "skill", "skills");
+    let is_are = if others.len() == 1 { "is" } else { "are" };
+    if search_skills_offered {
+        format!(
+            "{count}, of your own or the project's, {is_are} not listed above: {}. Call \
+             search_skills with a word or phrase if one of these, or something else, might \
+             apply to this task.",
+            others.join(", ")
+        )
+    } else {
+        format!(
+            "{count}, of your own or the project's, {is_are} not listed above: {}.",
+            others.join(", ")
+        )
     }
 }
 
@@ -1318,9 +1354,18 @@ pub(crate) struct Worked {
     run_may_change_files: bool,
     /// The calls counted, for the planner, the person and a goal's judge (GROUND-1).
     pub(crate) work: crate::outcome::Work,
+    /// The write calls that landed in the session's own directory. Kept apart from `work`, which
+    /// leaves them out (GROUND-1), so the unbuilt-changes warning and a goal's judge never read it.
+    /// Said only in a finished delegate's sentence (GROUND-2).
+    pub(crate) session_writes: usize,
 }
 
 impl Worked {
+    /// Count one write call that landed in the session's own directory.
+    fn count_session_write(&mut self) {
+        self.session_writes += 1;
+    }
+
     /// Count what one call did, in the round it was made.
     fn count(&mut self, round: usize, changed_a_file: bool, ran_a_program: bool, failed: bool) {
         if changed_a_file {
@@ -1347,6 +1392,7 @@ impl Worked {
         self.ran_a_program |= delegate.ran_a_program;
         self.run_may_change_files |= delegate.run_may_change_files;
         self.work.then(delegate.work);
+        self.session_writes += delegate.session_writes;
     }
 
     /// Count a `run` line that may change files, as TURN-3 counts a write tool asked for.
@@ -1761,6 +1807,9 @@ fn collect_delegates<S: Sink, R: Reporter>(
     // back in (TURN-4).
     worked: &mut Worked,
     round: usize,
+    // The collecting turn's own tool list, so a checkout notice names another tool only where
+    // this turn's list holds it too (TOOL-6).
+    beside: tools::Beside,
 ) -> Result<usize, TurnError> {
     let mut collected = 0;
     while let Some(at) = delegates
@@ -1788,8 +1837,10 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 // The whole of what the delegate cost is the turn's spend. Only what its own budget
                 // counted is added to what this run's budget counts (DELEGATE-29).
                 account.add_unbudgeted(delegated.usage);
-                account.budgeted_tokens += delegated.budgeted_tokens;
-                account.requests += delegated.requests;
+                account.budgeted_tokens = account
+                    .budgeted_tokens
+                    .saturating_add(delegated.budgeted_tokens);
+                account.requests = account.requests.saturating_add(delegated.requests);
 
                 let kind = delegated.kind;
                 let rounds = ran.map_or(0, |(_, rounds)| rounds);
@@ -1807,7 +1858,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                             delegate_end::budget_sentences(limit.budget, tokens, true);
                         let note = match said.is_empty() {
                             true => note,
-                            false => format!("{note}; {said}"),
+                            false => delegate_end::joined_by_semicolon(note, &said),
                         };
                         (note, format!("{bound}{told}"))
                     }
@@ -1815,12 +1866,24 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 // After what limited or stopped it and before the report, so the planner reads it
                 // whether it is given the words or a reference to them (GROUND-2).
                 let (note, bound) = match work {
-                    Some((work, in_checkout)) => {
-                        let (said, told) = delegate_end::work_sentences(work, in_checkout);
-                        (format!("{note}; {said}"), format!("{bound}{told}"))
+                    Some((work, session_writes, in_checkout)) => {
+                        let (said, told) =
+                            delegate_end::work_sentences(work, session_writes, in_checkout);
+                        (
+                            delegate_end::joined_by_semicolon(note, &said),
+                            format!("{bound}{told}"),
+                        )
                     }
                     None => (note, bound),
                 };
+                // Driver-held durations in whole minutes, told and never branched on (DELEGATE-9).
+                let bound = format!(
+                    "{bound}{}",
+                    delegate_end::time_sentences(
+                        ran.map(|(took, _)| waits.delegate_ran(took)),
+                        waits.turn_elapsed()
+                    )
+                );
                 let slot = conversation.next_reference();
                 let presented = match policy.present(
                     "delegate",
@@ -1861,17 +1924,25 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 let (said, told) = delegate_end::budget_sentences(limit.budget, tokens, false);
                 let note = match said.is_empty() {
                     true => note,
-                    false => format!("{note}, {said}"),
+                    false => delegate_end::joined_by_comma(note, &said),
                 };
                 // A delegate that stopped or failed did what it did all the same. One whose thread
                 // died handed back nothing, so nothing is said (GROUND-2).
                 let (note, done) = match work {
-                    Some((work, in_checkout)) => {
-                        let (said, told) = delegate_end::work_sentences(work, in_checkout);
-                        (format!("{note}; {said}"), told)
+                    Some((work, session_writes, in_checkout)) => {
+                        let (said, told) =
+                            delegate_end::work_sentences(work, session_writes, in_checkout);
+                        (delegate_end::joined_by_semicolon(note, &said), told)
                     }
                     None => (note, String::new()),
                 };
+                let done = format!(
+                    "{done}{}",
+                    delegate_end::time_sentences(
+                        ran.map(|(took, _)| waits.delegate_ran(took)),
+                        waits.turn_elapsed()
+                    )
+                );
                 (
                     note,
                     format!("{body}{told}{done}"),
@@ -1883,10 +1954,10 @@ fn collect_delegates<S: Sink, R: Reporter>(
         };
 
         if let Some((retired, checkout)) = retired {
-            let (said, mark) = delegate_end::checkout_account(retired, &checkout);
+            let (said, mark) = delegate_end::checkout_account(retired, &checkout, beside);
             body.push_str("\n\n");
             body.push_str(&said);
-            note = format!("{note}; {mark}");
+            note = delegate_end::joined_by_semicolon(note, &mark);
         }
 
         reporter.delegate_finished(id, note, failed, reported);
@@ -2261,6 +2332,7 @@ fn reads_that_run_together(
     repeats: &crate::repeated_call::Repeats,
     confined_to: Option<&[String]>,
     offered: Option<&[bravebot_aichat::protocol::Tool]>,
+    delegate: Option<tools::DelegateCall<'_>>,
     hooks: &bravebot_config::hooks::Hooks,
     plugin_hooks: &crate::plugin_hooks::PluginHooks,
 ) -> usize {
@@ -2269,7 +2341,7 @@ fn reads_that_run_together(
     for call in calls {
         // A `job_output` wait that the hold lets through (TURN-9) is never a read-ahead call, so
         // the loop has already stopped at it before `is_held` is asked, and the two agree.
-        if !tools::can_read_ahead(call, confined_to, offered)
+        if !tools::can_read_ahead(call, confined_to, offered, delegate)
             || hooks
                 .firing(
                     bravebot_config::hooks::Moment::ToolFinished,
@@ -2388,6 +2460,7 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
         let session = task.account_session().clone();
         let directory = workspace.root().to_path_buf();
         let notices = std::sync::Arc::clone(&prompt_notices);
+        let cancel = cancel.clone();
         confirmer.alert_when_asking(Some(std::sync::Arc::new(move || {
             // Only a plugin hook already answered yes: this fires with a question on screen.
             let joined = plugin_hooks.joined_without_asking(
@@ -2396,11 +2469,14 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
                 session.plugin_hook_answers(),
                 can_ask_about_hooks,
             );
-            let fired = crate::hooks::fire(
+            let fired = crate::hooks::fire_watched_until(
                 &joined,
                 bravebot_config::hooks::Moment::PromptShown,
                 None,
                 &directory,
+                crate::hooks::default_limit(bravebot_config::hooks::Moment::PromptShown),
+                &|| cancel.is_cancelled(),
+                &mut |_| {},
             );
             let said = trouble_sentences(fired);
             if let Ok(mut held) = notices.lock() {
@@ -2408,25 +2484,19 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
             }
         })));
     }
-    let began = match own {
-        true => fire_hooks(
-            &plugin_hooks.joined_with(
-                &hooks,
-                bravebot_config::hooks::Moment::TurnStarted,
-                None,
-                hook_answers,
-                &mut *confirmer,
-            ),
-            bravebot_config::hooks::Moment::TurnStarted,
-            None,
-            workspace,
-            reporter,
-        ),
-        false => Vec::new(),
-    };
-    // A plugin whose directory no longer matches its record, found while the hooks above were
-    // considered, is named once in a session (PLUGIN-7).
-    let began = [began, say_stopped_plugins(hook_answers, reporter)].concat();
+    // A plugin whose directory no longer matches its record, found while the hooks were
+    // considered, is named after them and once in a session (PLUGIN-7).
+    let began = fire_turn_moment(
+        own,
+        bravebot_config::hooks::Moment::TurnStarted,
+        &hooks,
+        &plugin_hooks,
+        hook_answers,
+        confirmer,
+        workspace,
+        reporter,
+        Some(cancel),
+    );
 
     // The driver has written a checkout for this delegate and nothing has run in it: the moment a
     // person's setup command is for (HOOK-2). A delegate that shares its parent's checkout is not
@@ -2448,6 +2518,13 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
             ),
             workspace,
             reporter,
+            &|| {
+                cancel.is_cancelled()
+                    || task
+                        .stop
+                        .as_ref()
+                        .is_some_and(bravebot_core::cancel::DelegateStop::is_requested)
+            },
         ),
         false => Vec::new(),
     };
@@ -2491,23 +2568,19 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
         fired.extend(say_prompt_notices(&prompt_notices, reporter));
     }
 
-    let ended = match own {
-        true => fire_hooks(
-            &plugin_hooks.joined_with(
-                &hooks,
-                bravebot_config::hooks::Moment::TurnFinished,
-                None,
-                hook_answers,
-                &mut *confirmer,
-            ),
-            bravebot_config::hooks::Moment::TurnFinished,
-            None,
-            workspace,
-            reporter,
-        ),
-        false => Vec::new(),
-    };
-    let ended = [ended, say_stopped_plugins(hook_answers, reporter)].concat();
+    let ended = fire_turn_moment(
+        own,
+        bravebot_config::hooks::Moment::TurnFinished,
+        &hooks,
+        &plugin_hooks,
+        hook_answers,
+        confirmer,
+        workspace,
+        reporter,
+        // Fired after a cancel by design, so the cancel that ended the turn does not reach it
+        // and it runs to its bound (HOOK-2, HOOK-7).
+        None,
+    );
 
     // The rounds' sentences alone, for the caller that asked: the two ends of the turn never fire
     // for a delegate, so what its calls fired and what its checkout's setup said are the whole of
@@ -2620,8 +2693,6 @@ struct Plan<'p> {
     may_write: bool,
     may_run: bool,
     running: tools::Running,
-    /// Which of the tools that results name the turn's list holds, built where the list settles.
-    beside: tools::Beside,
     may_fall_back: bool,
     pinned_by: Option<String>,
     scheduling: tools::Scheduling,
@@ -2671,7 +2742,7 @@ struct State<'s> {
     jobs: &'s mut tools::Jobs,
     told_of_kept_jobs: bool,
     /// What earlier turns left open, until the first round tells the planner (OPEN-4).
-    open_loops: Option<String>,
+    open_loops: Option<crate::open_loops::Loops>,
     run_directory: tools::RunDirectory,
     confined_failures: tools::ConfinedFailures,
     /// The slots a check said `unsafe` about this turn, which `read_output` and `vet_content` do
@@ -2683,11 +2754,18 @@ struct State<'s> {
     /// until a change is told to it (SANDBOX-22).
     told_sandbox: bravebot_sandbox::SandboxMode,
     turn_model: Option<String>,
+    /// The backend the latest request was sent to, which the outcome names beside the model.
+    answered_by: Option<crate::outcome::BackendKind>,
     effort: Option<Effort>,
     switched_by: Option<(String, String)>,
     notices: Vec<crate::skills::Notice>,
     subscription: Option<crate::shared::Spending<'s>>,
     offered: Vec<bravebot_aichat::protocol::Tool>,
+    /// The built-ins held back until the planner loads one by name (TOOL-8).
+    deferred: tools::Deferred,
+    /// Which of the tools that results name the turn's list holds, and which it holds back for
+    /// `load_tool`, built where the list settles and moved by each load (TOOL-6, TOOL-8).
+    beside: tools::Beside,
     mcp: Option<(crate::mcp::Offer, bravebot_aichat::protocol::Usage)>,
     servers: Option<&'s mut crate::lsp::LanguageServers>,
     hook_notices: &'s mut Vec<String>,
@@ -2963,8 +3041,8 @@ where
     // no file can say what one may do. Resolved afresh every turn, as every other standing
     // instruction is, and installed into the kernel, which is what a planner's name is compared
     // against.
-    let (delegates, delegate_notices) =
-        crate::agents::discover(policy, sources, task.home.as_deref());
+    let (delegates, delegate_notices, memories_left) =
+        crate::agents::discover_naming_memories_left(policy, sources, task.home.as_deref());
     notices.extend(delegate_notices);
     notices.extend(crate::agents::skills_not_found(&delegates, &catalogue));
     let reached = task
@@ -3017,6 +3095,14 @@ where
         true => catalogue.named_in(&task.prompt),
         false => Vec::new(),
     };
+    // A kept skill the same line names by its bare name, which loads nothing, so the person is told it
+    // loads only as /name. Taken from the same line under the same condition, and said to the person
+    // alone, so nothing of the skill reaches the planner by it (SKILL-20). Kept until the mode below
+    // is known, since a skill in force as the mode is in the system prompt and draws no note.
+    let named_bare = match task.typed_by_a_person() {
+        true => catalogue.named_bare_in(&task.prompt),
+        false => Vec::new(),
+    };
     // The skill `/mode` keeps applied, read again here so a skill whose file moved, or whose project
     // the map no longer vouches for, is not applied on the strength of an earlier turn. Taken from
     // the set the driver enumerated by its whole name and shown through the gate any skill's body
@@ -3035,6 +3121,12 @@ where
             )));
         }
     }
+    // The skill the mode applied is compared by the catalogue's name for it, which the driver
+    // enumerated, and no text of the line decides it.
+    let named_bare: Vec<_> = named_bare
+        .into_iter()
+        .filter(|skill| !matches!(&skill_mode, Some((name, _)) if *name == skill.name))
+        .collect();
     let catalogue = match named {
         Some(named) => catalogue.only(named),
         None => catalogue,
@@ -3080,7 +3172,8 @@ where
     // Built once and put in front of every round of this turn. Nothing here is stored in the
     // conversation, so a session running many turns holds one copy of AGENTS.md rather than one
     // per turn.
-    let preamble = crate::preamble::compose_in(
+    conversation.set_load_skill_offered(beside_skills.holds(tools::Named::LoadSkill));
+    let mut preamble = crate::preamble::compose_in(
         policy,
         sources,
         workspace,
@@ -3093,10 +3186,18 @@ where
         task.working_towards.as_deref(),
         &task.attribution,
         task.system_prompts.appending.as_deref(),
+        beside_skills,
     );
     if let Some(rooted) = rooted {
         policy.exchange_file_authority(rooted);
     }
+    // Counts and a flag only, so the planner can say what the notices the person was shown mean
+    // (MEMORY-2, SKILL-3). The count is of definitions that loaded through the trust gate and the
+    // flag is a comparison of two paths the driver holds. No name or file word is in it.
+    preamble.for_a_person.push_str(&prompts::left_in_home(
+        memories_left.len(),
+        preamble.home_agents_file_left_in_home,
+    ));
     notices.extend(preamble.notices.iter().cloned());
     notices.extend(rule_notices(
         workspace,
@@ -3129,6 +3230,50 @@ where
             return Err(TurnError::Precommit(denial.to_string()));
         }
     };
+    // What a delegate sharing its parent's list may call of it, so each decision below about what
+    // the run holds is made from its own kind and not from the parent's list.
+    let reach = reachable_by_delegate(task, &delegates, workspace, &offered);
+
+    // Every built-in outside the fixed core list is held back and offered by name under
+    // `load_tool` (TOOL-8). Decided here, before anything is written from the list, so the
+    // descriptions, the refusals and the results below are written from the core list. A name a
+    // definition's `tools:` line or `--tools` named is offered in full, since a person wrote it.
+    // Which tools are held back is decided by the constant list and those lines and by nothing a
+    // file, a result or a server holds.
+    let named_in_full: Vec<String> = match (&task.delegate, &addressed) {
+        (Some(spec), _) => spec.tools().map(<[String]>::to_vec),
+        (None, Some(addressed)) => delegates
+            .get(addressed.name())
+            .and_then(bravebot_core::delegate::Definition::tools)
+            .map(<[String]>::to_vec),
+        (None, None) => None,
+    }
+    .into_iter()
+    .flatten()
+    .chain(
+        bravebot_core::tool_set::settled()
+            .only
+            .into_iter()
+            .flatten(),
+    )
+    // A tick of a self-paced loop is asked by its preamble and by the `loop` skill to call
+    // `schedule_next` on every tick, so that tick is offered it in full. Decided by the turn's
+    // scheduling mode alone.
+    .chain(
+        matches!(scheduling, tools::Scheduling::PacingALoop).then(|| "schedule_next".to_string()),
+    )
+    // A turn in plan mode is asked by its preamble to call `propose_plan` once the plan is
+    // settled (MODE-14), so that turn is offered it in full. Decided by the permission mode
+    // alone, read as the list above read it.
+    .chain(
+        (task.permission_mode.get() == crate::PermissionMode::Plan)
+            .then(|| "propose_plan".to_string()),
+    )
+    .collect();
+    let mut deferred = match task.every_tool_in_full || task.inherited.is_some() {
+        true => tools::Deferred::default(),
+        false => tools::Deferred::split(&mut offered, &named_in_full),
+    };
 
     // Decided as the turn starts, from the same facts a `scopes` argument and a `request_path` call
     // are refused on, so the description does not name a route the session turns down. A turn is
@@ -3136,19 +3281,24 @@ where
     // mode is read once, so the description and the record of what the planner has been told are of
     // the same one; a mode chosen later in the turn is told to the planner as it is chosen
     // (SANDBOX-22).
+    // A delegate that inherited its parent's list sends it as it was, so none of the sections below
+    // is written into it again (DELEGATE-35).
+    let sections = task.inherited.is_none();
     let sandbox_at_start = task.sandbox.get();
-    tools::state_confinement(
-        &mut offered,
-        task.confine_runs,
-        sandbox_at_start,
-        tools::requests_are_accepted(
+    if sections {
+        tools::state_confinement(
+            &mut offered,
             task.confine_runs,
             sandbox_at_start,
-            tools::workspace_is_trusted(policy, workspace),
-        ) && task.permission_mode.answers_requests(),
-        task.permission_mode.nobody_to_ask(),
-    );
-    tools::state_withheld_variables(&mut offered);
+            tools::requests_are_accepted(
+                task.confine_runs,
+                sandbox_at_start,
+                tools::workspace_is_trusted(policy, workspace),
+            ) && task.permission_mode.answers_requests(),
+            task.permission_mode.nobody_to_ask(),
+        );
+        tools::state_withheld_variables(&mut offered);
+    }
 
     // Who answers a read of what a run printed: nobody in a bypass with no screening, a check's
     // word wherever screening is asked for, and a person elsewhere. The first two hold only in a
@@ -3156,40 +3306,65 @@ where
     // `read` to make a round early, and making one would widen what it was confined to, and it
     // has no tool to be pointed at. The mode is read once for each answer and asked again
     // wherever it is used, since the person can leave bypassing while the turn runs.
-    let offers_read_output = offered
-        .iter()
-        .any(|tool| tool.function.name == "read_output");
+    let offers_read_output = offered_names(held_tools(&reach, &offered), "read_output");
     // The same for `vet_content`: it decides whether `fetch_url` and a server's tools are offered
     // a `read` argument, and who answers one.
-    let offers_vet_content = offered_names(&offered, "vet_content");
+    let offers_vet_content = offered_names(held_tools(&reach, &offered), "vet_content");
 
     // A reference sends its holder to `vet_content`, `spawn_processor`, `write_file` and
     // `read_output` only where the list holds them, and so do the descriptions of the tools that
-    // name others. A delegate is never offered the first and a reader the third, and a
+    // name others. A delegate cannot call the first and a reader the third, and a
     // definition's tools line or the command line can leave any of them out of a turn's.
-    let processors = crate::delegate::Processors::of(offered_names(&offered, "spawn_processor"));
+    let processors = crate::delegate::Processors::of(offered_names(
+        held_tools(&reach, &offered),
+        "spawn_processor",
+    ));
     if !offers_vet_content {
         policy.without_vetting();
     }
-    if !offered_names(&offered, "spawn_processor") {
+    if !offered_names(held_tools(&reach, &offered), "spawn_processor") {
         policy.without_spawning();
     }
-    if !offered_names(&offered, "write_file") {
+    if !offered_names(held_tools(&reach, &offered), "write_file") {
         policy.without_writing();
     }
-    if !offered_names(&offered, "run") {
+    if !offered_names(held_tools(&reach, &offered), "run") {
         policy.without_running();
     }
-    if !offered_names(&offered, "read_file") {
+    if !offered_names(held_tools(&reach, &offered), "read_file") {
         policy.without_reading_files();
     }
     if task.permission_mode.nobody_to_ask() {
         policy.without_anybody_to_ask();
     }
+    // Whether the offer to vouch that read_file makes can be answered: somebody can be asked, or
+    // the mode answers it unasked. Read once here, and the listing and the search result both
+    // read this one value from the policy.
+    if !task.permission_mode.answers_a_vouch() {
+        policy.without_an_answer_to_a_vouch();
+    }
     if !offers_read_output {
         policy.without_reading();
     }
-    tools::state_what_is_beside(&mut offered);
+    if sections {
+        tools::state_what_is_beside(&mut offered);
+    }
+    deferred.state_what_is_beside(&offered);
+    if sections {
+        tools::state_what_is_held(&mut offered, &deferred.names());
+    }
+    // `run` sends a request to watch something to the built-in skill `watching` (RUN-18); a turn
+    // whose catalogue lacks it, or holds a skill of the person's or the project's under that name in
+    // its place, or that is offered no `load_skill`, is told the paragraph instead. Decided from
+    // where the catalogue's entry came from, which discovery set, and never from its text.
+    if sections {
+        tools::state_watching_route(
+            &mut offered,
+            catalogue
+                .get(crate::skills::WATCHING_SKILL)
+                .is_some_and(|skill| skill.source == crate::skills::Source::BuiltIn),
+        );
+    }
 
     let setup::ModelForTheTurn {
         pinned_by,
@@ -3220,7 +3395,6 @@ where
     };
     let system = setup::system_prompt(
         task,
-        workspace,
         &delegates,
         addressed.as_ref(),
         style.as_ref(),
@@ -3232,9 +3406,16 @@ where
         &kept_facts,
         offers_vet_content,
         processors,
+        tools::Beside::on(&offered),
         memory,
     );
     let system_text = system.text();
+    let delegate_memory = task
+        .delegate
+        .as_ref()
+        .filter(|_| task.inherited.is_some())
+        .map(|spec| memory(spec.keeps_memory(), spec.definition()))
+        .unwrap_or_default();
 
     // Read context files. Paths come from precommitted routing, so a path is trusted by
     // construction and the read gate can only pass for files the user named.
@@ -3260,7 +3441,7 @@ where
             crate::memory::vouch_for_named(policy, workspace, &path);
         }
         let contents = workspace
-            .read(policy, &Labelled::trusted(path.clone()))
+            .read_mentioned_text(policy, &Labelled::trusted(path.clone()))
             .map_err(|cause| TurnError::of_a_named_read(&path, cause))?;
         admit_context_file(policy, conversation, &path, &contents)?;
     }
@@ -3354,6 +3535,61 @@ where
         }
     }
 
+    // A delegate that shares its parent's system prompt and tool list is told its kind, its
+    // limits and the tools it cannot call in a message of the driver's, ahead of its task. A
+    // message of its own, so the task's words keep the label they are pushed with. The names are
+    // found from the inputs the dispatch refusal uses, including whether a call to `load_tool`
+    // loads anything, which depends on the delegate's own server offer. That offer is settled
+    // here for a delegate, which asks nobody anything to do it, and the rounds use it as it is.
+    let delegate_servers = task.delegate.as_ref().map(|_| {
+        setup::settle_servers(
+            inputs,
+            addressed.as_ref(),
+            policy,
+            confirmer,
+            reporter,
+            &mut None,
+            &mut notices,
+            offers_vet_content,
+        )
+    });
+    if let (Some(spec), Some(_)) = (&task.delegate, &task.inherited) {
+        let may_delegate = setup::delegate_may_delegate(spec, &delegates);
+        let in_checkout = workspace.checkout().is_some();
+        let own_offer = delegate_servers
+            .as_ref()
+            .and_then(|settled| settled.as_ref())
+            .map(|(offer, _)| offer);
+        let cannot_call: Vec<String> = offered
+            .iter()
+            .map(|tool| tool.function.name.clone())
+            .filter(|name| {
+                !tools::loads_a_tool(name, Some(&deferred), own_offer)
+                    && !tools::delegate_may_call(
+                        name,
+                        spec.capabilities(),
+                        spec.tools(),
+                        may_delegate,
+                        in_checkout,
+                    )
+            })
+            .collect();
+        conversation.push_composed_from(
+            Message::user(crate::delegate::brief_for(
+                spec.capabilities(),
+                spec.prompt(),
+                &delegate_memory,
+                may_delegate,
+                processors,
+                spec.budget().is_some(),
+                &cannot_call,
+            )),
+            Composed::Written,
+            Provenance::Driver,
+        );
+        conversation.brief_given();
+    }
+
     // The prompt and what came with it are one message, because that is what the user did: they
     // typed a line and dropped a file on it, or pasted a picture into it. Two messages would put
     // the picture somewhere other than the sentence asking about it.
@@ -3366,6 +3602,16 @@ where
         policy.admit_session_excerpt(id, text.chars().count());
         said.push_str("\n\n");
         said.push_str(text);
+    }
+    // A delegate's checkout is said with its task. Its commit and path differ between the
+    // delegates of one call, so in the system prompt they would end the prefix those delegates
+    // share. In the same message as the task, so a compaction that sends the task again sends
+    // this with it (COMPACT-19, DELEGATE-35). Decided from whether the workspace is a checkout,
+    // which the driver made.
+    if task.delegate.is_some()
+        && let Some(checkout) = workspace.checkout()
+    {
+        said.push_str(crate::delegate::checkout_notice(checkout).trim_end());
     }
     // Nothing was typed, attached or pasted: a provider that requires content in every user
     // message would refuse the request this would otherwise add an empty one to, and the turn
@@ -3505,6 +3751,11 @@ where
             pinned_by.as_deref(),
         );
     }
+    for skill in &named_bare {
+        let said = t!(skill_named_without_its_slash, skill = skill.name.as_str()).to_string();
+        reporter.notice(said.clone());
+        notices.push(crate::skills::Notice::from_message(said));
+    }
 
     // A plain prompt can begin with an internal-note prefix that recounting omits.
     // In that case this position belongs to the next entry, not the submitted prompt.
@@ -3548,14 +3799,10 @@ where
     if !conversation.skills_overview_said() {
         let others = catalogue.other_skill_names();
         if !others.is_empty() {
-            let count = tools::tally(others.len(), "skill", "skills");
-            let is_are = if others.len() == 1 { "is" } else { "are" };
             conversation.push_composed(
-                Message::user(format!(
-                    "{count}, of your own or the project's, {is_are} not listed above: {}. \
-                     Call search_skills with a word or phrase if one of these, or something \
-                     else, might apply to this task.",
-                    others.join(", ")
+                Message::user(skills_overview_notice(
+                    &others,
+                    beside_skills.holds(tools::Named::SearchSkills),
                 )),
                 Composed::Notice,
             );
@@ -3589,23 +3836,29 @@ where
     let mut subscription = premium_key.map(crate::shared::Spending::new);
 
     // The lists of the servers this session reached, settled for this turn (SERVERS-8).
+    // A delegate's was settled before its brief, which needed to know whether it is deferred.
     //
     // The questions this puts to the person are waiting on them, so they are timed and charged
     // to the stalled figure the way a plan run charges the same wait (MANIFEST-15). A run holding
     // no server puts none and adds nothing. A delegate holding a server is offered a list already
     // settled, so it puts none either, and its figure is the usage alone.
-    let mut waiting = crate::confirm::Timed::new(confirmer);
-    let mcp = setup::settle_servers(
-        inputs,
-        addressed.as_ref(),
-        policy,
-        &mut waiting,
-        reporter,
-        &mut subscription,
-        &mut notices,
-        offers_vet_content,
-    );
-    let settled_wait = waiting.waited();
+    let (mcp, settled_wait) = match delegate_servers {
+        Some(settled) => (settled, std::time::Duration::ZERO),
+        None => {
+            let mut waiting = crate::confirm::Timed::new(confirmer);
+            let mcp = setup::settle_servers(
+                inputs,
+                addressed.as_ref(),
+                policy,
+                &mut waiting,
+                reporter,
+                &mut subscription,
+                &mut notices,
+                offers_vet_content,
+            );
+            (mcp, waiting.waited())
+        }
+    };
     // What checking the servers' lists spent is this turn's, since this turn is what asked.
     let mut account = crate::outcome::Spent {
         context_tokens: conversation.last_request_tokens(),
@@ -3629,24 +3882,38 @@ where
             ..account
         });
     }
-    if let Some((offer, _)) = &mcp {
+    if let Some((offer, _)) = mcp.as_ref().filter(|_| sections) {
         offered.extend(offer.functions());
-        if offer.is_deferred() {
-            tools::offer_tool_loader(&mut offered, &offer.unloaded());
-        }
+    }
+    // One loader for the built-ins held back and the server tools offered by name (TOOL-8,
+    // SERVERS-16), after every tool offered in full, so a load appends after it and the list in
+    // front of it stays the same.
+    let servers_unloaded = mcp
+        .as_ref()
+        .filter(|(offer, _)| offer.is_deferred())
+        .map(|(offer, _)| offer.unloaded())
+        .unwrap_or_default();
+    if sections && (deferred.holds_any() || !servers_unloaded.is_empty()) {
+        tools::offer_tool_loader(&mut offered, &deferred.names(), &servers_unloaded);
     }
 
     // Whether a write tool is offered at all, which a run offered none cannot be nudged into.
-    // Read once: a tool loaded while the turn runs is a server's, never one of these. The mode
-    // can change while it runs, and is read where the nudge is decided.
-    let may_write = tools::offer_writes(&offered);
-    let may_run = tools::offer_runs(&offered);
+    // Read once, from the list the turn starts with. A built-in loaded later can write
+    // (`download_url`, `apply_checkout`), but one is held back only from a list that kept the core
+    // list's `write_file` and `edit_file` wherever its kind may write, and a `tools:` line or
+    // `--tools` offers in full what it names, so the answer is the same after a load. A server's
+    // tool loaded later is never one of these. The mode can change while the turn runs, and is
+    // read where the nudge is decided.
+    let may_write = tools::offer_writes(held_tools(&reach, &offered));
+    let may_run = tools::offer_runs(held_tools(&reach, &offered));
     // The same question in the form the refusals read it in: a tool that will not answer may say
     // to use `run` only where this turn has one to use.
-    let running = tools::Running::on(&offered);
+    let running = tools::Running::on(held_tools(&reach, &offered));
     // Which of the tools that results and refusals name this turn's list holds, so none of that
-    // text names one the list lacks (TOOL-6).
-    let beside = tools::Beside::on(&offered);
+    // text names one the list lacks (TOOL-6). What the turn holds back for `load_tool` is named
+    // only beside `load_tool`, in a result whose situation is the held tool's (TOOL-8). Kept on
+    // the rounds' state, since a load moves a tool from the second set to the first.
+    let beside = tools::Beside::on(held_tools(&reach, &offered)).with_loadable(&deferred.names());
     // The pipelines this turn leaves running. Held here so they end here: dropping this kills
     // whatever is still going, which is what keeps a background job from outliving the turn that
     // started it and becoming an effect nobody is watching.
@@ -3666,7 +3933,6 @@ where
         may_write,
         may_run,
         running,
-        beside,
         // A delegate and a turn on a definition's model do not move to the fallback model
         // (BACKEND-53): that model is a boundary its file drew.
         may_fall_back: task.delegate.is_none() && pinned_by.is_none(),
@@ -3760,11 +4026,14 @@ where
         },
         told_sandbox: sandbox_at_start,
         turn_model,
+        answered_by: None,
         effort,
         switched_by,
         notices,
         subscription,
         offered,
+        deferred,
+        beside,
         mcp,
         servers,
         hook_notices,
@@ -3774,7 +4043,11 @@ where
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
         // what makes "a delegate does not outlive the turn that spawned it" a fact about the program
         // rather than a promise about the code.
-        let mut spawned = Spawned::default();
+        let mut spawned = Spawned {
+            delegates: Vec::new(),
+            waits: crate::timing::DelegateWait::began_at(began)
+                .reading_ahead(task.clocks_read_ahead),
+        };
         let result = run_rounds(
             scope,
             inputs,
@@ -3798,6 +4071,7 @@ where
                 &mut *state.hook_notices,
                 &mut state.worked,
                 state.steps,
+                state.beside,
             );
         }
         result
@@ -3856,6 +4130,7 @@ where
         reply: completion.content,
         answer,
         model: completion.model,
+        backend: state.answered_by,
         steps: state.steps,
         trust,
         programs,
@@ -3894,23 +4169,71 @@ fn offered_names(offered: &[bravebot_aichat::protocol::Tool], name: &str) -> boo
     offered.iter().any(|tool| tool.function.name == name)
 }
 
+/// The tools of a delegate that shares its parent's list which its own kind may call, found from
+/// the same fixed inputs the dispatch refusal uses ([`tools::delegate_may_call`]), or `None` for
+/// any other turn, whose list is what it can call.
+fn reachable_by_delegate(
+    task: &Task,
+    delegates: &bravebot_core::delegate::Definitions,
+    workspace: &Workspace,
+    offered: &[bravebot_aichat::protocol::Tool],
+) -> Option<Vec<bravebot_aichat::protocol::Tool>> {
+    let spec = task.delegate.as_ref()?;
+    task.inherited.as_ref()?;
+    let may_delegate = setup::delegate_may_delegate(spec, delegates);
+    let in_checkout = workspace.checkout().is_some();
+    Some(
+        offered
+            .iter()
+            .filter(|tool| {
+                tools::delegate_may_call(
+                    &tool.function.name,
+                    spec.capabilities(),
+                    spec.tools(),
+                    may_delegate,
+                    in_checkout,
+                )
+            })
+            .cloned()
+            .collect(),
+    )
+}
+
+/// What a decision about the tools a run holds reads: the list a delegate may call where it shares
+/// its parent's list, and the offered list otherwise.
+fn held_tools<'a>(
+    reach: &'a Option<Vec<bravebot_aichat::protocol::Tool>>,
+    offered: &'a [bravebot_aichat::protocol::Tool],
+) -> &'a [bravebot_aichat::protocol::Tool] {
+    reach.as_deref().unwrap_or(offered)
+}
+
 /// Who holds a picture this run has just been handed, for the rows its person is shown about it.
 ///
 /// Decided from whether the run is a delegate and from the tools it was offered, which are the
 /// driver's own, and from nothing the picture holds. The rows can say only what those tools can do
-/// about looking at the picture: a delegate is never offered `vet_content`, and a turn addressed to
+/// about looking at the picture: a delegate cannot call `vet_content`, and a turn addressed to
 /// a definition or limited by the command line may be offered neither it nor `write_file`.
 fn holder_of_a_picture(
     task: &Task,
     offered: &[bravebot_aichat::protocol::Tool],
 ) -> crate::report::Holder {
     let writes = offered_names(offered, "write_file");
-    match task.delegate {
+    match &task.delegate {
         None => crate::report::Holder::Session {
             vets: offered_names(offered, "vet_content"),
             writes,
         },
-        Some(_) => crate::report::Holder::Delegate { writes },
+        Some(spec) => crate::report::Holder::Delegate {
+            writes: writes
+                && tools::delegate_may_call(
+                    "write_file",
+                    spec.capabilities(),
+                    spec.tools(),
+                    false,
+                    false,
+                ),
+        },
     }
 }
 
@@ -3987,12 +4310,20 @@ where
         reporter.phase(round);
 
         let model = state.turn_model.as_deref().unwrap_or(&config.default_model);
+        // The level lowered for this one request after a reply that thought until the ceiling,
+        // and the turn's own otherwise (TURN-7). Taken, so the request after it is sent the
+        // turn's level; `state.effort` is never changed by it.
+        let effort = state
+            .retries
+            .effort_for_the_next_request
+            .take()
+            .or(state.effort);
         let request = round_steps::build_request(
             model,
             conversation,
             system,
             system_text,
-            state.effort,
+            effort,
             task,
             state.may_call_tools,
             &state.offered,
@@ -4025,6 +4356,13 @@ where
         // The request answers to a token of its own, which also reads as cancelled once the turn is
         // stopped. A line typed while the reply is no more than thinking or a call being written
         // cancels this one alone, and the turn goes on (INPUT-10).
+        // A delegate that is not the first of its call waits here, once, until the first one's
+        // first request has been answered, so it reads the prefix that request wrote rather than
+        // writing the same one again (DELEGATE-35). Decided from a flag the driver sets after its
+        // own call returns, and from the stops.
+        if let Some(first) = &task.first_request {
+            first.before_request(cancel, task.stop.as_ref());
+        }
         let request_cut = cancel.within();
         let cuttable = cutting::Cuttable::new();
         let watch = may_cut
@@ -4046,6 +4384,7 @@ where
             if let Some(subscription) = state.subscription.as_mut() {
                 client = client.with_subscription(subscription);
             }
+            state.answered_by = Some(client.kind());
             client.complete_streaming(policy, &request, |progress| {
                 let phase = if progress.attempt > 1 && progress.output_tokens == 0 {
                     Phase::Reconnecting(progress.retry)
@@ -4060,7 +4399,7 @@ where
                 // Prose is being read as it arrives, until the model starts a call: the sentence
                 // before a call is over by then, and what the person is waiting on is the call.
                 cuttable.note(progress.prose && progress.calling.is_none());
-                reporter.output_tokens(written_before + round_shown);
+                reporter.output_tokens(written_before.saturating_add(round_shown));
                 // Straight through to the screen. Sent whether or not there is anything in it:
                 // asking would be a question about untrusted text, and the interface is the side
                 // allowed to ask that one.
@@ -4081,11 +4420,16 @@ where
                 }
             })
         };
+        // Whatever came of it, the first delegate's first request is over, so the ones after it
+        // may send theirs (DELEGATE-35).
+        if let Some(first) = &task.first_request {
+            first.after_request();
+        }
         // Whatever came of the request: a ChatGPT sign-in renewed for it that the file could not take
         // is news either way, and nothing is said unless one was (CHATGPT-7).
         crate::chatgpt::say_an_unsaved_renewal(reporter);
         crate::xai::say_an_unsaved_renewal(reporter);
-        state.shown_before = written_before + round_shown;
+        state.shown_before = written_before.saturating_add(round_shown);
         // Retries included, because a round that had to reconnect really did keep the turn waiting
         // that long. The count is what the turn spent, not what the endpoint would have taken had
         // the connection held.
@@ -4262,11 +4606,21 @@ where
             // is read at once. The calls before it have finished and the ones after it have
             // not started, so this is the only place the run can be told apart from the rest.
             if index >= examined {
+                let may_delegate = task
+                    .delegate
+                    .as_ref()
+                    .is_some_and(|spec| setup::delegate_may_delegate(spec, policy.delegates()));
                 let reads = reads_that_run_together(
                     &completion.calls[index..],
                     &state.repeats,
-                    addressed.as_ref().map(|addressed| addressed.tools()),
+                    task.confined_to(addressed.as_ref()),
                     Some(&state.offered),
+                    task.delegate.as_ref().map(|spec| tools::DelegateCall {
+                        capabilities: spec.capabilities(),
+                        may_delegate,
+                        in_checkout: workspace.checkout().is_some(),
+                        kind: spec.kind().as_str(),
+                    }),
                     hooks,
                     plugin_hooks,
                 );
@@ -4333,7 +4687,11 @@ where
                     state.mcp.as_ref().map(|(offer, _)| offer),
                     &*conversation.quarantine(),
                     call,
-                    crate::repeated_call::refusal(&call.function.name, state.repeats.count()),
+                    crate::repeated_call::refusal(
+                        &call.function.name,
+                        state.repeats.count(),
+                        state.beside,
+                    ),
                 ))
             } else {
                 None
@@ -4347,6 +4705,10 @@ where
                 false => Vec::new(),
             };
             let (quarantine, reads) = conversation.for_a_tool();
+            let delegate_may_delegate = task
+                .delegate
+                .as_ref()
+                .is_some_and(|spec| setup::delegate_may_delegate(spec, policy.delegates()));
             // Used only while the context is what it was when the read ran. A call after one
             // whose result the planner was shown runs under the context that result left, and
             // the read was taken under the one before it.
@@ -4369,6 +4731,7 @@ where
                         &request.messages,
                         &typed,
                         &arrival,
+                        delegate_may_delegate,
                     ),
                     &mut asking,
                     reporter,
@@ -4396,6 +4759,10 @@ where
                 inputs,
                 plan,
                 state,
+                match &grown {
+                    Some((system, _)) => system,
+                    None => &plan.system,
+                },
                 reporter,
                 delegates,
                 confirming,
@@ -4549,6 +4916,9 @@ where
                     .collect();
                 let capped =
                     sentences::listing_capped_note(output.incomplete, entries.at_the_cap, &cut);
+                // Beside the references for the same reason, so a listing that ran out of time
+                // does not reach the planner looking like the whole tree.
+                let timed_out = sentences::listing_timed_out_note(output.timed_out, " ");
                 // A count and no names, in the sentence every quarantined walk result shares.
                 let linked = sentences::links_note(&output.tool, output.links);
                 // The pattern's own sentence, which the tool wrote from the pattern the planner
@@ -4569,7 +4939,7 @@ where
                 let listed = |described: &str| {
                     format!(
                         "{TOOL_RESULT_PREFIX}{} could not be shown to you. Its {} entries are \
-             quarantined, one reference each.{capped}{linked}{unmatched}{read_instead}\n\n{described}",
+             quarantined, one reference each.{capped}{timed_out}{linked}{unmatched}{read_instead}\n\n{described}",
                         output.tool,
                         references.len(),
                     )
@@ -4826,7 +5196,7 @@ where
                                 reporter,
                                 &mut state.objections,
                                 &reference.slot,
-                                plan.beside,
+                                state.beside,
                             )
                         };
                         // A check made here is a model call like the one read_output makes, so
@@ -4989,14 +5359,20 @@ where
                 // a model's context, and a screen is not a context. It is their directory,
                 // and a line saying "12 lines, quarantined" does not tell them what ran.
                 if let Some(command) = &output.printed_by {
-                    let (lines, total) = released_lines(
-                        policy,
-                        &output.tool,
-                        &output.text,
-                        KEPT_LINES,
-                        KEPT_WIDTH,
-                        false,
-                    );
+                    // Released once, by dispatch, for the finished call; the same lines are
+                    // reported here. A result that did not come through dispatch's release is
+                    // released now.
+                    let (lines, total) = match output.printed.clone() {
+                        Some(printed) => (printed.lines, printed.total),
+                        None => released_lines(
+                            policy,
+                            &output.tool,
+                            &output.text,
+                            KEPT_LINES,
+                            KEPT_WIDTH,
+                            false,
+                        ),
+                    };
                     reporter.printed(crate::report::Printed {
                         command: command.line.clone(),
                         lines,
@@ -5183,6 +5559,9 @@ where
                         // like one that found everything there was.
                         let capped =
                             sentences::capped_note(&output.tool, output.incomplete, output.paging);
+                        // A listing that ran out of time did not stop at a cap, and has its own
+                        // sentence, said beside the cap's where both cut it.
+                        let timed_out = sentences::listing_timed_out_note(output.timed_out, "\n\n");
                         let linked = sentences::links_note(&output.tool, output.links);
                         // A listing that asked to read and was kept back is one reference, so the
                         // pattern's sentence the per-entry arm carries goes here (LIST-7). Only a
@@ -5207,18 +5586,20 @@ where
                                 output_cap,
                             )
                         };
-                        let advice = advice_beside(plan.beside);
+                        let advice = advice_beside(state.beside);
                         // `read: true` asked of `fetch_url` or a server's tool that still came
                         // back as a reference: said once, so it does not read as an unexplained
                         // quarantine. Nothing for a run, whose sentence is `run_advice`'s.
                         let not_returned = if a_run {
-                            ""
+                            String::new()
                         } else {
                             sentences::read_not_returned(
                                 output.read_asked,
                                 read_gate,
                                 reference.bytes,
                                 output_cap,
+                                &output.tool,
+                                state.beside,
                             )
                         };
                         // Only where git ran in a directory whose repository read_git
@@ -5231,7 +5612,7 @@ where
                                 .ran_git_in
                                 .iter()
                                 .any(|directory| workspace.read_git_opens(policy, directory)),
-                            plan.beside,
+                            state.beside,
                         );
                         let left_out = sentences::left_out_note(output.left_out);
                         let respelled = sentences::respelled_note(output.respelled);
@@ -5255,9 +5636,19 @@ where
                                 .bytes
                                 .is_some_and(|bytes| bytes != 0 && bytes <= output_cap),
                         );
+                        // A run offered read_file and not vet_content, which a delegate is, has
+                        // read_file's offer to vouch as its one way to read a file a search found,
+                        // and is told so where the offer can be answered. The sentence is decided
+                        // from the tool's name, the offered list and the policy's answer to
+                        // whether the offer can be answered, which the listing also reads.
+                        let read_by_name = sentences::read_file_would_vouch(
+                            &output.tool,
+                            state.beside,
+                            policy.vouch_is_answerable(),
+                        );
                         let composed = |described: &str, advice: &str| {
                             format!(
-                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{linked}{unmatched}{left_out}{respelled}{advice}{not_returned}{read_instead}{history}",
+                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{linked}{unmatched}{left_out}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
                                 output.tool,
                             )
                         };
@@ -5641,11 +6032,140 @@ mod tests {
             tools::Scheduling::NoLaterLook
         );
 
+        // A line the person typed while the session's own loop, goal or watch is live is told
+        // which of the three takes the next look, and is not told that nothing will. A tick and
+        // an addressed turn keep what they had, whatever the caller says.
+        for (later_look, scheduling) in [
+            (LaterLook::UnderALoop, tools::Scheduling::UnderALoop),
+            (LaterLook::UnderAGoal, tools::Scheduling::UnderAGoal),
+            (LaterLook::UnderAWatch, tools::Scheduling::UnderAWatch),
+        ] {
+            let under = Task::new("x").later_look(later_look);
+            assert_eq!(
+                setup::scheduling_for(&plain(under.clone())),
+                scheduling,
+                "{later_look:?}"
+            );
+            assert_eq!(
+                setup::scheduling_for(&addressed(under.clone())),
+                tools::Scheduling::NoLaterLook,
+                "{later_look:?}"
+            );
+            assert_eq!(
+                setup::scheduling_for(&plain(under.ticking(tick(false)))),
+                tools::Scheduling::TheirInterval,
+                "{later_look:?}"
+            );
+        }
+        assert_eq!(
+            setup::scheduling_for(&plain(Task::new("x").later_look(LaterLook::Nothing))),
+            tools::Scheduling::NoLaterLook
+        );
+
         assert_eq!(
             setup::arming_for(&addressed(Task::new("x"))),
             crate::watch::Arming::Unavailable
         );
         assert_eq!(setup::arming_for(&plain(Task::new("x"))), allowed);
+    }
+
+    /// SCHED-6: the one rule every client asks for what takes the next look at a line. A line
+    /// this program wrote is one nothing sends again whatever the session holds; then a loop, a
+    /// goal and a watch, in that order; a paused goal sends nothing back; and only a session
+    /// holding none of them leaves the answer to whether the caller sends the line again.
+    /// Rejects: who wrote the line checked after the loop, goal or watch; the goal checked ahead
+    /// of the loop; a paused goal answered as a goal in force or handed on to the watches; and a
+    /// caller that sends nothing again offered a later look of its own.
+    #[test]
+    fn what_takes_the_next_look_at_a_line_follows_one_order() {
+        let persons = AboutTheLine {
+            the_persons: true,
+            sent_again_after_a_wait: true,
+            ..AboutTheLine::default()
+        };
+        let everything = AboutTheLine {
+            loop_live: true,
+            goal: GoalHeld::InForce,
+            watch_live: true,
+            ..persons
+        };
+        for (line, expected, case) in [
+            (persons, LaterLook::ThisTurnArranges, "an idle session"),
+            (
+                AboutTheLine {
+                    sent_again_after_a_wait: false,
+                    ..persons
+                },
+                LaterLook::Nothing,
+                "a caller that sends nothing again",
+            ),
+            (
+                AboutTheLine {
+                    the_persons: false,
+                    ..everything
+                },
+                LaterLook::Nothing,
+                "this program's line under everything",
+            ),
+            (
+                everything,
+                LaterLook::UnderALoop,
+                "a loop beside a goal and a watch",
+            ),
+            (
+                AboutTheLine {
+                    loop_live: false,
+                    ..everything
+                },
+                LaterLook::UnderAGoal,
+                "a goal beside a watch",
+            ),
+            (
+                AboutTheLine {
+                    loop_live: false,
+                    goal: GoalHeld::Paused,
+                    ..everything
+                },
+                LaterLook::Nothing,
+                "a paused goal beside a watch",
+            ),
+            (
+                AboutTheLine {
+                    goal: GoalHeld::Paused,
+                    ..persons
+                },
+                LaterLook::Nothing,
+                "a paused goal on a caller that sends the line again",
+            ),
+            (
+                AboutTheLine {
+                    watch_live: true,
+                    ..persons
+                },
+                LaterLook::UnderAWatch,
+                "a watch",
+            ),
+            (
+                AboutTheLine {
+                    watch_live: true,
+                    sent_again_after_a_wait: false,
+                    ..persons
+                },
+                LaterLook::UnderAWatch,
+                "a watch on a caller that sends nothing again",
+            ),
+            (
+                AboutTheLine {
+                    goal: GoalHeld::InForce,
+                    sent_again_after_a_wait: false,
+                    ..persons
+                },
+                LaterLook::UnderAGoal,
+                "a goal on a caller that sends nothing again",
+            ),
+        ] {
+            assert_eq!(LaterLook::for_line(line), expected, "{case}");
+        }
     }
 
     /// DELEGATE-17: a `wake_after` above the number of delegates a call starts asks for all of
@@ -5692,7 +6212,7 @@ mod tests {
         );
         let unlimited = read_described(setup::arming_under(&task, kept.allows("watch_file")));
         assert!(
-            unlimited.contains("watch_file is the better answer"),
+            unlimited.contains("For one file, watch_file outlives this turn."),
             "a run with watches is not sent to them: {unlimited}"
         );
     }
@@ -5747,6 +6267,7 @@ mod tests {
     /// Cleanup entered after cancellation must still charge requests that overlap its join.
     /// A controlled worker keeps the interval open independently of transport polling.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     fn cancelled_cleanup_retains_inflight_delegate_inference() {
         const LIMIT: Duration = Duration::from_secs(5);
         struct Joining;
@@ -5837,6 +6358,7 @@ mod tests {
                     &mut Vec::new(),
                     &mut Worked::default(),
                     0,
+                    tools::Beside::every(),
                 )
                 .unwrap(),
                 1
@@ -5929,6 +6451,7 @@ mod tests {
                 &mut Vec::new(),
                 &mut Worked::default(),
                 0,
+                tools::Beside::every(),
             )
             .unwrap();
         });
@@ -5978,6 +6501,16 @@ mod tests {
         came: Came,
         work: crate::outcome::Work,
     ) -> (String, String, Option<crate::report::Reported>) {
+        collected_having_written_in_the_session_directory(came, work, 0)
+    }
+
+    /// [`collected_and_drawn`] for a delegate that also made `session_writes` write calls that
+    /// landed in the session's own directory.
+    fn collected_having_written_in_the_session_directory(
+        came: Came,
+        work: crate::outcome::Work,
+        session_writes: usize,
+    ) -> (String, String, Option<crate::report::Reported>) {
         type Joined = (
             crate::delegate::Ended,
             crate::outcome::Spent,
@@ -6024,6 +6557,7 @@ mod tests {
                         took: Duration::from_millis(900),
                         worked: Worked {
                             work,
+                            session_writes,
                             ..Worked::default()
                         },
                     },
@@ -6055,6 +6589,7 @@ mod tests {
                 &mut Vec::new(),
                 &mut Worked::default(),
                 0,
+                tools::Beside::every(),
             )
             .unwrap();
         });
@@ -6149,9 +6684,14 @@ mod tests {
         let (told, _) = collected_with(Came::Clean, BUILT);
         assert!(
             told.contains(
-                "The one-round delegate d1 has finished. It ran 2 commands and made 1 write. \
-                 It reported:\n\nTHE-REPORT-WORDS"
+                "The one-round delegate d1 has finished. It ran 2 commands and made 1 write in \
+                 the project."
             ),
+            "{told}"
+        );
+        // The delegate's and the turn's minutes (DELEGATE-9) sit between the count and the words.
+        assert!(
+            told.contains(" since the prompt. It reported:\n\nTHE-REPORT-WORDS"),
             "{told}"
         );
     }
@@ -6161,7 +6701,7 @@ mod tests {
     fn a_delegate_that_ran_nothing_is_said_to_have_run_no_command() {
         let (told, _) = collected_with(Came::Clean, crate::outcome::Work::default());
         assert!(
-            told.contains("It ran 0 commands and made 0 writes."),
+            told.contains("It ran 0 commands and made 0 writes in the project."),
             "{told}"
         );
     }
@@ -6176,7 +6716,7 @@ mod tests {
             "nothing was tested: {told}"
         );
         assert!(
-            told.contains("It ran 2 commands and made 1 write."),
+            told.contains("It ran 2 commands and made 1 write in the project."),
             "{told}"
         );
     }
@@ -6187,16 +6727,57 @@ mod tests {
     fn a_delegate_that_failed_is_still_said_to_have_done_what_it_did() {
         let (told, note) = collected_with(Came::Failed, BUILT);
         assert!(
-            told.contains("It ran 2 commands and made 1 write."),
+            told.contains("It ran 2 commands and made 1 write in the project."),
             "{told}"
         );
         assert!(
-            note.contains("it ran 2 commands and made 1 write"),
+            note.contains("it ran 2 commands and made 1 write in the project"),
             "{note}"
         );
         let (told, note) = collected_with(Came::Lost, BUILT);
         assert!(!told.contains(" ran "), "{told}");
         assert!(!note.contains(" ran "), "{note}");
+        // DELEGATE-9. Its thread handed back no duration, so none is said, and the turn's minutes
+        // still are. Rejects a lost delegate given a duration it did not measure (`It ran for`)
+        // and one given no minutes at all.
+        assert!(!told.contains("It ran for"), "{told}");
+        assert!(
+            told.contains(" The turn has run for under a minute since the prompt."),
+            "{told}"
+        );
+    }
+
+    /// GROUND-2, GROUND-3. A delegate that wrote in the session's own directory is said to have, in
+    /// the planner's message and the person's note, whichever way it ended and whether its report is
+    /// given in words or as a reference, and the project's count does not include those writes.
+    ///
+    /// Rejects a sentence that leaves the session directory out (the contradiction of a report that
+    /// says a file was written beside "made 0 writes"), one that adds it only where the report is in
+    /// words, and one that adds it only for a delegate that answered.
+    #[test]
+    fn a_delegate_that_wrote_in_the_session_directory_is_said_to_have_done_so() {
+        let ran_one = crate::outcome::Work {
+            writes: 0,
+            commands: 1,
+            ran_after_last_write: true,
+            last_command_failed: false,
+        };
+        let said = "ran 1 command and made 0 writes in the project and 1 in the session directory";
+        for came in [Came::Clean, Came::Untrusted, Came::Failed] {
+            let (told, note, _) =
+                collected_having_written_in_the_session_directory(came, ran_one, 1);
+            assert!(told.contains(&format!(" It {said}.")), "{told}");
+            assert!(note.contains(&format!("it {said}")), "{note}");
+        }
+        let (told, note, _) =
+            collected_having_written_in_the_session_directory(Came::Clean, BUILT, 2);
+        assert!(
+            told.contains(
+                " It ran 2 commands and made 1 write in the project and 2 in the session directory."
+            ),
+            "{told}"
+        );
+        assert!(!note.contains("THE-REPORT-WORDS"), "{note}");
     }
 
     /// GROUND-3, GROUND-6. The person's note carries the same two counts, and neither it nor the
@@ -6205,7 +6786,7 @@ mod tests {
     fn the_note_for_a_finished_delegate_counts_its_commands_and_writes() {
         let (_, note) = collected_with(Came::Clean, BUILT);
         assert!(
-            note.contains("it ran 2 commands and made 1 write"),
+            note.contains("it ran 2 commands and made 1 write in the project"),
             "{note}"
         );
         assert!(!note.contains("THE-REPORT-WORDS"), "{note}");
@@ -6254,6 +6835,28 @@ mod tests {
                 last_command_failed: false,
             }
         );
+    }
+
+    /// GROUND-1, GROUND-2. The writes a delegate made in the session's own directory are kept
+    /// apart from the work record. A delegate in the turn's workspace adds them to the turn's, so a
+    /// delegate that started children says theirs too; a program-only adoption (a checkout given
+    /// the turn's changes) adds none; and the work record never holds them.
+    ///
+    /// Rejects a roll-up that drops a child's figure, one that adds it for a delegate in a checkout,
+    /// and one that folds the figure into `work.writes`.
+    #[test]
+    fn writes_in_the_session_directory_roll_up_apart_from_the_work_record() {
+        let delegate = Worked {
+            session_writes: 2,
+            ..Worked::default()
+        };
+        let mut turn = Worked::default();
+        turn.count_session_write();
+        turn.adopt(1, delegate);
+        assert_eq!(turn.session_writes, 3);
+        assert_eq!(turn.work, crate::outcome::Work::default());
+        turn.adopt_run(delegate);
+        assert_eq!(turn.session_writes, 3);
     }
 
     /// WATCH-13 and DELEGATE-8 for a report the planner was handed a reference to, at the function
@@ -6408,6 +7011,7 @@ mod tests {
                 &mut Vec::new(),
                 &mut Worked::default(),
                 0,
+                tools::Beside::every(),
             )
             .unwrap();
         });
@@ -6506,6 +7110,7 @@ mod tests {
                 &mut Vec::new(),
                 &mut Worked::default(),
                 0,
+                tools::Beside::every(),
             )
             .unwrap();
         });
@@ -6609,6 +7214,7 @@ mod tests {
                 &mut Vec::new(),
                 &mut Worked::default(),
                 0,
+                tools::Beside::every(),
             )
             .unwrap();
         });
@@ -6742,6 +7348,7 @@ mod tests {
                     &mut Vec::new(),
                     &mut Worked::default(),
                     0,
+                    tools::Beside::every(),
                 )
                 .unwrap();
                 assert!(delegates.is_empty(), "a delegate that had ended was left");
@@ -7058,6 +7665,7 @@ mod tests {
                     &mut Vec::new(),
                     &mut Worked::default(),
                     0,
+                    tools::Beside::every(),
                 )
             });
             let Err(TurnError::Precommit(refused)) = outcome else {
@@ -7098,6 +7706,50 @@ mod tests {
     /// requests than were made (#3841).
     #[test]
     fn a_delegate_taken_back_at_the_start_of_a_round_is_counted_once() {
+        // The planner's two requests, made before the round that takes the delegate back.
+        let mut account = crate::outcome::Spent {
+            requests: 2,
+            ..Default::default()
+        };
+        let collected = take_back_an_ended_delegate(
+            &mut account,
+            bravebot_aichat::protocol::Usage {
+                prompt_tokens: 1200,
+                completion_tokens: 30,
+                cached: bravebot_aichat::protocol::Cached {
+                    read_tokens: 1100,
+                    stated: true,
+                    ..Default::default()
+                },
+            },
+            1230,
+            1,
+        );
+
+        assert_eq!(collected, 1, "the ended delegate was not collected once");
+        assert_eq!(
+            account.requests, 3,
+            "the planner's two requests and the delegate's one were not all counted"
+        );
+        assert_eq!(
+            account.cached.read_tokens, 1100,
+            "what the delegate read out of the cache was not counted"
+        );
+        assert_eq!(
+            account.output_tokens, 30,
+            "what the delegate wrote was not counted"
+        );
+    }
+
+    /// Take back, at the start of a round, a delegate whose thread has already ended with a reply
+    /// stating `usage`, `budgeted_tokens` and `requests`, adding it to `account`. Returns how many
+    /// delegates were collected.
+    fn take_back_an_ended_delegate(
+        account: &mut crate::outcome::Spent,
+        usage: bravebot_aichat::protocol::Usage,
+        budgeted_tokens: u64,
+        requests: u64,
+    ) -> usize {
         type Joined = (
             crate::delegate::Ended,
             crate::outcome::Spent,
@@ -7119,12 +7771,7 @@ mod tests {
         let mut conversation = Conversation::new();
         let mut reporter = crate::report::RecordingReporter::default();
         let report = policy.label_piped_input("REPORTED BACK".to_string());
-        // The planner's two requests, made before the round that takes the delegate back.
-        let mut account = crate::outcome::Spent {
-            requests: 2,
-            ..Default::default()
-        };
-        let collected = std::thread::scope(|scope| {
+        std::thread::scope(|scope| {
             let handed = seeded.clone();
             let answered = scope.spawn(move || -> Joined {
                 (
@@ -7132,16 +7779,9 @@ mod tests {
                         delegated: Ok(crate::delegate::Delegated {
                             report,
                             kind: "one-round".to_string(),
-                            usage: bravebot_aichat::protocol::Usage {
-                                prompt_tokens: 1200,
-                                completion_tokens: 30,
-                                cached: bravebot_aichat::protocol::Cached {
-                                    read_tokens: 1100,
-                                    ..Default::default()
-                                },
-                            },
-                            budgeted_tokens: 1230,
-                            requests: 1,
+                            usage,
+                            budgeted_tokens,
+                            requests,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -7176,13 +7816,14 @@ mod tests {
                 &mut policy,
                 &mut conversation,
                 &mut reporter,
-                &mut account,
+                &mut *account,
                 false,
                 &mut crate::timing::DelegateWait::default(),
                 &mut Elapsed::default(),
                 &mut Vec::new(),
                 &mut Worked::default(),
                 1,
+                tools::Beside::every(),
             )
             .unwrap();
             assert!(
@@ -7190,21 +7831,32 @@ mod tests {
                 "a delegate whose thread had ended was left uncollected"
             );
             collected
-        });
+        })
+    }
+
+    /// A delegate's own counts of what its budget counted and of its requests are added to the
+    /// turn's, and a figure at the largest number stops there rather than panicking or wrapping to
+    /// a small one.
+    ///
+    /// Rejects: the unchecked `+=` of a delegate's budgeted tokens or requests, which panics a
+    /// debug build and leaves a wrapped figure in a release one.
+    #[test]
+    fn a_delegates_figures_stated_at_the_largest_number_saturate_in_the_turns_account() {
+        let mut account = crate::outcome::Spent {
+            budgeted_tokens: 1,
+            requests: 2,
+            ..Default::default()
+        };
+        let collected = take_back_an_ended_delegate(
+            &mut account,
+            bravebot_aichat::protocol::Usage::default(),
+            u64::MAX,
+            u64::MAX,
+        );
 
         assert_eq!(collected, 1, "the ended delegate was not collected once");
-        assert_eq!(
-            account.requests, 3,
-            "the planner's two requests and the delegate's one were not all counted"
-        );
-        assert_eq!(
-            account.cached.read_tokens, 1100,
-            "what the delegate read out of the cache was not counted"
-        );
-        assert_eq!(
-            account.output_tokens, 30,
-            "what the delegate wrote was not counted"
-        );
+        assert_eq!(account.budgeted_tokens, u64::MAX);
+        assert_eq!(account.requests, u64::MAX);
     }
 
     /// RUN-26. Every finish found between rounds is reported, and a stop the person asked for is
@@ -7911,6 +8563,52 @@ mod tests {
             assert_eq!(effort, Some(Effort::Low));
         }
 
+        /// TURN-7 lowers the level for the one request after a reply that thought until the
+        /// ceiling, except on the account, which is sent the level its session began with for the
+        /// whole session (CHATGPT-10). There every request asks for the turn's level, and the person
+        /// is told the reply is asked again with no level named. The regression it rejects is a
+        /// lowering that does not ask which service answers, which would ask the account for a
+        /// level its session did not begin with.
+        #[test]
+        fn a_thinking_stop_on_the_account_asks_again_at_the_sessions_level() {
+            use super::ceiling::{CEILING, failed};
+            let taken = take(
+                "account-ceiling-not-lowered",
+                &configured(None),
+                on_the_account(
+                    Task::new("write the game in one file")
+                        .with_effort(Some(Effort::High))
+                        .in_account_session(AccountSession::begin_with(Some(Effort::High))),
+                ),
+                vec![
+                    failed(bravebot_aichat::CutOff {
+                        ceiling: CEILING,
+                        call: None,
+                        thought: true,
+                    }),
+                    said("", &[("list_files", r#"{"directory":"."}"#)], None),
+                    said("done", &[], None),
+                ],
+            );
+            assert_eq!(taken.outcome.unwrap().reply_for_display(), "done");
+            let asked: Vec<_> = taken
+                .sent
+                .iter()
+                .map(|body| {
+                    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+                    body["reasoning_effort"].as_str().map(str::to_owned)
+                })
+                .collect();
+            assert_eq!(asked, vec![Some("high".to_string()); 3]);
+            assert_eq!(scripted::levels(), vec![Some(Some(Effort::High)); 3]);
+            assert!(
+                taken.reporter.narration.iter().any(|line| line
+                    .ends_with("while thinking, before it wrote anything; asking it again")),
+                "{:?}",
+                taken.reporter.narration
+            );
+        }
+
         /// One turn of `task`, on the account, with the stand-in host installed on this thread.
         fn take_a_turn_at_the_host(name: &str, task: Task) {
             let scratch = crate::testutil::scratch_dir(name);
@@ -8206,7 +8904,8 @@ mod tests {
             let session = AccountSession::begin();
             let task = Task::new("choose the first file to read")
                 .in_account_session(session.clone())
-                .with_advisor(Some("chatgpt/an-advisor".into()));
+                .with_advisor(Some("chatgpt/an-advisor".into()))
+                .offering_every_tool_in_full();
 
             let taken = take(
                 "account-session-advisor",
@@ -9908,6 +10607,21 @@ mod tests {
             PathBuf,
             Vec<String>,
         ) {
+            traced_with(name, &Task::new("write the game in one file"), replies)
+        }
+
+        /// The same, for `task`.
+        pub(super) fn traced_with(
+            name: &str,
+            task: &Task,
+            replies: Vec<Result<Completion, BackendError>>,
+        ) -> (
+            Result<Outcome, TurnError>,
+            crate::report::RecordingReporter,
+            Vec<String>,
+            PathBuf,
+            Vec<String>,
+        ) {
             let scratch = crate::testutil::scratch_dir(name);
             let _ = std::fs::remove_dir_all(&scratch);
             std::fs::create_dir_all(&scratch).unwrap();
@@ -9928,7 +10642,7 @@ mod tests {
                 &config,
                 &Egress::new(),
                 &workspace,
-                &Task::new("write the game in one file"),
+                task,
                 &mut Conversation::new(),
                 &mut crate::confirm::ApproveWrites,
                 &mut reporter,
@@ -9961,6 +10675,221 @@ mod tests {
                 .map(|body| body.matches(TOLD).count())
                 .collect()
         }
+    }
+
+    /// OPEN-4, TURN-4: a caller that tells the planner of the open loops without showing them puts
+    /// the message in the turn's first request, and a turn that writes and runs nothing still ends
+    /// by saying none of it was built. `with_open_loops`, which shows them, takes that line away.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn telling_the_open_loops_opens_the_turn_and_keeps_the_unbuilt_changes_line() {
+        use ceiling::*;
+        const SAID: &str = "Open from earlier in this session: changes not built since the last write. \
+                            Yours to act on if they still matter.";
+        const UNBUILT: &str = "no command was run, so none of it has been built or tested";
+        let unbuilt = || {
+            Some(crate::open_loops::Loops {
+                unbuilt_changes: true,
+                ..Default::default()
+            })
+        };
+        let replies = || {
+            vec![
+                said(
+                    "",
+                    &[("write_file", r#"{"path":"out.txt","contents":"one\n"}"#)],
+                    None,
+                ),
+                said("done", &[], None),
+            ]
+        };
+
+        let telling = Task::new("write it").telling_open_loops(unbuilt());
+        let (outcome, reporter, bodies, scratch, _) =
+            traced_with("open-loops-told-not-shown", &telling, replies());
+        outcome.expect("the turn ends");
+        assert_eq!(
+            std::fs::read_to_string(scratch.join("out.txt")).unwrap(),
+            "one\n",
+            "the write did not land, so nothing here was tested"
+        );
+        assert_eq!(bodies[0].matches(SAID).count(), 1, "{}", bodies[0]);
+        assert!(
+            reporter.narration.iter().any(|line| line.contains(UNBUILT)),
+            "{:?}",
+            reporter.narration
+        );
+
+        let showing = Task::new("write it").with_open_loops(unbuilt());
+        let (outcome, reporter, bodies, _, _) =
+            traced_with("open-loops-told-and-shown", &showing, replies());
+        outcome.expect("the turn ends");
+        assert_eq!(bodies[0].matches(SAID).count(), 1, "{}", bodies[0]);
+        assert!(
+            !reporter.narration.iter().any(|line| line.contains(UNBUILT)),
+            "{:?}",
+            reporter.narration
+        );
+    }
+
+    /// One turn of `task` against `replies`, in a workspace a person trusts, which must end without
+    /// an error, and the requests it sent.
+    #[cfg(unix)]
+    fn a_turn_keeping_jobs(
+        workspace: &Workspace,
+        task: &Task,
+        replies: Vec<Result<bravebot_aichat::Completion, crate::backend::BackendError>>,
+    ) -> Vec<String> {
+        let config = Config::from_lookup(|key| match key {
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9/never-asked".into()),
+            _ => None,
+        })
+        .unwrap();
+        let mut trust = TrustStore::new(workspace.root());
+        trust.trust(".");
+        crate::backend::scripted::script(replies);
+        let outcome = resume(
+            &config,
+            &Egress::new(),
+            workspace,
+            task,
+            &mut Conversation::new(),
+            &mut crate::confirm::ApproveRuns,
+            &mut crate::report::RecordingReporter::default(),
+            &mut bravebot_core::event::RecordingSink::new(),
+            trust,
+            TrustedPrograms::new(),
+            None,
+            &Cancel::new(),
+        )
+        .outcome;
+        let asked = crate::backend::scripted::asked();
+        crate::backend::scripted::clear();
+        outcome.unwrap();
+        asked
+    }
+
+    /// The first request of a second turn handed `loops`, after a first turn that started `job:1`
+    /// and left it running, and, where `exits`, after the job's steps have exited.
+    #[cfg(unix)]
+    fn the_second_turns_first_request(
+        name: &str,
+        exits: bool,
+        loops: crate::open_loops::Loops,
+    ) -> String {
+        use ceiling::said;
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).unwrap();
+        let script = scratch.join("wait-for-go");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\ni=0\nwhile [ ! -e go ] && [ \"$i\" -lt 600 ]; do\n  i=$((i + 1))\n  sleep 0.05\ndone\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let workspace = Workspace::new(&scratch).unwrap();
+        let jobs = tools::SessionJobs::new();
+
+        a_turn_keeping_jobs(
+            &workspace,
+            &Task::new("start it").keeping_jobs(jobs.clone()),
+            vec![
+                said(
+                    "",
+                    &[("run", r#"{"command":"./wait-for-go","background":true}"#)],
+                    None,
+                ),
+                said("started", &[], None),
+            ],
+        );
+        assert_eq!(
+            jobs.lock().running_now().len(),
+            1,
+            "{name}: the job did not outlive the first turn"
+        );
+        if exits {
+            std::fs::write(scratch.join("go"), "").unwrap();
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            while !jobs.lock().running_now().is_empty() {
+                assert!(
+                    std::time::Instant::now() < until,
+                    "{name}: the job never exited"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let task = Task::new("anything")
+            .keeping_jobs(jobs.clone())
+            .with_open_loops(Some(loops));
+        let asked = a_turn_keeping_jobs(&workspace, &task, vec![said("noted", &[], None)]);
+        asked.into_iter().next().unwrap_or_default()
+    }
+
+    /// OPEN-4, RUN-15, CMDLINE-14. A kept job that exited between turns is told as finished at the
+    /// next turn's first round, and the open-loops message of that round does not name it as still
+    /// running. Where it was the only open loop, no open-loops message is sent. A job still running
+    /// is named. The regressions it rejects: the message built from the set the last turn ended
+    /// with, which names the finished job as running, and a message that leaves every job out.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_finish_is_told_is_not_named_as_running_in_the_open_loops() {
+        use crate::open_loops::Loops;
+        let second_turn = the_second_turns_first_request;
+        let running = || Loops {
+            running_jobs: vec!["job:1".to_string()],
+            ..Loops::default()
+        };
+        let finished = "The background job you started as job:1 has finished.";
+        let named = "1 job is still running: job:1";
+
+        let alone = second_turn("open-loops-finished-job-alone", true, running());
+        assert!(alone.contains(finished), "the finish was not told: {alone}");
+        assert!(
+            !alone.contains(named),
+            "the finished job was named as running: {alone}"
+        );
+        assert!(
+            !alone.contains("Open from earlier"),
+            "an open-loops message was sent with nothing left open: {alone}"
+        );
+
+        let failed = || Loops {
+            failed_command: true,
+            ..running()
+        };
+        let beside = second_turn("open-loops-finished-job-beside", true, failed());
+        assert!(
+            beside.contains(finished),
+            "the finish was not told: {beside}"
+        );
+        assert!(
+            beside.contains(
+                "Open from earlier in this session: the last command failed. Yours to act on if \
+                 they still matter."
+            ),
+            "the loop still open was not told: {beside}"
+        );
+        assert!(
+            !beside.contains(named),
+            "the finished job was named as running: {beside}"
+        );
+
+        let still = second_turn("open-loops-running-job", false, failed());
+        assert!(
+            !still.contains(finished),
+            "a running job was told as finished: {still}"
+        );
+        assert!(
+            still.contains(&format!(
+                "Open from earlier in this session: the last command failed. Yours to act on if \
+                 they still matter. {named}."
+            )),
+            "the job still running was not named: {still}"
+        );
     }
 
     /// The failure in #973: a model asked for one long script spends the whole ceiling on one
@@ -10067,6 +10996,371 @@ mod tests {
         );
         assert_eq!(told(&bodies), [0, 1], "{bodies:#?}");
         assert_eq!(error.cut_off(), Some(&in_a_call_to("write_file")));
+    }
+
+    /// The failure in #4725: one reply spends the ceiling thinking and the next spends it writing
+    /// one write_file call. The second stop is of another kind from the first, so it is asked
+    /// about too, and the file is written without the person typing again. The regression it
+    /// rejects is one flag for every kind of stop, which ends the turn on the second.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_thinking_stop_then_a_stop_in_a_call_is_asked_again_and_the_file_is_written() {
+        use bravebot_aichat::CutOff;
+        use ceiling::*;
+        let (outcome, _, bodies, scratch) = turn(
+            "ceiling-stop-thinking-then-call",
+            vec![
+                failed(CutOff {
+                    ceiling: CEILING,
+                    call: None,
+                    thought: true,
+                }),
+                failed(in_a_call_to("write_file")),
+                said(
+                    "",
+                    &[("write_file", r#"{"path":"game.py","contents":"x\n"}"#)],
+                    None,
+                ),
+                said("done", &[], None),
+            ],
+        );
+        assert_eq!(
+            outcome
+                .expect("a stop of another kind is asked about")
+                .reply_for_display(),
+            "done"
+        );
+        assert_eq!(told(&bodies), [0, 1, 2, 2], "{bodies:#?}");
+        assert_eq!(
+            std::fs::read_to_string(scratch.join("game.py")).unwrap(),
+            "x\n"
+        );
+    }
+
+    /// Each kind of stop is asked about once in a run of them, so stops that alternate between
+    /// thinking and a call end the turn at the third. The regression it rejects is asking about
+    /// any stop whose kind differs from the one before, which never ends.
+    #[test]
+    fn alternating_stops_end_the_turn_at_the_third() {
+        use bravebot_aichat::CutOff;
+        use ceiling::*;
+        let thinking = || {
+            failed(CutOff {
+                ceiling: CEILING,
+                call: None,
+                thought: true,
+            })
+        };
+        let (outcome, _, bodies, _) = turn(
+            "ceiling-stop-alternating",
+            vec![
+                thinking(),
+                failed(in_a_call_to("write_file")),
+                thinking(),
+                said("never asked for", &[], None),
+            ],
+        );
+        let error = outcome.unwrap_err();
+        assert!(
+            matches!(
+                error.ending(),
+                crate::outcome::Ending::Failed(diagnosis)
+                    if diagnosis.category == crate::outcome::Category::TooLong
+            ),
+            "{error:?}"
+        );
+        assert_eq!(told(&bodies), [0, 1, 2], "{bodies:#?}");
+    }
+
+    /// The request after a thinking stop goes out one effort level lower, and the request after
+    /// that at the turn's own level again. A stop in a call changes no level, and a turn with no
+    /// level or the lowest is sent what it would have been. The regressions it rejects: lowering
+    /// the turn's level for the rest of the turn, lowering after a stop in a call, and sending a
+    /// level the turn never asked for.
+    #[test]
+    fn the_request_after_a_thinking_stop_carries_a_lower_level_and_the_next_one_the_turns_level() {
+        use bravebot_aichat::CutOff;
+        use ceiling::*;
+        let thinking = || {
+            failed(CutOff {
+                ceiling: CEILING,
+                call: None,
+                thought: true,
+            })
+        };
+        let levels = |name: &str, effort: Option<Effort>, first| {
+            let task = Task::new("write the game in one file").with_effort(effort);
+            let (outcome, _, bodies, _, _) = traced_with(
+                name,
+                &task,
+                vec![
+                    first,
+                    said("", &[("list_files", r#"{"directory":"."}"#)], None),
+                    said("done", &[], None),
+                ],
+            );
+            assert_eq!(outcome.unwrap().reply_for_display(), "done");
+            bodies
+                .iter()
+                .map(|body| {
+                    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+                    body["reasoning_effort"].as_str().map(str::to_owned)
+                })
+                .collect::<Vec<_>>()
+        };
+        let high = Some("high".to_string());
+        assert_eq!(
+            levels("ceiling-effort-high", Some(Effort::High), thinking()),
+            [high.clone(), Some("medium".into()), high.clone()]
+        );
+        // `max` steps to `high`, a level every model that takes `max` is known to take, and not
+        // to `xhigh`, which a model may refuse and BACKEND-22 would then remember.
+        let max = Some("max".to_string());
+        assert_eq!(
+            levels("ceiling-effort-max", Some(Effort::Max), thinking()),
+            [max.clone(), high.clone(), max]
+        );
+        assert_eq!(
+            levels(
+                "ceiling-effort-call",
+                Some(Effort::High),
+                failed(in_a_call_to("write_file"))
+            ),
+            [high.clone(), high.clone(), high]
+        );
+        let low = Some("low".to_string());
+        assert_eq!(
+            levels("ceiling-effort-low", Some(Effort::Low), thinking()),
+            [low.clone(), low.clone(), low]
+        );
+        assert_eq!(
+            levels("ceiling-effort-unset", None, thinking()),
+            [None, None, None]
+        );
+    }
+
+    /// A model that is sent no level whatever the request asks, here the xAI account (XAI-16), is
+    /// not said to be asked again at a lower level: the request asking again carries the turn's
+    /// level as every other request does, the person is told it is asked again with no level
+    /// named, and the trail records the plain outcome. The regression it rejects is a lowering
+    /// that does not ask whether the model is sent a level, which tells the person and the trail
+    /// of a change no service was sent.
+    #[test]
+    fn a_thinking_stop_on_a_model_sent_no_level_names_no_lower_level() {
+        use bravebot_aichat::CutOff;
+        use ceiling::*;
+        let task = Task::new("write the game in one file")
+            .with_model(Some("xai/grok-4.5".into()))
+            .with_effort(Some(Effort::High));
+        let (outcome, reporter, bodies, _, stops) = traced_with(
+            "ceiling-effort-sent-none",
+            &task,
+            vec![
+                failed(CutOff {
+                    ceiling: CEILING,
+                    call: None,
+                    thought: true,
+                }),
+                said("done", &[], None),
+            ],
+        );
+        assert_eq!(outcome.unwrap().reply_for_display(), "done");
+        let asked: Vec<_> = bodies
+            .iter()
+            .map(|body| {
+                let body: serde_json::Value = serde_json::from_str(body).unwrap();
+                body["reasoning_effort"].as_str().map(str::to_owned)
+            })
+            .collect();
+        assert_eq!(asked, [Some("high".into()), Some("high".into())]);
+        assert!(
+            reporter
+                .narration
+                .iter()
+                .any(|line| line
+                    .ends_with("while thinking, before it wrote anything; asking it again")),
+            "{:?}",
+            reporter.narration
+        );
+        assert!(
+            !reporter
+                .narration
+                .iter()
+                .any(|line| line.contains("effort")),
+            "{:?}",
+            reporter.narration
+        );
+        assert_eq!(stops.len(), 1, "{stops:#?}");
+        assert!(
+            stops[0].ends_with("the planner was told why and asked again"),
+            "{}",
+            stops[0]
+        );
+    }
+
+    /// After a thinking stop at a level, the person and the trail are told the request asking again
+    /// goes out one level lower, naming both levels, for that one request. The regressions it
+    /// rejects: a lowering only the planner's request shows, a trail that records only that the
+    /// planner was asked again, with no level, and levels named the wrong way round.
+    #[test]
+    fn a_thinking_stop_at_a_level_tells_the_person_and_the_trail_both_levels() {
+        use bravebot_aichat::CutOff;
+        use ceiling::*;
+        let task = Task::new("write the game in one file").with_effort(Some(Effort::High));
+        let (outcome, reporter, _, _, stops) = traced_with(
+            "ceiling-effort-told",
+            &task,
+            vec![
+                failed(CutOff {
+                    ceiling: CEILING,
+                    call: None,
+                    thought: true,
+                }),
+                said("done", &[], None),
+            ],
+        );
+        assert_eq!(outcome.unwrap().reply_for_display(), "done");
+        assert!(
+            reporter.narration.iter().any(|line| line.ends_with(
+                "while thinking, before it wrote anything; asking it again at effort medium in \
+                 place of high, for one request"
+            )),
+            "{:?}",
+            reporter.narration
+        );
+        assert_eq!(stops.len(), 1, "{stops:#?}");
+        assert!(
+            stops[0].contains("; no call was open; reasoning arrived; ")
+                && stops[0].ends_with(
+                    "the planner was told why and asked again at effort medium in place of high, \
+                     for that one request"
+                ),
+            "{}",
+            stops[0]
+        );
+    }
+
+    /// The lowered level is the turn's own choice for one request, not a level the service
+    /// refused, so it is not remembered as refused (BACKEND-22). Checked through a real client: a
+    /// turn on an Anthropic model, answered by a stand-in for
+    /// the Messages endpoint, whose first reply thinks until the ceiling. The request asking again
+    /// carries the level below the turn's in the body the client builds, the request after it the
+    /// turn's, and the client's memory of refused levels (BACKEND-22) is not written. The
+    /// regression it rejects is a client that answers a thinking stop by giving the level up,
+    /// which the memory then keeps for every later request to the model.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the directory may not be there"
+    )]
+    #[test]
+    fn a_lowered_request_reaches_the_service_and_the_client_remembers_no_refusal() {
+        use crate::testutil::{MessagesAnswer, messages_host};
+        const MODEL: &str = "anthropic/claude-test";
+        let host = messages_host(vec![
+            MessagesAnswer::ThoughtToTheCeiling,
+            MessagesAnswer::Calls("list_files", r#"{"directory":"."}"#),
+            MessagesAnswer::Words("done"),
+        ]);
+        let mut config = Config::from_lookup(|key| match key {
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9/never-asked".into()),
+            _ => None,
+        })
+        .unwrap();
+        let root = serde_json::json!({"provider": {"anthropic": {
+            "options": {"baseURL": host.endpoint, "apiKey": "a-key"},
+            "models": {"claude-test": {}}
+        }}});
+        config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
+        assert!(
+            !crate::backend::refused_a_level(&config, MODEL),
+            "refused before the turn"
+        );
+        let scratch = crate::testutil::scratch_dir("ceiling-effort-on-the-wire");
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let workspace = Workspace::new(&scratch).unwrap();
+        let mut trust = TrustStore::new("/work");
+        trust.trust(".");
+        let task = Task::new("write the game in one file")
+            .with_model(Some(MODEL.into()))
+            .with_effort(Some(Effort::High));
+
+        let outcome = resume(
+            &config,
+            &Egress::new(),
+            &workspace,
+            &task,
+            &mut Conversation::new(),
+            &mut crate::confirm::ApproveWrites,
+            &mut crate::report::RecordingReporter::default(),
+            &mut bravebot_core::event::RecordingSink::new(),
+            trust,
+            TrustedPrograms::new(),
+            None,
+            &Cancel::new(),
+        )
+        .outcome;
+
+        assert_eq!(outcome.unwrap().reply_for_display(), "done");
+        let sent: Vec<_> = host
+            .bodies()
+            .iter()
+            .map(|body| body["output_config"]["effort"].as_str().map(str::to_owned))
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                Some("high".into()),
+                Some("medium".into()),
+                Some("high".into())
+            ]
+        );
+        assert!(
+            !crate::backend::refused_a_level(&config, MODEL),
+            "the lowered level was remembered as refused"
+        );
+    }
+
+    /// A run of stops counts kinds alike whichever path a stop takes: a thinking stop that wrote
+    /// nothing is settled where the request failed, and a stop in a call after text is settled
+    /// after the reply. The second is of another kind, so it is asked about too and the file is
+    /// written. The regression it rejects is the path after a reply keeping a count of its own
+    /// kind, or one flag shared by every kind of stop, which ends the turn on the text.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_thinking_stop_then_a_stop_in_a_call_after_text_is_asked_again() {
+        use bravebot_aichat::CutOff;
+        use ceiling::*;
+        let (outcome, _, bodies, scratch) = turn(
+            "ceiling-stop-thinking-then-text-and-call",
+            vec![
+                failed(CutOff {
+                    ceiling: CEILING,
+                    call: None,
+                    thought: true,
+                }),
+                said("Writing it.", &[], Some(in_a_call_to("write_file"))),
+                said(
+                    "",
+                    &[("write_file", r#"{"path":"game.py","contents":"x\n"}"#)],
+                    None,
+                ),
+                said("done", &[], None),
+            ],
+        );
+        assert_eq!(
+            outcome
+                .expect("a stop of another kind after text is asked about")
+                .reply_for_display(),
+            "done"
+        );
+        assert_eq!(told(&bodies), [0, 1, 2, 2], "{bodies:#?}");
+        assert_eq!(
+            std::fs::read_to_string(scratch.join("game.py")).unwrap(),
+            "x\n"
+        );
     }
 
     /// A round answered in between starts the count again, so a long turn that writes several big
@@ -10252,10 +11546,11 @@ mod tests {
                 said("", &[("list_files", r#"{"directory":"."}"#)], None),
                 failed(thinking),
                 failed(in_a_call_to("write_file")),
+                failed(in_a_call_to("write_file")),
             ],
         );
         assert!(outcome.is_err(), "{outcome:?}");
-        assert_eq!(stops.len(), 3, "{stops:#?}");
+        assert_eq!(stops.len(), 4, "{stops:#?}");
         assert_eq!(
             stops[0],
             "round 0: stopped at the output limit of 32000 tokens; a call to write_file was open \
@@ -10269,12 +11564,20 @@ mod tests {
             "{}",
             stops[1]
         );
+        // A stop in a call after a thinking stop is of another kind, so it is asked about too.
         assert!(
             stops[2].starts_with("round 1: ")
                 && stops[2].contains("a call to write_file was open")
-                && stops[2].ends_with("the turn ends on it, with nothing written"),
+                && stops[2].ends_with("asked again"),
             "{}",
             stops[2]
+        );
+        assert!(
+            stops[3].starts_with("round 1: ")
+                && stops[3].contains("a call to write_file was open")
+                && stops[3].ends_with("the turn ends on it, with nothing written"),
+            "{}",
+            stops[3]
         );
 
         let (outcome, _, _, _, stops) = traced(
@@ -10359,7 +11662,25 @@ mod tests {
 
         let line = after_a_ceiling_stop(&stop(None, true), &both, true);
         assert!(
-            line.contains("while thinking") && line.contains("make the next call now"),
+            line.contains("while thinking")
+                && line.contains("make the next call now")
+                && line.contains("Write a large file in smaller calls")
+                && line.contains("add the rest with edit_file"),
+            "{line}"
+        );
+        // A reply that thought until the ceiling is told of the write tools it was offered and of
+        // no other.
+        let line = after_a_ceiling_stop(&stop(None, true), &offering(&["write_file"]), true);
+        assert!(
+            line.contains("split it across several files") && !line.contains("edit_file"),
+            "{line}"
+        );
+        let line = after_a_ceiling_stop(&stop(None, true), &offering(&["run"]), true);
+        assert!(
+            line.ends_with("make the next call now.")
+                && !line.contains("large file")
+                && !line.contains("write_file")
+                && !line.contains("edit_file"),
             "{line}"
         );
 
@@ -10402,14 +11723,38 @@ mod tests {
             }),
             thought: false,
         };
-        let said = ceiling_stop_narration(&stop, true);
+        let said = ceiling_stop_narration(&stop, true, None);
         assert!(
             said.contains("write_file") && said.contains("smaller parts"),
             "{said}"
         );
-        let said = ceiling_stop_narration(&stop, false);
+        let said = ceiling_stop_narration(&stop, false, None);
         assert!(
             said.contains("a shorter answer") && !said.contains("smaller parts"),
+            "{said}"
+        );
+
+        // After a thinking stop the person is told of the lower level the next request goes out
+        // at, and of the level it replaces, for that one request; with no level lowered, of none.
+        let thinking = CutOff {
+            ceiling: 32_000,
+            call: None,
+            thought: true,
+        };
+        let lowered = super::round_steps::Lowered {
+            from: Effort::Xhigh,
+            to: Effort::High,
+        };
+        let said = ceiling_stop_narration(&thinking, true, Some(lowered));
+        assert!(
+            said.contains("while thinking")
+                && said
+                    .ends_with("asking it again at effort high in place of xhigh, for one request"),
+            "{said}"
+        );
+        let said = ceiling_stop_narration(&thinking, true, None);
+        assert!(
+            said.ends_with("asking it again") && !said.contains("effort"),
             "{said}"
         );
     }
@@ -10549,6 +11894,23 @@ mod tests {
             cancel: &Cancel,
             confirmer: &mut (impl Confirmer + Send),
         ) -> Round {
+            take_as(
+                workspace,
+                calls,
+                &Task::new("look around"),
+                cancel,
+                confirmer,
+            )
+        }
+
+        /// [`take`] for a `task` the caller built.
+        fn take_as(
+            workspace: &Workspace,
+            calls: &[(&str, &str)],
+            task: &Task,
+            cancel: &Cancel,
+            confirmer: &mut (impl Confirmer + Send),
+        ) -> Round {
             let config = Config::from_lookup(|key| match key {
                 "SERVICES_KEY_AICHAT" => Some("test-key".into()),
                 "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
@@ -10567,7 +11929,7 @@ mod tests {
                 &config,
                 &Egress::new(),
                 workspace,
-                &Task::new("look around"),
+                task,
                 &mut Conversation::new(),
                 confirmer,
                 &mut reporter,
@@ -10720,6 +12082,159 @@ mod tests {
                 told[1]
             );
             let _ = std::fs::remove_dir_all(scratch);
+        }
+
+        /// LIST-4: a quarantined listing whose walk ran out of time says so beside its references,
+        /// since the body that would carry the sentence reaches nobody, and does not say the cap on
+        /// entries was reached. The regression it rejects: the clock carried only for a listing the
+        /// planner may read, so a quarantined sample reads as the whole directory. The directory is
+        /// distrusted so that the listing is quarantined, and holds two files so that the walk
+        /// has an entry left when the clock runs out.
+        #[test]
+        fn a_quarantined_listing_that_ran_out_of_time_says_so_beside_its_references() {
+            let (scratch, workspace) = workspace("together-listing-clock");
+            std::fs::write(scratch.join("m1/z.txt"), "z\n").unwrap();
+            workspace.stop_listings_after(1);
+
+            let round = take(
+                &workspace,
+                &[("list_files", r#"{"directory":"m1"}"#)],
+                &Cancel::new(),
+                &mut crate::confirm::ApproveWrites,
+            );
+
+            round.outcome.as_ref().unwrap();
+            let told = results(&round.requests[1]);
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(
+                told[0].contains("quarantined, one reference each."),
+                "the names reached the planner, so this is not the quarantined case: {}",
+                told[0]
+            );
+            assert!(
+                told[0].contains(
+                    "The listing ran out of time before it had walked the whole tree and is \
+                     incomplete: narrow it with a directory, a pattern or a depth."
+                ),
+                "{}",
+                told[0]
+            );
+            assert!(
+                !told[0].contains("stopped at that many entries"),
+                "the clock was reported as the cap: {}",
+                told[0]
+            );
+            std::fs::remove_dir_all(scratch).unwrap();
+        }
+
+        /// A listing kept back after `read: true` is one reference, as the output cap forces here
+        /// without a check. Every call asks for a listing of `m1`, which the map distrusts.
+        fn kept_back_listing(
+            scratch_name: &str,
+            lay_out: impl FnOnce(&std::path::Path),
+            arguments: &str,
+            entries_before_the_clock: usize,
+        ) -> String {
+            let (scratch, workspace) = workspace(scratch_name);
+            lay_out(&scratch);
+            workspace.stop_listings_after(entries_before_the_clock);
+            let task = Task::new("look around")
+                .with_permission_mode(crate::PermissionMode::Bypass)
+                .with_output_cap(Some(8));
+
+            let round = take_as(
+                &workspace,
+                &[("list_files", arguments)],
+                &task,
+                &Cancel::new(),
+                &mut crate::confirm::ApproveWrites,
+            );
+
+            round.outcome.as_ref().unwrap();
+            let told = results(&round.requests[1]);
+            std::fs::remove_dir_all(scratch).unwrap();
+            assert_eq!(told.len(), 1, "{told:?}");
+            told.into_iter().next().unwrap_or_default()
+        }
+
+        /// LIST-4 beside VET-6: a listing the clock stopped, that asked to read and was kept back as
+        /// one reference, says it ran out of time and how to narrow it. The regression it rejects: the
+        /// clock's sentence left out of the kept-back arm, so a quarantined sample of a tree reads as
+        /// the whole of it.
+        #[test]
+        fn a_kept_back_listing_that_ran_out_of_time_says_so() {
+            let told = kept_back_listing(
+                "together-kept-clock",
+                |root| std::fs::write(root.join("m1/z.txt"), "z\n").unwrap(),
+                r#"{"directory":"m1","read":true}"#,
+                1,
+            );
+            assert!(
+                !told.contains("quarantined, one reference each."),
+                "the listing was handed over per entry, so this is not the kept-back arm: {told}"
+            );
+            assert!(
+                told.contains(
+                    "The listing ran out of time before it had walked the whole tree and is \
+                     incomplete: narrow it with a directory, a pattern or a depth."
+                ),
+                "{told}"
+            );
+            assert!(
+                !told.contains("stopped at a cap"),
+                "the clock was reported as a cap: {told}"
+            );
+        }
+
+        /// LIST-4 and LIST-6 beside VET-6: a kept-back listing that the clock stopped and that met
+        /// a symbolic link says both, so the link count is not lost to the time sentence. The
+        /// regression it rejects: one sentence replacing the other in the kept-back arm.
+        #[cfg(unix)]
+        #[test]
+        fn a_kept_back_listing_says_both_that_it_ran_out_of_time_and_that_it_met_a_link() {
+            let told = kept_back_listing(
+                "together-kept-clock-link",
+                |root| {
+                    std::fs::write(root.join("m1/z.txt"), "z\n").unwrap();
+                    std::os::unix::fs::symlink(root.join("m1/x.txt"), root.join("m1/a-link.txt"))
+                        .unwrap();
+                },
+                r#"{"directory":"m1","read":true}"#,
+                1,
+            );
+            assert!(told.contains("The listing ran out of time"), "{told}");
+            assert!(
+                told.contains("1 symbolic link was not entered"),
+                "the link count was dropped beside the clock: {told}"
+            );
+        }
+
+        /// LIST-4 and LIST-5 beside VET-6: a kept-back listing that a per-directory cap cut and the
+        /// clock then stopped says both. 202 files in `m1` pass the cap of 200 for one directory, and
+        /// the clock runs out before its subdirectory. The regression it rejects: the cap's sentence
+        /// dropped because the clock's was said.
+        #[test]
+        fn a_kept_back_listing_cut_by_a_cap_and_by_the_clock_says_both() {
+            let told = kept_back_listing(
+                "together-kept-cap-and-clock",
+                |root| {
+                    for n in 0..201 {
+                        std::fs::write(root.join(format!("m1/f{n:03}.txt")), "").unwrap();
+                    }
+                    std::fs::create_dir(root.join("m1/s")).unwrap();
+                    std::fs::write(root.join("m1/s/in.txt"), "").unwrap();
+                },
+                r#"{"directory":"m1","depth":2,"read":true}"#,
+                202,
+            );
+            assert!(
+                told.contains("The listing ran out of time"),
+                "the clock's sentence is missing: {told}"
+            );
+            assert!(
+                told.contains("stopped at a cap"),
+                "the cap's sentence was dropped because the clock also ran out: {told}"
+            );
         }
 
         /// The regression it rejects: a read hoisted over a call that writes. The write is a
@@ -10897,6 +12412,7 @@ mod tests {
                     &repeats,
                     None,
                     None,
+                    None,
                     hooks,
                     &crate::plugin_hooks::PluginHooks::default(),
                 )
@@ -10936,6 +12452,7 @@ mod tests {
                     &repeats,
                     None,
                     None,
+                    None,
                     &none,
                     &crate::plugin_hooks::PluginHooks::default(),
                 ),
@@ -10950,11 +12467,44 @@ mod tests {
                     &after_two,
                     None,
                     None,
+                    None,
                     &none,
                     &crate::plugin_hooks::PluginHooks::default(),
                 ),
                 0
             );
+        }
+
+        /// TURN-10, DELEGATE-19: a run of reads ends at a read the turn's `tools:` line leaves out,
+        /// so a delegate whose line names `read_file` has no `list_files` or `search` read ahead,
+        /// though its kind holds them. The control is the same two calls with no line, which run
+        /// together, and a line that names both.
+        ///
+        /// The regression it rejects: a read-ahead that leaves out the delegate's line and runs a
+        /// read the dispatch then refuses.
+        #[test]
+        fn a_run_of_reads_ends_at_a_read_the_tools_line_leaves_out() {
+            let none = bravebot_config::hooks::Hooks::default();
+            let repeats = crate::repeated_call::Repeats::default();
+            let run = |confined_to: Option<&[String]>| {
+                reads_that_run_together(
+                    &calls(&["list_files", "search"]),
+                    &repeats,
+                    confined_to,
+                    None,
+                    None,
+                    &none,
+                    &crate::plugin_hooks::PluginHooks::default(),
+                )
+            };
+            let only_reading = ["read_file".to_string()];
+            let both = ["list_files".to_string(), "search".to_string()];
+            let one = ["search".to_string()];
+
+            assert_eq!(run(None), 2, "the control did not run together");
+            assert_eq!(run(Some(&both)), 2);
+            assert_eq!(run(Some(&only_reading)), 0);
+            assert_eq!(run(Some(&one)), 0);
         }
     }
 
@@ -10995,6 +12545,7 @@ mod tests {
             took,
             rounds: 3,
             why: "timeout",
+            cause: None,
         };
 
         let (note, body) = delegate_end::unfinished_account(&failed, Some((took, 3)), 3, id);
@@ -11022,6 +12573,7 @@ mod tests {
             took,
             rounds: 3,
             why: "rate-limited",
+            cause: None,
         };
         let (note, body) = delegate_end::unfinished_account(&limited, Some((took, 3)), 3, id);
         assert_eq!(
@@ -11163,5 +12715,15 @@ mod tests {
             assert!(injected.is_empty());
             assert_eq!(policy.context_confidentiality(), Confidentiality::Public);
         }
+    }
+
+    #[test]
+    fn skills_overview_notice_names_search_skills_only_where_offered() {
+        let others = ["alpha", "beta"];
+        let with_tool = skills_overview_notice(&others, true);
+        let without_tool = skills_overview_notice(&others, false);
+        assert!(with_tool.contains("search_skills"), "{with_tool}");
+        assert!(!without_tool.contains("search_skills"), "{without_tool}");
+        assert!(without_tool.contains("alpha, beta"), "{without_tool}");
     }
 }

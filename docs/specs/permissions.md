@@ -262,9 +262,17 @@ specifier written from a drive letter without the `//`: `Read(D:\added\**)` is t
 The drive letter is read in upper case on both sides, since that host never tells `d:` from `D:`:
 `Read(//D:/added/**)` covers `d:\added\secret`. Nothing else in a name is folded.
 
+A name on this machine's own administrative share opens the file the drive path names, so it is
+spelled as that drive path too: `\\localhost\D$\added\secret`, `\\?\UNC\localhost\D$\added\secret`
+and `\\127.0.0.1\D$\added\secret` are `/D:/added/secret`, and `Read(//D:/added/**)` covers them. The
+host is `localhost` in any case, with or without a trailing dot, or an address in `127.0.0.0/8`, and the share is a drive letter and `$`. The `UNC` of `\\?\UNC\` and of `\\.\UNC\` is read in any case. A share on
+any other host, another share of this one, and a name for this machine that the rules cannot know,
+such as its host name, its own address on a network interface or an `ipv6-literal.net` name for `::1`, are not respelled (see the Known costs of [trust-map.md](trust-map.md)).
+
 Two things are left as they arrive. A command specifier is matched against argv, where a backslash
 is an argument's own byte because there is no shell (PERM-1). And a name carrying a root there is no
-`/`-spelling for stays one opaque name: a share, a device path, a name from the current drive's root
+`/`-spelling for stays one opaque name: a share on another host or one of this machine's that is not a
+drive, a device path, a name from the current drive's root
 such as `\x`, and one such as `C:x` that is relative to wherever the process last was on that drive.
 Respelling decides how a name is spelled and not which of the two namespaces it is in. Such a name
 reads as relative here, so cutting it into segments would match it against the patterns written
@@ -280,25 +288,37 @@ the rules miss it the other way round: `Read(//D:/added/**)` refuses nothing, an
 `allow` grants `D:\added\a.md`, which is not in the project.
 
 Whether two spellings that differ only in case are one file is a fact about the volume the workspace
-is on (the trust map asks it the same way, [trust-map.md](trust-map.md)), so the caller asks the volume and hands the answer to
-the rules, which ask nothing. The answer is about the names looked up inside the workspace
-directory, and a filesystem that folds per directory can answer differently for the workspace and
-for its parent, so the workspace's own casefold flag decides where the filesystem reports one. Where the volume folds case, both the pattern and the path have their
-letter case folded segment by segment before they are matched, so `Read(.env)` covers `.ENV`, which
+is on (the trust map asks it the same way, [trust-map.md](trust-map.md)), and on a filesystem that
+folds per directory it is a fact about each directory, so the caller asks about the directory a name
+is looked up in and hands the answer to
+the rules, which ask nothing. The answer is about the names looked up inside one directory, and a
+filesystem that folds per directory can answer differently for the workspace, for its parent and
+for a directory below it. Each segment of a path is therefore matched under the answer for the
+directory that segment is looked up in, which is the path up to that segment, and a rule's segment
+is compared with it under that answer. The caller is asked only where a rule's segment and the
+path's segment differ by case alone. Where the filesystem reports a casefold flag, the flag of that
+directory decides. Where the directory's own answer is that it folds, both the pattern segment and
+the path segment have their letter case folded before they are matched, so `Read(.env)` covers `.ENV`, which
 opens the same file. A rule that restricts, in the `deny` or `ask` list, takes each letter to upper
 case and then to lower case, so `ſrc` meets the `src` APFS opens it as, though `ſ` is its own lower
 case, and `Read(claß.md)` covers `class.md`. An `allow` rule is matched with a letter whose upper or
 lower case is more than one character left as written, so `Edit(claß.md)` covers `claß.md`,
 `CLAß.md` and `claẞ.md` and does not cover `class.md`. NTFS holds `claß.md` and `class.md` apart,
-and a grant must not reach a file that may not be the one approved. The copy of a rule for a
+and a grant must not reach a file that may not be the one approved. The fold a grant is matched in
+also joins `ſ`, `ı` and the Kelvin sign with `s`, `i` and `k`, which NTFS holds apart, so on NTFS an
+`allow` rule for `src/a.md` also covers `ſrc/a.md`. The trust map records that as a Known cost
+([TRUST-2](trust-map.md#TRUST-2)). The copy of a rule for a
 checkout ([CHECKOUT-9](checkouts.md#CHECKOUT-9)) follows the same split: a `deny` or `ask` rule
 written with `class` is copied under a checkout of `claß`, and an `allow` rule for `class` is not.
 A `deny` or `ask` rule written under one Unicode form of a directory is likewise copied under a
 checkout of it spelled in the other form, and an `allow` rule is not.
 Where a `deny` or `ask` rule and an `allow` rule are copied to one path under the checkout, the
 lists decide as they do under the working directory: the `deny` or `ask` rule wins.
-Where the volume keeps the spellings apart, the match is byte-exact and a rule about `Docs` decides
-nothing about `docs`, in either polarity. Where the caller could not tell, the lists differ, since
+Where the directory keeps the spellings apart, the match for that segment is byte-exact and a rule
+about `Docs` decides nothing about `docs` in it, in either polarity. A workspace that keeps case with
+a directory below it that folds matches `Read(D/.env)` against `D/.ENV`, and a workspace that folds
+with a directory below it that keeps case does not. Where the caller could not tell for a directory,
+the lists differ, since
 the answer widens what a rule reaches and a wrong answer costs different things in each. A rule in
 `deny` or `ask` is read as on a volume that folds: byte for byte it would leave open a file that a
 folding volume opens under the other spelling, which the person wrote the rule to keep from the
@@ -354,6 +374,25 @@ one of its files succeeds shows the person a protection that is not there.
 `verified-by: bravebot_agent::workspace::a_workspace_that_folds_inside_a_parent_that_does_not_folds_case`
 `verified-by: bravebot_agent::tools::tests::confinement::a_path_rule_follows_the_casefold_flag_of_the_workspace_and_not_of_its_parent`
 `verified-by: bravebot_cli::running::permissions_check_follows_the_casefold_flag_of_the_directory_and_not_of_its_parent`
+`verified-by: bravebot_core::permissions::a_segment_in_a_child_that_folds_matches_under_a_root_that_keeps`
+`verified-by: bravebot_core::permissions::a_segment_in_a_child_that_keeps_does_not_match_under_a_root_that_folds`
+`verified-by: bravebot_core::permissions::an_unknown_answer_matches_a_segment_for_deny_and_ask_and_not_for_allow`
+`verified-by: bravebot_core::permissions::equal_bytes_match_and_other_differences_do_not_ask`
+`verified-by: bravebot_core::permissions::a_wildcard_segment_folds_under_the_answer_for_its_directory`
+`verified-by: bravebot_core::permissions::a_deny_or_ask_rule_covers_another_case_in_a_directory_that_folds_under_a_root_that_keeps`
+`verified-by: bravebot_core::permissions::a_deny_rule_does_not_cover_another_case_in_a_directory_that_keeps_under_a_root_that_folds`
+`verified-by: bravebot_core::permissions::an_allow_rule_grants_another_case_only_in_a_directory_that_folds`
+`verified-by: bravebot_core::permissions::an_unknown_answer_for_a_directory_folds_a_deny_rule_and_not_an_allow_rule`
+`verified-by: bravebot_core::permissions::a_fixed_source_matches_as_the_bools_say`
+`verified-by: bravebot_core::permissions::a_landing_in_another_case_is_followed_only_where_its_directory_keeps_case`
+`verified-by: bravebot_core::permissions::a_rule_on_an_ancestor_in_another_case_covers_the_workspace_where_its_directory_folds`
+`verified-by: bravebot_core::permissions::a_rule_is_copied_for_a_checkout_in_another_case_where_its_directory_folds`
+`verified-by: bravebot_agent::permissions::a_root_is_read_by_the_answer_for_the_directory_each_name_is_in`
+`verified-by: bravebot_agent::workspace::named_settings::a_named_settings_file_is_matched_by_the_answer_for_each_directory`
+`verified-by: bravebot_agent::rule_check::a_check_of_a_name_below_the_workspace_reads_the_flag_of_its_own_directory`
+`verified-by: bravebot_agent::tools::tests::confinement::a_path_rule_below_the_workspace_follows_the_casefold_flag_of_its_own_directory`
+`verified-by: bravebot_agent::tools::tests::confinement::a_path_rule_follows_the_casefold_flag_of_a_real_directory_below_the_workspace`
+`verified-by: bravebot_cli::running::permissions_check_follows_the_casefold_flag_of_a_directory_below_the_working_directory`
 `verified-by: bravebot_core::permissions::a_name_holding_a_backslash_is_one_segment_where_a_slash_is_the_only_separator`
 `verified-by: bravebot_core::permissions::a_pattern_written_with_the_hosts_own_separator_is_the_same_rule`
 `verified-by: bravebot_core::permissions::a_command_rule_keeps_a_backslash_where_a_path_rule_would_not`
@@ -362,7 +401,10 @@ one of its files succeeds shows the person a protection that is not there.
 `verified-by: bravebot_core::permissions::a_rule_anchored_at_a_home_on_a_drive_covers_the_file_it_names`
 `verified-by: bravebot_core::permissions::a_rule_written_from_a_drive_letter_is_about_the_full_path_it_names`
 `verified-by: bravebot_core::permissions::a_drive_letter_names_one_drive_whichever_case_it_is_written_in`
+`verified-by: bravebot_core::permissions::a_rule_about_a_file_on_a_drive_covers_it_through_this_machines_own_share`
 `verified-by: bravebot_core::spelling::a_name_rooted_at_a_drive_letter_is_keyed_from_slash_where_a_backslash_separates`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_keyed_as_the_drive_path_it_names`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_below_a_verbatim_root_it_lands_in`
 `verified-by: bravebot_core::spelling::a_name_with_no_slash_spelling_is_not_keyed_as_a_full_path`
 `verified-by: bravebot_core::spelling::a_name_below_a_root_is_respelled_where_a_backslash_separates`
 `verified-by: bravebot_core::spelling::a_name_holding_a_backslash_is_left_alone_where_a_slash_is_the_only_separator`
@@ -630,7 +672,11 @@ the call is refused. A file under an open directory that is the same directory a
 under its name beneath each of them, found by device and inode of the directory. This is on Unix
 only. The second name can add a refusal or a question and never removes one: a write to a file with
 several links whose other names the walk could not all find asks, since a name it missed may be the
-one a rule is about. The trust map asks
+one a rule is about. A call whose name lands on a name that is not UTF-8 has no spelling a rule can
+be written about, and the lossy rendering of that name is a different file's. A file tool refuses it
+while a `deny` rule about a path is in force and does not otherwise, a write to it asks, and it is
+never read as a file with no other name ([PERM-9](#PERM-9), [TRUST-4](trust-map.md#TRUST-4)). The
+name that is text and spells the lossy rendering is judged as itself. The trust map asks
 the same lookup for the other names of a file ([TRUST-4](trust-map.md#TRUST-4)), so the rules and
 the map cannot disagree about which names a file has. On Windows a name
 that reads as something other than the file it spells (a stream, a device, a trailing dot or space, an 8.3 short name) is refused outright, since
@@ -666,7 +712,8 @@ workspace covers the workspace under its relative names too: with a session open
 `Read(~/**)`, `Read(~/)` and `Read(~/proj/)` refuse `secrets/canary.txt` as they refuse the full
 path of the file, and `Read(~/*/secrets/**)` refuses `secrets/canary.txt` and not a `secrets`
 nested under another directory. An ancestor's name is compared as written and in the canonical form
-of [PERM-7](#PERM-7)'s other names, and in the case the volume folds. Where the volume could not be
+of [PERM-7](#PERM-7)'s other names, and in the case each directory of it folds, asked for the directory
+the name is looked up in ([PERM-3](#PERM-3)). Where a directory could not be
 asked, a `deny` or `ask` rule's ancestor is compared folded, as the rule itself is read
 ([PERM-3](#PERM-3)), so `Read(//Volumes/**)` refuses `secrets/.env` in a workspace opened at
 `/Volumes/BravePoc`, and an `allow` rule is still compared byte for byte. A rule about a place that is
@@ -725,7 +772,11 @@ it lands on once its links are followed (`Path::canonicalize`, which is applied 
 only, so a relative name is never resolved against the directory the process is in). A landing
 whose name is not UTF-8 has no spelling a rule can be written about, so it is left out while a
 `Read` deny rule is in force. A covered project file that is dropped or attached is left out under
-either name.
+either name. The same holds for a pointer in an instruction file that names a project file by its
+absolute path, and for a file previewed by its absolute name: the rule is asked about the name
+below the workspace, whichever Unicode form of the workspace directory the absolute name spells. A
+skill whose location is inside the workspace is not offered as the person's own, whichever Unicode
+form of the workspace directory its location is spelled in.
 
 The comparison with the workspace directory joins names that differ only in Unicode form: a volume
 that keeps `cafe\u{301}` and `caf\u{e9}` apart holds two directories, and a rule about a file below
@@ -765,6 +816,9 @@ same reason: the refusal comes before there is a prompt, so there is nothing for
 `verified-by: bravebot_agent::workspace::a_link_outside_the_root_to_a_covered_file_inside_it_is_covered`
 `verified-by: bravebot_agent::workspace::a_dropped_file_whose_landing_is_not_utf8_is_covered_while_a_deny_rule_is_in_force`
 `verified-by: bravebot_agent::workspace::a_deny_rule_covers_the_same_file_below_a_directory_that_differs_only_in_unicode_form`
+`verified-by: bravebot_agent::file_preview::a_denied_file_named_in_another_unicode_form_of_the_root_is_not_previewed`
+`verified-by: bravebot_agent::preamble::a_pointer_naming_a_denied_file_by_an_absolute_name_in_either_unicode_form_of_the_root_is_left_out`
+`verified-by: bravebot_agent::skills::a_home_skill_spelled_in_another_unicode_form_of_the_root_is_still_inside_the_workspace`
 `verified-by: bravebot_agent::lsp::a_location_in_a_denied_file_is_left_out_of_an_answer`
 `verified-by: bravebot_agent::lsp::a_location_spelled_in_another_unicode_form_than_the_root_is_left_out_by_a_deny_rule`
 `verified-by: bravebot_core::spelling::a_name_is_below_a_root_spelled_in_another_unicode_form`
@@ -797,6 +851,10 @@ same reason: the refusal comes before there is a prompt, so there is nothing for
 `verified-by: bravebot_agent::workspace::a_hard_link_is_found_by_device_and_inode_and_the_walk_gives_up_at_its_cap`
 `verified-by: bravebot_agent::tools::tests::confinement::a_hard_link_is_refused_when_the_walk_for_its_other_names_gives_up_under_a_write_rule`
 `verified-by: bravebot_agent::tools::tests::confinement::a_write_to_a_file_with_links_asks_and_is_protected_when_the_walk_for_its_names_gives_up`
+`verified-by: bravebot_agent::tools::tests::confinement::a_name_that_lands_on_a_name_that_is_not_text_is_held_by_every_file_tool_predicate`
+`verified-by: bravebot_agent::tools::tests::confinement::a_link_to_a_directory_whose_name_is_not_utf8_is_held_and_its_lookalike_is_not`
+`verified-by: bravebot_agent::workspace::a_name_landing_on_a_name_that_is_not_text_is_covered_by_a_read_deny_rule`
+`verified-by: bravebot_agent::workspace::a_destination_that_is_not_text_is_its_own_landing_and_is_no_name`
 `verified-by: bravebot_agent::workspace::a_name_is_respelled_under_each_open_directory_that_is_the_same_directory`
 `verified-by: bravebot_agent::turn::a_denied_file_is_not_read_through_a_second_path_to_the_tree`
 `verified-by: bravebot_agent::turn::a_file_an_edit_rule_denies_is_not_written_through_a_link_to_it`
@@ -913,7 +971,8 @@ short of bypassing ([MODE-2](permission-modes.md#MODE-2)). The paths are any `.g
 as a volume that folds case and normalizes opens them (`.GIT`, `.huſky`) and with a trailing dot or
 space dropped. The destination is read as named, as it lands after links are followed, and under
 each other name of a file with a hard link (PERM-7). A file with several links whose other names
-could not all be found is protected, since one of them may be a protected path.
+could not all be found is protected, since one of them may be a protected path. So is a file whose
+name lands on a name that is not UTF-8, which no protected-path pattern can be written about.
 
 The file `--settings` named is a protected path as well, wherever it sits and whatever it is called,
 because the next launch that names it reads its `allow` rules, `sandbox.mode` and `run.network` as
@@ -986,6 +1045,7 @@ and the next launch with the same flag would then run unasked and unconfined.
 `verified-by: bravebot_ui_bridge::workspace::a_turn_workspace_holds_the_settings_file_the_session_was_started_on`
 `verified-by: bravebot_agent::turn::a_write_through_a_hard_link_to_a_hook_is_put_to_the_person`
 `verified-by: bravebot_agent::tools::tests::confinement::a_write_to_a_file_with_links_asks_and_is_protected_when_the_walk_for_its_names_gives_up`
+`verified-by: bravebot_agent::tools::tests::confinement::a_name_that_lands_on_a_name_that_is_not_text_is_held_by_every_file_tool_predicate`
 `verified-by: bravebot_agent::turn::accepting_edits_puts_an_edit_of_a_hook_to_the_person`
 `verified-by: bravebot_agent::turn::accepting_edits_puts_a_download_into_a_hook_to_the_person`
 `verified-by: bravebot_agent::manifest::accepting_edits_puts_a_planned_write_to_a_hook_to_the_person`
@@ -1040,8 +1100,8 @@ directory a person typed from being reachable on different terms.
 `verified-by: bravebot_ui_bridge::project_questions_tests::a_yes_to_a_directory_removed_since_it_was_asked_about_opens_nothing`
 `verified-by: bravebot_ui_bridge::project_questions_tests::a_yes_to_a_directory_swapped_for_a_link_opens_nothing`
 `verified-by: bravebot_ui_bridge::project_questions_tests::a_resumed_session_asks_nothing`
-`verified-by: bravebot_tui::app::an_accepted_directory_is_opened_and_trusted_like_one_typed`
-`verified-by: bravebot_tui::app::clearing_closes_the_directories_a_file_named_and_opens_none`
+`verified-by: bravebot_tui::app::tests::permissions::an_accepted_directory_is_opened_and_trusted_like_one_typed`
+`verified-by: bravebot_tui::app::tests::permissions::clearing_closes_the_directories_a_file_named_and_opens_none`
 
 ## The file
 
@@ -1109,7 +1169,7 @@ allow rule quietly removed a deny rule's protection.
 `verified-by: bravebot_agent::permissions::a_domain_rule_that_names_no_host_is_reported_in_a_session`
 `verified-by: bravebot_agent::dropped_keys::a_session_start_says_each_kind_once_in_doctors_sentences`
 `verified-by: bravebot_cli::plain::the_opening_names_each_dropped_key_once_in_doctors_sentences_and_no_value`
-`verified-by: bravebot_tui::app::the_startup_notes_name_each_dropped_key_once_in_doctors_sentences_and_no_value`
+`verified-by: bravebot_tui::app::tests::backends_models::the_startup_notes_name_each_dropped_key_once_in_doctors_sentences_and_no_value`
 
 <a id="PERM-12"></a>
 ### PERM-12: no rules means no change
@@ -1146,10 +1206,10 @@ entirely, and the path in the box would begin with the person's own project whil
 outside it. A question that changes nothing either way, and one already answered a box ago, both
 train the habit of answering without reading, which is the whole of what asking is worth.
 
-`verified-by: bravebot_tui::app::a_named_directory_is_resolved_before_it_is_asked_about`
-`verified-by: bravebot_tui::app::a_directory_two_layers_both_named_is_asked_about_once`
-`verified-by: bravebot_tui::app::a_name_that_cannot_be_opened_is_said_so_rather_than_asked_about`
-`verified-by: bravebot_tui::app::a_relative_name_is_refused_against_a_working_directory_whose_name_is_not_text`
+`verified-by: bravebot_tui::app::tests::permissions::a_named_directory_is_resolved_before_it_is_asked_about`
+`verified-by: bravebot_tui::app::tests::permissions::a_directory_two_layers_both_named_is_asked_about_once`
+`verified-by: bravebot_tui::app::tests::permissions::a_name_that_cannot_be_opened_is_said_so_rather_than_asked_about`
+`verified-by: bravebot_tui::app::tests::trust_paths::a_relative_name_is_refused_against_a_working_directory_whose_name_is_not_text`
 
 ## Which file a rule may be written in
 
@@ -1233,17 +1293,17 @@ silence reads to whoever wrote it as one in force.
 `verified-by: bravebot_config::settings::layered_withholds_a_named_file_inside_a_directory_an_earlier_process_recorded`
 `verified-by: bravebot_cli::doctor::doctor_says_why_a_named_file_in_a_writable_directory_grants_nothing`
 `verified-by: bravebot_cli::plain::the_opening_says_why_a_named_file_in_a_writable_directory_grants_nothing`
-`verified-by: bravebot_tui::app::the_opening_note_says_why_a_named_file_in_a_writable_directory_grants_nothing`
+`verified-by: bravebot_tui::app::tests::permissions::the_opening_note_says_why_a_named_file_in_a_writable_directory_grants_nothing`
 `verified-by: bravebot_cli::workspace::the_directories_a_command_line_names_are_counted_as_written_roots`
 `verified-by: bravebot_cli::running::a_stage_cannot_rewrite_the_settings_file_named_by_the_flag`
-`verified-by: bravebot_tui::app::a_named_file_inside_the_directory_left_behind_still_grants_after_moving`
+`verified-by: bravebot_tui::app::tests::permissions::a_named_file_inside_the_directory_left_behind_still_grants_after_moving`
 `verified-by: bravebot_agent::permissions::a_checkout_cannot_write_a_rule_that_answers_a_prompt`
 `verified-by: bravebot_config::settings::a_blank_allow_entry_is_not_reported_as_a_rule_that_was_withheld`
 `verified-by: bravebot_cli::running::doctor_names_an_allow_rule_a_checkout_wrote`
 `verified-by: bravebot_agent::permissions::an_allow_entry_a_checkout_wrote_is_proposed_only_where_it_is_a_rule`
 `verified-by: bravebot_cli::running::doctor_names_a_checkouts_unreadable_allow_entry_rather_than_offering_it`
 `verified-by: bravebot_cli::running::a_session_in_lines_names_an_allow_rule_a_checkout_wrote`
-`verified-by: bravebot_tui::app::the_notes_about_a_checkouts_allow_rule_spell_the_rule_and_the_files`
+`verified-by: bravebot_tui::app::tests::permissions::the_notes_about_a_checkouts_allow_rule_spell_the_rule_and_the_files`
 
 <a id="PERM-15"></a>
 ### PERM-15: a checkout proposes an allow rule, and a question naming every one grants them
@@ -1334,7 +1394,7 @@ answering a prompt in a tree nobody was asked about, with another checkout's scr
 about the first one's ([#843](https://github.com/brave/bravebot/issues/843)).
 
 `verified-by: bravebot_tui::trust_prompt::the_rules_are_granted_only_where_the_person_accepts_them`
-`verified-by: bravebot_tui::app::a_checkouts_entry_is_proposed_here_only_where_it_is_a_rule`
+`verified-by: bravebot_tui::app::tests::permissions::a_checkouts_entry_is_proposed_here_only_where_it_is_a_rule`
 `verified-by: bravebot_tui::trust_prompt::nothing_is_asked_where_there_is_nothing_to_grant`
 `verified-by: bravebot_tui::trust_prompt::leaving_at_the_rules_question_grants_nothing_and_starts_no_session`
 `verified-by: bravebot_tui::trust_prompt::the_rules_prompt_names_every_rule_and_the_file_it_came_from`
@@ -1358,12 +1418,12 @@ about the first one's ([#843](https://github.com/brave/bravebot/issues/843)).
 `verified-by: bravebot_ui_bridge::project_questions_tests::a_yes_the_record_cannot_take_holds_for_the_session_and_says_so`
 `verified-by: bravebot_ui_bridge::project_questions_tests::a_grant_names_the_session_before_it_has_a_record`
 `verified-by: bravebot_agent::opening::a_yes_that_cannot_be_written_holds_for_the_session_and_says_so`
-`verified-by: bravebot_tui::app::a_rule_granted_in_one_checkout_is_not_in_force_after_moving_to_another`
-`verified-by: bravebot_tui::app::moving_to_a_checkout_puts_its_own_deny_rules_in_force`
-`verified-by: bravebot_tui::app::a_rule_the_checkout_moved_to_proposes_is_asked_about_and_granted_there`
-`verified-by: bravebot_tui::app::leaving_at_the_rules_question_after_moving_leaves_the_session`
-`verified-by: bravebot_tui::app::bypassing_grants_what_the_checkout_moved_to_proposes_without_asking`
-`verified-by: bravebot_tui::app::reading_the_rules_again_in_the_same_checkout_asks_nothing_granted_and_reads_the_file_anew`
+`verified-by: bravebot_tui::app::tests::permissions::a_rule_granted_in_one_checkout_is_not_in_force_after_moving_to_another`
+`verified-by: bravebot_tui::app::tests::permissions::moving_to_a_checkout_puts_its_own_deny_rules_in_force`
+`verified-by: bravebot_tui::app::tests::permissions::a_rule_the_checkout_moved_to_proposes_is_asked_about_and_granted_there`
+`verified-by: bravebot_tui::app::tests::permissions::leaving_at_the_rules_question_after_moving_leaves_the_session`
+`verified-by: bravebot_tui::app::tests::permissions::bypassing_grants_what_the_checkout_moved_to_proposes_without_asking`
+`verified-by: bravebot_tui::app::tests::permissions::reading_the_rules_again_in_the_same_checkout_asks_nothing_granted_and_reads_the_file_anew`
 `verified-by: bravebot_agent::permissions::a_rule_the_person_granted_answers_the_prompt_and_one_they_did_not_does_not`
 `verified-by: bravebot_agent::permissions::a_granted_rule_does_not_beat_a_deny_rule`
 `verified-by: bravebot_agent::permissions::a_granted_line_that_is_not_a_rule_is_reported_and_decides_nothing`
@@ -1448,8 +1508,8 @@ which is [PERM-13](#PERM-13)'s reasoning about a question that changes nothing.
 `verified-by: bravebot_agent::workspace::the_rule_holding_the_file_tools_to_the_workspace_holds_inside_a_checkout`
 `verified-by: bravebot_agent::workspace::a_move_inward_is_allowed_where_reads_stay_in_the_workspace`
 `verified-by: bravebot_agent::workspace::a_move_through_a_link_out_of_the_tree_is_refused_where_reads_stay_in_the_workspace`
-`verified-by: bravebot_tui::app::a_named_directory_is_refused_rather_than_asked_about_where_reads_stay_in_the_workspace`
-`verified-by: bravebot_tui::app::add_dir_is_refused_where_reads_stay_in_the_workspace`
+`verified-by: bravebot_tui::app::tests::permissions::a_named_directory_is_refused_rather_than_asked_about_where_reads_stay_in_the_workspace`
+`verified-by: bravebot_tui::app::tests::permissions::add_dir_is_refused_where_reads_stay_in_the_workspace`
 `verified-by: bravebot_ui_bridge::workspace::a_turn_is_held_inside_the_project_where_its_settings_ask_for_it`
 `verified-by: bravebot_ui_bridge::bridge::session_new_refuses_a_directory_while_reads_stay_in_the_workspace`
 `verified-by: bravebot_cli::running::add_dir_is_refused_where_a_layer_keeps_reads_in_the_workspace`
@@ -1467,8 +1527,9 @@ else.
 before anything dispatches on it, so a session, a resumed session, a one-shot run and a session in
 lines are refused alike ([MODE-5](permission-modes.md#MODE-5)). In a session the same key is read when
 the session starts and again when it moves to another directory, and the mode is left off the ladder
-the key walks, so the flag and the key cannot disagree about whether the mode is available. A session
-already in the mode when a layer wrote the key is put back to asking.
+the key walks, so the flag and the key cannot disagree about whether the mode is available. The file
+an administrator pinned is read at both points with the settings layers, and the strictest value
+holds. A session already in the mode when a layer wrote the key is put back to asking.
 
 Refused rather than downgraded to asking. A run told to stop asking and carried on with a notice is a
 run whose author believes it is unattended, and the notice is on a stream nobody is reading.
@@ -1481,9 +1542,11 @@ exactly the machine somebody else may have a legitimate say in.
 
 `verified-by: bravebot_cli::main::the_bypass_flag_is_refused_where_a_layer_made_the_mode_unreachable`
 `verified-by: bravebot_cli::running::the_skip_permissions_flag_is_refused_where_a_layer_made_bypass_unreachable`
-`verified-by: bravebot_tui::app::reading_the_rules_of_a_checkout_that_forbids_bypassing_takes_bypass_away`
-`verified-by: bravebot_tui::app::a_session_opens_asking_unless_the_line_or_the_persons_setting_says_auto`
+`verified-by: bravebot_tui::app::tests::permissions::reading_the_rules_of_a_checkout_that_forbids_bypassing_takes_bypass_away`
+`verified-by: bravebot_tui::app::tests::permissions::a_session_opens_asking_unless_the_line_or_the_persons_setting_says_auto`
 `verified-by: bravebot_tui::mode_trail_tests::bypass_made_unreachable_after_the_flag_is_an_opening_and_then_a_change`
+`verified-by: bravebot_tui::app::tests::permissions::a_session_the_startup_builds_keeps_bypass_off_the_ladder_where_the_settings_say_it_is_unreachable`
+`verified-by: bravebot_tui::app::tests::permissions::a_managed_file_that_makes_bypass_unreachable_keeps_it_off_the_ladder_of_a_new_session`
 
 <a id="PERM-18"></a>
 ### PERM-18: every layer may write either, and the strictest value any layer named holds
@@ -1768,8 +1831,9 @@ against them whole. A wrapper added to the table is a decision about both questi
   the place a rule names is followed, not the nested copies a restricting pattern floats to
   ([PERM-4](#PERM-4)): with `vendor/secrets` a link to `vault`, `Read(secrets/**)` covers
   `vendor/secrets/key` and not `vault/key`, since finding every copy is a walk of the tree. And
-  the place is looked up in the spelling the rule is stored in, folded where the volume folds case,
-  so a link behind a name the volume does not open in its folded spelling is not followed.
+  the place is looked up in the spelling the rule is stored in, folded where the directory each name is
+  looked up in folds case, so a link behind a name that directory does not open in its folded spelling
+  is not followed.
 - **A hard link, or a second path to an open tree, reaches a denied file through the files the
   program looks for itself.** The instructions file and the files it points at, a skill, a
   definition, a style, a file named with `@`, `--file` or a drop, and an `lsp` location are judged

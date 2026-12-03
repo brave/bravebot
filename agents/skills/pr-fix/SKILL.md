@@ -6,7 +6,7 @@ description:
   separated by commas or spaces, or `all` for every open pull request by the user git is configured
   as. Given the link to an issue that has no pull request, implements the issue in a worktree of its
   own and opens the pull request. Works from the main clone or from any worktree, and is run by the
-  main clone's copy of the script. Triggers on:
+  copy of the script in the main clone. Triggers on:
   /pr-fix <pr or issue>, fix this PR, fix CI, address the review comments, implement this issue.'
 argument-hint: '[fast] <pr or issue numbers or URLs, or all>'
 allowed-tools: Bash(git *), Read, Edit, Write
@@ -97,7 +97,9 @@ give a remote credential to, and `start` and `continue` sign the commits they re
   opens its log in the worktree's git directory from Python, so a confined call fails with
   `Operation not permitted`. A scope does not lift that, `run` rejects `unconfined` and `scopes`
   together, and a line with no sandbox needs no scope to reach the remote credential, the signing key
-  or a local port. The lock the script takes is in the temporary directory and does not need it.
+  or a local port. The lock the script takes is in the temporary directory and does not need it. A
+  link or another file that is not plain at the lock's name stops the step with `cannot take the
+  lock`; tell the person, who removes it, and do not remove it yourself.
 - On macOS, `ci`, `comments`, `reply`, `review` and `rerun`: `scopes: ["remote"]`. They write
   nothing under `.git`.
 - Where nothing holds `.git` back (Linux and Windows): `scopes: ["remote", "signing"]` on `start` and
@@ -213,7 +215,11 @@ of its commits unsigned than it has now.
    `check-locales`, `check-security` or `check-versions` where a spec, catalog, workflow or
    manifest changed. A file no rule names (`ui/`, website, prose) runs nothing and leaves the
    checks to CI. Pass make targets as `--target check-spec` to run those instead; do not widen it to `check-all-local`,
-   which CI repeats.
+   which CI repeats. While the checks run, `check` looks at the review comments every 30 seconds and prints
+   `review feedback arrived while checking` as soon as a thread comment or a review appears that was not
+   there when it began. It exits 3 when that happened and no check failed, and 1 when a check failed. On
+   either, run `... comments <pr>` and answer what it prints (step 4) before pushing. A session that runs
+   `check` in the background reads its output while it waits, so it sees that line before the checks end.
 7. `... push <pr>`. When GitHub refuses the push because ssh offered a key without access, it
    retries once with each other key `ssh-add -L` lists and reports the one that worked. With no
    usable key it prints GitHub's refusal. Once it has pushed, or printed `nothing to push`, post

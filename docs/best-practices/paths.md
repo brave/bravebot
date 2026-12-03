@@ -11,6 +11,10 @@ program bravebot starts itself is tested for the names it starts, and that a fix
 accounts for the others [SANDBOX-30](../specs/sandboxing.md#SANDBOX-30) lists. For a program
 bravebot starts for itself with the person's environment, it checks that each variable the program
 reads to choose code to run is removed unless its value is a safe file, directory or program name.
+It checks that each function that judges a path a person or the model named refuses the credential
+locations and the persistence locations together, and that a name stored to be judged again is
+pinned to its file or judged by the same set. It also checks that a fact about a filesystem that
+decides how names compare is asked for the directory a name is looked up in.
 
 ---
 
@@ -260,22 +264,28 @@ the rest of these, and that the list is complete:
 The variables of the five programs the sandbox usability suite starts (`make`, `cargo`, `npm`, `go`
 and `python3`) are covered by a run of the real program with a planted helper. SANDBOX-30 records
 the versions, the names that ran a helper and the names that did not. The run covers the names
-found by reading each program's documentation and trying them on one macOS host. A name whose
-SANDBOX-30 text says it was read from documentation or source alone, such as `FFLAGS`,
-`CGO_FFLAGS`, `GCC_EXEC_PREFIX` and `OPENSSL_ENGINES`, was not run, and a name that exists only on
-Linux or Windows is listed from source without a run only where the text says so. The run does not
-show that no other name or version selects code, so a reviewer still reads the launcher for each
-change to the list. The configuration files those programs read are covered the same way: SANDBOX-30
+found by reading each program's documentation and trying them on one macOS host and one Linux host.
+A name that SANDBOX-30 records as read from documentation or source alone, and not run, is listed
+from source. Of `FFLAGS`, `CGO_FFLAGS`, `GCC_EXEC_PREFIX` and `OPENSSL_ENGINES`, SANDBOX-30
+records Linux runs for all four, and `OPENSSL_ENGINES` ran only through `ctypes` calling
+`libcrypto`, since python's `ssl` and `hashlib` do not read it. A name that exists only on Linux or
+Windows is listed from source without a run only where the text says so. The run does not show
+that no other name or version selects code, so a reviewer still reads the launcher for each change
+to the list. The configuration files those programs read are covered the same way: SANDBOX-30
 records the files that ran a helper and the ones that ran nothing, and the suite removes the files
-that ran one from the directories it chose, or sets the variable that switches the file off. Those
-files were found on one macOS host as well, so a reviewer also reads a program's documentation for
-the files it reads when a workflow starts a new program or a new command of one.
+that ran one from the directories it chose, or sets the variable that switches the file off. SANDBOX-30
+lists the hosts and the version of each program those files were run with: macOS and Linux (Ubuntu),
+with one version of most programs on each and two of cargo, npm, go and python3 for the
+variables. They were not run on Windows, where the suite starts no program, and the names of files
+for Windows come from no run. A reviewer therefore also reads a program's documentation for the
+files it reads when a workflow starts a new program or a new command of one, and for another
+platform or version.
 
 ```rust
 // Wrong: the variables are inherited as the person set them, so a value naming a file a stage
-// wrote is run outside confinement.
+// wrote is run outside confinement. `program` is a `Resolved` from `Resolved::find`.
 bravebot_sandbox::programs::start(
-    &Resolved::found_earlier(program),
+    &program,
     Inherits::Without(&own_credentials()),
     SearchPath::Reduced,
     CodeSelectors::Kept,
@@ -285,7 +295,7 @@ bravebot_sandbox::programs::start(
 // `OWN` is the program's own `CODE_SELECTORS` list, such as the one `gcloud.rs` passes; the generic
 // table is removed as well, by `programs::withhold_code_selectors_with`.
 bravebot_sandbox::programs::start(
-    &Resolved::found_earlier(program),
+    &program,
     Inherits::Without(&own_credentials()),
     SearchPath::Reduced,
     CodeSelectors::Checked(&OWN),
@@ -297,3 +307,111 @@ person's authority, whatever file a variable names as its interpreter or as a di
 scripts from. The names are read from the program, so a reviewer who does not read the
 launcher cannot tell that one is missing.
 
+---
+
+<a id="PATH-009"></a>
+
+## Every judge of a stored or named path refuses the same locations, and a stored name is pinned to its file
+
+**A diff that adds or changes a function that decides whether a directory, socket, file or
+request a person or the model named may be granted to a stage tests the path against the
+credential locations and the persistence locations, or says why a set does not apply.** The
+functions that make this decision today are `judged_request` and `clear_of_every_refused_location`
+in `crates/sandbox/src/rules.rs`, and `judged_directory` and `judged_socket` in
+`crates/sandbox/src/scope.rs`. A new judge calls `clear_of_every_refused_location` and does not
+list locations of its own. A judge that refuses fewer locations than the others accepts a name
+that leads to the missing location, and the others never see it.
+
+A name stored in a grant, a remembered answer, a session record or a setting is judged again when
+it is used, and the file it named may be another file by then. A diff that stores a name to judge
+later does one of two things:
+
+- It stores the device and inode the name had when it was accepted, as `PathReach` does in
+  `crates/agent/src/workspace/reach.rs`, and refuses the name at use when they differ.
+- It judges the name at use with the same set of refused locations as at acceptance, and says in
+  the clause or the comment why the pin is not needed, such as a file that cannot be replaced by
+  a stage.
+
+A reviewer asks of each stored name which of the two it does. A test relinks the stored name to
+each refused location after acceptance, and asserts that the grant is refused. The locations to
+build the links from are `persistence_locations(home)` and the credential rows, so a location
+added to either table is tried without a change to the test.
+
+`make check-refused-locations` fails for a function under `crates/` that calls a credential
+predicate and no persistence predicate and is not listed, with the issue that tracks it or the
+reason it judges a read, in `EXCEPTIONS` in `contrib/check-refused-locations.py`. It fails for a
+listed function that no longer has that shape, so an entry is removed with its fix. It does not
+find a judge that calls neither family of predicates, does not read that both are applied to the
+same path, and does not find a stored name, so a reviewer reads those.
+
+```rust
+// Wrong: the credential locations only. A name relinked to ~/.config/autostart is accepted here
+// and refused by judged_request, which refuses both sets.
+if inside_a_credential_location(&canonical, home, moved) {
+    return None;
+}
+
+// Right: the shared predicate, which holds both sets, so a location added to either table is
+// refused here too.
+if !clear_of_every_refused_location(&canonical, home, moved) {
+    return None;
+}
+```
+
+**Why:** four functions decide which locations are refused, and each one names its own. #2176 added
+the credential check to `judged_directory` and did not add the persistence check that
+`judged_request` and `judged_socket` have. A remembered grant is judged by name each time it is
+used, so a link made after the person agreed leads the next stage to a location the first check
+would have refused ([#4821](https://github.com/brave/bravebot/issues/4821), after #2914 and #3834
+closed the same hole for `request_path`). A fix that closes the one judge that was reported leaves
+the others that disagree with it.
+
+---
+
+<a id="PATH-010"></a>
+
+## A fact about a filesystem that decides how names compare is asked for the directory a name is looked up in
+
+**A change that reads a property of a filesystem to decide whether two names are one file (case
+folding, Unicode normalisation) asks it for the directory the
+name is looked up in, and does not take one answer for the workspace root and apply it to every name
+below.** Case folding is kept per directory on ext4 and f2fs, so a directory below the root can
+fold case while the root does not, and the root can fold while a directory below it does not. A
+volume that folds as a whole (APFS, NTFS, FAT) gives the same answer in every directory, which is
+why a probe tried only on those hosts looks complete.
+
+A reviewer looks in the diff for:
+
+- a function that takes a root and answers about names under it, such as
+  `volume_case_folding(root)` in `crates/agent/src/workspace/volume.rs`, called with the workspace
+  root for a path that is not the root;
+- an answer stored under the root, in a `static`, a `OnceLock` or a field of a trust, permission or
+  memory structure, and read back for a different directory;
+- a rule, a trust key, a reservation or a record that compares two names with one flag for the
+  whole path, where each segment can be looked up in a different directory.
+
+The description lists every place that takes the answer (the workspace, each added directory, the
+home directory, the directories of settings and memory files, a directory moved to with `/cd`, a
+mount point below the root) and says for each whether it asks per directory. Where a directory
+cannot be asked, a deny rule, an ask rule, a distrust and a reservation compare as if the names fold,
+and a grant compares the bytes ([PERM-3](../specs/permissions.md#PERM-3),
+[TRUST-2](../specs/trust-map.md#TRUST-2)). A fix for one place goes through the others the way
+[PATH-004](#PATH-004) says.
+
+The tests build both mixed layouts: a root that does not fold with a directory below it that does,
+and a root that folds with a directory below it that does not. Each asserts that the two spellings
+are one rule where the directory folds and two where it does not. A test that needs a filesystem the
+CI host does not provide is named in the description with the job that runs it, since a test that
+prints a skip line shows nothing about the code.
+
+```text
+Wrong: the case answer for the workspace root is read once and applied to D/.env, where D is a
+       directory that folds case and the workspace root does not.
+
+Right: the answer is read for each directory a name is looked up in (the root for D, D for .env),
+       and the description lists the places that take it.
+```
+
+**Why:** a rule, a trust record and a reservation are keyed by a spelling, and the filesystem opens
+the file by the name it folds. When the key was built with the root's answer, the same file has two
+keys, a deny rule covers one of them, and the other reads the file.

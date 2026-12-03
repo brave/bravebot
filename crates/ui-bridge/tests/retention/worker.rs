@@ -34,7 +34,9 @@ fn take_turn_in(
     let (events, received) = mpsc::channel();
     let emitter = Emitter::new(Box::new(move |event| {
         match event.name {
-            "confirm.request" => answers.send(Reply::Write(Decision::Approve)).unwrap(),
+            "confirm.request" => answers
+                .send(Reply::Write(Decision::Approve.into()))
+                .unwrap(),
             "vouch.request" => answers.send(Reply::Vouch(Decision::Reject)).unwrap(),
             "vet.request" => answers.send(Reply::Vet(Decision::Reject)).unwrap(),
             "output.request" => answers.send(Reply::Output(Decision::Reject)).unwrap(),
@@ -72,6 +74,11 @@ fn take_turn_in(
             permission_mode,
             mcp_requested: Vec::new(),
             watches: Arc::new(Mutex::new(bravebot_agent::watch::Watches::new())),
+            goal: Arc::default(),
+            working_towards: None,
+            loops: Default::default(),
+            tick: None,
+            later_look: bravebot_agent::turn::LaterLook::Nothing,
             model: None,
             addressing: None,
             addressing_standing: false,
@@ -96,6 +103,8 @@ fn take_turn_in(
             interjections: Default::default(),
             actors: Default::default(),
             published: Default::default(),
+            scope_watch: None,
+            locally: None,
         })
     });
     let mut seen = Vec::new();

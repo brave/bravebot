@@ -62,32 +62,57 @@ pub enum PermissionMode {
     /// in it where the person's own settings say `permissions.startInAuto`. No checkout's file,
     /// managed file, recorded session or background session does (AUTO-1).
     Auto,
+    /// Writes go through unasked as [`PermissionMode::AcceptEdits`] answers them, and so does every
+    /// run the sandbox does not confine, but two: a line that hands the person's own data to a
+    /// program, and a line that redirects into a protected path (MODE-15). The key reaches it only
+    /// where the sandbox mode is `off`, and a line the sandbox confines is put to the person. An
+    /// `ask` rule makes a line a question and the mode answers it, as bypassing does.
+    ///
+    /// It answers the question a run asks and nothing a run leads to. It vouches for no program, so
+    /// what a line prints stays quarantined and reading it is asked as in every other mode, unless
+    /// auto-vetting answers it (RUN-22). A fetch, a vouch, a server and the questions a session
+    /// opens with are put to the person. This is the difference from bypassing: a file nobody
+    /// vouched for is still kept from the planner behind a reference.
+    AcceptRuns,
 }
 
 impl PermissionMode {
     /// The modes one key cycles through, in order, ending back at the first.
     ///
-    /// `Bypass` is not among them: it is left off where a settings layer made it unreachable, so the
-    /// ladder depends on that and is built by [`PermissionMode::cycle`] rather than listed here.
-    /// `Auto` is the rung before it, so a press that is one too many from planning lands in the mode
-    /// that asks a model, and the one after that lands in the mode that asks nothing (AUTO-1).
+    /// `Bypass` and `AcceptRuns` are not among them: each is on the ladder only where something
+    /// says so, so the ladder depends on that and is built by [`PermissionMode::cycle`] rather than
+    /// listed here. `Auto` is the last rung listed, so a press that is one too many from planning
+    /// lands in the mode that asks a model (AUTO-1). `AcceptRuns` follows it because it starts
+    /// programs with nobody asked, and `Bypass` is always the last press (MODE-15).
     const LADDER: [Self; 4] = [Self::Ask, Self::AcceptEdits, Self::Plan, Self::Auto];
 
     /// The next mode round the ladder.
     ///
     /// `bypass_reachable` is false where a settings layer wrote `permissions.bypassUnreachable`
-    /// (PERM-17). Then the fourth rung does not exist, and the key cannot reach bypassing however
-    /// many times it is pressed.
-    pub fn cycle(self, bypass_reachable: bool) -> Self {
-        // From bypass the ladder is rejoined at the start, so the key remains a cycle rather than a
-        // one-way door out of the mode.
-        let Some(rung) = Self::LADDER.iter().position(|mode| *mode == self) else {
-            return Self::Ask;
+    /// (PERM-17). Then the last rung does not exist, and the key cannot reach bypassing however
+    /// many times it is pressed. `sandbox_off` is whether the sandbox mode is `off`, and accepting
+    /// runs is the rung after auto only then (MODE-15): it answers the lines the sandbox does not
+    /// confine, and under any other sandbox mode that is none of them.
+    pub fn cycle(self, bypass_reachable: bool, sandbox_off: bool) -> Self {
+        let after_auto = |mode: Self| match mode {
+            Self::Auto if sandbox_off => Self::AcceptRuns,
+            _ if bypass_reachable => Self::Bypass,
+            _ => Self::Ask,
         };
-        match rung + 1 == Self::LADDER.len() {
-            true if bypass_reachable => Self::Bypass,
-            true => Self::Ask,
-            false => Self::LADDER[rung + 1],
+        match self {
+            // From bypass the ladder is rejoined at the start, so the key remains a cycle rather
+            // than a one-way door out of the mode.
+            Self::Bypass => Self::Ask,
+            Self::AcceptRuns => after_auto(self),
+            _ => {
+                let Some(rung) = Self::LADDER.iter().position(|mode| *mode == self) else {
+                    return Self::Ask;
+                };
+                match Self::LADDER.get(rung + 1) {
+                    Some(next) => *next,
+                    None => after_auto(self),
+                }
+            }
         }
     }
 
@@ -101,11 +126,24 @@ impl PermissionMode {
             Self::Plan => "plan",
             Self::Bypass => "bypass",
             Self::Auto => "auto",
+            Self::AcceptRuns => "accept-runs",
         }
     }
 
-    /// Whether a command the policy would ask about is answered yes without drawing a prompt.
+    /// Whether a command the policy would ask about is answered yes without drawing a prompt, and
+    /// a `request_path` with it.
+    ///
+    /// Bypassing only. Accepting runs answers a run too, but by [`Self::answers_this_run_unasked`],
+    /// which reads the line: it does not answer a request for a path, and a quarantined result in
+    /// it is still told how to stop the asking, since the person is still asked about output.
     pub fn answers_a_run_unasked(self) -> bool {
+        self == Self::Bypass
+    }
+
+    /// Whether an offer to vouch for a file is answered yes without drawing a prompt (MODE-4).
+    /// [`Unasked::vouch`] answers from this, and [`LiveMode::answers_a_vouch`] says from it
+    /// whether a run nobody watches can have the offer answered.
+    pub fn answers_a_vouch_unasked(self) -> bool {
         self == Self::Bypass
     }
 
@@ -116,7 +154,13 @@ impl PermissionMode {
     /// line, so it goes to the person in this mode as in every other. [`Confining::confirm_run`]
     /// and the trail's record of who answered both ask this, so the record cannot credit the mode
     /// with a prompt it passed on (TRACE-7).
-    pub fn answers_this_run_unasked(self, request: &RunRequest) -> bool {
+    ///
+    /// `sandbox` is the sandbox mode in force, which accepting runs reads (MODE-15).
+    pub fn answers_this_run_unasked(
+        self,
+        request: &RunRequest,
+        sandbox: bravebot_sandbox::SandboxMode,
+    ) -> bool {
         match self {
             // Auto answers a run only on the classifier's word, and only a line the sandbox
             // confines, that did not ask to start without a profile and that has no git stage
@@ -131,6 +175,24 @@ impl PermissionMode {
                     && request.confined.is_some()
                     && !request.unconfined
                     && !request.protected
+            }
+            // A line the sandbox does not confine, under the sandbox mode `off`, where neither the
+            // trusted directory nor the classifier answers one (MODE-15). Both are read: a turn
+            // that confines no run under another sandbox mode, as a delegate may, starts lines with
+            // no profile that the person chose to have confined, and a line a profile holds is the
+            // person's, so a sandbox mode moved away from `off` while a turn runs leaves the rest
+            // of it asking. Not a line that kept a request to start with no profile, which under
+            // `off` is refused before it gets here and elsewhere is `off` for that line, which the
+            // mode never widens to (SANDBOX-22, SANDBOX-29); not one that hands the person's own
+            // data to a program, which every mode but bypass asks about (RUN-6); and not a
+            // redirection into a protected path, which runs code later with the person's rights
+            // (MODE-2, PERM-9).
+            Self::AcceptRuns => {
+                sandbox == bravebot_sandbox::SandboxMode::Off
+                    && request.confined.is_none()
+                    && !request.unconfined
+                    && !request.protected
+                    && !request.releases_private()
             }
             _ => self.answers_a_run_unasked() && !request.unconfined,
         }
@@ -168,7 +230,9 @@ impl PermissionMode {
     pub fn answers_a_write_unasked(self, creates_a_credential: bool, protected: bool) -> bool {
         match self {
             Self::Plan | Self::Bypass => true,
-            Self::AcceptEdits | Self::Auto => !creates_a_credential && !protected,
+            Self::AcceptEdits | Self::Auto | Self::AcceptRuns => {
+                !creates_a_credential && !protected
+            }
             Self::Ask => false,
         }
     }
@@ -229,7 +293,7 @@ impl PermissionMode {
                  tool is offered to you, so they can approve it and choose how the work \
                  continues; otherwise they will leave this mode and ask you to carry it out.",
             ),
-            Self::Ask | Self::AcceptEdits | Self::Bypass | Self::Auto => None,
+            Self::Ask | Self::AcceptEdits | Self::Bypass | Self::Auto | Self::AcceptRuns => None,
         }
     }
 }
@@ -282,6 +346,9 @@ pub enum ModeCause {
     PlanApproval,
     /// A settings layer taking bypass off the ladder.
     BypassUnreachable,
+    /// The sandbox mode moving away from `off`, which takes accepting runs off the ladder
+    /// (MODE-15).
+    SandboxConfines,
     /// A request from a client that is not the terminal.
     Request,
     /// A caller that did not say.
@@ -300,6 +367,7 @@ impl ModeCause {
             Self::Command => "by the /plan command",
             Self::PlanApproval => "by approving a plan",
             Self::BypassUnreachable => "because settings made bypass unreachable",
+            Self::SandboxConfines => "because the sandbox mode left off",
             Self::Request => "by a request from the client",
             Self::Unnamed => "without a cause being given",
         }
@@ -424,6 +492,7 @@ impl LiveMode {
             x if x == PermissionMode::Plan as u8 => PermissionMode::Plan,
             x if x == PermissionMode::Bypass as u8 => PermissionMode::Bypass,
             x if x == PermissionMode::Auto as u8 => PermissionMode::Auto,
+            x if x == PermissionMode::AcceptRuns as u8 => PermissionMode::AcceptRuns,
             _ => PermissionMode::Ask,
         }
     }
@@ -481,6 +550,14 @@ impl LiveMode {
     /// so a sentence that names one points the planner at a refusal.
     pub fn answers_requests(&self) -> bool {
         !self.nobody_to_ask || self.get().answers_a_run_unasked()
+    }
+
+    /// Whether an offer to vouch for a file that `read_file` makes can be answered in this run:
+    /// there is somebody to ask, or the mode is the one that answers the offer unasked
+    /// ([`Unasked::vouch`]). Where nobody can be asked otherwise, the confirmer refuses the offer
+    /// (CLI-1), so a sentence that sends the planner to it points at a refusal.
+    pub fn answers_a_vouch(&self) -> bool {
+        !self.nobody_to_ask || self.get().answers_a_vouch_unasked()
     }
 }
 
@@ -607,11 +684,21 @@ impl Unasked {
 
     /// The answer to a write, or `None` where a person is to be asked. See [`Confining::confirm_write`].
     pub fn write(&self, request: &WriteRequest) -> Option<WriteDecision> {
+        self.write_noting_the_mode(request)
+            .map(|(answer, _)| answer)
+    }
+
+    /// The answer to a write and the name of the mode that gave it, read from one look at the mode.
+    /// `None` where a person is to be asked.
+    pub fn write_noting_the_mode(
+        &self,
+        request: &WriteRequest,
+    ) -> Option<(WriteDecision, &'static str)> {
         let creates_a_credential = !request.credentials.is_empty();
         match self.mode.get() {
-            PermissionMode::Plan => Some(WriteDecision::reject()),
+            mode @ PermissionMode::Plan => Some((WriteDecision::reject(), mode.name())),
             mode if mode.answers_a_write_unasked(creates_a_credential, request.protected) => {
-                Some(WriteDecision::approve())
+                Some((WriteDecision::approve(), mode.name()))
             }
             _ => None,
         }
@@ -621,7 +708,7 @@ impl Unasked {
     pub fn run(&self, request: &RunRequest) -> Option<RunDecision> {
         self.mode
             .get()
-            .answers_this_run_unasked(request)
+            .answers_this_run_unasked(request, self.sandbox.get())
             .then(RunDecision::approve)
     }
 
@@ -632,7 +719,8 @@ impl Unasked {
             PermissionMode::Ask
             | PermissionMode::AcceptEdits
             | PermissionMode::Plan
-            | PermissionMode::Auto => None,
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
         }
     }
 
@@ -643,7 +731,8 @@ impl Unasked {
             PermissionMode::Ask
             | PermissionMode::AcceptEdits
             | PermissionMode::Plan
-            | PermissionMode::Auto => None,
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
         }
     }
 
@@ -659,7 +748,8 @@ impl Unasked {
             | PermissionMode::Ask
             | PermissionMode::AcceptEdits
             | PermissionMode::Plan
-            | PermissionMode::Auto => None,
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
         }
     }
 
@@ -680,20 +770,16 @@ impl Unasked {
             PermissionMode::Ask
             | PermissionMode::AcceptEdits
             | PermissionMode::Plan
-            | PermissionMode::Auto => None,
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
         }
     }
 
     /// The answer and the name of the mode that gave it. See [`Confining::confirm_vouch`].
     pub fn vouch(&self) -> Option<(Decision, &'static str)> {
         let mode = self.mode.get();
-        match mode {
-            PermissionMode::Bypass => Some((Decision::Approve, mode.name())),
-            PermissionMode::Ask
-            | PermissionMode::AcceptEdits
-            | PermissionMode::Plan
-            | PermissionMode::Auto => None,
-        }
+        mode.answers_a_vouch_unasked()
+            .then(|| (Decision::Approve, mode.name()))
     }
 
     /// The answer and the name of the mode that gave it. See [`Confining::confirm_exposing_read`].
@@ -704,7 +790,8 @@ impl Unasked {
             PermissionMode::Ask
             | PermissionMode::AcceptEdits
             | PermissionMode::Plan
-            | PermissionMode::Auto => None,
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
         }
     }
 
@@ -715,7 +802,8 @@ impl Unasked {
             PermissionMode::Ask
             | PermissionMode::AcceptEdits
             | PermissionMode::Plan
-            | PermissionMode::Auto => None,
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
         }
     }
 
@@ -732,7 +820,8 @@ impl Unasked {
             | PermissionMode::Ask
             | PermissionMode::AcceptEdits
             | PermissionMode::Plan
-            | PermissionMode::Auto => None,
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
         }
     }
 
@@ -751,7 +840,8 @@ impl Unasked {
             PermissionMode::Ask
             | PermissionMode::AcceptEdits
             | PermissionMode::Plan
-            | PermissionMode::Auto => None,
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
         }
     }
 
@@ -762,7 +852,8 @@ impl Unasked {
             PermissionMode::Ask
             | PermissionMode::AcceptEdits
             | PermissionMode::Plan
-            | PermissionMode::Auto => None,
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
         }
     }
 
@@ -773,7 +864,8 @@ impl Unasked {
             PermissionMode::Ask
             | PermissionMode::AcceptEdits
             | PermissionMode::Plan
-            | PermissionMode::Auto => None,
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
         }
     }
 }
@@ -824,9 +916,21 @@ impl<C: Confirmer> Confirmer for Confining<'_, C> {
     /// reached, in this mode as in every other. Neither yes remembers anything, since no prompt was
     /// drawn for a key to reach.
     fn confirm_write(&mut self, request: &WriteRequest) -> WriteDecision {
-        match self.unasked.write(request) {
-            Some(answer) => answer,
-            None => self.asking().confirm_write(request),
+        self.confirm_write_noting_the_mode(request).0
+    }
+
+    /// The answer and who gave it, from one look at the mode: the mode where it answers, and a
+    /// person where the question went to the confirmer behind it (TRUST-4, MODE-8).
+    fn confirm_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<crate::confirm::WhoAnswered>) {
+        match self.unasked.write_noting_the_mode(request) {
+            Some((answer, mode)) => (answer, Some(crate::confirm::WhoAnswered::Mode(mode))),
+            None => (
+                self.asking().confirm_write(request),
+                Some(crate::confirm::WhoAnswered::Person),
+            ),
         }
     }
 
@@ -1823,6 +1927,64 @@ mod tests {
         );
     }
 
+    /// A confirmer asked to say who answered a write names the mode where the mode answered and a
+    /// person where the question went to the confirmer behind it, from one look at the mode. The
+    /// regression it rejects is a confirmer that reports nothing, which leaves the caller to guess
+    /// from the mode it read before the question and to compare a person's yes as if nobody was
+    /// asked after the mode changed in between (TRUST-4, MODE-8).
+    #[test]
+    fn a_write_names_who_answered_it_from_one_look_at_the_mode() {
+        use crate::confirm::WhoAnswered;
+        let mut approving = crate::confirm::ApproveWrites;
+        for (mode, who) in [
+            (PermissionMode::Bypass, WhoAnswered::Mode("bypass")),
+            (
+                PermissionMode::AcceptEdits,
+                WhoAnswered::Mode("accept-edits"),
+            ),
+            (PermissionMode::Ask, WhoAnswered::Person),
+        ] {
+            let mut confining = Confining::new(&mut approving, mode, false);
+            assert_eq!(
+                confining.confirm_write_noting_the_mode(&a_write()),
+                (WriteDecision::approve(), Some(who)),
+                "{mode:?}"
+            );
+        }
+        // A protected write is left to a person in accept-edits, so it names no mode.
+        let mut confining = Confining::new(&mut approving, PermissionMode::AcceptEdits, false);
+        let protected = WriteRequest {
+            protected: true,
+            ..a_write()
+        };
+        assert_eq!(
+            confining.confirm_write_noting_the_mode(&protected).1,
+            Some(WhoAnswered::Person)
+        );
+        // A confirmer that is not a mode says nothing, and the caller falls back on its own read.
+        assert_eq!(
+            crate::confirm::ApproveWrites
+                .confirm_write_noting_the_mode(&a_write())
+                .1,
+            None
+        );
+    }
+
+    /// Reads only the mode and the flags the policy layer derived, never a byte of the write, so
+    /// this is the one place a plan mode refusal is also credited to the mode.
+    #[test]
+    fn plan_mode_names_itself_for_the_refusal_of_a_write() {
+        let mut approving = crate::confirm::ApproveWrites;
+        let mut confining = Confining::new(&mut approving, PermissionMode::Plan, false);
+        assert_eq!(
+            confining.confirm_write_noting_the_mode(&a_write()),
+            (
+                WriteDecision::reject(),
+                Some(crate::confirm::WhoAnswered::Mode("plan"))
+            )
+        );
+    }
+
     /// Plan mode refuses rather than asks, so a write does not happen even where the wrapped
     /// confirmer would have approved one. Asking is what `Ask` is for.
     #[test]
@@ -2255,6 +2417,35 @@ mod tests {
                 (Decision::Reject, None),
                 "{mode:?} approved an offer to vouch its confirmer refused"
             );
+        }
+    }
+
+    /// CLI-1, MODE-4: an offer to vouch can be answered in every mode where somebody can be asked,
+    /// and where nobody can be, only in bypass, which answers it unasked. Each answer is checked
+    /// against what the confirmer of that run gives the offer. The regressions it rejects are an
+    /// answer keyed on the mode alone (false for an attended run that asks) and one keyed on
+    /// whether somebody can be asked alone (false for an unattended run in bypass, whose offer is
+    /// approved).
+    #[test]
+    fn an_offer_to_vouch_can_be_answered_where_somebody_is_asked_or_the_mode_answers_it() {
+        for mode in [
+            PermissionMode::Ask,
+            PermissionMode::AcceptEdits,
+            PermissionMode::Plan,
+            PermissionMode::Bypass,
+            PermissionMode::Auto,
+        ] {
+            assert!(LiveMode::new(mode).answers_a_vouch(), "{mode:?}, attended");
+            let unattended = LiveMode::unattended(mode);
+            let mut refusing = Unattended;
+            let mut confining = Confining::new(&mut refusing, unattended.clone(), false);
+            let approved = confining.confirm_vouch(&a_vouch(Verdict::Safe)) == Decision::Approve;
+            assert_eq!(
+                unattended.answers_a_vouch(),
+                approved,
+                "{mode:?}, unattended"
+            );
+            assert_eq!(approved, mode == PermissionMode::Bypass, "{mode:?}");
         }
     }
 
@@ -2717,10 +2908,66 @@ mod tests {
     /// ladder, which would leave a session no way into it.
     #[test]
     fn the_key_reaches_auto_after_planning_and_before_bypass() {
-        assert_eq!(PermissionMode::Plan.cycle(true), PermissionMode::Auto);
-        assert_eq!(PermissionMode::Plan.cycle(false), PermissionMode::Auto);
-        assert_eq!(PermissionMode::Auto.cycle(true), PermissionMode::Bypass);
-        assert_eq!(PermissionMode::Auto.cycle(false), PermissionMode::Ask);
+        assert_eq!(
+            PermissionMode::Plan.cycle(true, false),
+            PermissionMode::Auto
+        );
+        assert_eq!(
+            PermissionMode::Plan.cycle(false, false),
+            PermissionMode::Auto
+        );
+        assert_eq!(
+            PermissionMode::Auto.cycle(true, false),
+            PermissionMode::Bypass
+        );
+        assert_eq!(
+            PermissionMode::Auto.cycle(false, false),
+            PermissionMode::Ask
+        );
+    }
+
+    /// MODE-15, MODE-5: accepting runs is the rung after auto where the sandbox mode is `off`, and
+    /// no rung anywhere else, so under every other sandbox mode the key walks asking, accepting
+    /// edits, planning, auto and bypassing. From it the key goes on to bypassing, or to asking
+    /// where a layer made bypassing unreachable, and a session left in it by a sandbox mode that
+    /// moved goes on to the next rung all the same. The faults it rejects are the mode reached
+    /// under a confining sandbox mode, the mode skipped under `off`, and a ladder from it that is a
+    /// one-way door.
+    #[test]
+    fn accepting_runs_is_the_rung_after_auto_only_where_the_sandbox_is_off() {
+        use PermissionMode::*;
+        let walked = |bypass_reachable: bool, sandbox_off: bool| {
+            let mut mode = PermissionMode::default();
+            let mut seen = Vec::new();
+            for _ in 0..7 {
+                mode = mode.cycle(bypass_reachable, sandbox_off);
+                seen.push(mode);
+            }
+            seen
+        };
+        assert_eq!(
+            walked(true, true),
+            [
+                AcceptEdits,
+                Plan,
+                Auto,
+                AcceptRuns,
+                Bypass,
+                Ask,
+                AcceptEdits
+            ]
+        );
+        assert_eq!(
+            walked(false, true),
+            [AcceptEdits, Plan, Auto, AcceptRuns, Ask, AcceptEdits, Plan]
+        );
+        assert_eq!(
+            walked(true, false),
+            [AcceptEdits, Plan, Auto, Bypass, Ask, AcceptEdits, Plan]
+        );
+        assert!(!walked(false, false).contains(&AcceptRuns));
+        assert_eq!(AcceptRuns.cycle(true, false), Bypass);
+        assert_eq!(AcceptRuns.cycle(false, false), Ask);
     }
 
     /// AUTO-2, MODE-2: a write goes through, and the two writes accepting edits puts to a person are
@@ -2783,7 +3030,10 @@ mod tests {
         let mut confining = Confining::new(&mut refusing, PermissionMode::Auto, false);
         assert!(!confining.confirm_run(&a_run()).approved());
         assert_eq!(confining.confirm_fetch(&a_fetch), Decision::Reject);
-        assert!(!PermissionMode::Auto.answers_this_run_unasked(&a_run()));
+        assert!(
+            !PermissionMode::Auto
+                .answers_this_run_unasked(&a_run(), bravebot_sandbox::SandboxMode::Off)
+        );
 
         let mut approving = ApproveRuns;
         let mut confining = Confining::new(&mut approving, PermissionMode::Auto, false);
@@ -2822,7 +3072,10 @@ mod tests {
         };
         assert!(answered(PermissionMode::Auto, allowed(false)).approved());
         assert!(!answered(PermissionMode::Auto, allowed(true)).approved());
-        assert!(!PermissionMode::Auto.answers_this_run_unasked(&allowed(true)));
+        assert!(
+            !PermissionMode::Auto
+                .answers_this_run_unasked(&allowed(true), bravebot_sandbox::SandboxMode::Off)
+        );
         assert!(answered(PermissionMode::Bypass, allowed(true)).approved());
     }
 
@@ -2851,7 +3104,9 @@ mod tests {
                 "{} answered a run into a protected path",
                 mode.name()
             );
-            assert!(!mode.answers_this_run_unasked(&protected()));
+            assert!(
+                !mode.answers_this_run_unasked(&protected(), bravebot_sandbox::SandboxMode::Off)
+            );
 
             let mut approving = ApproveRuns;
             assert!(
@@ -2868,7 +3123,10 @@ mod tests {
                 .confirm_run(&protected())
                 .approved()
         );
-        assert!(PermissionMode::Bypass.answers_this_run_unasked(&protected()));
+        assert!(
+            PermissionMode::Bypass
+                .answers_this_run_unasked(&protected(), bravebot_sandbox::SandboxMode::Off)
+        );
     }
 
     /// AUTO-3, AUTO-6: the classifier's allow word answers a run the sandbox confines, and nothing
@@ -2991,10 +3249,22 @@ mod tests {
             confined: Some(a_confined_line()),
             ..a_run()
         };
-        assert!(PermissionMode::Auto.answers_this_run_unasked(&confined(Classified::Allowed)));
-        assert!(!PermissionMode::Auto.answers_this_run_unasked(&confined(Classified::NotAllowed)));
-        assert!(!PermissionMode::Auto.answers_this_run_unasked(&confined(Classified::NotAsked)));
-        assert!(!PermissionMode::Ask.answers_this_run_unasked(&confined(Classified::Allowed)));
+        assert!(PermissionMode::Auto.answers_this_run_unasked(
+            &confined(Classified::Allowed),
+            bravebot_sandbox::SandboxMode::Off
+        ));
+        assert!(!PermissionMode::Auto.answers_this_run_unasked(
+            &confined(Classified::NotAllowed),
+            bravebot_sandbox::SandboxMode::Off
+        ));
+        assert!(!PermissionMode::Auto.answers_this_run_unasked(
+            &confined(Classified::NotAsked),
+            bravebot_sandbox::SandboxMode::Off
+        ));
+        assert!(!PermissionMode::Ask.answers_this_run_unasked(
+            &confined(Classified::Allowed),
+            bravebot_sandbox::SandboxMode::Off
+        ));
     }
 
     /// AUTO-4: of the questions bypassing answers, auto answers none. Bypassing is run first and has
@@ -3106,7 +3376,7 @@ mod tests {
         let mut mode = PermissionMode::default();
         let mut seen = Vec::new();
         for _ in 0..5 {
-            mode = mode.cycle(false);
+            mode = mode.cycle(false, false);
             seen.push(mode);
         }
         assert_eq!(
@@ -3128,7 +3398,7 @@ mod tests {
         let mut mode = PermissionMode::default();
         let mut seen = Vec::new();
         for _ in 0..5 {
-            mode = mode.cycle(true);
+            mode = mode.cycle(true, false);
             seen.push(mode);
         }
         assert_eq!(
@@ -3146,7 +3416,7 @@ mod tests {
         // The rung is unreachable where a layer said so, however many times the key is pressed.
         let mut mode = PermissionMode::default();
         for _ in 0..12 {
-            mode = mode.cycle(false);
+            mode = mode.cycle(false, true);
             assert_ne!(mode, PermissionMode::Bypass);
         }
     }
@@ -3275,11 +3545,14 @@ mod tests {
     /// key means the same thing wherever the session began.
     #[test]
     fn a_session_started_in_bypass_can_cycle_out_of_it() {
-        assert_eq!(PermissionMode::Bypass.cycle(true), PermissionMode::Ask);
+        assert_eq!(
+            PermissionMode::Bypass.cycle(true, false),
+            PermissionMode::Ask
+        );
         // And back round to it, so nothing is one-way.
         let mut mode = PermissionMode::Bypass;
         for _ in 0..5 {
-            mode = mode.cycle(true);
+            mode = mode.cycle(true, false);
         }
         assert_eq!(mode, PermissionMode::Bypass);
     }
@@ -3321,5 +3594,214 @@ mod tests {
         ] {
             assert_eq!(from.change_notice(to), None, "{from:?} to {to:?}");
         }
+    }
+
+    /// A confirmer in accepting runs under the sandbox mode `off`, where the key reaches the mode.
+    fn accepting_runs_off<C: Confirmer>(inner: &mut C) -> Confining<'_, C> {
+        Confining::new(inner, PermissionMode::AcceptRuns, false)
+            .with_sandbox_mode(bravebot_sandbox::SandboxMode::Off)
+    }
+
+    /// A run whose standard input is the person's own data, which every mode but bypass asks about.
+    fn a_run_releasing_private_data() -> RunRequest {
+        let mut pipeline =
+            bravebot_core::Pipeline::new(vec![bravebot_core::Stage::new("wc", vec!["-l".into()])]);
+        pipeline.stdin = Some(bravebot_core::label::Label::trusted_private());
+        RunRequest::from_pipeline(&pipeline, &["/usr/bin/wc".into()], "/tmp/project")
+    }
+
+    /// MODE-15: accepting runs answers a run the sandbox does not confine, which is every line
+    /// under the sandbox mode `off` and the one auto never answers, and puts a line a profile holds
+    /// to the person. The confirmer behind it refuses, so a yes is the mode's own, and an approving
+    /// one shows the confined line reached it. The faults it rejects are the mode reading the
+    /// classifier's word as auto does, and the mode answering a confined line, which would make it
+    /// a second auto with no classifier.
+    #[test]
+    fn accepting_runs_answers_a_run_the_sandbox_does_not_confine_and_only_that() {
+        let unconfined = a_run();
+        assert!(unconfined.confined.is_none());
+        assert!(
+            PermissionMode::AcceptRuns
+                .answers_this_run_unasked(&unconfined, bravebot_sandbox::SandboxMode::Off)
+        );
+        assert!(
+            !PermissionMode::Auto
+                .answers_this_run_unasked(&unconfined, bravebot_sandbox::SandboxMode::Off)
+        );
+        let mut refusing = Unattended;
+        assert!(
+            accepting_runs_off(&mut refusing)
+                .confirm_run(&unconfined)
+                .approved()
+        );
+
+        let confined = RunRequest {
+            confined: Some(a_confined_line()),
+            classified: Classified::Allowed,
+            ..a_run()
+        };
+        assert!(
+            !PermissionMode::AcceptRuns
+                .answers_this_run_unasked(&confined, bravebot_sandbox::SandboxMode::Off)
+        );
+        let mut refusing = Unattended;
+        assert!(
+            !accepting_runs_off(&mut refusing)
+                .confirm_run(&confined)
+                .approved(),
+            "a line the sandbox holds was answered"
+        );
+        let mut approving = ApproveRuns;
+        assert!(
+            accepting_runs_off(&mut approving)
+                .confirm_run(&confined)
+                .approved()
+        );
+    }
+
+    /// MODE-15, RUN-6, SANDBOX-29, PERM-9: accepting runs leaves three lines to the person: one
+    /// asked to start with no sandbox, one handing the person's own data to a program, and one
+    /// redirecting into a protected path. A refusing confirmer declines each and an approving one
+    /// is reached, so the mode passed the question on rather than refusing it.
+    #[test]
+    fn accepting_runs_puts_three_kinds_of_line_to_the_person() {
+        let lines = [
+            (
+                "unconfined",
+                RunRequest {
+                    unconfined: true,
+                    ..a_run()
+                },
+            ),
+            ("private input", a_run_releasing_private_data()),
+            (
+                "protected destination",
+                RunRequest {
+                    protected: true,
+                    ..a_run()
+                },
+            ),
+        ];
+        for (what, request) in lines {
+            assert!(
+                !PermissionMode::AcceptRuns
+                    .answers_this_run_unasked(&request, bravebot_sandbox::SandboxMode::Off),
+                "{what}"
+            );
+            let mut refusing = Unattended;
+            assert!(
+                !accepting_runs_off(&mut refusing)
+                    .confirm_run(&request)
+                    .approved(),
+                "{what} was answered"
+            );
+            let mut approving = ApproveRuns;
+            assert!(
+                accepting_runs_off(&mut approving)
+                    .confirm_run(&request)
+                    .approved(),
+                "{what} did not reach the confirmer"
+            );
+        }
+    }
+
+    /// MODE-15: accepting runs answers a line only under the sandbox mode `off`. A line no profile
+    /// holds under another sandbox mode, which a turn that confines none of its runs starts, is put
+    /// to the person, and so is every line where the sandbox mode left `off` while the mode was in
+    /// force. The fault it rejects is the mode reading only whether the line is confined, which
+    /// answers such a line though the person chose a sandbox that confines.
+    #[test]
+    fn accepting_runs_answers_no_line_where_the_sandbox_mode_is_not_off() {
+        use bravebot_sandbox::SandboxMode;
+        let unconfined = a_run();
+        assert!(unconfined.confined.is_none());
+        assert!(PermissionMode::AcceptRuns.answers_this_run_unasked(&unconfined, SandboxMode::Off));
+        for sandbox in [
+            SandboxMode::WorkspaceWrite,
+            SandboxMode::ReadOnly,
+            SandboxMode::Strict,
+        ] {
+            assert!(
+                !PermissionMode::AcceptRuns.answers_this_run_unasked(&unconfined, sandbox),
+                "{sandbox:?}"
+            );
+            let mut refusing = Unattended;
+            assert!(
+                !Confining::new(&mut refusing, PermissionMode::AcceptRuns, false)
+                    .with_sandbox_mode(sandbox)
+                    .confirm_run(&unconfined)
+                    .approved(),
+                "a line was answered under {sandbox:?}"
+            );
+        }
+    }
+
+    /// MODE-15: accepting runs answers a write as accepting edits does, a credential and a
+    /// protected path included, so the two are compared for every combination of the findings.
+    #[test]
+    fn accepting_runs_answers_a_write_as_accepting_edits_does() {
+        for (credential, protected) in [(false, false), (true, false), (false, true), (true, true)]
+        {
+            assert_eq!(
+                PermissionMode::AcceptRuns.answers_a_write_unasked(credential, protected),
+                PermissionMode::AcceptEdits.answers_a_write_unasked(credential, protected),
+                "credential {credential}, protected {protected}"
+            );
+        }
+        let mut refusing = Unattended;
+        assert!(
+            accepting_runs_off(&mut refusing)
+                .confirm_write(&a_write())
+                .approved()
+        );
+    }
+
+    /// MODE-15: accepting runs answers only the question a run asks. Reading what a run printed,
+    /// vouching for a file, a fetch, a request for a path, the start of a server and a plan are
+    /// each put to the confirmer behind it, here one that refuses, under every sandbox mode. The
+    /// fault it rejects is the mode answering what bypass answers, which would show the planner
+    /// files and output nobody vouched for.
+    #[test]
+    fn accepting_runs_answers_no_question_but_a_run_and_a_write() {
+        let a_fetch = crate::confirm::FetchRequest {
+            url: "https://example.com/".to_string(),
+            host: "example.com".to_string(),
+            redirected_from: None,
+            classified: Classified::Allowed,
+        };
+        let a_path = crate::confirm::PathRequest {
+            path: "/opt/toolchain".into(),
+            write: true,
+            why: "the build writes there".to_string(),
+        };
+        for sandbox in [
+            bravebot_sandbox::SandboxMode::Off,
+            bravebot_sandbox::SandboxMode::WorkspaceWrite,
+        ] {
+            let mut refusing = Unattended;
+            let mut confining = accepting_runs_off(&mut refusing).with_sandbox_mode(sandbox);
+            assert_eq!(
+                confining.confirm_read_output(&an_output(Verdict::Safe)),
+                Decision::Reject
+            );
+            assert_eq!(
+                confining.confirm_vetted_read(&a_vetted_read(Verdict::Safe)),
+                Decision::Reject
+            );
+            assert_eq!(
+                confining.confirm_vouch(&a_vouch(Verdict::Safe)),
+                Decision::Reject
+            );
+            assert_eq!(confining.confirm_fetch(&a_fetch), Decision::Reject);
+            assert_eq!(confining.confirm_path(&a_path), Decision::Reject);
+            assert_eq!(confining.confirm_server(&a_server()), Decision::Reject);
+            assert_eq!(confining.confirm_manifest(&a_plan()), Decision::Reject);
+        }
+        assert!(!PermissionMode::AcceptRuns.answers_a_run_unasked());
+        assert!(!PermissionMode::AcceptRuns.answers_a_vouch_unasked());
+        assert_eq!(
+            PermissionMode::AcceptRuns.released_by(false, Verdict::Safe),
+            Endorsed::ByAPerson
+        );
     }
 }

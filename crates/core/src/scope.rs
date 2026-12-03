@@ -115,8 +115,10 @@ impl Approvals {
             2
         } else if self == Self::Auto {
             3
-        } else {
+        } else if self == Self::AcceptRuns {
             4
+        } else {
+            5
         }
     }
 }
@@ -145,6 +147,8 @@ pub enum Approvals {
     AcceptEdits,
     /// Writes and the runs the sandbox confines go through on a classifier's word.
     Auto,
+    /// Writes and every run go through unasked, and what a run prints stays quarantined.
+    AcceptRuns,
     /// Nothing is asked.
     Bypass,
 }
@@ -932,6 +936,7 @@ mod tests {
             Approvals::Ask,
             Approvals::AcceptEdits,
             Approvals::Auto,
+            Approvals::AcceptRuns,
             Approvals::Bypass,
         ];
         for (at, ceiling) in order.iter().enumerate() {

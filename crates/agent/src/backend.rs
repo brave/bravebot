@@ -71,6 +71,10 @@ pub enum BackendError {
     /// The Google Cloud CLI gave no access token for a Vertex AI project that takes no key
     /// ([BACKEND-65](../../../docs/specs/backends.md#BACKEND-65)).
     GoogleCloud(crate::gcloud::GcloudError),
+    /// The stored Google sign-in gave no access token for a Vertex AI project that takes no key. Told
+    /// from a closed value, so it holds nothing Google wrote, and it names `bravebot auth login google`
+    /// where signing in again is the remedy.
+    GoogleAccount(crate::google::GoogleFailure),
     /// A refused credential on a request that carried the stored premium key, which lets a front
     /// end word it as the key's own sentence
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)). Added by the caller of the client
@@ -91,6 +95,10 @@ pub enum BackendError {
         /// variant that sent them and never from a reply
         /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
         retry_setting: RetrySetting,
+        /// The gap between two pieces of a reply the backend that sent the requests allowed: the
+        /// figure the person stated for it, or the network layer's default. Set from the backend's
+        /// configuration and never from a reply.
+        idle_gap: Option<std::time::Duration>,
         cause: Box<BackendError>,
     },
 }
@@ -116,6 +124,7 @@ impl fmt::Display for BackendError {
                 reason = key_file_fault_said(*fault)
             )),
             Self::GoogleCloud(e) => write!(f, "{e}"),
+            Self::GoogleAccount(failure) => f.write_str(&crate::google::said_of_failure(*failure)),
             Self::PremiumKey(cause) => write!(f, "{cause}"),
             // Counts belong to structured diagnostics; preserve the underlying error's display.
             Self::Attempted { cause, .. } => write!(f, "{cause}"),
@@ -161,6 +170,7 @@ impl BackendError {
                 conceded,
                 backend,
                 retry_setting,
+                idle_gap,
                 cause,
             } => Self::Attempted {
                 attempts: attempts.saturating_add(earlier),
@@ -169,6 +179,7 @@ impl BackendError {
                 conceded,
                 backend,
                 retry_setting,
+                idle_gap,
                 cause,
             },
             other => other.counted(earlier, None, None),
@@ -189,6 +200,7 @@ impl BackendError {
             conceded: Conceded::default(),
             backend: None,
             retry_setting: RetrySetting::None,
+            idle_gap: None,
             cause: Box::new(self),
         }
     }
@@ -203,6 +215,7 @@ impl BackendError {
                 context_tokens,
                 backend,
                 retry_setting,
+                idle_gap,
                 cause,
                 ..
             } => Self::Attempted {
@@ -212,6 +225,7 @@ impl BackendError {
                 conceded: given_up,
                 backend,
                 retry_setting,
+                idle_gap,
                 cause,
             },
             other => other,
@@ -229,6 +243,7 @@ impl BackendError {
                 conceded,
                 cause,
                 retry_setting,
+                idle_gap,
                 ..
             } => Self::Attempted {
                 attempts,
@@ -237,6 +252,7 @@ impl BackendError {
                 conceded,
                 backend: Some(kind),
                 retry_setting,
+                idle_gap,
                 cause,
             },
             other => other,
@@ -254,6 +270,7 @@ impl BackendError {
                 context_tokens,
                 conceded,
                 backend,
+                idle_gap,
                 cause,
                 ..
             } => Self::Attempted {
@@ -263,6 +280,35 @@ impl BackendError {
                 conceded,
                 backend,
                 retry_setting: setting,
+                idle_gap,
+                cause,
+            },
+            other => other,
+        }
+    }
+
+    /// This failure marked with the gap between two pieces of a reply the backend that sent the
+    /// requests allowed, which is read from its configuration and never from a reply. A failure
+    /// that counted no requests is returned as it was.
+    pub(crate) fn with_idle_gap(self, gap: std::time::Duration) -> Self {
+        match self {
+            Self::Attempted {
+                attempts,
+                usage,
+                context_tokens,
+                conceded,
+                backend,
+                retry_setting,
+                cause,
+                ..
+            } => Self::Attempted {
+                attempts,
+                usage,
+                context_tokens,
+                conceded,
+                backend,
+                retry_setting,
+                idle_gap: Some(gap),
                 cause,
             },
             other => other,
@@ -286,6 +332,10 @@ impl BackendError {
     }
 
     /// Classify the error without copying response text, headers, or endpoint URLs.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each failure of each backend, in the closed list of categories"
+    )]
     pub fn diagnosis(&self) -> Diagnosis {
         let category = match self {
             Self::Attempted {
@@ -293,6 +343,7 @@ impl BackendError {
                 conceded,
                 backend,
                 retry_setting,
+                idle_gap,
                 cause,
                 ..
             } => {
@@ -301,6 +352,10 @@ impl BackendError {
                     .after(*attempts)
                     .with_conceded(*conceded)
                     .with_retry_setting(*retry_setting);
+                let diagnosis = match idle_gap {
+                    Some(gap) => diagnosis.with_idle_gap(*gap),
+                    None => diagnosis,
+                };
                 return match backend {
                     Some(kind) => diagnosis.on_backend(*kind),
                     None => diagnosis,
@@ -316,12 +371,25 @@ impl BackendError {
                 return Diagnosis::of(Category::Unconfigured).after(0);
             }
             Self::GoogleCloud(_) => return Diagnosis::of(Category::Unauthorized).after(0),
+            // A renewal that failed is told as the class of the request that failed, as the xAI
+            // account's is. Every other failure of the sign-in is one signing in again mends.
+            Self::GoogleAccount(crate::google::GoogleFailure::Renewal(class)) => {
+                return Diagnosis::of(category_of_renewal(*class)).after(0);
+            }
+            Self::GoogleAccount(_) => return Diagnosis::of(Category::Unauthorized).after(0),
             Self::Aichat(error) => match error {
                 // Callers handle cancellation separately; its fallback diagnosis stays internal.
                 ChatError::Encode(_) | ChatError::Cancelled => Category::Internal,
                 ChatError::Account(failure) => category_of_account(failure),
                 ChatError::Decode { .. } | ChatError::NoContent => Category::Undecodable,
                 ChatError::Incomplete => Category::Incomplete,
+                // A reply that began and then went quiet past the gap stopped, as a reply whose
+                // connection dropped does, and the gap is what ended it, which the network layer
+                // told from the kind of error the transport raised (BACKEND-37).
+                ChatError::WentQuiet => {
+                    return Diagnosis::of(Category::Incomplete)
+                        .with_cause(crate::outcome::TransportCause::IdleGap);
+                }
                 ChatError::Reported { failure } => match failure {
                     Failure::InvalidRequest
                     | Failure::RequestTooLarge
@@ -350,7 +418,20 @@ impl BackendError {
                 | BedrockError::Frame(_)
                 | BedrockError::NoContent
                 | BedrockError::ThoughtOnly => Category::Undecodable,
-                BedrockError::Incomplete | BedrockError::Stalled => Category::Incomplete,
+                BedrockError::Incomplete | BedrockError::Stalled { went_quiet: false } => {
+                    Category::Incomplete
+                }
+                BedrockError::WentQuiet => {
+                    return Diagnosis::of(Category::Incomplete)
+                        .with_cause(crate::outcome::TransportCause::IdleGap);
+                }
+                // The same silence, on a request whose arguments the service may have been holding
+                // back, which the client never sends again, so no retry count changes it.
+                BedrockError::Stalled { went_quiet: true } => {
+                    return Diagnosis::of(Category::Incomplete)
+                        .with_cause(crate::outcome::TransportCause::IdleGap)
+                        .not_sent_again();
+                }
                 BedrockError::Reported { kind } => match kind.as_str() {
                     "validationException" => Category::Refused,
                     "throttlingException" => Category::RateLimited,
@@ -649,8 +730,23 @@ fn of_egress(error: &bravebot_net::EgressError) -> Diagnosis {
             Diagnosis::of(Category::Blocked)
         }
         EgressError::InvalidUrl { .. } => Diagnosis::of(Category::Unconfigured),
-        EgressError::Transport { .. }
-        | EgressError::TooManyRedirects { .. }
+        // Which part of the request ended is the kind of error the transport raised, chosen in the
+        // network layer, and never its text. A failure the network layer marked as not worth
+        // another attempt is sent once by every client, whatever its retry count says.
+        EgressError::Transport {
+            cause, transient, ..
+        } => {
+            let diagnosis = Diagnosis::of(Category::Transport);
+            let diagnosis = match cause {
+                Some(cause) => diagnosis.with_cause(*cause),
+                None => diagnosis,
+            };
+            match transient {
+                true => diagnosis,
+                false => diagnosis.not_sent_again(),
+            }
+        }
+        EgressError::TooManyRedirects { .. }
         | EgressError::MissingLocation { .. }
         // A withdrawn request is reported as a stop before it reaches here. Named so the match
         // stays exhaustive rather than because a caller sees it.
@@ -889,6 +985,16 @@ pub enum Serving {
         /// Which of the lists, or what, refused it.
         why: ModelRefusal,
     },
+    /// The model is written for a service bravebot recognises and no `provider` block has that id
+    /// ([`Config::unconfigured_service`]), so no request is made for it.
+    ///
+    /// Apart from [`Serving::NothingConfigured`] because the remedy is a block named for the id, and
+    /// because the name would otherwise reach Brave's endpoint, which holds a premium key or not,
+    /// whichever way `NothingConfigured` is decided.
+    Unconfigured {
+        /// The id the model is written with, which names the block to add.
+        id: String,
+    },
 }
 
 /// What the model in force would be served by, reading the sign-in files to find out.
@@ -930,6 +1036,12 @@ fn serving_with(
             file: file.map(Path::to_path_buf),
             why,
         };
+    }
+
+    // Before the service is selected, which would turn the name into a request to Brave's endpoint
+    // whether or not a premium key is held (BACKEND-3). The name is the person's own configuration.
+    if let Some(id) = config.unconfigured_service(model) {
+        return Serving::Unconfigured { id: id.to_string() };
     }
 
     if !Backend::select(config, egress, model).spends_a_subscription() {
@@ -1105,7 +1217,9 @@ pub fn pick(config: &Config, recorded: Option<String>) -> Pick {
     // Worded before the answer is spent, which is the only place the file that refused is in hand.
     let refused = match &answered {
         Serving::Refused { file, why } => Some(refusal_reason(file.as_deref(), *why)),
-        Serving::Configured | Serving::NothingConfigured { .. } => None,
+        Serving::Configured | Serving::NothingConfigured { .. } | Serving::Unconfigured { .. } => {
+            None
+        }
     };
     match sets_aside(answered, || serving(config, &egress, &config.default_model)) {
         // A refused pick with a refused model under it is not set aside, so this is reached only
@@ -1127,7 +1241,7 @@ pub fn pick(config: &Config, recorded: Option<String>) -> Pick {
 fn sets_aside(pick: Serving, default: impl FnOnce() -> Serving) -> bool {
     let gives_way = matches!(
         pick,
-        Serving::NothingConfigured { .. } | Serving::Refused { .. }
+        Serving::NothingConfigured { .. } | Serving::Refused { .. } | Serving::Unconfigured { .. }
     );
     gives_way && default() == Serving::Configured
 }
@@ -1245,7 +1359,10 @@ impl<'a> Backend<'a> {
         say: impl FnMut(String),
     ) -> Result<(), BackendError> {
         let Some(bedrock) = config.bedrock_for(model) else {
-            return if Self::signs_in_with_google_cloud(config, model) {
+            // A stored Google sign-in is the token's source, so the CLI is not asked to sign in.
+            return if Self::signs_in_with_google_cloud(config, model)
+                && !crate::google::holds_account()
+            {
                 crate::gcloud::sign_in_if_needed(say).map_err(BackendError::GoogleCloud)
             } else {
                 Ok(())
@@ -1457,8 +1574,9 @@ impl<'a> Backend<'a> {
     }
 
     /// Which backend this is, as the closed word a failure line names it
-    /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
-    fn kind(&self) -> BackendKind {
+    /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)), and the service a session record
+    /// names ([SESSION-11](../../../docs/specs/sessions.md#SESSION-11)).
+    pub fn kind(&self) -> BackendKind {
         match self {
             Self::Aichat { .. } => BackendKind::Aichat,
             Self::Bedrock { .. } => BackendKind::Bedrock,
@@ -1486,6 +1604,24 @@ impl<'a> Backend<'a> {
         }
     }
 
+    /// The gap between two pieces of a reply this backend allows: the figure the person stated for
+    /// it (`options.idleTimeoutMs`, or `BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS` for an AWS account reached
+    /// through the tier variables), and the egress layer's default where they stated none. Read from
+    /// the configuration the backend was selected with, as each client reads it when it applies the
+    /// gap to a request.
+    fn idle_gap(&self) -> std::time::Duration {
+        let (stated, egress) = match self {
+            Self::Bedrock { config, egress, .. } => (config.patience().idle_timeout, egress),
+            Self::Gateway {
+                provider, egress, ..
+            } => (provider.patience.idle_timeout, egress),
+            Self::Aichat { egress, .. }
+            | Self::Account { egress, .. }
+            | Self::XaiAccount { egress, .. } => (None, egress),
+        };
+        stated.unwrap_or_else(|| egress.idle())
+    }
+
     /// Send a request and wait for the whole reply.
     pub fn complete<S: Sink>(
         &mut self,
@@ -1494,8 +1630,13 @@ impl<'a> Backend<'a> {
     ) -> Result<Completion, BackendError> {
         let kind = self.kind();
         let entry = self.retry_setting();
-        self.send(policy, request)
-            .map_err(|error| error.sent_by(kind).with_retry_setting(entry))
+        let gap = self.idle_gap();
+        self.send(policy, request).map_err(|error| {
+            error
+                .sent_by(kind)
+                .with_retry_setting(entry)
+                .with_idle_gap(gap)
+        })
     }
 
     fn send<S: Sink>(
@@ -1577,8 +1718,14 @@ impl<'a> Backend<'a> {
     ) -> Result<Completion, BackendError> {
         let kind = self.kind();
         let entry = self.retry_setting();
+        let gap = self.idle_gap();
         self.send_streaming(policy, request, progress)
-            .map_err(|error| error.sent_by(kind).with_retry_setting(entry))
+            .map_err(|error| {
+                error
+                    .sent_by(kind)
+                    .with_retry_setting(entry)
+                    .with_idle_gap(gap)
+            })
     }
 
     fn send_streaming<S: Sink>(
@@ -1807,7 +1954,7 @@ fn gateway_client<'a>(
     let ((token, headers), access_token) = gateway_parts_or_google_token(
         provider,
         |name| std::env::var(name).ok(),
-        crate::gcloud::token,
+        crate::google::bearer_token,
     )?;
     let client = match provider.protocol() {
         Protocol::ChatCompletions => {
@@ -1875,16 +2022,20 @@ fn gateway_request_parts(
 /// Vertex AI project and no key resolves ([BACKEND-65]). The last member says the token is one.
 ///
 /// A key that resolves is used and `google_token` is not called, so a person with a key never
-/// starts the CLI.
+/// starts the CLI. `google_token` is [`crate::google::bearer_token`] in a turn: the stored Google
+/// sign-in where there is one, and the CLI's token otherwise.
+///
+/// The host test is the Provider's, so a token reaches only the https Vertex host the project and
+/// location build, and never a block that names another host or carries its own credential.
 ///
 /// [BACKEND-65]: ../../../docs/specs/backends.md#BACKEND-65
 fn gateway_parts_or_google_token(
     provider: &bravebot_config::provider::Provider,
     lookup: impl Fn(&str) -> Option<String>,
-    google_token: impl FnOnce() -> Result<bravebot_config::Secret, crate::gcloud::GcloudError>,
+    google_token: impl FnOnce() -> Result<bravebot_config::Secret, BackendError>,
 ) -> Result<(GatewayRequestParts, bool), BackendError> {
     if provider.needs_google_cloud_token(&lookup) {
-        let token = google_token().map_err(BackendError::GoogleCloud)?;
+        let token = google_token()?;
         return Ok(((Some(token), provider.request_headers(&lookup)), true));
     }
     Ok((gateway_request_parts(provider, &lookup)?, false))
@@ -2428,6 +2579,58 @@ mod tests {
         assert_eq!(
             serving(&braves_endpoint_with_a_gateway(), &egress, "z-ai/glm-4.6"),
             Serving::Configured
+        );
+    }
+
+    /// BACKEND-3: a model written for a service bravebot knows, where no `provider` block has that
+    /// id, has no service, and the answer names the id. Asked where the endpoint is Brave's and a
+    /// premium key is held, and where the endpoint is not Brave's, since each of those returns
+    /// `Configured` for a name nothing claims and a check placed after them would pass the name on
+    /// to the endpoint. A block with the id keeps the name, and a recorded pick of such a name gives
+    /// way to a served default as a pick nothing serves does.
+    #[test]
+    fn a_model_written_for_a_known_service_with_no_block_is_unconfigured_on_every_endpoint() {
+        let egress = Egress::new();
+        let unconfigured = Serving::Unconfigured {
+            id: "ollama".to_string(),
+        };
+
+        let mut premium = braves_endpoint_with_a_gateway();
+        premium.premium_key = Some(bravebot_config::Secret::new("a-key"));
+        assert_eq!(
+            serving(&premium, &egress, "ollama/some-model"),
+            unconfigured,
+            "a held premium key let the name through"
+        );
+
+        let mut own_deployment = braves_endpoint_with_a_gateway();
+        own_deployment.endpoint = "https://llm.example.invalid".to_string();
+        assert_eq!(
+            serving(&own_deployment, &egress, "ollama/some-model"),
+            unconfigured,
+            "an endpoint that is not Brave's let the name through"
+        );
+
+        assert_eq!(
+            serving(
+                &with_a_credential_free_gateway(),
+                &egress,
+                "ollama/qwen3-coder-oc:latest"
+            ),
+            Serving::Configured,
+            "a block with the id lost its name"
+        );
+        assert_eq!(
+            serving(&premium, &egress, "z-ai/glm-4.6"),
+            Serving::Configured,
+            "a name with an unrecognised leading segment was refused"
+        );
+
+        let mut served_default = braves_endpoint_with_a_gateway();
+        served_default.default_model = "z-ai/glm-4.6".to_string();
+        assert_eq!(
+            pick(&served_default, Some("ollama/some-model".to_string())),
+            Pick::SetAside("ollama/some-model".to_string())
         );
     }
 
@@ -4455,6 +4658,146 @@ mod tests {
         (outcome, received.recv().expect("the request arrived"))
     }
 
+    /// BACKEND-37, BACKEND-55: a reply that went quiet past the gap a `provider` entry states with
+    /// `idleTimeoutMs` is diagnosed as the gap running out, with the stated gap and not the egress
+    /// layer's own. The server answers its headers and then sends nothing, and the egress layer's
+    /// gap is five seconds, so only the entry's 300 ms separates the right figure from the wrong one.
+    ///
+    /// The faults this rejects: the gap taken from the egress layer's default instead of the entry,
+    /// and a reply gone quiet told as a connection that failed.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the stand-in ignores write errors"
+    )]
+    #[test]
+    fn a_reply_gone_quiet_past_a_stated_gap_is_diagnosed_with_that_gap() {
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                let mut line = String::new();
+                let mut length = 0usize;
+                while reader.read_line(&mut line).unwrap_or(0) > 0 && !line.trim().is_empty() {
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.trim().eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0u8; length];
+                let _ = reader.read_exact(&mut body);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n",
+                );
+                let _ = stream.flush();
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+        });
+        let endpoint = format!("http://127.0.0.1:{port}");
+        let config = with_providers(&format!(
+            r#"{{"provider": {{"gw": {{
+                "options": {{"baseURL": "{endpoint}/v1", "apiKey": "a-key",
+                    "maxRetries": 0, "idleTimeoutMs": 300}},
+                "models": {{"a-model": {{}}}}
+            }}}}}}"#
+        ));
+        let egress = Egress::with_timeouts(bravebot_net::Timeouts {
+            idle: std::time::Duration::from_secs(5),
+            reply: std::time::Duration::from_secs(30),
+            ..bravebot_net::Timeouts::default()
+        });
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut policy = bravebot_core::policy::Policy::begin(
+            {
+                let mut routing = bravebot_core::policy::Routing::new();
+                routing.insert_trusted("task", "say hello");
+                routing
+            },
+            bravebot_core::policy::ReleasePlan::new(),
+            bravebot_core::capability::CapabilitySet::from_iter([
+                bravebot_core::capability::Capability::WebFetch,
+            ]),
+            &mut sink,
+        )
+        .expect("policy");
+        let request = ChatRequest::new(
+            "gw/a-model",
+            vec![bravebot_aichat::protocol::Message::user("hi")],
+        );
+
+        let failure = Backend::select(&config, &egress, "gw/a-model")
+            .complete(&mut policy, &request)
+            .expect_err("the reply went quiet");
+
+        let why = failure.diagnosis();
+        assert_eq!(why.category, Category::Transport, "{why:?}");
+        assert_eq!(
+            why.cause,
+            Some(crate::outcome::TransportCause::IdleGap),
+            "{why:?}"
+        );
+        assert_eq!(
+            why.idle_gap,
+            Some(std::time::Duration::from_millis(300)),
+            "the gap said was not the one the entry stated: {why:?}"
+        );
+        assert_eq!(why.retry_setting, RetrySetting::Entry, "{why:?}");
+    }
+
+    /// BACKEND-55: the gap a failure names is the one the backend applies: the figure a `provider`
+    /// entry states with `idleTimeoutMs`, and where it states none, the egress layer's own, which is
+    /// two minutes unless the egress was built with another. The Brave endpoint, which has no place
+    /// for a figure, has the egress layer's own.
+    ///
+    /// The faults this rejects: a fixed figure said where nothing was stated, and the egress layer's
+    /// default taken from `Timeouts::default` rather than from the egress that sent the request.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_gap_in_force_is_the_stated_one_and_otherwise_the_egress_layers_own() {
+        use std::time::Duration;
+        let config = with_providers(
+            r#"{"provider": {
+                "stated": {"options": {"baseURL": "https://stated.example/v1", "apiKey": "k",
+                    "idleTimeoutMs": 300}, "models": {"a-model": {}}},
+                "unstated": {"options": {"baseURL": "https://unstated.example/v1", "apiKey": "k"},
+                    "models": {"a-model": {}}}
+            }}"#,
+        );
+        let default = Egress::new();
+        let patient = Egress::with_timeouts(bravebot_net::Timeouts {
+            idle: Duration::from_secs(5),
+            ..bravebot_net::Timeouts::default()
+        });
+
+        assert_eq!(
+            Backend::select(&config, &default, "unstated/a-model").idle_gap(),
+            Duration::from_secs(120),
+            "nothing stated is the two-minute default"
+        );
+        assert_eq!(
+            Backend::select(&config, &patient, "unstated/a-model").idle_gap(),
+            Duration::from_secs(5),
+            "nothing stated is the gap of the egress that sends the request"
+        );
+        assert_eq!(
+            Backend::select(&config, &patient, "stated/a-model").idle_gap(),
+            Duration::from_millis(300),
+            "a stated gap is the gap"
+        );
+        let brave = Config::from_lookup(aichat_only).expect("config");
+        assert_eq!(
+            Backend::select(&brave, &default, &brave.default_model).idle_gap(),
+            Duration::from_secs(120),
+            "the Brave endpoint has the egress layer's own"
+        );
+    }
+
     /// BACKEND-72: an entry naming an Ollama SDK is sent Ollama's own `/api/chat`, whose
     /// `options.num_ctx` is the window the session budgets for, so a server started with its own
     /// smaller default allocates the window the conversation is kept within rather than dropping
@@ -5202,6 +5545,7 @@ mod tests {
                 conceded: _,
                 backend: _,
                 retry_setting: _,
+                idle_gap: _,
                 cause,
             } = &error
             else {
@@ -5249,6 +5593,7 @@ mod tests {
                 conceded: _,
                 backend: _,
                 retry_setting: _,
+                idle_gap: _,
                 cause,
             } = &error
             else {
@@ -5330,6 +5675,7 @@ mod tests {
                 conceded: _,
                 backend: _,
                 retry_setting: _,
+                idle_gap: _,
                 cause,
             } = &error
             else {
@@ -5565,6 +5911,94 @@ mod tests {
         assert!(!access_token);
     }
 
+    /// BACKEND-65 and the stored Google sign-in: the held token is what the request carries, as a
+    /// bearer, for a project at the https Vertex host its project and location build, whether the
+    /// location is `global` or a region. A route that sent it only for the default host, or as a key,
+    /// is rejected.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_held_google_token_goes_to_the_vertex_host_the_project_and_location_build() {
+        for (entry, host) in [
+            (A_PROJECT, "https://aiplatform.googleapis.com/"),
+            (
+                r#"{"options": {"project": "example-project-1", "location": "us-central1"}}"#,
+                "https://us-central1-aiplatform.googleapis.com/",
+            ),
+        ] {
+            let config = vertex_config(entry);
+            let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+            assert!(provider.base_url.starts_with(host), "{}", provider.base_url);
+            let ((token, _), access_token) = gateway_parts_or_google_token(
+                provider,
+                |_| None,
+                || {
+                    crate::google::route_token(
+                        crate::google::Held::Stored,
+                        || Ok(bravebot_config::Secret::new("held-account-token")),
+                        || panic!("the CLI was asked although a sign-in is stored"),
+                    )
+                },
+            )
+            .expect("resolved");
+            assert_eq!(token.expect("a token").expose(), "held-account-token");
+            assert!(
+                access_token,
+                "the held token was not sent as a bearer: {entry}"
+            );
+        }
+    }
+
+    /// BACKEND-65 and the stored Google sign-in: a baseURL naming another host, an entry with an
+    /// `authorization` header of its own and express mode are never given the held token. The source
+    /// is not asked, the entry's own header is kept as it was written, and the request is not marked
+    /// as carrying an access token. The regression it rejects is a route that asks the held account
+    /// before the host test, which sends the token to whatever host a block names.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_held_google_token_never_goes_to_another_host_or_past_a_header_of_the_entrys_own() {
+        for (state, entry) in [
+            (
+                "another host",
+                r#"{"options": {"project": "example-project-1", "baseURL": "https://proxy.example.invalid/v1"}}"#,
+            ),
+            (
+                "a plain http host",
+                r#"{"options": {"project": "example-project-1", "baseURL": "http://aiplatform.googleapis.com/v1"}}"#,
+            ),
+            (
+                "a look-alike host",
+                r#"{"options": {"project": "example-project-1", "baseURL": "https://aiplatform.googleapis.com.example.invalid/v1"}}"#,
+            ),
+            (
+                "a header of its own",
+                r#"{"options": {"project": "example-project-1", "headers": {"authorization": "Bearer mine"}}}"#,
+            ),
+            ("express mode", r#"{"options": {}}"#),
+        ] {
+            let config = vertex_config(entry);
+            let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+            let ((token, headers), access_token) = gateway_parts_or_google_token(
+                provider,
+                |_| None,
+                || panic!("{state}: the held account was asked"),
+            )
+            .expect("resolved without it");
+            assert!(!access_token, "{state}");
+            assert!(
+                token.is_none_or(|token| token.expose() != "held-account-token"),
+                "{state}"
+            );
+            assert!(
+                headers
+                    .iter()
+                    .all(|(_, value)| value.expose() != "held-account-token"),
+                "{state}"
+            );
+        }
+    }
+
     /// BACKEND-65: the CLI's refusal ends the request before anything is sent, as its own failure.
     #[test]
     fn a_refusal_by_the_cli_ends_the_request_naming_the_cli() {
@@ -5576,8 +6010,12 @@ mod tests {
                 detail: "no credentials".into(),
             },
         ] {
-            let failure = gateway_parts_or_google_token(provider, |_| None, || Err(refusal))
-                .expect_err("refused");
+            let failure = gateway_parts_or_google_token(
+                provider,
+                |_| None,
+                || Err(BackendError::GoogleCloud(refusal)),
+            )
+            .expect_err("refused");
             assert!(matches!(failure, BackendError::GoogleCloud(_)));
             assert!(
                 format!("{failure}").contains("gcloud auth application-default login"),
@@ -5617,6 +6055,31 @@ mod tests {
         let failure = gateway_parts_or_google_token(provider, |_| None, || panic!("asked"))
             .expect_err("refused");
         assert!(matches!(failure, BackendError::NoGatewayToken { .. }));
+    }
+
+    /// BACKEND-65 and CLI-18: the block `auth login google` records is what a turn reads. Built from the
+    /// offer the command writes, with no key stored and a `GOOGLE_API_KEY` exported that the block
+    /// does not name, a request for a `google-vertex` model is sent the CLI's token as an access
+    /// token and no key, at the host the project builds. The regression it rejects is a recorded block
+    /// that a turn reads as express mode or as a key to look for, so the person is signed in and the
+    /// request still carries no token.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_block_a_google_sign_in_records_is_answered_with_the_cli_token_and_no_key() {
+        let offer = crate::key_entry::google_cloud_offer("example-project-1", "").expect("offer");
+        let config = vertex_config(&offer.entry_text());
+        let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+        assert_eq!(
+            provider.base_url,
+            "https://aiplatform.googleapis.com/v1/projects/example-project-1/locations/global/endpoints/openapi"
+        );
+        let exported = |name: &str| (name == env_var::GOOGLE_API_KEY).then(|| "a-key".to_string());
+        let ((token, _), access_token) = gateway_parts_or_google_token(provider, exported, || {
+            Ok(bravebot_config::Secret::new("placeholder-t"))
+        })
+        .expect("resolved");
+        assert_eq!(token.expect("a token").expose(), "placeholder-t");
+        assert!(access_token, "the CLI's token was not sent as a bearer");
     }
 
     /// BACKEND-9, BACKEND-65: the sign-in is due for a model such a project serves and for no
@@ -5911,6 +6374,7 @@ mod tests {
             url: "http://127.0.0.1:1/v1".to_string(),
             detail: "connection refused".to_string(),
             transient: true,
+            cause: Some(bravebot_net::TransportCause::Connection),
         };
         assert!(BackendError::from(ChatError::Egress(refused)).is_unreachable());
 
@@ -5918,6 +6382,7 @@ mod tests {
             url: "https://bedrock.example/invoke".to_string(),
             detail: "connection reset".to_string(),
             transient: true,
+            cause: Some(bravebot_net::TransportCause::Connection),
         };
         assert!(BackendError::from(BedrockError::Egress(dropped)).is_unreachable());
 
@@ -5927,6 +6392,7 @@ mod tests {
             url: "http://127.0.0.1:1/v1".to_string(),
             detail: "connection refused".to_string(),
             transient: true,
+            cause: Some(bravebot_net::TransportCause::Connection),
         };
         assert!(
             BackendError::from(ChatError::Egress(retried))
@@ -5957,11 +6423,40 @@ mod tests {
     /// network that was working, and a caller to reach again a service that was reached.
     #[test]
     fn a_reply_that_stopped_arriving_is_reported_as_unfinished_and_not_as_unreachable() {
-        for stopped in [BedrockError::Incomplete, BedrockError::Stalled] {
+        for stopped in [
+            BedrockError::Incomplete,
+            BedrockError::Stalled { went_quiet: false },
+            BedrockError::Stalled { went_quiet: true },
+            BedrockError::WentQuiet,
+        ] {
             let failure = BackendError::from(stopped).counted(1, None, None);
             assert_eq!(failure.diagnosis().category, Category::Incomplete);
             assert!(!failure.is_unreachable());
         }
+
+        // A reply that went quiet while the service may have been holding a tool's arguments back
+        // is never sent again, so its diagnosis says so, and the settings named for it are the
+        // gap's alone. One the client does send again names the retry count as well.
+        let stalled = BackendError::from(BedrockError::Stalled { went_quiet: true })
+            .counted(1, None, None)
+            .with_retry_setting(RetrySetting::Entry)
+            .diagnosis();
+        assert!(stalled.not_sent_again, "{stalled:?}");
+        assert_eq!(
+            stalled.transport_remedy(),
+            Some(crate::outcome::Remedy::EntryGap),
+            "{stalled:?}"
+        );
+        let quiet = BackendError::from(BedrockError::WentQuiet)
+            .counted(1, None, None)
+            .with_retry_setting(RetrySetting::Entry)
+            .diagnosis();
+        assert!(!quiet.not_sent_again, "{quiet:?}");
+        assert_eq!(
+            quiet.transport_remedy(),
+            Some(crate::outcome::Remedy::EntryGapOrRetries),
+            "{quiet:?}"
+        );
 
         // A reply still being written when its time ran out, on either backend.
         let out_of_time = || bravebot_net::EgressError::OutOfTime {
@@ -5997,6 +6492,7 @@ mod tests {
                 url: url(),
                 detail: "reset".to_string(),
                 transient: true,
+                cause: Some(bravebot_net::TransportCause::Connection),
             }),
             Category::Transport,
             "a connection that dropped or went silent"
@@ -6417,6 +6913,7 @@ mod tests {
             url: format!("https://service.example/v1?key={SECRET}"),
             detail: format!("connection reset while sending {SECRET}"),
             transient: true,
+            cause: Some(bravebot_net::TransportCause::Connection),
         }))
         .counted(3, None, None);
 

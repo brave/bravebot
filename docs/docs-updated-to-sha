@@ -8,8 +8,8 @@
 # (agents/skills/update-docs) to fold it in. The skill rewrites the sha below; nothing
 # else should.
 #
-# Bots/slice 1 rows module (#4134)
-# 2026-11-14
-# https://github.com/brave/bravebot/commit/27372e2071b479260b18c50b849d072b0f242e07
+# Pin a delegate's tools line, ask deny rules about every Unicode form of the root, and clear the bot save toast (#4779)
+# 2026-11-29
+# https://github.com/brave/bravebot/commit/4909a6e9bd4c3300213fe94bdae61bdf618a6115
 
-27372e2071b479260b18c50b849d072b0f242e07
+4909a6e9bd4c3300213fe94bdae61bdf618a6115

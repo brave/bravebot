@@ -286,7 +286,10 @@ It prints every backend this build can reach and what identifies it, which names
 which settings files are in force and which of them won a name more than one set, which names a
 machine-level file pinned and where that file is, how to configure a service where nothing
 configured will serve a turn, the model in force
-and whether it was chosen or defaulted, where the state directory is or that there is none, what a
+and whether it was chosen or defaulted, and where that model is written for a service bravebot
+recognises that has no `provider` block of its id ([BACKEND-3](backends.md#BACKEND-3)), a line
+saying that no provider block named that id is configured, with the report ending on the
+configuration failure status, where the state directory is or that there is none, what a
 TLS handshake is validated against and what a request is routed through, the
 confinement available on this platform, whether the network is closed for confined programs and
 which layer closed it ([SANDBOX-20](sandboxing.md#SANDBOX-20)), the sandbox mode in force and the file
@@ -469,6 +472,7 @@ the case a directory listing calls healthy, and it is the one the reader cannot 
 `verified-by: bravebot_cli::running::doctor_says_whether_each_aws_account_is_signed_in_and_never_the_credential`
 `verified-by: bravebot_cli::running::doctor_names_no_sign_in_for_a_missing_aws_cli_or_an_unknown_profile`
 `verified-by: bravebot_cli::running::doctor_ends_on_the_configuration_status_where_nothing_will_serve_a_turn`
+`verified-by: bravebot_cli::running::a_model_for_a_service_with_no_block_is_refused_by_a_run_and_reported_by_doctor`
 `verified-by: bravebot_cli::doctor::doctor_names_the_state_directory_it_resolved`
 `verified-by: bravebot_cli::doctor::doctor_says_when_the_files_are_left_unrestricted`
 `verified-by: bravebot_cli::doctor::a_missing_state_directory_is_reported_with_what_it_costs`
@@ -699,7 +703,7 @@ began, or was refused something along the way. It holds how the run ended, the s
 identifier of CLI-6, the message where there is one, the reply, the model that answered, the
 definition the turn was addressed to where there was one (CLI-17), the session it wrote down where
 it wrote one (CLI-25), how many rounds it took, what it
-cost in tokens, every tool it called with what it acted on and whether that call was refused, and every refusal with the principle it upholds. A tool is named as the driver
+cost in tokens, every tool it called with what it acted on and whether that call was refused, how many delegates the run started at every level, and every refusal with the principle it upholds. A tool is named as the driver
 matched it rather than by the word a person is shown. What a call acted on is the name it was given
 rather than a resolved path, since the driver carries that argument without reading it. A refusal
 is listed once: a write, a run, a fetch or a call to a server's tool nobody could approve is the
@@ -715,10 +719,22 @@ count, except that a run stopped at a limit (CLI-38) reports the rounds it made,
 The object takes the reply's place on stdout and nothing else goes there. Progress, the message and
 the trail stay on stderr, exactly as they are without the flag.
 
+Where the run failed because the service would not accept the credentials (a 401 or a 403), the
+message, and the line on stderr after the identifier, is the sentence the terminal shows for that
+failure ([BACKEND-37](backends.md#BACKEND-37)): that the credentials were not accepted, the status,
+and the commands that show the sign-in or key in use and the endpoint, or the commands that replace
+the premium key or send requests to the free endpoint where the request carried it. It holds no
+address and none of the service's words.
+
 It carries a schema number. Within one number a field may be added, and never removed, renamed or
 given a different meaning, so a caller reading the fields it knows keeps working. `structured`
 (CLI-28) is such a field: the reply as a JSON value when the run was given `--output-schema`, and
 `null` otherwise.
+
+`delegates` is another: the number of delegates the run started, its delegates' own delegates
+included, as the driver counted them when it started each one. One `spawn_agent` call can start
+several with `each`, so the number of `spawn_agent` entries in the calls is not this count. A run
+that started none says `0`.
 
 **Why.** The prose reply is written for a person, and a program can recover almost nothing from it:
 which files changed, what the turn cost, which tools ran and why an effect was refused are either
@@ -747,6 +763,9 @@ what may change, every field is either frozen by accident or broken without warn
 `verified-by: bravebot_cli::json::a_failure_before_the_turn_is_still_a_result_object`
 `verified-by: bravebot_cli::json::a_refusal_names_the_principle_it_upholds`
 `verified-by: bravebot_cli::json::content_cannot_break_out_of_the_object_it_is_written_in`
+`verified-by: bravebot_cli::json::a_run_says_how_many_delegates_it_started_apart_from_its_calls`
+`verified-by: bravebot_cli::progress::every_delegate_the_driver_starts_is_counted_however_many_calls_started_them`
+`verified-by: bravebot_cli::running::a_result_object_counts_every_delegate_one_call_started`
 `verified-by: bravebot_cli::running::a_run_under_a_definition_names_it_in_the_result_object`
 `verified-by: bravebot_cli::json::a_recorded_run_names_its_session`
 `verified-by: bravebot_cli::running::a_write_nobody_could_approve_exits_on_the_refused_status_and_says_so`
@@ -754,6 +773,8 @@ what may change, every field is either frozen by accident or broken without warn
 `verified-by: bravebot_cli::main::an_mcp_call_nobody_could_be_asked_about_counts_for_the_status_and_is_listed_once`
 `verified-by: bravebot_cli::running::an_unapproved_run_line_is_listed_once_not_twice`
 `verified-by: bravebot_cli::running::a_run_that_has_spent_max_tokens_sends_no_further_request_and_ends_on_status_eight`
+`verified-by: bravebot_cli::running::a_refused_credential_is_reported_by_the_one_shot_run_as_the_terminal_says_it`
+`verified-by: bravebot_cli::main::a_refused_premium_key_is_worded_with_the_commands_that_replace_it`
 
 <a id="CLI-13"></a>
 ### CLI-13: `--settings` names a file that outranks every layer found
@@ -1093,10 +1114,10 @@ person's own file or by `--agent`.
 `verified-by: bravebot_cli::running::a_run_under_a_definition_is_checked_for_a_service_that_serves_the_definitions_model`
 `verified-by: bravebot_agent::turn::a_model_the_command_line_named_outranks_the_definitions_and_the_turn_says_so`
 `verified-by: bravebot_agent::turn::an_addressed_turn_arranges_no_later_look_and_arms_no_watch`
-`verified-by: bravebot_tui::app::a_session_started_under_a_definition_addresses_every_turn_a_loop_tick_included`
-`verified-by: bravebot_tui::app::a_definition_named_on_the_line_lasts_one_turn_under_the_one_the_session_works_under`
-`verified-by: bravebot_tui::app::a_name_from_the_command_line_is_worked_under_where_it_was_written_and_refused_where_not`
-`verified-by: bravebot_tui::app::a_session_under_a_definition_naming_a_model_works_on_it_and_refuses_the_picker`
+`verified-by: bravebot_tui::app::tests::remainder::a_session_started_under_a_definition_addresses_every_turn_a_loop_tick_included`
+`verified-by: bravebot_tui::app::tests::remainder::a_definition_named_on_the_line_lasts_one_turn_under_the_one_the_session_works_under`
+`verified-by: bravebot_tui::app::tests::remainder::a_name_from_the_command_line_is_worked_under_where_it_was_written_and_refused_where_not`
+`verified-by: bravebot_tui::app::tests::remainder::a_session_under_a_definition_naming_a_model_works_on_it_and_refuses_the_picker`
 `verified-by: bravebot_tui::status::the_report_names_the_definition_every_turn_is_addressed_to`
 
 <a id="CLI-18"></a>
@@ -1109,24 +1130,35 @@ each by a number and by the word that names it:
   ([PREM-16](premium-credentials.md#PREM-16)).
 - `bedrock` signs in to every AWS account the configuration names for Amazon Bedrock.
 - `import` reads model services out of other tools, as `import-providers` does.
-- `gateway` stores a key for a service this program knows an endpoint for, or for a gateway a
-  provider block names.
+- `gateway` stores a key for a service this program knows an endpoint for, for Gemini on Google
+  Vertex AI, or for a gateway a provider block names.
 - `chatgpt` signs in to a ChatGPT Plus or Pro account in a browser ([CHATGPT-1](chatgpt-sign-in.md#CHATGPT-1)).
 - `xai` signs in to an xAI SuperGrok subscription with a code entered on any device ([XAI-7](xai-sign-in.md#XAI-7)).
+- `google` signs in to Gemini on Vertex AI in a browser with an OAuth client the person types at the prompt,
+  or with the Google Cloud CLI where it is installed and no sign-in of bravebot's own is held. The client is
+  asked for only where no CLI is installed, or where a sign-in is held and its client is offered. It asks for a
+  project where
+  no block or variable configures the service and records it, and keeps no key ([BACKEND-74](backends.md#BACKEND-74)).
 
 A way that already holds a sign-in says so on its line. For Brave it is that a key is stored. For
 Bedrock it is shown where every account named has a usable session. For a gateway it is the ids keys are stored for, whether or not a block
 names them. For ChatGPT it is that a
 sign-in is stored, and for xAI what `auth status xai` says of it: when the access token expires, and that each
-token is sent to one host alone ([XAI-9](xai-sign-in.md#XAI-9)). The credential itself is never printed.
+token is sent to one host alone ([XAI-9](xai-sign-in.md#XAI-9)). For Google it is that a sign-in of bravebot's own is held, or else that the Google Cloud CLI
+gives an access token now, and the CLI only where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` names a project
+that a session signs in with the CLI. The CLI is asked for a token and never for a login or a browser, the
+list waits for it at most five seconds, and it is not started where no such project is configured. The
+credential itself is never printed.
 
 The answer is a number or a name, in any case. If nothing is typed, or the input ends, the command exits
 successfully having run nothing. An answer that names no listed way is refused with the argument
 status (CLI-6).
 
 `bravebot auth login <way>` runs that way without the list. A word that names no way, `leo` among
-them, is refused, and so is any word after `brave`, `bedrock`, `import`, `chatgpt` or `xai`. The list needs a terminal on stdin and on stderr. Without one, the
-command is refused with the argument status and the forms a script can type instead.
+them, is refused, and so is any word after `brave`, `bedrock`, `import`, `chatgpt`, `xai` or `google`. The list needs a terminal on stdin and on stderr. Without one, the
+command is refused with the argument status and the forms a script can type instead. The Google way
+needs a terminal as well, since the project may be typed and the sign-in waits on a browser, and without one it is refused with the argument
+status.
 
 Each way is run by the function its own command runs, so `auth login import` prompts, refuses and
 writes where `import-providers` does. The Bedrock way signs in once per AWS profile: first the
@@ -1153,11 +1185,14 @@ the tier variables. Where the name is set to something other than 1, it says tha
 instead, and names the machine-level file where that file is what sets it.
 
 `bravebot auth login gateway [id]` stores a key for a service this program knows an endpoint for,
-which are `openrouter`, `openai` and `anthropic`, or for the gateway whose provider block has that
-id, so a person holding a key for a known service writes no block first. Bedrock blocks are not
-gateways here. What is offered is the gateways the configuration names, then each known service no
-block names, each with the host its key is sent to: the one its block states, and for a known
-service no block names the one compiled in. A block with the id of a known service is listed once,
+which are `openrouter`, `openai` and `anthropic`, for Google Vertex AI under the id `google-vertex`,
+or for the gateway whose provider block has that id, so a person holding a key for one of those
+writes no block first. Bedrock blocks are not gateways here. What is offered is the gateways the
+configuration names, then each known service no block names, then `google-vertex` where no block or
+variable names it, each with the host its key is sent to: the one its block states, and for a service
+no block names the one compiled in, which for `google-vertex` is the host of express mode. The list of
+ways and the list of services name `google-vertex` as Gemini on Google Vertex AI, so a person looking
+for Gemini finds it. A block with the id of a known service is listed once,
 with its own host. Where the machine-level layer names the gateways only those are offered, since it
 replaces the blocks a person wrote and an entry recorded in the person's file would not be read. The
 heading of the list and the refusal of an id not offered then say that the machine-level file names
@@ -1176,8 +1211,8 @@ nothing:
 - an id not offered, naming the ids that are and not the word given, with the argument status;
 - no terminal on stdin and on stderr, with the argument status;
 - a file of keys that cannot be read, which is left as it is, with the failure status;
-- for a known service no block names, a settings file the entry below cannot be added to, with the
-  failure status: the file does not hold a settings document, it would be past the size bravebot
+- for a known service or Vertex AI that no block names, a settings file the entry below cannot be
+  added to, with the failure status: the file does not hold a settings document, it would be past the size bravebot
   reads with the entry in it, or it has a `provider` that is not a block of entries or an entry for
   the id that configures no service. This is checked once the id is known, before the question about
   replacing a key.
@@ -1194,9 +1229,30 @@ while this one waited is not written back. It is written to `gateway-keys.json` 
 directory, created 0600 on Unix and granted to this account alone on Windows, beside the file,
 flushed to disk and renamed over it. The command names the host the key is sent to.
 
+**Vertex AI.** Where no block or variable names `google-vertex`, picking it asks for a project and
+nothing typed is express mode, which needs the key alone. A location is asked for only where a project
+was typed, and nothing typed is `global`. Both are asked after the checks above, so an unwritable
+entry is refused before either. A project or location that a Vertex AI host cannot be built from
+([BACKEND-49](backends.md#BACKEND-49) states what each may hold) ends the command with the argument
+status before the key is asked for. The refusal says which answer was wrong, never repeats it, and
+stores and records nothing. The end of the input at either question ends the command successfully
+having run nothing, and is not read as express mode. The question for the key names the host the
+answers build: `aiplatform.googleapis.com` for express mode and for `global`, and
+`<location>-aiplatform.googleapis.com` for another location. Where a block names `google-vertex` and
+configures a service, neither question is asked and no entry is recorded, since the block is the
+person's. Where `GOOGLE_API_KEY` or `GOOGLE_CLOUD_PROJECT` configures the service and no block names
+it ([BACKEND-50](backends.md#BACKEND-50)), it is offered as a configured gateway: neither question
+is asked, the key is stored, no entry is recorded because an entry would replace what the
+environment configures, and the command says so and names the variable and the host. A settings
+entry for the id that configures no service is refused before either question, as for a known
+service. Where the machine-level layer names the gateways it is not offered.
+
 **The entry.** A key stored for an id no block names configures nothing, so once the key for a known
 service no block names is stored the command adds `"provider": {"<id>": {}}` to the person's own
-`settings.json`, rewriting the file as Known costs says, and says it did. The entry holds no field:
+`settings.json`, rewriting the file as Known costs says, and says it did. For Vertex AI the entry is
+`{}` for express mode and `{"options": {"project": "<project>", "location": "<location>"}}` with a
+project, where the location is `global` if none was typed, so the file states where requests go. An
+entry for a known service holds no field:
 the service is reached at the host compiled in, and the entry names no variable, so the variable the
 service's own tools read, such as `OPENAI_API_KEY`, is not read for it. Nothing is written where a
 block names the id or the file does. The entry is recorded once the key typed is stored, and for a
@@ -1217,7 +1273,11 @@ The main process asks the bridge, before anything is typed, whether a key can be
 refusals are this command's in the same order, with sentences of the window's own that name no
 file: an incognito session, a configuration that cannot be read, an id not offered, nowhere to keep
 a key, a file of keys that cannot be read, which is left as it is, and for a known service no block
-names, a settings file the entry cannot be added to. The key window names the host the key is sent
+names, a settings file the entry cannot be added to. Google Vertex AI where no block names it is
+refused with a sentence that says its entry states a project and a location, which the window does not
+ask for, and names `bravebot auth login gateway google-vertex` to run in a terminal, so no key is
+asked for and nothing is written. A block that names it and configures a service is stored for like any
+gateway's, and records nothing. The key window names the host the key is sent
 to, a variable in the block's `env` that is set and is sent instead, that a known service gets the
 entry, and, where a key is stored, that saving replaces it and the one replaced still works at its
 host until it is revoked there. A stored key is replaced only where the key window said so before it
@@ -1230,7 +1290,9 @@ In an incognito session the import way is refused by the check `import-providers
 words. The Brave way is refused before the key is asked for, with the failure status, because a
 premium key is kept on disk ([PREM-16](premium-credentials.md#PREM-16)). The Bedrock way is not
 refused. It records nothing, and says `BRAVEBOT_USE_BEDROCK=1` still has to be exported. The xAI way
-is refused before the code is asked for ([XAI-10](xai-sign-in.md#XAI-10)).
+is refused before the code is asked for ([XAI-10](xai-sign-in.md#XAI-10)). The Google way is refused
+before the project is asked for and before `gcloud` starts, with the failure status, since it records the
+project ([BACKEND-74](backends.md#BACKEND-74)).
 `bravebot auth logout brave` forgets the stored premium key, which still works at Brave's premium
 service until it is revoked there, and is allowed in an incognito session. `bravebot auth logout
 chatgpt` forgets the stored ChatGPT sign-in
@@ -1241,8 +1303,11 @@ With several stored and none named, or an id with none stored, it is refused wit
 status and names the ids that hold one. A word after the id is refused with the argument status and
 is not repeated, as `login` does not repeat it ([CRED-24](credential-protection.md#CRED-24)). The
 file is removed with its last key. It says the key still works at the host its block names, or for a
-known service no block names the host compiled in for it, until it is revoked there. The entry the
-sign-in recorded stays in settings, since forgetting a key changes no setting. `auth logout bedrock`
+known service no block names the host compiled in for it, or for `google-vertex` with no block the host of express mode, until it is revoked there. The entry the
+sign-in recorded stays in settings, since forgetting a key changes no setting. `bravebot auth logout
+google` takes out the block `auth login google` recorded and asks whether to end the Google Cloud CLI's own
+sign-in, which it leaves in place unless a yes is typed ([BACKEND-75](backends.md#BACKEND-75)); it is allowed
+in an incognito session too. `auth logout bedrock`
 and
 `auth logout import` are refused and say what to run instead, since neither way keeps a credential
 of its own.
@@ -1277,6 +1342,22 @@ typed rather than passed as an argument because an argument is readable by other
 machine and kept in the shell's history. The file holds an id and a key and no host, so the block
 decides where the key goes, and a file of keys that will not parse is refused rather than read as
 empty, because the next write would make it empty.
+
+Vertex AI is an entry of the gateway list and not a way of its own, because it takes a key typed at
+the terminal, stored under an id and recorded in a block, as a known service does, so the replace
+question, the held column, `auth status`, `auth logout` and the window's refusals are the ones every
+gateway has. It is not a known service, because its endpoint is built from a project and a location
+the person chooses, and a known service is reached at one compiled-in host. The project is asked for
+before the key because the host the key is sent to depends on it, and the answers are checked before
+the key for the reason a service's entry is: a project or location holding `/`, `@`, `?` or `#` would
+send the key to another host. The location is written as `global` where none was typed so the file
+says where requests go, and reads the same as no location. The environment's route and a block that
+names the service are left as they are, because an entry the sign-in wrote would replace what they
+configure ([BACKEND-50](backends.md#BACKEND-50)). The window refuses the service where no entry
+names it because it has no questions for a project, and recording the express entry there would
+replace the choice the person would have made. Signing in to Google Cloud without a key is
+[BACKEND-65](backends.md#BACKEND-65) at request time, and this command does not start it. The Google way
+runs it and records the project instead ([BACKEND-74](backends.md#BACKEND-74)).
 
 The Brave key, the import and the gateway key are refused in an incognito session for the reason in
 [INCOG-7](incognito.md#INCOG-7): each writes to the directory this program owns. The AWS session is
@@ -1388,6 +1469,12 @@ and was told of none.
 `verified-by: bravebot_cli::running::auth_login_import_is_the_import_and_refuses_where_it_does`
 `verified-by: bravebot_cli::running::auth_login_gateway_is_refused_before_a_key_is_asked_for`
 `verified-by: bravebot_cli::running::auth_logout_gateway_forgets_the_key_named_in_an_incognito_session`
+`verified-by: bravebot_cli::auth::the_google_way_is_listed_by_number_and_word_and_names_gemini_and_the_cli`
+`verified-by: bravebot_cli::running::auth_login_list_shows_google_held_where_the_cli_gives_a_token`
+`verified-by: bravebot_cli::running::auth_login_google_signs_in_with_the_cli_and_records_the_project_and_no_key`
+`verified-by: bravebot_cli::running::auth_login_google_is_refused_without_a_terminal_and_while_incognito_before_the_cli_starts`
+`verified-by: bravebot_cli::running::auth_logout_google_removes_the_recorded_block_and_leaves_the_cli_sign_in`
+`verified-by: bravebot_cli::running::auth_logout_google_ends_the_cli_sign_in_only_on_a_yes`
 `verified-by: bravebot_cli::running::auth_status_and_logout_gateway_do_not_repeat_a_word_after_the_id`
 `verified-by: bravebot_cli::running::auth_login_chatgpt_is_refused_before_a_browser_opens_where_it_cannot_be_done`
 `verified-by: bravebot_cli::running::auth_logout_chatgpt_forgets_the_sign_in_and_only_that_one`
@@ -1402,6 +1489,24 @@ and was told of none.
 `verified-by: bravebot_ui_bridge::key_entry_tests::a_configured_gateway_says_its_host_and_the_variable_that_wins`
 `verified-by: bravebot_ui_bridge::key_entry_tests::a_request_names_brave_or_a_gateway_with_its_id`
 `verified-by: bravebot_ui_bridge::accounts::the_window_stores_a_typed_key_and_says_nothing_of_it`
+`verified-by: bravebot_cli::auth::the_gateway_line_names_gemini_on_google_vertex_ai`
+`verified-by: bravebot_cli::auth::google_vertex_with_no_project_is_stored_with_the_express_block`
+`verified-by: bravebot_cli::auth::google_vertex_with_a_project_is_recorded_with_its_project_and_location`
+`verified-by: bravebot_cli::auth::no_project_is_asked_for_beside_another_service_or_a_block_naming_vertex_ai`
+`verified-by: bravebot_cli::auth::a_project_or_location_vertex_ai_cannot_be_reached_with_is_refused_before_the_key`
+`verified-by: bravebot_cli::auth::the_input_ending_at_the_project_question_stores_and_records_nothing`
+`verified-by: bravebot_cli::auth::google_vertex_the_environment_configures_is_stored_a_key_and_given_no_block`
+`verified-by: bravebot_cli::auth::an_entry_that_configures_no_vertex_service_is_refused_before_a_project_is_asked_for`
+`verified-by: bravebot_cli::auth::an_unreadable_file_of_keys_is_refused_before_a_vertex_project_is_asked_for`
+`verified-by: bravebot_cli::auth::google_vertex_is_not_offered_where_the_machine_level_layer_names_the_gateways`
+`verified-by: bravebot_cli::auth::a_key_stored_for_google_vertex_is_replaced_only_on_a_yes_and_its_block_is_recorded`
+`verified-by: bravebot_cli::running::auth_logout_gateway_forgets_a_key_stored_for_google_vertex_naming_its_host`
+`verified-by: bravebot_agent::accounts::google_vertex_is_offered_once_in_express_mode_and_not_under_a_machine_level_list`
+`verified-by: bravebot_agent::accounts::a_key_stored_for_google_vertex_is_said_to_work_at_the_host_its_block_or_express_mode_names`
+`verified-by: bravebot_agent::key_entry::a_service_whose_block_states_a_project_is_not_ready_for_a_caller_that_asks_for_none`
+`verified-by: bravebot_ui_bridge::key_entry_tests::vertex_ai_no_entry_names_is_refused_before_the_key_and_one_an_entry_names_is_stored`
+`verified-by: bravebot_config::provider::the_entry_a_sign_in_records_reaches_the_host_it_names`
+`verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
 `verified-by: by-construction (the main process is not a crate this workspace compiles, so ui/scripts/key-entry.test.mjs drives its own key gate with a stand-in bridge and key window: an ask is dropped for a way that takes no key, a foreign sender, an unfocused window, a row the bridge does not mark as taking a key, a second ask while a key window is open and in the seconds after a cancel; the bridge is asked before anything is typed; whether to replace comes from the bridge and not the page; the key goes to the bridge alone and the page is told only how the key window ended; a refusal keeps the key window open; and closing it, the main window closing or quitting stores nothing; make check-ui runs the test)`
 
 <a id="CLI-19"></a>
@@ -1469,7 +1574,7 @@ because no part of `auth` would use them.
 `verified-by: bravebot_cli::running::a_command_that_runs_no_turn_is_refused_the_system_prompt_flags`
 `verified-by: bravebot_agent::turn::a_replaced_opening_takes_the_place_of_the_opening_alone`
 `verified-by: bravebot_agent::turn::words_that_allow_writes_allow_none`
-`verified-by: bravebot_tui::app::a_session_keeps_the_system_prompt_words_it_started_with_through_every_turn`
+`verified-by: bravebot_tui::app::tests::remainder::a_session_keeps_the_system_prompt_words_it_started_with_through_every_turn`
 
 <a id="CLI-20"></a>
 ### CLI-20: `completion <shell>` prints a completion script and does nothing else
@@ -1554,9 +1659,9 @@ what it leaves out is permission: nothing is added to what the planner may do.
 <a id="CLI-23"></a>
 ### CLI-23: `auth status` says whether a sign-in is usable, and its exit status says it too
 
-`bravebot auth status [brave|bedrock|gateway [id]|chatgpt|xai]` reads what a turn reads, writes nothing, and
+`bravebot auth status [brave|bedrock|gateway [id]|chatgpt|xai|google]` reads what a turn reads, writes nothing, and
 prints one line per sign-in: `brave`, `bedrock` for the default AWS profile or `bedrock <profile>`,
-`gateway <id>`, `chatgpt` and `xai`. Each line is one of:
+`gateway <id>`, `chatgpt`, `xai` and `google`. Each line is one of:
 
 - **signed in**, with a detail. For Brave it is that a premium key is stored and is sent to Brave's
   premium service alone, and never the key. For an AWS account it is that the session gives
@@ -1564,26 +1669,36 @@ prints one line per sign-in: `brave`, `bedrock` for the default AWS profile or `
   is. For ChatGPT it is the instant the access token expires, and a token past it is still signed in, since
   the next request replaces it ([CHATGPT-11](chatgpt-sign-in.md#CHATGPT-11)). For xAI it is the same instant, and
   that the access token is sent to `api.x.ai` alone and the refresh token to `auth.x.ai` alone
-  ([XAI-9](xai-sign-in.md#XAI-9)).
+  ([XAI-9](xai-sign-in.md#XAI-9)). For Google it is that a sign-in of bravebot's own is held and its file can be read, with the instant
+  the access token expires, or else that the Google Cloud CLI gives an access token, asked
+  for with `gcloud auth application-default print-access-token`, and never the token, the client or the account.
 - **not signed in**, with the way to sign in: no premium key is stored, or this machine has nowhere
-  to keep one, the AWS session has lapsed, or a gateway has no key.
+  to keep one, the AWS session has lapsed, a gateway has no key, or the Google Cloud CLI gives no token
+  (`bravebot auth login google`) or no `google-vertex` block or `GOOGLE_CLOUD_PROJECT` names a project it signs in.
 - **unusable**, with the reason and remedy, where signing in again does not fix it: a premium key
   file that cannot be read, which the line names; the AWS CLI missing or the profile unknown; a file of gateway keys that cannot be read; a ChatGPT or xAI
-  sign-in file that cannot be read or is another version's.
+  sign-in file that cannot be read or is another version's; the Google Cloud CLI missing, or one that does
+  not answer within twenty seconds.
 
 A gateway whose block names nowhere for a key to live needs none and is signed in. A known service
 no block names is asked about where it is named, and where no id is named, where a key is stored for
 it. It is not signed in, since a session sends it nothing: the line says that no key is stored for
 it, or that a key is stored and no block names it, and names the command that signs in, which
 records the block ([CLI-18](#CLI-18)). With no id and nothing to ask about, the one line says that
-no gateway key is stored. A gateway whose block names an `options.keyFile` that gives no key, where
+no gateway key is stored. Google Vertex AI is asked about the same way where no block names it. An express
+block of it names no credential and is not signed in while no key is stored, since the service refuses a
+request with none, where a block of another gateway naming no credential is signed in. A block that
+states a project and names no credential is signed in, since a request to it is signed by the Google
+Cloud CLI when no key is found ([BACKEND-65](backends.md#BACKEND-65)). A project the environment names
+alone, or a block whose `env` names `GOOGLE_API_KEY` while it is unset, is not signed in although the CLI
+would sign a request, because the listing does not ask the CLI. A gateway whose block names an `options.keyFile` that gives no key, where
 no variable and no stored key gives one, is not signed in, since a session refuses the request: the
 line says that the file the setting names gives no key and that storing a key with
 `bravebot auth login gateway <id>` makes the stored key win over the file, and it names no path and
 nothing the file holds. A configuration
 that cannot be read is reported as unusable on the lines it blocks.
 
-With no way named, brave, bedrock, gateway, chatgpt and xai are asked about. The command exits 0 if any sign-in is usable, since
+With no way named, brave, bedrock, gateway, chatgpt, xai and google are asked about. The command exits 0 if any sign-in is usable, since
 nobody holds every way and a script asking whether bravebot can run is asking about the set. With a
 way named, it exits 0 only if every sign-in under it is usable. Otherwise it exits with the
 configuration status where a configuration could not be read, and the failure status
@@ -1597,6 +1712,16 @@ the refusal names that file as what decides them; where that layer names none it
 configuration status.
 
 It is allowed in an incognito session, since it writes nothing.
+
+Where a Google sign-in file is held, whether or not it can be read, `auth status google` lists the row for that
+sign-in alone and does not ask the CLI or list its row, since a turn never uses the CLI then
+([BACKEND-65](backends.md#BACKEND-65)); it exits 0 where that sign-in is usable. Where none is held it lists a
+row saying so, then the CLI row as described next. The Google line asks the Google Cloud CLI for a token and never for a login, so it starts no browser, and it
+asks only where a `google-vertex` block or `GOOGLE_CLOUD_PROJECT` names a project with no key that resolves,
+the state in which a turn asks the CLI too ([BACKEND-65](backends.md#BACKEND-65)); with none, no program
+is started. A CLI that does not answer is reported as unusable after the wait. The `gateway google-vertex` line
+for a block that states a project and names no key is signed in, as the paragraph on gateways says, and does not
+ask the CLI.
 
 No line carries a credential, a token, an account id, or content from the workspace: only
 counts, ids the person wrote in settings, and fixed sentences
@@ -1617,6 +1742,8 @@ particular sign-in worked.
 `verified-by: bravebot_cli::running::auth_status_gateway_with_an_unreadable_file_of_keys_is_unusable`
 `verified-by: bravebot_cli::running::auth_status_gateway_naming_no_credential_is_signed_in`
 `verified-by: bravebot_cli::running::auth_status_gateway_asks_about_a_known_service_no_block_names`
+`verified-by: bravebot_cli::running::auth_status_gateway_asks_about_google_vertex_where_no_block_names_it`
+`verified-by: bravebot_agent::accounts::google_vertex_stands_as_its_key_is_found`
 `verified-by: bravebot_cli::auth::a_known_service_no_block_names_is_not_signed_in_whether_or_not_a_key_is_stored`
 `verified-by: bravebot_cli::auth::without_a_name_a_known_service_is_asked_about_only_where_a_key_is_stored_for_it`
 `verified-by: bravebot_cli::auth::status_refuses_an_id_the_sign_in_does_not_offer_and_names_the_ids_it_does`
@@ -1628,6 +1755,13 @@ particular sign-in worked.
 `verified-by: bravebot_cli::running::auth_status_bedrock_asks_the_aws_cli_without_signing_in`
 `verified-by: bravebot_cli::auth::the_verdict_asks_all_of_a_named_way_and_any_of_the_rest`
 `verified-by: bravebot_cli::auth::a_lapsed_aws_session_is_not_signed_in_and_a_missing_cli_is_unusable`
+`verified-by: bravebot_cli::running::auth_status_google_asks_the_cli_for_a_token_without_signing_in`
+`verified-by: bravebot_cli::google_sign_in::status_reports_the_held_sign_in_and_logout_removes_it`
+`verified-by: bravebot_agent::accounts::a_held_google_sign_in_is_listed_without_the_cli_row`
+`verified-by: bravebot_cli::auth::a_google_line_is_a_fixed_sentence_naming_the_remedy_and_nothing_the_cli_wrote`
+`verified-by: bravebot_agent::accounts::the_google_cloud_sign_in_stands_as_the_cli_answers_and_only_where_a_turn_asks_it`
+`verified-by: bravebot_agent::accounts::a_google_cloud_cli_that_never_answers_is_reported_as_timed_out_and_one_that_does_as_it_did`
+`verified-by: bravebot_agent::accounts::the_google_cloud_cli_is_asked_only_where_its_row_is_asked_for_and_the_check_is_not_skipped`
 `verified-by: bravebot_cli::running::auth_status_chatgpt_reports_the_expiry_and_nothing_that_could_sign_a_request`
 `verified-by: bravebot_cli::xai_sign_in::auth_status_xai_reports_the_expiry_and_nothing_that_could_sign_a_request`
 
@@ -1643,7 +1777,12 @@ line, to stdout as each of these happens, in the order they happen:
   gives them for each entry of `refusals`;
 - the run's cumulative token usage changes, which is when a model request finishes: `event` is
   `usage`, with `tokens` holding the counts CLI-12 gives under that name. A report that leaves the
-  counts as they were is not an event.
+  counts as they were is not an event. The event of a finished model request also holds `request`,
+  an object of that request's own `input` (the prompt it sent, the cache read and written figures
+  included), `output`, `cache_read` and `cache_written`, and `delegate_depth` where a delegate made
+  the request (1 for one the turn spawned); `tokens` stays the cumulative counts. A request that
+  leaves the cumulative counts unchanged, such as all-zero usage from a backend that reports none,
+  produces no usage event, so the requests the stream holds are the ones that moved the totals.
 
 The last line is the result object of CLI-12, byte for byte what `--json` writes for the same run.
 A run given `--input-format lines` runs several turns and writes one result object for each, after
@@ -1668,6 +1807,8 @@ A separate flag rather than a change to `--json`, because a caller written again
 would otherwise receive several lines it never expected.
 
 `verified-by: bravebot_cli::running::a_stream_writes_each_event_as_it_happens_and_ends_on_the_result_object`
+`verified-by: bravebot_cli::progress::each_request_usage_event_carries_that_requests_own_figures_and_not_the_cumulative_ones`
+`verified-by: bravebot_agent::turn::each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figures`
 `verified-by: bravebot_cli::running::a_streamed_run_that_stops_before_the_turn_writes_only_the_result_object`
 `verified-by: bravebot_cli::json::an_event_carries_the_fields_the_result_object_carries_for_the_same_thing`
 `verified-by: bravebot_cli::json::a_refusal_is_streamed_when_the_gate_takes_it`
@@ -1767,7 +1908,9 @@ removed. The names are those of the tools a turn is offered, and `advisor`.
 The flags only remove. A tool the settings, a definition or a delegate's kind already removed is not
 offered, whatever the flag names. A call to a tool taken away is answered as a name nobody offered
 is, whoever asks and whatever permission mode is in force, so `--dangerously-skip-permissions` does
-not bring one back. The description of `read_git` does not send the planner to `run` where it is gone. `--tools`
+not bring one back. A delegate is sent its parent's tool list, which the flags already limited, and a
+call of its own to a tool taken away is refused by name as one its kind may not call
+([DELEGATE-35](delegation.md#DELEGATE-35)). The description of `read_git` does not send the planner to `run` where it is gone. `--tools`
 offers no tool of an MCP server, and no question about a server's tool list is put to the person.
 
 Both are taken out of the arguments before anything dispatches on them. `--tools` is refused, with
@@ -1870,7 +2013,7 @@ a regular-expression `pattern` would need one the dependency policy bans.
 `verified-by: bravebot_agent::turn::an_output_schema_is_requested_with_the_planners_request`
 `verified-by: bravebot_agent::turn::without_an_output_schema_no_response_format_is_requested`
 `verified-by: bravebot_aichat::protocol::a_schema_is_sent_as_the_response_format_this_protocol_names`
-`verified-by: bravebot_tui::app::a_schema_is_refused_only_where_the_roster_states_parameters_without_it`
+`verified-by: bravebot_tui::app::tests::remainder::a_schema_is_refused_only_where_the_roster_states_parameters_without_it`
 `verified-by: bravebot_cli::main::an_output_schema_flag_naming_no_file_is_refused`
 `verified-by: bravebot_cli::json::a_structured_reply_is_a_value_and_not_a_string`
 `verified-by: bravebot_cli::running::a_reply_matching_the_output_schema_is_returned_as_a_value`
@@ -2064,8 +2207,8 @@ record nothing. Only `-i` takes them from the line.
 `verified-by: bravebot_cli::main::a_session_flag_behind_a_tasks_options_is_refused_rather_than_run_as_the_task`
 `verified-by: bravebot_cli::main::a_session_flag_beside_another_way_of_starting_is_refused`
 `verified-by: bravebot_cli::running::a_session_on_a_prompt_is_refused_where_there_is_no_terminal_and_sends_nothing`
-`verified-by: bravebot_tui::app::a_prompt_from_the_command_line_loses_what_a_paste_loses_and_is_sent_once`
-`verified-by: bravebot_tui::app::a_brief_over_a_typed_line_keeps_the_line_and_the_new_session_sends_the_brief`
+`verified-by: bravebot_tui::app::tests::remainder::a_prompt_from_the_command_line_loses_what_a_paste_loses_and_is_sent_once`
+`verified-by: bravebot_tui::app::tests::remainder::a_brief_over_a_typed_line_keeps_the_line_and_the_new_session_sends_the_brief`
 
 <a id="CLI-32"></a>
 ### CLI-32: `sessions list` lists the sessions recorded for this directory
@@ -2206,6 +2349,7 @@ status as a substituted `--model` does.
 `verified-by: bravebot_cli::main::a_blank_processor_model_is_refused_rather_than_read_as_no_choice`
 `verified-by: bravebot_cli::main::a_processor_model_the_managed_settings_refuse_is_refused_before_the_run`
 `verified-by: bravebot_cli::running::a_processor_model_nothing_serves_is_refused_before_the_run`
+`verified-by: bravebot_cli::running::a_processor_model_for_a_service_with_no_block_is_refused_before_the_run`
 `verified-by: bravebot_cli::running::a_processor_model_named_on_the_command_line_runs_a_turns_processor`
 `verified-by: bravebot_cli::running::a_processor_model_named_on_the_command_line_runs_a_manifest_step_and_outranks_the_setting`
 `verified-by: bravebot_cli::running::a_blank_processor_model_is_refused_before_the_run`
@@ -2290,6 +2434,7 @@ that broke, and from one that found nothing to connect to.
   turn of a run without the flag.
 
 `verified-by: bravebot_cli::running::a_goal_run_sends_the_work_back_until_the_judge_says_met`
+`verified-by: bravebot_cli::running::each_planner_request_of_a_goal_run_extends_the_one_before_it`
 `verified-by: bravebot_cli::running::a_goal_met_the_first_time_sends_nothing_back`
 `verified-by: bravebot_cli::running::a_goal_never_met_stops_after_ten_rounds_on_its_own_status`
 `verified-by: bravebot_cli::running::a_goal_the_judge_cannot_settle_ends_the_run_without_sending_the_work_back`
@@ -2584,15 +2729,28 @@ and how many it wrote. With no flag that is every record of
 every project. `--days <n>` keeps the sessions last written within the last `n` days, counted back
 from now in days of 24 hours. `--project` keeps the sessions that ran in the directory the command
 runs in, or in `<dir>` where a word follows it, and a word that opens with `-` is the next flag and
-not a directory. `--models` puts a row for each model above the total, the one that spent most
-first.
+not a directory. `--models` puts a row for each model and the service that answered it above the
+total, the one that spent most first.
 
 The output is a sentence saying what the figures cover, then a table with a heading row, a row for
-each model when asked for, and a total row, with the columns sessions, turns, tokens, read,
-written and unsplit. Read and written are the split of [SESSION-11](sessions.md#SESSION-11) added
+each model and service when asked for, and a total row, with the columns sessions, turns, tokens,
+read, written, unsplit, cache read, cache written and hit rate, and a service column after the
+model under `--models`. Read and written are the split of [SESSION-11](sessions.md#SESSION-11) added
 over the sessions that recorded it, and unsplit is the tokens of the rest, so the three add up to
 the tokens. A session written before the split was kept has tokens and no split, so its tokens are
-all unsplit. Every figure is written out in full as a number, and the only words that are not fixed
+all unsplit. Cache read and cache written are the split's cache figures added over the sessions
+whose record carries them. The hit rate is cache read over the tokens read by those sessions only,
+to a tenth of a percent with the decimal separator and percent form of the catalog (`50.0%` in
+English, `50,0 %` in French), and is `-` where they read nothing. A record carries them, zeros
+included, whenever the service stated them ([SESSION-11](sessions.md#SESSION-11)), so a session
+whose cache missed every request is in the hit rate and a session on a service that states no cache
+figure is not. The service is the word the record
+keeps for the backend that answered ([SESSION-11](sessions.md#SESSION-11)), shown as a fixed word
+for each kind of backend, and a record that names none, or names a word that is no backend, is the
+`unknown` service, so a model served by Bedrock and by a gateway is two rows. Every gateway is the
+one word `gateway`, whichever entry of the settings named it, so two gateways serving one model
+name are one row. Every figure is
+written out in full as a number, and the only words that are not fixed
 are a model's name and the directory, which have the characters a
 terminal would act on removed. A model's name is cut to 60 characters, and names that read alike
 after cleaning and cutting are one row. A name with nothing left after cleaning is the `unknown` row.
@@ -2601,12 +2759,14 @@ The notes about what is not counted go to stderr, so stdout carries the table an
 many entries under the sessions directory could not be read as a record, when any could. Such an
 entry is a `.json` file that does not parse as a record, or a directory or an entry that could not be
 listed. It is counted and never named, and adds to no figure. A directory that does not exist is not
-such an entry.
+such an entry. A third says how many sessions carry no cache figures and are left out of the hit
+rate, when any do, how many of those name a service, which states no cache figure, and how many
+name no service: such a record may have been written before the cache figures were kept.
 
 It writes nothing and runs under `--incognito`, which only stops a session adding records. A file is
 a record when `sessions list` would list it as one, and is read for its directory, when it was last
-written, its turns, its tokens, how they divided and the model that answered its last turn, and for
-nothing it says.
+written, its turns, its tokens, how they divided, the cache figures, the model that answered its
+last turn and the service that answered it, and for nothing it says.
 Which records belong to a project is decided by the path inside each record and never by the name of
 the directory holding them, which two working directories can share. A project that is not a
 directory, an empty directory, a count of zero or above 9223372036854775807, a count that is not a
@@ -2617,22 +2777,31 @@ A session whose record names no model is its own row, named `unknown`: a record 
 model was kept, one whose turns never reached a server, and one copied in from another program. A
 record that holds no turns or tokens counts as a session with none. A record whose split names more
 than its own tokens is cut to the tokens, so a figure somebody edited cannot make the tokens left
-without a split wrap.
+without a split wrap, and a record whose cache read names more than its read is cut to the read, so
+no row's hit rate passes 100%.
 
 The desktop app answers the same totals through the bridge method `session.stats`, which calls the
-same totalling and the same grouping into model rows as the command, and shows them in a "Token
-Spend Across Chats…" dialog, opened from the command list for every project or from a project
-heading's menu for that project. `directory` stands for `--project <dir>` and `days` for
-`--days <n>`, and the answer always carries the total and a row for each model, so the dialog's "by
-model" choice only changes which rows it draws. A model row with no name has `null` for its model,
-which the dialog shows as `unknown`, and the directory sent back is cleaned as the scope sentence's
-is. A directory that is not one is refused with `not_a_directory`, and a count of zero, a negative
-count, one above 9223372036854775807 and one that is not a whole number with `bad_request`, and a
-refusal carries no figures. The answer gives the count of entries that could not be read as
-`unreadable`, and the dialog says how many there were when there were any, and always says that an
-incognito session is not counted. The method writes nothing, needs no open session, and answers the
-same under incognito. The dialog shows tokens and no money, for the reason under Known costs. The
-window may ask about a directory only when the app offered it, as for `session.purge`
+same totalling and the same grouping into rows of a model and its service as the command, and shows
+them in a "Token Spend Across Chats…" dialog, opened from the command list for every project or
+from a project heading's menu for that project. `directory` stands for `--project <dir>` and `days`
+for `--days <n>`, and the answer always carries the total and a row for each model and service, so
+the dialog's "by model" choice only changes which rows it draws. Each row and the total carry the
+cache read, cache written and hit-rate figures, and each row carries the service's word, `null` for
+the `unknown` service. The bridge also sends the hit rate as the command prints it, each row's
+service as the command shows it, and the command's third note, each made by the same function the
+command calls, in the `en-US` catalog the bridge's binary chooses
+([LOCALE-7](localization.md#LOCALE-7)). The dialog draws those strings as sent, with the cache
+columns and, with the model rows, a service column, so a model served by two services is two rows that
+name which service each is. A model row with no name has `null` for its model, which the dialog
+shows as `unknown`, and the directory sent back is cleaned as the scope sentence's is. A directory
+that is not one is refused with `not_a_directory`, and a count of zero, a negative count, one above
+9223372036854775807 and one that is not a whole number with `bad_request`, and a refusal carries no
+figures. The answer gives the count of entries that could not be read as `unreadable`, and the
+counts the command's third note gives, and the dialog says how many entries could not be read when
+there were any, says the third note when any session carries no cache figures, and always says that
+an incognito session is not counted. The method writes nothing, needs no open session, and answers
+the same under incognito. The dialog shows tokens and no money, for the reason under Known costs.
+The window may ask about a directory only when the app offered it, as for `session.purge`
 ([TRUST-20](trust-map.md#TRUST-20)), so a project never opened in the desktop app is counted there
 only in the total for every project.
 
@@ -2647,12 +2816,19 @@ reading the answer, so none of it goes to a planner.
   no model listing carries one, and the record keeps the cache figures as session totals and not
   per turn.
 - Read is the tokens the model was sent, which is the total less what it wrote, so a prompt the
-  service answered out of its own cache is counted as read. A record that holds tokens and no
-  split counts all of those tokens in the unsplit column.
-- A session is counted whole, under the day it was last written and the model that answered its last
-  turn. A session that ran over several days is counted when it was last written, and one that changed
-  model part way is counted under the model it ended on, because the record keeps neither a time nor
-  a model for each turn.
+  service answered out of its own cache is counted as read, and cache read is a part of read and
+  not added to it. A record that holds tokens and no split counts all of those tokens in the
+  unsplit column. The hit rate is taken over the read tokens of the sessions that carry cache
+  figures, so a session on a service that states none, and a record from before the figures, lower
+  neither cache column nor the rate, and the note on stderr says how many such sessions there are.
+  A record from before the figures that this build resumes gets a cache block from its new turns
+  while its read count still holds the older turns, so its hit rate reads lower than its cache
+  served. A session that moved from a service that states the figures to one that states none
+  keeps its block, so the reads of its silent turns are in the denominator and lower the rate.
+- A session is counted whole, under the day it was last written and the model and the service that
+  answered its last turn. A session that ran over several days is counted when it was last written,
+  and one that changed model or service part way is counted under the model and the service it ended
+  on, because the record keeps neither a time nor a model nor a service for each turn.
 - Each record is counted, and a record can hold spend another record holds. A session forked with
   `--fork` or `/branch` starts with the spend of the original up to the fork, and one moved with
   `/cd` leaves its record in the directory it came from beside the record it writes in the new one,
@@ -2671,13 +2847,22 @@ reading the answer, so none of it goes to a planner.
   and one named `Total` prints a row labelled like the total.
 - `--project` with no directory is this directory, so a script that passes an unquoted variable that
   is empty asks about this directory. A quoted empty one is refused.
-- Every record is read whole to find the seven fields, so the time grows with the size of the store.
+- Every record is read whole to find the nine fields, so the time grows with the size of the store.
 
 `verified-by: bravebot_cli::stats::the_words_say_how_far_back_whether_to_split_by_model_and_where`
 `verified-by: bravebot_cli::stats::a_flag_after_project_is_a_flag_and_leaves_the_project_as_this_directory`
 `verified-by: bravebot_cli::stats::a_muddled_request_is_refused_rather_than_guessed_at`
 `verified-by: bravebot_cli::stats::the_most_days_that_can_be_printed_back_are_accepted_and_one_more_is_not`
 `verified-by: bravebot_cli::stats::an_empty_directory_after_project_is_refused_and_not_read_as_this_one`
+`verified-by: bravebot_cli::stats::the_cache_columns_and_the_hit_rate_count_the_sessions_that_carry_cache_figures`
+`verified-by: bravebot_cli::stats::a_model_answered_by_two_services_is_a_row_for_each_service`
+`verified-by: bravebot_session::stats::the_hit_rate_is_taken_over_the_sessions_that_carry_cache_figures_only`
+`verified-by: bravebot_session::stats::a_record_without_cache_figures_is_older_only_where_it_names_no_service`
+`verified-by: bravebot_session::stats::a_model_is_a_row_for_each_service_and_a_word_that_is_no_service_is_none`
+`verified-by: bravebot_session::stats::a_stated_miss_is_in_the_hit_rate_and_a_silent_service_is_counted_apart`
+`verified-by: bravebot_cli::running::a_stated_cache_miss_is_kept_and_counted_and_a_silent_service_is_counted_apart`
+`verified-by: bravebot_cli::running::stats_names_the_service_and_takes_the_hit_rate_over_the_sessions_with_cache_figures`
+`verified-by: bravebot_cli::running::stats_writes_the_hit_rate_in_the_number_form_of_its_catalog`
 `verified-by: bravebot_cli::stats::a_table_without_models_is_the_total_alone`
 `verified-by: bravebot_cli::stats::a_table_with_models_lists_the_one_that_spent_most_first_and_the_total_last`
 `verified-by: bravebot_cli::stats::a_model_name_reaches_a_row_with_nothing_a_terminal_would_act_on`
@@ -2701,6 +2886,7 @@ reading the answer, so none of it goes to a planner.
 `verified-by: bravebot_session::stats::the_split_totals_the_records_that_kept_it_and_leaves_the_rest_unsplit`
 `verified-by: bravebot_session::stats::a_session_that_went_on_after_an_unsplit_record_is_split_for_the_later_turns_only`
 `verified-by: bravebot_session::stats::a_split_past_the_total_is_cut_to_it`
+`verified-by: bravebot_session::stats::a_cache_read_past_the_read_is_cut_to_it_in_its_own_row`
 `verified-by: bravebot_cli::stats::the_split_is_drawn_under_its_own_headings_beside_the_total`
 `verified-by: bravebot_cli::running::stats_adds_up_every_projects_sessions_and_the_day_and_project_narrow_the_total`
 `verified-by: bravebot_cli::running::stats_by_model_has_a_row_for_each_model_and_one_for_a_record_that_names_none`
@@ -2714,6 +2900,7 @@ reading the answer, so none of it goes to a planner.
 `verified-by: bravebot_ui_bridge::stats::a_directory_keeps_only_the_records_that_ran_in_it`
 `verified-by: bravebot_ui_bridge::stats::days_leave_out_a_record_last_written_before_the_cut`
 `verified-by: bravebot_ui_bridge::stats::a_count_that_is_no_number_of_days_and_a_path_that_is_no_directory_are_refused`
+`verified-by: bravebot_ui_bridge::stats::a_model_answered_by_two_services_is_a_row_for_each_with_its_cache_figures`
 
 <a id="CLI-38"></a>
 ### CLI-38: `--max-rounds` and `--max-tokens` stop a one-shot run at a limit, on a status of their own

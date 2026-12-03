@@ -377,19 +377,23 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
     /// is made and forwarded under one lock so reports reach the interface in the order they
     /// were summed.
     fn spent(&mut self, spent: crate::outcome::Spent) {
-        self.spent = spent;
-        let mut totals = self.lent.totals();
-        match self.from {
-            Some(delegate) => totals.delegates.entry(delegate).or_default().spent = spent,
-            None => {
-                totals.turn = spent;
-                totals.delegates.retain(|_, delegate| !delegate.collected);
-            }
-        }
-        let combined = totals.reported();
+        let combined = self.fold_spent(spent);
         let mut held = self.lent.hold();
         held.reporting_for(None);
         held.spent(combined);
+    }
+
+    /// As `spent`, with the request's own usage forwarded beside the combined total and named
+    /// for the delegate whose handle it came through.
+    fn request_spent(&mut self, request: crate::report::Request, spent: crate::outcome::Spent) {
+        let combined = self.fold_spent(spent);
+        let request = crate::report::Request {
+            from: request.from.or(self.from),
+            ..request
+        };
+        let mut held = self.lent.hold();
+        held.reporting_for(None);
+        held.request_spent(request, combined);
     }
 
     /// Not through the macro: whose report this is was settled when the handle was made, and a
@@ -431,6 +435,21 @@ impl<T: Confirmer + ?Sized> Confirmer for Borrowed<'_, '_, T> {
             |unasked| unasked.write(request),
             |held| held.confirm_write(request),
             |refuse| refuse.confirm_write(request),
+        )
+    }
+
+    fn confirm_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<crate::confirm::WhoAnswered>) {
+        self.asked(
+            |unasked| {
+                unasked
+                    .write_noting_the_mode(request)
+                    .map(|(answer, mode)| (answer, Some(crate::confirm::WhoAnswered::Mode(mode))))
+            },
+            |held| held.confirm_write_noting_the_mode(request),
+            |refuse| refuse.confirm_write_noting_the_mode(request),
         )
     }
 
@@ -722,6 +741,21 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
     /// Whose the call being forwarded is: the descendant it was relayed for, or this handle's own.
     fn whose(&mut self) -> Option<DelegateId> {
         self.relayed.take().or(self.from)
+    }
+
+    /// Record this handle's cumulative figure and return the turn's total with every delegate's
+    /// added, summed under one lock so reports reach the interface in the order they were summed.
+    fn fold_spent(&mut self, spent: crate::outcome::Spent) -> crate::outcome::Spent {
+        self.spent = spent;
+        let mut totals = self.lent.totals();
+        match self.from {
+            Some(delegate) => totals.delegates.entry(delegate).or_default().spent = spent,
+            None => {
+                totals.turn = spent;
+                totals.delegates.retain(|_, delegate| !delegate.collected);
+            }
+        }
+        totals.reported()
     }
 
     /// Keep request intervals available on successful, failed and cancelled returns alike.
@@ -1051,12 +1085,14 @@ mod tests {
 
     /// Puts `question` from one delegate while a second delegate's `ask_user` is open on the
     /// person, and says whether `question` returned while that was still open, what it returned,
-    /// and how many questions other than `ask_user` reached the person's confirmer. `between` runs
-    /// once the delegate has been started and before the open question is released, as a person
-    /// changing the mode would.
+    /// and how many questions other than `ask_user` reached the person's confirmer. A person
+    /// changing the mode is `before`, which runs after the confirmer was lent and before the
+    /// delegate puts `question`, or `while_waiting`, which runs after the delegate was started and
+    /// before the open question is released.
     fn while_a_question_is_open<R: Send>(
         mode: &crate::permission_mode::LiveMode,
-        between: impl FnOnce(),
+        before: impl FnOnce(),
+        while_waiting: impl FnOnce(),
         question: impl FnOnce(&mut Borrowed<'_, '_, crate::permission_mode::Confining<'_, Slow>>) -> R
         + Send,
     ) -> (bool, R, usize) {
@@ -1071,13 +1107,14 @@ mod tests {
             asked_rx
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .expect("the open question reached the person");
+            before();
             let (done_tx, done_rx) = std::sync::mpsc::channel();
             let asking = scope.spawn(move || {
                 let answer = question(&mut other);
                 let _ = done_tx.send(());
                 answer
             });
-            between();
+            while_waiting();
             let early = done_rx
                 .recv_timeout(std::time::Duration::from_millis(500))
                 .is_ok();
@@ -1102,6 +1139,7 @@ mod tests {
         let mode = crate::permission_mode::LiveMode::new(PermissionMode::Bypass);
         let (early, answer, reached) = while_a_question_is_open(
             &mode,
+            || {},
             || {},
             |delegate| delegate.confirm_exposing_read_noting_the_mode(&an_exposure()),
         );
@@ -1130,6 +1168,7 @@ mod tests {
         let (early, answer, reached) = while_a_question_is_open(
             &bypass,
             || {},
+            || {},
             |delegate| {
                 (
                     delegate.confirm_write(&a_file_write()),
@@ -1155,6 +1194,7 @@ mod tests {
         let (early, answer, reached) = while_a_question_is_open(
             &accepting,
             || {},
+            || {},
             |delegate| delegate.confirm_write(&a_file_write()),
         );
         assert!(
@@ -1167,6 +1207,7 @@ mod tests {
         let planning = crate::permission_mode::LiveMode::new(PermissionMode::Plan);
         let (early, answer, reached) = while_a_question_is_open(
             &planning,
+            || {},
             || {},
             |delegate| delegate.confirm_write(&a_file_write()),
         );
@@ -1183,6 +1224,7 @@ mod tests {
         let mode = crate::permission_mode::LiveMode::new(PermissionMode::Ask);
         let (early, answer, reached) = while_a_question_is_open(
             &mode,
+            || {},
             || {},
             |delegate| {
                 (
@@ -1205,6 +1247,7 @@ mod tests {
         let (early, _, reached) = while_a_question_is_open(
             &accepting,
             || {},
+            || {},
             |delegate| delegate.confirm_run(&a_command()).approved(),
         );
         assert!(!early, "accepting edits answered a command");
@@ -1222,6 +1265,7 @@ mod tests {
         let (early, answer, reached) = while_a_question_is_open(
             &left,
             || left.set(PermissionMode::Ask),
+            || {},
             |delegate| delegate.confirm_exposing_read_noting_the_mode(&an_exposure()),
         );
         assert!(!early, "a question answered under the mode left behind");
@@ -1231,6 +1275,7 @@ mod tests {
         let entered = crate::permission_mode::LiveMode::new(PermissionMode::Ask);
         let (_, answer, reached) = while_a_question_is_open(
             &entered,
+            || {},
             || {
                 // Long enough for the delegate to have found the mode asks and queued.
                 std::thread::sleep(std::time::Duration::from_millis(200));
@@ -1538,6 +1583,7 @@ mod tests {
                 cached: Cached {
                     read_tokens: 50,
                     written_tokens: 5,
+                    stated: true,
                 },
                 ..Default::default()
             });
@@ -1548,6 +1594,7 @@ mod tests {
                 cached: Cached {
                     read_tokens: 20,
                     written_tokens: 2,
+                    stated: true,
                 },
                 ..Default::default()
             });
@@ -1561,6 +1608,7 @@ mod tests {
                 cached: Cached {
                     read_tokens: 70,
                     written_tokens: 7,
+                    stated: true,
                 },
                 // The counts beside the clock are made again from the sum, so they hold the
                 // delegate's tokens as well as the turn's.

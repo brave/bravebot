@@ -91,6 +91,9 @@ pub struct SandboxPolicy {
     /// thing it is, and not as what it leads to, refuses the policy where the name is now a link
     /// (SANDBOX-28). A row is on this list only because the caller judged it; a row the caller did
     /// not list is opened as it always was, since a base row such as `/bin` is a link on purpose.
+    /// The callers are a toolchain row (a cache, an install or a configuration file) and the
+    /// directory a local MCP server declared, which is judged where it leads before it is granted
+    /// (SERVERS-10).
     /// The Linux backend acts on the list. The macOS backend ignores it: its profile matches the
     /// path a process ends up opening, so a row whose name became a link gives the target nothing.
     /// The Windows backend ignores it too, and nothing there takes its place: it writes its entry
@@ -746,7 +749,7 @@ fn make_a_file(path: &Path) -> std::io::Result<()> {
 /// On Windows the owner-only access list is passed to the call that creates each
 /// directory, since the standard library's builder would leave each with the list its
 /// parent hands down.
-fn make_a_directory(path: &Path) -> std::io::Result<()> {
+pub(crate) fn make_a_directory(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         crate::windows::create_directory_owner_only(path)

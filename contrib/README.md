@@ -170,6 +170,33 @@ something skipped: the parser is hand written against the subset of Fluent in
 report every catalog complete forever. `--selftest` checks the parse and the verdict against inputs
 whose answer is known, and reads no catalog; `make check-locales` runs it first, for the same reason.
 
+## check-refused-locations.py
+
+Fails while a function under `crates/` calls a credential predicate (`inside_a_credential_location`,
+`inside_a_credential_location_for`, `outside_every_credential_location`, `credential_spellings`,
+`credential_spellings_for` or `credential_rows`) and no persistence predicate
+(`inside_a_persistence_location`, `persistence_locations`, `persistence_spellings` or
+`clear_of_every_refused_location`), and `EXCEPTIONS` in the script does not list it.
+
+A path a person or the model names is judged against the credential locations and the persistence
+locations, and several functions make that judgement. One that tests the first set and not the
+second accepts a name that leads to a persistence location, which another function refuses. An
+entry in `EXCEPTIONS` gives the reason: the issue that tracks the difference, or that the function
+judges a read. The script fails an entry whose function no longer has that shape, and an entry
+whose reason names no issue and does not say the function judges a read. It reads the text of each
+file before its inline test module, so a test is not flagged.
+
+```sh
+make check-refused-locations   # or contrib/check-refused-locations.py
+```
+
+`make check` runs it and CI has a job for it. It compiles nothing and needs no toolchain. It cannot
+find a judge that calls neither family, cannot tell that both are applied to the same path, and
+cannot find a name stored to be judged again, which
+[PATH-009](../docs/best-practices/paths.md#PATH-009) leaves to a reviewer. `--selftest` checks it
+against text that holds each shape and reads no file under `crates/`; `make check-refused-locations`
+runs it first.
+
 ## check-code-selectors.py
 
 Fails while a call of `programs::start` or `programs::start_against` does not state
@@ -296,6 +323,34 @@ contrib/check-deny-reasons.py
 
 `--selftest` checks the verdict on inputs whose answer is known and reads no file. CI reaches it
 through the Dependency policy job.
+
+## check-patched-crates.py
+
+Checks the crates in `[patch.crates-io]` as the crates.io crates they are copies of. Cargo reads a
+patched crate as a path crate, so cargo-deny looks up no advisory, unmaintained notice or yank for it.
+
+It reads the patched crates from the root `Cargo.toml`, runs `cargo metadata` as cargo-deny reads the
+graph, gives each patched crate the crates.io source it has upstream and runs `cargo-deny check
+advisories` over the result with `.config/deny.toml`, without changing `Cargo.toml`, `Cargo.lock` or
+anything else in the tree. A patch with no package in the graph fails. It then unpacks the published
+`.crate` whose sha256 `third_party/README.md` records, and fails on a file that differs, is only in the
+copy or is only in the crate where `third_party/published-differences.toml` does not list it, on a list
+entry that matches nothing, and on a file the README section and the list do not both name. The
+`.crate` comes from Cargo's registry cache, or from static.crates.io unless `--offline` is set.
+
+```sh
+make check-deps           # runs the selftest and the check with the cargo-deny it builds
+contrib/check-patched-crates.py --deny ~/.cache/bravebot-deny/bin/cargo-deny
+```
+
+`--selftest --deny <cargo-deny>` runs its cases offline against fixture crates, a fixture advisory
+database and a fixture crates.io index in a scratch `CARGO_HOME`. The classifier gives a change to the
+script the `deps` area, and a change under `third_party/` every area.
+
+GitHub's dependency graph and Renovate's vulnerability alerts are outside this repository: the graph
+does not list these crates, `brave/renovate-config` turns vulnerability alerts off and
+`.github/renovate.json` turns Renovate off for ratatui-image. This check covers the advisories and
+yanks of the patched crates for this repository's CI only.
 
 ## check-narration.py
 
@@ -477,6 +532,27 @@ A step's number is a timeout rather than a sleep. While a turn runs the spinner 
 times a second, so the stream is never quiet, and the step ends as soon as it goes still. Give
 each step longer than the slowest reply you expect and the script will still run at the speed of
 the model.
+
+A step that types keys ends only once the interface has written something after its last key and
+then gone still. An interface that is busy writes nothing, and the next step's keys typed then
+would wait on the terminal beside this step's and be read with them, which the interface does not
+take as a press. A step whose keys draw nothing ends after `--answer` seconds (default 5) or its
+timeout, whichever is sooner. An interface busy for longer than that without drawing can still be
+sent the next step's keys while it is busy; raise `--answer` for such a script. The first step is
+typed once the program has drawn something and gone still, or after `--settle` seconds (default 5)
+if it draws nothing.
+
+Any output after a step's last key counts as the interface's answer to it. An interface that
+redraws as soon as a key arrives, for example to clear its input box after Enter, and then works
+without drawing for longer than `--quiet` is sent the next step's keys while it is busy. The
+driver cannot tell that redraw from the screen drawn once the work is done. For such an interface,
+raise `--quiet` above the time the work takes, or have the interface draw while it works, as a
+spinner does.
+
+Before a step's last key, the driver reads what the earlier keys drew until the interface has been
+quiet for 0.3 seconds, for at most 2 seconds, and that output does not count. An interface that is
+still drawing after 2 seconds, or that draws an earlier key more than 0.3 seconds late, can still
+end the step while it is busy.
 
 ### Asserting against the output
 

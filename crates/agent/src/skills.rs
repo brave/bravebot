@@ -436,10 +436,16 @@ pub struct Skill {
     /// sorted. Found when the catalogue was resolved and never again, so the set is fixed before
     /// the turn begins (LOAD-4).
     pub files: Vec<String>,
+    /// How many regular files beside `SKILL.md` the listing left out, because a deny rule or the
+    /// trust map keeps them from the planner. Counted in the walk that made `files`, so a caller
+    /// that reports it does not walk the directory again. Only a count: such a name is never held
+    /// (SKILL-6).
+    unlisted: usize,
     /// Where `directory` lands in the workspace when it is a symbolic link to another directory
     /// inside it, spelled as a read spells it. `None` where `directory` is not a link, or lands
     /// outside the workspace, or lands somewhere the trust map or a rule does not allow a name for:
-    /// nothing outside the workspace is named (LOAD-4).
+    /// nothing outside the workspace is named (LOAD-4). A link whose landing is not named has no
+    /// `files` either.
     pub landed: Option<String>,
     /// The directory on disk where a read may reach it once the skill is loaded, which is set only
     /// for the user's own skills: they are trusted by provenance (SKILL-3), so a read there takes
@@ -469,6 +475,12 @@ pub enum Source {
 }
 
 impl Skill {
+    /// How many files beside the skill the catalogue left out of [`Skill::files`], which are the
+    /// ones a deny rule or the trust map keeps from the planner.
+    pub fn unlisted(&self) -> usize {
+        self.unlisted
+    }
+
     /// The instructions, which reach the planner only when it asks for them by name.
     pub fn body(&self) -> &Labelled<String> {
         &self.body
@@ -492,6 +504,7 @@ impl Skill {
             origin: "SKILL.md".to_string(),
             directory: None,
             files: Vec::new(),
+            unlisted: 0,
             landed: None,
             reach: None,
             source: Source::Home,
@@ -662,6 +675,12 @@ impl Notice {
         Self::new(t!(home_agents_file_reached_through_the_workspace))
     }
 
+    /// That `~/.bravebot/AGENTS.md` was not read, because the working directory is the home
+    /// directory, with the cause and remedy the memory notice gives (SKILL-3).
+    pub(crate) fn home_agents_file_in_working_directory() -> Self {
+        Self::new(t!(home_agents_file_in_working_directory))
+    }
+
     /// That the person's rules for the project were not read, for the same reason (RECALL-2).
     pub(crate) fn project_rules_reached_through_the_workspace() -> Self {
         Self::new(t!(project_rules_reached_through_the_workspace))
@@ -799,24 +818,7 @@ impl Catalogue {
     /// supplied: the caller passes the person's own line and nothing else
     /// ([`crate::turn::Task::typed_by_a_person`] says which lines those are).
     pub fn named_in(&self, line: &str) -> Vec<Skill> {
-        const BEFORE: &[char] = &[
-            '(', '[', '{', '<', '"', '\'', '`', '\u{201c}', '\u{2018}', '\u{ab}',
-        ];
-        const AFTER: &[char] = &[
-            ')', ']', '}', '>', '"', '\'', '`', '.', ',', ';', ':', '!', '?', '\u{201d}',
-            '\u{2019}', '\u{bb}', '\u{2026}',
-        ];
-        // Each word once as written and once without its surroundings, so a name that itself ends in
-        // punctuation is still named as it is spelt.
-        let words: Vec<[&str; 2]> = line
-            .split_whitespace()
-            .map(|word| {
-                [
-                    word,
-                    word.trim_start_matches(BEFORE).trim_end_matches(AFTER),
-                ]
-            })
-            .collect();
+        let words = Self::words_of(line);
         self.entries
             .iter()
             .filter(|skill| skill.person_only)
@@ -825,6 +827,56 @@ impl Catalogue {
                 words.iter().any(|word| word.contains(&needle.as_str()))
             })
             .cloned()
+            .collect()
+    }
+
+    /// The person-only skills a line the person typed names by the bare name and not as `/name`, in
+    /// the order they were found, so the person can be told the skill loads only as `/name`
+    /// (SKILL-20).
+    ///
+    /// The words are split and trimmed as [`Catalogue::named_in`] splits and trims them, and a word
+    /// equals the name exactly, so `Name`, a prefix and a longer name select nothing. A skill the same
+    /// line names as `/name` is left out, since that line loads it. A name holding a space or a
+    /// control character is left out, since nobody can type it as `/name`. What this selects loads
+    /// nothing and reaches the planner by no route.
+    pub fn named_bare_in(&self, line: &str) -> Vec<Skill> {
+        let words = Self::words_of(line);
+        self.entries
+            .iter()
+            .filter(|skill| skill.person_only)
+            .filter(|skill| {
+                !skill
+                    .name
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control())
+            })
+            .filter(|skill| {
+                let slashed = format!("/{}", skill.name);
+                words.iter().any(|word| word.contains(&skill.name.as_str()))
+                    && !words.iter().any(|word| word.contains(&slashed.as_str()))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Each word of a line once as written and once without the quotes, brackets and sentence
+    /// punctuation around it, so a name that itself ends in punctuation is still named as it is
+    /// spelt. The one split [`Catalogue::named_in`] and [`Catalogue::named_bare_in`] share.
+    fn words_of(line: &str) -> Vec<[&str; 2]> {
+        const BEFORE: &[char] = &[
+            '(', '[', '{', '<', '"', '\'', '`', '\u{201c}', '\u{2018}', '\u{ab}',
+        ];
+        const AFTER: &[char] = &[
+            ')', ']', '}', '>', '"', '\'', '`', '.', ',', ';', ':', '!', '?', '\u{201d}',
+            '\u{2019}', '\u{bb}', '\u{2026}',
+        ];
+        line.split_whitespace()
+            .map(|word| {
+                [
+                    word,
+                    word.trim_start_matches(BEFORE).trim_end_matches(AFTER),
+                ]
+            })
             .collect()
     }
 
@@ -946,12 +998,55 @@ struct BuiltIn {
 /// is already supplying the repetition. Naming a watch request here would advertise them to a
 /// session that is not a loop, where the account of a tick reads as an instruction to look once and
 /// say what changed, and where the tool it offers for pacing the next tick is not in the table.
-const BUILT_IN: [BuiltIn; 1] = [BuiltIn {
-    name: "loop",
-    description: "How a repeating turn works: what one tick is, what to do in it, and how to \
-                  say when the next is due. Load it when this turn is a tick of a loop.",
-    body: LOOP,
-}];
+const BUILT_IN: [BuiltIn; 2] = [
+    BuiltIn {
+        name: "loop",
+        description: "How a repeating turn works: what one tick is, what to do in it, and how to \
+                      say when the next is due. Load it when this turn is a tick of a loop.",
+        body: LOOP,
+    },
+    BuiltIn {
+        name: WATCHING_SKILL,
+        description: "How to answer a request about change: which technique fits a file and \
+                      which a program, and what to say about the next look. Load it when asked \
+                      to watch something or to say when it changes.",
+        body: WATCHING,
+    },
+];
+
+/// The name of the built-in skill that `run`'s description sends a request to watch something to
+/// (RUN-18).
+pub const WATCHING_SKILL: &str = "watching";
+
+/// How a request to watch something is answered (RUN-18). Needed only in a turn asked to watch
+/// something, and too long to send on every request, so `run`'s description names this skill and
+/// the body says the rest once it is loaded.
+///
+/// It names no tool that arranges a later look, because which turn this is decides that and the
+/// body is the same in every turn: `read_file`'s description says it for the turn it is in
+/// (READ-6).
+const WATCHING: &str = "\
+A request to watch something, or to be told when it changes, is first a question about what is \
+being watched, because a file and a program are watched by different means.
+
+A file takes no command at all: read_file hands back a change token, and comparing the token from \
+one look with the token from the next is the whole of the technique.
+
+A program's own output is watched with run: start it with background: true and call job_output \
+with wait_seconds, which is one call covering a window rather than a look per turn.
+
+Neither reaches past this turn by itself: a background job is killed when the turn ends unless the \
+account of its start says the session keeps it, and comparing a token needs a later look. So take \
+the first look now. Where the later look comes from depends on the turn, and read_file's \
+description says which: a turn that can arrange one arranges it itself at the end of the turn, \
+rather than telling somebody to arrange it; inside a loop the next tick is the next look; and a \
+turn nothing will ask again says plainly that no later look is coming.
+
+Say which window you watched, or which looks you compared, rather than a time of day, which you \
+have no clock for. Where the request is to watch something or to be told when it changes, and you \
+have scheduled no further look, say that too. Any other request gets no sentence about a later \
+look.
+";
 
 /// What the planner is told about the documentation skill, ending in the one condition it is for.
 const HELP_DESCRIPTION: &str = "The documentation of this version of bravebot: its commands, \
@@ -970,6 +1065,7 @@ fn built_in_skill(name: &str, description: &str, body: &str) -> Skill {
         origin: "built-in".to_string(),
         directory: None,
         files: Vec::new(),
+        unlisted: 0,
         landed: None,
         reach: None,
         source: Source::BuiltIn,
@@ -1351,20 +1447,6 @@ pub fn read_beside<S: Sink>(
     }
 }
 
-/// How many files lie beside a skill's `SKILL.md` that [`Skill::files`] leaves out, which are the
-/// ones a deny rule or the trust map keeps from the planner. Only a count: a name there is content
-/// nobody vouched for and is never held (SKILL-6).
-pub fn unlisted_beside(skill: &Skill, workspace: &Workspace) -> usize {
-    let directory = match (skill.source, &skill.reach, &skill.directory) {
-        (Source::Home | Source::Plugin, Some(reach), _) => reach.clone(),
-        (Source::Workspace, _, Some(directory)) => workspace.root().join(directory),
-        _ => return 0,
-    };
-    files_beside(&directory, |_| true)
-        .len()
-        .saturating_sub(skill.files.len())
-}
-
 /// Skills from a directory of the person's own, `~/.bravebot/skills` or a shared one they named,
 /// labelled from where they sit.
 ///
@@ -1419,13 +1501,13 @@ fn discover_home<S: Sink>(
                 let directory = root.join(&name);
                 // Trusted by provenance like the file beside them (SKILL-3), so only a deny rule
                 // keeps one off the list.
-                let files = if list_files {
+                let listing = if list_files {
                     files_beside(&directory, |relative| {
                         let named = directory.join(relative);
                         !workspace.rule_denies_reading(policy, &named.to_string_lossy())
                     })
                 } else {
-                    Vec::new()
+                    Listing::default()
                 };
                 catalogue.insert(Skill {
                     name: front.name,
@@ -1434,7 +1516,8 @@ fn discover_home<S: Sink>(
                     body,
                     origin,
                     directory: Some(format!("{label}/{name}")),
-                    files,
+                    files: listing.files,
+                    unlisted: listing.left_out,
                     landed: None,
                     reach: Some(directory),
                     source,
@@ -1660,22 +1743,36 @@ fn discover_workspace_root<S: Sink>(
                 let directory = format!("{skills_root}/{name}");
                 // Where a link at that name lands inside the workspace, so a planner told where the
                 // files are kept is told a path a listing can show (LOAD-4).
-                let landed =
+                let landing =
                     landing_in_the_workspace(policy, workspace, &root.join(&name), &directory);
                 // A file name is content, so each is asked of the rules and of the trust map as the
                 // file itself would be before it is named (SKILL-4), under the name it is reached
                 // by and under the one it lands on.
-                let files = if list_files {
+                // The files are listed from where the directory lands, so a landing nobody could
+                // be asked about leaves nothing to name: judged under the link's name alone, the
+                // names of a directory the person distrusts would be offered.
+                let listing = if !list_files {
+                    Listing::default()
+                } else if matches!(landing, Landing::Withheld) {
+                    // Nothing here may be named, so every file is left out and only counted.
+                    files_beside(&root.join(&name), |_| false)
+                } else {
                     files_beside(&root.join(&name), |beside| {
                         let allowed = |directory: &str| {
                             let named = format!("{directory}/{beside}");
                             !workspace.rule_denies_reading(policy, &named)
                                 && policy.trusts_path(&named)
                         };
-                        allowed(&directory) && landed.as_deref().is_none_or(allowed)
+                        allowed(&directory)
+                            && match &landing {
+                                Landing::At(landed) => allowed(landed),
+                                Landing::NotALink | Landing::Withheld => true,
+                            }
                     })
-                } else {
-                    Vec::new()
+                };
+                let landed = match landing {
+                    Landing::At(landed) => Some(landed),
+                    Landing::NotALink | Landing::Withheld => None,
                 };
                 catalogue.insert(Skill {
                     name: front.name,
@@ -1684,7 +1781,8 @@ fn discover_workspace_root<S: Sink>(
                     body,
                     origin: relative,
                     directory: Some(directory),
-                    files,
+                    files: listing.files,
+                    unlisted: listing.left_out,
                     landed,
                     reach: None,
                     source: Source::Workspace,
@@ -1713,35 +1811,77 @@ fn discover_workspace_root<S: Sink>(
     None
 }
 
+/// Where a project skill's directory lands, for [`landing_in_the_workspace`].
+enum Landing {
+    /// The directory is the one it is found under, with no link to another place.
+    NotALink,
+    /// It lands somewhere that cannot be named: outside the workspace, in a directory whose name is
+    /// not text or holds a control character, at the workspace root, or where a rule or the trust
+    /// map does not let the planner read. The files under it are not named either, since they
+    /// would be listed from there.
+    Withheld,
+    /// The workspace-relative path it lands on inside the workspace, which a read allows.
+    At(String),
+}
+
 /// The workspace-relative path a skill directory lands on when the name it is found under is a
-/// link, or has a link above it, to another directory inside the workspace. `None` where it is
-/// not reached through a link, lands outside the workspace, or lands where a rule or the trust map
-/// does not let the planner read: a path is named only where a read of it would be allowed, and
-/// nothing outside the workspace is named at all (LOAD-4).
+/// link, or has a link above it, to another directory inside the workspace. A path is named only
+/// where a read of it would be allowed, and nothing outside the workspace is named at all
+/// (LOAD-4). A landing that cannot be named is [`Landing::Withheld`], which is not the same as
+/// [`Landing::NotALink`]: the files of a withheld landing are not named.
 ///
-/// The rules and the trust map decide first. Only a path they let the planner read is examined
-/// further, for being the name the skill is already found under and for a control character, which
-/// is the filter [`files_beside`] applies to the name of each file (SKILL-4). A path they refuse is
-/// never compared or searched for a character.
+/// The rules and the trust map decide first about a landing. Only a path they let the planner read
+/// is compared with the name the skill is found under, which is no landing, and searched for a
+/// control character, which is the filter [`files_beside`] applies to the name of each file
+/// (SKILL-4).
 fn landing_in_the_workspace<S: Sink>(
     policy: &Policy<'_, S>,
     workspace: &Workspace,
     found_at: &Path,
     named: &str,
-) -> Option<String> {
-    let landed = found_at.canonicalize().ok()?;
+) -> Landing {
+    // Whether a link is on the way is a fact about file types and no name is read for it, so it is
+    // known before the rules or the map are asked about where the link lands.
+    if !reached_through_a_link(workspace.root(), found_at) {
+        return Landing::NotALink;
+    }
+    let Ok(landed) = found_at.canonicalize() else {
+        return Landing::Withheld;
+    };
     // A landing whose name is not text is refused before the rules or the map are asked, because
     // both take text and a lossy rendering would give two different directories one string.
     // What follows is the rendering of a path that is text, so it loses nothing (PATH-001).
-    landed.strip_prefix(workspace.root()).ok()?.to_str()?;
+    let Some(Some(_)) = landed
+        .strip_prefix(workspace.root())
+        .ok()
+        .map(|inside| inside.to_str())
+    else {
+        return Landing::Withheld;
+    };
     let relative = workspace.relative_display(&landed);
     if workspace.rule_denies_reading(policy, &relative) || !policy.trusts_path(&relative) {
-        return None;
+        return Landing::Withheld;
     }
-    if relative.is_empty() || relative == named || relative.chars().any(char::is_control) {
-        return None;
+    if relative == named {
+        return Landing::NotALink;
     }
-    Some(relative)
+    if relative.is_empty() || relative.chars().any(char::is_control) {
+        return Landing::Withheld;
+    }
+    Landing::At(relative)
+}
+
+/// Whether `found_at`, a path under `root`, is a symbolic link or has one among the directories
+/// between `root` and it. Only each component's file type is read.
+fn reached_through_a_link(root: &Path, found_at: &Path) -> bool {
+    let Ok(below) = found_at.strip_prefix(root) else {
+        return true;
+    };
+    let mut walked = root.to_path_buf();
+    below.components().any(|component| {
+        walked.push(component);
+        std::fs::symlink_metadata(&walked).map_or(true, |meta| meta.file_type().is_symlink())
+    })
 }
 
 /// The most files a skill's listing names, and the deepest a directory under it is searched.
@@ -1751,8 +1891,18 @@ fn landing_in_the_workspace<S: Sink>(
 const MAX_LISTED_FILES: usize = 200;
 const MAX_LISTED_DEPTH: usize = 6;
 
+/// The files [`files_beside`] found, and how many it left out.
+#[derive(Debug, Default)]
+struct Listing {
+    /// The names kept, sorted and capped at [`MAX_LISTED_FILES`].
+    files: Vec<String>,
+    /// How many regular files `keep` refused. Only a count: such a name is never held (SKILL-6).
+    left_out: usize,
+}
+
 /// The regular files beneath a skill's directory other than its `SKILL.md`, by name relative to it,
 /// for the ones `keep` accepts, sorted so the same directory is described the same way every time.
+/// The files `keep` refuses are counted in the same walk.
 ///
 /// A link is left out whatever it points at, and the directory itself is searched where it lands, so
 /// a link out of the directory is never followed and never named (LOAD-4). A name that is not text,
@@ -1760,15 +1910,15 @@ const MAX_LISTED_DEPTH: usize = 6;
 /// planner reads, where a newline would start a line of its own. A directory `list_files` skips
 /// (`__pycache__`, `node_modules`) and a compiled `.pyc` are left out too: they are generated, and
 /// would fill the cap and become the first file offered as the example.
-fn files_beside(directory: &Path, keep: impl Fn(&str) -> bool) -> Vec<String> {
+fn files_beside(directory: &Path, keep: impl Fn(&str) -> bool) -> Listing {
     let Ok(landed) = directory.canonicalize() else {
-        return Vec::new();
+        return Listing::default();
     };
-    let mut found = Vec::new();
-    collect_files(&landed, "", 0, &keep, &mut found);
-    found.sort();
-    found.truncate(MAX_LISTED_FILES);
-    found
+    let mut listing = Listing::default();
+    collect_files(&landed, "", 0, &keep, &mut listing);
+    listing.files.sort();
+    listing.files.truncate(MAX_LISTED_FILES);
+    listing
 }
 
 fn collect_files(
@@ -1776,9 +1926,9 @@ fn collect_files(
     prefix: &str,
     depth: usize,
     keep: &impl Fn(&str) -> bool,
-    found: &mut Vec<String>,
+    found: &mut Listing,
 ) {
-    if depth > MAX_LISTED_DEPTH || found.len() >= MAX_LISTED_FILES {
+    if depth > MAX_LISTED_DEPTH || found.files.len() >= MAX_LISTED_FILES {
         return;
     }
     let Ok(entries) = std::fs::read_dir(directory) else {
@@ -1808,14 +1958,14 @@ fn collect_files(
                 keep,
                 found,
             );
-        } else if kind.is_file()
-            && relative != SKILL_FILE
-            && !name.ends_with(".pyc")
-            && keep(&relative)
-        {
-            found.push(relative);
+        } else if kind.is_file() && relative != SKILL_FILE && !name.ends_with(".pyc") {
+            if keep(&relative) {
+                found.files.push(relative);
+            } else {
+                found.left_out += 1;
+            }
         }
-        if found.len() >= MAX_LISTED_FILES {
+        if found.files.len() >= MAX_LISTED_FILES {
             return;
         }
     }
@@ -2196,6 +2346,7 @@ mod tests {
             origin: "SKILL.md".to_string(),
             directory: None,
             files: Vec::new(),
+            unlisted: 0,
             landed: None,
             reach: None,
             source: Source::Home,
@@ -2233,6 +2384,7 @@ mod tests {
             origin: "SKILL.md".to_string(),
             directory: None,
             files: Vec::new(),
+            unlisted: 0,
             landed: None,
             reach: None,
             source,

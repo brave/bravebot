@@ -653,7 +653,15 @@ mod tests {
             filesystem: Default::default(),
             requested: requested
                 .into_iter()
-                .map(|request| ("gh".to_string(), request))
+                .map(|request| {
+                    (
+                        "gh".to_string(),
+                        bravebot_agent::confirm::Asked::new(
+                            request,
+                            bravebot_agent::confirm::LoopbackAdds::ListenAndConnect,
+                        ),
+                    )
+                })
                 .collect(),
             requested_reaches: Vec::new(),
             carried: Vec::new(),
@@ -1465,11 +1473,17 @@ mod tests {
             Kind::Hook => {
                 let words = numbered('w', 80);
                 let request = bravebot_agent::confirm::HookRequest {
-                    plugin: "demo-plugin".to_string(),
+                    plugin: "demo\u{200d}plugin".to_string(),
                     moment: "turn-started",
                     argv: words.clone(),
                     records: true,
                 };
+                assert_eq!(request.hidden(), 1);
+                let mut deciding = words;
+                deciding.extend(sentence_ends(&t!(
+                    plugin_hook_hidden_characters,
+                    count = 1usize
+                )));
                 Some(Case {
                     draw: pinned(move |frame, scroll, memory| {
                         hook::draw_hook(frame, &request, scroll, &mut memory.seen)
@@ -1478,7 +1492,7 @@ mod tests {
                     approving: vec!['y'],
                     refusing: 'n',
                     grants: Vec::new(),
-                    deciding: words,
+                    deciding,
                 })
             }
             // Every answer goes to the planner as an answer, and none of them approves anything.

@@ -285,8 +285,13 @@ pub(crate) struct Collected {
 
 /// Join windows never overlap: the parent joins on one thread. A later join may return a
 /// request that covered an earlier window, so retain both until all delegates are collected.
-#[derive(Default)]
 pub(crate) struct DelegateWait {
+    /// When the turn began, on the monotonic clock: what the planner is told of the turn's elapsed
+    /// minutes is read from it (DELEGATE-9).
+    turn_began: Instant,
+    /// Time added to what the turn's and a delegate's clocks measured, so a test reaches minutes
+    /// without waiting them out. Zero outside a test (`Task::with_clocks_read_ahead`).
+    ahead: crate::turn::ClocksReadAhead,
     requests: Vec<Interval>,
     /// Spans delegates spent blocked entering the file-authority boundary.
     blocked: Vec<Interval>,
@@ -303,7 +308,45 @@ pub(crate) struct DelegateWait {
     typed_seen: u64,
 }
 
+impl Default for DelegateWait {
+    fn default() -> Self {
+        Self::began_at(Instant::now())
+    }
+}
+
 impl DelegateWait {
+    /// A record of waits for a turn that began at `turn_began`.
+    pub fn began_at(turn_began: Instant) -> Self {
+        Self {
+            turn_began,
+            ahead: crate::turn::ClocksReadAhead::default(),
+            requests: Vec::new(),
+            blocked: Vec::new(),
+            waits: Vec::new(),
+            charged: Duration::ZERO,
+            charged_blocked: Duration::ZERO,
+            window_from: None,
+            typed_seen: 0,
+        }
+    }
+
+    /// How long the turn has run, from the driver's own clock.
+    pub fn turn_elapsed(&self) -> Duration {
+        self.turn_began.elapsed().saturating_add(self.ahead.turn)
+    }
+
+    /// How long a delegate that was measured to have run `measured` is told to have run.
+    pub fn delegate_ran(&self, measured: Duration) -> Duration {
+        measured.saturating_add(self.ahead.delegate)
+    }
+
+    /// Read the clocks as `ahead` later than they measured, for a test.
+    #[must_use]
+    pub fn reading_ahead(mut self, ahead: crate::turn::ClocksReadAhead) -> Self {
+        self.ahead = ahead;
+        self
+    }
+
     pub fn typed_seen(&self) -> u64 {
         self.typed_seen
     }
@@ -690,6 +733,7 @@ mod tests {
             cached: bravebot_aichat::protocol::Cached {
                 read_tokens: 300,
                 written_tokens: 20,
+                stated: true,
             },
             requests: 5,
             ..Default::default()

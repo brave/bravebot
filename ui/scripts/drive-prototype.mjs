@@ -21,7 +21,7 @@ import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, re
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { makeWorld, startModelService } from './drive-world.mjs'
+import { askedPlan, makeWorld, startModelService } from './drive-world.mjs'
 import { SHOTS_DIR } from './drive-support.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -50,7 +50,7 @@ const gate = (name) => {
 }
 const { service, rounds } = await startModelService(async ({ messages }) => {
   const last = messages.at(-1)
-  const asked = JSON.stringify(messages.filter((message) => message.role === 'user').at(-1) ?? '')
+  const asked = askedPlan(messages)
   if (asked.includes('plan:write')) {
     return last?.role === 'tool' ? { content: 'wrote it' } : { tool: { name: 'write_file', arguments: { path: 'out.txt', contents: 'written after approval\n' } } }
   }

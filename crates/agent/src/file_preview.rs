@@ -108,7 +108,7 @@ pub fn preview<S: Sink>(
     // resolved path below is for the screen, and is not the same file's name for a file whose name
     // is not text. The rules are asked as the file tools ask them, about every name the file has.
     let inside = workspace.name_inside(named);
-    if crate::tools::read_is_refused_by_a_rule(&mut policy, workspace, inside) {
+    if crate::tools::read_is_refused_by_a_rule(&mut policy, workspace, &inside) {
         return Err(Refused::Denied);
     }
     let shown_as = workspace.relative_display(&resolved);
@@ -367,6 +367,78 @@ mod tests {
         assert_eq!(read(".env"), Err(Refused::Denied));
         assert_eq!(read("./.env"), Err(Refused::Denied));
         assert!(read("notes.txt").is_ok());
+    }
+
+    /// PERM-7: an absolute name that spells the root in another Unicode form than the root's own is
+    /// below it, so a rule written against the name below the root covers a preview of it and the
+    /// file is the one the relative name reaches.
+    ///
+    /// Fails on any answer but `Denied` for the file the rule covers, `NotAFile` included: the
+    /// preview asks the rule about `notes.txt`, the name below the root, in either Unicode form of
+    /// the root. The control is a file no rule covers, which is shown under the same spelling. On a
+    /// volume that keeps the two Unicode forms apart there is no file under the other spelling, and
+    /// only the root's own spelling is asserted.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the directory may not exist yet, or may already be gone"
+    )]
+    #[test]
+    fn a_denied_file_named_in_another_unicode_form_of_the_root_is_not_previewed() {
+        for (made_as, tag) in [("cafe\u{301}", "nfd"), ("caf\u{e9}", "nfc")] {
+            // nosemgrep: rust.lang.security.temp-dir.temp-dir
+            let parent = std::env::temp_dir().join(format!(
+                "bravebot-file-preview-unicode-{tag}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&parent);
+            let directory = parent.join(made_as);
+            std::fs::create_dir_all(&directory).expect("a directory");
+            std::fs::write(directory.join("notes.txt"), "secret\n").expect("a file");
+            std::fs::write(directory.join("open.txt"), "fine\n").expect("a file");
+            let workspace = Workspace::new(&directory).expect("a workspace");
+            let own = workspace.root().to_str().expect("text").to_owned();
+            let other = if own.contains('\u{301}') {
+                own.replace("e\u{301}", "\u{e9}")
+            } else {
+                own.replace('\u{e9}', "e\u{301}")
+            };
+            assert_ne!(own, other, "the two spellings of the root are one");
+            let (permissions, rejected) = Permissions::parse(
+                &["Read(notes.txt)".to_string()],
+                &[],
+                &[],
+                &bravebot_core::permissions::Anchors::none(),
+            );
+            assert!(rejected.is_empty());
+            let read = |named: &str| {
+                preview(
+                    &workspace,
+                    &TrustStore::new(workspace.root()),
+                    &permissions,
+                    &mut NullSink,
+                    named,
+                    1,
+                )
+            };
+            for (spelled, which) in [(&own, "own"), (&other, "other")] {
+                // A volume that holds the two forms apart has no file under the other spelling.
+                if !std::path::Path::new(spelled).join("notes.txt").is_file() {
+                    assert_eq!(which, "other");
+                    continue;
+                }
+                assert_eq!(
+                    read(&format!("{spelled}/notes.txt")),
+                    Err(Refused::Denied),
+                    "root made as {tag}, named {which}"
+                );
+                assert!(
+                    read(&format!("{spelled}/open.txt")).is_ok(),
+                    "root made as {tag}, named {which}: a file no rule covers was refused"
+                );
+            }
+            let _ = std::fs::remove_dir_all(&parent);
+        }
     }
 
     /// A name that is not UTF-8 has no spelling a rule can be written about, and its lossy rendering

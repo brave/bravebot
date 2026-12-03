@@ -10,9 +10,10 @@
 //! The decision is [`bravebot_session::jobs::refusal`], the one the terminal's `/bg` makes, read
 //! from what the bridge holds about an open chat; only the sentences are the bridge's. The
 //! terminal's refusal for a command-line option the background session would lose has no
-//! counterpart, because a window has no command line, and a chat has no loop or goal, so its
-//! watches stand for all three. A question beside the work (an enhancement or a handoff brief) is
-//! refused as something running, since the chat would close under it.
+//! counterpart, because a window has no command line. The refusal for work the background
+//! session would not run counts a chat's watches and its goal, paused or not, and not its loops,
+//! which the terminal's refusal counts. A question beside the work (an enhancement or a handoff
+//! brief) is refused as something running, since the chat would close under it.
 //!
 //! The listed rows are the ones the terminal list draws (BG-16), from [`listing::roster_rows`], in
 //! the order of [`listing::ROSTER_ORDER`] and most recent first within a state. Listing attaches
@@ -45,6 +46,10 @@ fn said(refusal: Refusal) -> String {
         Refusal::Bypass => "A chat that bypasses permissions cannot continue in the background. \
                             Choose another mode first."
             .to_string(),
+        Refusal::AcceptRuns => "A chat that accepts runs cannot continue in the background, \
+                                because nobody would see the commands it ran without asking. \
+                                Choose another mode first."
+            .to_string(),
         Refusal::SandboxMoved { mode, settled } => format!(
             "This chat's sandbox mode is {}, and the background session would run in {}, which the \
              settings choose. Set the sandbox mode back to {} first.",
@@ -54,7 +59,8 @@ fn said(refusal: Refusal) -> String {
         ),
         Refusal::Busy => "Wait for what is running in this chat to finish first.".to_string(),
         Refusal::KeepsRunning => {
-            "Stop this chat's watches first, because the background session would not run them."
+            "Stop this chat's watches and clear its goal first, because the background session \
+             would not run them."
                 .to_string()
         }
         Refusal::Incognito => {
@@ -177,6 +183,7 @@ mod tests {
             Refusal::Unsupported,
             Refusal::Auto,
             Refusal::Bypass,
+            Refusal::AcceptRuns,
             Refusal::SandboxMoved {
                 mode: SandboxMode::Strict,
                 settled: SandboxMode::WorkspaceWrite,
@@ -194,7 +201,7 @@ mod tests {
                 "two refusals share a sentence: {sentence}"
             );
         }
-        assert!(sentences[3].contains("strict") && sentences[3].contains("workspace-write"));
+        assert!(sentences[4].contains("strict") && sentences[4].contains("workspace-write"));
     }
 
     /// BG-2, CMD-34: the bridge starts only the `bravebot` that ships beside it, which is the same

@@ -121,17 +121,21 @@ pub fn definition_entry(name: &str, description: &str) -> Entry {
 ///
 /// Decided here from the name alone, so both clients list the same rows for the same word. A word
 /// with a slash is a path being walked and matches none. At most [`MAX_DEFINITIONS`], in the order
-/// `held` is in, which is where a caller puts them ahead of the files.
+/// `held` is in, which is where a caller puts them ahead of the files, except that a definition
+/// whose name is the typed word, ignoring case, comes first. So a name typed in full is always
+/// listed, however many other names hold it.
 pub fn definitions_matching(typed: &str, held: &[Entry]) -> Vec<Entry> {
     if typed.contains('/') {
         return Vec::new();
     }
     let wanted = typed.to_lowercase();
-    held.iter()
+    let mut rows: Vec<&Entry> = held
+        .iter()
         .filter(|row| row.kind == Kind::Definition && row.path.to_lowercase().contains(&wanted))
-        .take(MAX_DEFINITIONS)
-        .cloned()
-        .collect()
+        .collect();
+    // Stable, so the rest keep `held`'s order.
+    rows.sort_by_key(|row| row.path.to_lowercase() != wanted);
+    rows.into_iter().take(MAX_DEFINITIONS).cloned().collect()
 }
 
 /// The marker a definition picked from the list is written into a line as: `[@Name]`.
@@ -672,6 +676,115 @@ pub fn last_word_starts_at(line: &str) -> usize {
         .map_or(line.len(), |(start, _)| start)
 }
 
+/// A line after a reference or a marker was written into it, and where the caret goes.
+///
+/// `caret` is a byte offset into `text` and always falls on a character boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spliced {
+    pub text: String,
+    pub caret: usize,
+}
+
+/// Write `written` in place of the word it ends, after which `tail` follows as it was (NAME-14).
+///
+/// Where nothing follows, a finished word gets the space that closes it and an unfinished one, a
+/// directory, gets none, so the path goes on, and the caret is at the end. Where text follows, a
+/// space keeps the word from running into it, the one already there where it starts with
+/// whitespace. The caret goes after that space for a finished word and directly after an
+/// unfinished one.
+fn splice(written: &str, tail: &str, finished: bool) -> Spliced {
+    if tail.is_empty() {
+        let closing = if finished { " " } else { "" };
+        let text = format!("{written}{closing}");
+        let caret = text.len();
+        return Spliced { text, caret };
+    }
+    let gap = if tail.starts_with(char::is_whitespace) {
+        ""
+    } else {
+        " "
+    };
+    let caret = if !finished {
+        written.len()
+    } else if gap.is_empty() {
+        written.len() + tail.chars().next().map_or(0, char::len_utf8)
+    } else {
+        written.len() + gap.len()
+    };
+    Spliced {
+        text: format!("{written}{gap}{tail}"),
+        caret,
+    }
+}
+
+/// Take a row of the list for the reference before the caret: `text` with that word replaced by
+/// `@` and `path`, the text after the caret kept byte for byte (NAME-14).
+///
+/// `caret` is the byte offset in `text` where the text before the caret ends, which is where the
+/// word to replace ends. `path` is written as it is read back, so a caller passes [`escape`] of
+/// the row's path, and a session's `session:<id>`. A directory is not `finished`, so the caret
+/// stays directly after its slash. The word replaced is the last one before the caret
+/// ([`last_word_starts_at`]), so an `@` inside a file name is not taken for the start of the
+/// reference.
+///
+/// `None` where `caret` is not on a character boundary of `text` or the text before it does not
+/// end in a word that begins with `@` ([`typed_reference`]); the line is then left as it is.
+pub fn take_reference(text: &str, caret: usize, path: &str, finished: bool) -> Option<Spliced> {
+    let (kept, tail) = split_at_the_word(text, caret)?;
+    Some(splice(&format!("{kept}@{path}"), tail, finished))
+}
+
+/// Take a definition for the reference before the caret: that word is replaced by `marker`
+/// ([`marker`]) and a space, the text after the caret is kept, and the marker of an earlier pick
+/// is removed wherever it is in the line (ADDRESS-2, NAME-14).
+///
+/// `caret` is the byte offset where the word to replace ends, as for [`take_reference`], and it
+/// moves with the text before the word when the earlier marker was in it. `earlier` is the marker
+/// of the pick the line holds, if any; one the person has deleted is not in the text and leaves
+/// it as it is. From the text before the word the marker goes by [`without_marker`] and a space
+/// is put back after what remains; from the text after the caret it goes with the space written
+/// after it.
+///
+/// `None` where `caret` is not on a character boundary of `text` or the text before it does not
+/// end in a word that begins with `@` ([`typed_reference`]); the line is then left as it is.
+pub fn take_definition(
+    text: &str,
+    caret: usize,
+    marker: &str,
+    earlier: Option<&str>,
+) -> Option<Spliced> {
+    let (kept, tail) = split_at_the_word(text, caret)?;
+    let mut kept = kept.to_string();
+    let mut tail = tail.to_string();
+    if let Some(earlier) = earlier {
+        if marker_in(&kept, earlier) {
+            let without = without_marker(&kept, earlier);
+            kept = if without.is_empty() {
+                without
+            } else {
+                format!("{without} ")
+            };
+        }
+        if marker_in(&tail, earlier) {
+            tail = tail
+                .replace(&format!("{earlier} "), "")
+                .replace(earlier, "");
+        }
+    }
+    Some(splice(&format!("{kept}{marker}"), &tail, true))
+}
+
+/// The text before the word that ends at `caret`, and the text after `caret`, where that word
+/// begins with `@` and the text before the caret ends in it.
+fn split_at_the_word(text: &str, caret: usize) -> Option<(&str, &str)> {
+    let (head, tail) = text.split_at_checked(caret)?;
+    // Only while the word is still being typed, which is a last word that begins with `@` and
+    // that no whitespace follows.
+    typed_reference(head)?;
+    let (kept, _) = head.split_at_checked(last_word_starts_at(head))?;
+    Some((kept, tail))
+}
+
 /// A path as it is written in a line: each whitespace character and each backslash behind a
 /// backslash, so the name stays in the word and ends where it ends ([`unescape`] reads it back).
 ///
@@ -1120,6 +1233,20 @@ mod tests {
         let offered = definitions_matching("bot", &many);
         assert_eq!(offered.len(), MAX_DEFINITIONS);
         assert_eq!(offered[0].path, "bot-00");
+    }
+
+    /// A name typed in full is listed first, so the cap never leaves it out, and the rest keep
+    /// the order they were held in.
+    #[test]
+    fn a_name_typed_in_full_is_offered_first_past_the_cap() {
+        let mut many: Vec<Entry> = (0..MAX_DEFINITIONS + 5)
+            .map(|n| definition_entry(&format!("bot-{n:02}"), ""))
+            .collect();
+        many.push(definition_entry("bot", ""));
+        let offered = definitions_matching("BOT", &many);
+        assert_eq!(offered.len(), MAX_DEFINITIONS);
+        assert_eq!(offered[0].path, "bot");
+        assert_eq!(offered[1].path, "bot-00");
     }
 
     /// The marker is `[@Name]` and never an `@` word, so a line carrying it names no file and the
@@ -2126,5 +2253,219 @@ mod tests {
             0,
             &sources
         ));
+    }
+
+    fn spliced(text: &str, caret: usize) -> Option<Spliced> {
+        Some(Spliced {
+            text: text.to_string(),
+            caret,
+        })
+    }
+
+    /// A file taken in the middle of a word replaces the word before the caret and puts one space
+    /// between it and a tail that starts with text. The caret is after that space.
+    ///
+    /// Rejects a splice that writes the tail against the word (`@src/lib.rsing`) and one that
+    /// leaves the caret before the gap.
+    #[test]
+    fn a_tail_that_starts_with_text_is_separated_from_a_file_by_one_space() {
+        let text = "@sring";
+        assert_eq!(
+            take_reference(text, 3, "src/lib.rs", true),
+            spliced("@src/lib.rs ing", "@src/lib.rs ".len())
+        );
+    }
+
+    /// A tail that starts with whitespace is not given a second space, and the caret goes after
+    /// the whitespace that was there.
+    ///
+    /// Rejects a splice that always adds the gap (two spaces) and one that puts the caret on the
+    /// whitespace instead of after it.
+    #[test]
+    fn a_tail_that_starts_with_whitespace_gets_no_second_space() {
+        assert_eq!(
+            take_reference("see @sr now", 7, "src/lib.rs", true),
+            spliced("see @src/lib.rs now", "see @src/lib.rs ".len())
+        );
+        assert_eq!(
+            take_reference("@sr\u{a0}now", 3, "src/lib.rs", true),
+            spliced("@src/lib.rs\u{a0}now", "@src/lib.rs\u{a0}".len())
+        );
+    }
+
+    /// With no text after the caret a file gets the space that closes it, a directory gets none,
+    /// and the caret is at the end of the line either way.
+    ///
+    /// Rejects a file left without its closing space and a directory given one.
+    #[test]
+    fn with_no_tail_a_file_is_closed_by_a_space_and_a_directory_is_not() {
+        assert_eq!(
+            take_reference("see @sr", 7, "src/lib.rs", true),
+            spliced("see @src/lib.rs ", "see @src/lib.rs ".len())
+        );
+        assert_eq!(
+            take_reference("see @sr", 7, "src/", false),
+            spliced("see @src/", "see @src/".len())
+        );
+    }
+
+    /// A directory taken in front of text leaves the caret directly after its slash, with the gap
+    /// written after the caret, so typing goes on into the directory.
+    ///
+    /// Rejects a caret placed after the gap for a directory.
+    #[test]
+    fn a_directory_leaves_the_caret_after_its_slash_and_a_file_after_the_gap() {
+        assert_eq!(
+            take_reference("@sring", 3, "src/", false),
+            spliced("@src/ ing", "@src/".len())
+        );
+        assert_eq!(
+            take_reference("@sring", 3, "src/", true),
+            spliced("@src/ ing", "@src/ ".len())
+        );
+    }
+
+    /// The word replaced is the one written with an escaped space, which is one word, so the text
+    /// before it is kept and the word is not cut at the space.
+    ///
+    /// Rejects a word boundary found by looking for the last space without reading the escape,
+    /// which would take `Do` for the word and refuse the splice.
+    #[test]
+    fn a_word_with_an_escaped_space_before_the_caret_is_replaced_whole() {
+        let path = escape("My Documents/");
+        assert_eq!(
+            take_reference("a @My\\ Do x", 9, &path, false),
+            spliced("a @My\\ Documents/ x", "a @My\\ Documents/".len())
+        );
+    }
+
+    /// The `@` that opens the reference is the one at the head of the last word before the caret,
+    /// so an `@` in the name is not taken for it, and a word with no `@` at its head is not
+    /// replaced.
+    ///
+    /// Rejects cutting at the last `@` of the head (`@logo@logo@2x.png`), replacing a word that
+    /// is not a reference and replacing the word before a caret that follows a space.
+    #[test]
+    fn only_a_word_that_begins_with_an_at_sign_is_replaced_from_its_head() {
+        assert_eq!(
+            take_reference("@logo@2", 7, "logo@2x.png", true),
+            spliced("@logo@2x.png ", "@logo@2x.png ".len())
+        );
+        assert_eq!(take_reference("plain word", 10, "src/", false), None);
+        assert_eq!(take_reference("a @x ", 5, "src/", false), None);
+    }
+
+    /// A caret inside a word replaces the part of the word before it only, so the rest of the word
+    /// is the tail and is kept.
+    ///
+    /// Rejects a splice that replaces the whole word around the caret and drops its end.
+    #[test]
+    fn a_caret_in_the_middle_of_a_word_keeps_the_rest_of_the_word_as_the_tail() {
+        assert_eq!(
+            take_reference("go @sr/lib.rs more", 6, "src/main.rs", true),
+            spliced("go @src/main.rs /lib.rs more", "go @src/main.rs ".len())
+        );
+    }
+
+    /// The caret is a byte offset, so text before it that is not ASCII moves it by bytes and not by
+    /// characters. A caret inside a character is refused.
+    ///
+    /// Rejects a caret counted in characters, and a splice at an offset that is not a boundary.
+    #[test]
+    fn text_that_is_not_ascii_before_the_caret_is_counted_in_bytes() {
+        let text = "h\u{e9}llo w\u{f6}rld \u{1f600} @sr x";
+        let caret = text.len() - 2;
+        assert_eq!(
+            take_reference(text, caret, "src/", false),
+            spliced(
+                "h\u{e9}llo w\u{f6}rld \u{1f600} @src/ x",
+                "h\u{e9}llo w\u{f6}rld \u{1f600} @src/".len()
+            )
+        );
+        assert_eq!(
+            take_reference(text, caret, "src/lib.rs", true),
+            spliced(
+                "h\u{e9}llo w\u{f6}rld \u{1f600} @src/lib.rs x",
+                "h\u{e9}llo w\u{f6}rld \u{1f600} @src/lib.rs ".len()
+            )
+        );
+        assert_eq!(take_reference("h\u{e9}llo @sr", 2, "src/", false), None);
+    }
+
+    /// The text after the caret is kept byte for byte: runs of spaces, tabs, line breaks and
+    /// non-ASCII text are neither trimmed nor normalised.
+    ///
+    /// Rejects a tail that is trimmed, collapsed or re-encoded.
+    #[test]
+    fn the_tail_is_kept_byte_for_byte() {
+        let tail = "\t  \u{e9}\n  last \u{2003}";
+        let text = format!("@sr{tail}");
+        let expected = format!("@src/lib.rs{tail}");
+        assert_eq!(
+            take_reference(&text, 3, "src/lib.rs", true),
+            spliced(&expected, "@src/lib.rs\t".len())
+        );
+        let text = format!("@sr{}", tail.trim_start());
+        let expected = format!("@src/lib.rs {}", tail.trim_start());
+        assert_eq!(
+            take_reference(&text, 3, "src/lib.rs", true),
+            spliced(&expected, "@src/lib.rs ".len())
+        );
+    }
+
+    /// A definition picked in front of text replaces the word before the caret with its marker and
+    /// a space, and keeps the tail.
+    ///
+    /// Rejects a marker written without its space, and one that replaces the tail.
+    #[test]
+    fn a_definition_replaces_the_word_with_its_marker_and_keeps_the_tail() {
+        assert_eq!(
+            take_definition("fix @bu", 7, "[@Bot]", None),
+            spliced("fix [@Bot] ", "fix [@Bot] ".len())
+        );
+        assert_eq!(
+            take_definition("fix @bu now", 7, "[@Bot]", None),
+            spliced("fix [@Bot] now", "fix [@Bot] ".len())
+        );
+        assert_eq!(
+            take_definition("fix @bu\u{e9}", 7, "[@Bot]", None),
+            spliced("fix [@Bot] \u{e9}", "fix [@Bot] ".len())
+        );
+        assert_eq!(take_definition("fix bu", 6, "[@Bot]", None), None);
+    }
+
+    /// The marker of an earlier pick in the text before the word is removed, a space is left after
+    /// what remains, and the caret moves back by the bytes removed.
+    ///
+    /// Rejects leaving the earlier marker in the head and a marker written against the words that
+    /// remain.
+    #[test]
+    fn an_earlier_marker_before_the_word_is_removed_and_the_caret_moves_back() {
+        let text = "[@Old] fix @bu now";
+        let caret = "[@Old] fix @bu".len();
+        assert_eq!(
+            take_definition(text, caret, "[@New]", Some("[@Old]")),
+            spliced("fix [@New] now", "fix [@New] ".len())
+        );
+        assert_eq!(
+            take_definition("[@Old] @bu", "[@Old] @bu".len(), "[@New]", Some("[@Old]")),
+            spliced("[@New] ", "[@New] ".len())
+        );
+    }
+
+    /// The marker of an earlier pick in the text after the caret is removed with the space written
+    /// after it, and the rest of the tail stays.
+    ///
+    /// Rejects removing the earlier marker from the head only.
+    #[test]
+    fn an_earlier_marker_after_the_caret_is_removed_from_the_tail() {
+        assert_eq!(
+            take_definition("@bu now [@Old] later", 3, "[@New]", Some("[@Old]")),
+            spliced("[@New] now later", "[@New] ".len())
+        );
+        assert_eq!(
+            take_definition("@bu now [@Old]", 3, "[@New]", Some("[@Old]")),
+            spliced("[@New] now ", "[@New] ".len())
+        );
     }
 }

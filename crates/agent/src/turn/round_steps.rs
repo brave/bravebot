@@ -37,10 +37,12 @@ use crate::workspace::Workspace;
 use bravebot_aichat::{Completion, Subscription};
 
 /// What the person is told when a reply reached the output ceiling and the planner is asked again
-/// (TURN-7). A turn with no tools left is asked for a shorter answer rather than for the work.
+/// (TURN-7). A turn with no tools left is asked for a shorter answer rather than for the work, and
+/// a request sent at a lower effort level after a thinking stop names both levels.
 pub(super) fn ceiling_stop_narration(
     cut_off: &bravebot_aichat::CutOff,
     may_call_tools: bool,
+    lowered: Option<Lowered>,
 ) -> String {
     use bravebot_aichat::OpenCall;
     let tokens = cut_off.ceiling;
@@ -57,7 +59,15 @@ pub(super) fn ceiling_stop_narration(
             t!(ceiling_stop_in_call, tokens = tokens, tool = tool.as_str())
         }
         (Some(OpenCall { tool: None, .. }), _) => t!(ceiling_stop_in_a_call, tokens = tokens),
-        (None, true) => t!(ceiling_stop_thinking, tokens = tokens),
+        (None, true) => match lowered {
+            Some(Lowered { from, to }) => t!(
+                ceiling_stop_thinking_lower,
+                tokens = tokens,
+                level = from.as_str(),
+                lower = to.as_str()
+            ),
+            None => t!(ceiling_stop_thinking, tokens = tokens),
+        },
         (None, false) => t!(ceiling_stop_silent, tokens = tokens),
     }
 }
@@ -130,34 +140,143 @@ pub(super) fn after_a_ceiling_stop(
         (None, false) => "before it said or did anything".to_string(),
     };
     let next = match &cut_off.call {
-        _ if !may_call_tools => "Answer now, in fewer words.",
+        _ if !may_call_tools => "Answer now, in fewer words.".to_string(),
         Some(OpenCall {
             tool: Some(tool), ..
-        }) if tools::writes_a_file(tool) => match (
-            request.offered("write_file").is_some(),
-            request.offered("edit_file").is_some(),
-        ) {
-            (true, true) => {
-                "Nothing was written. Make the same change in smaller calls, each well under the \
-                 limit: split it across several files, or write the first part and add the rest \
-                 with edit_file."
-            }
-            (true, false) => {
-                "Nothing was written. Make the same change in smaller calls, each well under the \
-                 limit: split it across several files."
-            }
-            _ => {
-                "Nothing was written. Make the same change in smaller calls, each well under the limit."
-            }
-        },
-        Some(_) => "Make it again with less in it, in smaller calls each well under the limit.",
-        None if cut_off.thought => "Think less before you act: make the next call now.",
-        None => "Make the next call now, or give a shorter answer.",
+        }) if tools::writes_a_file(tool) => format!(
+            "Nothing was written. Make the same change {}",
+            in_smaller_calls(request)
+        ),
+        Some(_) => {
+            "Make it again with less in it, in smaller calls each well under the limit.".to_string()
+        }
+        // A reply that thought until the ceiling may have been planning a file too big for one
+        // reply, so it is told how to write one, where the request offered a tool that writes.
+        None if cut_off.thought
+            && (request.offered("write_file").is_some()
+                || request.offered("edit_file").is_some()) =>
+        {
+            format!(
+                "Think less before you act: make the next call now. Write a large file {}",
+                in_smaller_calls(request)
+            )
+        }
+        None if cut_off.thought => "Think less before you act: make the next call now.".to_string(),
+        None => "Make the next call now, or give a shorter answer.".to_string(),
     };
     format!(
         "{TOOL_BUDGET_SPENT} Your last reply reached the output limit of {ceiling} tokens \
          {stopped}. {next}"
     )
+}
+
+/// How a file too big for one reply is written instead, naming only the write tools `request`
+/// offered, so a planner is never told of a tool it does not have.
+fn in_smaller_calls(request: &ChatRequest) -> &'static str {
+    match (
+        request.offered("write_file").is_some(),
+        request.offered("edit_file").is_some(),
+    ) {
+        (true, true) => {
+            "in smaller calls, each well under the limit: split it across several files, or write \
+             the first part and add the rest with edit_file."
+        }
+        (true, false) => {
+            "in smaller calls, each well under the limit: split it across several files."
+        }
+        _ => "in smaller calls, each well under the limit.",
+    }
+}
+
+/// The effort level a request was going to be sent at and the one below it that the next request
+/// is sent at instead, after a reply that thought until the ceiling (TURN-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Lowered {
+    pub(super) from: Effort,
+    pub(super) to: Effort,
+}
+
+/// The level the request after this stop goes out at in place of `effort`, where it is lowered:
+/// after a reply that thought until the ceiling with no call open, one level below `effort`.
+/// Nothing where no level was asked for, where it is already the lowest, or where the level the
+/// model is sent does not follow the request's ([`level_is_fixed`]), since the person and the
+/// trail would then be told of a lower level no service was sent.
+///
+/// One level lower rather than no level: on Anthropic and Bedrock a request with no level turns
+/// thinking off or to the model's default, which is a larger change than the stop asks for. Not
+/// the way BACKEND-22 gives a level up, so nothing is remembered as refused.
+///
+/// Decided from the stop's structure and the turn's own level, so nothing the reply wrote is read.
+pub(super) fn lowered_after(
+    cut_off: &bravebot_aichat::CutOff,
+    effort: Option<Effort>,
+    level_is_fixed: bool,
+) -> Option<Lowered> {
+    if cut_off.call.is_some() || !cut_off.thought || level_is_fixed {
+        return None;
+    }
+    let from = effort?;
+    Some(Lowered {
+        from,
+        to: one_level_lower(Some(from))?,
+    })
+}
+
+/// Whether the level `model` is sent stays what it is whatever a request asks for: the ChatGPT
+/// account, which is sent the level its session began with (CHATGPT-10), and a model sent no level
+/// at all, one that refused the field or the xAI account, which is never sent one (BACKEND-22,
+/// XAI-16). Both are the configuration's and the transport's own state, not content.
+pub(super) fn level_is_fixed(config: &Config, model: &str) -> bool {
+    config.chatgpt_model(model).is_some() || crate::backend::refused_a_level(config, model)
+}
+
+/// What the trail records the turn did about a stop it asks about again.
+pub(super) fn asked_again(lowered: Option<Lowered>) -> AfterCeilingStop {
+    match lowered {
+        Some(Lowered { from, to }) => AfterCeilingStop::AskedAgainAtLowerEffort {
+            from: from.as_str(),
+            to: to.as_str(),
+        },
+        None => AfterCeilingStop::AskedAgain,
+    }
+}
+
+/// Tell the person and the planner of a ceiling stop the turn asks about again (TURN-7), and set
+/// the level the next request goes out at where `lowered_after` lowered it.
+///
+/// The one implementation for a stop that wrote nothing and a stop after text, so both ask alike.
+pub(super) fn ask_after_a_ceiling_stop<R: Reporter>(
+    conversation: &mut Conversation,
+    reporter: &mut R,
+    retries: &mut Retries,
+    cut_off: &bravebot_aichat::CutOff,
+    request: &ChatRequest,
+    may_call_tools: bool,
+    lowered: Option<Lowered>,
+) {
+    reporter.narration(ceiling_stop_narration(cut_off, may_call_tools, lowered));
+    conversation.push_composed_from(
+        Message::user(after_a_ceiling_stop(cut_off, request, may_call_tools)),
+        Composed::Notice,
+        Provenance::Driver,
+    );
+    retries.effort_for_the_next_request = lowered.map(|lowered| lowered.to);
+}
+
+/// The level below `effort`, or none where no level was asked for or it is already the lowest.
+///
+/// `max` steps to `high`, not to `xhigh`. Nothing in the clients or the specs shows that a model
+/// taking `max` takes `xhigh`: the Anthropic and Bedrock clients send the word as it is, and the
+/// levels BACKEND-22 records OpenAI's models taking differ by model. A model that refused the
+/// lowered level would be remembered as refusing every level for the process (BACKEND-22), which
+/// TURN-7 rules out. `high` is a level each reasoning model BACKEND-22 records took.
+fn one_level_lower(effort: Option<Effort>) -> Option<Effort> {
+    match effort? {
+        Effort::Max | Effort::Xhigh => Some(Effort::High),
+        Effort::High => Some(Effort::Medium),
+        Effort::Medium => Some(Effort::Low),
+        Effort::Low => None,
+    }
 }
 
 /// What a round does before its request goes out: stop if the turn was stopped, say a change of
@@ -241,7 +360,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
                 sandbox,
                 tools::workspace_is_trusted(policy, workspace),
             ) && task.permission_mode.answers_requests(),
-            request_path_listed: plan.beside.holds(tools::Named::RequestPath),
+            request_path_listed: state.beside.holds(tools::Named::RequestPath),
             askable: crate::confine::Askable::nobody_when(task.permission_mode.nobody_to_ask()),
         },
     ) {
@@ -288,6 +407,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
         state.hook_notices,
         &mut state.worked,
         state.steps,
+        state.beside,
     )?;
 
     // After the collection above, which adds what a finished delegate spent, so a delegate
@@ -329,7 +449,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
         task.output_cap.unwrap_or(tools::OUTPUT_CAP),
         !task.permission_mode.get().answers_a_run_unasked(),
         read_output_is(),
-        plan.beside,
+        state.beside,
         policy,
         conversation,
         reporter,
@@ -382,17 +502,27 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // the session kept from an earlier turn is something the planner has no other way
     // to know is there (RUN-15).
     if !std::mem::replace(&mut state.told_of_kept_jobs, true) {
-        tell_of_kept_jobs(state.jobs, plan.beside, conversation);
+        tell_of_kept_jobs(state.jobs, state.beside, conversation);
     }
 
     // Once, beside the jobs and for the same reason: what earlier turns left open is gone from
-    // what the planner reads once it is compacted away (OPEN-4).
-    if let Some(said) = state.open_loops.take() {
-        conversation.push_composed_from(
-            Message::user(format!("{TOOL_BUDGET_SPENT} {said}")),
-            Composed::Notice,
-            Provenance::Driver,
-        );
+    // what the planner reads once it is compacted away (OPEN-4). The running jobs are the ones
+    // still running now, after the finishes above, so a job whose finish was just told is not
+    // also named as running, and a set left with nothing open tells nothing.
+    if let Some(mut loops) = state.open_loops.take() {
+        loops.running_jobs = state
+            .jobs
+            .running_now()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        if let Some(said) = loops.to_the_planner() {
+            conversation.push_composed_from(
+                Message::user(format!("{TOOL_BUDGET_SPENT} {said}")),
+                Composed::Notice,
+                Provenance::Driver,
+            );
+        }
     }
 
     // And whatever another session sent, in the same place and for the same reason: it
@@ -407,7 +537,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
         let mut asking = crate::confirm::Timed::new(confirmer);
         let held = crate::spend_limit::hold(
             &task.spend_limit,
-            task.spent_before + state.account.tokens,
+            task.spent_before.saturating_add(state.account.tokens),
             state.steps,
             policy,
             &mut asking,
@@ -457,6 +587,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
                 asker: &mut *confirmer,
                 workspace,
                 said: &mut *state.hook_notices,
+                cancel,
             }),
             Some(_) => None,
         },
@@ -516,10 +647,16 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
     state.account.add_request(completion.usage);
     state.account.context_tokens = completion.context_tokens;
     conversation.measured(state.account.context_tokens);
-    reporter.spent(crate::outcome::Spent {
-        timing: state.spent.finish(&state.account),
-        ..state.account
-    });
+    reporter.request_spent(
+        crate::report::Request {
+            usage: completion.usage,
+            from: None,
+        },
+        crate::outcome::Spent {
+            timing: state.spent.finish(&state.account),
+            ..state.account
+        },
+    );
 
     // A reply the ceiling stopped part way through a call, after text. The text is
     // the planner's and goes into the conversation as any answer does; the call was
@@ -529,22 +666,27 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
         .as_ref()
         .filter(|cut_off| cut_off.call.is_some())
         && state.may_call_tools
-        && !state.retries.asked_after_a_ceiling_stop
+        && state.retries.asked_after_a_ceiling_stop.ask_about(cut_off)
     {
-        state.retries.asked_after_a_ceiling_stop = true;
-        record_ceiling_stop(policy, state.steps, cut_off, AfterCeilingStop::AskedAgain);
+        // Only a stop with a call open arrives here, and a level is lowered only after a stop
+        // with none, so this ask lowers nothing.
+        let lowered = None;
+        record_ceiling_stop(policy, state.steps, cut_off, asked_again(lowered));
         record_answer(policy, conversation, &completion.content)?;
         narrate_between_calls(policy, reporter, &completion.content);
-        reporter.narration(ceiling_stop_narration(cut_off, state.may_call_tools));
-        conversation.push_composed_from(
-            Message::user(after_a_ceiling_stop(cut_off, request, state.may_call_tools)),
-            Composed::Notice,
-            Provenance::Driver,
+        ask_after_a_ceiling_stop(
+            conversation,
+            reporter,
+            &mut state.retries,
+            cut_off,
+            request,
+            state.may_call_tools,
+            lowered,
         );
         return Ok(AfterReply::Continue);
     }
     if completion.cut_off.is_none() {
-        state.retries.asked_after_a_ceiling_stop = false;
+        state.retries.asked_after_a_ceiling_stop.answered();
     }
     // A reply the ceiling stopped is kept for what it says, so the person has to be
     // told that it stops short: the text arrives looking like an answer, and an answer
@@ -579,6 +721,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             state.hook_notices,
             &mut state.worked,
             state.steps,
+            state.beside,
         )?;
         return Ok(AfterReply::Answer);
     }
@@ -610,6 +753,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 state.hook_notices,
                 &mut state.worked,
                 state.steps,
+                state.beside,
             )?;
             // A wake by a typed line collected nobody, and its window still belongs to the
             // delegates' requests that ran inside it.
@@ -635,7 +779,8 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
         // a reply the ceiling stopped, which is the turn's answer as it stands.
         if completion.cut_off.is_none()
             && !cancel.is_cancelled()
-            && let Some((open, waiting)) = open_tasks_to_ask_about(policy, conversation, state)
+            && let Some((open, waiting)) =
+                open_tasks_to_ask_about(policy, conversation, state, task)
         {
             narrate_between_calls(policy, reporter, &completion.content);
             record_answer(policy, conversation, &completion.content)?;
@@ -732,6 +877,22 @@ impl Reminded {
     }
 }
 
+/// What a turn whose files changed and nothing has been run is told, naming `spawn_agent` only
+/// where offered (TOOL-6).
+fn nothing_run_nudge(spawn_agent_offered: bool) -> String {
+    let checker = if spawn_agent_offered {
+        " Where the log is long and what you want from it is which test failed, hand it to a \
+         checker with spawn_agent instead."
+    } else {
+        ""
+    };
+    format!(
+        "{TOOL_BUDGET_SPENT} Files have changed this turn and nothing has been run. A change \
+         that has not been built is a guess about whether it builds, so find how this project \
+         builds and tests, and run that.{checker} If there is nothing here to build, carry on."
+    )
+}
+
 /// The three reminders put to the planner after a round's results and any interjection.
 #[expect(
     clippy::too_many_arguments,
@@ -817,12 +978,8 @@ pub(super) fn nudges<S: Sink>(
     {
         reminded.nothing_run = true;
         conversation.push_composed_from(
-            Message::user(format!(
-                "{TOOL_BUDGET_SPENT} Files have changed this turn and nothing has been run. \
-     A change that has not been built is a guess about whether it builds, so find \
-     how this project builds and tests, and run that. Where the log is long and \
-     what you want from it is which test failed, hand it to a checker with \
-     spawn_agent instead. If there is nothing here to build, carry on."
+            Message::user(nothing_run_nudge(
+                tools::Beside::on(offered).holds(tools::Named::SpawnAgent),
             )),
             Composed::Notice,
             Provenance::Driver,
@@ -848,6 +1005,7 @@ pub(super) fn nudges<S: Sink>(
     if may_call_tools
         && !reminded.list_reminded
         && steps >= reminded.list_round + ROUNDS_BEFORE_LIST_REMINDER
+        && task.delegate.is_none()
         && offered
             .iter()
             .any(|tool| tool.function.name == "todo_write")
@@ -924,8 +1082,10 @@ pub(super) fn open_tasks_to_ask_about<S: Sink>(
     policy: &mut Policy<'_, S>,
     conversation: &Conversation,
     state: &State,
+    task: &Task,
 ) -> Option<(usize, usize)> {
     if state.reminded.open_tasks
+        || task.delegate.is_some()
         || !state
             .offered
             .iter()
@@ -1190,6 +1350,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     premium_key: Option<&'scope dyn crate::shared::Spends>,
     turn_model: &Option<String>,
     effort: Option<Effort>,
+    inherited: &super::Inherited,
 ) where
     S: Sink + ?Sized + Send,
     C: Confirmer + ?Sized + Send,
@@ -1213,10 +1374,20 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         return;
     };
     let batch = super::Batch::of_call(lead, size, wake_after);
-    for (id, mut seeded) in started {
+    // The first delegate's first request goes out at once and the others' wait for it, so they
+    // read the prefix it wrote (DELEGATE-35). From the call's size alone.
+    let orders = crate::delegate::FirstRequest::for_call(size);
+    for ((id, mut seeded), order) in started.into_iter().zip(orders) {
+        seeded.first_request = order;
         // What the turn that started it says its context has met, met with what it starts from:
         // a constant the caller chose, so nothing here reads a byte of anything a delegate saw.
         seeded.context = seeded.context.meet(task.delegates_have_met);
+        // The turn's own switch, which only its caller sets, so a delegate holds back what the
+        // turn that started it holds back (TOOL-8).
+        seeded.every_tool_in_full = task.every_tool_in_full;
+        // The tool list and system prompt the turn's own next request sends, so this delegate's
+        // request begins with the same bytes (DELEGATE-35). Copied from the turn's lists.
+        seeded.inherited = Some(inherited.clone());
         let vouched = seeded.vouched.clone();
         let checkout = seeded
             .workspace
@@ -1232,6 +1403,26 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         let stop = seeded.stop.clone();
         let stopped_by = stop.clone();
         let handle = scope.spawn(move || {
+            // Made as the delegate starts and removed as this thread ends, whichever way it ends
+            // (the guard drops on a return and on an unwind). Named from the delegate's number,
+            // which the kernel minted, and from nothing a model wrote. A delegate in a checkout
+            // and a delegate of a delegate are given one the same way, each beside the others in
+            // the session's directory. Where it cannot be made the delegate keeps the session's.
+            let parent = seeded.workspace.as_ref().unwrap_or(workspace);
+            let own = parent
+                .scratch_made()
+                .and_then(|session| crate::scratch::DelegateScratch::within(session, id).ok());
+            let delegate_workspace = parent
+                .clone()
+                .with_delegate_scratch(own.as_ref().map(|own| own.directory().clone()));
+            // A first delegate that ends, fails or panics before its first request returns still
+            // lets the others go.
+            let _opens = crate::delegate::OpensWhenDropped(
+                seeded
+                    .first_request
+                    .as_ref()
+                    .and_then(crate::delegate::FirstRequest::lead),
+            );
             let mut confirmer = confirming.delegate_stoppable(id, stopped_by);
             let mut reporter = reporting.delegate(id);
             let mut sink = recording.delegate(id);
@@ -1239,7 +1430,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
                 &seeded,
                 config,
                 egress,
-                seeded.workspace.as_ref().unwrap_or(workspace),
+                &delegate_workspace,
                 task.home.as_deref(),
                 task.profile.as_deref(),
                 spawning_model.as_deref(),
@@ -1273,6 +1464,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
                     .map(crate::timing::Interval::from)
                     .collect::<Vec<_>>(),
             )
+            // `own` is dropped here, after the run and its report are done with the directory.
         });
         delegates.push(Working {
             #[cfg(test)]
@@ -1312,8 +1504,38 @@ pub(super) struct Retries {
     pub(super) refused: Option<BackendError>,
     /// Whether the last request went out because the one before it came back empty (TURN-6).
     pub(super) asked_after_an_empty_reply: bool,
-    /// Whether it went out because the one before it reached the output ceiling (TURN-7).
-    pub(super) asked_after_a_ceiling_stop: bool,
+    /// Which kinds of ceiling stop the run of stops this request belongs to has asked about
+    /// (TURN-7). Each kind is asked about once, so a run of stops costs at most two more requests.
+    pub(super) asked_after_a_ceiling_stop: AskedAfterCeilingStops,
+    /// The level the next request goes out at in place of the turn's, after a reply that thought
+    /// until the ceiling (TURN-7). Taken by the request it is for, so the one after it is sent the
+    /// turn's own level.
+    pub(super) effort_for_the_next_request: Option<Effort>,
+}
+
+/// The kinds of ceiling stop a run of them has asked about: one with no call open, which thought
+/// or wrote nothing, and one part way through a call (TURN-7).
+#[derive(Default)]
+pub(super) struct AskedAfterCeilingStops {
+    with_no_call_open: bool,
+    in_a_call: bool,
+}
+
+impl AskedAfterCeilingStops {
+    /// Whether a stop of this kind may be asked about, noting that it has been where it may.
+    /// Decided from whether a call was open, which is the stop's structure and not its content.
+    pub(super) fn ask_about(&mut self, cut_off: &bravebot_aichat::CutOff) -> bool {
+        let asked = match cut_off.call {
+            Some(_) => &mut self.in_a_call,
+            None => &mut self.with_no_call_open,
+        };
+        !std::mem::replace(asked, true)
+    }
+
+    /// An answered request ends the run of stops, so the next one is asked about again.
+    pub(super) fn answered(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// Settle a request's result: retry it after a failure the turn may answer for, fail the turn, or
@@ -1386,24 +1608,40 @@ pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
         }
         // A reply that reached the ceiling having written nothing: part way through
         // a call, thinking, or neither. Decided from the stop's structure, which says
-        // nothing the reply wrote, and asked once for the same reason TURN-6 asks
-        // once.
-        Err(error) if error.cut_off().is_some() && !retries.asked_after_a_ceiling_stop => {
-            retries.asked_after_a_ceiling_stop = true;
+        // nothing the reply wrote, and asked once for each kind of stop for the same
+        // reason TURN-6 asks once. `ask_about` notes the kind as asked about only where it
+        // returns true, which is where this arm is taken, so a guard that fails changes nothing.
+        Err(error)
+            if error
+                .cut_off()
+                .is_some_and(|cut_off| retries.asked_after_a_ceiling_stop.ask_about(cut_off)) =>
+        {
             // A reply that ran out wrote something, so it was not empty.
             retries.asked_after_an_empty_reply = false;
             if let Some(cut_off) = error.cut_off() {
-                record_ceiling_stop(policy, steps, cut_off, AfterCeilingStop::AskedAgain);
-                reporter.narration(ceiling_stop_narration(cut_off, may_call_tools));
-                conversation.push_composed_from(
-                    Message::user(after_a_ceiling_stop(cut_off, request, may_call_tools)),
-                    Composed::Notice,
-                    Provenance::Driver,
+                let lowered = lowered_after(
+                    cut_off,
+                    // The level the stopped request carried, which is the turn's own: a
+                    // lowered request that stops thinking again is the second stop of that
+                    // kind, which ends the turn rather than lowering further.
+                    request.effort,
+                    level_is_fixed(config, model),
+                );
+                record_ceiling_stop(policy, steps, cut_off, asked_again(lowered));
+                ask_after_a_ceiling_stop(
+                    conversation,
+                    reporter,
+                    retries,
+                    cut_off,
+                    request,
+                    may_call_tools,
+                    lowered,
                 );
             }
             return Ok(Recovery::Retry);
         }
-        // The second in a row, and it wrote nothing: the stop is the turn's failure.
+        // A second stop of a kind already asked about in this run, and it wrote nothing:
+        // the stop is the turn's failure.
         Err(error) if error.cut_off().is_some() => {
             if let Some(cut_off) = error.cut_off() {
                 record_ceiling_stop(policy, steps, cut_off, AfterCeilingStop::Ended);
@@ -1480,6 +1718,8 @@ pub(super) struct AfterCompacting<'a> {
     pub workspace: &'a Workspace,
     /// The sentences the hooks said went wrong, for the turn's account of itself (HOOK-7).
     pub said: &'a mut Vec<String>,
+    /// The turn's cancel, which ends a hook that is running (HOOK-7).
+    pub cancel: &'a Cancel,
 }
 
 /// What a turn that may retrieve retrieves with, and for what.
@@ -1770,6 +2010,7 @@ fn fire_compacted<R: Reporter>(
         None,
         after.workspace,
         reporter,
+        Some(after.cancel),
     ));
     after.said.extend(super::say_stopped_plugins(
         session.plugin_hook_answers(),
@@ -2046,6 +2287,7 @@ pub(super) fn tools_for_a_call<'a>(
     messages: &'a [Message],
     typed: &'a [String],
     arrival: &crate::interjections::Arrival,
+    delegate_may_delegate: bool,
 ) -> tools::Tools<'a> {
     let Inputs {
         config,
@@ -2079,7 +2321,7 @@ pub(super) fn tools_for_a_call<'a>(
         scheduling: plan.scheduling,
         arming: plan.arming,
         running: plan.running,
-        beside: plan.beside,
+        beside: state.beside,
         armed: &mut state.armed,
         home: task.home.as_deref(),
         profile: task.profile.as_deref(),
@@ -2117,10 +2359,17 @@ pub(super) fn tools_for_a_call<'a>(
             .as_ref()
             .map(|(owner, repo)| (owner.as_str(), repo.as_str())),
         found: Vec::new(),
-        confined_to: plan.addressed.as_ref().map(|addressed| addressed.tools()),
+        confined_to: task.confined_to(plan.addressed.as_ref()),
+        delegate: task.delegate.as_ref().map(|spec| tools::DelegateCall {
+            capabilities: spec.capabilities(),
+            may_delegate: delegate_may_delegate,
+            in_checkout: workspace.checkout().is_some(),
+            kind: spec.kind().as_str(),
+        }),
         offered: Some(&state.offered),
         servers: state.servers.as_deref_mut(),
         mcp: state.mcp.as_ref().map(|(offer, _)| offer),
+        deferred: Some(&state.deferred),
         jobs: &mut *state.jobs,
         permission_mode: task.permission_mode.clone(),
         vouched_channel: task.vouched_channel,
@@ -2165,6 +2414,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     inputs: Inputs<'scope>,
     plan: &Plan<'scope>,
     state: &mut State<'_>,
+    system: &crate::request_view::Prompt,
     reporter: &mut P,
     delegates: &mut Vec<Working<'scope>>,
     confirming: &'scope crate::shared::Lent<'_, C>,
@@ -2209,6 +2459,9 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
             output.command_failed,
         );
     }
+    if output.wrote_in_the_session_directory {
+        state.worked.count_session_write();
+    }
     if (output.changed_a_file || output.started_a_program)
         && let Some(checkout) = workspace.checkout()
     {
@@ -2238,6 +2491,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         Some(&call.function.name),
         workspace,
         reporter,
+        Some(cancel),
     ));
     state.hook_notices.extend(super::say_stopped_plugins(
         task.account_session().plugin_hook_answers(),
@@ -2249,6 +2503,23 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         .hook_notices
         .extend(say_prompt_notices(prompt_notices, reporter));
 
+    // What the turn's next request sends as its system prompt: what it carries now, with the rules
+    // the files touched so far bring in, which `before_a_request` appends before that request goes
+    // out (INSTR-16). Taken on a copy of the held rules, so the turn still tells the person of each
+    // rule when it adds it.
+    let mut next_system = system.clone();
+    if !output.delegate.is_empty() {
+        let mut held = state.held_rules.clone();
+        for loaded in held.take_for(workspace) {
+            for (provenance, text) in crate::preamble::rule_pieces(&loaded) {
+                next_system.push(provenance, text);
+            }
+        }
+    }
+    let inherited = super::Inherited {
+        tools: state.offered.clone(),
+        system: next_system.without_trusted("kept facts"),
+    };
     start_delegates(
         scope,
         std::mem::take(&mut output.delegate),
@@ -2266,6 +2537,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         plan.premium_key,
         &state.turn_model,
         state.effort,
+        &inherited,
     );
     state.spent.stalled += stalled;
     // Blocked at the file-authority boundary, which is neither the call's work nor a person's
@@ -2336,11 +2608,22 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     // What the call's arguments named, reported as they are found so the list is current while the
     // turn runs and a turn that then fails has handed it over (PANEL-16).
     keep_references(state, reporter, &output.references);
-    // A tool the planner loaded is offered from the next request on (SERVERS-16).
-    if let Some(wire) = output.tool_loaded.take()
-        && let Some((offer, _)) = &mut state.mcp
-    {
-        state.offered.extend(offer.load(&wire));
+    // A tool the planner loaded is offered from the next request on, appended after the list, so
+    // what is in front of it is sent as it was (TOOL-8, SERVERS-16).
+    if let Some(name) = output.tool_loaded.take() {
+        match state.deferred.load(&name) {
+            // From the next request the tool is on the list, so a result whose situation is its
+            // own names it directly and no longer sends the planner to `load_tool` (TOOL-6).
+            Some(tool) => {
+                state.beside = state.beside.with_loaded(&tool.function.name);
+                state.offered.push(tool);
+            }
+            None => {
+                if let Some((offer, _)) = &mut state.mcp {
+                    state.offered.extend(offer.load(&name));
+                }
+            }
+        }
     }
     // What a loaded skill's file asks the rounds after it to run as (SKILL-15).
     // Shown before the next round and kept in the turn's notices (SKILL-11),
@@ -2507,5 +2790,17 @@ mod tests {
         assert_eq!(excerpt_budget(16_000, 2_000), 4_000);
         assert_eq!(excerpt_budget(16_000, 12_000), 2_000);
         assert_eq!(excerpt_budget(16_000, 20_000), 0);
+    }
+
+    #[test]
+    fn nothing_run_nudge_names_spawn_agent_only_where_offered() {
+        let with_agent = nothing_run_nudge(true);
+        let without_agent = nothing_run_nudge(false);
+        assert!(with_agent.contains("spawn_agent"), "{with_agent}");
+        assert!(!without_agent.contains("spawn_agent"), "{without_agent}");
+        assert!(
+            without_agent.contains("find how this project builds and tests"),
+            "{without_agent}"
+        );
     }
 }

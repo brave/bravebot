@@ -21,7 +21,7 @@ a confirmation. The latest accepted list is sent again after a compaction
 The plan is shown to the user and reaches nothing else. It is the one tool with no destination.
 The call holds no capability, decides no destination, and touches no path.
 
-`verified-by: bravebot_agent::tools::the_task_list_tool_offers_no_argument_that_names_a_destination`
+`verified-by: bravebot_agent::tools::tests::todos::the_task_list_tool_offers_no_argument_that_names_a_destination`
 `verified-by: bravebot_agent::tools::tests::todos::a_task_list_decides_no_destination_and_needs_no_capability`
 
 <a id="TODO-2"></a>
@@ -35,7 +35,7 @@ happened.
 
 `verified-by: bravebot_core::todo::an_unknown_status_is_outstanding_work`
 `verified-by: bravebot_core::todo::outstanding_tasks_are_not_struck_whether_started_or_not`
-`verified-by: bravebot_tui::render::outstanding_tasks_are_not_struck_through`
+`verified-by: bravebot_tui::render::tests::outstanding_tasks_are_not_struck_through`
 `verified-by: bravebot_agent::tools::tests::todos::an_unrecognised_status_shows_as_outstanding`
 `verified-by: bravebot_agent::tools::tests::todos::a_task_with_no_status_or_one_that_is_not_a_string_shows_as_outstanding`
 
@@ -52,7 +52,7 @@ achieved, and leaving it unstruck would leave it reading as work still to come.
 `verified-by: bravebot_core::todo::a_cancelled_task_is_struck_through_with_its_own_marker`
 `verified-by: bravebot_core::todo::a_cancelled_task_is_not_counted_as_done`
 `verified-by: bravebot_agent::tools::tests::todos::a_cancelled_task_is_counted_apart_from_the_finished_ones`
-`verified-by: bravebot_tui::render::a_cancelled_task_is_struck_without_the_finished_colour`
+`verified-by: bravebot_tui::render::tests::a_cancelled_task_is_struck_without_the_finished_colour`
 `verified-by: bravebot_tui::panel::a_cancelled_task_in_the_panel_is_struck_and_marked_apart_from_a_done_one`
 `verified-by: bravebot_ui_bridge::wire::a_cancelled_task_crosses_as_cancelled`
 
@@ -74,6 +74,6 @@ tasks are waiting, as counts only.
 `verified-by: bravebot_core::todo::a_waiting_task_is_open_and_not_struck`
 `verified-by: bravebot_core::todo::the_waiting_marker_differs_from_every_other_marker`
 `verified-by: bravebot_core::todo::a_waiting_task_is_counted_apart_from_done_and_cancelled`
-`verified-by: bravebot_agent::tools::the_todo_schema_offers_waiting_and_says_what_it_means`
+`verified-by: bravebot_agent::tools::tests::todos::the_todo_schema_offers_waiting_and_says_what_it_means`
 `verified-by: bravebot_agent::tools::tests::todos::an_accepted_list_carries_the_count_of_its_waiting_tasks_at_its_own_label`
 `verified-by: bravebot_ui_bridge::wire::a_waiting_task_crosses_as_waiting`

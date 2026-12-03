@@ -43,6 +43,11 @@ bot's own conversation shows a **Replied to** card that opens it. The card is dr
 longer loads, the bot runs nothing and says which definition it could not find. Editing the file by
 hand is how you narrow the bot's tools.
 
+The desktop's `@` list also shows, under Agents, every definition the chat can use whose name is
+lowercase letters, digits and single hyphens, each with its description. Picking one addresses that
+one message to it, as `/agent <name> <task>` does in the terminal. The next message goes to the
+chat's planner again.
+
 The bot's details panel has a **Servers** choice for which of your [MCP servers](mcp-servers.md) the
 bot may use. **Every connected server** removes the `mcpServers` line from the definition. **Only
 these** writes a line naming the servers you tick, and a line with none ticked selects none. It
@@ -117,6 +122,13 @@ Keys other than these are ignored rather than refused, so a definition written f
 loads here too. That includes another agent's bound, `maxTurns` or `steps`: a definition ported
 with one runs at its kind's own limit until you add a `rounds` line.
 
+Ignored is not silent. `bravebot doctor` names, one line per definition, each key a definition declares
+that bravebot does not read. A definition that declares `disallowedTools` or `permissionMode` (in any
+spelling that differs only in case, hyphens and underscores) is also named in the session, because
+another agent reads those as restrictions and bravebot does not: its delegate is not restricted by
+them. The notice names the key and never its value. Use a `tools` line to name the tools the delegate
+may call, and its `kind` decides whether it may run programs or write files.
+
 **`model` chooses what the delegate runs on.** A tier alias (`haiku`, `sonnet`, `opus`) or an
 explicit model identifier resolves through configuration the way any named model does. This lets a
 high-volume delegate like a build checker run on a cheap model rather than spending the turn's model
@@ -151,7 +163,11 @@ delegating saves the agent context, never an approval.
 tool the kind does not reach is one the delegate is started without. There is no spelling of it
 that adds a capability, including `*`, which is read as a tool name matching nothing rather than as
 "all of them". That is the deliberate difference from tools where the same key *is* the permission
-list: a file in a repository you cloned cannot hand an agent a shell it was never granted.
+list: a file in a repository you cloned cannot hand an agent a shell it was never granted. A call the
+delegate makes to a tool the line leaves out is refused with
+`error: the <kind> delegate may not call <name>; it can call the other tools it was given.` and runs
+nothing, including a tool that shares what it reaches with one the line names, such as `list_files`
+beside `read_file`. A server's tools are not held to the line.
 
 **`spawns` chooses which delegates this one may start.** Name definitions or kinds on one line or
 as a list: a coordinator written `spawns: reader, checker` is offered those two by `spawn_agent`, is
@@ -200,7 +216,11 @@ for. A name no skill goes by picks nothing, and the turn says so:
 ~/.bravebot/agents/rule-reviewer.md names a skill this session did not find, so its delegate is offered without it: rule-reveiw
 ```
 
-**A report comes with what the delegate actually did.** When a delegate finishes, stops or fails, the planner and you are told how many commands it ran and how many writes it made, counted by this program and not taken from the report. So a report that says the tests pass, from a delegate that ran nothing, reads as "it ran 0 commands". The count names no file, and says "in its own checkout" where the delegate worked in one.
+## Reports, rounds and budget
+
+**A report comes with what the delegate actually did.** When a delegate finishes, stops or fails, the planner and you are told how many commands it ran and how many writes it made in the project, and how many it made in the session directory where it made any, counted by this program and not taken from the report. So a report that says the tests pass, from a delegate that ran nothing, reads as "it ran 0 commands". The count names no file, and says "in its own checkout" in place of "in the project" where the delegate worked in one. The session directory figure counts the delegate's file, download and picture writes there and not what a program it ran wrote there.
+
+**A report comes with how long the delegate ran.** The same notice says how long the delegate ran and how long the turn has run since your prompt, each in whole minutes, rounded down, with `under a minute` for less than one. A delegate that stopped or failed has them too. One whose thread was lost has no duration of its own, so only the turn's figure is said. The planner uses them to estimate how long more delegates will take. They are not a time of day, and the planner has no clock. The rounds a delegate made and the cause it ended for stay in the trail and are not told to the planner. `/status` shows the part of the session's time that nothing else accounts for as a share of the whole, which is where a long delegate run that made no model request shows up.
 
 **`rounds` sets how long the delegate may work.** Nobody is watching a delegate, so each kind stops
 one after a set number of rounds and makes it answer with what it has: 60 for a `reader`, 80 for a
@@ -282,7 +302,9 @@ memory, and the turn says so:
 
 A definition keeping a memory needs a name of lowercase letters and digits in runs joined by single
 hyphens, at most 64 characters, since the file is named after it. A session in your home directory
-keeps none, because the file would be inside `~/.bravebot`.
+keeps none, because the file would be inside `~/.bravebot`. The session says so once for all of
+them, with the count and the cause, and tells you to start bravebot in a project directory to give
+them a memory. In the terminal client, `/memory` names them.
 
 **A memory is read on the [trust map](../security/trust.md)'s terms.** In a directory you did not
 vouch for, the run is told its memory is withheld, and reading it is a quarantined read like any

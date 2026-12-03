@@ -46,3 +46,33 @@ survivor: Of two decisions of equal strength the other one is returned, and deci
 in: crates/core/src/trust.rs::weaker
 was: let b_grants_less = strength(b) < strength(a);
 now: let b_grants_less = strength(b) <= strength(a);
+
+survivor: Dividing delta down one round sooner still keeps the bias below 288 and nothing wraps, which is all the contract states. Which bias RFC 3492 gives is pinned by a_delta_of_exactly_455_is_not_divided_down and the known encodings.
+in: crates/core/src/punycode.rs::adapt
+was: while delta > ((BASE - T_MIN) * T_MAX) / 2 {
+now: while delta >= ((BASE - T_MIN) * T_MAX) / 2 {
+
+survivor: A text exactly HEAD characters long gives HEAD either way, so the window is the same.
+in: crates/core/src/excerpt.rs::window
+was: let end = if len < HEAD { len } else { HEAD };
+now: let end = if len <= HEAD { len } else { HEAD };
+
+survivor: A position exactly at the end is kept as the end either way, so the window is the same.
+in: crates/core/src/excerpt.rs::window
+was: let at = if at < len { at } else { len };
+now: let at = if at <= len { at } else { len };
+
+survivor: A position exactly BEFORE characters in starts the window at 0 either way, since at - BEFORE is 0 there.
+in: crates/core/src/excerpt.rs::window
+was: let start = if at > BEFORE { at - BEFORE } else { 0 };
+now: let start = if at >= BEFORE { at - BEFORE } else { 0 };
+
+survivor: A position exactly AFTER characters from the end ends the window at len either way, since at + AFTER is len there.
+in: crates/core/src/excerpt.rs::window
+was: let end = if len - at > AFTER { at + AFTER } else { len };
+now: let end = if len - at >= AFTER { at + AFTER } else { len };
+
+survivor: Counts that add up to exactly the largest number are answered with it from the saturating branch instead of the sum, and both are that number.
+in: crates/core/src/counts.rs::saturating_token_sum
+was: if a > u64::MAX - b {
+now: if a >= u64::MAX - b {

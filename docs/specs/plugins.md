@@ -15,13 +15,15 @@ governs:
   - crates/tui/src/plugin_command.rs
   - crates/tui/src/confirm/plugin.rs
   - crates/tui/src/confirm/hook.rs
+  - crates/ui-bridge/src/plugins.rs
+  - crates/ui-bridge/src/plugins/listing.rs
 documented-by:
   - docs/website/docs/customize/plugins.md
 ---
 
 ## Scope
 
-One person-run command that installs a bundle of skills, delegate definitions, hooks and MCP server
+One person-run action that installs a bundle of skills, delegate definitions, hooks and MCP server
 declarations from one source, what the person is shown before it does, where each part lands, what a
 plugin can never carry, and how an installed plugin is updated, turned off and removed.
 
@@ -29,14 +31,17 @@ What is built is the install of a plugin from a local path or from a git URL and
 `/plugin add`, and `/plugin update`, `/plugin list`, `/plugin remove`, `/plugin enable` and
 `/plugin disable`, for the skills, definitions, hooks and servers a plugin carries, with the hook
 question and the server question of [PLUGIN-7](#PLUGIN-7) and `${PLUGIN_ROOT}`
-([PLUGIN-13](#PLUGIN-13)). A clause only partly built has a **Not built** paragraph naming what is
+([PLUGIN-13](#PLUGIN-13)). The desktop interface offers the same six actions on its Plugins settings
+page, through the `plugins.*` methods of the UI bridge, which run the same shared install and update
+and put the same questions. A clause only partly built has a **Not built** paragraph naming what is
 missing. The specs this one changes are named in
 [What this changes elsewhere](#what-this-changes-elsewhere). The skills, definitions, instructions,
 trust-map, hooks and MCP servers specs were edited when the work they describe landed, and the
 programs and import specs are not edited until theirs does.
 
 A **plugin** is a directory with a `plugin.toml` at its root. A **source** is a git URL or a local path
-that holds one. The **install** is `/plugin add`, which a person types. There is no marketplace, no
+that holds one. The **install** is `/plugin add`, which a person types, or the install form of the
+desktop Plugins settings page, which a person fills in. There is no marketplace, no
 catalog and no index of plugins: a person names the source.
 
 Where a skill, a definition, a hook or a server is read from, and what each is trusted for, is
@@ -56,24 +61,32 @@ server. Each is trusted on its own terms. Nothing names a bundle, a version or a
 ## Clauses
 
 <a id="PLUGIN-1"></a>
-### PLUGIN-1: a plugin is installed only by a command a person types
+### PLUGIN-1: a plugin is installed only by a person's own action
 
-`/plugin add <source>` is the only way a plugin is installed. `/plugin update`, `/plugin remove`,
-`/plugin enable`, `/plugin disable` and `/plugin list` are the others. No tool the planner calls
-installs, updates, removes, enables or disables one, no checkout file requests one, and a line
-arriving through a quarantined source (a pasted block, a fetched page, a file in a workspace) is not
-the typed command even where it reads as one.
+`/plugin add <source>` typed at a terminal and the install form of the desktop Plugins settings page
+are the only ways a plugin is installed. `/plugin update`, `/plugin remove`, `/plugin enable`,
+`/plugin disable` and `/plugin list`, and the matching controls on that page, are the others. No tool
+the planner calls installs, updates, removes, enables or disables one, no checkout file requests one,
+and a line arriving through a quarantined source (a pasted block, a fetched page, a file in a
+workspace) is not the typed command even where it reads as one.
+
+The desktop page takes a source only from the field a person types into or from the folder picker
+the main process opens, and nothing in a transcript or a link calls it. The bridge refuses every
+`plugins.*` method to a client of the local host, so only the desktop window reaches them. A
+relative path has no workspace on the desktop and is refused.
 
 **Why.** An install puts programs and instructions into the directory every later session trusts by
 provenance. Whether that happens is a decision about where bytes land and what runs afterwards, and
 only a person's own keystrokes are a source for it that no content can author.
 
-`verified-by: bravebot_agent::tools::no_tool_offered_installs_or_changes_a_plugin`
-`verified-by: bravebot_tui::app::the_plugin_command_carries_its_words_unparsed`
-`verified-by: bravebot_tui::app::a_pasted_plugin_line_is_text_in_the_box_and_not_the_command`
+`verified-by: bravebot_agent::tools::tests::the_tool_table::no_tool_offered_installs_or_changes_a_plugin`
+`verified-by: bravebot_tui::app::tests::commands_words::the_plugin_command_carries_its_words_unparsed`
+`verified-by: bravebot_tui::app::tests::remainder::a_pasted_plugin_line_is_text_in_the_box_and_not_the_command`
 `verified-by: bravebot_cli::running::a_one_shot_task_opening_with_slash_plugin_add_installs_nothing`
 `verified-by: bravebot_cli::running::a_one_shot_task_opening_with_slash_plugin_update_changes_nothing`
 `verified-by: bravebot_tui::plugin_command::the_words_after_the_command_read_as_the_six_forms_and_nothing_else`
+`verified-by: bravebot_ui_bridge::host_allowlist::every_plugin_method_is_denied_to_a_client_of_the_host`
+`verified-by: bravebot_ui_bridge::plugins::a_relative_path_is_refused`
 
 <a id="PLUGIN-2"></a>
 ### PLUGIN-2: `plugin.toml` names its parts, and a part it does not name is not installed
@@ -152,6 +165,19 @@ declined. The tree is copied from it to a `.plugin-staging-*` directory in `~/.b
 listing is built, so what is listed and installed is the copy. A local path is copied to the same
 kind of directory without a clone.
 
+The copy does not follow a link that is put in place of an entry after the entry was read. Where the
+platform has `openat`, the source directory is opened without following a link, and each entry is
+opened relative to the descriptor of the directory that holds it, again without following a link.
+The type of an entry is the type of the opened descriptor, so a regular file is copied, a directory is
+descended into, and anything else (a link, a FIFO, a device, a socket, or an entry that changed kind
+after it was listed) is not copied, is not read, and is listed in `Staged::skipped`. Each directory and
+file of the copy is created new inside a directory the copy made, so a link planted in the staging
+directory is not followed either. The manifest, the link check and the part check are made again on the
+copy, and the listing, the hooks and servers lists and the digest are built from that read. A manifest
+rewritten after the first read therefore does not make the listing name parts the copy does not hold.
+Where the platform has no `openat` the tree is copied by path, and a link swapped in after its entry
+was read is followed.
+
 The staged bytes are untrusted content. Nothing in them is read by the driver or the planner before the
 person has seen what [PLUGIN-4](#PLUGIN-4) lists, and the listing is built by a reader that parses the
 manifest and the parts as data. No part of the staged tree is executed, loaded or followed to decide what
@@ -184,6 +210,10 @@ for the person.
 `verified-by: bravebot_agent::plugin_git::safety_tests::planted_source_tests::git_is_never_run_inside_the_tree_and_the_tree_holds_no_git_directory`
 `verified-by: bravebot_agent::plugin_git::safety_tests::planted_source_tests::nothing_in_the_cloned_tree_runs_before_the_listing_and_a_link_is_not_copied`
 `verified-by: bravebot_agent::plugin_git::safety_tests::planted_source_tests::a_cloned_link_in_a_part_leaving_the_plugin_is_refused_and_leaves_nothing`
+`verified-by: bravebot_agent::plugins::a_file_swapped_for_a_link_after_it_is_read_is_not_copied_through_the_link`
+`verified-by: bravebot_agent::plugins::a_directory_swapped_for_a_link_after_it_is_read_is_not_copied_through_the_link`
+`verified-by: bravebot_agent::plugins::a_file_swapped_for_a_fifo_after_it_is_read_is_skipped_and_not_waited_on`
+`verified-by: bravebot_agent::plugins::a_manifest_rewritten_after_it_is_read_is_listed_from_the_copy`
 `verified-by: bravebot_agent::plugin_git::safety_tests::environment_tests::variables_that_select_code_set_in_the_persons_environment_do_not_reach_the_clone`
 `verified-by: bravebot_agent::plugin_git::safety_tests::environment_tests::a_template_directory_in_the_persons_environment_is_not_used_by_the_clone`
 `verified-by: bravebot_tui::plugin_command::a_git_url_is_put_in_the_fetch_prompt_with_its_host_apart_and_a_no_ends_it`
@@ -208,6 +238,12 @@ The answer is yes or no. A yes installs every part, and the prompt says plainly 
 a hook is not made to run and a server is not made reachable by it, which each reach through their own
 first-use question ([PLUGIN-7](#PLUGIN-7)). No mode answers this prompt and no allow rule does. Where
 nobody can be asked, such as a one-shot run, nothing is installed.
+
+The desktop Plugins page puts the same listing, built by the bridge from the same staged plugin, in a
+sheet with the plugin's text inside the untrusted margin. Only its explicit yes installs. Esc, closing
+the sheet, leaving the page, a reply to another question, a cancel and a window that has gone are
+each a no, and with no window attached there is nobody to ask. Yes is enabled only once every row has
+been on screen.
 
 The hook rows give the moment, the tool a `tool-finished` entry names, the file a `file-changed` entry
 watches, the timeout, and each word of the argv on a row of its own with `${PLUGIN_ROOT}` already
@@ -246,6 +282,20 @@ source, and a local path has none.
 `verified-by: bravebot_agent::plugins::where_nobody_can_be_asked_nothing_is_installed`
 `verified-by: bravebot_agent::plugins::only_a_yes_installs_and_the_question_is_put_once`
 `verified-by: bravebot_agent::plugin_sources::a_staged_plugin_is_marked_with_the_sources_that_shadow_its_names`
+`verified-by: bravebot_ui_bridge::plugins::listing::every_part_and_every_argv_word_is_listed_expanded`
+`verified-by: bravebot_ui_bridge::plugins::listing::a_joined_alias_that_is_too_long_reads_as_never_started`
+`verified-by: bravebot_ui_bridge::plugins::listing::an_unreadable_hooks_file_is_a_fault_and_not_empty`
+`verified-by: bravebot_ui_bridge::plugins::listing::a_shadowed_skill_carries_shadowed_by`
+`verified-by: bravebot_ui_bridge::plugins::a_local_add_asks_once_and_only_a_yes_installs`
+`verified-by: bravebot_ui_bridge::plugins::a_git_url_asks_about_the_host_first_and_a_no_fetches_nothing`
+`verified-by: bravebot_ui_bridge::plugins::an_archive_url_is_refused_without_a_question`
+`verified-by: bravebot_ui_bridge::plugins::a_cancel_or_a_closed_window_installs_nothing`
+`verified-by: bravebot_ui_bridge::plugins::only_a_yes_to_the_question_put_is_a_yes`
+`verified-by: bravebot_ui_bridge::plugins::a_reply_sent_before_the_question_is_not_its_answer`
+`verified-by: bravebot_ui_bridge::plugins::a_dropped_channel_is_a_no`
+`verified-by: bravebot_ui_bridge::plugins::a_quiet_window_is_nobody_and_a_question_open_when_it_goes_is_a_no`
+`verified-by: bravebot_ui_bridge::plugins::with_no_window_an_add_is_nobody_to_ask_and_writes_nothing`
+`verified-by: by-construction (ui/scripts/drive-plugins.mjs drives the desktop app against a scratch home: it installs a local plugin from the Plugins settings page, checks that the sheet shows the plugin's text inside the untrusted margin, declines and finds nothing written, then accepts, updates and removes it; it runs as pnpm run drive:plugins)`
 
 <a id="PLUGIN-5"></a>
 ### PLUGIN-5: a plugin installs at user scope, into one directory the person's own, and a workspace plugin is inert
@@ -323,7 +373,11 @@ the request for its servers, so no `mcp.request` is written.
 
 A hook from a plugin fires only after the person has answered a question naming its moment and its
 argv as [PLUGIN-13](#PLUGIN-13) expands it. The question is asked at the first moment the hook would
-fire, in a session a person is watching, and at most once in a session. A yes is recorded in
+fire, in a session a person is watching, and at most once in a session. The question draws the
+plugin's name and each word of the argv behind the margin, writes out each character that draws as
+nothing as `‹U+XXXX›`, and says in a sentence above the rows how many it wrote out and that the hook
+starts with them as they are ([PROMPT-13](prompting.md#PROMPT-13)). The digest and the program that
+runs are over the words as the plugin wrote them. A yes is recorded in
 `~/.bravebot/hooks-approved` as a digest of the plugin's name, the hook's moment, its expanded argv and
 the plugin's tree digest. A no records nothing, the hook does not fire, and the question is asked again
 in a later session. Where nobody can be asked, the hook does not fire. No permission mode, bypassing
@@ -338,7 +392,14 @@ Every hook of a plugin, and every server, is a question again after an update th
 whether or not its own declaration changed, because the digest of a hook's approval and of a server's
 approval each include the digest of the plugin's tree ([PLUGIN-9](#PLUGIN-9)). The recorded digest is
 replaced by the update, so the directory matches its record afterwards and the hook and the server are
-not stopped as changed.
+not stopped as changed. A hook is stopped, with no question and no notice, where the digest in the record
+is not the one it was read at, so a hook read before an update, or before a remove and an add of the
+same name, does not run on a yes given for the earlier files. A `file-changed` entry in that state is
+read again from the plugin's current files at the next change of its watched file, and is asked about as
+the first time, whether the plugin was updated by a `/plugin` command in the session, in another
+terminal or on the desktop Plugins page. The hooks of the other moments are read at the start of each
+turn, so they are asked about at the next turn. A `session-ended` hook is read when the session begins
+and never asked, so it stays stopped until the next session ([HOOK-11](hooks.md#HOOK-11)).
 
 **Why.** The install is one yes to a list. Running a program the first time is a decision about that
 program, and it is asked about where it runs, in a session the person is watching. A hook is usually an
@@ -351,6 +412,16 @@ the script changed.
 `verified-by: bravebot_agent::plugin_hooks::where_nobody_can_be_asked_no_plugin_hook_fires`
 `verified-by: bravebot_agent::plugin_hooks::a_script_edited_after_a_yes_stops_the_hook_and_names_the_plugin_once`
 `verified-by: bravebot_agent::plugin_hooks::a_tree_that_differs_is_not_asked_about`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_yes_in_the_window_runs_the_hook_and_saves_one_line_a_later_session_finds`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_no_in_the_window_runs_nothing_and_is_asked_again_in_a_new_session`
+`verified-by: bravebot_ui_bridge::plugin_hooks::a_changed_plugin_file_gives_the_window_one_notice_and_no_question`
+`verified-by: bravebot_ui_bridge::plugin_hooks::an_editor_over_acp_runs_no_plugin_hook_even_with_a_saved_yes`
+`verified-by: bravebot_ui_bridge::plugin_hooks::the_local_host_runs_no_plugin_hook_even_with_a_saved_yes`
+`verified-by: bravebot_approval::lib::the_hook_question_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_cli::plain::a_plugin_hook_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_tui::confirm::hook::the_question_writes_out_characters_that_draw_as_nothing_and_counts_them`
+`verified-by: bravebot_tui::confirm::hook::both_front_ends_give_the_same_words_and_the_same_count`
+`verified-by: bravebot_agent::plugin_hooks::the_approval_and_the_program_keep_the_words_the_plugin_wrote`
 `verified-by: bravebot_agent::permission_mode::no_mode_answers_the_question_about_a_plugins_hook`
 `verified-by: bravebot_tui::confirm::hook::a_yes_that_will_not_be_written_says_so`
 `verified-by: bravebot_agent::plugins::an_install_records_no_answer_for_a_hook_or_a_server`
@@ -360,6 +431,12 @@ the script changed.
 `verified-by: bravebot_agent::servers::plugin_tests::a_plugin_whose_files_changed_starts_no_server_before_or_after_its_question`
 `verified-by: bravebot_agent::mcp::a_plugins_server_is_stopped_by_a_changed_tree_and_the_plugin_is_named_once`
 `verified-by: bravebot_agent::plugin_hooks::after_an_update_every_hook_of_the_plugin_is_asked_about_again`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_an_update_asks_again_at_the_next_change`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_a_remove_and_an_add_asks_again_at_the_next_change`
+`verified-by: bravebot_agent::plugin_hooks::a_no_after_an_update_runs_nothing_and_is_asked_once`
+`verified-by: bravebot_agent::plugin_hooks::a_yes_given_before_an_update_does_not_carry_over_to_the_updated_plugin`
+`verified-by: bravebot_agent::plugin_hooks::an_update_that_removes_the_file_changed_entry_leaves_nothing_to_ask_run_or_watch`
+`verified-by: bravebot_agent::plugin_hooks::a_hook_read_before_an_update_is_stopped_with_no_notice`
 `verified-by: bravebot_agent::servers::plugin_tests::a_server_of_an_updated_plugin_is_asked_about_again_though_its_declaration_is_the_same`
 `verified-by: bravebot_agent::plugins::a_yes_replaces_the_plugin_keeps_it_disabled_and_withdraws_only_its_own_answers`
 
@@ -400,8 +477,16 @@ the plugin's hooks in `hooks-approved` and `plugin` lines in `mcp-approved` are 
 directory is replaced, as `remove` does, so a withdrawal that cannot be written stops the update with the
 old plugin in place. All of them are withdrawn and not only those of changed parts, because the digest of
 each approval includes the plugin's tree ([PLUGIN-7](#PLUGIN-7)), so every hook and every server asks
-again. The directory is replaced through `.<name>.updating` and `.<name>.previous` and the record
+again. The answers the live session holds about the plugin's hooks, a yes and a no, are dropped too
+where the interface keeps them, after an add, an update that replaced the plugin, a remove, an
+enable and a disable. In the
+full-screen interface a `/plugin` command also rebuilds the session's watcher of `file-changed` entries
+at once. An update made by another means is found at the next change of a watched file, which reads the
+plugin's entries again and asks about them as the first time ([HOOK-11](hooks.md#HOOK-11)). The
+directory is replaced through `.<name>.updating` and `.<name>.previous` and the record
 through a temporary file and a rename, and a failure after the swap puts the old directory back. The
+record's temporary file is created exclusively under a name that cannot be guessed, so a link planted
+at a name a process could guess is not written through ([STATE-1](state-directory.md#STATE-1)). The
 record keeps whether the plugin is enabled and takes the new version, source, commit and digest. A
 plugin whose directory no longer matches its record is still updated, since the record is the baseline.
 No plugin updates on its own and no session start checks for one or makes a request for one.
@@ -412,6 +497,10 @@ hooks and servers: the lines of `hooks-approved` that name the plugin and the `p
 plugin still installed. Installing the same files again is asked about again. `/plugin list` prints each
 installed plugin's name, version, source, resolved commit, recorded digest and whether it is enabled,
 reads nothing but that record and starts no program.
+
+The desktop Plugins page lists the same fields from the same records, and its Update and Remove
+buttons run the same update and remove. An update from the page puts the host question and the
+difference in the window, and the answers count as they do for the typed command.
 
 **Why.** An update that applied itself would be a fetch nobody asked for followed by changed programs
 nobody saw.
@@ -436,6 +525,9 @@ nobody saw.
 `verified-by: bravebot_agent::plugins::an_update_that_cannot_be_completed_leaves_the_old_plugin_working`
 `verified-by: bravebot_agent::plugins::an_update_after_a_crash_between_its_renames_puts_the_old_copy_back_first`
 `verified-by: bravebot_agent::plugins::a_staged_tree_that_cannot_be_renamed_is_copied_into_place`
+`verified-by: bravebot_agent::plugins::a_record_is_not_written_through_a_link_planted_at_its_old_temporary_name`
+`verified-by: bravebot_config::hooks_approved::a_withdrawal_writes_through_no_link_planted_at_the_old_temporary_name`
+`verified-by: bravebot_config::mcp::a_plugins_withdrawal_writes_through_no_link_at_the_old_temporary_name`
 `verified-by: bravebot_agent::plugins::a_git_record_whose_url_no_longer_reads_as_a_git_source_is_unreadable`
 `verified-by: bravebot_agent::plugins::the_files_that_differ_list_removed_files_and_directories_as_well_as_added_ones`
 `verified-by: bravebot_agent::plugins::names_that_differ_only_in_invalid_bytes_stay_two_paths_in_the_file_map`
@@ -444,12 +536,32 @@ nobody saw.
 `verified-by: bravebot_tui::plugin_command::an_update_into_a_name_another_plugin_offers_is_said_naming_both_and_asks_nothing`
 `verified-by: bravebot_tui::confirm::plugin::update::the_prompt_shows_each_part_added_removed_and_changed_with_both_commits`
 `verified-by: bravebot_tui::confirm::plugin::update::the_difference_leaves_out_what_is_equal_and_pairs_a_change`
+`verified-by: bravebot_agent::plugin_hooks::forgetting_a_plugin_drops_only_its_answers`
+`verified-by: bravebot_agent::plugin_hooks::an_add_drops_the_plugins_answers_and_no_others`
+`verified-by: bravebot_agent::plugin_hooks::an_update_that_replaced_the_plugin_drops_its_answers`
+`verified-by: bravebot_agent::plugin_hooks::an_update_that_changed_nothing_keeps_the_answers`
+`verified-by: bravebot_agent::plugin_hooks::a_remove_drops_the_plugins_answers_and_no_others`
+`verified-by: bravebot_ui_bridge::plugins::the_pages_add_and_a_replacing_update_drop_the_answers_and_an_unchanged_update_keeps_them`
+`verified-by: bravebot_ui_bridge::plugins::the_pages_remove_enable_and_disable_drop_every_open_sessions_answers`
+`verified-by: bravebot_ui_bridge::plugin_answers_tests::the_plugins_page_drops_every_open_sessions_answers_on_a_remove_an_enable_and_a_disable`
+`verified-by: bravebot_tui::plugin_watch_tests::add_drops_the_answers_about_the_plugin`
+`verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_answers_about_the_plugin`
+`verified-by: bravebot_tui::plugin_watch_tests::remove_drops_the_answers_about_the_plugin`
+`verified-by: bravebot_tui::plugin_watch_tests::a_command_that_changed_nothing_leaves_the_watcher_and_the_answers`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_an_update_asks_again_at_the_next_change`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_kept_across_a_remove_and_an_add_asks_again_at_the_next_change`
 `verified-by: bravebot_tui::confirm::plugin::update::a_side_that_could_not_be_read_is_said_and_not_shown_as_empty`
 `verified-by: bravebot_tui::confirm::plugin::update::text_of_the_difference_is_drawn_behind_the_margin_and_written_out`
 `verified-by: bravebot_tui::confirm::plugin::update::a_long_description_is_cut_and_a_yes_waits_for_it_and_argv_rows_are_never_cut`
 `verified-by: bravebot_tui::confirm::plugin::update::only_a_y_updates_and_not_before_every_row_has_been_drawn`
 `verified-by: bravebot_cli::running::starting_a_session_makes_no_request_for_an_installed_git_source_plugin`
 `verified-by: bravebot_cli::running::a_one_shot_task_opening_with_slash_plugin_update_changes_nothing`
+`verified-by: bravebot_ui_bridge::plugins::the_list_is_what_each_record_says_and_only_git_has_a_commit`
+`verified-by: bravebot_ui_bridge::plugins::nothing_installed_is_an_empty_list`
+`verified-by: bravebot_ui_bridge::plugins::removing_deletes_the_directory_and_the_record`
+`verified-by: bravebot_ui_bridge::plugins::a_bad_or_missing_name_is_refused_in_a_sentence`
+`verified-by: bravebot_ui_bridge::plugins::an_update_asks_only_when_the_source_changed_and_only_a_yes_replaces`
+`verified-by: bravebot_ui_bridge::plugins::listing::the_update_view_pairs_a_change_and_reports_an_unreadable_before`
 
 <a id="PLUGIN-10"></a>
 ### PLUGIN-10: a plugin's text reaches a turn only as the part it is
@@ -470,10 +582,18 @@ would be a second way for the plugin to speak that no prompt showed.
 
 `/plugin disable <name>` sets the plugin's recorded state to disabled. A disabled plugin offers no
 skill, no definition, no hook and no server, and its directory, its record and every answer recorded
-for its hooks and servers stay as they were. `/plugin enable <name>` sets the state back and asks
-nothing new: a part whose digest equals the one answered for is as approved as before, and any other
-part asks as [PLUGIN-7](#PLUGIN-7) says. Both commands are typed ([PLUGIN-1](#PLUGIN-1)). A newly
-installed plugin is enabled.
+for its hooks and servers stay as they were. `/plugin enable <name>` sets the state back. A part
+whose digest equals the one answered for and recorded is as approved as before, and any other part
+asks as [PLUGIN-7](#PLUGIN-7) says. Each is a person's own action ([PLUGIN-1](#PLUGIN-1)): the
+typed command, or the switch on the desktop Plugins page, which asks nothing either. A newly
+installed plugin is enabled. The full-screen interface drops the answers its session gave about the
+plugin's hooks after either command, and the Plugins page does the same for every session open in
+its window, so a hook whose yes was held by the session alone (an incognito session records none)
+and a hook the session answered no are asked about again once the plugin is enabled. Both decide it
+in one place, `Answers::after_plugin_change` in the agent: an add, an update that replaced the
+plugin, a remove, an enable and a disable drop the answers about the plugin, and an update that
+found nothing to replace keeps them. An enable and a disable drop nothing from the watcher: the
+`file-changed` entries of a plugin that is disabled stay silent and are not read again.
 
 **Why.** A person who wants a plugin out of the way for a while should not have to remove it and answer
 every question again.
@@ -481,11 +601,15 @@ every question again.
 `verified-by: bravebot_agent::plugins::disable_then_enable_rewrites_only_the_recorded_state`
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_disabled_after_a_yes_fires_nothing_and_keeps_its_answer`
 `verified-by: bravebot_agent::plugin_hooks::enabling_an_unchanged_plugin_asks_nothing_and_a_changed_one_does_not_fire`
+`verified-by: bravebot_agent::plugin_hooks::a_plugin_disabled_after_the_watcher_began_stays_silent_and_is_not_read_again`
 `verified-by: bravebot_agent::plugin_hooks::a_disabled_plugin_carries_no_hook`
 `verified-by: bravebot_agent::servers::plugin_tests::a_disabled_plugin_starts_no_server_and_its_answers_stay`
 `verified-by: bravebot_agent::plugins::a_disabled_plugin_is_listed_and_offers_nothing_until_enabled`
 `verified-by: bravebot_agent::plugin_sources::an_enabled_plugin_offers_its_skill_and_definition_and_a_disabled_one_offers_nothing`
 `verified-by: bravebot_tui::plugin_command::remove_enable_and_disable_act_without_a_question_and_miss_in_words`
+`verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_drop_the_answers_the_session_gave`
+`verified-by: bravebot_agent::plugin_hooks::an_enable_and_a_disable_drop_the_plugins_answers_and_no_others`
+`verified-by: bravebot_ui_bridge::plugins::disabling_then_enabling_flips_only_enabled`
 
 <a id="PLUGIN-12"></a>
 ### PLUGIN-12: a plugin's skills and definitions rank last, and two plugins never offer the same name
@@ -507,7 +631,7 @@ were installed in.
 `verified-by: bravebot_tui::plugin_command::a_plugin_skill_named_like_a_home_skill_is_marked_and_the_home_one_is_offered`
 `verified-by: bravebot_agent::plugin_sources::a_plugin_skill_is_held_and_listed_as_a_home_skill_is`
 `verified-by: bravebot_agent::plugin_sources::a_plugin_definition_is_listed_as_a_home_definition_is`
-`verified-by: bravebot_tui::render::a_plugin_skill_row_says_it_came_from_a_plugin`
+`verified-by: bravebot_tui::render::tests::a_plugin_skill_row_says_it_came_from_a_plugin`
 
 <a id="PLUGIN-13"></a>
 ### PLUGIN-13: a part may name its own directory with one variable
@@ -579,6 +703,8 @@ work lands, in the same commit as the code.
 
 ## Known costs
 
+- The desktop Plugins page has no open session, so it checks shadowing against the home sources
+  alone. A project skill that would shadow a plugin skill is not marked there, and the sheet says so.
 - A person installing a plugin sees a long listing. The listing is the protection, and a short one would
   be the plugin's own summary.
 - A plugin cannot ship a permission rule, so the readme of a plugin that wants a command allowed has to
@@ -612,9 +738,9 @@ work lands, in the same commit as the code.
   `.<name>.previous`, which the next update puts back before it begins. A failure after the withdrawal
   leaves the old plugin working and asking again for its hooks and servers.
 - A plugin hook that fires only on `session-ended` or `prompt-shown` fires only after an earlier yes,
-  a `file-changed` question waits while the person has a draft, and the desktop interface, an editor
-  over ACP and the local host cannot approve a plugin hook, so none runs there
-  ([HOOK-11](hooks.md#HOOK-11)).
+  a `file-changed` question waits while the person has a draft, and an editor over ACP and the local
+  host cannot approve a plugin hook, so none runs there. A desktop session fires no plugin hook on
+  `file-changed` ([HOOK-11](hooks.md#HOOK-11)).
 - A plugin's server is not moved when its host redirects ([SERVERS-27](mcp-servers.md#SERVERS-27)).
 - `bravebot doctor` says whether OpenShell can start the servers declared for it from `mcp.json` alone,
   so a server a plugin carries that declares the OpenShell backend is not reported there
@@ -629,11 +755,24 @@ work lands, in the same commit as the code.
 - A confined stage may write the system temporary directory ([SANDBOX-30](sandboxing.md#SANDBOX-30)),
   so a stage running at the same time as a clone can write in the clone's directory. The clone's own
   settings that matter for what runs are on its command line, which a file there does not outrank, and
-  the copy that is listed and installed is made after the clone ends. Settings only a file could carry
+  the copy that is listed and installed is made after the clone ends. A writer in that directory while
+  the copy runs (or in a local source directory) cannot make the copy follow a link: each entry is
+  opened without following a link and its type is read from the opened descriptor, so a link or a
+  directory swapped in after its entry was read is skipped and its target is not copied. Where the
+  platform has no `openat` the copy is by path and a swap in that window is followed. The fetch itself
+  is not covered by this. Settings only a file could carry
   (for example `core.sshCommand` in the clone's git directory) are not protected during the fetch. A
   person who needs that closed runs the install with no other stage running. Moving the clone outside
   every directory a stage may write would need a directory under the state directory, which
   [PLUGIN-3](#PLUGIN-3) excludes.
+- Some reads of a plugin are by path. The first `plugin::read`, the link check and the part check
+  of the source run before the copy and race with it, which is why the same three run again on the copy
+  and the listing comes from that second read. The second read, the link check, the digest and the
+  hooks and servers lists read the staged tree by path. That directory is made inside the state
+  directory by this account's own staging and holds no link, so only a writer running as the same
+  account could race those reads. The copy itself is by path on a platform with no `openat`, where a
+  link swapped in after its entry was read is followed. On Windows the copy is by path and no test
+  covers it.
 - An `https` URL is a git source only when its path ends in `.git`, because deciding otherwise would
   take a request before the host question. A host that serves git at another path is reached with an
   `ssh` URL or with `.git` added.

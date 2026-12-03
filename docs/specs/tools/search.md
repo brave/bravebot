@@ -5,6 +5,7 @@ status: normative
 governs:
   - crates/agent/src/glob.rs
   - crates/agent/src/regex.rs
+  - crates/agent/src/tools.rs
   - crates/agent/src/workspace.rs
   - crates/agent/src/workspace/results.rs
   - crates/config/src/settings.rs
@@ -97,6 +98,16 @@ result rather than one per hit, so its hits are not addresses. A call with `read
 reference released in the same result where the mode or a check answers `vet_content`, with the
 label and trail entry a `vet_content` call on it would give ([VET-6](vet-content.md#VET-6)).
 
+A run offered `read_file` and not `vet_content`, which a delegate is, is offered no `read`
+([VET-6](vet-content.md#VET-6)). Its quarantined search result says that read_file of a path it
+gives offers to vouch for a file nobody vouched for and shows what it holds where the offer is
+accepted ([TRUST-8](../trust-map.md#TRUST-8)); a delegate's offer is answered against the mode it
+was lent ([MODE-9](../permission-modes.md#MODE-9)). Where nobody can be asked and the mode does not
+answer the offer ([CLI-1](../cli.md#CLI-1)) the offer is refused and the sentence is left out; an
+unattended run in bypass has the offer answered by its mode and is told the sentence. It names
+read_file and never `vet_content` ([TOOL-6](tool-surface.md#TOOL-6)), and no mode. Without it a
+delegate holds a reference with no move that reads it, and guesses what the file holds.
+
 The label comes from the paths the walk reached, before any file is opened, each asked about under
 every name the file has, as a read of it is ([TRUST-2](../trust-map.md#TRUST-2)). What a file holds does
 not change it: an unvouched file with no matching line, or one that is not valid text, taints the
@@ -111,6 +122,11 @@ known costs, with what an attacker who owns the file gains.
 `verified-by: bravebot_agent::turn::a_search_touching_one_unvouched_file_is_quarantined_whole`
 `verified-by: bravebot_agent::turn::untrusted_search_results_never_reach_the_model`
 `verified-by: bravebot_agent::turn::an_unscreened_unattended_search_or_listing_that_asks_to_read_is_handed_it_in_the_same_result`
+`verified-by: bravebot_agent::turn::sentences::a_search_names_read_file_only_where_it_is_the_one_route_and_can_be_answered`
+`verified-by: bravebot_agent::turn::a_delegate_is_told_read_file_offers_to_vouch_for_a_file_its_walk_found`
+`verified-by: bravebot_agent::turn::a_delegate_whose_offer_to_vouch_nobody_answers_is_not_told_read_file_offers_one`
+`verified-by: bravebot_agent::turn::a_delegate_of_an_attended_run_that_asks_is_told_read_file_offers_to_vouch`
+`verified-by: bravebot_agent::turn::a_delegate_of_an_unattended_run_in_bypass_is_told_read_file_offers_to_vouch`
 
 <a id="SEARCH-3"></a>
 ### SEARCH-3: a truncated search tells the planner it is incomplete
@@ -118,7 +134,8 @@ known costs, with what an attacker who owns the file gains.
 A complete one makes no such claim, so the planner can tell the difference between "nothing more"
 and "nothing more shown".
 
-Every cap counts: one that stopped at the limit on matches, one that stopped before it had opened
+Every cap counts: one that stopped at the limit on matches, one that stopped at the size of the
+result ([SEARCH-14](#SEARCH-14)), one that stopped before it had opened
 every file, and one that ran out of time are equally partial. The last two are the more dangerous,
 because with nothing found there is nothing to look incomplete. The claim reaches the planner
 whether or not it may read the result, since a notice written inside a body the planner is never
@@ -138,6 +155,38 @@ The time cap is the one cap this does not hold for. It stops the search at a mom
 count, so a search it stops may have read more or fewer files on a slower or busier machine, and on
 a second run of the same call. The planner is told the search is incomplete either way.
 
+The clock is not read until a search has tried `MIN_SEARCH_READS` files (1,000), counted in the
+walk's sorted order. Under load every file read is slower, so a clock alone lets the same query
+cover very different numbers of files from run to run. The cap therefore counts work as well as
+seconds: a search covers the first 1,000 files whatever the machine is doing, and the clock bounds
+what comes after. The count is of files tried, from the list of paths the walk made, and what a file
+holds does not move it. A tree of at most that many files is read whole whatever the time cap says.
+The floor is not
+bounded by time, so on a slow disk the first 1,000 files can take longer than `search.maxSeconds`
+before the clock is read; that is a known cost of counting work and not seconds. The floor is not a
+setting and `search.maxSeconds` does not change it ([SEARCH-9](#SEARCH-9)); `search.maxFiles` still
+lowers how many files a search may reach. A listing's walk, `read_git` and a `read_git` status keep
+the clock alone ([LIST-4](list-files.md#LIST-4), [GIT-9](read-git.md#GIT-9)).
+
+**Not taken: a clock that lengthens while other searches run.** It needs a count of searches in
+flight that every delegate's workspace shares. A workspace clone shares its checkout handles through
+`KeptBetweenTurns` and nothing else for searches, so the count would be new shared state, and the
+clock would still be a wall clock: a search that happens to run alone on a slow disk gets no more
+files. A floor in files opened gives the same coverage under load without that state, and it holds
+when the load is not other searches. Measured on a repository of 2,430 readable files with 50 searches
+running in threads of one process, a search took 3.0 to 3.6 seconds against 0.83 seconds alone. About
+2.3 seconds of that was the per-file trust capture waiting for the lock that all searches of one
+session share, and the rest was slower reading and matching on a loaded CPU. Both costs are per file,
+so a count of files tried is unaffected by them. Taking that lock once per search would lower the
+second cost, and it is a change to the trust kernel that this does not need.
+
+The notice a search that ran out of time writes into its body says how many files were opened and
+names `search.maxSeconds` as the setting that sets the time ([SEARCH-9](#SEARCH-9)), as a `read_git`
+status's does ([GIT-9](read-git.md#GIT-9)). It offers a directory or an include glob as a way to give
+the search fewer files, and does not offer it as the whole remedy: the clock is wall time, so a search
+narrowed on a busy machine can run out again. The words are fixed and the only number in them is the
+count of files the workspace opened.
+
 `verified-by: bravebot_agent::turn::a_truncated_search_tells_the_model_it_is_incomplete`
 `verified-by: bravebot_agent::turn::a_complete_search_makes_no_truncation_claim`
 `verified-by: bravebot_agent::turn::a_quarantined_search_still_tells_the_model_it_is_incomplete`
@@ -145,6 +194,9 @@ a second run of the same call. The planner is told the search is incomplete eith
 `verified-by: bravebot_agent::turn::a_quarantined_search_that_ran_out_of_time_still_says_it_is_incomplete`
 `verified-by: bravebot_agent::workspace::a_search_that_could_not_reach_every_file_says_so`
 `verified-by: bravebot_agent::workspace::a_search_that_ran_out_of_time_says_so`
+`verified-by: bravebot_agent::workspace::a_search_tries_a_floor_of_files_before_its_clock_can_stop_it`
+`verified-by: bravebot_agent::workspace::the_built_in_floor_holds_a_small_tree_whole_under_a_spent_clock`
+`verified-by: bravebot_agent::workspace::the_built_in_floor_is_a_thousand_files`
 `verified-by: bravebot_agent::workspace::a_search_that_reached_every_file_makes_no_claim`
 `verified-by: bravebot_agent::workspace::a_capped_search_keeps_the_same_files_every_time`
 `verified-by: bravebot_agent::workspace::a_capped_search_prefers_a_directorys_own_files`
@@ -209,8 +261,8 @@ result decides only whether there was anything to advise about.
 `verified-by: bravebot_agent::workspace::a_rule_covering_nothing_the_include_selected_is_not_blamed_for_an_empty_search`
 `verified-by: bravebot_agent::turn::a_search_a_rule_emptied_names_the_rule_and_not_the_glob`
 `verified-by: bravebot_agent::workspace::an_include_may_use_a_brace_group`
-`verified-by: bravebot_agent::tools::a_glob_leaning_on_missing_syntax_is_named`
-`verified-by: bravebot_agent::tools::a_glob_the_matcher_can_read_is_left_alone`
+`verified-by: bravebot_agent::tools::tests::glob_arguments::a_glob_leaning_on_missing_syntax_is_named`
+`verified-by: bravebot_agent::tools::tests::glob_arguments::a_glob_the_matcher_can_read_is_left_alone`
 `verified-by: bravebot_agent::turn::an_empty_search_says_whether_the_glob_or_the_pattern_is_why`
 
 <a id="SEARCH-6"></a>
@@ -281,7 +333,9 @@ offset returns the matches from there.
 
 Only the match cap can be asked past. A walk that stopped short of the tree or ran out of time
 reached neither the end of the matches nor a count of them, so it offers no later page and asks for
-a narrower search as before.
+a narrower search as before. The floor of files [SEARCH-3](#SEARCH-3) gives a search before its
+clock is read does not change this: a search that the clock stopped after the floor is still a
+search that ran out of time.
 
 An offset past the last match returns nothing and says how many matches there were, so that an
 empty page cannot be read as the pattern having gone from the tree between two calls. A pattern that
@@ -324,7 +378,8 @@ file again is the cost of not keeping one.
 ### SEARCH-9: the caps a search runs under are configurable
 
 `search.maxFiles` and `search.maxSeconds`, in the settings files, name how many files a search may
-walk and how long it may spend opening them. Either may be raised as well as lowered, and a key
+walk and how long it may spend opening them. `search.maxSeconds` also bounds the walk of a listing
+([LIST-4](list-files.md#LIST-4)), which opens no file. Either may be raised as well as lowered, and a key
 nobody set leaves the built-in cap in force. The two are independent, so a file naming one says
 nothing about the other, in any layer.
 
@@ -340,14 +395,19 @@ tells it which kind of tree it is in, which makes this configuration rather than
 better.
 
 Raising a cap does not unbound a search. The walk still stops at `maxFiles`, the reading still
-stops at `maxSeconds`, and the match cap holds regardless of both, so the result is still the
-bounded, deterministic, partial answer the clauses above describe.
+stops at `maxSeconds` once it has tried the floor of files [SEARCH-3](#SEARCH-3) gives, and the
+match cap holds regardless of both, so the result is still the bounded, deterministic, partial
+answer the clauses above describe. `maxSeconds` sets the clock and nothing else: the floor of files
+a search tries before the clock is read is the same whatever it names.
 
-The clock bounds the reading and not the walk, so `maxFiles` is what a very large tree is paid for
-in: a walk of a million paths on a slow filesystem is a slow search rather than a truncated one,
-and it is the number a person chose. That is the right way round, because a walk cut off by a clock
-would keep a different part of the tree on every run, which is what the determinism above rules
-out.
+The clock bounds the reading and not a search's walk, so `maxFiles` is what a very large tree is
+paid for in: a walk of a million paths on a slow filesystem is a slow search rather than a truncated
+one, and it is the number a person chose. That is the right way round, because a walk cut off by a
+clock would keep a different part of the tree on every run, which is what the determinism above
+rules out. A listing's walk is the exception, since it has no reading to bound and no cap on the
+files it meets that a narrow pattern reaches: it stops at the clock, and says so
+([LIST-4](list-files.md#LIST-4)), and the part it kept is the head of the same order on every run.
+The walk of a search and the walk of a repository map stay unclocked.
 
 The caps are handed to the workspace by the caller that read the settings, rather than read by the
 workspace itself. A workspace that consulted them would answer differently on a machine whose owner
@@ -385,19 +445,31 @@ following the separator byte for byte, as `grep -n` and `grep -C` print them. A 
 with one space shows that one space, as `read_file` shows it. Groups of context that are not
 adjacent in the file are divided by a `--` line.
 
+A search whose `directory` named one file ([SEARCH-11](#SEARCH-11)) prints that path once, on a line
+of its own above the rows, and each row is `line:text` or `line-text`, as `grep -n` prints the rows
+of a single file. Which form is used follows from the target the call named, taken from the
+metadata of the resolved path, and never from the rows: a directory in which one file matched is a
+walk and keeps the path on each row.
+
 **Why.** Understanding a hit otherwise costs a second call per hit, a round trip and a read of a
 file the search had open. The match cap cannot bound the lines around matches: two hundred matches
 with ten lines either side is four thousand lines, which the planner pays for in every later round,
 hence a cap that is not the match cap. A cap that bit silently would leave later matches looking as
-though nothing lay near them.
+though nothing lay near them. Repeating one path in front of every row of a one-file result costs
+the same bytes again for each row, in every round that follows: in one recorded session a search of
+a single log put a path of about 160 characters on each of 389 rows, 57% of a 107,650 character
+result.
 
 `verified-by: bravebot_agent::workspace::a_search_with_context_returns_the_lines_around_a_hit`
 `verified-by: bravebot_agent::workspace::context_does_not_count_toward_the_match_cap_or_the_offset`
 `verified-by: bravebot_agent::workspace::a_search_with_more_context_than_the_cap_allows_says_it_is_incomplete`
 `verified-by: bravebot_agent::workspace::a_context_past_the_maximum_is_held_to_it`
+`verified-by: bravebot_agent::workspace::only_a_search_that_named_a_file_is_marked_as_of_one_file`
 `verified-by: bravebot_agent::turn::a_search_with_context_shows_the_lines_around_each_hit`
 `verified-by: bravebot_agent::turn::a_search_result_keeps_a_lines_indentation_as_read_file_shows_it`
 `verified-by: bravebot_agent::turn::a_quarantined_search_cut_short_of_its_context_still_says_it_is_incomplete`
+`verified-by: bravebot_agent::turn::a_search_of_one_named_file_prints_its_path_once`
+`verified-by: bravebot_agent::turn::a_search_of_a_directory_keeps_the_path_on_each_row_even_when_one_file_matched`
 
 <a id="SEARCH-11"></a>
 ### SEARCH-11: `directory` may name one file
@@ -424,6 +496,47 @@ walk from above would skip its directory ([SEARCH-7](#SEARCH-7)), as a directory
 `verified-by: bravebot_agent::turn::a_search_may_name_one_file_as_its_target_through_the_tool`
 `verified-by: bravebot_agent::workspace::a_file_named_outright_is_searched_where_a_walk_from_above_would_skip_its_directory`
 `verified-by: bravebot_agent::workspace::a_file_vouched_under_a_link_spelling_outside_every_opened_directory_keeps_that_trust_in_a_search`
+
+<a id="SEARCH-14"></a>
+### SEARCH-14: a search result is held to a size in characters beside the caps in lines
+
+The lines of one result, matches and context together, come to at most 20,000 characters. Each line
+counts its path, the line number, its separators, its text and the newline after it, and a `--`
+line between groups of context counts as well. In a result of a search that named one file
+([SEARCH-10](#SEARCH-10)) the path is counted once, for the line that names it, and not in front of
+each row, since it is not written there. The first line is always kept, so a search that found
+something does not come back empty because of the size.
+
+The result keeps a prefix of what it would have written, in file and line order. A result that
+reached the size says it did, in the sentence that states the limit, whether or not the planner may
+read the result ([SEARCH-3](#SEARCH-3)), and names `output` `files` or `count`, less `context` or a
+narrower directory as ways to see more.
+
+A match the size dropped is left behind as one past the match cap is ([SEARCH-8](#SEARCH-8)): it
+is not in the count of matches, and the offset the result names asks for it, so a page after it
+returns the dropped match first and no match is skipped or shown twice. A dropped context line is
+not a match and has no offset ([SEARCH-10](#SEARCH-10)); a result that lost only context says it is
+incomplete and offers none. `output` `files` and `count` write no matching line, so the size does
+not apply to them ([SEARCH-12](#SEARCH-12)).
+
+The size is decided from the lengths of lines the workspace already holds. The driver carries the
+result and the two booleans that say it was cut, and does not branch on what the lines say.
+
+**Why.** The caps on matches (200), on context lines (1,000) and on a line (500 characters) count
+lines and not their total length, and together they allow results of several hundred thousand
+characters. A turn sends every result again with each later request until the conversation is
+compacted, so a search over a common identifier with context cost the planner that result on every
+round: in one recorded session eight searches of over 20,000 characters, the largest 120,463, were
+sent again about 21 million times in token terms. The match cap and the paging of
+[SEARCH-8](#SEARCH-8) already give a way to read the rest, so the size makes a large result cost
+the planner a page and a sentence. 20,000 characters is about 5,000 tokens at four characters a
+token.
+
+`verified-by: bravebot_agent::workspace::a_result_past_the_character_budget_is_cut_and_names_the_offset_that_continues_it`
+`verified-by: bravebot_agent::workspace::context_past_the_character_budget_is_cut_without_dropping_a_match`
+`verified-by: bravebot_agent::workspace::a_one_file_result_is_counted_without_the_path_in_front_of_each_row`
+`verified-by: bravebot_agent::turn::a_released_search_over_the_character_budget_says_so_and_keeps_to_it`
+`verified-by: bravebot_agent::turn::a_search_over_the_character_budget_kept_back_after_asking_to_read_says_it_is_incomplete`
 
 <a id="SEARCH-12"></a>
 ### SEARCH-12: a search may return the files that match, or a count, instead of the lines
@@ -480,4 +593,4 @@ result that found matches says the answer may be partial. `repo_map` does not re
 
 `verified-by: bravebot_agent::tools::tests::editing::a_search_counts_the_links_it_did_not_enter_and_does_not_name_them`
 `verified-by: bravebot_agent::turn::sentences::links_not_entered_are_counted_beside_the_reference_and_no_note_means_none`
-`verified-by: bravebot_agent::tools::list_files_names_every_directory_its_walk_skips`
+`verified-by: bravebot_agent::tools::tests::glob_arguments::list_files_names_every_directory_its_walk_skips`

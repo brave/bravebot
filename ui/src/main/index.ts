@@ -57,7 +57,7 @@ import { botFolders, isBotModel, isServerSelection, type Bot } from '../shared/b
 import { isSessionId, parseForkResult } from '../shared/forks'
 import { conversationKey } from '../shared/experience'
 import { rootForSession, forgetRoot, list, noteRoot, noteAnsweredFolders, open as openInApp, preview, search, chooseAttachments, chooseFolder, attachmentPaths } from './files'
-import { sanitised } from './sanitise'
+import { heldSessions, sanitised } from './sanitise'
 import { SIGN_IN_ORIGINS, SignIn, opensExternally } from './sign-in'
 import {
   closeSignInWindow, handleSignInWindow, showSignInWindow, updateSignInWindow,
@@ -88,7 +88,8 @@ import { compose as composeReport, openPage, save as saveReport, showLog, type A
 import { faultReporter } from './window-fault'
 import { editMemory, memoryHistory, snapshotMemory, removeMemoryHistory, tidyMemory } from './memory'
 import { forgetSummons, noteTurnEnded, summons } from './summons'
-import { Summoning, sendSummonedTurn, type Answer } from './summon-turn'
+import { Summoning, sendSummonedTurn, type Answer, type Services } from './summon-turn'
+import { sendAddressedTurn } from './addressing'
 import { raiseMainWindow, takeSingleInstance } from './single-instance'
 
 /**
@@ -168,6 +169,9 @@ let selectedSettings: string | null = null
 let diagnosticLogLevel: LogLevel = 'error'
 let watchClock: ReturnType<typeof setInterval> | null = null
 let pollingWatches = false
+// The sessions whose window has lines waiting in its queue. The bridge cannot see that queue, so a
+// loop's tick in one of them is held here until the window says the queue is empty (LOOP-6).
+let queuedSessions: string[] = []
 let modelListingGeneration = 0
 let modelListingDirectory: string | undefined
 let modelListing: Promise<unknown> | null = null
@@ -354,38 +358,62 @@ function summonedTurn(
   options: { model?: string | null; attachments?: unknown; staged?: { drops?: unknown; pastes?: unknown }; shown?: unknown },
 ): Promise<Answer> {
   return sendSummonedTurn(
-    {
-      request: bridge ? (method, params) => bridge!.request(method, params) : null,
-      summoning,
-      folderOf: rootForSession,
-      ownerOf: async (handle, folder) => botHandles.get(handle) ?? (await bots()).find((each) => each.home === folder)?.slug,
-      adopt: (handle, slug) => { botHandles.set(handle, slug) },
-      migrate: migrateBot,
-      host: async (handle, slug, folder, request) => {
-        const held = await bot(slug)
-        if (!held) return null
-        // As `sendBotTurn` does: the old notes are recorded before a definition replaces them, and
-        // are asked about once the turn that gave the bot one has ended.
-        const owes = owesCarryOver(held, folder)
-        const migrated = await migrateBot(held, request)
-        if (owes) owedCarryOver.add(handle)
-        return migrated
-      },
-      carry: (handle, params, carried) => {
-        params.files = attachmentPaths(handle, carried.attachments)
-        return withPastes(handle, carried.pastes, withDrops(handle, carried.drops, params))
-      },
-      failure: (error) => {
-        if (error instanceof SendRefused) return { code: 'bad_request', message: error.message }
-        if (error instanceof BridgeError) return { code: error.code, message: error.message }
-        return { code: 'internal', message: String(error) }
-      },
-    },
+    summonServices(),
     session,
     summoned,
     prompt,
     { model: options.model, attachments: options.attachments, drops: options.staged?.drops, pastes: options.staged?.pastes, shown: options.shown },
   )
+}
+
+/**
+ * Send one turn addressed to a definition a person picked in the composer (ADDRESS-3), with the
+ * services a summon uses. The send is `sendAddressedTurn`.
+ */
+function addressedTurn(
+  session: string,
+  name: unknown,
+  prompt: string,
+  options: { model?: string | null; attachments?: unknown; staged?: { drops?: unknown; pastes?: unknown }; shown?: unknown },
+): Promise<Answer> {
+  return sendAddressedTurn(
+    summonServices(),
+    session,
+    name,
+    prompt,
+    { model: options.model, attachments: options.attachments, drops: options.staged?.drops, pastes: options.staged?.pastes, shown: options.shown },
+  )
+}
+
+/** This process's services for a turn sent from a composer pick. See `Services`. */
+function summonServices(): Services {
+  return {
+    request: bridge ? (method, params) => bridge!.request(method, params) : null,
+    summoning,
+    folderOf: rootForSession,
+    ownerOf: async (handle, folder) => botHandles.get(handle) ?? (await bots()).find((each) => each.home === folder)?.slug,
+    adopt: (handle, slug) => { botHandles.set(handle, slug) },
+    migrate: migrateBot,
+    host: async (handle, slug, folder, request) => {
+      const held = await bot(slug)
+      if (!held) return null
+      // As `sendBotTurn` does: the old notes are recorded before a definition replaces them, and
+      // are asked about once the turn that gave the bot one has ended.
+      const owes = owesCarryOver(held, folder)
+      const migrated = await migrateBot(held, request)
+      if (owes) owedCarryOver.add(handle)
+      return migrated
+    },
+    carry: (handle, params, carried) => {
+      params.files = attachmentPaths(handle, carried.attachments)
+      return withPastes(handle, carried.pastes, withDrops(handle, carried.drops, params))
+    },
+    failure: (error) => {
+      if (error instanceof SendRefused) return { code: 'bad_request', message: error.message }
+      if (error instanceof BridgeError) return { code: error.code, message: error.message }
+      return { code: 'internal', message: String(error) }
+    },
+  }
 }
 
 /**
@@ -586,10 +614,16 @@ function createWindow(): void {
   useOpenerJudge((method, params) => (bridge ? bridge.request(method, params) : Promise.reject(new Error('The agent is not running, so the opener cannot be judged.'))))
 
   if (watchClock) clearInterval(watchClock)
+  // One clock for the watches and the loops. A loop's tick is sent from here and never by the
+  // window, so a loop ticks whether or not the window does anything, and the window cannot send
+  // one early: `loops.poll` is not in [`ALLOWED`].
   watchClock = setInterval(() => {
     if (!bridge || !window || pollingWatches) return
     pollingWatches = true
-    void bridge.request('watches.poll').catch(() => {}).finally(() => { pollingWatches = false })
+    const asking = bridge
+    void asking.request('watches.poll').catch(() => {})
+      .then(() => asking.request('loops.poll', { held: queuedSessions })).catch(() => {})
+      .finally(() => { pollingWatches = false })
   }, 1000)
   window.on('closed', () => {
     if (window !== created) return
@@ -616,6 +650,7 @@ function createWindow(): void {
     bridge?.dispose()
     bridge = null
     runningHandles.clear()
+    queuedSessions = []
     caffeinate?.windowClosed()
     botHandles.clear()
     owedCarryOver.clear()
@@ -689,7 +724,11 @@ const ALLOWED = new Set([
   'session.btw',
   'session.recap',
   'session.aside.cancel',
+  // A typed `/goal` (CMD-1, GOAL-1), and the goal's next step once the queued prompts have gone.
+  'session.goal',
+  'session.goal.continue',
   'mentions.offer',
+  'mentions.take',
   'mentions.named',
   'confirm.reply',
   'run.reply',
@@ -707,6 +746,7 @@ const ALLOWED = new Set([
   'mcp-call.reply',
   'mcp-move.reply',
   'host.reply',
+  'plugin-hook.reply',
   'ask.reply',
   'trust.reply',
   'rules.reply',
@@ -714,9 +754,17 @@ const ALLOWED = new Set([
   'permissions.list',
   'permissions.check',
   'permissions.revoke',
+  // Each definition's memory path and standing (MEMORY-12). No memory file is read.
+  'memory.list',
   'doctor',
   'changelog.read',
   'schedule.command',
+  // A typed `/loop` line (LOOP-3), and the loops a session holds, for the row under the composer
+  // (LOOP-13). Sending a due tick is `loops.poll`, which only the clock in this process calls.
+  'loop.command',
+  // A typed `/after` line, which takes a place among the same loops (LOOP-18).
+  'after.command',
+  'loops.list',
   // The text of the window's own title, for the name and state the window gives (PANEL-19).
   'window.title',
   'hooks.inspect',
@@ -741,6 +789,19 @@ const ALLOWED = new Set([
   'connectors.connect',
   'connectors.disconnect',
   'connectors.remove',
+  // Plugins, from the settings page a person works (PLUGIN-1, PLUGIN-11). `plugins.add` takes the
+  // source the person typed; a folder is picked through `bravebot:plugins:choose-folder` below.
+  // Each question an add or an update puts arrives as the `plugins.question` event and is answered
+  // with `plugins.reply`, and the end of the job arrives as `plugins.ended`. The bridge refuses all
+  // of them to a host client.
+  'plugins.list',
+  'plugins.enable',
+  'plugins.disable',
+  'plugins.remove',
+  'plugins.add',
+  'plugins.update',
+  'plugins.reply',
+  'plugins.cancel',
   'settings.inspect',
   'watches.list',
   'watches.add',
@@ -1190,6 +1251,33 @@ if (primary) app.whenReady().then(() => {
     },
   )
 
+  /**
+   * Send one turn addressed to a definition a person picked from the composer's `@` list
+   * (ADDRESS-3). The window names the definition; this process checks it against the definitions
+   * the bridge resolves for the session. See `sendAddressedTurn` in `addressing.ts`.
+   */
+  ipcMain.handle(
+    'bravebot:definitions:address',
+    async (_event, value: unknown): Promise<Answer> => {
+      if (typeof value !== 'object' || value === null) {
+        return { error: { code: 'bad_request', message: 'not a request' } }
+      }
+      const { session, name, prompt, shown, model, attachments, drops, pastes } = value as Record<string, unknown>
+      if (!isSessionId(session) || typeof prompt !== 'string') {
+        return { error: { code: 'bad_request', message: 'not a request' } }
+      }
+      if (model !== undefined && model !== null && typeof model !== 'string') {
+        return { error: { code: 'bad_request', message: 'invalid model' } }
+      }
+      return addressedTurn(session, name, prompt, {
+        model: model as string | null | undefined,
+        attachments,
+        staged: { drops, pastes },
+        shown,
+      })
+    },
+  )
+
   ipcMain.handle('bravebot:summons:read', () => summons())
 
   // Appearance: System / Light / Dark. The name is a key in the same file as the columns;
@@ -1317,6 +1405,9 @@ if (primary) app.whenReady().then(() => {
     return stagePaste(session, await clipboardPng(), async (bytes) => {
       if (!bridge) throw new Error('the agent is not running')
       return bridge.request('pastes.check', { bytes })
+    }, async (data) => {
+      if (!bridge) throw new Error('the agent is not running')
+      return bridge.request('pastes.scale', { data })
     })
   })
   // Pasted text, with the characters that draw as nothing removed by the bridge (PASTE-10).
@@ -1341,6 +1432,28 @@ if (primary) app.whenReady().then(() => {
         if (!bridge) throw new BridgeError('no_bridge', 'the agent is not running')
         return bridge.request('session.folders.add', { session, path })
       })
+    } catch (error) {
+      if (error instanceof BridgeError) return { error: { code: error.code, message: error.message } }
+      return { error: { code: 'internal', message: String(error) } }
+    }
+  })
+  // Install a plugin from a folder on this machine (PLUGIN-1). The folder is the one the native
+  // picker returned, so it is an absolute path the window did not name. The agent stages it and
+  // puts the install question as `plugins.question`. Null when the person picked nothing;
+  // otherwise the agent's answer to `plugins.add` (the job) or its refusal. Only the app window's
+  // own top frame is answered.
+  ipcMain.handle('bravebot:plugins:choose-folder', async (event) => {
+    if (!window || event.senderFrame !== window.webContents.mainFrame) return { error: { code: 'bad_request', message: 'The window is not open.' } }
+    const selected = await dialog.showOpenDialog(window, {
+      title: 'Choose a plugin folder to install',
+      message: 'Everything the plugin offers is shown to you before anything is installed.',
+      properties: ['openDirectory'],
+    })
+    const path = selected.canceled ? undefined : selected.filePaths[0]
+    if (!path) return null
+    try {
+      if (!bridge) throw new BridgeError('no_bridge', 'the agent is not running')
+      return { ok: await bridge.request('plugins.add', { source: path }) }
     } catch (error) {
       if (error instanceof BridgeError) return { error: { code: error.code, message: error.message } }
       return { error: { code: 'internal', message: String(error) } }
@@ -1398,6 +1511,14 @@ if (primary) app.whenReady().then(() => {
   ipcMain.handle('bravebot:caffeinate:confirm', async () => {
     await bridge?.request('caffeinate.confirm')
     caffeinate?.confirm()
+  })
+
+  // Which sessions have lines waiting in the window's queue, for the loop clock to hold back
+  // (LOOP-6). Only the current window's own top frame is heard.
+  ipcMain.on('bravebot:loops:held', (event, value: unknown) => {
+    if (!window || event.senderFrame !== window.webContents.mainFrame) return
+    const held = heldSessions(value)
+    if (held) queuedSessions = held
   })
 
   // A right-click on something in the window. The reference is validated rather than

@@ -369,7 +369,7 @@ pub struct Confined {
     /// What the planner asked this line to add to a stage, each with the stage's program, in step
     /// order. Empty for a line that asked for nothing. Not part of what the stage carries because
     /// it is the planner's request and not the stage's own argv, and it is drawn as that.
-    pub requested: Vec<(String, bravebot_sandbox::scope::Requested)>,
+    pub requested: Vec<(String, Asked)>,
     /// What the person's environment moves a requested scope to, beyond its fixed rows, each with
     /// the stage's program and the variable it came from. A place the stage's own argv already
     /// reaches is in `carried` and not here.
@@ -380,6 +380,62 @@ pub struct Confined {
     /// which is so on a platform whose backend holds no `.git` back for a stage that writes more
     /// than the temporary directory (SANDBOX-18).
     pub writes_git_directories: bool,
+}
+
+/// One thing the planner asked a stage to add. It mirrors [`Requested`] except that a request for
+/// `loopback` carries what it adds to that stage, so a request for it cannot be held without the
+/// platform's wording, and the wording is chosen from the platform and the compiled step
+/// (SANDBOX-3), never from anything a program printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// A credential scope.
+    Scope(bravebot_sandbox::scope::Scope),
+    /// A toolchain list.
+    Toolchain(bravebot_sandbox::toolchain::Toolchain),
+    /// The loopback interface, and what it adds to this stage.
+    Loopback(LoopbackAdds),
+    /// Choosing again which ssh key a push offers its owner.
+    SshKey,
+}
+
+impl Asked {
+    /// The request as the menu names it, given what a request for `loopback` adds to the stage
+    /// it is for. `adds` is read for `Requested::Loopback` and for no other request.
+    pub fn new(request: Requested, adds: LoopbackAdds) -> Self {
+        match request {
+            Requested::Scope(scope) => Self::Scope(scope),
+            Requested::Toolchain(toolchain) => Self::Toolchain(toolchain),
+            Requested::Loopback => Self::Loopback(adds),
+            Requested::SshKey => Self::SshKey,
+        }
+    }
+
+    /// The menu entry this is.
+    pub fn request(self) -> Requested {
+        match self {
+            Self::Scope(scope) => Requested::Scope(scope),
+            Self::Toolchain(toolchain) => Requested::Toolchain(toolchain),
+            Self::Loopback(_) => Requested::Loopback,
+            Self::SshKey => Requested::SshKey,
+        }
+    }
+
+    /// The word the menu, the prompt and the trail know it by.
+    pub fn name(self) -> &'static str {
+        self.request().name()
+    }
+}
+
+/// What a request for `loopback` adds to one stage on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopbackAdds {
+    /// The stage may listen on a port of this machine and connect to one.
+    ListenAndConnect,
+    /// The stage may listen on a port of this machine. It connects to one without the request, or
+    /// only to the port of a host list's proxy.
+    Listen,
+    /// The platform does nothing with the request.
+    Nothing,
 }
 
 /// What one ambient authority is, in the words a person reads.
@@ -528,15 +584,20 @@ impl Confined {
             ));
         }
         for (program, request) in &self.requested {
+            let program_name = program.as_str();
             let sentence = match request {
-                Requested::Loopback => {
-                    t!(run_carries_loopback, program = program.as_str()).to_string()
+                Asked::Loopback(LoopbackAdds::ListenAndConnect) => {
+                    t!(run_carries_loopback, program = program_name).to_string()
                 }
-                Requested::SshKey => {
-                    t!(run_carries_ssh_key, program = program.as_str()).to_string()
+                Asked::Loopback(LoopbackAdds::Listen) => {
+                    t!(run_carries_loopback_listen, program = program_name).to_string()
                 }
-                Requested::Scope(scope) => self.scope_sentence(*scope, program),
-                Requested::Toolchain(toolchain) => t!(
+                Asked::Loopback(LoopbackAdds::Nothing) => {
+                    t!(run_carries_loopback_nothing, program = program_name).to_string()
+                }
+                Asked::SshKey => t!(run_carries_ssh_key, program = program.as_str()).to_string(),
+                Asked::Scope(scope) => self.scope_sentence(*scope, program),
+                Asked::Toolchain(toolchain) => t!(
                     run_carries_toolchain,
                     program = program.as_str(),
                     toolchain = toolchain.name()
@@ -862,7 +923,7 @@ impl RunRequest {
             .iter()
             .flat_map(|confined| &confined.requested)
         {
-            if let bravebot_sandbox::scope::Requested::Scope(scope) = request
+            if let Asked::Scope(scope) = request
                 && *scope != bravebot_sandbox::scope::Scope::Signing
                 && !scopes.contains(scope)
             {
@@ -883,12 +944,10 @@ impl RunRequest {
         {
             if matches!(
                 request,
-                bravebot_sandbox::scope::Requested::Toolchain(_)
-                    | bravebot_sandbox::scope::Requested::Scope(
-                        bravebot_sandbox::scope::Scope::Signing
-                    )
-                    | bravebot_sandbox::scope::Requested::Loopback
-                    | bravebot_sandbox::scope::Requested::SshKey
+                Asked::Toolchain(_)
+                    | Asked::Scope(bravebot_sandbox::scope::Scope::Signing)
+                    | Asked::Loopback(_)
+                    | Asked::SshKey
             ) && !names.contains(&request.name())
             {
                 names.push(request.name());
@@ -1296,6 +1355,23 @@ pub fn printable_spelled(text: &str) -> String {
 /// the terminal interface.
 pub fn printable_spelled_with_tab_pictured(text: &str) -> String {
     bravebot_core::invisible::spelled(printable_with_tab_pictured(text)).text
+}
+
+/// How many characters in `words` [`bravebot_core::invisible::draws_as_nothing`] holds, which are
+/// the characters [`bravebot_core::invisible::spelled`] writes out in [`printable_spelled`] and
+/// [`printable_spelled_with_tab_pictured`].
+///
+/// A C1 control is not one of them: [`printable`] writes it as `‹U+XXXX›` before `spelled` runs, so
+/// it is drawn written out and is not counted. A `‹U+XXXX›` the text holds itself is not counted
+/// either.
+///
+/// For a front end that draws a question's words itself and says how many were written out. A
+/// number for a person's screen: nothing in the driver reads it.
+pub fn hidden_in<'a>(words: impl IntoIterator<Item = &'a str>) -> usize {
+    words
+        .into_iter()
+        .map(|word| bravebot_core::invisible::spelled(printable(word)).hidden)
+        .sum()
 }
 
 fn pictured(text: &str, keep_tab: bool) -> String {
@@ -2143,6 +2219,32 @@ impl RunDecision {
     }
 }
 
+/// Who answered a write question, as the confirmer that put it saw it (TRUST-4, TRACE-7).
+///
+/// Fixed words and a flag. Nothing a turn read is in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhoAnswered {
+    /// The permission mode answered and nobody was asked. Holds the mode's name for the trail.
+    Mode(&'static str),
+    /// The question was put to a person.
+    Person,
+}
+
+/// The name of the mode that answered a write, or `None` where a person was asked.
+///
+/// `said` is what the confirmer reported. Where it reported nothing, `read` is the mode as the
+/// caller read it before the question, which is what a confirmer that is not a mode leaves.
+pub(crate) fn answered_by(
+    said: Option<WhoAnswered>,
+    read: impl FnOnce() -> Option<&'static str>,
+) -> Option<&'static str> {
+    match said {
+        Some(WhoAnswered::Mode(name)) => Some(name),
+        Some(WhoAnswered::Person) => None,
+        None => read(),
+    }
+}
+
 /// What the user decided about a write.
 ///
 /// The two standing answers are about what the credential scan found and nothing else ([CRED-13]).
@@ -2314,7 +2416,8 @@ fn tally(count: usize, one: &str, many: &str) -> String {
 ///
 /// Every field is drawn from the plugin's own files except `moment`, which is the driver's word
 /// for the moment. The plugin's name and argv are untrusted: a front end draws them inside the
-/// margin untrusted content is drawn in, and decides nothing from them.
+/// margin untrusted content is drawn in, writes out each character that draws as nothing and says
+/// how many ([`HookRequest::hidden`], PROMPT-13), and decides nothing from them.
 ///
 /// No field names a mode, a rule or a setting, so nothing but a person's answer can approve it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2329,6 +2432,15 @@ pub struct HookRequest {
     /// Whether a yes is written to `~/.bravebot/hooks-approved`. False in an incognito session and
     /// where the state directory cannot be written, and then a yes lasts until the session ends.
     pub records: bool,
+}
+
+impl HookRequest {
+    /// How many characters in the plugin's name and argv words draw as nothing, which a front end
+    /// writes out and says how many (PROMPT-13). The approval and the program that runs keep the
+    /// words as they are.
+    pub fn hidden(&self) -> usize {
+        hidden_in(std::iter::once(self.plugin.as_str()).chain(self.argv.iter().map(String::as_str)))
+    }
 }
 
 /// What a confirmer calls just before it puts a question to a person who can answer it.
@@ -2392,6 +2504,21 @@ pub trait Confirmer {
     /// write. An implementation that cannot ask must refuse **and** not remember, for the reason
     /// [`Confirmer::confirm_run`] gives.
     fn confirm_write(&mut self, request: &WriteRequest) -> WriteDecision;
+
+    /// [`Confirmer::confirm_write`], and with the answer who gave it: the mode, which asked nobody,
+    /// or a person who was asked (TRUST-4, TRACE-7).
+    ///
+    /// One call rather than a question and then a read of the mode, so the answer and who gave it
+    /// come from one look at the mode. A mode changed between a read made before the question and
+    /// the look the confirmer makes would otherwise leave a write compared as if nobody was asked
+    /// after a person was. A confirmer that is not a mode, and a wrapper that does not forward
+    /// this, answers `None`, and the caller falls back on the mode it read before asking.
+    fn confirm_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<WhoAnswered>) {
+        (self.confirm_write(request), None)
+    }
 
     /// Ask about running a pipeline. Implementations must default to refusal when they cannot ask.
     ///
@@ -3649,6 +3776,13 @@ impl<C: Confirmer + ?Sized> Confirmer for Timed<'_, C> {
         self.timing(|inner| inner.confirm_write(request))
     }
 
+    fn confirm_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<WhoAnswered>) {
+        self.timing(|inner| inner.confirm_write_noting_the_mode(request))
+    }
+
     fn confirm_run(&mut self, request: &RunRequest) -> RunDecision {
         self.timing(|inner| inner.confirm_run(request))
     }
@@ -4443,7 +4577,7 @@ mod tests {
         let scope = RunDecision::approve_and_record_scope()
             .scope_to_record(&plan)
             .expect("a listed line is in a scope");
-        assert_eq!(scope.lines.len(), 4);
+        assert_eq!(scope.lines.len(), 14, "every line of the read group");
         assert_eq!(Some(&scope), scopes::offered_for(&plan).as_ref());
         assert_eq!(
             RunDecision::approve_and_record_scope().line_to_record(&plan),
@@ -4989,6 +5123,47 @@ mod tests {
                 ..confined.clone()
             }
             .heading()
+        );
+    }
+
+    /// A request for `loopback` is said with what it adds to the stage it is for, and each of the
+    /// three values has its own sentence (SANDBOX-3). The regression it rejects is a value that
+    /// is dropped or swapped, so a stage is told it can connect when it cannot, or that it gains
+    /// nothing when it gains listening.
+    #[test]
+    fn a_request_for_loopback_is_said_with_what_it_adds_to_that_stage() {
+        use crate::confirm::{Asked, LoopbackAdds};
+        let said = |adds| {
+            Confined {
+                reads_the_machine: false,
+                directories: Vec::new(),
+                network: bravebot_sandbox::network::Network::Open,
+                filesystem: Default::default(),
+                requested: vec![("curl".to_string(), Asked::Loopback(adds))],
+                requested_reaches: Vec::new(),
+                carried: Vec::new(),
+                writes_git_directories: false,
+            }
+            .sentences()
+        };
+
+        let both = said(LoopbackAdds::ListenAndConnect);
+        let listen = said(LoopbackAdds::Listen);
+        let nothing = said(LoopbackAdds::Nothing);
+        assert_eq!(both.len(), 1, "{both:?}");
+        assert!(
+            both[0].contains("curl can also listen on, and connect to, ports of this machine"),
+            "{both:?}"
+        );
+        assert!(
+            listen[0].contains("curl can also listen on ports of this machine")
+                && !listen[0].contains("connect"),
+            "{listen:?}"
+        );
+        assert!(
+            nothing[0].contains("curl gains nothing from this request on this platform")
+                && !nothing[0].contains("listen"),
+            "{nothing:?}"
         );
     }
 

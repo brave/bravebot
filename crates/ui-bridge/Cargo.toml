@@ -28,9 +28,13 @@ bravebot-diag = { path = "../diag" }
 bravebot-filetype = { path = "../filetype" }
 # The note a window shows for a file too large to attach, in the terminal's words.
 bravebot-i18n = { path = "../i18n" }
+# The host's network listener, which depends on no crate that opens a session.
+bravebot-listener = { path = "../listener" }
 # The rules for an `@` name, the ones the terminal uses, so the window reads a line as it does.
 bravebot-mentions = { path = "../mentions" }
 bravebot-net = { path = "../net" }
+# The QR code the host shows for an invitation.
+bravebot-qr = { path = "../qr" }
 # For `Stream`: where a confined MCP server's stderr goes when a session starts one, which is
 # nowhere, since this process has no screen of its own for it.
 bravebot-sandbox = { path = "../sandbox" }
@@ -48,18 +52,25 @@ bravebot-stamp = { path = "../stamp" }
 bravebot-update = { path = "../update" }
 # The daily usage ping, sent at start and once the window has shown its notice.
 bravebot-usage-ping = { path = "../usage-ping" }
+# The shapes of the session view, which a client reads without linking this crate.
+bravebot-view-wire = { path = "../view-wire" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # The digest a send is recorded under, so a repeat can be told from other parameters under its id.
 sha2 = { workspace = true }
 
 [dev-dependencies]
+# The phone's side of a connection, for the tests of the host's listener, and the shorter silence
+# its tests run with.
+bravebot-listener = { path = "../listener", features = ["testing", "test-limits"] }
 # The test of what the bridge sends and keeps for a failed ChatGPT turn signs in to a stand-in and
 # runs the turns against it. The seams are on for a build of this crate's tests alone, and a release
 # build refuses them (CHATGPT-2).
 bravebot-config = { path = "../config", features = ["test-hosts"] }
 # The boundary test starts an MCP server the way a session does, to check it holds no channel.
 bravebot-mcp = { path = "../mcp" }
+# The phone's Rust client, paired with and served by the real host in the tests of the host.
+bravebot-session-client = { path = "../session-client" }
 bravebot-skus = { path = "../skus", features = ["test-hosts"] }
 # O_NONBLOCK and read(2) for the boundary test, whose value differs between Unixes.
 libc = { workspace = true }

@@ -224,13 +224,13 @@ than necessary, which is a mistake this project made before measuring the endpoi
 `verified-by: bravebot_config::lib::adopting_the_budget_already_in_use_reports_no_change`
 `verified-by: bravebot_config::lib::a_window_nobody_advertised_puts_the_default_back_in_place_of_an_adopted_budget`
 `verified-by: bravebot_config::lib::a_window_nobody_advertised_leaves_a_budget_set_by_hand_alone`
-`verified-by: bravebot_tui::app::the_window_of_a_model_chosen_earlier_is_found_in_the_listing`
-`verified-by: bravebot_tui::app::nothing_chosen_has_no_advertised_window`
-`verified-by: bravebot_tui::app::a_model_the_listing_no_longer_offers_has_no_window`
-`verified-by: bravebot_tui::app::a_model_that_advertises_nothing_has_no_window`
-`verified-by: bravebot_tui::app::a_run_with_no_session_adopts_the_window_of_the_model_in_force`
-`verified-by: bravebot_tui::app::a_run_whose_model_no_roster_describes_keeps_the_default`
-`verified-by: bravebot_tui::app::a_start_adopts_an_advertised_window_without_a_note_and_a_pick_says_it`
+`verified-by: bravebot_tui::app::tests::backends_models::the_window_of_a_model_chosen_earlier_is_found_in_the_listing`
+`verified-by: bravebot_tui::app::tests::remainder::nothing_chosen_has_no_advertised_window`
+`verified-by: bravebot_tui::app::tests::remainder::a_model_the_listing_no_longer_offers_has_no_window`
+`verified-by: bravebot_tui::app::tests::remainder::a_model_that_advertises_nothing_has_no_window`
+`verified-by: bravebot_tui::app::tests::remainder::a_run_with_no_session_adopts_the_window_of_the_model_in_force`
+`verified-by: bravebot_tui::app::tests::remainder::a_run_whose_model_no_roster_describes_keeps_the_default`
+`verified-by: bravebot_tui::app::tests::backends_models::a_start_adopts_an_advertised_window_without_a_note_and_a_pick_says_it`
 
 <a id="COMPACT-10"></a>
 ### COMPACT-10: every compaction is recorded, with what it gave up and where it happened
@@ -329,9 +329,9 @@ the summariser does not. Without the argument they find out what was dropped on 
 
 `verified-by: bravebot_agent::turn::a_focus_typed_after_compact_reaches_the_summariser_after_the_exchange`
 `verified-by: bravebot_agent::turn::the_trail_records_that_a_focus_was_given_and_never_its_words`
-`verified-by: bravebot_tui::app::the_compact_command_carries_its_focus_verbatim`
-`verified-by: bravebot_tui::app::a_word_longer_than_compact_is_still_a_prompt`
-`verified-by: bravebot_tui::render::the_compact_command_offers_a_focus_after_its_word`
+`verified-by: bravebot_tui::app::tests::commands_words::the_compact_command_carries_its_focus_verbatim`
+`verified-by: bravebot_tui::app::tests::commands_words::a_word_longer_than_compact_is_still_a_prompt`
+`verified-by: bravebot_tui::render::tests::the_compact_command_offers_a_focus_after_its_word`
 
 <a id="COMPACT-14"></a>
 ### COMPACT-14: a request refused as written is answered with one compaction and sent again
@@ -568,6 +568,14 @@ byte for byte as the kernel gave it to the delegate: no trimming, no truncation,
 no cap on its size. The task is the whole of what the delegate was told ([AGENT-2](tools/spawn-agent.md#AGENT-2)),
 and the delegate has no tool that brings it back. A task in the part that is kept is sent as it was
 and is not repeated. The copy is carried through later compactions and is in the request once.
+
+The task message is the delegate's first user message. It holds the delegate's kind, its
+definition body, its memory ([MEMORY-4](definition-memory.md#MEMORY-4)), its budget and the driver
+limits, with the list of tools it cannot call ([AGENT-1](tools/spawn-agent.md#AGENT-1)). None of
+these is in its system message, which is its parent's, so the copy carries them back with the task.
+
+`verified-by: bravebot_agent::turn::a_delegates_kind_body_and_limits_come_after_the_shared_part`
+`verified-by: bravebot_agent::turn::a_delegates_requests_after_a_compaction_still_hold_its_kind_body_and_limits`
 
 The task is the text the kernel gave the delegate, so it comes back at the label of the context it
 came from, and only while the summary is adopted ([COMPACT-1](#COMPACT-1)). The driver records

@@ -17,7 +17,7 @@
 // nothing of a person's `bravebot-ui.json` or `~/.bravebot` is read or written.
 import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, rmSync } from 'node:fs'
 import { constants } from 'node:os'
-import { checker, launchLive, COMPOSER_IDLE, COMPOSER_INPUT, COMPOSER_SEND, ASSISTANT_BUBBLE, approveTrustIfAsked, SHOTS_DIR } from './drive-support.mjs'
+import { checker, launchLive, COMPOSER_IDLE, COMPOSER_INPUT, COMPOSER_SEND, ASSISTANT_BUBBLE, approveTrustIfAsked, SHOTS_DIR, USER_BUBBLE } from './drive-support.mjs'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
 import { allowedMethods } from './allow-list.mjs'
 
@@ -274,7 +274,7 @@ if (hasSessions) {
 
   // Plan and Run… is offered with the composer empty, and only writes the start of the line.
   check(open.flatMap((m) => m.items).find((i) => i.id === 'turn.plan').enabled === true, 'an empty composer leaves Plan and Run… offered')
-  const bubblesBefore = await page.locator('.bubble.user').count()
+  const bubblesBefore = await page.locator(USER_BUBBLE).count()
   await click('turn.plan')
   // The click runs in the main process, which then messages the renderer, so the draft is polled
   // for, up to a deadline, rather than read after a guess at how long that takes.
@@ -290,7 +290,7 @@ if (hasSessions) {
     'and puts the caret in the composer',
   )
   await page.screenshot({ path: `${SHOTS_DIR}/11-menu-plan-prefill.png` })
-  check((await page.locator('.bubble.user').count()) === bubblesBefore, 'and sends nothing')
+  check((await page.locator(USER_BUBBLE).count()) === bubblesBefore, 'and sends nothing')
   check((await page.locator('.plan-task').count()) === 0, 'and starts no run')
   await page.locator(COMPOSER_INPUT).fill('')
   await page.waitForTimeout(400)
@@ -394,7 +394,7 @@ if (hasSessions) {
   // whose turn has ended also offers Rewind to Before This, which asks first in a dialog naming every
   // file it puts back and decides nothing either. `drive-rewind.mjs` walks that one.
   await app.evaluate(() => { globalThis.__pops = [] })
-  await page.locator('.bubble.user').first().click({ button: 'right' })
+  await page.locator(USER_BUBBLE).first().click({ button: 'right' })
   await page.waitForTimeout(400)
   const promptIds = ((await app.evaluate(() => globalThis.__pops))[0] ?? []).map((i) => i.id)
   check(

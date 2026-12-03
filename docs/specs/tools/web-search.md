@@ -132,7 +132,9 @@ answer about the next.
 ### WEBSEARCH-4: the tool is offered only where a key source is configured
 
 `web_search` is on the planner's list when a variable `webSearch.env` names holds text, or
-`webSearch.keyFile` names a file that exists. With neither, it is not on the list and the name is
+`webSearch.keyFile` names a file that exists. It is outside the core list, so it is offered by name
+under `load_tool` and in full once loaded ([TOOL-8](tool-surface.md#TOOL-8)). With neither key
+source, it is neither offered nor listed for loading, a load of it is refused, and the name is
 answered as an unknown tool ([TOOL-3](tool-surface.md#TOOL-3)), so the planner is not sent after a tool
 that can only fail. Which of these holds is read from the configuration, the process environment and
 the file's metadata, and the key is not read to decide it.
@@ -148,6 +150,7 @@ is asked, and the planner's sentence names the settings and not a variable, a pa
 **Why.** A tool that is offered and always fails costs a round and a question to a person.
 
 `verified-by: bravebot_agent::web_search::the_tool_is_offered_only_where_a_key_file_is_configured`
+`verified-by: bravebot_agent::web_search::the_tool_is_listed_for_loading_only_where_a_key_file_is_configured`
 `verified-by: bravebot_agent::web_search::a_variable_alone_offers_the_tool_and_the_key_reaches_only_the_header`
 `verified-by: bravebot_agent::web_search::variables_that_hold_nothing_do_not_offer_the_tool`
 `verified-by: bravebot_agent::web_search::a_variable_removed_after_the_turn_started_is_reported_as_an_unusable_key`
@@ -313,16 +316,16 @@ name this program wrote.
 <a id="WEBSEARCH-8"></a>
 ### WEBSEARCH-8: a delegate cannot search
 
-`web_search` is not offered to a delegate, and a call to it from one is answered as an unknown name,
-with nobody asked and nothing sent. Every kind holds `Capability::WebSearch`, because a turn a person
+`web_search` is listed to a delegate, because its tool list is its parent's ([AGENT-1](spawn-agent.md#AGENT-1)). A call to it from a delegate is refused by the driver at dispatch, with an error that names the tool and says the kind may not call it, with nobody asked and nothing sent. Every kind holds `Capability::WebSearch`, because a turn a person
 addressed to a definition keeps only what the definition's kind holds, and a kind without it would
 take the tool from a turn the person was watching.
 
 **Why.** A delegate's query is a planner's sentence that the person never saw, written for a sub-task
 they did not set, and the prompt of [WEBSEARCH-2](#WEBSEARCH-2) is for a person reading the query.
 
-`verified-by: bravebot_agent::web_search::a_delegate_naming_web_search_is_answered_as_an_unknown_name_and_sends_nothing`
-`verified-by: bravebot_agent::tools::no_kind_is_offered_a_tool_that_reaches_the_network`
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
+`verified-by: bravebot_agent::web_search::a_delegate_naming_web_search_is_refused_at_dispatch_and_sends_nothing`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::no_kind_is_offered_a_tool_that_reaches_the_network`
 
 <a id="WEBSEARCH-9"></a>
 ### WEBSEARCH-9: a search may ask for its results in the same result, and gets them where the mode or a check answers
@@ -362,7 +365,7 @@ and the rate-limit headers are not read.
   file. The value is dropped without being sent, and nothing of it reaches a refusal or the trail.
 - **The `spawn_agent` description does not name `web_search`.** A planner that writes a delegate's task
   is told that a delegate cannot call `fetch_url` or `download_url`, and is not told the same of
-  `web_search`. A delegate told to search is answered as for an unknown name and the planner learns it
+  `web_search`. A delegate told to search is refused at dispatch and the planner learns it
   from that answer.
 - **The prompt reads as a fetch prompt in the front ends.** The search is put to a person through
   the fetch confirmation. It draws the search URL, with the query in it, and the fixed host, under the

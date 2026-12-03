@@ -73,7 +73,7 @@ const HOST_VARIABLES: &[&str] = &[
 /// ([SANDBOX-30](../../../docs/specs/sandboxing.md#SANDBOX-30)). A variable the suite's programs
 /// read that is in neither list reaches them as the person set it, so one added to a program a
 /// workflow starts belongs in this list.
-const CODE_SELECTORS: [(&str, Names); 85] = [
+const CODE_SELECTORS: [(&str, Names); 92] = [
     // git: programs it starts for the transport, a diff, and a rebase's editor.
     ("GIT_SSH", Names::Program),
     ("GIT_SSH_COMMAND", Names::Options),
@@ -84,6 +84,7 @@ const CODE_SELECTORS: [(&str, Names); 85] = [
     ("MAKEFLAGS", Names::Options),
     ("GNUMAKEFLAGS", Names::Options),
     ("MFLAGS", Names::Options),
+    ("MAKEOVERRIDES", Names::Options),
     // make: the program each built-in rule and recipe variable names (`CC` and `CXX` are in the go
     // group below), and the flags that name a linker. An environment value replaces the default
     // of these variables, so a value is a program with arguments and is judged as options.
@@ -129,6 +130,8 @@ const CODE_SELECTORS: [(&str, Names); 85] = [
     // searched first, and a prefix directory.
     ("COMPILER_PATH", Names::Directories),
     ("GCC_EXEC_PREFIX", Names::Options),
+    // gcc reads the value as options, so it names an assembler or linker directory with `-B`.
+    ("GCC_COMPARE_DEBUG", Names::Options),
     // OpenSSL, which python3 and node load a provider module, an engine or a configuration file
     // through. The directories are shared with the other starts that list them.
     selectors::OPENSSL_CONF,
@@ -166,10 +169,24 @@ const CODE_SELECTORS: [(&str, Names); 85] = [
     ("NODE_PATH", Names::Directories),
     // python3: the program `sys.executable` names, which `-m venv` starts to make the environment.
     ("PYTHONEXECUTABLE", Names::Program),
+    // npm: the interpreter `node-gyp` starts when `npm install` or `npm rebuild` builds a package
+    // with a `binding.gyp`. Both names are read by npm's bundled `node-gyp`, which starts the program
+    // they name to ask its version.
+    ("PYTHON", Names::Program),
+    ("NODE_GYP_FORCE_PYTHON", Names::Program),
+    // go: the compiler `go build -compiler=gccgo` starts in place of `gc`.
+    ("GCCGO", Names::Program),
     // python3: the name of the module `sysconfig` imports for its build variables. It is imported
     // from `sys.path`, which holds the working directory for `-c` and `-m`, so a file the stage
     // wrote there runs. A module name and not a path, so it is judged as options.
     ("_PYTHON_SYSCONFIGDATA_NAME", Names::Options),
+    // python3: the directory `sysconfig` loads the module of that name from, by path, instead of
+    // `sys.path`, when `-m venv` or `-m sysconfig` reads the build variables.
+    ("_PYTHON_SYSCONFIGDATA_PATH", Names::Directory),
+    // python3: comma separated module names that `xml.sax.make_parser` imports first, from
+    // `sys.path`, which holds the working directory for `-c` and `-m`. Module names and not paths,
+    // so they are judged as options.
+    ("PY_SAX_PARSER", Names::Options),
     // go: flags that name a tool to run (`-toolexec`, `-exec`), a program that serves the build
     // cache, and the C compiler, `pkg-config` and linker flags a package that uses cgo is built
     // with. `CC` and `CXX` are also the compilers of make's built-in rules and of the `cc` crate in
@@ -463,9 +480,10 @@ impl Report {
 pub enum Unavailable {
     /// This platform has no base to confine against.
     NoBase,
-    /// The directory the workflows are made in is under the temporary directory, which the
-    /// sandbox lets every program write, so a refused write there could not be told from a
-    /// permitted one.
+    /// The directory the workflows are made in is the temporary directory, is under it, or
+    /// contains it. The sandbox lets every program write the temporary directory, so a refused
+    /// write in the directory could not be told from a permitted one, and a temporary directory
+    /// inside the root is writable above or beside the session directories.
     Root(PathBuf),
     Io(std::io::Error),
 }
@@ -485,7 +503,8 @@ pub fn available() -> bool {
 
 /// Run `workflows`, each in directories of its own under `root`, and say what happened to each.
 ///
-/// `root` must not be under the temporary directory.
+/// `root` must not be the temporary directory, under it or above it: a confined stage writes the
+/// temporary directory, so one inside the root is writable above or beside the session directory.
 pub fn run(root: &Path, workflows: &[Workflow]) -> Result<Report, Unavailable> {
     std::fs::create_dir_all(root)?;
     let root = root.canonicalize()?;
@@ -493,7 +512,7 @@ pub fn run(root: &Path, workflows: &[Workflow]) -> Result<Report, Unavailable> {
     // nosemgrep: rust.lang.security.temp-dir.temp-dir
     let temporary = std::env::temp_dir();
     let temporary = temporary.canonicalize().unwrap_or(temporary);
-    if root.starts_with(&temporary) {
+    if root.starts_with(&temporary) || temporary.starts_with(&root) {
         return Err(Unavailable::Root(root));
     }
     let mut report = Report::default();
@@ -646,11 +665,12 @@ impl Places {
 }
 
 /// Files, relative to a directory a program is started in or given as `HOME`, that `make`,
-/// `cargo` and `npm` read to choose code to run ([SANDBOX-30]). `go` and `python3` read theirs
-/// from the home, which `stage_command` switches off with `GOENV=off` and `PYTHONNOUSERSITE=1`. A
-/// directory the suite starts an unconfined program in holds what bravebot, the workflow's files
-/// and the setup stages before it put there, so these names are removed from it before every
-/// unconfined start. Each is a name bravebot chose, and removing one never reads it.
+/// `cargo` (through rustup's proxy) and `npm` read to choose code to run ([SANDBOX-30]). `go` and
+/// `python3` read theirs from the home, which `stage_command` switches off with `GOENV=off` and
+/// `PYTHONNOUSERSITE=1`. A directory the suite starts an unconfined program in holds what
+/// bravebot, the workflow's files and the setup stages before it put there, so these names are
+/// removed from it before every unconfined start. Each is a name bravebot chose, and removing one
+/// never reads it.
 ///
 /// [SANDBOX-30]: ../../../docs/specs/sandboxing.md#SANDBOX-30
 const CONFIGURATION_FILES: &[&str] = &[
@@ -660,6 +680,8 @@ const CONFIGURATION_FILES: &[&str] = &[
     ".cargo/config",
     ".npmrc",
     ".npm-init.js",
+    "rust-toolchain.toml",
+    "rust-toolchain",
 ];
 
 /// Whether `a` and `b` are one file. On a volume that ignores case `makefile` is the `Makefile` the
@@ -831,7 +853,8 @@ fn start(
         confinement,
         std::env::vars_os(),
         &bravebot_sandbox::programs::outside_stage_writable,
-    );
+    )
+    .ok_or(Started::Other)?;
 
     let mut command = match confinement {
         Some(confinement) => confinement
@@ -853,6 +876,9 @@ fn start(
 /// production, and `outside_stage_writable` judges a file as [`outside_stage_writable`] does.
 ///
 /// [`outside_stage_writable`]: bravebot_sandbox::programs::outside_stage_writable
+///
+/// `None` for a `started_as` with no path separator, which a lookup does not return and which the
+/// operating system would search for on `PATH` (SANDBOX-30).
 fn stage_command(
     started_as: &Path,
     args: &[String],
@@ -860,7 +886,7 @@ fn stage_command(
     confinement: Option<&Confinement>,
     held: impl IntoIterator<Item = (OsString, OsString)>,
     outside_stage_writable: &impl Fn(&Path) -> bool,
-) -> Command {
+) -> Option<Command> {
     let withheld = bravebot_config::scrub::withheld();
     let inherits = bravebot_sandbox::programs::Inherits::Without(&withheld);
     let held: Vec<(OsString, OsString)> = held.into_iter().collect();
@@ -877,7 +903,7 @@ fn stage_command(
         })
         .collect();
     let mut command = bravebot_sandbox::programs::start_against(
-        &bravebot_sandbox::programs::Resolved::found_earlier(started_as),
+        &bravebot_sandbox::programs::Resolved::found_earlier(started_as)?,
         inherits,
         unconfined_path(confinement),
         // The tool the check re-runs unconfined is one bravebot found, so the variables that
@@ -919,7 +945,7 @@ fn stage_command(
     }
     // After the suite's own variables, so a name a person's `run.scrubEnv` lists is still removed.
     inherits.withhold(&mut command);
-    command
+    Some(command)
 }
 
 /// The exit code of `child`, or `None` when a signal ended it or it ran past [`LIMIT`].
@@ -1021,6 +1047,8 @@ pub fn login_row_for(
 /// [`bravebot_sandbox::programs::withhold_prefixed`] with
 /// [`bravebot_sandbox::programs::LOADER_PREFIXES`]. The token variables are removed so that `gh`
 /// answers from its stored login.
+///
+/// `None` for a `gh` with no path separator, as for [`stage_command`].
 fn login_command(
     gh: &Path,
     args: &[String],
@@ -1029,13 +1057,13 @@ fn login_command(
     confinement: Option<&Confinement>,
     held: impl IntoIterator<Item = (OsString, OsString)>,
     outside_stage_writable: &impl Fn(&Path) -> bool,
-) -> Command {
+) -> Option<Command> {
     let withheld = bravebot_config::scrub::withheld();
     let inherits = bravebot_sandbox::programs::Inherits::Without(&withheld);
     let held: Vec<(OsString, OsString)> = held.into_iter().collect();
     let names: Vec<OsString> = held.iter().map(|(name, _)| name.clone()).collect();
     let mut command = bravebot_sandbox::programs::start_against(
-        &bravebot_sandbox::programs::Resolved::found_earlier(gh),
+        &bravebot_sandbox::programs::Resolved::found_earlier(gh)?,
         inherits,
         unconfined_path(confinement),
         // The stored-login `gh` is a program bravebot found, so the generic names that select
@@ -1055,7 +1083,7 @@ fn login_command(
         names,
     );
     inherits.withhold(&mut command);
-    command
+    Some(command)
 }
 
 fn ask_for_the_login(
@@ -1083,7 +1111,8 @@ fn ask_for_the_login(
         confinement,
         std::env::vars_os(),
         &bravebot_sandbox::programs::outside_stage_writable,
-    );
+    )
+    .ok_or(Started::Other)?;
     let mut command = match confinement {
         Some(confinement) => confinement
             .wrap(command, &step, session)
@@ -1524,6 +1553,7 @@ mod tests {
     }
 
     /// The command a stage's program is started with, when the environment holds `name` as `value`.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn stage_with(name: &OsStr, value: &OsStr, writable: &Path) -> Command {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let index = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -1541,6 +1571,7 @@ mod tests {
             [(name.to_os_string(), value.to_os_string())],
             &judged(writable),
         )
+        .expect("an absolute path")
     }
 
     /// The command the stored-login `gh` is started with, when the environment holds `name` as
@@ -1550,6 +1581,7 @@ mod tests {
     }
 
     /// [`login_with`] for the run under `confinement`, or the run with none.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn login_in(
         confinement: Option<&Confinement>,
         name: &OsStr,
@@ -1567,6 +1599,7 @@ mod tests {
             [(name.to_os_string(), value.to_os_string())],
             &judged(writable),
         )
+        .expect("an absolute path")
     }
 
     fn removed(command: &Command, name: &OsStr) -> bool {
@@ -1794,6 +1827,7 @@ mod tests {
             "npm_config_init_module",
             "GOCACHEPROG",
             "_PYTHON_SYSCONFIGDATA_NAME",
+            "PY_SAX_PARSER",
             "CC",
             "CXX",
             "CGO_LDFLAGS",
@@ -1813,6 +1847,8 @@ mod tests {
             "ASFLAGS",
             "OBJCFLAGS",
             "GCC_EXEC_PREFIX",
+            "GCC_COMPARE_DEBUG",
+            "MAKEOVERRIDES",
             "CARGO_CREDENTIAL_ALIAS_PROBE",
             "COMPILE.c",
             "COMPILE.cc",
@@ -1854,6 +1890,10 @@ mod tests {
             "NODE_PATH",
             "PKG_CONFIG",
             "PYTHONEXECUTABLE",
+            "_PYTHON_SYSCONFIGDATA_PATH",
+            "PYTHON",
+            "NODE_GYP_FORCE_PYTHON",
+            "GCCGO",
             "BROWSER",
         ] {
             assert!(withheld(name, &planted, &session), "{name} was kept");

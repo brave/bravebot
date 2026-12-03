@@ -9,15 +9,16 @@ import { type Answering, replyFolder, replyRules, reported } from './project-que
 import { declined, markersOf, mayGo, route, sentInto } from './interjecting'
 import { type Interjection, type Live, NEW_CHAT, liveKey } from './live'
 import { conversationPreferences, setConversation } from './experience'
-import { Unconfigurable, METHOD, call, callBot, callSummon } from './rpc'
+import { Unconfigurable, METHOD, call, callAddress, callBot, callSummon } from './rpc'
 import { RequestFailed } from './rewind'
 import type { ScheduleAnswer } from '../shared/schedule'
+import { LOOPS_CHANGED, type LoopAnswer, type LoopKind } from '../shared/loop'
 import type { AsideStarted } from '../shared/aside'
 import { manifestTask } from '../shared/manifest'
 import { planRun as startPlanRun } from './plan-run'
 import { planTask } from '../shared/plan'
 import { carryOutPlan } from './plan-line'
-import { exitOf, folded, grantsOf, named, sent, summonOf, type Staged } from './staging'
+import { exitOf, folded, grantsOf, named, sent, summonOf, withoutMarker, type Staged } from './staging'
 import * as t from './transcript'
 
 /** What `useTurn` takes from the component that owns the sessions and the composer. */
@@ -35,10 +36,14 @@ export interface TurnInputs {
   backendReady: boolean | null
   draft: string
   setDraft: (text: string) => void
+  /** Chats whose queued message is on its way to the bridge, shared with `useGoal`. */
+  dequeuing: MutableRefObject<Set<string>>
+  /** Send a typed `/goal` line's argument, with what was staged on it (`useGoal`). */
+  goal: (handle: string, argument: string, staged: Staged[]) => Promise<void>
 }
 
 /** Sending, queueing, interjecting and cancelling turns, and answering what a turn asks. */
-export function useTurn({ handleRef, openedLives, updateSession, setLive, setProblem, setUnconfigured, refreshLives, live, livesRevision, backendReady, draft, setDraft }: TurnInputs) {
+export function useTurn({ handleRef, openedLives, updateSession, setLive, setProblem, setUnconfigured, refreshLives, live, livesRevision, backendReady, draft, setDraft, dequeuing, goal }: TurnInputs) {
   const answeringTrust = useRef(false)
 
   const answerTrust = useCallback(async (trusted: boolean) => {
@@ -127,9 +132,8 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
     // The files the prompt names with `@`, asked of the bridge before anything is drawn: a name
     // that cannot go stops the send here, with the message still where it was written. The bridge
     // reads the names again at `turn.send`, and that check is the one that decides what goes.
-    const mentioned = await window.bravebot.request<{ files: string[] }>('mentions.named', { session: handle, prompt: line })
-    if (!mentioned.ok) {
-      const refused = mentioned.error?.message ?? 'The files this message names could not be checked.'
+    // Nothing is sent: the message stays where it was written, or at the head of the queue.
+    const refuse = (refused: string) => {
       updateSession(handle, (old) => old ? {
         ...old,
         sendRefused: refused,
@@ -140,18 +144,34 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
         const key = liveKey(sending)
         if (!conversationPreferences(key).draft.trim()) setConversation(key, { draft: prompt })
       }
+    }
+    // The definition picked from the `@` list for this message, which answers this turn alone
+    // (ADDRESS-2). Its marker is no part of the task, and a line holding only the marker sends
+    // nothing and keeps the line (ADDRESS-5).
+    const addressed = staged.find((item) => item.via === 'address')
+    const task = addressed ? withoutMarker(prompt, addressed.marker).trim() : prompt
+    const taskShown = addressed ? withoutMarker(line, addressed.marker).trim() : line
+    if (addressed?.via === 'address' && !task) {
+      refuse(`${addressed.definition.name} needs a task. Write what it should do after ${addressed.marker}.`)
+      return
+    }
+    const mentioned = await window.bravebot.request<{ files: string[] }>('mentions.named', { session: handle, prompt: line })
+    if (!mentioned.ok) {
+      refuse(mentioned.error?.message ?? 'The files this message names could not be checked.')
       return
     }
     const mentionedFiles = Array.isArray(mentioned.ok.files) ? mentioned.ok.files : []
     const reads = [...new Set([...attachments.map((file) => file.path), ...mentionedFiles])]
     // Made here rather than inside the update so its id can be remembered: the agent says where
     // this prompt landed when the turn ends, and that answer has to find the row it belongs to.
-    const said = t.userSaid(prompt, summoned?.slug)
+    // An addressed prompt is drawn as the bridge records it, the task alone, with the definition
+    // it was addressed to drawn as a label at its start, so a fork finds it by its text.
+    const said = t.userSaid(task, summoned?.slug, undefined, addressed?.via === 'address' ? addressed.definition.name : undefined)
     updateSession(handle, (old) =>
       old
         ? {
             ...old,
-            summary: old.summary.title === NEW_CHAT ? { ...old.summary, title: prompt.slice(0, 70) } : old.summary,
+            summary: old.summary.title === NEW_CHAT ? { ...old.summary, title: task.slice(0, 70) } : old.summary,
             attachments: selectedFiles ? old.attachments : [],
             sendRefused: null,
             staging: queued ? old.staging : sent(old.staging),
@@ -166,13 +186,17 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
             awaitingOrdinal: said.id,
             running: true,
             queuePaused: old.queued?.length ? old.queuePaused : false,
-            // A summoned turn carries no briefing of this conversation's bot.
-            bot: old.bot ? { ...old.bot, grounded: summoned ? old.bot.grounded : true } : null,
+            // A summoned or addressed turn carries no briefing of this conversation's bot.
+            bot: old.bot ? { ...old.bot, grounded: summoned || addressed ? old.bot.grounded : true } : null,
           }
         : old,
     )
     try {
-      if (summoned) {
+      if (addressed?.via === 'address') {
+        // The main process checks the name against the definitions the bridge resolves now and
+        // sends this turn alone addressed to it (ADDRESS-3).
+        await callAddress({ session: handle, name: addressed.definition.name, prompt: task, ...(taskShown === task ? {} : { shown: taskShown }), model, attachments: attachments.map((file) => file.id), ...grants })
+      } else if (summoned) {
         // The main process names the summoned bot's definition and sends it for this turn alone.
         await callSummon({ session: handle, slug: summoned.slug, prompt, ...shown, model, attachments: attachments.map((file) => file.id), ...grants })
       } else if (bot) {
@@ -242,6 +266,44 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
         return
       }
       updateSession(handle, (old) => old ? { ...old, entries: [...old.entries, t.errored(String(error))] } : old)
+    }
+  }, [])
+
+  /**
+   * Carry out `/loop <argument>` for a line a person typed into the composer (CMD-1, LOOP-3).
+   *
+   * The bridge reads the argument with the code the terminal's `/loop` uses. Its answer is drawn as
+   * a row of the transcript and is never sent to the model. A start sends the loop's first tick at
+   * once (LOOP-4), so the tick's row and turn may arrive before the answer, which `loopAnswered`
+   * places ahead of them. A start is refused by the bridge while a turn runs (`turn_in_flight`, the
+   * bridge's decision and not a reading of the line here), and the line then waits in the queue to
+   * be asked again when the turn ends (LOOP-6, CMD-8). A line typed while a `/loop` line already
+   * waits waits behind it, whatever it is, so a `/loop stop` does not end the loops before the
+   * `/loop` typed first has started its own (LOOP-11, CMD-8).
+   *
+   * `kind` is `after` for a `/after` line (LOOP-18), which goes to `after.command` and takes a place
+   * among the same loops. The bridge takes it while a turn runs, since it sends nothing until its
+   * delay is up, so it waits in the queue only behind a `/loop` or `/after` line already waiting.
+   *
+   * `staged` is what the line names. Only its markers and file names are sent, and the bridge puts
+   * each back as the file's name, or as the sentence that a picture cannot join (DROP-4).
+   */
+  const loopCommand = useCallback(async (handle: string, kind: LoopKind, argument: string, line: string, staged: Staged[], queuedAlready = false) => {
+    const waiting = !queuedAlready && openedLives.current.get(handle)?.queued?.some((item) => item.loop !== undefined)
+    if (waiting) {
+      updateSession(handle, (old) => old ? { ...old, queued: [...(old.queued ?? []), { prompt: line, attachments: [], staged, loop: argument, loopKind: kind }] } : old)
+      return
+    }
+    try {
+      const answer = await call<LoopAnswer>(`${kind}.command`, { session: handle, argument, ...markersOf(staged) })
+      updateSession(handle, (old) => old ? { ...old, entries: t.loopAnswered(old.entries, answer, queuedAlready) } : old)
+      window.dispatchEvent(new CustomEvent(LOOPS_CHANGED, { detail: handle }))
+    } catch (error) {
+      if (error instanceof RequestFailed && error.code === 'turn_in_flight' && !queuedAlready) {
+        updateSession(handle, (old) => old ? { ...old, queued: [...(old.queued ?? []), { prompt: line, attachments: [], staged, loop: argument, loopKind: kind }] } : old)
+        return
+      }
+      updateSession(handle, (old) => old ? { ...old, entries: [...old.entries, t.errored(error instanceof RequestFailed ? error.reason : String(error))] } : old)
     }
   }, [])
 
@@ -316,10 +378,10 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
     send,
   }, handle, task, line, staged, queuedAlready), [send, updateSession])
 
-  // Chats whose queued message is between leaving the queue and `send` returning. `send` awaits the
-  // bridge's check of the message's `@` names before it marks the chat running, and without this the
-  // queue would take the next message in that gap and send both.
-  const dequeuing = useRef(new Set<string>())
+  // `dequeuing` holds the chats whose queued message is between leaving the queue and `send`
+  // returning. `send` awaits the bridge's check of the message's `@` names before it marks the chat
+  // running. Without it the queue would take the next message in that gap and send both, and the
+  // goal would ask for its next step before the person's prompt had gone.
   useEffect(() => {
     for (const item of openedLives.current.values()) {
       if (item.running || !item.queued?.length || askingFirst(item) || !mayGo(item)) continue
@@ -329,24 +391,27 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
       if (!message) continue
       const handle = item.handle
       dequeuing.current.add(handle)
-      // A waiting `/schedule` or `/recap` line is asked again and starts no turn, a waiting
-      // `/manifest` line starts its run with what was dropped on it (DROP-4), and a waiting `/plan`
-      // line sets plan mode and then sends its task alone.
+      // A waiting `/schedule` or `/recap` line is asked again and starts no turn, a waiting `/loop`
+      // line is asked again and its first tick is the bridge's to send, a waiting `/manifest` line
+      // starts its run with what was dropped on it (DROP-4), and a waiting `/plan` line sets plan
+      // mode and then sends its task alone.
       const settled = message.aside === 'recap'
         ? askAside(handle, 'recap', '', message.prompt, [], true)
-        : message.schedule !== undefined
-          ? schedule(handle, message.schedule, message.prompt, message.staged, true)
-          : message.manifest !== undefined
-            ? planRun(handle, message.manifest, message.prompt, true, message.staged)
-            : message.plan !== undefined
-              ? plan(handle, message.plan, message.prompt, message.staged, true)
-              : send(message.prompt, handle, message.attachments, message.staged)
+        : message.loop !== undefined
+          ? loopCommand(handle, message.loopKind ?? 'loop', message.loop, message.prompt, message.staged, true)
+          : message.schedule !== undefined
+            ? schedule(handle, message.schedule, message.prompt, message.staged, true)
+            : message.manifest !== undefined
+              ? planRun(handle, message.manifest, message.prompt, true, message.staged)
+              : message.plan !== undefined
+                ? plan(handle, message.plan, message.prompt, message.staged, true)
+                : send(message.prompt, handle, message.attachments, message.staged)
       void settled.finally(() => {
         dequeuing.current.delete(handle)
         refreshLives((revision) => revision + 1)
       })
     }
-  }, [live, livesRevision, send, askAside, planRun, plan, updateSession])
+  }, [live, livesRevision, send, askAside, loopCommand, planRun, plan, updateSession])
 
   /**
    * Send a line into the turn that is running (INPUT-10), or say it was not taken.
@@ -378,24 +443,26 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
    *
    * One callback for every kind in [`t.REPLY`], because the shape of the exchange is identical
    * and the differences are entirely in which method carries it. `remember` is only ever true
-   * for a run: it is the second answer that question has and the others do not.
+   * for a run: it is the second answer that question has and the others do not. `note` is the
+   * person's words sent with a plain yes or no to a write, a run or a call (PROMPT-12).
    *
    * The card is only marked once the agent has accepted the answer. Marking it first would
    * draw an approval the turn never received if the call failed, which is the one direction
    * this must not be wrong in.
    */
   const answer = useCallback(
-    async (kind: t.Asked, request: number, approve: boolean, remember = false) => {
+    async (kind: t.Asked, request: number, approve: boolean, remember = false, note?: string) => {
       const handle = handleRef.current
       if (!handle) return
       const decision = approve ? 'approve' : 'reject'
       try {
-        await call(METHOD[kind], { session: handle, request, decision, remember })
+        // A blank note is left out of the params, so the reply reads as one with nothing typed.
+        await call(METHOD[kind], t.replyParams(handle, request, decision, remember, note))
         updateSession(handle, (old) =>
           old
             ? {
                 ...old,
-                entries: t.decide(old.entries, kind, request, decision, remember),
+                entries: t.decide(old.entries, kind, request, decision, remember, note),
                 // An approved plan is fixed, so the run is past planning: its working row says
                 // it is working until a later phase says what on.
                 ...(kind === 'manifest' && approve && old.phase === 'planning' ? { phase: null } : {}),
@@ -439,6 +506,19 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
       void schedule(handle, exit.argument, exit.line, exit.staged)
       return
     }
+    if (exit.to === 'goal' && handleRef.current) {
+      setDraft('')
+      setLive((old) => old ? { ...old, staging: sent(old.staging) } : old)
+      void goal(handleRef.current, exit.argument, exit.staged)
+      return
+    }
+    if (exit.to === 'loop' && handleRef.current) {
+      const handle = handleRef.current
+      setDraft('')
+      setLive((old) => old ? { ...old, attachments: [], staging: sent(old.staging) } : old)
+      void loopCommand(handle, exit.kind, exit.argument, exit.line, exit.staged)
+      return
+    }
     if (exit.to === 'aside' && handleRef.current) {
       setDraft('')
       void askAside(handleRef.current, exit.kind, exit.question, exit.line, exit.staged)
@@ -480,11 +560,23 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
       void schedule(handleRef.current, exit.argument, exit.line, exit.staged)
       return
     }
+    if (exit.to === 'loop') {
+      setDraft('')
+      setLive((old) => old ? { ...old, attachments: [], staging: sent(old.staging) } : old)
+      void loopCommand(handleRef.current, exit.kind, exit.argument, exit.line, exit.staged)
+      return
+    }
     const task = exit.to === 'prompt' ? planTask(exit.line) : null
     if (task !== null) {
       setDraft('')
       setLive((old) => old ? { ...old, staging: sent(old.staging) } : old)
       void plan(handleRef.current, task, exit.line, exit.staged)
+      return
+    }
+    if (exit.to === 'goal') {
+      setDraft('')
+      setLive((old) => old ? { ...old, staging: sent(old.staging) } : old)
+      void goal(handleRef.current, exit.argument, exit.staged)
       return
     }
     if (exit.to === 'aside') {
@@ -503,7 +595,7 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
     setDraft('')
     // A refused send puts `exit.line` back in the composer, which is the words.
     void send(exit.line, undefined, undefined, exit.staged)
-  }, [draft, live?.staging, live?.running, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, send, schedule, askAside, planRun, plan, backendReady])
+  }, [draft, live?.staging, live?.running, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, send, schedule, loopCommand, askAside, planRun, plan, backendReady, goal])
 
   /** What the composer's interject key does: queue the line behind the turn, or send it into the turn. */
   const interjectDraft = () => {
@@ -517,12 +609,26 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
       void schedule(handle, exit.argument, exit.line, exit.staged)
       return
     }
+    // Never interjected: a `/loop` line is asked of the bridge, and waits for the turn where it
+    // starts a loop (LOOP-6).
+    if (exit.to === 'loop') {
+      setDraft('')
+      setLive((old) => old ? { ...old, attachments: [], staging: sent(old.staging) } : old)
+      void loopCommand(handle, exit.kind, exit.argument, exit.line, exit.staged)
+      return
+    }
     // Never interjected: a plan line waits for the running turn (MODE-12).
     const task = exit.to === 'prompt' ? planTask(exit.line) : null
     if (task !== null) {
       setDraft('')
       setLive((old) => old ? { ...old, staging: sent(old.staging) } : old)
       void plan(handle, task, exit.line, exit.staged)
+      return
+    }
+    if (exit.to === 'goal') {
+      setDraft('')
+      setLive((old) => old ? { ...old, staging: sent(old.staging) } : old)
+      void goal(handle, exit.argument, exit.staged)
       return
     }
     if (exit.to === 'aside') {

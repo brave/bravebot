@@ -140,7 +140,7 @@ the only answer that costs no one a decision, and the only one that works before
 Everything outside the working tree has it already: `read_file`, `write_file`, `edit_file` and
 `search` resolve a path and refuse one that lands outside, symlinks included. Its strict form
 covers what the agent authenticates with, `~/.bravebot/gateway-keys.json`,
-`~/.bravebot/brave-key.json`, `~/.bravebot/chatgpt-account.json`, `~/.bravebot/xai-account.json`, a
+`~/.bravebot/brave-key.json`, `~/.bravebot/chatgpt-account.json`, `~/.bravebot/xai-account.json`, `~/.bravebot/google-account.json`, a
 `~/.bravebot/leo-premium.json` that an earlier version left, and the credentials that sign or authorise a model request, which CRED-14 puts
 out of reach of every program, prompt and record with no legitimate exception. A program a turn runs under the confined default is refused `~/.bravebot` (or the directory `BRAVEBOT_HOME` puts elsewhere) as
 it is refused `~/.ssh` ([SANDBOX-12](sandboxing.md#SANDBOX-12)), except `~/.bravebot/sessions`,
@@ -284,7 +284,7 @@ would end the credential. The tier is the one entry on that record every credent
 whatever its tier, which is why the record reaches past the two tiers CRED-25 asks an account of.
 
 **What stands where.** Every credential the record holds stands at Held: the signing key, the AWS
-credentials, a gateway's token, the premium key, the search key and the ChatGPT and xAI sign-ins. The
+credentials, a gateway's token, the premium key, the search key and the ChatGPT, xAI and Google sign-ins. The
 search key is the first variable `webSearch.env` names that holds text, or else the file
 `webSearch.keyFile` names, which a person got from the Brave Search API
 dashboard: its walk drops at all three gates as the premium key's does, each recorded as one nobody
@@ -679,6 +679,14 @@ presented to `api.x.ai` alone, as a bearer on a request that follows no redirect
 account says a sentence chosen from the step and a status, and repeats nothing a reply said, since an error
 body carried the account's team identifier ([XAI-15](xai-sign-in.md#XAI-15)).
 
+**The stored Google sign-in.** `~/.bravebot/google-account.json` holds an access token, a refresh token and the
+OAuth client the person gave, with its secret where the client has one (the Google sign-in spec,
+[google-sign-in.md](google-sign-in.md)), and this clause holds them as it holds the xAI sign-in's: they are in
+the secret type, so a print of one is a redaction, and the file is one of the locations a program a turn runs
+is refused ([SANDBOX-12](sandboxing.md#SANDBOX-12)). The access token goes to the Vertex host the project and
+location build and the refresh token and the secret to Google's token host alone. `auth logout google` removes
+the file and ends nothing at Google.
+
 **The stored premium key.** `~/.bravebot/brave-key.json` holds the key
 ([PREM-14](premium-credentials.md#PREM-14)), and this clause holds it as it holds the gateway keys. It
 is in the secret type from the read of its file on, so a print of it is a redaction. The file is one
@@ -711,8 +719,8 @@ is owed there is the test, which scans the trail for every secret the process ho
 `verified-by: bravebot_config::scrub::a_name_from_the_settings_file_is_not_one_of_this_agents_own`
 `verified-by: bravebot_config::scrub::the_variables_a_provider_block_names_are_withheld`
 `verified-by: bravebot_agent::exec::a_gateways_environment_token_does_not_reach_a_program_it_runs`
-`verified-by: bravebot_agent::confine::a_windows_session_on_the_home_directory_is_refused_for_the_state_directory`
-`verified-by: bravebot_agent::confine::a_stage_reads_the_machine_and_is_refused_the_credential_locations`
+`verified-by: bravebot_agent::confine::tests::a_windows_session_on_the_home_directory_is_refused_for_the_state_directory`
+`verified-by: bravebot_agent::confine::tests::a_stage_reads_the_machine_and_is_refused_the_credential_locations`
 `verified-by: bravebot_sandbox::base::the_run_base_reads_the_session_records_and_no_other_file_in_the_state_directory`
 `verified-by: bravebot_cli::brave::a_typed_key_is_stored_private_and_never_said`
 `verified-by: bravebot_cli::running::auth_status_brave_reports_a_stored_key_without_the_key`
@@ -720,6 +728,7 @@ is owed there is the test, which scans the trail for every secret the process ho
 `verified-by: bravebot_tui::opener::the_opener_is_not_handed_this_agents_own_credentials`
 `verified-by: bravebot_cli::chatgpt_account::no_value_of_a_chatgpt_sign_in_reaches_an_output_of_a_run_that_signs_in_renews_and_fails`
 `verified-by: bravebot_skus::xai::account::the_tokens_are_redacted_wherever_the_account_is_printed`
+`verified-by: bravebot_skus::google::account::nothing_secret_is_printed_by_a_refusal_or_the_debug_form`
 `verified-by: bravebot_cli::xai_sign_in::a_sign_in_runs_end_to_end_and_no_value_it_handled_is_shown_or_kept_but_in_the_file`
 `verified-by: bravebot_aichat::client::an_openai_key_is_in_no_error_event_log_or_reply_on_the_roster_and_chat_paths`
 `verified-by: bravebot_cli::running::an_openai_key_is_in_no_file_a_run_writes_and_nothing_it_prints`
@@ -797,7 +806,7 @@ owns the tree and is the one who can say which it is.
 `verified-by: bravebot_agent::turn::the_read_prompt_says_which_value_it_is_asking_about`
 `verified-by: bravebot_agent::turn::a_file_agreed_to_once_is_not_asked_about_again_this_session`
 `verified-by: bravebot_agent::turn::a_file_agreed_to_in_an_earlier_turn_is_not_asked_about_again`
-`verified-by: bravebot_tui::app::an_answer_to_show_a_file_does_not_cover_the_file_by_that_name_after_moving`
+`verified-by: bravebot_tui::app::tests::permissions::an_answer_to_show_a_file_does_not_cover_the_file_by_that_name_after_moving`
 `verified-by: bravebot_agent::turn::a_read_of_a_file_nobody_vouched_for_is_not_scanned`
 `verified-by: bravebot_agent::turn::a_read_of_a_file_holding_no_credential_is_not_asked_about`
 `verified-by: bravebot_agent::turn::a_credential_in_history_is_held_back_until_the_person_agrees`

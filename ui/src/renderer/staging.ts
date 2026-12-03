@@ -16,7 +16,10 @@ import type { DropOutcome, DroppedFile } from '../shared/drops'
 import { FOLDED_TEXT_MAX, type PastedPicture, type PastedText } from '../shared/pastes'
 import { summonMarker } from '../shared/summons'
 import { btwQuestion, isRecap } from '../shared/aside'
+import { goalArgument } from '../shared/goal'
 import { scheduleArgument } from '../shared/schedule'
+import type { Taken } from '../shared/mentions'
+import { afterArgument, loopArgument, type LoopKind } from '../shared/loop'
 
 /** A bot picked from the `@` list for one message (MEMORY-14). */
 export interface SummonedBot {
@@ -25,11 +28,20 @@ export interface SummonedBot {
   avatar: string
 }
 
+/** A definition picked from the `@` list to address one message to (ADDRESS-2). */
+export interface AddressedDefinition {
+  name: string
+  description: string | null
+  /** The `[@name]` the pick is written as, from the bridge's row. */
+  marker: string
+}
+
 /** One staged thing and the marker that stands for it. */
 export type Staged =
   | { marker: string; via: 'drop'; file: DroppedFile }
   | { marker: string; via: 'paste'; picture: PastedPicture }
   | { marker: string; via: 'summon'; bot: SummonedBot }
+  | { marker: string; via: 'address'; definition: AddressedDefinition }
   | { marker: string; via: 'text'; pasted: PastedText }
 
 export interface Staging {
@@ -175,14 +187,16 @@ export function leaving(staging: Staging | undefined, draft: string): { words: s
 }
 
 /**
- * Where a draft goes when it leaves the composer, and what it carries there: a `/schedule`
- * argument, a `/btw` or `/recap` question, or a prompt to send, queue or put into the turn. Each is
+ * Where a draft goes when it leaves the composer, and what it carries there: a `/schedule`,
+ * `/goal` or `/loop` argument, a `/btw` or `/recap` question, or a prompt to send, queue or put into the turn. Each is
  * read from the words, with every folded paste put back, so no exit carries a marker (PASTE-1).
  * `line` is the words, which is also what goes back into the composer when the exit fails.
  */
 export type Exit =
   | { to: 'schedule'; argument: string; line: string; staged: Staged[] }
+  | { to: 'loop'; kind: LoopKind; argument: string; line: string; staged: Staged[] }
   | { to: 'aside'; kind: 'btw' | 'recap'; question: string; line: string; staged: Staged[] }
+  | { to: 'goal'; argument: string; line: string; staged: Staged[] }
   | { to: 'prompt'; line: string; staged: Staged[] }
 
 /** The exit `draft` takes, or null for a blank draft. */
@@ -191,6 +205,12 @@ export function exitOf(staging: Staging | undefined, draft: string): Exit | null
   if (!line) return null
   const argument = scheduleArgument(line)
   if (argument !== null) return { to: 'schedule', argument, line, staged }
+  const condition = goalArgument(line)
+  if (condition !== null) return { to: 'goal', argument: condition, line, staged }
+  const repeated = loopArgument(line)
+  if (repeated !== null) return { to: 'loop', kind: 'loop', argument: repeated, line, staged }
+  const later = afterArgument(line)
+  if (later !== null) return { to: 'loop', kind: 'after', argument: later, line, staged }
   const question = btwQuestion(line)
   if (question !== null) return { to: 'aside', kind: 'btw', question, line, staged }
   if (isRecap(line)) return { to: 'aside', kind: 'recap', question: '', line, staged }
@@ -218,26 +238,46 @@ function writtenAt(draft: string, caret: number, written: string[]): { draft: st
 }
 
 /**
- * Summon `bot` for the message: the half-typed `word` at the end of `draft` becomes the bot's
- * marker. A message summons one bot, so a bot picked before is taken off, marker and all.
- * `null` where the draft does not end in `word`, as `acceptMention` leaves such a draft alone.
+ * `item` staged in place of any bot or definition picked before: a message summons one bot or is
+ * addressed to one definition, so the older item is taken off. `taken` is the draft and caret the
+ * bridge's `mentions.take` answered for the pick, which also removed the earlier marker from the
+ * draft. Nothing is spliced here.
  */
-export function stageSummon(staging: Staging, bot: SummonedBot, draft: string, word: string | null): StagedPaste | null {
-  if (word === null || !word.startsWith('@') || !draft.endsWith(word)) return null
-  const marker = summonMarker(bot.name, bot.slug)
-  let kept = draft.slice(0, draft.length - word.length)
-  const staged = staging.staged.filter((item) => {
-    if (item.via !== 'summon') return true
-    kept = withoutMarker(kept, item.marker)
-    return false
-  })
-  const text = `${marker} `
-  return { staging: { made: staging.made, staged: [...staged, { marker, via: 'summon', bot }] }, draft: kept + text, caret: kept.length + text.length }
+function picked(staging: Staging, item: Extract<Staged, { via: 'summon' | 'address' }>, taken: Taken): StagedPaste {
+  const staged = staging.staged.filter((old) => old.via !== 'summon' && old.via !== 'address')
+  return { staging: { made: staging.made, staged: [...staged, item] }, draft: taken.draft, caret: taken.caret }
+}
+
+/** The marker of the bot or definition picked before, which a new pick sends to `mentions.take` to be taken out of the draft. */
+export function earlierMarker(items: Staged[]): string | null {
+  for (const item of items) if (item.via === 'summon' || item.via === 'address') return item.marker
+  return null
+}
+
+/** The marker a pick of `bot` writes. */
+export function summonedMarker(bot: SummonedBot): string {
+  return summonMarker(bot.name, bot.slug)
+}
+
+/** Summon `bot` for the message, with the draft and caret `mentions.take` answered for its marker. */
+export function stageSummon(staging: Staging, bot: SummonedBot, taken: Taken): StagedPaste {
+  return picked(staging, { marker: summonedMarker(bot), via: 'summon', bot }, taken)
+}
+
+/** Address the message to `definition` (ADDRESS-2), with the draft and caret `mentions.take` answered for its marker. */
+export function stageDefinition(staging: Staging, definition: AddressedDefinition, taken: Taken): StagedPaste {
+  return picked(staging, { marker: definition.marker, via: 'address', definition }, taken)
 }
 
 /** The bot a send summons, if its draft still names one. */
 export function summonOf(items: Staged[]): SummonedBot | null {
   for (const item of items) if (item.via === 'summon') return item.bot
+  return null
+}
+
+/** The definition a send is addressed to, if its draft still names one. */
+export function addressOf(items: Staged[]): AddressedDefinition | null {
+  for (const item of items) if (item.via === 'address') return item.definition
   return null
 }
 

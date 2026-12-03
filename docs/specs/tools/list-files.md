@@ -30,7 +30,10 @@ instruction, so the names are treated as content and not shown to the planner.
 A call with `read: true` has an untrusted listing released in the same result where the mode or a
 check answers `vet_content`, with the label and trail entry a `vet_content` call on it would give
 ([VET-6](vet-content.md#VET-6)). The names then reach the planner as a trusted listing's do, with
-the same sentences about a cap, a pattern, a directory that could not be opened and links.
+the same sentences about a cap, a pattern, a directory that could not be opened and links. A run not
+offered `vet_content`, which a delegate is, is offered no `read`
+([VET-6](vet-content.md#VET-6)); [LIST-2](#LIST-2) says how it reads a file an untrusted listing
+found.
 
 **The same bytes come back from a language server, and [LSP-3](lsp.md#LSP-3) treats them the same
 way.** An answer naming a file nobody vouched for is quarantined whole, because a location is a name
@@ -82,7 +85,21 @@ single reference does.
 What a reference to a file is for depends on the entry's label, which comes from the trust map when
 the entry is reserved and which the entry's line already shows. The header has one sentence for each
 label class among the listing's files, never one per entry. For files labelled untrusted it says
-that read_file has nothing to add, because the reference already is the file. For files labelled
+that the reference already is the file, and, where the run is offered read_file, that read_file has
+nothing to add; a run not offered read_file is not told its name
+([TOOL-6](tool-surface.md#TOOL-6)). A run offered
+read_file and not `vet_content`, which a delegate is ([VET-2](vet-content.md#VET-2)), is told
+instead that it reads such a file by naming the entry's reference as read_file's `path_ref` or by
+giving read_file a path it types, and that read_file offers to vouch for a file nobody vouched for
+and shows what it holds where the offer is accepted, a picture or a PDF still coming back as a
+reference. A `path_ref` is offered for a vouch whatever the name behind it
+([TRUST-8](../trust-map.md#TRUST-8)), and a delegate's offer is answered against the mode it was
+lent ([MODE-9](../permission-modes.md#MODE-9)). Where nobody can be asked and the mode does not
+answer the offer ([CLI-1](../cli.md#CLI-1)) the offer is refused, so that run is told read_file has
+nothing to add. An unattended run in bypass has nobody to ask, and its mode answers the offer, so
+it is told that read_file offers to vouch.
+The sentence names read_file and never `vet_content` ([TOOL-6](tool-surface.md#TOOL-6)), and names
+no mode, since a person and the bypass mode both answer the offer. For files labelled
 trusted it says that the label lets the planner read them, which is not always a person's vouch,
 and that read_file shows the file when the entry's reference is named as `path_ref`,
 and that a picture or a PDF still comes back as a reference ([READ-5](read-file.md#READ-5)), as
@@ -103,6 +120,11 @@ and a range keeps every one of those.
 leaves it unable to read a trusted file, since it holds a reference and no name, so it guesses names
 until a read works.
 
+**Why a run without `vet_content` is told of read_file.** It is offered no `read` and cannot call
+`vet_content`, so the vouch read_file offers is the one way it has to read a file the listing found.
+A delegate told that read_file has nothing to add holds a reference with no move that reads it,
+so it guesses what the file holds.
+
 `verified-by: bravebot_agent::turn::a_large_quarantined_listing_says_what_its_references_are_once`
 `verified-by: bravebot_core::reference::a_listing_is_described_once_with_a_line_per_run_of_files_and_one_per_run_of_directories`
 `verified-by: bravebot_core::reference::a_run_of_files_that_share_a_label_is_one_line_with_a_count`
@@ -118,6 +140,11 @@ until a read works.
 `verified-by: bravebot_core::reference::a_listing_of_one_label_says_only_that_labels_sentence`
 `verified-by: bravebot_core::reference::a_trusted_entry_names_read_file_only_where_the_run_is_offered_it`
 `verified-by: bravebot_agent::turn::a_trusted_entry_of_a_mixed_listing_is_read_through_its_reference`
+`verified-by: bravebot_core::reference::an_untrusted_entry_names_read_file_where_it_is_the_one_route_and_can_be_answered`
+`verified-by: bravebot_agent::turn::a_delegate_is_told_read_file_offers_to_vouch_for_a_file_its_walk_found`
+`verified-by: bravebot_agent::turn::a_delegate_whose_offer_to_vouch_nobody_answers_is_not_told_read_file_offers_one`
+`verified-by: bravebot_agent::turn::a_delegate_of_an_attended_run_that_asks_is_told_read_file_offers_to_vouch`
+`verified-by: bravebot_agent::turn::a_delegate_of_an_unattended_run_in_bypass_is_told_read_file_offers_to_vouch`
 `verified-by: bravebot_core::policy::an_entry_reference_names_its_directory_and_never_its_file`
 `verified-by: bravebot_core::policy::reserving_the_wrong_number_of_names_is_refused`
 `verified-by: bravebot_agent::tools::tests::editing::an_edit_by_reference_that_cannot_be_read_does_not_name_the_file`
@@ -147,6 +174,25 @@ A pattern with no `/` is matched against the file name alone. One with a `/` is 
 the path from the directory the call named and against the path from the workspace root, and a
 file either reading matches is kept. `search`'s `include` is read the same way.
 
+A listing does not open a subdirectory that no file beneath it can be selected from. The test is
+made on the expanded patterns and the subdirectory's relative name alone, for each reading and each
+brace expansion: a subdirectory is skipped only where no reading of any expansion can reach it. A
+pattern whose first segment is a literal name (`.somefolder/**`, `crates/agent-*/src/**`) reaches only
+the directories that name leads to, and a segment with `*` or `?` after that first one matches the
+names it can match and no others. Pruning does nothing, and every directory is opened, for each of
+these patterns: one with no `/`; one whose first segment contains `*` or `?` (`*/profile.json`,
+`?/x/y.rs`, `agent-*/src`, and `**/*.rs`, whose first segment is `**`); one that still holds a `{`
+or `}` because an oversized expansion or an unbalanced brace left it as its literal; and no pattern
+at all. Each brace alternative is tested on its own, so a directory is kept when any alternative can
+reach it, and an alternative with no `/` keeps every directory. A pattern segment that is empty
+(`src/`, `a//b`) can never be satisfied, since a path segment is never empty, so such a pattern
+reaches nothing beneath any directory. The test runs
+after the permission rules and after the directory bounds of [LIST-5](#LIST-5), so what a rule
+withholds, which subdirectories a bounded walk takes and which it stops at or leaves out do not
+change: only the descent is skipped. A skipped directory is not opened, so it cannot set the
+unreadable-directory flag, and the links in it are not counted ([LIST-6](#LIST-6)). Only a listing
+skips directories; the walk of a search or a repository map opens each.
+
 **Why.** A backtracking pattern arriving through a turn is a denial-of-service vector. Expanding a
 group before the walk is what keeps that bound: each alternative is an ordinary pattern applied
 once per path, so a group costs a multiple of the work and never a power of it.
@@ -167,10 +213,25 @@ call could not have listed.
 `verified-by: bravebot_agent::glob::a_pathological_pattern_does_not_blow_up`
 `verified-by: bravebot_agent::workspace::the_original_noise_directories_are_still_skipped`
 `verified-by: bravebot_agent::workspace::noise_directories_from_other_ecosystems_are_skipped`
-`verified-by: bravebot_agent::tools::both_glob_arguments_describe_the_matcher_the_same_way`
-`verified-by: bravebot_agent::tools::list_files_names_every_directory_its_walk_skips`
+`verified-by: bravebot_agent::tools::tests::glob_arguments::both_glob_arguments_describe_the_matcher_the_same_way`
+`verified-by: bravebot_agent::tools::tests::glob_arguments::list_files_names_every_directory_its_walk_skips`
 `verified-by: bravebot_agent::workspace::a_listing_glob_may_be_written_from_the_directory_it_names`
 `verified-by: bravebot_agent::workspace::a_search_include_may_be_written_from_the_directory_it_names`
+`verified-by: bravebot_agent::glob::a_literal_prefix_rules_out_a_sibling_directory`
+`verified-by: bravebot_agent::glob::a_wildcard_segment_is_followed_exactly`
+`verified-by: bravebot_agent::glob::a_double_star_keeps_every_depth_below_its_prefix`
+`verified-by: bravebot_agent::glob::a_pattern_with_no_literal_directory_prefix_prunes_nothing`
+`verified-by: bravebot_agent::glob::every_brace_alternative_may_keep_a_directory`
+`verified-by: bravebot_agent::glob::a_pattern_whose_last_segment_is_a_directory_name_has_no_file_beneath_it`
+`verified-by: bravebot_agent::glob::pruning_never_hides_a_matching_file`
+`verified-by: bravebot_agent::glob::an_empty_pattern_segment_can_never_be_satisfied`
+`verified-by: bravebot_agent::glob::a_pattern_with_many_double_stars_is_answered`
+`verified-by: bravebot_agent::workspace::a_pattern_naming_one_directory_opens_only_that_directory`
+`verified-by: bravebot_agent::workspace::a_wildcard_segment_and_a_brace_group_in_the_prefix_prune_exactly`
+`verified-by: bravebot_agent::workspace::a_pattern_prunes_by_either_reading_of_it`
+`verified-by: bravebot_agent::workspace::a_pattern_with_no_slash_skips_no_directory`
+`verified-by: bravebot_agent::workspace::a_pattern_with_a_literal_prefix_does_not_change_which_directories_a_bounded_walk_takes`
+`verified-by: bravebot_agent::workspace::a_rule_still_keeps_a_directory_a_pattern_names_out_of_a_listing`
 
 <a id="LIST-4"></a>
 ### LIST-4: a truncated listing says it was truncated
@@ -185,6 +246,27 @@ subdirectories out that way is reported as truncated too.
 
 **Why.** Silence would let the planner conclude a file does not exist when the answer was cut off.
 
+A listing's walk also runs under the time budget of a search, `search.maxSeconds`
+([SEARCH-3](search.md#SEARCH-3), [SEARCH-9](search.md#SEARCH-9)), 10 seconds where the settings name
+none. A listing opens no file, so the budget bounds the walk and nothing else. The tool description tells the
+planner that a listing stops at a time limit and says so, and that a directory, a depth or a
+pattern that starts with a literal directory narrows it. The clock is asked before
+each file and each subdirectory the walk takes, so the walk stops at the next entry. What it had
+collected is the listing, in the walk's sorted order, and the result says that the listing ran out
+of time, that it is incomplete, and that a directory, a pattern or a depth narrows it. The clock is
+a fact of its own, apart from the caps: a listing both cut by a cap and stopped by the clock says
+both, whether the planner reads the names or a quarantined listing was kept back after `read: true`
+as one reference. A `list_files` step of a manifest says on its line that the list ran out of time
+and is incomplete, since the line is what the person reads of the step. A time cut is
+not deterministic, as the time cap of a search is not ([SEARCH-3](search.md#SEARCH-3)): the entries
+collected are the head of the same order on every run, and how many there are depends on how fast the
+disk was. A listing that ran out of time before it took any file is not worded `(no files)` and does
+not say the pattern matched no file, since the walk did not look at the whole tree. The sentence is
+fixed words with no name in it, and it travels beside the references when the listing is
+quarantined, as the cap does. Whether the clock ran out is a fact about the walk, released with the
+cap and the unreadable-directory flag by the release that already exists, so it adds no use of
+`declassify`. A search's walk and a repository map's have no clock ([SEARCH-9](search.md#SEARCH-9)).
+
 `verified-by: bravebot_agent::workspace::a_listing_past_the_cap_reports_truncation`
 `verified-by: bravebot_agent::workspace::a_bounded_listing_shares_its_cap_across_directories`
 `verified-by: bravebot_agent::workspace::a_bounded_listing_takes_at_most_the_cap_of_subdirectories_from_one_directory_and_goes_on`
@@ -197,6 +279,17 @@ subdirectories out that way is reported as truncated too.
 `verified-by: bravebot_agent::turn::a_quarantined_listing_says_how_many_subdirectories_a_cut_directory_left_out`
 `verified-by: bravebot_agent::turn::a_released_search_or_listing_keeps_its_cap_and_paging_notes`
 `verified-by: bravebot_agent::turn::a_search_or_listing_kept_back_after_asking_to_read_keeps_its_cap_and_paging_notes`
+`verified-by: bravebot_agent::workspace::a_listing_that_ran_out_of_time_says_so`
+`verified-by: bravebot_agent::workspace::a_search_walks_the_whole_tree_whatever_its_clock_says`
+`verified-by: bravebot_agent::tools::tests::editing::a_listing_that_ran_out_of_time_says_so_and_how_to_narrow_it`
+`verified-by: bravebot_agent::tools::tests::editing::a_listing_that_ran_out_of_time_before_finding_a_file_is_not_an_empty_directory`
+`verified-by: bravebot_agent::tools::tests::editing::a_quarantined_listing_carries_the_time_out_beside_its_references`
+`verified-by: bravebot_agent::turn::a_quarantined_listing_that_ran_out_of_time_says_so_beside_its_references`
+`verified-by: bravebot_agent::turn::sentences::a_timed_out_listing_is_told_beside_the_reference_and_not_as_a_cap`
+`verified-by: bravebot_agent::turn::a_kept_back_listing_that_ran_out_of_time_says_so`
+`verified-by: bravebot_agent::turn::a_kept_back_listing_says_both_that_it_ran_out_of_time_and_that_it_met_a_link`
+`verified-by: bravebot_agent::turn::a_kept_back_listing_cut_by_a_cap_and_by_the_clock_says_both`
+`verified-by: bravebot_agent::manifest::a_listing_step_that_ran_out_of_time_says_the_list_is_incomplete`
 
 <a id="LIST-5"></a>
 ### LIST-5: a listing walks the whole tree unless it is given a depth, and says where it stopped
@@ -320,11 +413,12 @@ placed the link, and this clause adds no reach. `repo_map` has the same walk and
 count: [repo-map.md](repo-map.md).
 
 `verified-by: bravebot_agent::workspace::a_listing_counts_every_symbolic_link_it_did_not_enter`
+`verified-by: bravebot_agent::workspace::a_directory_skipped_for_the_pattern_does_not_add_its_links_to_the_count`
 `verified-by: bravebot_agent::tools::tests::editing::a_listing_counts_the_links_it_did_not_enter_and_does_not_name_them`
 `verified-by: bravebot_agent::tools::tests::editing::a_quarantined_listing_carries_the_link_count_beside_its_references`
 `verified-by: bravebot_agent::turn::a_quarantined_listing_tells_the_model_how_many_links_it_did_not_enter`
 `verified-by: bravebot_agent::turn::sentences::links_not_entered_are_counted_beside_the_reference_and_no_note_means_none`
-`verified-by: bravebot_agent::tools::list_files_names_every_directory_its_walk_skips`
+`verified-by: bravebot_agent::tools::tests::glob_arguments::list_files_names_every_directory_its_walk_skips`
 
 <a id="LIST-7"></a>
 ### LIST-7: a listing whose pattern selected no file says so, and names syntax the matcher lacks
@@ -334,7 +428,10 @@ this says nothing about whether such a file exists. The sentence also says that 
 case-sensitive and that a brace group such as `{r,R}eadme*` covers both cases. It is written when
 the result is empty and when it holds only the directories a bounded walk stopped at
 ([LIST-5](#LIST-5)), which the pattern does not apply to and which would otherwise read as a listing
-in which the pattern worked. A call with no pattern words its empty result as before.
+in which the pattern worked. A call with no pattern words its empty result as before. A listing
+that ran out of time ([LIST-4](#LIST-4)) does not say it: the walk did not look at the whole tree,
+so the pattern selecting nothing is not what the empty answer is about, and the sentence about the
+clock is said in its place.
 
 When the pattern holds a character class, an extended glob or a leading `!`, the sentence adds the
 advice `search` gives for an `include` ([SEARCH-5](search.md#SEARCH-5)), from the same function. The

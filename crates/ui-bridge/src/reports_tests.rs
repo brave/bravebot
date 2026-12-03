@@ -627,6 +627,11 @@ fn a_turn(
         permission_mode: bravebot_agent::LiveMode::default(),
         mcp_requested: Vec::new(),
         watches: Arc::new(Mutex::new(bravebot_agent::watch::Watches::new())),
+        goal: Arc::default(),
+        working_towards: None,
+        loops: Default::default(),
+        tick: None,
+        later_look: bravebot_agent::turn::LaterLook::Nothing,
         model: None,
         addressing: None,
         addressing_standing: false,
@@ -647,6 +652,8 @@ fn a_turn(
         interjections: Default::default(),
         actors: Default::default(),
         published: Default::default(),
+        scope_watch: None,
+        locally: None,
     }
 }
 

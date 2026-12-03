@@ -69,13 +69,111 @@ pub const MAX_SEARCH_CONTEXT: usize = 10;
 /// Reached, the search keeps the matches and stops adding the lines around them, and says so.
 pub(super) const MAX_CONTEXT_LINES: usize = 1_000;
 
+/// How many characters the lines of one search result may come to in all, matches and context
+/// lines together, counting a newline after each and a `--` line between groups of context.
+///
+/// The caps on matches, on context lines and on a line's length bound the *count* of what a result
+/// holds, and together they allow several hundred thousand characters: 200 matches of 500
+/// characters with 10 lines of context either side is over 2,000,000 before the 1,000-line context
+/// cap applies, and 1,000 context lines of 500 characters alone is 500,000. A turn re-sends every
+/// result with each later request, so the size of a result is paid for on every round until the
+/// conversation is compacted. This bounds the size the way [`MAX_PAGE_CHARS`] bounds a page of a
+/// file, about 5,000 tokens at four characters a token.
+pub(crate) const MAX_SEARCH_CHARS: usize = 20_000;
+
+/// What the `--` line a result writes between two groups of context that are not adjacent costs,
+/// counting its newline.
+const GROUP_SEPARATOR_CHARS: usize = 3;
+
+/// What one line of a result costs against [`MAX_SEARCH_CHARS`]: `path`, a separator, the line
+/// number, a separator, the text and the newline after it. A match and a context line cost the same,
+/// since they differ only in which separator they write.
+///
+/// In the rows of a search that named one file the path is not written, so `path_chars` is 0 there
+/// and the line costs the line number, one separator, the text and the newline.
+fn line_chars(path_chars: usize, line: usize, text: &str) -> usize {
+    let separators = if path_chars == 0 { 1 } else { 2 };
+    path_chars + line.to_string().len() + separators + text.chars().count() + 1
+}
+
+/// Drops the lines of a result past [`MAX_SEARCH_CHARS`], and reports whether it dropped anything
+/// and whether what it dropped included a match.
+///
+/// The two lists are walked in file and line order, the order the result is written in, so what is
+/// kept is a prefix of the result and a match is never kept while an earlier one is not. The first
+/// line is always kept, so a result that found something never comes back empty because of the
+/// budget. Only the lengths of lines the search already holds are read, and the answer is a pair of
+/// booleans that the workspace carries and never branches the turn on.
+///
+/// A dropped match is one the caller has to treat as left behind, as it does a match cut by
+/// [`MAX_MATCHES`], so that the offset it reports continues from the first one dropped. A dropped
+/// context line is not: context counts toward neither the cap nor the offset.
+///
+/// `of_one_file` is whether the call named one file (SEARCH-11). The result then writes that path
+/// once on a line of its own and none in front of a row (SEARCH-10), so the line is counted once and
+/// each row without a path.
+pub(super) fn keep_within_budget(
+    matches: &mut Vec<Match>,
+    around: &mut Vec<ContextLine>,
+    of_one_file: bool,
+) -> (bool, bool) {
+    // Written only between context lines, as the renderer writes it: a result with none is the
+    // matches one to a line.
+    let separated = !around.is_empty();
+    let mut spent = if of_one_file {
+        matches.first().map_or(0, |m| m.path.chars().count() + 1)
+    } else {
+        0
+    };
+    let mut previous: Option<(&str, usize)> = None;
+    let (mut kept_matches, mut kept_context) = (0usize, 0usize);
+    while kept_matches < matches.len() || kept_context < around.len() {
+        let take_match = match (matches.get(kept_matches), around.get(kept_context)) {
+            (Some(m), Some(c)) => (m.path.as_str(), m.line) < (c.path.as_str(), c.line),
+            (Some(_), None) => true,
+            _ => false,
+        };
+        let (path, line, text) = if take_match {
+            let m = &matches[kept_matches];
+            (m.path.as_str(), m.line, m.text.as_str())
+        } else {
+            let c = &around[kept_context];
+            (c.path.as_str(), c.line, c.text.as_str())
+        };
+        let mut cost = line_chars(
+            if of_one_file { 0 } else { path.chars().count() },
+            line,
+            text,
+        );
+        if separated && previous.is_some_and(|(before, at)| before != path || at + 1 != line) {
+            cost += GROUP_SEPARATOR_CHARS;
+        }
+        if spent + cost > MAX_SEARCH_CHARS && kept_matches + kept_context > 0 {
+            break;
+        }
+        spent += cost;
+        previous = Some((path, line));
+        if take_match {
+            kept_matches += 1;
+        } else {
+            kept_context += 1;
+        }
+    }
+    let matches_cut = kept_matches < matches.len();
+    let cut = matches_cut || kept_context < around.len();
+    matches.truncate(kept_matches);
+    around.truncate(kept_context);
+    (cut, matches_cut)
+}
+
 /// How many files a `files` or `count` result lists.
 ///
 /// The match cap does not bound them, since neither shape returns a match, and a common word can
 /// name a hundred thousand files. A count's total is exact past it; the listing is what stops.
 pub(super) const MAX_TALLIED_FILES: usize = 200;
 
-/// How long a search may spend opening files, where nothing configured otherwise.
+/// How long a search may spend opening files, and a listing walking, where nothing configured
+/// otherwise. A search's walk has no clock (SEARCH-9); a listing's stops at this (LIST-4).
 ///
 /// The match cap already stops a *productive* search early. This is for the other one: a
 /// pattern that matches nothing is read to the end of the tree, so on a large repository the
@@ -87,6 +185,17 @@ pub(super) const MAX_TALLIED_FILES: usize = 200;
 /// [`Workspace::with_search_caps`] exists: a network mount reads an order of magnitude slower
 /// than a local disk, and nothing here can tell which it is on.
 pub(super) const MAX_SEARCH_TIME: Duration = Duration::from_secs(10);
+
+/// How many files a search tries to open before [`MAX_SEARCH_TIME`] may stop it (SEARCH-3).
+///
+/// The time cap counts seconds, and under load seconds buy fewer files: other searches sharing the
+/// machine slow every file read, so the same query covered a dozen files on one run and the whole
+/// tree on another. This counts the work, so a search covers at least this many files of its sorted
+/// order whatever the load, and the clock bounds what comes after them. The count is of files the
+/// loop tried, taken from the walk's list of paths, so no file's bytes decide it.
+///
+/// Searches only. A listing's walk, `read_git` and a status keep the clock alone.
+pub(super) const MIN_SEARCH_READS: usize = 1_000;
 
 /// Caps on a single paged read.
 ///
@@ -220,6 +329,11 @@ pub struct ContextLine {
 /// with no notice will reason as though it saw the whole tree. Silent truncation is worse
 /// than a short answer: it looks like completeness.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact about what the walk left out, and each is read on its own \
+              by a sentence of its own"
+)]
 pub struct Listing {
     pub files: Vec<String>,
     /// Directories the walk stopped at because it had reached the depth it was given.
@@ -253,6 +367,13 @@ pub struct Listing {
     /// does not apply. The counts come from directory entries and no file's bytes. Empty for an
     /// unbounded walk, which the per-directory caps do not apply to.
     pub partly_listed: Vec<(String, usize, usize)>,
+    /// Whether the walk stopped at the time budget ([`MAX_SEARCH_TIME`] unless the settings named
+    /// another) with part of the tree not walked, so the listing is the head of the walk's order
+    /// and not the whole of what it would have named (LIST-4).
+    ///
+    /// A fact about the walk and never a name, released the way `truncated` is. Not part of
+    /// `truncated`, which is the caps, so a sentence about a cap is not said for a clock.
+    pub timed_out: bool,
 }
 
 /// The result of a repository map.
@@ -301,8 +422,12 @@ pub struct Matches {
     /// Whether the cap on listed files cut `tallies` short. `matched` still counts every match the
     /// walk read, so a `count` total stays whole.
     pub tallies_truncated: bool,
-    /// Whether matches were left out because the match cap was reached.
+    /// Whether matches were left out because the match cap was reached or the result reached
+    /// [`MAX_SEARCH_CHARS`]. Either way `first_match` plus the matches returned is where a further
+    /// search continues.
     pub truncated: bool,
+    /// Whether [`MAX_SEARCH_CHARS`] dropped any line of the result, a match or only context.
+    pub size_truncated: bool,
     /// Whether files were left unopened because the walk hit its entry cap.
     ///
     /// A separate fact from `truncated` and the more dangerous of the two: a search that stopped
@@ -350,6 +475,13 @@ pub struct Matches {
     /// A number and never a name. A search whose files are behind links reads nothing there, and
     /// without the count that reads as the pattern being absent or the glob being wrong (SEARCH-13).
     pub links: usize,
+    /// Whether the call named one file as its target (SEARCH-11), so every row is from that file
+    /// and its path is printed once above them rather than in front of each (SEARCH-10).
+    ///
+    /// Taken from whether the resolved target is a regular file, which is metadata of a path the
+    /// routing gate vouched for. It is never inferred from the rows: a directory in which only one
+    /// file matched is not a file named as the target, and is printed as a directory is.
+    pub of_one_file: bool,
 }
 
 impl Matches {

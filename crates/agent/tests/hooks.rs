@@ -59,6 +59,12 @@ fn script(at: &Path, name: &str, body: &str) -> PathBuf {
     path.canonicalize().expect("canonicalize")
 }
 
+/// A hooks file declaring one entry that runs the program at `program`.
+fn declaring_program(moment: &str, program: &Path) -> Hooks {
+    let program = program.to_string_lossy();
+    declaring(moment, &[&program])
+}
+
 /// A hooks file declaring one entry that runs `run`.
 fn declaring(moment: &str, run: &[&str]) -> Hooks {
     let arguments: Vec<String> = run.iter().map(|word| format!("{word:?}")).collect();
@@ -88,6 +94,76 @@ fn fire_within(
 fn fire_checkout_made(hooks: &Hooks, made: hooks::Made<'_>) -> Vec<Fired> {
     let _held = starting();
     hooks::fire_checkout_made(hooks, made, Duration::from_secs(30), &mut |_| {})
+}
+
+/// Fire the hooks until `cancel` is set, under the gate [`STARTING`] describes, with a bound of a
+/// minute so that only the cancel can end a hook in a test.
+fn fire_until_cancelled(
+    hooks: &Hooks,
+    moment: Moment,
+    at: &Path,
+    cancel: &bravebot_core::cancel::Cancel,
+    watch: &mut dyn FnMut(hooks::Watch<'_>),
+) -> Vec<Fired> {
+    let _held = starting();
+    hooks::fire_watched_until(
+        hooks,
+        moment,
+        None,
+        at,
+        Duration::from_secs(60),
+        &|| cancel.is_cancelled(),
+        watch,
+    )
+}
+
+/// A thread that sets the returned token once `marker` exists, as a person pressing the key while
+/// the hook runs would. Waiting for the file means the hook is under way when the cancel lands.
+fn cancelled_once_there_is(
+    marker: &Path,
+) -> (bravebot_core::cancel::Cancel, std::thread::JoinHandle<()>) {
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let person = cancel.clone();
+    let marker = marker.to_path_buf();
+    let pressing = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !marker.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        person.cancel();
+    });
+    (cancel, pressing)
+}
+
+/// The process a recorded number names, or none where the text is not the number of one.
+fn process_of(number: &str) -> Option<rustix::process::Pid> {
+    number
+        .trim()
+        .parse()
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+}
+
+/// Whether the number names a process that can still be signalled, or none where it names no
+/// process at all. A zombie that was never waited for counts as running, so a program ended and
+/// reaped is the only one that answers `Some(false)`.
+fn is_running(number: &str) -> Option<bool> {
+    process_of(number).map(|pid| rustix::process::test_kill_process(pid).is_ok())
+}
+
+/// Wait for the program to be gone, answering whether it is. One that is left is ended. A number
+/// that names no process is not gone.
+fn is_gone_within(number: &str, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    while is_running(number) == Some(true) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let gone = is_running(number) == Some(false);
+    if !gone && let Some(pid) = process_of(number) {
+        rustix::process::kill_process(pid, rustix::process::Signal::KILL).ok();
+    }
+    gone
 }
 
 /// HOOK-4: a hook attached to a moment runs when the moment comes.
@@ -478,6 +554,186 @@ fn a_stopped_hook_ends_the_programs_it_started() {
         let _ = rustix::process::kill_process(number, rustix::process::Signal::KILL);
     }
     assert!(!alive, "the program the hook started outlived the hook");
+}
+
+/// HOOK-7: a hook the person's cancel stops is ended with every program it started, and well before
+/// its bound. The hook starts a background `sleep` and records its number, and the cancel comes
+/// once that is written; the bound is a minute.
+///
+/// Rejects: a wait that reads only the bound, which returns after a minute and not after the
+/// cancel, and a stop that ends the hook's own process alone, which leaves the `sleep` running.
+#[test]
+fn a_cancel_stops_a_running_hook_and_the_programs_it_started() {
+    let scratch = Scratch::new("cancel-stops-children");
+    let record = scratch.path.join("sleeper");
+    let program = script(
+        &scratch.path,
+        "spawner",
+        &format!(
+            "#!/bin/sh\nsleep 61 &\necho $! > '{}'\nwait\n",
+            record.display()
+        ),
+    );
+    let hooks = declaring_program("turn-started", &program);
+    let (cancel, pressing) = cancelled_once_there_is(&record);
+
+    let began = Instant::now();
+    let fired = fire_until_cancelled(
+        &hooks,
+        Moment::TurnStarted,
+        &scratch.path,
+        &cancel,
+        &mut |_| {},
+    );
+    let waited = began.elapsed();
+    assert!(pressing.join().is_ok(), "the thread that cancels panicked");
+
+    assert_eq!(fired.len(), 1);
+    assert_eq!(
+        fired[0].trouble, None,
+        "a stop the person asked for is not the hook failing"
+    );
+    assert!(
+        waited < Duration::from_secs(10),
+        "the cancelled hook held its caller for {waited:?}"
+    );
+    let number = std::fs::read_to_string(&record).unwrap();
+    assert!(
+        is_gone_within(&number, Duration::from_secs(10)),
+        "the program the hook started outlived the cancel"
+    );
+}
+
+/// HOOK-7: a cancel that is set before the moment comes starts no hook. The display is told of no
+/// hook either, since none began.
+///
+/// Rejects: starting the hook and stopping it at the first look, which lets the program run for
+/// as long as it takes to be signalled and tells the display a hook began.
+#[test]
+fn a_cancel_that_is_already_set_starts_no_hook() {
+    let scratch = Scratch::new("cancel-before");
+    let marker = scratch.path.join("ran");
+    let program = script(
+        &scratch.path,
+        "touch",
+        &format!("#!/bin/sh\ntouch {marker:?}\nsleep 30\n"),
+    );
+    let hooks = declaring_program("turn-started", &program);
+    let cancel = bravebot_core::cancel::Cancel::new();
+    cancel.cancel();
+    let mut edges = 0;
+
+    let fired = fire_until_cancelled(
+        &hooks,
+        Moment::TurnStarted,
+        &scratch.path,
+        &cancel,
+        &mut |_| edges += 1,
+    );
+    // A program that was started would have written this within a few milliseconds.
+    std::thread::sleep(Duration::from_millis(500));
+
+    assert!(fired.is_empty(), "a hook was reported: {fired:?}");
+    assert_eq!(
+        edges, 0,
+        "the display was told about a hook that never began"
+    );
+    assert!(!marker.exists(), "the hook ran after the cancel was set");
+}
+
+/// HOOK-7: once a cancel has stopped one hook of a moment, the hooks after it are not started.
+///
+/// Rejects: looking at the cancel before the first hook only, which runs the second to its end.
+#[test]
+fn a_cancel_that_stops_one_hook_starts_none_after_it() {
+    let scratch = Scratch::new("cancel-then-next");
+    let record = scratch.path.join("first.pid");
+    let later = scratch.path.join("later");
+    let first = script(
+        &scratch.path,
+        "first",
+        &format!(
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep 61\n",
+            record.display()
+        ),
+    );
+    let second = script(
+        &scratch.path,
+        "second",
+        &format!("#!/bin/sh\ntouch {later:?}\n"),
+    );
+    let hooks = Hooks::parse(&format!(
+        r#"{{"hooks": [
+            {{"on": "turn-started", "run": [{:?}]}},
+            {{"on": "turn-started", "run": [{:?}]}}
+        ]}}"#,
+        first.to_string_lossy(),
+        second.to_string_lossy()
+    ));
+    let (cancel, pressing) = cancelled_once_there_is(&record);
+    let mut edges = Vec::new();
+
+    let fired = fire_until_cancelled(
+        &hooks,
+        Moment::TurnStarted,
+        &scratch.path,
+        &cancel,
+        &mut |edge| {
+            edges.push(matches!(edge, hooks::Watch::Over));
+        },
+    );
+    assert!(pressing.join().is_ok(), "the thread that cancels panicked");
+
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(edges, vec![false, true], "one pair for the hook that ran");
+    assert!(!later.exists(), "the hook after the stopped one ran");
+}
+
+/// HOOK-9: a hook a cancel stopped is over once it has been ended and reaped, not before. The
+/// watcher checks, when it is told the hook is over, that the hook's process is gone and not left
+/// as a zombie, which still answers a signal of none.
+///
+/// Rejects: telling the display the hook is over before it is ended, and ending it without waiting
+/// for it, which leaves one defunct process behind per hook.
+#[test]
+fn a_hook_a_cancel_stopped_is_over_only_after_it_was_ended_and_reaped() {
+    let scratch = Scratch::new("cancel-over");
+    let record = scratch.path.join("hook.pid");
+    let program = script(
+        &scratch.path,
+        "linger",
+        &format!(
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep 61\n",
+            record.display()
+        ),
+    );
+    let hooks = declaring_program("turn-started", &program);
+    let (cancel, pressing) = cancelled_once_there_is(&record);
+    let mut running_when_over = Vec::new();
+    let mut began = Vec::new();
+
+    let fired = fire_until_cancelled(
+        &hooks,
+        Moment::TurnStarted,
+        &scratch.path,
+        &cancel,
+        &mut |edge| match edge {
+            hooks::Watch::Starting { moment, .. } => began.push(moment.to_string()),
+            hooks::Watch::Over => {
+                let number = std::fs::read_to_string(&record).unwrap_or_default();
+                running_when_over.push(is_running(&number));
+            }
+        },
+    );
+    assert!(pressing.join().is_ok(), "the thread that cancels panicked");
+
+    assert_eq!(fired[0].trouble, None);
+    assert_eq!(began, vec!["turn-started".to_string()]);
+    assert_eq!(
+        running_when_over,
+        vec![Some(false)],
+        "the display was told the hook was over while its process was still there"
+    );
 }
 
 /// HOOK-7: the bound a hook that states no `timeout` is held to is the thirty seconds the clause
@@ -1428,4 +1684,80 @@ fn no_thread_looks_where_no_entry_is_kept() {
     let watched = hooks::FileChanged::read(None, &scratch.path, std::time::Instant::now());
 
     assert!(hooks::Watching::begin(watched).is_none());
+}
+
+/// A state directory declaring one `file-changed` entry for `moved`, whose program cannot start,
+/// and the entries read from it looking every 20 milliseconds.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_failing_entry_looked_at_quickly(scratch: &Scratch) -> hooks::FileChanged {
+    std::fs::write(scratch.path.join("moved"), "a").expect("a watched file");
+    let home = a_home_declaring(
+        &scratch.path,
+        r#"{"on": "file-changed", "path": "moved", "run": ["/nonexistent/notify"]}"#,
+    );
+    hooks::FileChanged::read(Some(&home), &scratch.path, std::time::Instant::now())
+        .looking_every(Duration::from_millis(20))
+}
+
+/// HOOK-2: no entry kept is no thread, and no sink to call.
+#[test]
+fn no_collector_begins_where_no_entry_is_kept() {
+    let scratch = Scratch::new("looking-none");
+    let watched = hooks::FileChanged::read(None, &scratch.path, std::time::Instant::now());
+
+    assert!(hooks::Looking::begin(watched, |_| {}).is_none());
+}
+
+/// HOOK-7: what a hook said reaches the sink while the looks go on, and the sink is never called
+/// with nothing. The regressions it rejects are a collector that drops what the hooks said, one
+/// that holds it until the looks stop, and one that calls the sink at every pass.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_collector_hands_what_a_hook_said_to_the_sink_and_never_an_empty_list() {
+    let scratch = Scratch::new("looking-hands");
+    let watched = a_failing_entry_looked_at_quickly(&scratch);
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let kept = std::sync::Arc::clone(&heard);
+    let looking = hooks::Looking::begin(watched, move |said| kept.lock().unwrap().push(said))
+        .expect("one entry is kept");
+
+    std::fs::write(scratch.path.join("moved"), "changed").expect("change it");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while heard.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(looking);
+
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].len(), 1, "{heard:?}");
+    assert!(heard[0][0].contains("/nonexistent/notify"), "{heard:?}");
+}
+
+/// HOOK-7: dropping it waits for the collecting thread, so the sink is not called once the drop has
+/// returned. The regression it rejects is a drop that sets the stop and leaves the thread running.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_collector_has_ended_when_it_is_dropped() {
+    let scratch = Scratch::new("looking-ends");
+    let watched = a_failing_entry_looked_at_quickly(&scratch);
+    let sink_lives = std::sync::Arc::new(());
+    let held = std::sync::Arc::clone(&sink_lives);
+    let looking = hooks::Looking::begin(watched, move |_| {
+        let _ = &held;
+    })
+    .expect("one entry is kept");
+    assert_eq!(
+        std::sync::Arc::strong_count(&sink_lives),
+        2,
+        "the thread holds the sink while it looks"
+    );
+
+    drop(looking);
+
+    assert_eq!(
+        std::sync::Arc::strong_count(&sink_lives),
+        1,
+        "the thread was still running when the drop returned"
+    );
 }

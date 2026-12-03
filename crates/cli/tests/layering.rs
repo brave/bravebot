@@ -842,14 +842,14 @@ fn reaching_out(source: &str) -> Vec<String> {
     found
 }
 
-/// LAYER-1 says the kernel does no I/O and prints nothing, and the file-type crate and the crate
-/// that reads a processor's answer for a number do no I/O. A manifest cannot say it: they depend
+/// LAYER-1 says the kernel does no I/O and prints nothing, and the file-type crate, the QR crate and
+/// the crate that reads a processor's answer for a number do no I/O. A manifest cannot say it: they depend
 /// on nothing outside the standard library and the kernel, which is where the file system, the
 /// environment, child processes and the terminal live. So what holds the promise is the code never
 /// naming them, read off the source with the tests left out.
 #[test]
 fn the_kernel_and_the_file_type_crate_do_no_io_and_print_nothing() {
-    for krate in ["core", "filetype", "choice"] {
+    for krate in ["core", "filetype", "choice", "qr", "sandbox-rules"] {
         let files = rust_files(&workspace().join("crates").join(krate).join("src"));
         assert!(
             files.len() > 1,
@@ -874,10 +874,12 @@ fn the_kernel_and_the_file_type_crate_do_no_io_and_print_nothing() {
 /// and opens nothing. A dependency is added here by deciding that the crate it names does no I/O,
 /// which is the question the manifests test cannot ask: it holds a row's list to the manifest and
 /// grants whatever the row grants.
-const IO_FREE: [(&str, &[&str]); 3] = [
+const IO_FREE: [(&str, &[&str]); 5] = [
     ("core", &[]),
     ("filetype", &[]),
     ("choice", &["bravebot-core", "serde_json"]),
+    ("qr", &[]),
+    ("sandbox-rules", &[]),
 ];
 
 /// The crates a manifest asks for in the tables its own targets link, `[dependencies]` and the
@@ -1552,6 +1554,61 @@ fn the_scan_for_the_xai_sign_in_finds_each_way_to_name_it_and_not_a_read_of_the_
         "use bravebot_skus::chatgpt::sign_in;\nsign_in(&hosts)",
     ] {
         assert!(!names_the_xai_sign_in(reads), "{reads}");
+    }
+}
+
+/// Whether `text` names the Google flow's `sign_in`, read as text as [`names_the_xai_sign_in`] is. The
+/// command file renames the module (`bravebot_skus::google as google_own`), which the alias form finds.
+fn names_the_google_sign_in(text: &str) -> bool {
+    (text.contains("bravebot_skus::google") && text.contains("sign_in"))
+        || text.contains("google::sign_in")
+        || (text.contains("google::*") && text.contains("sign_in("))
+        || (text.contains("google::{") && text.contains("sign_in"))
+        || (text.contains("google as ") && text.contains("sign_in("))
+}
+
+/// Like XAI-7, only a command a person types starts the Google sign-in, which opens a listener,
+/// waits for a browser and ends with a credential on disk. The one caller is the command's own file.
+/// The desktop window has no Google row, so the bridge is not a caller. A file that only reads the
+/// sign-in file or words its failures names the module and not `sign_in`. A file a test module
+/// declares is a test, and is not read.
+#[test]
+fn the_google_sign_in_is_started_by_the_command_and_nothing_else() {
+    let callers: BTreeSet<String> = shipped::sources()
+        .iter()
+        .filter(|source| names_the_google_sign_in(&source.without_test_modules))
+        .map(|source| source.name.clone())
+        .collect();
+    assert_eq!(callers, ["crates/cli/src/auth.rs"].map(String::from).into());
+}
+
+/// The scan above reads the way a file names the flow, so the ways it can be named are held here:
+/// each form that starts the sign-in is found, and the read of the sign-in file is not.
+#[test]
+fn the_scan_for_the_google_sign_in_finds_each_way_to_name_it_and_not_a_read_of_the_file() {
+    for starts in [
+        "bravebot_skus::google::sign_in(&hosts)",
+        "use bravebot_skus::google;\ngoogle::sign_in(&hosts)",
+        "use bravebot_skus as skus;\nskus::google::sign_in(&hosts)",
+        "use bravebot_skus::google::sign_in as start;\nstart(&hosts)",
+        "use bravebot_skus::google::*;\nsign_in(&hosts)",
+        "use bravebot_skus as skus;\nuse skus::google::*;\nsign_in(&hosts)",
+        "use bravebot_skus as skus;\nuse skus::google::{Hosts, sign_in};\nsign_in(&hosts)",
+        "use bravebot_skus as skus;\nuse skus::google as flow;\nflow::sign_in(&hosts)",
+        "use bravebot_skus as skus;\nuse skus::google::sign_in as start;\nstart(&hosts)",
+    ] {
+        assert!(names_the_google_sign_in(starts), "{starts}");
+    }
+    for reads in [
+        "use bravebot_skus::google::Account;\nAccount::load()",
+        "use bravebot_skus as skus;\nskus::google::Account::load()",
+        "fn needs_sign_in(model: &str) -> bool { false }",
+        "use bravebot_skus as skus;\nuse skus::google::{Account, Hosts};\nAccount::load()",
+        "use bravebot_skus as skus;\nuse skus::google::*;\nlet _ = Account::load();",
+        "use bravebot_skus::google::{Class, TokenError};\nsaid_of_renewal(&failure)",
+        "use bravebot_skus::chatgpt::sign_in;\nsign_in(&hosts)",
+    ] {
+        assert!(!names_the_google_sign_in(reads), "{reads}");
     }
 }
 

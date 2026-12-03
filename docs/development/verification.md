@@ -10,9 +10,14 @@ says there is none. Contracts sit on the code that ships, so an edit that breaks
 | Item | Contract |
 |---|---|
 | `Integrity::meet`, `Confidentiality::join` | Each returns the pessimistic answer |
+| `sandbox_rules::quote::seatbelt_literal` | A path written into a Seatbelt profile reads back, by Seatbelt's rules for a string literal, as exactly the path, and nothing after the literal's closing quotation mark is read as part of it, so no path writes profile syntax (SANDBOX-4) |
+| `sandbox_rules::quote::quoted` | An argument written onto a Windows command line reads back, by `CommandLineToArgvW`'s rules for a quoted argument, as exactly the argument, ending at its closing quotation mark, so no argument splits into two or runs into the next (SANDBOX-4). Which arguments `command_line` quotes, and what `cmd.exe` does with its line, are not proved |
+| `sandbox_rules::mode::SandboxMode` | What each mode decides about a stage, as SANDBOX-22 says: only `off` leaves a stage unconfined; the machine is read only off Windows, with a home, and not under `strict`; `read-only` writes neither the session's directories, a cache, nor what a person granted for writing, keeps no network for a reason, lends no remote scope and closes the network whatever the setting; a stage is given what a request for writing would be granted only under `workspace-write` where the person allowed it and the machine is read; `strict` and `read-only` are refused on a kernel that does not govern a socket with a path. A mode reads no more of the machine than `off` and writes less than it, and `read-only` writes less than every other mode, so `looser_than_on`, `looser_than` and `is_looser_than` rank them so. Where `bravebot-agent` asks each, and what it does with the answer, is not proved |
+| `sandbox_rules::seatbelt::rules` | A macOS profile refuses everything before its first grant, and every rule after that is one `sandbox_rules::spec::may_hold` allows for the parts it was built from: no rule is about the network unless egress or loopback was asked for, a listen is allowed only where loopback was and only on the loopback address, a connect only to a socket a socket row grants, the address egress is held to, or the resolver, every address and the loopback address where egress is not held, a write only where a write row or a rule `bravebot-sandbox` holds a path in place with grants it, the trust services are looked up only with the network open (SANDBOX-3, SANDBOX-31), a read is allowed only of `/` and of the read rows, process information is refused but for the process's own, and a signal reaches only what the profile started. Which paths the rows hold, their order, and the patterns of the protected names are worked out in `bravebot-sandbox` and are not proved |
 | `Capability::output_label`, `Policy::observe`, `Policy::before_fetch`, `Policy::before_search` | Whatever a capability observes is labelled untrusted: a fetch and a search public, every other read private, and a write has no label |
 | `CapabilitySet::contains`, `CapabilitySet::within`, `CapabilitySet::revoke_mcp_call`, `Policy::before_capability` | A capability is used exactly where the run holds it. A set narrowed by a parent holds only what both hold, so a delegate and a turn addressed to a definition hold nothing their parent lacks, and withdrawing a server's grant takes that grant and no other |
 | `Label::degrades_to` | It is the axis-by-axis order taint travels in, which `crates/core/src/spec.rs` proves a lattice with `(T,priv)` and `(U,pub)` incomparable, in which the taint of two labels is their least upper bound |
+| `trust::normalise`, `trust::tail_beneath` | A path is keyed as the segments that name something, in order, joined by `/`, after a `/` where the path is absolute, so a `.` segment and a doubled or trailing `/` are one rule with the path without them, and no segment is trimmed, folded or resolved (TRUST-2). A rule copied under another directory keeps what is left of its key after as many segments as the directory it is copied from has, in its own spelling (CHECKOUT-8). Which spelling of a name the map is asked under is the caller's |
 | `Label::is_trusted`, `Label::is_public` | Each reads its axis |
 | `Labelled::label`, `Labelled::declassify` | Each returns the label or the value held |
 | `Labelled::into_trusted` | The value comes out exactly when the label is `(T,pub)`, and otherwise the labelled value comes back unchanged |
@@ -21,12 +26,15 @@ says there is none. Contracts sit on the code that ships, so an edit that breaks
 | `policy::shown_to_the_planner` | `Policy::present` shows the planner content exactly where it is trusted and not a picture, and every other value reaches it as a reference |
 | `Context::absorb`, `Context::hold`, `Context::fresh` | A turn's context starts trusted and public. Integrity only meets and confidentiality only joins, so nothing shown later restores what was already lost. `Policy::absorb` meets `spec_context` with what was observed |
 | `Grants::spend`, `Grants::issue` | An endorsement is spent only for exactly the tool, field and value it was issued for, and a spent one is gone, so it cannot authorise a second action or another value. `Policy::consume_grant` spends from `spec_grants` |
+| `Stamp::still_holds` | An approval drawn at one stamp still holds at another exactly when the path's revision is equal, and, where a person was asked, the count of started programs is equal too. Where nobody was asked, the count is not compared |
 | `Labelled::new`, `Labelled::trusted`, `Label::new` | Each builds the value and label it is given, `trusted` at `(T,pub)` |
 | `Policy::read_planner_argument`, `Policy::promote_confined_read` | Each passes exactly when the argument is public and the planner's context has met nothing untrusted, and `promote_confined_read` returns `(T,pub)` |
 | `Policy::declassify`, `Policy::declassify_into_place` | Each releases exactly the slots the release plan named before any content was seen, `declassify_into_place` only to the destination named with the slot |
 | `Policy::declassify_into_workspace`, `Policy::declassify_written_into_workspace`, `Policy::declassify_checkout_into_workspace` | Each returns the value at public with the integrity it had, so a release never raises integrity |
 | `Policy::endorsed_for_reading` | `read_output`, `promote_vetted` and `promote_vetted_picture` hand a slot to the planner only where it is the kind the gate serves and a single-use endorsement for it was issued |
 | `Policy::promote_a_tool_list`, `Policy::promote_a_server_move` | Each passes exactly when a single-use endorsement for the server's alias was issued, and returns `(T,pub)` |
+| `ReleasePlan::contains`, `ReleasePlan::allows_into`, `Policy::precommitted`, `Policy::precommitted_into` | A slot is precommitted exactly where the plan the turn began with names it, and released to a place exactly where the plan names that slot with that destination byte for byte |
+| `Policy::record_note`, `Policy::promote_reference_for_read` | A note a person typed is kept at `(T,pub)`, and a reference promoted for a read comes back `(T,pub)` |
 | `Policy::adopt_edited_body` | It adopts a body a person edited exactly when the proposed body was `(T,pub)`, and records the saved body at `(T,pub)` |
 | `Policy::record_answers` | It records a reply exactly when the questions were trusted, at the questions' own label |
 | `Policy::label_user_command_output`, `Policy::label_user_configuration`, `Policy::label_kept_fact` | Each gives the first label its provenance names: `(T,priv)` for a command the person typed, `(T,pub)` for their configuration, and trusted at the confidentiality the fact was kept at |
@@ -38,9 +46,12 @@ says there is none. Contracts sit on the code that ships, so an edit that breaks
 | `policy::fetch_reason`, `FetchReason::asks` | A fetch goes unasked exactly where an `allow` rule names its host |
 | `policy::mcp_reason`, `McpReason::asks` | A call to a server's tool is always put to a person where the server's declaration asks about every call or the arguments are private, whatever a rule or a standing answer says, and so is one an `ask` or `deny` rule matches. It goes unasked only on an `allow` rule or, where no rule matched, on an approved plan or the person having said to stop asking |
 | `policy::search_reason`, `SearchReason::asks` | A search goes unasked only where an `allow` rule for the family answers and the planner's context is public. A context that holds private content is always put to a person, whatever a rule says, and so is a search an `ask` or `deny` rule matches |
+| `punycode::adapt`, `punycode::digits_of` | The Punycode arithmetic of a host name outside ASCII never wraps, for every label: the bias `adapt` returns is below 288, and each digit `digits_of` writes is below 36. `encode` and `to_ascii`, which call them over a label's code points, are not proved |
 | `trust::meet_of_rules`, `policy::weakest_name` | A subtree or a file asked about under several names is trusted only where every rule bearing on it, and every name, answers trusted. An undecided boundary, a name nothing answers, and a file with no name count as untrusted, so a rule can only lower the answer (`spec::a_meet_of_rules_is_trusted_only_where_every_rule_is`) |
 | `trust::weakest_decision`, `trust::weaker`, `trust::strength` | Where several spellings of one name hold a decision, the one that grants least decides: a distrust before an undecided boundary before a trust |
+| `Standing::authorizes`, `Grant::allows` | A request from a device is allowed exactly where the host holds the device as paired with a grant that covers the operation, as `spec::device_verdict` states: a device with no record and a revoked device are never allowed whatever grant they held, a `read` grant covers reading and never control, and a `control` grant covers both. The answer is read from what the person did on the host alone, with no input from the request (`spec::a_request_is_allowed_only_for_a_paired_device_whose_grant_covers_it`) |
 | `Scope::covers` | A session's scope is inside the ceiling a device was approved for exactly where none of its twenty-one fields is past it, as `spec::field_widened` states for each: a granting list holds nothing the ceiling's did not, a restricting list holds all of it, an undecided path of the ceiling's may be replaced by a distrust and no other path is undecided, an `ask` rule may be replaced by a `deny`, the sandbox reads and writes no more, the permission mode is no further along its order, `reads_stay_in_workspace` is not turned off, and the other booleans are not turned on, automatic vetting in neither direction. `spec::a_scope_covers_itself` proves a scope is inside the ceiling it is. The list of which fields went past is built by `flagged` and checked by the tests, and the contract states only that it is empty exactly where nothing did |
+| `trust::covers_bytes` | A trust-map key covers another segment by segment: the root covers every key, the empty key every key that is not a full path, and any other key itself and what is beneath it after a `/`, so `src` never covers `srcfoo`. `covers_spelled` asks it of the two keys' bytes. Folding case and Unicode canonical equivalence (`fold_case`, `fold_simple`, `canonical_form`) happen before it and are not proved |
 | `TrustedPrograms::covers_every_step` | Every step a plan runs, including each step inside a `$(...)`, has an entry equal to it in file, start path, arguments, routes and tree |
 | `Remembered::covers`, `RememberedStep::matches`, `Shape::matches` | A remembered line covers a plan exactly where the lines are joined the same way and each step matches in name, file, start path, assignments, routes and arguments, with a number slot admitting only a number, and the step carries no expansion |
 | `permissions::ruling_of` | A matching `deny` decides over every other rule, an `ask` over an `allow`, and an `allow` only where nothing restricts |
@@ -49,6 +60,10 @@ says there is none. Contracts sit on the code that ships, so an edit that breaks
 | `credentials::hex_value`, `credentials::sextet_of` | Each gives the value of a hexadecimal or base64 character exactly where the byte is one, and nothing for any other byte |
 | `credentials::escape_at`, `credentials::percent_bytes` | Every offset read is inside the text, a whole `%` escape is always decoded, including one that ends the text, and the output is never longer than the input and is shorter where an escape was decoded |
 | `credentials::base64_bytes` | Fewer than eight bits are held between characters and the bits held are below two to the power of how many are held, so no shift is by 32 or more, no mask underflows, and there is at most one byte out for each character in |
+| `paging::within` | Adding the bytes a line takes to the bytes a page holds never wraps, and it returns the new count exactly when that is at most the bound. Which lines `read_git` counts, and what it does with the answer, are not proved |
+| `counts::saturating_token_sum` | The sum of two token counts a gateway states is their sum where it fits in a `u64` and `u64::MAX` where it does not, as `spec::held_at_the_largest` states it over unbounded integers, and is never below either count, so it never wraps (`spec::a_held_sum_is_never_below_a_count`). Which figures `bravebot-aichat` and its callers add with it is not proved |
+| `excerpt::window` | The characters quoted around a position a parser reported in the planner's call text are inside the text and at most `HEAD`: at most `BEFORE` before the position and `AFTER` from it, cut short only at an end of the text, with a position past the end read as the end and no position giving the first `HEAD`. The window is counted in characters, so its ends are character boundaries. |
+| `excerpt::byte_at`, `excerpt::ends_by` | The byte a parser's line start and column name is inside the text or is no answer, with the end of the text an answer, and is their sum, which never wraps; a character ends by a byte exactly where its start and width add up to no more than it. `excerpt::around` and `char_index`, which walk the text's lines and characters with iterators and hand these the counts, are not proved (TOOL-7) |
 
 `verify/mutations.txt` lists a defect for each, and `make check-verus` requires Verus to refuse
 every one.
@@ -89,9 +104,11 @@ that restores it. That is the regression test that holds for every input.
 
 ## Writing one
 
-Only `bravebot-core` is set up for Verus today. `crates/core/src/lib.rs` imports the Verus prelude
-behind `cfg(verus_keep_ghost)`, which Verus sets and nothing else does, so a build without Verus
-compiles none of what follows.
+`bravebot-core` and `bravebot-sandbox-rules` are set up for Verus. Verus reads a crate from its
+root with no dependencies, so a decision in a crate that has some, such as how `bravebot-sandbox`
+quotes a path into a profile, is moved to a crate that has none before it gets a contract. Each
+crate's `lib.rs` imports the Verus prelude behind `cfg(verus_keep_ghost)`, which Verus sets and
+nothing else does, so a build without Verus compiles none of what follows.
 
 A function's contract is an attribute on it:
 
@@ -158,8 +175,20 @@ A pull request that weakens what these hold is flagged for a person. After CI ru
 request, the `Proof weakened` workflow runs `contrib/check-verus-weakened.py` against the merge base
 and lists in its job summary every contract the change removes or changes, assumption it adds,
 mutation it removes and survivor it adds, counting a line the ledger already holds once more, and
-every edit to `spec.rs`, `verify/history.rs` or a script that runs the checks. Where it lists any,
-it labels the pull request `proof-weakened` and asks the owners of `verify/` to review. It runs from
+every edit to `spec.rs`, `verify/history.rs` or a script that runs the checks. The list is a
+`Proof weakened` entry in the pull request's checks, neutral where it lists anything and success
+where it does not, so it blocks nothing. A change that holds code the base proved to less labels the
+pull request `proof-weakened`: a contract removed or changed, a mutation removed, and an assumption
+or a survivor added on a function or loop the base had a contract for. An assumption or a survivor
+on one the base had no contract for is new code resting on something taken without proof, such as
+an `external_body` wrapper for `str::chars`. It weakens nothing the base proved, and is listed apart
+and labelled `proof-assumes`, since a wrong `ensures` on such a wrapper still makes every proof that
+calls it prove nothing. The ledger names an item by its file and name, so a new function that shares
+a name with a contracted one in the same file is counted as the contracted one, which errs toward
+`proof-weakened`. An edit to one of those files weakens nothing by itself, and is listed apart and
+labelled `proof-tooling-changed`. Each asks bbondy and darkdh to review, except the author and a reviewer
+whose latest review of the pull request approves it, so a push after an approval, a merge of the
+base included, does not ask that reviewer again. A label whose list is empty comes off. It runs from
 the default branch with that branch's copy of the script, on the commit GitHub says CI ran on, so a
 pull request can change neither the script nor which pull request is labelled, and its code is
 read with `git show` and never run.
@@ -168,13 +197,14 @@ the price of a proof, so the pull request says why each item is right. `make che
 prints the same list here. A function that should have a contract and was given none changes no
 line of the ledger, and this does not see it.
 
-`crates/core/src/spec.rs`, `verify/` and the scripts have code owners in `.github/CODEOWNERS`, so
-GitHub asks an owner to review a change to them. A contract that is removed or weakened in the
-crate has to change `verify/contracts.txt` to pass, and a definition a contract names lives in
-`spec.rs`, so either change reaches an owner, and so does a survivor listed in
-`verify/survivors.txt`. The `main` ruleset does not require that owner's approval, so the
-`proof-weakened` label is what tells a reviewer to read it. The body a contract holds needs no
-owner, because Verus checks it.
+`crates/core/src/spec.rs` and the scripts have code owners in `.github/CODEOWNERS`, so GitHub asks
+an owner to review a change to them, and a definition a contract names lives in `spec.rs`.
+`verify/` has no code owner. A contract that is removed or weakened in the crate has to change
+`verify/contracts.txt` to pass, and the `Proof weakened` workflow asks bbondy and darkdh to review
+that change, a mutation removed, a survivor added to `verify/survivors.txt` and an edit to
+`verify/history.rs`. A change to `verify/` that only strengthens the checks asks nobody. The `main`
+ruleset does not require a reviewer's approval, so the `proof-weakened` and `proof-assumes` labels
+are what tell a reviewer to read it. The body a contract holds needs no owner, because Verus checks it.
 
 ## Running
 
@@ -203,12 +233,16 @@ make check-verus
   to Verus, so their contract is the one on `endorsed_for_reading`, the question each asks before it
   reads the slot.
 - That a release plan, an endorsement or the context integrity is what the session holds.
-  `Policy` is opaque to Verus, so `precommitted`, `precommitted_into`, `consume_grant` and
-  `context_integrity` are assumed to answer the uninterpreted `spec_precommitted`,
-  `spec_precommitted_into`, `spec_granted` and `spec_context`. `Policy::absorb` is assumed to meet
-  `spec_context` by handing the observation to its `Context`, whose `absorb` is proved, and
+  `Policy` is opaque to Verus, so `release_plan`, `consume_grant` and `context_integrity` are
+  assumed to answer the uninterpreted `spec_release_plan`, `spec_granted` and `spec_context`.
+  Which slots and destinations a `ReleasePlan` names is proved of the plan itself, so
+  `precommitted` and `precommitted_into` are proved from `release_plan`. `Policy::absorb` is assumed
+  to meet `spec_context` by handing the observation to its `Context`, whose `absorb` is proved, and
   `consume_grant` to spend from `spec_grants` by handing the call to its `Grants`, whose `spend` is
   proved.
-- `Policy::record_note` and `Policy::promote_reference_for_read`. The first keeps the note in
-  `Policy`, which is opaque to Verus, and the second reads the path out of `SlotStore`.
+- That the note `Policy::record_note` keeps is the one `Policy::take_note` hands on. `keep_note` is
+  assumed to set the uninterpreted `spec_note`, and `record_note` is proved to keep a `(T,pub)`
+  note there.
+- Which path `Policy::promote_reference_for_read` promotes. `SlotStore` is opaque to Verus, so
+  `path_of_reference` is assumed, and the contract says only that the path comes back `(T,pub)`.
 - Any gate without a row above.

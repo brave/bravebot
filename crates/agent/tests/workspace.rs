@@ -3608,14 +3608,16 @@ fn a_search_that_reached_every_file_makes_no_claim() {
 ///
 /// No wall clock is waited on. A budget of nothing is spent before the first file, which is the
 /// same state a real timeout leaves the search in and is the only one a test can reach without
-/// a tree slow enough to take ten seconds.
+/// a tree slow enough to take ten seconds. The floor of files tried before the clock counts
+/// (SEARCH-3) is set to nothing so that the spent clock is read at the first file.
 #[test]
 fn a_search_that_ran_out_of_time_says_so() {
     let scratch = Scratch::new("search-timed-out");
     std::fs::write(scratch.path.join("f.txt"), "needle\n").unwrap();
     let workspace = Workspace::new(&scratch.path)
         .expect("workspace")
-        .with_search_caps(None, Some(Duration::ZERO));
+        .with_search_caps(None, Some(Duration::ZERO))
+        .with_search_floor(0);
 
     let mut sink = RecordingSink::new();
     let mut policy = Policy::begin(
@@ -3651,6 +3653,538 @@ fn a_search_that_ran_out_of_time_says_so() {
         found.matches.is_empty(),
         "nothing was read, so nothing matched"
     );
+}
+
+/// SEARCH-3: the clock counts seconds and a busy machine turns them into fewer files, so a search
+/// is held to its time only after it has tried a floor of files. With the clock already spent and
+/// a floor of three, the search reads the first three files of its sorted order and then says it ran
+/// out of time; the same query on a tree that fits in the floor reads every file and makes no claim.
+/// No wall clock is waited on: a budget of nothing stands for any load, since it is spent at the
+/// first file the floor allows.
+///
+/// The regressions it rejects: a floor that is not applied, so the spent clock stops the search
+/// before the first file (`searched` 0); a floor that stops the clock for good,
+/// so the search reads the whole tree and never reports a timeout (`timed_out` false at three of
+/// five); and a floor counted past the files tried, which reads four or more.
+#[test]
+fn a_search_tries_a_floor_of_files_before_its_clock_can_stop_it() {
+    let scratch = Scratch::new("search-floor");
+    for n in 0..5 {
+        std::fs::write(scratch.path.join(format!("f{n:05}.txt")), "needle\n").unwrap();
+    }
+    let searched_under = |floor: usize| {
+        let workspace = Workspace::new(&scratch.path)
+            .unwrap()
+            .with_search_caps(None, Some(Duration::ZERO))
+            .with_search_floor(floor);
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing(),
+            ReleasePlan::new(),
+            all_file_capabilities(),
+            &mut sink,
+        )
+        .unwrap();
+        let found = workspace
+            .grep(
+                &mut policy,
+                std::slice::from_ref(&Labelled::trusted("needle".to_string())),
+                &Labelled::trusted(".".to_string()),
+                None,
+                true,
+                1,
+            )
+            .unwrap();
+        let proof = policy.authorise_content_release("test", "matches");
+        let found = found.declassify(&proof);
+        (found.searched, found.timed_out, found.matches.len())
+    };
+
+    assert_eq!(
+        searched_under(3),
+        (3, true, 3),
+        "a floor of three files with a spent clock did not read exactly three"
+    );
+    assert_eq!(
+        searched_under(5),
+        (5, false, 5),
+        "a floor covering the tree still reported a timeout"
+    );
+    assert_eq!(
+        searched_under(0),
+        (0, true, 0),
+        "no floor must leave the clock alone in charge"
+    );
+}
+
+/// A cap nobody named leaves the floor at its built-in number, which holds a tree of a dozen files
+/// whole under a spent clock, and `search.maxSeconds` does not name the floor: a settings layer can
+/// move the time and not the floor (SEARCH-9). The regression it rejects: a built-in floor of zero,
+/// which lets the clock alone stop a search.
+#[test]
+fn the_built_in_floor_holds_a_small_tree_whole_under_a_spent_clock() {
+    let (searched, timed_out) =
+        search_under_a_spent_clock_at_the_built_in_floor("search-built-in-floor", 12, "needle\n");
+
+    assert_eq!(searched, 12, "the built-in floor stopped a small tree");
+    assert!(
+        !timed_out,
+        "a search that read every file claimed a timeout"
+    );
+}
+
+/// `(searched, timed_out)` of a search for `needle` over `files` files of `contents` under a spent
+/// clock, with no floor named, so the built-in one applies.
+fn search_under_a_spent_clock_at_the_built_in_floor(
+    name: &str,
+    files: usize,
+    contents: &str,
+) -> (usize, bool) {
+    let scratch = Scratch::new(name);
+    for n in 0..files {
+        std::fs::write(scratch.path.join(format!("f{n:05}.txt")), contents).unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path)
+        .unwrap()
+        .with_search_caps(None, Some(Duration::ZERO));
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        all_file_capabilities(),
+        &mut sink,
+    )
+    .unwrap();
+    let found = workspace
+        .grep(
+            &mut policy,
+            std::slice::from_ref(&Labelled::trusted("needle".to_string())),
+            &Labelled::trusted(".".to_string()),
+            None,
+            true,
+            1,
+        )
+        .unwrap();
+    let proof = policy.authorise_content_release("test", "matches");
+    let found = found.declassify(&proof);
+    (found.searched, found.timed_out)
+}
+
+/// SEARCH-3: the built-in floor is exactly 1,000 files. A tree of 1,001 files that match nothing,
+/// searched under a spent clock, is read for its first 1,000 files and then reported as out of
+/// time. The test above holds for any floor of twelve or more, so it cannot tell a floor of 1,000
+/// from one of 500 or one of 5,000; this one can.
+///
+/// The regressions it rejects: a floor below 1,000 (`searched` is that many), and one above it,
+/// which reads the thousand-and-first file and makes no claim about time.
+#[test]
+fn the_built_in_floor_is_a_thousand_files() {
+    assert_eq!(
+        search_under_a_spent_clock_at_the_built_in_floor(
+            "search-floor-thousand",
+            1_001,
+            "filler\n"
+        ),
+        (1_000, true),
+        "the built-in floor is not 1,000 files"
+    );
+}
+
+/// LIST-4: a listing's walk is bound by the same clock as a search, so `search.maxSeconds` applies
+/// to it, and a walk that ran out says so in the flag the readable and the quarantined renderings
+/// both read. A budget of nothing is spent before the first entry, the state a real timeout leaves
+/// the walk in. A listing that fitted its clock does not set the flag.
+///
+/// The regression it rejects: a listing with no clock, which walks a tree for as long as the tree
+/// is large (a home directory), and one that sets the flag when it
+/// reached the end.
+#[test]
+fn a_listing_that_ran_out_of_time_says_so() {
+    let scratch = Scratch::new("list-timed-out");
+    std::fs::create_dir(scratch.path.join("sub")).unwrap();
+    std::fs::write(scratch.path.join("sub/f.txt"), "x").unwrap();
+    std::fs::write(scratch.path.join("f.txt"), "x").unwrap();
+
+    for (budget, spent) in [
+        (std::time::Duration::ZERO, true),
+        (std::time::Duration::from_secs(60), false),
+    ] {
+        let workspace = Workspace::new(&scratch.path)
+            .unwrap()
+            .with_search_caps(None, Some(budget));
+        let listing = bounded_listing(&workspace, &[], ".", None, None);
+
+        assert_eq!(
+            listing.timed_out, spent,
+            "{budget:?}: the flag did not follow the clock"
+        );
+        if spent {
+            assert!(
+                listing.files.is_empty(),
+                "no entry can be taken out of a spent clock: {:?}",
+                listing.files
+            );
+            assert!(
+                !listing.truncated,
+                "the clock was reported as a cap on entries"
+            );
+        } else {
+            assert_eq!(listing.files, ["f.txt", "sub/f.txt"]);
+        }
+    }
+}
+
+/// Makes the directories it is given unopenable and puts their mode back when it is dropped, so a
+/// test that panics between the two does not leave a mode-000 directory for the scratch directory's
+/// cleanup to fail on.
+#[cfg(unix)]
+#[derive(Default)]
+struct LockedDirectories(Vec<std::path::PathBuf>);
+
+#[cfg(unix)]
+impl LockedDirectories {
+    /// Make `directory` unopenable, the way to see whether a walk opened it: a walk that does sets
+    /// `unreadable`. `false` where the process opens it anyway (a superuser), which leaves nothing
+    /// to observe; the directory is then left as it was.
+    fn lock(&mut self, directory: &std::path::Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(directory).unwrap();
+        self.0.push(directory.to_path_buf());
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::read_dir(directory).is_err()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for LockedDirectories {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        for directory in &self.0 {
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o755)).ok();
+        }
+    }
+}
+
+/// The listing of `directory` narrowed by `pattern`, with the directories in `locked` made
+/// unopenable while it runs and restored after, even if the test panics, so a directory the walk
+/// opened shows as `unreadable`. `None` where the process opens a locked directory anyway.
+#[cfg(unix)]
+fn listing_beside_locked_directories(
+    scratch: &Scratch,
+    locked: &[&str],
+    directory: &str,
+    pattern: &str,
+) -> Option<bravebot_agent::workspace::Listing> {
+    let mut guard = LockedDirectories::default();
+    for name in locked {
+        if !guard.lock(&scratch.path.join(name)) {
+            return None;
+        }
+    }
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    Some(bounded_listing(
+        &workspace,
+        &[],
+        directory,
+        Some(pattern),
+        None,
+    ))
+}
+
+/// LIST-3: a pattern that starts with a literal directory prefix cannot match under another
+/// directory, so the walk does not open one. The directory the pattern names is listed, and a
+/// sibling that cannot be opened is not entered, so it does not set `unreadable`. The same tree
+/// under a pattern that does not start with a literal directory opens the sibling, which shows the
+/// locked directory is what the flag reads.
+///
+/// The regression it rejects: a walk that filters files only and so descends into every directory
+/// (a pattern naming one directory in a home directory still walking the whole home directory).
+#[cfg(unix)]
+#[test]
+fn a_pattern_naming_one_directory_opens_only_that_directory() {
+    let scratch = Scratch::new("list-prefix-prunes");
+    std::fs::create_dir_all(scratch.path.join(".somefolder/deep")).unwrap();
+    std::fs::write(scratch.path.join(".somefolder/a.txt"), "x").unwrap();
+    std::fs::write(scratch.path.join(".somefolder/deep/b.txt"), "x").unwrap();
+    std::fs::write(scratch.path.join("top.txt"), "x").unwrap();
+
+    let Some(pruned) =
+        listing_beside_locked_directories(&scratch, &["sibling"], ".", ".somefolder/**")
+    else {
+        return;
+    };
+    assert_eq!(
+        pruned.files,
+        [".somefolder/a.txt", ".somefolder/deep/b.txt"],
+        "the named directory was not listed whole"
+    );
+    assert!(
+        !pruned.unreadable,
+        "a directory the pattern cannot reach was opened"
+    );
+
+    let opened = listing_beside_locked_directories(&scratch, &["sibling"], ".", "*/a.txt").unwrap();
+    assert!(
+        opened.unreadable,
+        "a pattern that starts with a wildcard prunes nothing, so the locked sibling is opened"
+    );
+    assert_eq!(opened.files, [".somefolder/a.txt"]);
+}
+
+/// LIST-3: a segment with a wildcard in the prefix is followed exactly. `crates/agent-*/**` keeps
+/// `crates/agent-core` and prunes `crates/tui`, and a brace group keeps a directory for any of its
+/// alternatives. A prune that treated the first wildcard as the end of the prefix would open
+/// `crates/tui` too, and one that dropped every wildcard segment would skip `crates/agent-core`.
+#[cfg(unix)]
+#[test]
+fn a_wildcard_segment_and_a_brace_group_in_the_prefix_prune_exactly() {
+    let scratch = Scratch::new("list-prefix-wildcards");
+    std::fs::create_dir_all(scratch.path.join("crates/agent-core/src")).unwrap();
+    std::fs::write(scratch.path.join("crates/agent-core/src/lib.rs"), "x").unwrap();
+    std::fs::write(scratch.path.join("crates/agent-core/Cargo.toml"), "x").unwrap();
+    std::fs::create_dir_all(scratch.path.join("docs")).unwrap();
+    std::fs::write(scratch.path.join("docs/a.md"), "x").unwrap();
+
+    let Some(listing) = listing_beside_locked_directories(
+        &scratch,
+        &["crates/tui", "tests"],
+        ".",
+        "crates/agent-*/src/**",
+    ) else {
+        return;
+    };
+    assert_eq!(listing.files, ["crates/agent-core/src/lib.rs"]);
+    assert!(
+        !listing.unreadable,
+        "a directory no alternative reaches was opened"
+    );
+
+    // `crates/agent-x` is a name the wildcard segment can match, so it is opened.
+    let Some(listing) = listing_beside_locked_directories(
+        &scratch,
+        &["crates/agent-x"],
+        ".",
+        "crates/agent-*/src/**",
+    ) else {
+        return;
+    };
+    assert!(
+        listing.unreadable,
+        "a directory the wildcard segment matches was not opened"
+    );
+
+    // One alternative of the group reaches `docs`, the other `tests`: both are opened and `crates`
+    // is not.
+    let Some(listing) = listing_beside_locked_directories(
+        &scratch,
+        &["crates/tui", "tests"],
+        ".",
+        "{docs,tests}/**",
+    ) else {
+        return;
+    };
+    assert_eq!(listing.files, ["docs/a.md"]);
+    assert!(
+        listing.unreadable,
+        "`tests` is one alternative and was not opened"
+    );
+    let Some(listing) = listing_beside_locked_directories(
+        &scratch,
+        &["crates/tui", "tests"],
+        ".",
+        "{docs,other}/**",
+    ) else {
+        return;
+    };
+    assert!(
+        !listing.unreadable,
+        "a directory no brace alternative reaches was opened"
+    );
+}
+
+/// LIST-3: both readings of a pattern with a `/` prune. With `directory: "projects"` the rest of the
+/// path is written from `projects`, and from the workspace root it is written with `projects/` in
+/// front. A prune that read only the root-relative path would skip every directory under
+/// `projects` for `b/**`; one that read only the path below `projects` would skip them for
+/// `projects/b/**`.
+#[cfg(unix)]
+#[test]
+fn a_pattern_prunes_by_either_reading_of_it() {
+    let scratch = profiles_tree("list-prefix-readings");
+    for pattern in ["b/**", "projects/b/**"] {
+        let Some(listing) =
+            listing_beside_locked_directories(&scratch, &["projects/c"], "projects", pattern)
+        else {
+            return;
+        };
+        assert_eq!(
+            listing.files,
+            ["projects/b/other.json", "projects/b/profile.json"],
+            "{pattern}: the directory it names was not listed"
+        );
+        assert!(
+            !listing.unreadable,
+            "{pattern}: a sibling it cannot reach was opened"
+        );
+    }
+}
+
+/// LIST-3: a pattern with no `/` is about the file name at any depth, so no directory is skipped
+/// for it.
+#[cfg(unix)]
+#[test]
+fn a_pattern_with_no_slash_skips_no_directory() {
+    let scratch = profiles_tree("list-bare-pattern");
+    let Some(listing) =
+        listing_beside_locked_directories(&scratch, &["other/hidden"], ".", "profile.json")
+    else {
+        return;
+    };
+    assert!(
+        listing.unreadable,
+        "a bare name pattern skipped a directory it could match under"
+    );
+    assert_eq!(
+        listing.files,
+        [
+            "other/a/profile.json",
+            "projects/a/profile.json",
+            "projects/b/profile.json"
+        ]
+    );
+}
+
+/// LIST-6 with LIST-3: a directory that is not opened adds nothing to the count of links the walk
+/// met, since it met none of them. The links inside the named directory are counted.
+#[cfg(unix)]
+#[test]
+fn a_directory_skipped_for_the_pattern_does_not_add_its_links_to_the_count() {
+    let scratch = Scratch::new("list-prefix-links");
+    std::fs::create_dir_all(scratch.path.join("named")).unwrap();
+    std::fs::create_dir_all(scratch.path.join("other")).unwrap();
+    std::fs::write(scratch.path.join("named/f.txt"), "x").unwrap();
+    std::os::unix::fs::symlink("named/f.txt", scratch.path.join("named/link")).unwrap();
+    std::os::unix::fs::symlink("../named", scratch.path.join("other/link-a")).unwrap();
+    std::os::unix::fs::symlink("../named", scratch.path.join("other/link-b")).unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let narrow = bounded_listing(&workspace, &[], ".", Some("named/**"), None);
+    let wide = bounded_listing(&workspace, &[], ".", Some("*/f.txt"), None);
+
+    assert_eq!(narrow.files, ["named/f.txt"]);
+    assert_eq!(narrow.links, 1, "a link in a skipped directory was counted");
+    assert_eq!(wide.links, 3);
+}
+
+/// LIST-5 with LIST-3: skipping a directory the pattern cannot reach does not change which
+/// subdirectories a bounded walk takes or how many it leaves out. 205 sibling directories under the
+/// root and a pattern naming only the first still take 200 and leave 5 out, and the directories the
+/// walk stops at at its depth are the same as with no pattern. A prune placed before the count of
+/// subdirectories, or before the depth stop, would leave fewer of them.
+#[test]
+fn a_pattern_with_a_literal_prefix_does_not_change_which_directories_a_bounded_walk_takes() {
+    let scratch = Scratch::new("list-prefix-bounded");
+    make_subdirectories(&scratch.path, "d", 205);
+    std::fs::write(scratch.path.join("d0000/f.txt"), "x").unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    for depth in [1, 2] {
+        let without = bounded_listing(&workspace, &[], ".", None, Some(depth));
+        let with = bounded_listing(&workspace, &[], ".", Some("d0000/**"), Some(depth));
+        assert_eq!(
+            with.directories, without.directories,
+            "depth {depth}: the directories a bounded walk named changed"
+        );
+        if depth == 1 {
+            assert_eq!(with.directories.len(), 200);
+        }
+        assert_eq!(
+            with.partly_listed,
+            vec![(".".to_string(), 0, 5)],
+            "depth {depth}: the number of subdirectories left out changed"
+        );
+        assert_eq!(with.partly_listed, without.partly_listed);
+        assert_eq!(with.truncated, without.truncated);
+    }
+    let one = bounded_listing(&workspace, &[], ".", Some("d0000/**"), Some(2));
+    assert_eq!(one.files, ["d0000/f.txt"]);
+}
+
+/// LIST-3 with the rules: a directory a deny rule covers is not listed and not counted as left
+/// out, and a pattern naming it does not bring it back, while a pattern naming another directory
+/// lists that one.
+///
+/// This does not pin the order of the prune and the rules: both skip the directory, and the flag the
+/// rule sets (`withheld`) is carried by a search's result and not by a listing's, so no `Listing`
+/// differs between the two orders. What it rejects: a prune that lets a pattern override a rule, a
+/// prune that drops a directory the pattern names, and a covered directory counted as left out.
+#[test]
+fn a_rule_still_keeps_a_directory_a_pattern_names_out_of_a_listing() {
+    let scratch = Scratch::new("list-prefix-denied");
+    std::fs::create_dir_all(scratch.path.join("secrets")).unwrap();
+    std::fs::write(scratch.path.join("secrets/key.pem"), "x").unwrap();
+    std::fs::create_dir_all(scratch.path.join("open")).unwrap();
+    std::fs::write(scratch.path.join("open/f.txt"), "x").unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let listing = bounded_listing(
+        &workspace,
+        &["Read(secrets/**)"],
+        ".",
+        Some("secrets/**"),
+        Some(3),
+    );
+    assert!(listing.files.is_empty(), "{:?}", listing.files);
+    assert!(listing.partly_listed.is_empty());
+
+    let listing = bounded_listing(
+        &workspace,
+        &["Read(secrets/**)"],
+        ".",
+        Some("open/**"),
+        Some(3),
+    );
+    assert_eq!(listing.files, ["open/f.txt"]);
+}
+
+/// SEARCH-9 beside LIST-4: only a listing's walk has a clock. A search whose budget is spent still
+/// walks the whole tree and reports every file it considered. The floor of files a search tries
+/// before its own clock is read (SEARCH-3) is larger than this tree, so both files are read and
+/// nothing is said about time. The regression it rejects: the listing's clock set in the walk both
+/// share, so a search is cut off at a different file on every run.
+#[test]
+fn a_search_walks_the_whole_tree_whatever_its_clock_says() {
+    let scratch = Scratch::new("search-walk-has-no-clock");
+    std::fs::create_dir(scratch.path.join("sub")).unwrap();
+    std::fs::write(scratch.path.join("sub/f.txt"), "needle\n").unwrap();
+    std::fs::write(scratch.path.join("f.txt"), "needle\n").unwrap();
+    let workspace = Workspace::new(&scratch.path)
+        .unwrap()
+        .with_search_caps(None, Some(std::time::Duration::ZERO));
+
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        all_file_capabilities(),
+        &mut sink,
+    )
+    .unwrap();
+    let found = workspace
+        .grep(
+            &mut policy,
+            std::slice::from_ref(&Labelled::trusted("needle".to_string())),
+            &Labelled::trusted(".".to_string()),
+            None,
+            true,
+            1,
+        )
+        .unwrap();
+    let proof = policy.authorise_content_release("test", "matches");
+    let found = found.declassify(&proof);
+
+    assert_eq!(found.considered, 2, "the walk was cut off by the clock");
+    assert!(!found.unvisited, "the walk was reported as cut by a cap");
 }
 
 /// A cap nobody configured leaves the built-in one in force, one cap at a time: a tree that needs
@@ -4830,6 +5364,9 @@ fn a_failure_is_worded_about_the_name_the_caller_may_say() {
         WorkspaceError::Stale {
             path: carried.to_string(),
         },
+        WorkspaceError::StaleUnasked {
+            path: carried.to_string(),
+        },
         WorkspaceError::Contended {
             path: carried.to_string(),
         },
@@ -4890,6 +5427,25 @@ fn a_displayed_failure_still_names_the_path_it_happened_on() {
          was written or a command started, so nothing was written; read it again if its contents \
          matter, then repeat the call"
     );
+}
+
+/// A write nobody was asked about that is refused as stale says what happened and that no question
+/// was put, so the planner does not read it as an approval prompt or as another session writing
+/// into the directory, and it is told the call can be repeated.
+#[test]
+fn a_refusal_of_a_write_nobody_was_asked_about_does_not_say_the_user_was_asked() {
+    let failure = WorkspaceError::StaleUnasked {
+        path: "src/main.rs".to_string(),
+    };
+    for told in [failure.to_string(), failure.describe("src/main.rs")] {
+        assert_eq!(
+            told,
+            "'src/main.rs' may have been written, or a command started, since this write was \
+             prepared, so nothing was written. This did not come from an approval question: \
+             nobody was asked. Repeat the call; read the file again first if its contents matter"
+        );
+        assert!(!told.contains("while the user was being asked"));
+    }
 }
 
 /// The paged read must agree with the whole-file read about what is binary.
@@ -8620,6 +9176,18 @@ fn search_shaped(
     offset: usize,
     context: usize,
 ) -> bravebot_agent::workspace::Matches {
+    search_target(workspace, ".", output, offset, context)
+}
+
+/// [`search_shaped`] over `target`, which names a directory or one file (SEARCH-11).
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn search_target(
+    workspace: &Workspace,
+    target: &str,
+    output: bravebot_agent::workspace::SearchOutput,
+    offset: usize,
+    context: usize,
+) -> bravebot_agent::workspace::Matches {
     let mut sink = RecordingSink::new();
     let mut policy = Policy::begin(
         routing(),
@@ -8632,7 +9200,7 @@ fn search_shaped(
         .grep_shaped(
             &mut policy,
             &[Labelled::trusted("needle".to_string())],
-            &Labelled::trusted(".".to_string()),
+            &Labelled::trusted(target.to_string()),
             None,
             true,
             offset,
@@ -8728,11 +9296,13 @@ fn context_does_not_count_toward_the_match_cap_or_the_offset() {
 fn a_search_with_more_context_than_the_cap_allows_says_it_is_incomplete() {
     let scratch = Scratch::new("grep-context-cap");
     // Matches far enough apart that no two share a neighbour: 200 matches, 20 lines around each.
+    // The filler is one character, so the 1,000 context lines and the 200 matches come to well
+    // under the character budget and it is the cap on context lines that stops the result.
     let mut body = String::new();
     for n in 0..200 {
         body.push_str(&format!("needle {n}\n"));
-        for filler in 0..20 {
-            body.push_str(&format!("filler {n} {filler}\n"));
+        for _ in 0..20 {
+            body.push_str("f\n");
         }
     }
     std::fs::write(scratch.path.join("a.txt"), body).unwrap();
@@ -8740,6 +9310,10 @@ fn a_search_with_more_context_than_the_cap_allows_says_it_is_incomplete() {
     let found = search_around(&scratch.path, "needle", 1, 10);
     assert_eq!(found.matches.len(), 200);
     assert!(!found.truncated, "the matches themselves were complete");
+    assert!(
+        !found.size_truncated,
+        "the character budget stopped a result this test means the cap on context lines to stop"
+    );
     assert!(found.context_truncated);
     assert_eq!(found.context.len(), 1_000);
 
@@ -8748,6 +9322,109 @@ fn a_search_with_more_context_than_the_cap_allows_says_it_is_incomplete() {
         !small.context_truncated,
         "a result under the cap made the claim"
     );
+}
+
+/// The counts the caps hold say nothing about size: 150 matches is under the match cap, and 150
+/// lines of 400 characters is over 60,000 characters that the turn re-sends with every later
+/// request. The result stops at its budget, says where it stopped, and the offset it names asks for
+/// the next match, so nothing is skipped or shown twice.
+///
+/// A wrong implementation has no budget (the whole 150 come back), cuts the result without saying
+/// so, or cuts it without taking the dropped matches out of the count, so the offset skips them.
+#[test]
+fn a_result_past_the_character_budget_is_cut_and_names_the_offset_that_continues_it() {
+    let scratch = Scratch::new("grep-budget-matches");
+    let body: String = (1..=150)
+        .map(|n| format!("needle {n:03} {}\n", "x".repeat(400)))
+        .collect();
+    std::fs::write(scratch.path.join("a.txt"), body).unwrap();
+
+    let found = search_around(&scratch.path, "needle", 1, 0);
+    let kept = found.matches.len();
+    assert!(
+        found.size_truncated,
+        "a 60,000 character result made no claim"
+    );
+    assert!(
+        found.truncated,
+        "matches were left behind and the result does not say so"
+    );
+    assert!(
+        (1..150).contains(&kept),
+        "the budget kept {kept} of 150 matches"
+    );
+    let drawn: usize = found
+        .matches
+        .iter()
+        .map(|m| format!("{}:{}:{}\n", m.path, m.line, m.text).len())
+        .sum();
+    // 20,000 is the figure SEARCH-14 states.
+    assert!(drawn <= 20_000, "{kept} matches drew {drawn} characters");
+    assert_eq!(
+        found.matched, kept,
+        "a match left behind by the budget stayed in the count of those passed over"
+    );
+    assert_eq!(found.paging(), Some(Paging::Continue(kept + 1)));
+
+    let next = search_around(&scratch.path, "needle", kept + 1, 0);
+    assert_eq!(
+        next.matches.first().map(|m| m.line),
+        Some(found.matches[kept - 1].line + 1),
+        "the offset the cut result named skipped or repeated a match"
+    );
+
+    let small = search_around(&scratch.path, "needle 001", 1, 0);
+    assert!(!small.size_truncated && !small.truncated);
+}
+
+/// The budget counts the lines around a match as it counts the match, since the planner is sent
+/// both. Here every match is kept and the lines around the last one are not, so the result is
+/// incomplete while the matches are complete, and no offset is offered because none is needed.
+///
+/// A wrong implementation budgets matches alone (all 50 context lines of 480 characters come
+/// back, 24,000 characters), or drops a match whose context did not fit.
+#[test]
+fn context_past_the_character_budget_is_cut_without_dropping_a_match() {
+    let scratch = Scratch::new("grep-budget-context");
+    for name in ["a", "b", "c", "d", "e"] {
+        let mut body = String::from("needle\n");
+        for n in 0..10 {
+            body.push_str(&format!("{n:02}{}\n", "y".repeat(478)));
+        }
+        std::fs::write(scratch.path.join(format!("{name}.txt")), body).unwrap();
+    }
+
+    let found = search_around(&scratch.path, "needle", 1, 10);
+    assert_eq!(
+        found.matches.len(),
+        5,
+        "a match was dropped for its context"
+    );
+    assert!(
+        found.size_truncated,
+        "context past the budget made no claim"
+    );
+    assert!(
+        !found.truncated && found.paging().is_none(),
+        "only context was dropped, and an offset was offered for it"
+    );
+    assert!(
+        (40..50).contains(&found.context.len()),
+        "the budget kept {} of 50 context lines",
+        found.context.len()
+    );
+    let drawn: usize = found
+        .matches
+        .iter()
+        .map(|m| format!("{}:{}:{}\n", m.path, m.line, m.text).len())
+        .chain(
+            found
+                .context
+                .iter()
+                .map(|c| format!("{}-{}-{}\n", c.path, c.line, c.text).len()),
+        )
+        .sum();
+    assert!(drawn <= 20_000, "the result drew {drawn} characters");
 }
 
 /// A planner asking for the moon gets the largest context there is, on each side.
@@ -8768,6 +9445,91 @@ fn a_context_past_the_maximum_is_held_to_it() {
     let found = search_around(&scratch.path, "needle", 1, 1_000);
     let lines: Vec<usize> = found.context.iter().map(|c| c.line).collect();
     assert_eq!(lines, (40..50).chain(51..=60).collect::<Vec<_>>());
+}
+
+/// The point of the one-file form is that the path is written once, so the size a result is held to
+/// (SEARCH-14) counts it once. The same 190 matches of 91 characters come back whole from a file
+/// named as the target and cut from a directory holding that file, where each row also carries its
+/// path.
+///
+/// A wrong implementation prints the path once and still counts it in front of every row, so the
+/// one-file result is cut at the size the directory result is.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_one_file_result_is_counted_without_the_path_in_front_of_each_row() {
+    let scratch = Scratch::new("grep-budget-one-file");
+    let directory = "a_directory_with_a_long_name/and_another_long_name_inside_it";
+    std::fs::create_dir_all(scratch.path.join(directory)).unwrap();
+    let body: String = (1..=190)
+        .map(|n| format!("needle {n:03} {}\n", "x".repeat(80)))
+        .collect();
+    std::fs::write(scratch.path.join(directory).join("a.txt"), body).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let search = |target: &str| {
+        search_target(
+            &workspace,
+            target,
+            bravebot_agent::workspace::SearchOutput::Lines,
+            1,
+            0,
+        )
+    };
+
+    let named = search(&format!("{directory}/a.txt"));
+    assert!(named.of_one_file);
+    assert_eq!(
+        named.matches.len(),
+        190,
+        "the path was counted against every row of a result that prints it once"
+    );
+    assert!(!named.size_truncated && !named.truncated);
+
+    let walked = search(directory);
+    assert!(!walked.of_one_file);
+    assert!(
+        walked.matches.len() < 190 && walked.size_truncated && walked.truncated,
+        "a walk's rows carry the path and the 190 of them passed the size"
+    );
+}
+
+/// The one-file form follows from the target the call named, never from the rows. A directory with
+/// one matching file is a walk and is not marked, whatever its rows hold, and a file named as the
+/// target is marked even when nothing in it matches.
+///
+/// A wrong implementation marks a result by counting the files its rows came from, so a directory
+/// with one hit prints no path on its rows.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn only_a_search_that_named_a_file_is_marked_as_of_one_file() {
+    let scratch = Scratch::new("grep-one-file-flag");
+    std::fs::create_dir_all(scratch.path.join("src")).unwrap();
+    std::fs::write(scratch.path.join("src/a.rs"), "needle\n").unwrap();
+    std::fs::write(scratch.path.join("src/b.rs"), "nothing\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let search = |target: &str| {
+        search_target(
+            &workspace,
+            target,
+            bravebot_agent::workspace::SearchOutput::Lines,
+            1,
+            0,
+        )
+    };
+
+    let named = search("src/a.rs");
+    assert!(named.of_one_file);
+    assert_eq!(named.matches.len(), 1);
+
+    let empty = search("src/b.rs");
+    assert!(empty.of_one_file, "a named file with no match was a walk");
+    assert!(empty.matches.is_empty());
+
+    let walked = search("src");
+    assert!(
+        !walked.of_one_file,
+        "a directory with one matching file was marked as a named file"
+    );
+    assert_eq!(walked.matches.len(), 1);
 }
 
 /// The distinction the whole `considered` field exists for. A search whose include glob
@@ -9373,6 +10135,7 @@ fn a_search_that_ran_out_of_time_offers_no_page_and_no_count() {
         tallies: Vec::new(),
         tallies_truncated: false,
         truncated,
+        size_truncated: false,
         unvisited: false,
         timed_out: true,
         considered: 3,
@@ -9381,6 +10144,7 @@ fn a_search_that_ran_out_of_time_offers_no_page_and_no_count() {
         first_match,
         matched: 200,
         links: 0,
+        of_one_file: false,
     };
     let one = Match {
         path: "a.txt".to_string(),
@@ -11010,6 +11774,40 @@ fn a_file_in_the_sessions_own_directory_is_reachable_by_its_absolute_path() {
     );
 }
 
+/// A directory inside the session's own directory, such as the one a delegate is given, is reached
+/// by its absolute path as the session's directory is. A delegate's reach is the session's whole
+/// directory, so the directory of a sibling delegate is one it can name.
+///
+/// Rejects a reach narrowed to the directory a delegate was given without the spec saying so, and a
+/// reach that stops at the top of the session's directory and leaves a directory inside it
+/// unresolved.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_file_in_a_directory_inside_the_sessions_own_directory_is_reachable_by_its_absolute_path() {
+    let project = Scratch::new("scratch-reach-inside");
+    let given = SessionScratch::create().expect("a directory of its own");
+    let inside = given.path().join("d2");
+    std::fs::create_dir(&inside).expect("a directory inside");
+    std::fs::write(inside.join("body.md"), "another's text").expect("already there");
+
+    let mut workspace = Workspace::new(&project.path).expect("workspace");
+    workspace.open_scratch(given.directory());
+
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        all_file_capabilities(),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let named = inside.join("body.md").display().to_string();
+    workspace
+        .read(&mut policy, &Labelled::trusted(named))
+        .expect("a file in a directory inside the session's own is readable");
+}
+
 /// An undo puts the project back, and a file the turn wrote for its own use is not the project.
 /// Restoring one would restore a file whose only reader was the turn being undone, and a rewind
 /// that reported it as a file it could not put back would be reporting every intermediate file a
@@ -12027,6 +12825,8 @@ fn log_of(repository: &Labelled<String>) -> bravebot_agent::workspace::GitQuesti
         count: bravebot_agent::git::DEFAULT_COUNT,
         skip: 0,
         messages: false,
+        offset: None,
+        limit: None,
         since: None,
         until: None,
         beside: bravebot_agent::tools::Beside::every(),
@@ -12147,6 +12947,273 @@ fn a_rule_over_a_git_file_a_symlinked_repository_lands_on_keeps_it_closed() {
     );
 }
 
+/// A policy trusting the whole of `workspace` except `distrusted`, which the map holds as untrusted.
+#[cfg(unix)]
+fn git_policy_distrusting<'a>(
+    workspace: &Workspace,
+    sink: &'a mut RecordingSink,
+    distrusted: &[&str],
+) -> Policy<'a, RecordingSink> {
+    let mut trust = TrustStore::new(workspace.root());
+    trust.trust(".");
+    for path in distrusted {
+        trust.distrust(path);
+    }
+    Policy::begin(routing(), ReleasePlan::new(), all_file_capabilities(), sink)
+        .unwrap()
+        .with_trust(trust)
+}
+
+/// A repository `real` that committed `vendor/b.js`, and `link`, a symbolic link to it, in a
+/// workspace of their own.
+#[cfg(unix)]
+fn a_repository_and_a_link_to_it(name: &str) -> (Scratch, Workspace) {
+    let scratch = Scratch::new(name);
+    let real = scratch.path.join("real");
+    std::fs::create_dir(&real).unwrap();
+    repository::commit_files(&real, &[("vendor/b.js", "theirs\n")], "vendored");
+    std::os::unix::fs::symlink(&real, scratch.path.join("link")).unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    (scratch, workspace)
+}
+
+/// GIT-3, TRUST-4, LABEL-7. A commit that shows a file under `vendor` is untrusted where the map
+/// distrusts `real/vendor`, under the name the repository was typed with and under the name of the
+/// link that reaches it. The control is the same call with nothing distrusted, which is answered
+/// and trusted, so the untrusted answer is not an error. The regression it rejects: asking the map
+/// about each path shown under the spelling the planner typed alone, so the link's answer is
+/// trusted text about a file the map distrusts.
+#[cfg(unix)]
+#[test]
+fn a_commit_shown_through_a_link_is_untrusted_where_the_map_distrusts_the_file_it_lands_on() {
+    let (_scratch, workspace) = a_repository_and_a_link_to_it("git-link-shown-distrusted");
+    let shown = |name: &str, distrusted: &[&str]| {
+        let mut sink = RecordingSink::new();
+        let mut policy = git_policy_distrusting(&workspace, &mut sink, distrusted);
+        let repository = Labelled::trusted(name.to_string());
+        let revision = Labelled::trusted("HEAD".to_string());
+        let mut question = log_of(&repository);
+        question.query = bravebot_agent::git::Query::Show;
+        question.revision = Some(&revision);
+        workspace
+            .read_git(&mut policy, &question)
+            .map(|answer| answer.label())
+    };
+    for name in ["real", "link"] {
+        let control = shown(name, &[]);
+        assert!(
+            matches!(&control, Ok(label) if *label == Label::trusted_private()),
+            "{name}, control: nothing is distrusted: {control:?}"
+        );
+        let distrusted = shown(name, &["real/vendor"]);
+        assert!(
+            matches!(&distrusted, Ok(label) if label.integrity == Integrity::Untrusted),
+            "{name}: a commit showing a file the map distrusts was not answered as untrusted: \
+             {distrusted:?}"
+        );
+    }
+}
+
+/// GIT-3. A log of one path answers as the commit that showed it does: untrusted where the map
+/// distrusts the file under the name the link lands on. The control is the same call with nothing
+/// distrusted, which is answered and trusted, so the untrusted answer is not an error.
+#[cfg(unix)]
+#[test]
+fn a_log_of_a_path_through_a_link_is_untrusted_where_the_map_distrusts_the_file_it_lands_on() {
+    let (_scratch, workspace) = a_repository_and_a_link_to_it("git-link-log-distrusted");
+    let logged = |distrusted: &[&str]| {
+        let mut sink = RecordingSink::new();
+        let mut policy = git_policy_distrusting(&workspace, &mut sink, distrusted);
+        let repository = Labelled::trusted("link".to_string());
+        let path = Labelled::trusted("vendor/b.js".to_string());
+        let mut question = log_of(&repository);
+        question.path = Some(&path);
+        workspace
+            .read_git(&mut policy, &question)
+            .map(|answer| answer.label())
+    };
+    let control = logged(&[]);
+    assert!(
+        matches!(&control, Ok(label) if *label == Label::trusted_private()),
+        "control: nothing is distrusted: {control:?}"
+    );
+    let distrusted = logged(&["real/vendor"]);
+    assert!(
+        matches!(&distrusted, Ok(label) if label.integrity == Integrity::Untrusted),
+        "a log of a file the map distrusts was not answered as untrusted: {distrusted:?}"
+    );
+}
+
+/// GIT-2, TRUST-4. A repository whose `.git` the map distrusts anywhere under is not opened, under
+/// the name the planner typed or the name of a link that reaches it. The regression it rejects:
+/// asking the map about `link/.git` alone, which no rule covers separately from `.`, so the
+/// repository is opened and its objects decoded.
+#[cfg(unix)]
+#[test]
+fn a_repository_reached_through_a_link_is_not_opened_where_the_map_distrusts_its_git_directory() {
+    let (_scratch, workspace) = a_repository_and_a_link_to_it("git-link-git-distrusted");
+    for distrusted in ["real/.git/objects", "real/.git/refs/heads/main"] {
+        for name in ["real", "link"] {
+            let mut sink = RecordingSink::new();
+            let mut policy = git_policy_distrusting(&workspace, &mut sink, &[distrusted]);
+            let repository = Labelled::trusted(name.to_string());
+            let refused = workspace.read_git(&mut policy, &log_of(&repository));
+            assert!(
+                matches!(
+                    refused,
+                    Err(WorkspaceError::Git {
+                        declined: bravebot_agent::git::Declined::Untrusted,
+                        ..
+                    })
+                ),
+                "{name} with {distrusted} distrusted: {:?}",
+                refused.map(|answer| answer.label())
+            );
+        }
+    }
+}
+
+/// GIT-11, TRUST-4. A status in a repository reached through a link asks the map about the
+/// directory the link lands on as well, so a distrust inside it declines the status as it does
+/// under the name the repository was made with.
+#[cfg(unix)]
+#[test]
+fn a_status_through_a_link_is_declined_where_the_map_distrusts_the_tree_it_lands_on() {
+    let (scratch, workspace) = a_repository_and_a_link_to_it("git-link-status-distrusted");
+    let real = scratch.path.join("real");
+    repository::check_out(&real, &[("vendor/b.js", "theirs\n")]);
+    for name in ["real", "link"] {
+        let mut sink = RecordingSink::new();
+        let mut policy = git_policy_distrusting(&workspace, &mut sink, &["real/vendor"]);
+        let repository = Labelled::trusted(name.to_string());
+        let mut question = log_of(&repository);
+        question.query = bravebot_agent::git::Query::Status;
+        let refused = workspace.read_git(&mut policy, &question);
+        assert!(
+            matches!(
+                refused,
+                Err(WorkspaceError::Git {
+                    declined: bravebot_agent::git::Declined::UntrustedTree,
+                    ..
+                })
+            ),
+            "{name}: {:?}",
+            refused.map(|answer| answer.label())
+        );
+    }
+}
+
+/// GIT-7, TRUST-4. A sealed git run in a link to a repository names read_git exactly where a
+/// read_git call on the link opens it: not where the map distrusts something beneath `.git` under
+/// the name the link lands on, and where nothing is distrusted. The regression it rejects: a call
+/// on the link that asks the map under the typed name alone, which opens a repository
+/// `read_git_opens` (which judges the directory by the name it lands on) declines, so a run is told
+/// to use a call the map refuses or a repository is opened that a distrust under its other name
+/// closes.
+#[cfg(unix)]
+#[test]
+fn read_git_opens_a_link_to_a_repository_as_a_call_through_the_link_does() {
+    let (scratch, workspace) = a_repository_and_a_link_to_it("git-link-opens");
+    let link = scratch.path.join("link");
+    for distrusted in [
+        None,
+        Some("real/.git/objects"),
+        Some("real/.git/refs/heads/main"),
+    ] {
+        let mut sink = RecordingSink::new();
+        let rules: Vec<&str> = distrusted.into_iter().collect();
+        let mut policy = git_policy_distrusting(&workspace, &mut sink, &rules);
+        let opens = workspace.read_git_opens(&policy, &link);
+        let repository = Labelled::trusted("link".to_string());
+        let answered = workspace
+            .read_git(&mut policy, &log_of(&repository))
+            .is_ok();
+        assert_eq!(
+            opens, answered,
+            "{distrusted:?}: read_git_opens said {opens} and a call on the link answered {answered}"
+        );
+        assert_eq!(
+            opens,
+            distrusted.is_none(),
+            "{distrusted:?}: the repository was opened or closed against the map"
+        );
+    }
+}
+
+/// GIT-3, TRUST-4. A file a commit showed that has a second name the map distrusts reads as
+/// untrusted, as a read of it does. The control is the same repository with nothing distrusted.
+#[cfg(unix)]
+#[test]
+fn a_commit_showing_a_file_with_a_hard_link_the_map_distrusts_is_untrusted() {
+    let scratch = Scratch::new("git-hard-link-shown");
+    repository::commit_files(&scratch.path, &[("a.txt", "one\n")], "first");
+    repository::check_out(&scratch.path, &[("a.txt", "one\n")]);
+    std::fs::create_dir(scratch.path.join("vendor")).unwrap();
+    std::fs::hard_link(
+        scratch.path.join("a.txt"),
+        scratch.path.join("vendor/a-too.txt"),
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let label_of = |workspace: &Workspace, distrusted: &[&str]| {
+        let mut sink = RecordingSink::new();
+        let mut policy = git_policy_distrusting(workspace, &mut sink, distrusted);
+        let repository = Labelled::trusted(".".to_string());
+        let revision = Labelled::trusted("HEAD".to_string());
+        let mut question = log_of(&repository);
+        question.query = bravebot_agent::git::Query::Show;
+        question.revision = Some(&revision);
+        workspace.read_git(&mut policy, &question).unwrap().label()
+    };
+    assert_eq!(
+        label_of(&workspace, &[]),
+        Label::trusted_private(),
+        "control: nothing is distrusted"
+    );
+    assert_eq!(
+        label_of(&workspace, &["vendor"]),
+        Label::untrusted_private(),
+        "a file whose other name is distrusted was shown as trusted"
+    );
+}
+
+/// TRUST-4. Where the lookup of the names of a file a commit showed cannot finish, the answer is
+/// untrusted, since the name that was not found may be distrusted. The control is the same call
+/// with a lookup that finishes. The regression it rejects: reading an unfinished lookup as "no
+/// other name".
+#[cfg(unix)]
+#[test]
+fn a_commit_showing_a_file_whose_other_names_were_not_all_found_is_untrusted() {
+    let scratch = Scratch::new("git-hard-link-unfinished");
+    repository::commit_files(&scratch.path, &[("a.txt", "one\n")], "first");
+    repository::check_out(&scratch.path, &[("a.txt", "one\n")]);
+    std::fs::hard_link(scratch.path.join("a.txt"), scratch.path.join("b.txt")).unwrap();
+    let open = Workspace::new(&scratch.path).unwrap();
+    let capped = open.clone().with_search_caps(Some(1), None);
+    let label_of = |workspace: &Workspace| {
+        let mut sink = RecordingSink::new();
+        let mut policy = git_policy_distrusting(workspace, &mut sink, &[]);
+        let repository = Labelled::trusted(".".to_string());
+        let revision = Labelled::trusted("HEAD".to_string());
+        let mut question = log_of(&repository);
+        question.query = bravebot_agent::git::Query::Show;
+        question.revision = Some(&revision);
+        workspace
+            .read_git(&mut policy, &question)
+            .map(|a| a.label())
+    };
+    assert_eq!(
+        label_of(&open).unwrap(),
+        Label::trusted_private(),
+        "control: a lookup that finishes"
+    );
+    assert_eq!(
+        label_of(&capped).ok(),
+        Some(Label::untrusted_private()),
+        "a lookup that reached its cap was read as no other name"
+    );
+}
+
 /// The policy a checkout is asked under: `trusted` given to the map, `denied` as deny rules.
 fn checkout_policy<'a>(
     workspace: &Workspace,
@@ -12212,6 +13279,36 @@ fn a_checkout_is_made_only_of_a_repository_read_git_would_open() {
         }
         assert!(!target.exists(), "{name}: a declined checkout was written");
     }
+}
+
+/// CHECKOUT-4, TOOL-6. `checkout_for_cause_as` names the reader its caller gives in a refused
+/// checkout's sentence, rather than always `read_git`: the turn asking for the checkout is not
+/// always the turn that would have called `read_git`, and may not be offered it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checkout_refusal_names_the_reader_its_caller_gives() {
+    let scratch = Scratch::new("checkout-reader-name");
+    repository::commit_files(&scratch.path, &[("README", "hello\n")], "first");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    // No trust rule, so the repository is declined.
+    let policy = checkout_policy(&workspace, &mut sink, &[], &[]);
+    let state = Scratch::new("checkout-reader-name-state");
+
+    let as_read_git = workspace
+        .checkout_for_cause(&policy, &state.path, d1())
+        .expect_err("declined");
+    assert!(as_read_git.1.contains("read_git"), "{}", as_read_git.1);
+
+    let as_stand_in = workspace
+        .checkout_for_cause_as(&policy, &state.path, d1(), "the repository reader")
+        .expect_err("declined");
+    assert!(!as_stand_in.1.contains("read_git"), "{}", as_stand_in.1);
+    assert!(
+        as_stand_in.1.contains("the repository reader"),
+        "{}",
+        as_stand_in.1
+    );
 }
 
 /// CHECKOUT-5. A file a deny rule covers is not written into the checkout, and the answer names
@@ -12288,6 +13385,68 @@ fn an_attributes_file_the_map_does_not_trust_refuses_a_checkout() {
             }
             other => panic!("{name}: the checkout was not refused: {other:?}"),
         }
+        assert!(!target.exists(), "{name}: a refused checkout was written");
+    }
+}
+
+/// CHECKOUT-4, CHECKOUT-12, TRUST-4. The trust of each entry of HEAD's tree is asked under every
+/// name its file has, as a path an answer of `read_git` showed is, so a `.gitattributes` file whose
+/// only other name the map distrusts is not read as trusted: the checkout is refused with the fixed
+/// sentence and the file is not read. The control is the same tree with nothing distrusted, where
+/// the attributes file is read and its filter refuses the checkout by name. The regression it
+/// rejects: asking the map under the name HEAD's tree spells alone, which reads the file whose
+/// other name is distrusted as trusted.
+#[cfg(unix)]
+#[test]
+fn an_attributes_file_the_map_distrusts_under_another_name_refuses_a_checkout() {
+    use bravebot_agent::git::checkout::{Bound, Conversion, Refused};
+    let scratch = Scratch::new("checkout-attributes-hard-link");
+    let elsewhere = Scratch::new("checkout-attributes-hard-link-target");
+    repository::commit_files(
+        &scratch.path,
+        &[
+            ("README", "hello\n"),
+            ("docs/.gitattributes", "* filter=x\n"),
+        ],
+        "first",
+    );
+    std::fs::create_dir(scratch.path.join("docs")).unwrap();
+    std::fs::write(scratch.path.join("docs/.gitattributes"), "* filter=x\n").unwrap();
+    std::fs::hard_link(
+        scratch.path.join("docs/.gitattributes"),
+        scratch.path.join("attributes-too"),
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    for (name, distrusted, expected) in [
+        ("control", None, Refused::Converts(Conversion::Filter)),
+        ("other-name", Some("attributes-too"), Refused::Distrusted),
+    ] {
+        let mut trust = TrustStore::new(workspace.root());
+        trust.trust(".");
+        if let Some(path) = distrusted {
+            trust.distrust(path);
+        }
+        let mut sink = RecordingSink::new();
+        let policy = Policy::begin(
+            routing(),
+            ReleasePlan::new(),
+            all_file_capabilities(),
+            &mut sink,
+        )
+        .unwrap()
+        .with_trust(trust);
+        let target = elsewhere.path.join(name);
+
+        let refused = match workspace.make_checkout(&policy, &target, name, Bound::FIXED) {
+            Err(WorkspaceError::Checkout { refused, .. }) => Some(refused),
+            _ => None,
+        };
+        assert_eq!(
+            refused,
+            Some(expected),
+            "{name}: the checkout was not refused as expected"
+        );
         assert!(!target.exists(), "{name}: a refused checkout was written");
     }
 }
@@ -12918,8 +14077,9 @@ fn each_checkout_is_a_numbered_workspace_under_the_state_directory() {
 }
 
 /// CHECKOUT-6. Where the session has no state directory a checkout is made under the system
-/// temporary directory, outside the working directory, and the checkout and its entry in the
-/// repository are gone once the session's last workspace is.
+/// temporary directory, outside the working directory. Once the session's last workspace is
+/// gone its entry in the repository is gone, and the checkout is gone soon after, since ending a
+/// session waits for the removal of a directory for a quarter of a second at most (TRUST-15).
 #[test]
 fn a_session_with_no_state_directory_makes_its_checkouts_in_the_temporary_directory() {
     let scratch = Scratch::new("checkout-temporary");
@@ -12955,11 +14115,15 @@ fn a_session_with_no_state_directory_makes_its_checkouts_in_the_temporary_direct
     drop(policy);
     drop(workspace);
 
-    assert!(!root.exists(), "the checkout outlived the session");
     assert!(
         !entry.exists(),
-        "the repository still names a checkout that is gone"
+        "the repository still names a checkout the session removed"
     );
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while root.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!root.exists(), "the checkout outlived the session");
 }
 
 /// CHECKOUT-7. A checkout is refused, and nothing is written, where it would sit in the working

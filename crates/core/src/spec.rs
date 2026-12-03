@@ -6,6 +6,7 @@
 
 use crate::capability::Capability;
 use crate::command::{Asked, Expansion, Plan, Route, Step, Steps, ValuePart};
+use crate::device::{Grant, Operation, Standing, Verdict};
 use crate::label::{Confidentiality, Integrity, Label};
 use crate::permissions::{Decision, Ruling};
 use crate::policy::{
@@ -13,7 +14,9 @@ use crate::policy::{
     WriteFacts, WriteReason,
 };
 use crate::programs::Command;
-use crate::remembered::{Remembered, RememberedArg, RememberedLine, RememberedStep, Shape};
+use crate::remembered::{
+    OptionValue, Remembered, RememberedArg, RememberedLine, RememberedOption, RememberedStep, Shape,
+};
 use crate::scope::{Approvals, Confinement, Field, Reads, Scope, Writes};
 use std::path::PathBuf;
 use vstd::prelude::*;
@@ -457,6 +460,26 @@ pub open spec fn part_vouched(listed: Seq<Command>, part: ValuePart, directory: 
 /// to answer it.
 pub uninterp spec fn is_number(text: Seq<char>) -> bool;
 
+/// Whether a text is a number an id slot admits. Uninterpreted, and `compare::is_id` is assumed
+/// to answer it.
+pub uninterp spec fn is_id(text: Seq<char>) -> bool;
+
+/// Whether a text is a name an option admits. Uninterpreted, and `compare::is_name` is assumed to
+/// answer it.
+pub uninterp spec fn is_name(text: Seq<char>) -> bool;
+
+/// Whether a text is a list of field names. Uninterpreted, and `compare::is_field_list` is assumed
+/// to answer it.
+pub uninterp spec fn is_field_list(text: Seq<char>) -> bool;
+
+/// Whether `seen` is `before`, a number a slot admits, and `after`, one after the next.
+pub open spec fn is_number_between(before: Seq<char>, after: Seq<char>, seen: Seq<char>) -> bool {
+    seen.len() >= before.len() + after.len()
+        && seen.subrange(0, before.len() as int) == before
+        && seen.subrange(seen.len() - after.len(), seen.len() as int) == after
+        && is_number(seen.subrange(before.len() as int, seen.len() - after.len()))
+}
+
 pub open spec fn same_environment(a: Seq<(String, String)>, b: Seq<(String, String)>) -> bool {
     a.len() == b.len() && forall|i: int|
         0 <= i < a.len() ==> (#[trigger] a[i]).0@ == b[i].0@ && a[i].1@ == b[i].1@
@@ -480,11 +503,14 @@ pub open spec fn same_routes(a: Seq<Route>, b: Seq<Route>) -> bool {
     a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> same_route(#[trigger] a[i], b[i])
 }
 
-/// A held argument admits exactly its own text, or a number where it is a slot.
+/// A held argument admits exactly its own text, a number where it is a slot, and its two texts
+/// with a number between them where it is a number between.
 pub open spec fn arg_admits(held: RememberedArg, seen: Seq<char>) -> bool {
     match held {
         RememberedArg::Literal(text) => text@ == seen,
         RememberedArg::Number => is_number(seen),
+        RememberedArg::Id => is_id(seen),
+        RememberedArg::NumberBetween { before, after } => is_number_between(before@, after@, seen),
     }
 }
 
@@ -493,10 +519,92 @@ pub open spec fn args_admit(held: Seq<RememberedArg>, seen: Seq<String>) -> bool
         0 <= i < held.len() ==> arg_admits(#[trigger] held[i], seen[i]@)
 }
 
+/// An option with a value takes the argument after its flag, and a flag alone takes none.
+pub open spec fn takes_value(value: OptionValue) -> bool {
+    !(value is Flag)
+}
+
+/// The value after a flag is the option's own kind of value: its text, a number, an id, or a list
+/// of field names. A flag alone admits no value.
+pub open spec fn value_admits(value: OptionValue, seen: Seq<char>) -> bool {
+    match value {
+        OptionValue::Flag => false,
+        OptionValue::Literal(text) => text@ == seen,
+        OptionValue::Number => is_number(seen),
+        OptionValue::Id => is_id(seen),
+        OptionValue::Fields => is_field_list(seen),
+        OptionValue::OneOf(texts) => one_of(texts@, seen),
+        OptionValue::Name => is_name(seen),
+    }
+}
+
+/// `seen` is one of the texts.
+pub open spec fn one_of(texts: Seq<String>, seen: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < texts.len() && #[trigger] texts[i]@ == seen
+}
+
+/// How many arguments option `i` takes: its flag, and its value where it takes one.
+pub open spec fn option_width(held: Seq<RememberedOption>, i: int) -> int {
+    if takes_value(held[i].value) {
+        2
+    } else {
+        1
+    }
+}
+
+/// Option `i` is not yet used, and the argument at `from` is its flag followed, where it takes one,
+/// by a value it admits.
+pub open spec fn names_option(
+    held: Seq<RememberedOption>,
+    used: Seq<bool>,
+    seen: Seq<String>,
+    from: int,
+    i: int,
+    public: bool,
+) -> bool {
+    0 <= from < seen.len() && 0 <= i < held.len() && i < used.len() && !used[i]
+        && (public || !(held[i].value is Name))
+        && held[i].flag@ == seen[from]@
+        && (takes_value(held[i].value) ==> from + 1 < seen.len()
+            && value_admits(held[i].value, seen[from + 1]@))
+}
+
+/// Every option marked required is marked used.
+pub open spec fn every_required_used(held: Seq<RememberedOption>, used: Seq<bool>) -> bool {
+    forall|i: int| 0 <= i < held.len() ==> (#[trigger] held[i]).required ==> used[i]
+}
+
+/// The arguments from `from` on are options each held option names once at most, in any order,
+/// and every required one is used by the end (RUN-20). Each option is read as its flag followed by
+/// its value where it takes one, so no flag stands in for another and no value for a flag. An
+/// option that takes a name the planner writes is not admitted unless the context is `public`.
+pub open spec fn options_admit(
+    held: Seq<RememberedOption>,
+    used: Seq<bool>,
+    seen: Seq<String>,
+    from: int,
+    public: bool,
+) -> bool
+    decreases seen.len() - from,
+{
+    if from < 0 || from >= seen.len() {
+        every_required_used(held, used)
+    } else {
+        exists|i: int|
+            #[trigger] names_option(held, used, seen, from, i, public) && options_admit(
+                held,
+                used.update(i, true),
+                seen,
+                from + option_width(held, i),
+                public,
+            )
+    }
+}
+
 /// A remembered step covers a step exactly where every field it holds is the step's, the
 /// arguments one for one, and the step carries no expansion, which no entry holds (RUN-19). Both
 /// structs are named field by field, so a field added to either stops the build here.
-pub open spec fn remembered_step_matches(held: RememberedStep, step: Step) -> bool {
+pub open spec fn remembered_step_matches(held: RememberedStep, step: Step, public: bool) -> bool {
     let Step {
         program,
         resolved,
@@ -513,53 +621,77 @@ pub open spec fn remembered_step_matches(held: RememberedStep, step: Step) -> bo
         resolved: held_resolved,
         started_as: held_started_as,
         args: held_args,
+        options: held_options,
         environment: held_environment,
         routes: held_routes,
     } = held;
     expansions@.len() == 0 && held_program@ == program@ && same_path_buf(held_resolved, resolved)
         && same_path_buf(held_started_as, started_as)
         && same_environment(held_environment@, environment@)
-        && same_routes(held_routes@, routes@) && args_admit(held_args@, args@)
+        && same_routes(held_routes@, routes@)
+        && held_args@.len() <= args@.len()
+        && args_admit(held_args@, args@.subrange(0, held_args@.len() as int))
+        && options_admit(
+            held_options@,
+            Seq::new(held_options@.len(), |_i: int| false),
+            args@.subrange(held_args@.len() as int, args@.len() as int),
+            0,
+            public,
+        )
 }
 
-pub open spec fn steps_match(held: Seq<RememberedStep>, seen: Seq<Step>) -> bool {
+pub open spec fn steps_match(held: Seq<RememberedStep>, seen: Seq<Step>, public: bool) -> bool {
     held.len() == seen.len() && forall|i: int|
-        0 <= i < held.len() ==> remembered_step_matches(#[trigger] held[i], seen[i])
+        0 <= i < held.len() ==> remembered_step_matches(#[trigger] held[i], seen[i], public)
 }
 
 /// A remembered line covers a line exactly where both are joined the same way, part for part, and
 /// each step matches the step in its place.
-pub open spec fn shape_matches(held: Shape, seen: Steps) -> bool
+pub open spec fn shape_matches(held: Shape, seen: Steps, public: bool) -> bool
     decreases held,
 {
     match (held, seen) {
-        (Shape::Pipeline(held), Steps::Pipeline(seen)) => steps_match(held@, seen@),
+        (Shape::Pipeline(held), Steps::Pipeline(seen)) => steps_match(held@, seen@, public),
         (
             Shape::Join { left: held_left, joiner: held_joiner, right: held_right },
             Steps::Join { left, joiner, right },
-        ) => held_joiner == joiner && shape_matches(*held_left, *left) && shape_matches(
+        ) => held_joiner == joiner && shape_matches(*held_left, *left, public) && shape_matches(
             *held_right,
             *right,
+            public,
         ),
-        (Shape::Group(held), Steps::Group(seen)) => shape_matches(*held, *seen),
+        (Shape::Group(held), Steps::Group(seen)) => shape_matches(*held, *seen, public),
         _ => false,
     }
 }
 
 /// Some line of a list covers a plan exactly where one of them matches it.
 pub open spec fn some_line_covers(lines: Seq<RememberedLine>, plan: Plan) -> bool {
-    exists|i: int| 0 <= i < lines.len() && shape_matches(#[trigger] lines[i].steps, plan.steps)
+    some_line_covers_while(lines, plan, true)
 }
 
 /// The remembered lines cover a plan exactly where an entry, or a line in a scope, matches it
 /// (RUN-19, RUN-20). The files a write may create a credential in say nothing about a line.
 pub open spec fn remembered_covers(remembered: Remembered, plan: Plan) -> bool {
+    remembered_covers_while(remembered, plan, true)
+}
+
+/// Some line of a list covers a plan, in a context that is `public` or not.
+pub open spec fn some_line_covers_while(lines: Seq<RememberedLine>, plan: Plan, public: bool) -> bool {
+    exists|i: int|
+        0 <= i < lines.len() && shape_matches(#[trigger] lines[i].steps, plan.steps, public)
+}
+
+/// The remembered lines cover a plan, in a context that is `public` or not, where an entry or a
+/// line in a scope matches it (RUN-19, RUN-20). An entry `r` records holds no option, so the context
+/// changes nothing for it; an option that takes a name is admitted only while the context is public.
+pub open spec fn remembered_covers_while(remembered: Remembered, plan: Plan, public: bool) -> bool {
     let entries = crate::remembered::spec_entries(remembered);
     let scopes = crate::remembered::spec_scopes(remembered);
     (exists|i: int|
-        0 <= i < entries.len() && shape_matches(#[trigger] entries[i].line.steps, plan.steps))
+        0 <= i < entries.len() && shape_matches(#[trigger] entries[i].line.steps, plan.steps, public))
         || (exists|i: int|
-        0 <= i < scopes.len() && some_line_covers(#[trigger] scopes[i].scope.lines@, plan))
+        0 <= i < scopes.len() && some_line_covers_while(#[trigger] scopes[i].scope.lines@, plan, public))
 }
 
 /// Which list decides a single action, given which lists hold a matching rule: a deny decides
@@ -855,7 +987,8 @@ pub open spec fn approvals_rank(approvals: Approvals) -> int {
         Approvals::Ask => 1,
         Approvals::AcceptEdits => 2,
         Approvals::Auto => 3,
-        Approvals::Bypass => 4,
+        Approvals::AcceptRuns => 4,
+        Approvals::Bypass => 5,
     }
 }
 
@@ -1035,5 +1168,291 @@ pub proof fn a_scope_is_covered_where_no_field_is_widened(ceiling: Scope, curren
         }
     }
 }
+
+/// A grant covers an operation: `read` covers reading and `control` covers both.
+pub open spec fn grant_allows(grant: Grant, operation: Operation) -> bool {
+    operation == Operation::Read || grant == Grant::Control
+}
+
+/// What the host answers a request, from what it holds about the device and nothing in the request.
+pub open spec fn device_verdict(standing: Standing, operation: Operation) -> Verdict {
+    match standing {
+        Standing::Unknown => Verdict::NotPaired,
+        Standing::Revoked => Verdict::Revoked,
+        Standing::Paired(grant) => {
+            if grant_allows(grant, operation) {
+                Verdict::Allowed
+            } else {
+                Verdict::GrantTooNarrow
+            }
+        },
+    }
+}
+
+/// A request is allowed only for a device that is paired with a grant that covers it. A device with
+/// no record, and one that was revoked, are never allowed, and nor is a control request on a read
+/// grant.
+pub proof fn a_request_is_allowed_only_for_a_paired_device_whose_grant_covers_it(
+    standing: Standing,
+    operation: Operation,
+)
+    ensures
+        device_verdict(standing, operation) == Verdict::Allowed <==> (exists|grant: Grant|
+            standing == Standing::Paired(grant) && grant_allows(grant, operation)),
+        standing == Standing::Unknown ==> device_verdict(standing, operation) != Verdict::Allowed,
+        standing == Standing::Revoked ==> device_verdict(standing, operation) != Verdict::Allowed,
+        standing == Standing::Paired(Grant::Read) && operation == Operation::Control
+            ==> device_verdict(standing, operation) != Verdict::Allowed,
+{
+}
+
+/// Whether a trust-map key `prefix` covers the key `path`, segment by segment: the root `/` covers
+/// every key, the empty key covers every key that is not a full path, and any other key covers
+/// itself and every key beneath it after a `/`. So `src` covers `src` and `src/a`, and not
+/// `srcfoo`.
+pub open spec fn covers_key(prefix: Seq<u8>, path: Seq<u8>) -> bool {
+    if prefix == seq![b'/'] {
+        true
+    } else if prefix.len() == 0 {
+        path.len() == 0 || path[0] != b'/'
+    } else {
+        path == prefix || (path.len() > prefix.len() && path.subrange(0, prefix.len() as int)
+            == prefix && path[prefix.len() as int] == b'/')
+    }
+}
+
+/// The segments `s` splits into at each `/`, as `str::split('/')` gives them: the empty path is one
+/// empty segment, and a `/` at either end makes an empty segment there.
+pub open spec fn split_segments(s: Seq<char>) -> Seq<Seq<char>>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        seq![Seq::empty()]
+    } else if s.last() == '/' {
+        split_segments(s.drop_last()).push(Seq::empty())
+    } else {
+        let p = split_segments(s.drop_last());
+        p.update(p.len() - 1, p.last().push(s.last()))
+    }
+}
+
+/// Whether a segment names something: it is neither empty nor `.`, which both name the directory
+/// the segment is in.
+pub open spec fn names_something(segment: Seq<char>) -> bool {
+    segment.len() > 0 && segment != seq!['.']
+}
+
+/// The segments of `segments` that name something, in order.
+pub open spec fn named(segments: Seq<Seq<char>>) -> Seq<Seq<char>>
+    decreases segments.len(),
+{
+    if segments.len() == 0 {
+        Seq::empty()
+    } else if names_something(segments.last()) {
+        named(segments.drop_last()).push(segments.last())
+    } else {
+        named(segments.drop_last())
+    }
+}
+
+/// `segments` with a `/` between each two.
+pub open spec fn joined(segments: Seq<Seq<char>>) -> Seq<char>
+    decreases segments.len(),
+{
+    if segments.len() == 0 {
+        Seq::empty()
+    } else if segments.len() == 1 {
+        segments[0]
+    } else {
+        joined(segments.drop_last()) + seq!['/'] + segments.last()
+    }
+}
+
+/// The key the trust map holds a path under: the segments that name something, in the order the
+/// path has them, with one `/` between each two and one before the first where the path is
+/// absolute (TRUST-2). No segment is trimmed, folded or resolved, so `a/../b` keeps its `..` and
+/// `note.md ` keeps its space.
+pub open spec fn path_key(path: Seq<char>) -> Seq<char> {
+    let key = joined(named(split_segments(path)));
+    if path.len() > 0 && path[0] == '/' {
+        seq!['/'] + key
+    } else {
+        key
+    }
+}
+
+pub proof fn lemma_split_segments_push(s: Seq<char>, c: char)
+    ensures
+        split_segments(s.push(c)) == (if c == '/' {
+            split_segments(s).push(Seq::empty())
+        } else {
+            split_segments(s).update(
+                split_segments(s).len() - 1,
+                split_segments(s).last().push(c),
+            )
+        }),
+{
+    assert(s.push(c).drop_last() =~= s);
+}
+
+pub proof fn lemma_named_push(segments: Seq<Seq<char>>, segment: Seq<char>)
+    ensures
+        named(segments.push(segment)) == (if names_something(segment) {
+            named(segments).push(segment)
+        } else {
+            named(segments)
+        }),
+{
+    assert(segments.push(segment).drop_last() =~= segments);
+}
+
+pub proof fn lemma_joined_push(segments: Seq<Seq<char>>, segment: Seq<char>)
+    ensures
+        joined(segments.push(segment)) == (if segments.len() == 0 {
+            segment
+        } else {
+            joined(segments) + seq!['/'] + segment
+        }),
+{
+    assert(segments.push(segment).drop_last() =~= segments);
+}
+
+
+/// How many segments of `segments` are not empty.
+pub open spec fn nonempty_segments(segments: Seq<Seq<char>>) -> nat
+    decreases segments.len(),
+{
+    if segments.len() == 0 {
+        0
+    } else {
+        nonempty_segments(segments.drop_last()) + if segments.last().len() > 0 {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// `key` without the `/`s it starts with.
+pub open spec fn without_leading_slashes(key: Seq<char>) -> Seq<char>
+    decreases key.len(),
+{
+    if key.len() > 0 && key[0] == '/' {
+        without_leading_slashes(key.drop_first())
+    } else {
+        key
+    }
+}
+
+/// What is left of `key` after its first `n` segments and the `/` after each: the empty key where
+/// it has no more than `n`.
+pub open spec fn after_segments(key: Seq<char>, n: nat) -> Seq<char>
+    decreases key.len(),
+{
+    if n == 0 {
+        key
+    } else if key.len() == 0 {
+        Seq::empty()
+    } else if key[0] == '/' {
+        after_segments(key.drop_first(), (n - 1) as nat)
+    } else {
+        after_segments(key.drop_first(), n)
+    }
+}
+
+/// What a figure a gateway states is added up to: the exact sum where a count can hold it, and the
+/// largest number a count holds where it cannot. The sum of two counts is a number, so it is read
+/// as an integer here, where nothing wraps.
+pub open spec fn held_at_the_largest(a: int, b: int) -> int {
+    if a + b <= u64::MAX as int {
+        a + b
+    } else {
+        u64::MAX as int
+    }
+}
+
+/// Adding a count never lowers the figure, and a figure that cannot be held is held at the largest
+/// number, which no count passes. A wrapped sum breaks the first: it is below both counts.
+pub proof fn a_held_sum_is_never_below_a_count(a: int, b: int)
+    requires
+        0 <= a <= u64::MAX as int,
+        0 <= b <= u64::MAX as int,
+    ensures
+        held_at_the_largest(a, b) >= a,
+        held_at_the_largest(a, b) >= b,
+        held_at_the_largest(a, b) <= u64::MAX as int,
+{
+}
+
+/// What is left of `key` beneath a key `prefix` covers it under: `key`, past the `/`s it starts
+/// with, without as many of its segments as `prefix` has that are not empty. The segments are
+/// counted and not matched, so the tail is in `key`'s own spelling, whichever spelling of `prefix`
+/// covered it.
+pub open spec fn key_tail(prefix: Seq<char>, key: Seq<char>) -> Seq<char> {
+    after_segments(without_leading_slashes(key), nonempty_segments(split_segments(prefix)))
+}
+
+pub proof fn lemma_nonempty_segments_push(segments: Seq<Seq<char>>, segment: Seq<char>)
+    ensures
+        nonempty_segments(segments.push(segment)) == nonempty_segments(segments) + if segment.len()
+            > 0 {
+            1nat
+        } else {
+            0nat
+        },
+{
+    assert(segments.push(segment).drop_last() =~= segments);
+}
+
+pub proof fn lemma_nonempty_segments_update_last(segments: Seq<Seq<char>>, segment: Seq<char>)
+    requires
+        segments.len() > 0,
+    ensures
+        nonempty_segments(segments.update(segments.len() - 1, segment)) == nonempty_segments(
+            segments.drop_last(),
+        ) + if segment.len() > 0 {
+            1nat
+        } else {
+            0nat
+        },
+        nonempty_segments(segments) == nonempty_segments(segments.drop_last()) + if segments.last().len()
+            > 0 {
+            1nat
+        } else {
+            0nat
+        },
+{
+    assert(segments.update(segments.len() - 1, segment).drop_last() =~= segments.drop_last());
+}
+
+
+/// A segment that names nothing, `.` or the empty one a doubled or trailing `/` makes, leaves the
+/// key a path is held under as it was wherever it stands, so `src/./a.md`, `src//a.md` and
+/// `src/a.md` are one rule (TRUST-2).
+pub proof fn a_segment_that_names_nothing_leaves_the_key_as_it_was(
+    before: Seq<Seq<char>>,
+    segment: Seq<char>,
+    after: Seq<Seq<char>>,
+)
+    requires
+        !names_something(segment),
+    ensures
+        named(before.push(segment) + after) == named(before + after),
+    decreases after.len(),
+{
+    if after.len() == 0 {
+        assert(before.push(segment) + after =~= before.push(segment));
+        assert(before + after =~= before);
+        lemma_named_push(before, segment);
+    } else {
+        let rest = after.drop_last();
+        a_segment_that_names_nothing_leaves_the_key_as_it_was(before, segment, rest);
+        assert(before.push(segment) + after =~= (before.push(segment) + rest).push(after.last()));
+        assert(before + after =~= (before + rest).push(after.last()));
+        lemma_named_push(before.push(segment) + rest, after.last());
+        lemma_named_push(before + rest, after.last());
+    }
+}
+
 
 } // verus!

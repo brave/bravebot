@@ -418,6 +418,26 @@ const api = {
   },
 
   /**
+   * Send one turn addressed to a definition a person picked from the composer's `@` list
+   * (ADDRESS-3).
+   *
+   * Names the definition and the session. The main process checks the name against the
+   * definitions the agent resolves for the session before it sends.
+   */
+  addressDefinition(request: {
+    session: string
+    name: string
+    prompt: string
+    shown?: string
+    model?: string | null
+    attachments?: string[]
+    drops?: string[]
+    pastes?: string[]
+  }): Promise<Answer<{ turn: number }>> {
+    return ipcRenderer.invoke('bravebot:definitions:address', request) as Promise<Answer<{ turn: number }>>
+  },
+
+  /**
    * Which bot answered which summoned turn, newest first. No write half: the main process writes
    * a line when a summoned turn ends, from the pick and from what the agent answered.
    */
@@ -452,6 +472,15 @@ const api = {
    */
   addFolder(session: string): Promise<null | { ok: unknown } | { error: { code: string; message: string } }> {
     return ipcRenderer.invoke('bravebot:folders:add', session) as Promise<null | { ok: unknown } | { error: { code: string; message: string } }>
+  },
+  /**
+   * Ask the person for a plugin folder, natively, and ask the agent to install it (PLUGIN-1).
+   * `null` when nothing was picked; otherwise the agent's answer to `plugins.add`, `{ job }`, or its
+   * refusal. The job's questions and end arrive through `onEvent` as `plugins.question` and
+   * `plugins.ended`. There is no way to name the folder from here.
+   */
+  choosePluginFolder(): Promise<null | { ok: unknown } | { error: { code: string; message: string } }> {
+    return ipcRenderer.invoke('bravebot:plugins:choose-folder') as Promise<null | { ok: unknown } | { error: { code: string; message: string } }>
   },
   chooseAttachments(session: string): Promise<FileAttachment[]> {
     return ipcRenderer.invoke('bravebot:files:choose-attachments', session) as Promise<FileAttachment[]>
@@ -571,6 +600,16 @@ const api = {
    */
   publishState(state: WindowState): void {
     ipcRenderer.send('bravebot:menu:state', state)
+  },
+
+  /**
+   * Tell the main process which sessions have lines waiting in the queue.
+   *
+   * The loop clock in the main process holds a due tick back in those sessions, so a tick never
+   * goes ahead of what the person queued (LOOP-6). Unanswered, like `publishState`.
+   */
+  publishQueued(sessions: string[]): void {
+    ipcRenderer.send('bravebot:loops:held', sessions)
   },
 
   /**

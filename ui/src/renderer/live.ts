@@ -3,6 +3,8 @@ import type { Handoff } from './handoff'
 import type { RetryDue } from './retry'
 import type { FileAttachment } from '../shared/files'
 import type { AsideRow } from '../shared/aside'
+import type { GoalSnapshot } from '../shared/goal'
+import type { LoopKind } from '../shared/loop'
 import type { Staged, Staging } from './staging'
 import type {
   Checking,
@@ -41,6 +43,13 @@ export interface Queued {
    * bridge when the turn ends and is never sent as a prompt (CMD-8).
    */
   schedule?: string
+  /**
+   * Set for a typed `/loop` line that waits for the turn: its argument. It is asked of the bridge
+   * when the turn ends and is never sent as a prompt (LOOP-6, CMD-8).
+   */
+  loop?: string
+  /** Which command the waiting `loop` line is: `/loop`, or `/after` (LOOP-18). */
+  loopKind?: LoopKind
   /**
    * Set for a typed `/recap` line that waits for the turn, which the bridge refused while it ran
    * (CMD-16). It is asked of the bridge when the turn ends and is never sent as a prompt.
@@ -101,6 +110,16 @@ export interface Live {
   notes?: SessionNote[]
   /** The `/btw` and `/recap` answers of this session, oldest first. Shown beside it, never sent. */
   asides?: AsideRow[]
+  /** The goal the chat works towards, as the bridge last sent it, or null where none is set (GOAL-1). */
+  goal?: GoalSnapshot | null
+  /**
+   * The goal has a step to ask for: a turn ended under it, or a check sent the work back. Asked
+   * with `session.goal.continue` once the chat is idle and its queue is empty, so a goal never
+   * goes before a prompt the person queued.
+   */
+  goalNext?: boolean
+  /** The goal is out to the judge. Drawn as a turn, so Stop and Escape stop the check (GOAL-10). */
+  goalChecking?: boolean
   quarantine: Shown[]
   phase: Waiting | null
   /**
@@ -154,6 +173,11 @@ export interface Live {
    * parent in its list — a session with no record yet is in no list at all.
    */
   forkedFrom: { directory: string; id: string; title: string; prompt: number } | null
+  /**
+   * What a resumed session left open, as the bridge's `openLoops` line says it (OPEN-6). Null for a
+   * fresh chat and for a resume with nothing open.
+   */
+  openLoops: string | null
   /**
    * A prompt to scroll to and mark, counted over the prompts the transcript drew.
    *
@@ -314,8 +338,9 @@ type Starting = 'turns' | 'quarantine' | 'phase' | 'checking' | 'hook' | 'agents
  * A session as the window first holds it: what the bridge's answer says, and nothing yet said,
  * heard, checked or running.
  */
-export function newLive(fields: Omit<Live, Starting>): Live {
+export function newLive(fields: Omit<Live, Starting | 'openLoops'> & { openLoops?: string | null }): Live {
   return {
+    openLoops: null,
     ...fields,
     turns: {},
     quarantine: [],

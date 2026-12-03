@@ -18,9 +18,13 @@ governs:
   - crates/agent/src/git/status.rs
   - crates/agent/src/git/survey.rs
   - crates/agent/src/git/tags.rs
+  - crates/agent/src/git/branches.rs
+  - crates/agent/src/git/stashes.rs
   - crates/agent/src/workspace.rs
+  - crates/agent/src/workspace/other_names.rs
   - crates/agent/src/tools.rs
   - crates/agent/src/tools/offered.rs
+  - crates/core/src/paging.rs
   - crates/core/src/policy.rs
 documented-by: docs/website/docs/reference/tools.md
 ---
@@ -29,10 +33,11 @@ documented-by: docs/website/docs/reference/tools.md
 
 Reading a repository's history from the files under its `.git`, and its status from those and the
 working tree, without starting git. `query`,
-`repository`, `revision`, `path`, `pattern`, `since`, `until`, `count`, `skip` and `messages` are
-routing: the first names which question is asked, the next four name which repository, which
-commits, which files and which lines it is asked about, and the rest bound what a log, a list of
-tags or a search lists and how much of each it prints.
+`repository`, `revision`, `path`, `pattern`, `since`, `until`, `count`, `skip`, `offset`, `limit`
+and `messages` are routing: the first names which question is asked, the next four name which
+repository, which commits, which files and which lines it is asked about, and the rest bound what a
+log, a list of tags or a search lists, which lines of a file a show prints, and how much of each it
+prints.
 The only content argument is the `why` every
 tool takes ([TOOL-5](tool-surface.md#TOOL-5)). The result is
 the answer, or a reference where a path it showed is untrusted. What it shows is scanned for
@@ -52,7 +57,10 @@ authored, its author and its subject, as `git log --format='%h %ad %an %s' --dat
 --abbrev=10` prints them, and asked for messages, the rest of each message beneath its line
 ([GIT-12](#GIT-12)).
 `show` prints a commit with its message and its diff as `git show` does, a tag with its message and
-then its commit, and `<revision>:<path>` as the file or directory stood at that revision. `diff`
+then its commit, and `<revision>:<path>` as the file or directory stood at that revision. A show of
+a file prints its lines from `offset`, counting from 1, and at most `limit` of them, and those lines
+are scanned for credentials from the line of the file they start at. An `offset` past the file's
+last line prints a sentence giving the number of lines the file has. `diff`
 compares two commits' trees as `git diff` prints them. How far apart a file's changes lie does not
 count against matching its two sides line by line. That takes at most four million steps, a step
 being one comparison of two lines or one line read, and a search for a shortest edit is given up
@@ -92,6 +100,7 @@ and `sh`; nothing calls it, and [SANDBOX-30](../sandboxing.md#SANDBOX-30) record
 `verified-by: bravebot_agent::git::log_lists_commits_newest_first_one_line_each`
 `verified-by: bravebot_agent::git::show_prints_a_commit_its_message_and_its_diff_as_git_does`
 `verified-by: bravebot_agent::git::show_lists_a_directory_and_prints_a_file_at_a_revision`
+`verified-by: bravebot_agent::git::a_show_of_a_file_prints_the_lines_asked_for_with_their_own_numbers`
 `verified-by: bravebot_agent::git::diff_compares_two_commits_as_git_diff_prints_them`
 `verified-by: bravebot_agent::git::edits_far_apart_in_a_long_file_are_two_hunks`
 `verified-by: bravebot_agent::git::a_stretch_that_cannot_be_lined_up_is_named_by_its_lines`
@@ -120,15 +129,21 @@ and `sh`; nothing calls it, and [SANDBOX-30](../sandboxing.md#SANDBOX-30) record
 
 The map is asked about `.git` as a subtree, so a rule distrusting one file anywhere beneath it, a
 pack somebody fetched or a ref somebody else wrote, keeps the repository closed. Nobody having said
-anything about a repository is not trust in it. The question is asked of the name the planner wrote
-and the rules alone, before any file under `.git` is read, and a repository it fails is refused
-with a sentence pointing at `run`, where the turn is offered one.
+anything about a repository is not trust in it. The question is asked before any file under `.git`
+is read, of the name the planner wrote and of every other name the repository's directory has: where
+a symbolic link it was reached through lands, its hard links and its name under a second path to an
+open tree ([TRUST-4](../trust-map.md#TRUST-4)), each with `/.git` after it. A distrust beneath any of
+them keeps the repository closed, and so does a lookup of those names that did not finish. The rules
+are asked of the name written and of the file it lands on ([GIT-4](#GIT-4)). A repository it fails
+is refused with a sentence pointing at `run`, where the turn is offered one. A link made inside
+`.git` is not looked up as a name of its own ([TRUST-4](../trust-map.md#TRUST-4) Known costs).
 
 The files a read opens are listed before any of them is decoded, and that list is what the rules
 are held against. A file a read opens is on it; a file no read opens is not. That is the
 configuration, whatever case its name is written in, the refs a name can reach, which leaves out a
 `.lock` and any name with a part starting `.`, the loose objects, and each pack index with the pack
-beside it. A status adds the index, `info/exclude` and `info/attributes`. A listing that runs past the search deadline is declined as a read out of time is.
+beside it. A status adds the index, `info/exclude` and `info/attributes`, and a list of stashes adds
+`logs/refs/stash` ([GIT-18](#GIT-18)). A listing that runs past the search deadline is declined as a read out of time is.
 
 **Why.** Reading history means following ids the files hold: a ref naming a commit, a commit its
 parent and its tree, a tree its entries. Following them over bytes nobody vouched for is the driver
@@ -146,6 +161,8 @@ this reader declines ([GIT-8](#GIT-8)), never what it runs.
 `verified-by: bravebot_agent::git::status_surveys_the_index_and_the_info_files_it_reads`
 `verified-by: bravebot_agent::git::a_name_under_git_in_another_case_is_listed_as_the_reader_spells_it`
 `verified-by: bravebot_agent::turn::a_distrusted_file_deep_under_git_keeps_the_repository_closed`
+`verified-by: bravebot_agent::workspace::a_repository_reached_through_a_link_is_not_opened_where_the_map_distrusts_its_git_directory`
+`verified-by: bravebot_core::policy::a_subtree_is_trusted_beneath_only_under_every_name`
 
 <a id="GIT-3"></a>
 ### GIT-3: an answer is labelled by the whole of `.git` and by every path it showed
@@ -154,6 +171,17 @@ A path it showed is the working-tree path of a file whose history the answer pri
 the workspace root, so a repository in `sub` shows `sub/<path>`. An answer showing a path the map
 distrusts is as untrusted as that file, and reaches the planner as a reference, however trusted the
 `.git` it came out of. A log naming no path showed none and is labelled by `.git` alone.
+
+Each path it showed is asked under every name that file has, as a read of it is
+([TRUST-4](../trust-map.md#TRUST-4)): the name the planner reached the repository by, where a link
+on the way lands, a hard link of the file and its name under a second path to an open tree. `.git` is
+asked under every name of the repository's directory ([GIT-2](#GIT-2)). The answer is as untrusted as
+the weakest of them, and an answer whose lookup of any name did not finish is untrusted. The names
+are found from the file system's names and metadata. The path names the answer shows, which come from
+the tree objects of the repository, choose which files are looked up, and no byte of a blob or of a
+file's contents does. A lookup only adds a name to the questions the map is asked, so the label can
+only be lower than the name typed gives ([LABEL-7](../labels.md#LABEL-7)). A path that exists only in
+a commit has no other name to look up.
 
 Only an answer labelled trusted is examined for credentials. If the driver may not examine an
 answer, which happens only if the trust map changes between the label and the examination, the
@@ -177,6 +205,11 @@ than by what it holds, a file the map distrusts would reach the planner through 
 `verified-by: bravebot_agent::workspace::a_repository_below_the_root_is_read_under_the_rules_on_its_own_path`
 `verified-by: bravebot_core::policy::a_repository_answer_is_untrusted_where_a_path_it_showed_is`
 `verified-by: bravebot_core::policy::a_repository_answer_is_untrusted_where_anything_under_git_is`
+`verified-by: bravebot_core::policy::a_repository_answer_is_asked_under_every_name_of_the_git_directory_and_each_path`
+`verified-by: bravebot_agent::workspace::a_commit_shown_through_a_link_is_untrusted_where_the_map_distrusts_the_file_it_lands_on`
+`verified-by: bravebot_agent::workspace::a_log_of_a_path_through_a_link_is_untrusted_where_the_map_distrusts_the_file_it_lands_on`
+`verified-by: bravebot_agent::workspace::a_commit_showing_a_file_with_a_hard_link_the_map_distrusts_is_untrusted`
+`verified-by: bravebot_agent::workspace::a_commit_showing_a_file_whose_other_names_were_not_all_found_is_untrusted`
 `verified-by: bravebot_agent::git::a_path_not_plainly_inside_the_repository_is_refused`
 `verified-by: bravebot_agent::git::a_tree_entry_whose_name_would_leave_its_directory_is_not_read`
 `verified-by: bravebot_agent::git::a_path_whose_name_is_not_utf8_is_left_out_as_withheld`
@@ -213,17 +246,23 @@ which object a file holds is not known until it is read.
 `verified-by: bravebot_agent::turn::a_named_file_a_deny_rule_covers_is_refused_before_the_repository_is_opened`
 
 <a id="GIT-5"></a>
-### GIT-5: the question is log, show, diff, status, tags or search, and anything else is refused by name
+### GIT-5: the question is log, show, diff, status, tags, search, branches, resolve or stashes, and anything else is refused by name
 
 A word off the list is refused and the planner is told to use `run`, where the turn is offered one. A revision form this reader does not implement,
 `HEAD^@` or `@{upstream}` among them, is refused by name, and a query given the other shape of revision, one where it takes
 two or two where it takes one, is told which query takes it. A status given a revision is told to
 use diff. A pattern given to anything but search, a search given none, an empty one or one that is
-not a regular expression, and a list of tags given a path are each refused by name.
+not a regular expression, and a list of tags given a path are each refused by name. `offset` or
+`limit` given to anything but a show of a file at a revision is refused by name, and so is either
+one given to a show of a commit, a tag, a directory or a submodule. So is `count` or `skip` given to
+a query other than log, tags, search, branches and stashes, and `messages`, `since` or `until` given to a query other
+than log. A revision given to branches or stashes, a path given to branches, resolve or stashes, and
+resolve given no revision are each refused by name. A `skip` of 0 and a `messages` of false are what leaving them out means, so they are not
+refused.
 
 **Why.** A guess answers a question the planner did not ask as though it had. `HEAD^@` read as the
 forms this reader knows is `HEAD^`, so it would come back as a confident answer to something else.
-A pattern or a path dropped without a word is the same guess: a log with its pattern dropped is every commit, read as the ones that matched.
+A pattern or a path dropped without a word is the same guess: a log with its pattern dropped is every commit, read as the ones that matched. So is a `show` with its `count` dropped, which prints the one commit it always prints and reads as a page of five.
 
 `verified-by: bravebot_agent::tools::tests::arguments::a_query_off_the_list_names_run_only_where_the_turn_holds_one`
 `verified-by: bravebot_agent::turn::read_git_answers_status_and_refuses_a_query_off_the_list`
@@ -232,6 +271,9 @@ A pattern or a path dropped without a word is the same guess: a log with its pat
 `verified-by: bravebot_agent::git::revision_syntax_read_git_does_not_implement_is_refused_by_name`
 `verified-by: bravebot_agent::git::a_query_given_the_wrong_shape_of_revision_says_which_query_takes_it`
 `verified-by: bravebot_agent::git::a_pattern_is_for_search_alone_and_tags_take_no_path`
+`verified-by: bravebot_agent::git::offset_and_limit_are_for_a_show_of_a_file_alone`
+`verified-by: bravebot_agent::turn::read_git_shows_the_lines_of_a_file_a_call_asks_for`
+`verified-by: bravebot_agent::tools::tests::arguments::an_argument_a_query_does_not_take_is_refused_by_name`
 
 <a id="GIT-6"></a>
 ### GIT-6: `since` and `until` are whole days in UTC
@@ -267,7 +309,9 @@ repository read_git opens ([CHECKOUT-12](../checkouts.md#CHECKOUT-12)).
 
 Whether read_git opens the repository is decided by the opener a read_git call goes through. The
 checks a call makes on the name it was given before it reaches the opener are not made. Nothing
-under `.git` is read until the map has vouched for all of it ([GIT-2](#GIT-2)).
+under `.git` is read until the map has vouched for all of it ([GIT-2](#GIT-2)), under every name
+the repository's directory has, so the opener answers for a directory reached through a link as a
+call on that link does.
 
 **Why.** A planner that ran git and got a sealed result does not otherwise learn that the question
 has an answer it can read. Said after every run, the sentence would be noise the planner learns to
@@ -283,6 +327,7 @@ planner then spends a round on that call before it asks `run` again.
 `verified-by: bravebot_agent::workspace::read_git_opens_a_repository_in_a_directory_that_was_added`
 `verified-by: bravebot_agent::workspace::read_git_opens_no_repository_whose_name_is_not_text`
 `verified-by: bravebot_agent::workspace::read_git_opens_no_repository_under_a_directory_named_tilde`
+`verified-by: bravebot_agent::workspace::read_git_opens_a_link_to_a_repository_as_a_call_through_the_link_does`
 
 <a id="GIT-8"></a>
 ### GIT-8: a repository whose files change what a read means is declined, not followed
@@ -319,7 +364,7 @@ from the one git would, and the rules were held against files it did not read.
 `verified-by: bravebot_agent::git::the_per_worktree_configuration_is_held_to_the_same_rules`
 `verified-by: bravebot_agent::git::a_ref_in_another_worktrees_directory_is_never_read`
 `verified-by: bravebot_agent::git::a_loop_of_symbolic_refs_is_declined`
-`verified-by: bravebot_agent::tools::read_git_says_a_dot_git_that_is_a_file_is_declined`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::read_git_says_a_dot_git_that_is_a_file_is_declined`
 `verified-by: bravebot_agent::git::a_configuration_naming_programs_and_remotes_changes_no_answer_and_runs_nothing`
 
 <a id="GIT-9"></a>
@@ -327,37 +372,59 @@ from the one git would, and the rules were held against files it did not read.
 
 A log lists 20 commits, a list of tags 20 tags and a search 20 lines unless the planner names a
 count, and never more than 200. An answer holds at most 2,000 lines and each line at most 2,000
-characters. A file past 1 MiB is described by its size, read from the object's header alone, and
-not searched. A diff reads a file up to 4 MiB: it compares only the lines between the first line
+characters, and a page of a log with messages holds at most 20,000 bytes ([GIT-12](#GIT-12)). A
+show of a file is held to the same bound whatever its `limit`: a `limit` past 2,000 is read as
+2,000, a `limit` of 0 as 1 and an `offset` of 0 as 1. A file past 1 MiB is described by its size,
+read from the object's header alone, and not searched, and a show given an `offset` or a `limit`
+does not print part of it. A diff reads a file up to 4 MiB: it compares only the lines between the
+first line
 that differs and the last, so a one-line change in a file of 1.6 MB prints its hunk at the line
 numbers the file has. A side past 4 MiB is described by its size and not diffed. A higher cap for
 a diff only, over the region the sides differ in, was chosen over a cap of the region alone
 because finding the region reads both sides whole, so a bound on what a diff holds has to be on
 the size of a side, and 4 MiB holds the sides, their escaped copies and one entry per line of the
 region. An answer stops at the search deadline. An answer cut
-by any of these says it was cut, and one that was not makes no such claim. A status that stops at the
+by any of these says it was cut, and one that was not makes no such claim. A show of a file that
+stopped with lines left names the `offset` that prints the next of them. A show of a file that
+shortened a line past 2,000 characters says that a line longer than 2,000 characters was shortened,
+also where it names the `offset`, and names `run` with `git show`, which prints the line whole, only
+where the turn's list holds `run` ([TOOL-6](tool-surface.md#TOOL-6)). `read_file` holds a line to
+the same width, and `offset` and `limit` choose lines and not part of one, so neither is named for
+it. Each of these is written inside the answer's body. The sentence on any other
+cut or late answer names only arguments its question takes: a show of a commit a path, a directory
+at a revision a directory inside it, a file at a revision `offset` and `limit`, a diff a path or a
+range, a list of tags a count, and a search a path or a count. A status that stops at the
 deadline says it can be narrowed with a path and that `search.maxSeconds` sets the deadline, and names
 `git status` through `run` where the turn holds `run`. It does not suggest a range or a count, which a
 status does not take. The description of a file
-past the size cap, in a diff, a show of a commit and a search as in a show of a file, names what can
-still read it from the tools the turn's list holds: `read_file`
-on the working copy, `run`, both, or neither ([TOOL-6](tool-surface.md#TOOL-6)). The words depend
+past the size cap, in a diff, a show of a commit and a show of a file, names what can still read
+it from the tools the turn's list holds: `read_file`
+on the working copy, `run`, both, or neither ([TOOL-6](tool-surface.md#TOOL-6)). In a search it
+names what can still search it: the `search` tool on the working copy, which reads a file of any
+size, `run`, both, or neither. The words depend
 on the turn's list and the size in the header, never on a byte of the file.
 
 **Why.** A repository's history is as large as the repository, and a planner handed part of it as
-though it were the whole draws conclusions from what is missing.
+though it were the whole draws conclusions from what is missing. The 1 MiB cap holds for a ranged
+show and for a search because a blob is stored compressed as a whole, loose or packed, so printing
+or searching any part of it costs inflating all of it.
 
 `verified-by: bravebot_agent::git::a_log_that_reaches_its_count_stops_and_says_it_was_cut`
 `verified-by: bravebot_agent::git::an_answer_past_its_lines_or_a_line_past_its_width_is_cut`
 `verified-by: bravebot_agent::git::a_file_past_the_size_cap_is_described_by_its_size`
+`verified-by: bravebot_agent::git::a_show_given_offset_or_limit_prints_no_part_of_a_file_past_the_size_cap`
 `verified-by: bravebot_agent::git::a_changed_line_in_a_file_past_the_size_cap_is_diffed_at_its_own_line_numbers`
 `verified-by: bravebot_agent::git::a_change_in_the_middle_of_a_large_file_keeps_its_line_numbers`
 `verified-by: bravebot_agent::git::a_large_file_added_deleted_or_binary_is_diffed_as_a_small_one_is`
 `verified-by: bravebot_agent::git::the_notes_for_a_file_past_the_diff_and_search_caps_name_only_the_tools_the_turn_holds`
 `verified-by: bravebot_agent::git::a_read_out_of_time_says_so`
-`verified-by: bravebot_agent::tools::a_status_out_of_time_names_what_narrows_a_status_and_a_log_keeps_its_advice`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_status_out_of_time_names_what_narrows_a_status_and_a_log_keeps_its_advice`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_stopped_answer_names_only_the_arguments_its_question_takes`
+`verified-by: bravebot_agent::git::a_show_of_a_file_is_held_to_its_lines_at_every_bound_of_offset_and_limit`
+`verified-by: bravebot_agent::turn::read_git_shows_the_lines_of_a_file_a_call_asks_for`
 `verified-by: bravebot_agent::git::a_listing_or_a_diff_that_fills_the_answer_says_it_was_cut_only_when_more_was_left`
 `verified-by: bravebot_agent::turn::a_log_lists_twenty_commits_unasked_and_never_more_than_two_hundred`
+`verified-by: bravebot_agent::git::a_message_over_a_page_of_bytes_is_shown_as_far_as_it_fits`
 
 <a id="GIT-10"></a>
 ### GIT-10: status lists what `git status --short --no-renames` lists
@@ -431,7 +498,9 @@ and an index this reader does not parse in full lists entries it cannot see.
 ### GIT-11: status is answered only where the trust map trusts the whole working tree
 
 The map is asked about the repository's directory as a subtree, as [GIT-2](#GIT-2) asks about
-`.git`, and a tree it fails is refused with a sentence pointing at `run` where the turn is offered
+`.git`, under the name the planner wrote and under every other name the directory has (a link that
+lands on it, a hard link, a second path to an open tree), and a tree it fails, or whose names were
+not all found, is refused with a sentence pointing at `run` where the turn is offered
 one. log, show and diff in the
 same repository are answered as before.
 
@@ -442,31 +511,38 @@ closed.
 
 `verified-by: bravebot_agent::turn::status_is_answered_only_where_the_whole_working_tree_is_trusted`
 `verified-by: bravebot_agent::workspace::a_status_below_the_root_is_asked_about_its_own_directory`
+`verified-by: bravebot_agent::workspace::a_status_through_a_link_is_declined_where_the_map_distrusts_the_tree_it_lands_on`
 
 <a id="GIT-12"></a>
 ### GIT-12: a log is read a page at a time, with whole messages where asked
 
 `skip` passes over that many of the commits a log matches before it lists any, as `git log --skip`
 does. It counts the commits the log would list once its range, path and days are applied, not the
-commits walked on the way to them. A log that stopped with commits still to list, at its count or at
-its lines, names the skip that lists the next of them, and one that listed its last commit names
-none.
+commits walked on the way to them. A log that stopped with commits still to list, at its count, at
+its lines or, with messages, at its bytes, names the skip that lists the next of them, and one that
+listed its last commit names none.
 
 With `messages`, each commit's line is followed by the rest of its message, every line indented
-four spaces as `git show` indents it, so a line that is not indented starts a commit. A commit goes
-on a page whole or waits for the next one. The exception is a commit whose message alone is longer
-than an answer, which is shown as far as it fits and cut, so that the next skip moves past it.
+four spaces as `git show` indents it, so a line that is not indented starts a commit. A page with
+messages holds at most 20,000 bytes as well as at most 2,000 lines. A commit goes on a page whole or
+waits for the next one. The exception is a commit whose message alone is longer than an answer or
+than 20,000 bytes, which is shown as far as its whole lines fit and cut, so that the next skip moves
+past it.
 
 **Why.** A commit's body is where it says why it was made and what it closes, and a history longer
 than one answer is common. A planner given neither reruns git through `run`, where the answer may be
 sealed, or narrows the question until commits drop out of it. A skip that counted walked commits
 would pass over a different set from the one the planner was shown, and a message cut at the foot of
-a page would be read as the whole of it.
+a page would be read as the whole of it. A page of whole messages under 2,000 lines can still hold
+over 100,000 bytes, and every later request in the turn sends the answer again.
 
 `verified-by: bravebot_agent::turn::read_git_pages_through_a_log_and_shows_whole_messages_when_asked`
 `verified-by: bravebot_agent::git::a_log_with_messages_prints_each_commit_whole_beneath_its_line`
 `verified-by: bravebot_agent::git::skip_passes_over_the_commits_a_log_already_listed`
 `verified-by: bravebot_agent::git::a_page_of_messages_ends_at_a_whole_commit`
+`verified-by: bravebot_agent::git::a_page_of_messages_stops_at_its_bytes_on_a_whole_commit`
+`verified-by: bravebot_agent::git::a_message_over_a_page_of_bytes_is_shown_as_far_as_it_fits`
+`verified-by: bravebot_agent::turn::read_git_bounds_a_log_of_long_messages_by_bytes_and_names_the_skip`
 
 <a id="GIT-13"></a>
 ### GIT-13: tags are listed newest version first, and with a revision only those it reaches
@@ -522,7 +598,7 @@ widen a tool nobody asked to widen.
 `pattern` matches, as `git grep -n` prints them: `path:line:text`, with the text following the
 colon byte for byte, in the order git lists the tree, with a binary file that matches named
 rather than printed and a file past the size cap described by its size and, where the turn holds
-`read_file` or `run`, by what can read it ([GIT-9](#GIT-9)). A path narrows it to
+the `search` tool or `run`, by what can search it ([GIT-9](#GIT-9)). A path narrows it to
 that file or the files beneath it. A symbolic link and a submodule are not searched, as
 `git grep` over a tree searches neither. The pattern is written as `file_grep`'s is
 ([SEARCH-1](search.md#SEARCH-1)).
@@ -542,6 +618,7 @@ in anything other than the lines it printed would repeat or skip one on the next
 `verified-by: bravebot_agent::turn::a_search_that_read_a_distrusted_file_is_quarantined_matched_or_not`
 `verified-by: bravebot_agent::turn::what_a_distrusted_blob_holds_changes_a_searchs_counts_and_nothing_else`
 `verified-by: bravebot_agent::turn::the_skip_a_cut_read_git_search_offers_stays_inside_a_distrusted_blobs_body`
+`verified-by: bravebot_agent::turn::the_offset_a_cut_show_of_a_distrusted_file_offers_stays_inside_its_body`
 `verified-by: bravebot_agent::workspace::a_search_pattern_is_held_to_trusted_public_before_anything_is_read`
 `verified-by: bravebot_agent::git::search_lists_the_lines_a_pattern_matches_at_a_revision_as_git_grep_does`
 `verified-by: bravebot_agent::git::a_search_prints_an_indented_line_with_exactly_the_indentation_the_file_has`
@@ -550,3 +627,70 @@ in anything other than the lines it printed would repeat or skip one on the next
 `verified-by: bravebot_agent::git::a_search_pages_by_the_lines_it_prints`
 `verified-by: bravebot_agent::git::a_file_past_the_size_cap_is_shown_whether_or_not_the_pattern_would_match_it`
 `verified-by: bravebot_agent::turn::a_search_that_met_a_distrusted_file_past_the_size_cap_is_quarantined`
+
+<a id="GIT-16"></a>
+### GIT-16: branches lists the local and remote-tracking branches, the one HEAD names marked
+
+`branches` lists the names under `refs/heads` and then those under `refs/remotes`, loose and packed
+alike and a loose one over a packed one of the same name, each group in the order git sorts ref names.
+Each line is the branch's name as `git branch -a` writes it, `remotes/<remote>/<branch>` for a
+remote-tracking one, then the commit it names as a log prints it. The branch `HEAD` names is marked
+with `* ` in front, as `git branch` marks it, and every other line with two spaces. A detached `HEAD`
+is shown first as `* (HEAD detached at <id>)` with its commit, and a branch with no commits yet is
+listed under the name `HEAD` names with nothing after it. A ref under `refs/remotes` that is itself
+symbolic, such as `origin/HEAD`, is shown as `remotes/<remote>/HEAD -> <remote>/<branch>` and its
+commit is not repeated. A ref whose name is not one a branch may have is left out. A list of branches
+shows no path and is labelled by `.git` alone. It pages by `count` and `skip` as a log does
+([GIT-12](#GIT-12)), naming the skip that lists the next of them.
+
+**Why.** Which branch a session is on, and which branches a remote has, decide where a commit goes
+and what a pull request compares against. Asked through `run`, every such question is put to the
+person, and the answer needs a second question before the planner can read it.
+
+`verified-by: bravebot_agent::git::branches_lists_local_then_remote_branches_with_the_current_one_marked`
+`verified-by: bravebot_agent::git::branches_marks_a_detached_head_and_an_unborn_branch`
+`verified-by: bravebot_agent::git::branches_pages_by_count_and_skip`
+`verified-by: bravebot_agent::turn::read_git_lists_the_branches_of_a_trusted_repository`
+
+<a id="GIT-17"></a>
+### GIT-17: resolve names the commit a revision is, and what HEAD is on
+
+`resolve` takes one revision and answers with the full id of the object it resolves to, then its
+kind, and for a commit the commit as a log prints it, as `git rev-parse` and `git log -1` print them.
+A revision is read as GIT-1 reads one, so anything a show would refuse is refused here in the same
+words. Given `HEAD` it says first which branch `HEAD` names, or that it is detached. A range, a pair
+and a path are refused by name. An answer shows no path and is labelled by `.git` alone.
+
+**Why.** A planner checking that a branch exists, or that two names are the same commit, asks for
+one id. A log or a show answers that too, and spends the rest of the answer on what was not asked.
+
+`verified-by: bravebot_agent::git::resolve_names_the_id_kind_and_commit_a_revision_is`
+`verified-by: bravebot_agent::git::resolve_of_head_names_the_branch_or_says_it_is_detached`
+`verified-by: bravebot_agent::git::resolve_refuses_a_range_a_pair_and_a_path`
+
+<a id="GIT-18"></a>
+### GIT-18: stashes lists the entries of the stash, newest first
+
+`stashes` lists the entries of the repository's stash newest first, as `git stash list` does: each
+line is `stash@{<n>}`, then the commit the entry records as a log prints it, then the message the
+entry was saved with. The entries are the lines of `logs/refs/stash`, one per entry, oldest first,
+each holding the ids before and after it, who saved it and when, and after a tab the message. A line
+that is not that shape is not listed, and the answer says how many were not. A repository with no
+stash says so. A list of stashes shows no path and is labelled by `.git` alone, and it pages by
+`count` and `skip` as a log does ([GIT-12](#GIT-12)).
+
+`logs/refs/stash` is the one file under `logs` a read opens, and it is opened only for this query.
+It is on the list the trust map is held against before anything is decoded ([GIT-2](#GIT-2)), under
+the name the reader spells, and a rule that withholds it keeps the repository closed for this query as
+for any other. A message is text the person or a program wrote when the entry was saved, so it is
+labelled as the rest of `.git` is, and nothing is decided from it: it is printed and not read.
+
+**Why.** Whether work was set aside, and what it was called, is a question asked before a
+checkout or a rebase, and through `run` it is one more line put to the person. The reflog is where
+git keeps the stash, and a reader that did not open it would have no way to answer.
+
+`verified-by: bravebot_agent::git::stashes_lists_the_entries_newest_first_as_git_stash_list_does`
+`verified-by: bravebot_agent::git::a_repository_with_no_stash_says_so`
+`verified-by: bravebot_agent::git::a_stash_line_of_another_shape_is_counted_and_not_listed`
+`verified-by: bravebot_agent::git::survey_lists_the_stash_reflog_for_stashes_and_for_no_other_query`
+`verified-by: bravebot_agent::turn::a_withheld_stash_reflog_keeps_the_repository_closed_for_stashes`
