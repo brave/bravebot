@@ -36147,6 +36147,9 @@ struct AskedAboutRuns {
     /// Done once while the first run is being asked about, for a change to the tree that an
     /// approval which waits for hours leaves time for.
     while_asked: Option<Box<dyn FnOnce() + Send>>,
+    /// Done once while the first path request is being asked about, for a change to the tree that
+    /// an approval which waits for hours leaves time for.
+    while_asked_about_a_path: Option<Box<dyn FnOnce() + Send>>,
     /// The lines a person types into the turn, for a test whose subject is what a line does to a
     /// wait. None means nobody is typing.
     typing: Option<bravebot_agent::interjections::Interjections>,
@@ -36157,6 +36160,7 @@ impl AskedAboutRuns {
         Self {
             removing: None,
             while_asked: None,
+            while_asked_about_a_path: None,
             typing: None,
             answer,
             answers: std::collections::VecDeque::new(),
@@ -36180,6 +36184,13 @@ impl AskedAboutRuns {
     #[cfg(unix)]
     fn doing_while_asked(mut self, act: impl FnOnce() + Send + 'static) -> Self {
         self.while_asked = Some(Box::new(act));
+        self
+    }
+
+    /// Runs `act` while the first request for reach to a path is being asked about.
+    #[cfg(unix)]
+    fn doing_while_asked_about_a_path(mut self, act: impl FnOnce() + Send + 'static) -> Self {
+        self.while_asked_about_a_path = Some(Box::new(act));
         self
     }
 
@@ -36322,6 +36333,9 @@ impl bravebot_agent::Confirmer for AskedAboutRuns {
         request: &bravebot_agent::confirm::PathRequest,
     ) -> bravebot_agent::confirm::Decision {
         self.paths.lock().unwrap().push(request.clone());
+        if let Some(act) = self.while_asked_about_a_path.take() {
+            act();
+        }
         self.path_answer
     }
 
@@ -108367,6 +108381,67 @@ fn a_yes_to_a_path_lets_a_program_write_it_and_a_read_only_yes_does_not() {
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].path, places.beside);
     assert!(held[0].write);
+}
+
+/// SANDBOX-28: a yes is bound to the directory the person was shown when the question was drawn.
+/// A directory put at the name while the person decides is not the one they answered for, so the
+/// row names the one shown and gives no row to a later stage. The regression it rejects: reading
+/// the identity again when the yes arrives, which binds the answer to a directory nobody was
+/// shown. The call site is what this pins, since the workspace test of
+/// `grant_path_reach_seen` cannot tell when the identity was read.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_yes_to_a_path_is_bound_to_the_directory_shown_and_not_one_put_there_while_asked() {
+    if cannot_confine_here() {
+        return;
+    }
+    let places = PathPlaces::new("bound-to-shown");
+    let asked_about = places.beside.join("P");
+    std::fs::create_dir(&asked_about).expect("the directory the person is shown");
+    let shown = bravebot_agent::workspace::PathReach::identity_at(&asked_about);
+    assert!(shown.is_some(), "the fixture must read an identity");
+    let aside = places.beside.join("P.old");
+    let swapped = asked_about.clone();
+    let mut asked = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve())
+        .approving_paths()
+        .doing_while_asked_about_a_path(move || {
+            std::fs::rename(&swapped, aside).expect("moved aside while asked");
+            std::fs::create_dir(&swapped).expect("another directory put at the name");
+        });
+    let paths = asked.paths.clone();
+    let turn = path_turn(
+        "path-bound-to-shown",
+        &places,
+        &[asking_for(&asked_about, true)],
+        bravebot_sandbox::SandboxMode::WorkspaceWrite,
+        bravebot_agent::PermissionMode::default(),
+        trusting_the_workspace(),
+        None,
+        &mut asked,
+    );
+    assert!(
+        path_result(&turn.results[0]).starts_with("approved"),
+        "{}",
+        turn.results[0]
+    );
+    assert_eq!(paths.lock().unwrap().len(), 1);
+    let held = turn.workspace.path_reach();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].path, asked_about);
+    assert_ne!(
+        bravebot_agent::workspace::PathReach::identity_at(&asked_about),
+        shown,
+        "the fixture did not put another directory at the name"
+    );
+    assert_eq!(
+        held[0].identity, shown,
+        "the yes was bound to a directory the person was not shown"
+    );
+    assert!(
+        !held[0].stands(None, None),
+        "a yes for the directory shown stood for the one put there while asked"
+    );
 }
 
 /// TOOL-4, PATHREQ-2: the sentence the planner reads names the path as it typed it, so a name a link

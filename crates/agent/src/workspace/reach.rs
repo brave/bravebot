@@ -161,15 +161,21 @@ fn identity_of(found: &std::fs::Metadata) -> Option<(u64, u64)> {
 impl PathReach {
     /// A grant of `path`, with the identity it has now.
     pub fn new(path: PathBuf, write: bool, why: String) -> Self {
-        let identity = std::fs::symlink_metadata(&path)
-            .ok()
-            .and_then(|found| identity_of(&found));
+        let identity = Self::identity_at(&path);
         Self {
             path,
             write,
             why,
             identity,
         }
+    }
+
+    /// The device and inode of whatever is at `path` now, read without following a link. None
+    /// where nothing is there or the platform reports none.
+    pub fn identity_at(path: &Path) -> Option<(u64, u64)> {
+        std::fs::symlink_metadata(path)
+            .ok()
+            .and_then(|found| identity_of(&found))
     }
 
     /// Whether the name still leads to what the person approved, judged as each stage starts
@@ -617,18 +623,47 @@ impl Workspace {
         locked(&self.added).iter().cloned().collect()
     }
 
-    /// Let programs reach `path` for the rest of the session. A second grant of a path already
-    /// held keeps one row, writable if either grant was.
+    /// Let programs reach `path` for the rest of the session, bound to what is at the name now.
+    /// See [`Workspace::grant_path_reach_seen`].
     pub fn grant_path_reach(&self, path: PathBuf, write: bool, why: String) {
+        let seen = PathReach::identity_at(&path);
+        self.grant_path_reach_seen(path, write, why, seen);
+    }
+
+    /// Let programs reach `path` for the rest of the session, bound to `seen`, the device and
+    /// inode read when the question was drawn (SANDBOX-28). A name that leads elsewhere by the time
+    /// a stage starts is then given no row, so a directory put at the name between the question and
+    /// the yes is not granted.
+    ///
+    /// A second grant of a path already held keeps one row. It is writable if either grant was
+    /// while `seen` is the identity the row holds, `None` included. Where it differs the row is
+    /// another directory than the one the earlier grant was for, so the access is the new
+    /// request's alone and a write given for the old directory does not carry over.
+    pub fn grant_path_reach_seen(
+        &self,
+        path: PathBuf,
+        write: bool,
+        why: String,
+        seen: Option<(u64, u64)>,
+    ) {
         let mut held = locked(&self.path_reach);
-        match held.iter_mut().find(|row| row.path == path) {
+        let again = PathReach {
+            path,
+            write,
+            why,
+            identity: seen,
+        };
+        match held.iter_mut().find(|row| row.path == again.path) {
             Some(row) => {
-                let again = PathReach::new(path, write, why);
-                row.write |= again.write;
+                if row.identity == again.identity {
+                    row.write |= again.write;
+                } else {
+                    row.write = again.write;
+                }
                 row.why = again.why;
                 row.identity = again.identity;
             }
-            None => held.push(PathReach::new(path, write, why)),
+            None => held.push(again),
         }
     }
 
