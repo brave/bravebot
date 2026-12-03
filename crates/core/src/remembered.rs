@@ -134,6 +134,22 @@ pub fn is_field_list(text: &str) -> bool {
             .all(|field| !field.is_empty() && field.bytes().all(|b| b.is_ascii_alphabetic()))
 }
 
+/// A name the planner writes as an option's value, such as a label, a branch or a login: ASCII
+/// letters, digits, `-`, `_`, `.` and `/`, not starting with `-`, and at most 100 bytes.
+///
+/// `gh` quotes such a value into a search, or passes it as one parameter of a request, on the
+/// scope's repository. None of these characters closes a quotation or a group, and none of them
+/// starts a qualifier, so the value cannot widen the request to another repository. A first `-`
+/// would be read as a flag.
+pub fn is_name(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 100
+        && !text.starts_with('-')
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+}
+
 /// What an option of a remembered step admits after its flag.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
@@ -154,6 +170,9 @@ pub enum OptionValue {
     Fields,
     /// One of these texts and no other, such as the states `gh` lists by.
     OneOf(Vec<String>),
+    /// A name the planner writes, as [`is_name`] admits one. A line that gives one is covered only
+    /// while the planner's context is public, since the name is sent to the server (RUN-20).
+    Name,
 }
 
 impl OptionValue {
@@ -164,6 +183,15 @@ impl OptionValue {
     ))]
     fn takes_value(&self) -> bool {
         !matches!(self, Self::Flag)
+    }
+
+    /// Whether this admits a name the planner writes.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == (*self is Name),
+    ))]
+    fn is_name(&self) -> bool {
+        matches!(self, Self::Name)
     }
 
     /// Whether `seen`, the argument after the flag, is a value this admits.
@@ -182,6 +210,10 @@ impl OptionValue {
                 crate::compare::is_field_list(seen)
             }
             Self::OneOf(texts) => one_of(texts, seen),
+            Self::Name => {
+                // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+                crate::compare::is_name(seen)
+            }
         }
     }
 
@@ -192,6 +224,7 @@ impl OptionValue {
             Self::Number => Some("<number>".to_string()),
             Self::Id => Some("<id>".to_string()),
             Self::Fields => Some("<fields>".to_string()),
+            Self::Name => Some("<name>".to_string()),
             Self::OneOf(texts) => Some(
                 texts
                     .iter()
@@ -353,9 +386,20 @@ impl RememberedStep {
     /// of the held options, each at most once and in any order, with every required one there.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
-            r == crate::spec::remembered_step_matches(*self, *step),
+            r == crate::spec::remembered_step_matches(*self, *step, true),
     ))]
     pub fn matches(&self, step: &Step) -> bool {
+        self.matches_while(step, true)
+    }
+
+    /// [`Self::matches`] in a context that is `public` or not: an option that takes a name the
+    /// planner writes is admitted only while the context is public, since the name goes to the
+    /// server (RUN-20).
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::spec::remembered_step_matches(*self, *step, public),
+    ))]
+    pub fn matches_while(&self, step: &Step, public: bool) -> bool {
         let Step {
             program,
             resolved,
@@ -385,7 +429,7 @@ impl RememberedStep {
             && crate::compare::same_routes(held_routes, routes)
             && held_args.len() <= args.len()
             && every_arg_admits(held_args, &args[..held_args.len()])
-            && options_admit(held_options, &args[held_args.len()..])
+            && options_admit(held_options, &args[held_args.len()..], public)
     }
 
     /// The step as it was drawn at the prompt.
@@ -452,9 +496,10 @@ fn every_arg_admits(held: &[RememberedArg], seen: &[String]) -> bool {
             Seq::new(held@.len(), |_i: int| false),
             seen@,
             0,
+            public,
         ),
 ))]
-fn options_admit(held: &[RememberedOption], seen: &[String]) -> bool {
+fn options_admit(held: &[RememberedOption], seen: &[String], public: bool) -> bool {
     let mut used: Vec<bool> = Vec::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -469,21 +514,22 @@ fn options_admit(held: &[RememberedOption], seen: &[String]) -> bool {
     proof! {
         assert(used@ =~= Seq::new(held@.len(), |_i: int| false));
     }
-    options_admit_from(held, &mut used, seen, 0)
+    options_admit_from(held, &mut used, seen, 0, public)
 }
 
 /// Whether `seen[from..]` is a list of the held options `used` leaves free, each at most once, with
 /// every required one either among them or already `used`.
 ///
 /// Tries each free option whose flag is the argument at `from`, so an order in which the options
-/// are written never decides whether a line is covered. `used` is put back as it was found.
+/// are written never decides whether a line is covered. `used` is put back as it was found. An
+/// option that takes a name is tried only where the context is `public`.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     requires
         old(used)@.len() == held@.len(),
         from <= seen@.len(),
     ensures
         final(used)@ == old(used)@,
-        r == crate::spec::options_admit(held@, old(used)@, seen@, from as int),
+        r == crate::spec::options_admit(held@, old(used)@, seen@, from as int, public),
     decreases seen@.len() - from,
 ))]
 fn options_admit_from(
@@ -491,6 +537,7 @@ fn options_admit_from(
     used: &mut Vec<bool>,
     seen: &[String],
     from: usize,
+    public: bool,
 ) -> bool {
     if from >= seen.len() {
         return every_required_used(held, used);
@@ -503,12 +550,13 @@ fn options_admit_from(
             used@.len() == held@.len(),
             from < seen@.len(),
             forall|k: int| 0 <= k < at ==> !(#[trigger] crate::spec::names_option(
-                held@, used@, seen@, from as int, k)
+                held@, used@, seen@, from as int, k, public)
                 && crate::spec::options_admit(
                     held@,
                     used@.update(k, true),
                     seen@,
                     from as int + crate::spec::option_width(held@, k),
+                    public,
                 )),
         decreases held.len() - at,
     ))]
@@ -516,10 +564,18 @@ fn options_admit_from(
         let takes = held[at].value.takes_value();
         let named = !used[at]
             && crate::compare::same_text(&held[at].flag, &seen[from])
-            && (!takes || (from + 1 < seen.len() && held[at].value.admits(&seen[from + 1])));
+            && (!takes || (from + 1 < seen.len() && held[at].value.admits(&seen[from + 1])))
+            && (public || !held[at].value.is_name());
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert(named == crate::spec::names_option(held@, used@, seen@, from as int, at as int));
+            assert(named == crate::spec::names_option(
+                held@,
+                used@,
+                seen@,
+                from as int,
+                at as int,
+                public,
+            ));
         }
         if named {
             let next = if takes { from + 2 } else { from + 1 };
@@ -528,7 +584,7 @@ fn options_admit_from(
             proof! {
                 assert(used@ =~= old(used)@.update(at as int, true));
             }
-            let rest = options_admit_from(held, used, seen, next);
+            let rest = options_admit_from(held, used, seen, next, public);
             used[at] = false;
             #[cfg(verus_keep_ghost)]
             proof! {
@@ -571,9 +627,9 @@ fn every_required_used(held: &[RememberedOption], used: &[bool]) -> bool {
 /// Whether each held step matches the step in the same place, and there are as many.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
-        r == crate::spec::steps_match(held@, seen@),
+        r == crate::spec::steps_match(held@, seen@, public),
 ))]
-fn every_step_matches(held: &[RememberedStep], seen: &[Step]) -> bool {
+fn every_step_matches(held: &[RememberedStep], seen: &[Step], public: bool) -> bool {
     if held.len() != seen.len() {
         return false;
     }
@@ -583,11 +639,15 @@ fn every_step_matches(held: &[RememberedStep], seen: &[Step]) -> bool {
             held.len() == seen.len(),
             at <= held.len(),
             forall|i: int|
-                0 <= i < at ==> crate::spec::remembered_step_matches(#[trigger] held@[i], seen@[i]),
+                0 <= i < at ==> crate::spec::remembered_step_matches(
+                    #[trigger] held@[i],
+                    seen@[i],
+                    public,
+                ),
         decreases held.len() - at,
     ))]
     while at < held.len() {
-        if !held[at].matches(&seen[at]) {
+        if !held[at].matches_while(&seen[at], public) {
             return false;
         }
         at += 1;
@@ -656,12 +716,22 @@ impl Shape {
     /// Whether the steps about to run are the ones this shape holds, joined the same way.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
-            r == crate::spec::shape_matches(*self, *steps),
-        decreases self,
+            r == crate::spec::shape_matches(*self, *steps, true),
     ))]
     pub fn matches(&self, steps: &Steps) -> bool {
+        self.matches_while(steps, true)
+    }
+
+    /// [`Self::matches`] in a context that is `public` or not, as [`RememberedStep::matches_while`]
+    /// reads it.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::spec::shape_matches(*self, *steps, public),
+        decreases self,
+    ))]
+    pub fn matches_while(&self, steps: &Steps, public: bool) -> bool {
         match (self, steps) {
-            (Self::Pipeline(held), Steps::Pipeline(seen)) => every_step_matches(held, seen),
+            (Self::Pipeline(held), Steps::Pipeline(seen)) => every_step_matches(held, seen, public),
             (
                 Self::Join {
                     left: held_left,
@@ -675,9 +745,11 @@ impl Shape {
                 },
             ) => {
                 let joined = *held_joiner == *joiner;
-                joined && held_left.matches(left) && held_right.matches(right)
+                joined
+                    && held_left.matches_while(left, public)
+                    && held_right.matches_while(right, public)
             }
-            (Self::Group(held), Steps::Group(seen)) => held.matches(seen),
+            (Self::Group(held), Steps::Group(seen)) => held.matches_while(seen, public),
             _ => false,
         }
     }
@@ -751,10 +823,19 @@ impl RememberedLine {
     /// matching in all but one argument is a different line, and this is the whole of what says so.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
-            r == crate::spec::shape_matches(self.steps, plan.steps),
+            r == crate::spec::shape_matches(self.steps, plan.steps, true),
     ))]
     pub fn covers(&self, plan: &Plan) -> bool {
         self.steps.matches(&plan.steps)
+    }
+
+    /// [`Self::covers`] in a context that is `public` or not.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::spec::shape_matches(self.steps, plan.steps, public),
+    ))]
+    pub fn covers_while(&self, plan: &Plan, public: bool) -> bool {
+        self.steps.matches_while(&plan.steps, public)
     }
 
     /// The line as it was drawn at the prompt.
@@ -765,19 +846,22 @@ impl RememberedLine {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
-        r == crate::spec::some_line_covers(lines@, *plan),
+        r == crate::spec::some_line_covers_while(lines@, *plan, public),
 ))]
-fn some_line_covers(lines: &[RememberedLine], plan: &Plan) -> bool {
+fn some_line_covers(lines: &[RememberedLine], plan: &Plan, public: bool) -> bool {
     let mut at = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             at <= lines.len(),
-            forall|i: int|
-                0 <= i < at ==> !crate::spec::shape_matches(#[trigger] lines@[i].steps, plan.steps),
+            forall|i: int| 0 <= i < at ==> !crate::spec::shape_matches(
+                #[trigger] lines@[i].steps,
+                plan.steps,
+                public,
+            ),
         decreases lines.len() - at,
     ))]
     while at < lines.len() {
-        if lines[at].covers(plan) {
+        if lines[at].covers_while(plan, public) {
             return true;
         }
         at += 1;
@@ -789,9 +873,9 @@ fn some_line_covers(lines: &[RememberedLine], plan: &Plan) -> bool {
     ensures
         r == (exists|i: int|
             0 <= i < entries@.len()
-                && crate::spec::shape_matches(#[trigger] entries@[i].line.steps, plan.steps)),
+                && crate::spec::shape_matches(#[trigger] entries@[i].line.steps, plan.steps, public)),
 ))]
-fn some_entry_covers(entries: &[Entry], plan: &Plan) -> bool {
+fn some_entry_covers(entries: &[Entry], plan: &Plan, public: bool) -> bool {
     let mut at = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -799,11 +883,12 @@ fn some_entry_covers(entries: &[Entry], plan: &Plan) -> bool {
             forall|i: int| 0 <= i < at ==> !crate::spec::shape_matches(
                 #[trigger] entries@[i].line.steps,
                 plan.steps,
+                public,
             ),
         decreases entries.len() - at,
     ))]
     while at < entries.len() {
-        if entries[at].line.covers(plan) {
+        if entries[at].line.covers_while(plan, public) {
             return true;
         }
         at += 1;
@@ -815,21 +900,22 @@ fn some_entry_covers(entries: &[Entry], plan: &Plan) -> bool {
     ensures
         r == (exists|i: int|
             0 <= i < scopes@.len()
-                && crate::spec::some_line_covers(#[trigger] scopes@[i].scope.lines@, *plan)),
+                && crate::spec::some_line_covers_while(#[trigger] scopes@[i].scope.lines@, *plan, public)),
 ))]
-fn some_scope_covers(scopes: &[ScopeEntry], plan: &Plan) -> bool {
+fn some_scope_covers(scopes: &[ScopeEntry], plan: &Plan, public: bool) -> bool {
     let mut at = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             at <= scopes.len(),
-            forall|i: int| 0 <= i < at ==> !crate::spec::some_line_covers(
+            forall|i: int| 0 <= i < at ==> !crate::spec::some_line_covers_while(
                 #[trigger] scopes@[i].scope.lines@,
                 *plan,
+                public,
             ),
         decreases scopes.len() - at,
     ))]
     while at < scopes.len() {
-        if scopes[at].scope.covers(plan) {
+        if scopes[at].scope.covers_while(plan, public) {
             return true;
         }
         at += 1;
@@ -883,7 +969,18 @@ impl Scope {
             r == crate::spec::some_line_covers(self.lines@, *plan),
     ))]
     pub fn covers(&self, plan: &Plan) -> bool {
-        some_line_covers(&self.lines, plan)
+        self.covers_while(plan, true)
+    }
+
+    /// Whether a plan about to run is one of the lines this scope holds, in a context that is
+    /// `public` or not. An option that takes a name the planner writes is admitted only while the
+    /// context is public, since the name goes to the server (RUN-20).
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::spec::some_line_covers_while(self.lines@, *plan, public),
+    ))]
+    pub fn covers_while(&self, plan: &Plan, public: bool) -> bool {
+        some_line_covers(&self.lines, plan, public)
     }
 }
 
@@ -990,7 +1087,24 @@ impl Remembered {
             // A file a write may create a credential in, which says nothing about a line.
             files: _,
         } = self;
-        some_entry_covers(entries, plan) || some_scope_covers(scopes, plan)
+        some_entry_covers(entries, plan, true) || some_scope_covers(scopes, plan, true)
+    }
+
+    /// [`Self::covers`] in a context that is `public` or not. An entry `r` recorded holds no option
+    /// and answers either way; a scope's line admits an option that takes a name the planner writes
+    /// only while the context is public (RUN-20).
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::spec::remembered_covers_while(*self, *plan, public),
+    ))]
+    pub fn covers_while(&self, plan: &Plan, public: bool) -> bool {
+        let Self {
+            entries,
+            scopes,
+            // A file a write may create a credential in, which says nothing about a line.
+            files: _,
+        } = self;
+        some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, public)
     }
 
     /// Every entry, in the order they were recorded. A line a scope holds is not one of them: it
@@ -1071,7 +1185,7 @@ pub mod scopes {
 
     use super::{
         OptionValue, RememberedArg, RememberedLine, RememberedOption, RememberedStep, Scope, Shape,
-        is_field_list, is_id, is_number,
+        is_field_list, is_id, is_name, is_number,
     };
     use crate::command::{Plan, Step, Steps};
 
@@ -1126,6 +1240,8 @@ pub mod scopes {
         Fields,
         /// One of these texts.
         OneOf(&'static [&'static str]),
+        /// A name the planner writes: a label, a branch or a login.
+        Name,
     }
 
     /// An option of an entry: its flag as `gh` spells it in full, what follows it, and whether a line
@@ -1173,6 +1289,32 @@ pub mod scopes {
         Takes::OneOf(&["open", "closed", "merged", "all"]),
     );
     const ISSUE_STATE: Opt = opt("--state", Takes::OneOf(&["open", "closed", "all"]));
+    // A name goes to the server inside a query `gh` quotes, or as one parameter of a request, on the
+    // repository. A line giving one is covered only while the planner's context is public (RUN-20).
+    const LABEL: Opt = opt("--label", Takes::Name);
+    const AUTHOR: Opt = opt("--author", Takes::Name);
+    const BRANCH: Opt = opt("--branch", Takes::Name);
+    /// The statuses `gh run list --status` takes, as `gh` 2.98 lists them.
+    const RUN_STATUS: Opt = opt(
+        "--status",
+        Takes::OneOf(&[
+            "queued",
+            "completed",
+            "in_progress",
+            "requested",
+            "waiting",
+            "pending",
+            "action_required",
+            "cancelled",
+            "failure",
+            "neutral",
+            "skipped",
+            "stale",
+            "startup_failure",
+            "success",
+            "timed_out",
+        ]),
+    );
 
     const fn gh(kind: Kind, parts: &'static [Part], options: &'static [Opt]) -> Member {
         Member {
@@ -1208,12 +1350,12 @@ pub mod scopes {
         gh(
             Read,
             &[Word("pr"), Word("list")],
-            &[REPO, JSON, LIMIT, PR_STATE],
+            &[REPO, JSON, LIMIT, PR_STATE, LABEL, AUTHOR],
         ),
         gh(
             Read,
             &[Word("issue"), Word("list")],
-            &[REPO, JSON, LIMIT, ISSUE_STATE],
+            &[REPO, JSON, LIMIT, ISSUE_STATE, LABEL, AUTHOR],
         ),
         gh(Read, &[Word("pr"), Word("status")], &[REPO, JSON]),
         gh(
@@ -1298,7 +1440,11 @@ pub mod scopes {
             ],
             &[],
         ),
-        gh(Runs, &[Word("run"), Word("list")], &[REPO, JSON, LIMIT]),
+        gh(
+            Runs,
+            &[Word("run"), Word("list")],
+            &[REPO, JSON, LIMIT, BRANCH, RUN_STATUS],
+        ),
         gh(Runs, &[Word("release"), Word("list")], &[REPO, JSON, LIMIT]),
         gh(Runs, &[Word("label"), Word("list")], &[REPO, JSON, LIMIT]),
         gh(
@@ -1346,6 +1492,7 @@ pub mod scopes {
                 Takes::OneOf(texts) => {
                     OptionValue::OneOf(texts.iter().map(|text| text.to_string()).collect())
                 }
+                Takes::Name => OptionValue::Name,
             },
             required: opt.required,
         }
@@ -1396,6 +1543,7 @@ pub mod scopes {
             Takes::Id => is_id(value()?).then_some((None, 2)),
             Takes::Fields => is_field_list(value()?).then_some((None, 2)),
             Takes::OneOf(texts) => texts.contains(&value()?).then_some((None, 2)),
+            Takes::Name => is_name(value()?).then_some((None, 2)),
         }
     }
 
@@ -2363,9 +2511,9 @@ mod tests {
                 "/usr/bin/gh issue view <number> --repo brave/bravebot [--json <fields>] \
                  [--comments]",
                 "/usr/bin/gh pr list --repo brave/bravebot [--json <fields>] [--limit <number>] \
-                 [--state open|closed|merged|all]",
+                 [--state open|closed|merged|all] [--label <name>] [--author <name>]",
                 "/usr/bin/gh issue list --repo brave/bravebot [--json <fields>] [--limit <number>] \
-                 [--state open|closed|all]",
+                 [--state open|closed|all] [--label <name>] [--author <name>]",
                 "/usr/bin/gh pr status --repo brave/bravebot [--json <fields>]",
                 "/usr/bin/gh api 'repos/brave/bravebot/pulls/<number>'",
                 "/usr/bin/gh api 'repos/brave/bravebot/pulls/<number>/files'",
@@ -2812,5 +2960,119 @@ mod tests {
             edit(&mut steps[0]);
             assert!(!scopes::holds_only_its_group(&changed));
         }
+    }
+
+    /// RUN-20: a label, an author or a branch is a name the planner writes, and it is covered only
+    /// as a name: letters, digits, `-`, `_`, `.` and `/`, not starting with `-`. The faults it
+    /// rejects are a name slot that admits a quotation mark, a bracket, a space or a qualifier,
+    /// any of which can change what `gh` asks the server for, and one that admits a flag.
+    #[test]
+    fn a_name_is_letters_digits_and_a_few_marks_and_nothing_a_query_reads_as_syntax() {
+        let record = scope(&gh(&["issue", "list", "--repo", "brave/bravebot"]));
+        let runs = scope(&gh(&["run", "list", "--repo", "brave/bravebot"]));
+        for name in [
+            "bug",
+            "good-first-issue",
+            "area/tools",
+            "v1.2",
+            "dependabot_bot",
+            "a1",
+        ] {
+            for args in [
+                ["issue", "list", "--label", name, "--repo", "brave/bravebot"],
+                ["pr", "list", "--author", name, "--repo", "brave/bravebot"],
+            ] {
+                let plan = gh(&args);
+                assert!(record.covers(&plan), "{} was asked about", plan.line);
+            }
+            let plan = gh(&["run", "list", "--branch", name, "--repo", "brave/bravebot"]);
+            assert!(runs.covers(&plan), "{} was asked about", plan.line);
+        }
+        let long = "a".repeat(101);
+        for name in [
+            "",
+            "-x",
+            "--repo",
+            "a b",
+            "a\"b",
+            "a'b",
+            "x ) OR ( repo:cli/cli",
+            "repo:cli/cli",
+            "a,b",
+            "a\\b",
+            "a\nb",
+            "é",
+            long.as_str(),
+        ] {
+            let plan = gh(&["issue", "list", "--label", name, "--repo", "brave/bravebot"]);
+            assert!(!record.covers(&plan), "{name:?} filled a name");
+            let plan = gh(&["run", "list", "--branch", name, "--repo", "brave/bravebot"]);
+            assert!(!runs.covers(&plan), "{name:?} filled a branch");
+        }
+        let plan = gh(&[
+            "run",
+            "list",
+            "--status",
+            "failure",
+            "--branch",
+            "main",
+            "--repo",
+            "brave/bravebot",
+        ]);
+        assert!(runs.covers(&plan), "{}", plan.line);
+        let plan = gh(&[
+            "run",
+            "list",
+            "--status",
+            "broken",
+            "--repo",
+            "brave/bravebot",
+        ]);
+        assert!(!runs.covers(&plan), "{}", plan.line);
+    }
+
+    /// RUN-20: a scope's line that takes a name answers only while the planner's context is public,
+    /// since the name goes to the server; a line that takes none answers either way, and so does an
+    /// entry `r` recorded, which is exact. The fault it rejects is a name slot that answers after the
+    /// planner has read something private, which would send what it read out with nobody asked.
+    #[test]
+    fn a_line_that_takes_a_name_is_covered_only_while_the_context_is_public() {
+        let record = scope(&gh(&["issue", "list", "--repo", "brave/bravebot"]));
+        let named = gh(&[
+            "issue",
+            "list",
+            "--label",
+            "bug",
+            "--repo",
+            "brave/bravebot",
+        ]);
+        let plain = gh(&[
+            "issue",
+            "list",
+            "--state",
+            "closed",
+            "--repo",
+            "brave/bravebot",
+        ]);
+        assert!(record.covers_while(&named, true));
+        assert!(
+            !record.covers_while(&named, false),
+            "a name answered in a private context"
+        );
+        assert!(record.covers_while(&plain, true));
+        assert!(
+            record.covers_while(&plain, false),
+            "a line with no name stopped answering"
+        );
+        assert!(
+            record.covers(&named),
+            "covers no longer says what the lines hold"
+        );
+
+        let exact = remembering(&named);
+        assert!(
+            exact.covers_while(&named, false),
+            "an exact entry stopped answering"
+        );
     }
 }

@@ -9811,7 +9811,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             held: containment == Containment::Held
                 && self.confined_lines_were_allowed(plan)
                 && (self.read_proven(plan).is_some() || !self.names_a_distrusted_path(plan)),
-            remembered: self.remembered.covers(plan),
+            remembered: self
+                .remembered
+                .covers_while(plan, self.context_label().is_public()),
         };
         let reason = run_reason(facts);
         if reason == RunReason::DirectoryTrust {
@@ -17221,6 +17223,58 @@ five
         );
         policy.recall(recalling(&a_plan()));
         assert!(!policy.plan_needs_approval(&a_plan()));
+    }
+
+    /// RUN-20: a scope's line that gives a label sends that name to the server, so a saved scope
+    /// answers it only while the planner's context is public. A line of the same scope that gives
+    /// no name answers in either context. The fault it rejects is a name slot that answers after
+    /// private content was shown, which would send what was read out with nobody asked.
+    #[test]
+    fn a_scope_line_that_names_a_label_is_answered_only_while_the_context_is_public() {
+        let line = |args: &[&str]| plan_of(vec![step_named("gh", args)]);
+        let listed = line(&["issue", "list", "--repo", "brave/bravebot"]);
+        let scope = crate::remembered::scopes::offered_for(&listed).unwrap();
+        let mut record = crate::remembered::Remembered::new();
+        record.record_scope(scope, "an-earlier-session");
+        let labelled = line(&[
+            "issue",
+            "list",
+            "--label",
+            "bug",
+            "--repo",
+            "brave/bravebot",
+        ]);
+        let closed = line(&[
+            "issue",
+            "list",
+            "--state",
+            "closed",
+            "--repo",
+            "brave/bravebot",
+        ]);
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        policy.recall(record.clone());
+        assert!(
+            !policy.plan_needs_approval(&labelled),
+            "a public context asked"
+        );
+        assert!(!policy.plan_needs_approval(&closed));
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .holding(Confidentiality::Private);
+        policy.recall(record);
+        assert!(
+            policy.plan_needs_approval(&labelled),
+            "a name went out unasked after private content was shown"
+        );
+        assert!(
+            !policy.plan_needs_approval(&closed),
+            "a line with no name was asked about in a private context"
+        );
     }
 
     /// RUN-20: a scope remembered past the session stops the asking for each sub-command of its

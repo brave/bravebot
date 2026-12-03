@@ -440,6 +440,7 @@ enum WrittenOptionValue {
     Id,
     Fields,
     OneOf(Vec<String>),
+    Name,
 }
 
 impl From<&RememberedOption> for WrittenOption {
@@ -458,6 +459,7 @@ impl From<&RememberedOption> for WrittenOption {
                 OptionValue::Id => WrittenOptionValue::Id,
                 OptionValue::Fields => WrittenOptionValue::Fields,
                 OptionValue::OneOf(texts) => WrittenOptionValue::OneOf(texts.clone()),
+                OptionValue::Name => WrittenOptionValue::Name,
             },
             required: *required,
         }
@@ -475,6 +477,7 @@ impl WrittenOption {
                 WrittenOptionValue::Id => OptionValue::Id,
                 WrittenOptionValue::Fields => OptionValue::Fields,
                 WrittenOptionValue::OneOf(texts) => OptionValue::OneOf(texts),
+                WrittenOptionValue::Name => OptionValue::Name,
             },
             required: self.required,
         }

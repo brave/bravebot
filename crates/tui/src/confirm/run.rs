@@ -2770,8 +2770,9 @@ mod tests {
             "read pull requests and issues in brave/bravebot",
             "viewing and listing pull requests and issues",
             "everything else is still asked about: another repository, any other option such as \
-             --jq or --web, and anything that writes",
-            "--json, --limit, --state and --comments in any order",
+             --jq, --search or --web, and anything that writes",
+            "--comments, --label and --author",
+            "read anything private",
             "deleting that line takes all of it back",
         ] {
             assert!(drawn.contains(wanted), "{wanted:?} was not drawn: {drawn}");
