@@ -595,6 +595,10 @@ rest of the line is sent unchanged, as a prompt, when the delay is up and the se
 takes the place of a loop, so `/loop stop`, Ctrl-C, `/clear` and leaving end it, `/loop` says what is
 pending, and it is not kept in the session record.
 
+The desktop window takes `/after` and `/loop` in its composer. There the loop row on the composer
+counts down to the next tick, each tick is a row in the transcript, Stop ends every loop, and
+closing the chat ends them too. A new chat leaves the loops of the one before it running.
+
 ## `/loop [interval] <prompt>`
 
 Sends a prompt again and again until you stop it, says what is repeating, or ends one. A session

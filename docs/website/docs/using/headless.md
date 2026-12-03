@@ -338,6 +338,12 @@ Only the transport's own failures are status 5. A non-success answer *from* the 
 answering, so a caller that read a refused credential as a connection worth retrying would retry it
 until it gave up.
 
+Where the service did not accept the credentials (a 401 or a 403), the message is the sentence the
+terminal shows for that failure: that the credentials were not accepted, the status, and the
+commands that show the sign-in or key in use, or the commands that replace a premium key. The
+message holds no address and none of the service's words. With `--json` it is also the `message`
+field.
+
 The identifier is printed in front of the message on stderr, never instead of it, and is the same
 whatever language the message is in. A sentence in your own language is the right thing to print and
 the wrong thing to search for.

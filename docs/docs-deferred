@@ -25,3 +25,8 @@ fae7fdfdce5a7096d638fb2eb50ccfabaaec48cb MEMORY-11 is not built per its spec (de
 3cb1f871b966348a4cbdfc093174fc682351e450 full versus simple case folding in trust and allow rules (an Edit(claß.md) allow rule no longer reaching class.md) not checked against permission-rules.md; add a sentence if the page says otherwise, then resolve
 8b2835807b9687dc67f1d785f3e7ded17616907f adds PYTHONEXECUTABLE to the variables a run line cannot set; no website page lists those variables, so add them to security/security.md near the LD_PRELOAD example if a list is wanted
 8a812f2a271e18917c8028892680bcf97edb41c3 adds DYLD_LIBRARY_PATH and DYLD_FRAMEWORK_PATH to the variables a run line cannot set; no website page lists those variables, so add them to security/security.md near the LD_PRELOAD example if a list is wanted
+b2fcab0f26ec901a45e333bf777e559b61a8fc37 pairing a phone over pinned TLS with a QR code has no page; security.md mentions the listener only. Write a paired-devices page, then resolve
+657ddeeddcd81a31cad4b7b82b2e546ae788a9a5 read and control grants on paired devices have no page; fold into the paired-devices page when it exists
+6d7739a1ceb12e6c46c0be60e99392570aa652d4 a paired device's limits and ending a connection have no page; fold into the paired-devices page when it exists
+77d5ff5c239eff6534cd355172ea91351cdc3fec placeholders a paired device shows for unvouched content have no page; fold into the paired-devices page when it exists
+a133653614e4b2afc4a5b354c02d7212745065f6 what a resumed desktop chat left open is shown in the desktop app only, and sessions.md has no desktop resume section; add one there, then resolve

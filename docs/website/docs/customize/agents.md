@@ -163,7 +163,11 @@ delegating saves the agent context, never an approval.
 tool the kind does not reach is one the delegate is started without. There is no spelling of it
 that adds a capability, including `*`, which is read as a tool name matching nothing rather than as
 "all of them". That is the deliberate difference from tools where the same key *is* the permission
-list: a file in a repository you cloned cannot hand an agent a shell it was never granted.
+list: a file in a repository you cloned cannot hand an agent a shell it was never granted. A call the
+delegate makes to a tool the line leaves out is refused with
+`error: the <kind> delegate may not call <name>; it can call the other tools it was given.` and runs
+nothing, including a tool that shares what it reaches with one the line names, such as `list_files`
+beside `read_file`. A server's tools are not held to the line.
 
 **`spawns` chooses which delegates this one may start.** Name definitions or kinds on one line or
 as a list: a coordinator written `spawns: reader, checker` is offered those two by `spawn_agent`, is

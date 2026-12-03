@@ -564,10 +564,13 @@ All of these are deliberate.
   the same tree, such as a macOS firmlink or a Linux bind mount. Opening a second path to a tree
   that is already open is refused, so that last case is a pair that became two paths after both were
   open. So content written as untrusted through one name is read back as untrusted under the others.
+  The same lookup covers `read_git` (a repository's `.git`, its working tree for a status, and each
+  path an answer showed), a rewind and a `/hunks` put back. A file whose other names are not all
+  found is not compared or written by `/hunks`.
   That lookup stops at the search cap and at a directory it cannot list, and the file is then read
-  as untrusted. It is not made on Windows, so there a hard link or a second path to a tree is still
-  two rules, and content written as untrusted through one name is read back as trusted under the
-  other. Spellings that differ only in punctuation or letter case are a single rule. If a tree holds
+  as untrusted. It is not made on Windows, so there a hard link, a second path to a tree or a
+  directory junction is still two rules, and content written as untrusted through one name is read
+  back as trusted under the other. Spellings that differ only in punctuation or letter case are a single rule. If a tree holds
   a link to somewhere else inside itself, that is a tree to say no to.
 
 - **Confinement is settled before an operation runs, not while it runs.** Where a path lands is worked
