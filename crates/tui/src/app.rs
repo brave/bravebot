@@ -3840,7 +3840,9 @@ fn refusal(message: &crate::remote_confirm::ToMain) -> Option<crate::remote_conf
         ToMain::Run(_) => Reply::Run(RunDecision::reject()),
         ToMain::ReadOutput(_) => Reply::ReadOutput(Decision::Reject),
         ToMain::Vet(_) => Reply::Vet(Decision::Reject),
-        ToMain::Fetch(_) => Reply::Fetch(Decision::Reject),
+        ToMain::Fetch(_) => Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Reject,
+        )),
         ToMain::Vouch(_) => Reply::Vouch(Decision::Reject),
         ToMain::Exposure(_) => Reply::Exposure(Decision::Reject),
         ToMain::Server(_) => Reply::Server(Decision::Reject),

@@ -840,16 +840,27 @@ pub open spec fn shown_to_the_planner(label: Label, picture: bool) -> bool {
 pub(crate) open spec fn fetch_reason_asks(reason: FetchReason) -> bool {
     match reason {
         FetchReason::Ruled(ruling) => ruling != Ruling::Allow,
-        FetchReason::Unanswered => true,
+        FetchReason::KeptForTheSession => false,
+        FetchReason::KeptButPrivate | FetchReason::Unanswered => true,
     }
 }
 
-/// A fetch goes unasked only on an `allow` rule for its host. Every other host is asked about,
-/// since nothing else says who a host is (FETCH-2).
-pub(crate) open spec fn fetch_reason_is_sound(rule: Decision, reason: FetchReason) -> bool {
-    (!fetch_reason_asks(reason) <==> rule == Decision::Ruled(Ruling::Allow)) && match reason {
+/// A fetch goes unasked only on an `allow` rule for its host, or where no rule matched, on the
+/// person having kept the host for the session while the planner's context is public. An `ask`
+/// rule is never overturned by a kept host, and a private context is always asked about where no
+/// rule allows (FETCH-2, FETCH-3).
+pub(crate) open spec fn fetch_reason_is_sound(
+    rule: Decision,
+    kept: bool,
+    public_context: bool,
+    reason: FetchReason,
+) -> bool {
+    (!fetch_reason_asks(reason) <==> (rule == Decision::Ruled(Ruling::Allow) || (rule
+        == Decision::Unmatched && kept && public_context))) && match reason {
         FetchReason::Ruled(ruling) => rule == Decision::Ruled(ruling),
-        FetchReason::Unanswered => rule == Decision::Unmatched,
+        FetchReason::KeptForTheSession => rule == Decision::Unmatched && kept && public_context,
+        FetchReason::KeptButPrivate => rule == Decision::Unmatched && kept && !public_context,
+        FetchReason::Unanswered => rule == Decision::Unmatched && !kept,
     }
 }
 

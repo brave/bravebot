@@ -131,22 +131,63 @@ asked for, so a rule matching one would be answering a different question on eve
 `verified-by: bravebot_core::ambient::an_ipv4_address_inside_ipv6_is_the_metadata_service_it_carries`
 
 <a id="FETCH-3"></a>
-### FETCH-3: an approval is bound to the URL it was given for, and nothing is remembered
+### FETCH-3: an approval is bound to the URL it was given for, or for the session to the host it showed
 
 The endorsement names that exact URL and is single-use, so an answer cannot be spent on another
-request. There is no "always" at this prompt: approving one fetch records nothing, and the next one
-asks again. Standing permission is a rule in a settings file, which is a person writing a host down
-in advance rather than answering a question about one URL.
+request. A yes records nothing, and the next URL asks again. A second answer at the prompt, its own
+key and never Enter, approves this URL and lets later fetches of the host the prompt drew go out
+unasked for the rest of the session. It is offered only for a URL the planner proposed to
+`fetch_url`. The question about a host a redirect led to is [FETCH-4](#FETCH-4)'s and keeps its two
+answers, and so do a web search's ([WEBSEARCH-2](web-search.md#WEBSEARCH-2)) and a download's host
+question ([DOWNLOAD-2](download-url.md#DOWNLOAD-2)). The agent says on the question whether it may
+be offered, and each front end reads that and works nothing out of its own, so a keep sent back
+for a question that did not offer it is taken as the one-URL yes.
 
-**Why no remembering.** `run` offers it because vouching is keyed to an exact argv, which is the
-thing the person read. The equivalent for a fetch would be keyed to a host, and a host is not what
-was in front of them: they approved one page, and every later URL on that host is one they have not
-seen. Offering it would collect a standing grant from a question about something narrower.
+The host is kept as the prompt drew it: the name the parser read out of the URL, in the form the
+permission rules compare (`docs.example.com`), and nothing else. A later URL is covered where its host
+is that name, whatever its path, query or port. A subdomain, a parent domain and another spelling of
+an address are other hosts. A `deny` rule refuses a covered host as it refuses any other, since the
+rules are read first (FETCH-2), and an `allow` rule answers before the session's host is read.
+
+A covered fetch is asked about again while the planner's context holds private content, as a web
+search is ([WEBSEARCH-2](web-search.md#WEBSEARCH-2)): the path and the query are the planner's own
+words and may carry what it has read, and the answer was given about a request nobody had read
+anything private for. Which of the two holds is the label of the context and nothing the URL says.
+
+The hosts kept this way belong to the session's workspace. `/clear`, `/branch` and `/resume` end
+them, and `/cd` leaves them, since the key is a host name and names no directory. A desktop
+window's session keeps its own, a delegate is answered from the session that spawned it, and
+nothing is written to a file, so a new or resumed session asks again. An answer in a
+one-shot run, a session in lines, an editor over ACP and a local-host client is the one-URL yes: none
+of them offers the key.
+
+What it changes is the asking only. A covered fetch's body is untrusted and public as every fetch's is
+([FETCH-1](#FETCH-1)), and a redirect off the host is still stopped and asked about
+([FETCH-4](#FETCH-4)). The trail records a covered fetch as answered by the session's host and names
+the host, and never as a person's answer to that URL ([TRACE-7](../trace.md#TRACE-7)).
+
+**Why the session and not a file.** The prompt showed one URL, and the key is a standing answer
+about every other URL on its host, which nobody has read. Kept for the session it is held to the
+work it was given for, and the prompt says so. A standing answer past the session is a rule a
+person writes in a settings file, before any URL is in front of them (FETCH-2).
+
+**Why the private context.** A URL can carry what the planner read out to the host in its path or
+its query. An answer given before anything private was read is not an answer about sending it.
 
 `verified-by: bravebot_core::policy::an_approval_for_one_url_does_not_fetch_another`
 `verified-by: bravebot_core::policy::a_fetch_without_an_endorsement_is_refused`
 `verified-by: bravebot_core::policy::an_endorsement_is_single_use`
 `verified-by: bravebot_core::policy::approving_a_fetch_leaves_nothing_behind_for_the_next_one`
+`verified-by: bravebot_core::policy::a_host_kept_for_the_session_answers_a_fetch_only_while_the_context_is_public`
+`verified-by: bravebot_core::policy::a_host_kept_for_the_session_covers_that_name_and_no_other`
+`verified-by: bravebot_agent::turn::a_host_kept_for_the_session_answers_later_urls_on_it_and_asks_about_another`
+`verified-by: bravebot_agent::turn::a_host_kept_for_the_session_asks_again_once_the_context_is_private`
+`verified-by: bravebot_agent::turn::a_redirect_is_not_offered_the_session_key`
+`verified-by: bravebot_agent::workspace::a_session_keeps_its_fetch_hosts_across_cd_and_forgets_them_when_it_ends`
+`verified-by: bravebot_tui::confirm::grants::the_fetch_prompt_offers_the_session_key_with_its_own_letter_and_says_what_it_covers`
+`verified-by: bravebot_tui::confirm::grants::a_redirect_prompt_offers_no_session_key`
+`verified-by: bravebot_ui_bridge::answering_tests::a_window_answer_for_the_session_keeps_the_host_and_a_redirect_answer_keeps_nothing`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/fetch-card.test.mjs renders a fetch card and holds that it offers a button for this session beside the one-time yes, that a redirect card offers none, and that pressing it sends the standing answer; make check-ui runs it)`
 
 <a id="FETCH-4"></a>
 ### FETCH-4: a redirect may not leave the host that was approved
@@ -403,3 +444,16 @@ by the flag is the release `vet_content` makes of it. No byte of the page is rea
 `verified-by: bravebot_agent::turn::a_fetch_that_asks_to_read_a_page_of_no_bytes_makes_no_check`
 `verified-by: bravebot_agent::turn::a_fetch_whose_read_is_not_a_boolean_is_refused_before_anything_is_fetched`
 `verified-by: bravebot_agent::turn::a_fetched_image_asked_to_be_read_is_released_as_vet_content_releases_the_same_fetch`
+
+## Known costs
+
+- **A host kept for the session is fetched with paths and queries nobody was shown.** The answer
+  covers every later URL on the host ([FETCH-3](#FETCH-3)), so the planner picks the path and the
+  query of each one with nobody asked. While the planner's context holds private content it asks
+  again, so what such a URL can carry out is what the planner holds publicly. A redirect off the
+  host is still stopped and asked about ([FETCH-4](#FETCH-4)), and what comes back is untrusted
+  ([FETCH-1](#FETCH-1)).
+- **The prompt shows one URL and the answer covers the host.** A person keeping the host has read
+  one address and is answering for every other one on it. The prompt says later URLs on the host are
+  fetched without being shown, and the key is its own and never Enter, so the wider answer is never
+  the one given by accident.

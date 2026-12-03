@@ -2113,6 +2113,35 @@ function YesOrNo({
 }
 
 /**
+ * A fetch's answers where the card may keep the host for the chat (FETCH-3): no, this page, and
+ * this site for the rest of the chat. The third is its own button, outlined as a standing answer
+ * is, because it answers fetches not yet asked.
+ */
+export function FetchAnswers({
+  request,
+  host,
+  onDecide,
+}: {
+  request: number
+  host: string
+  onDecide: Answer
+}): React.JSX.Element {
+  return (
+    <>
+      <Button kind="plain-faint" size="small" className="reject" onClick={() => onDecide('fetch', request, false)}>
+        Don’t fetch
+      </Button>
+      <Approve kind="outline" className="approve always" standing tooltip={`Fetch any page of ${host} without asking for the rest of this chat`} onClick={() => onDecide('fetch', request, true, true)}>
+        Fetch from this site for this chat
+      </Approve>
+      <Approve onClick={() => onDecide('fetch', request, true)}>
+        Fetch once
+      </Approve>
+    </>
+  )
+}
+
+/**
  * The answers to a question with a standing third one: no, yes, and yes without asking again.
  *
  * The standing answer is its own button rather than a checkbox beside yes, as on a run, because
@@ -2858,16 +2887,19 @@ function Card({
       </DecisionCard>
     }
     case 'fetch': {
-      const { request, decision } = entry
+      const { request, decision, remember } = entry
+      const allowed = remember ? `You allowed fetching from ${request.host} for this chat` : 'You allowed this fetch'
       return (
         <DecisionCard
           className={`confirm fetch ${request.ambient?.length ? 'spends' : ''}`}
           answerable={answerable}
           subject={request.url}
-          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You allowed this fetch' : 'You refused this fetch' }}
+          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? allowed : 'You refused this fetch' }}
           head={<CardHead icon="globe" intent="Fetch"
             subject={<code className="path" data-deciding="first">{request.url}</code>} />}
-          actions={<YesOrNo kind="fetch" request={request.request} onDecide={onDecide} reject="Don’t fetch" approve="Fetch once" />}
+          actions={request.maySession
+            ? <FetchAnswers request={request.request} host={request.host} onDecide={onDecide} />
+            : <YesOrNo kind="fetch" request={request.request} onDecide={onDecide} reject="Don’t fetch" approve="Fetch once" />}
         >
           {/* The host on a line of its own, as the agent read it out of the address. An
               address can be written so that a reader takes one name from it and the request
@@ -2890,8 +2922,15 @@ function Card({
           <p className="permission-scope">
             What comes back stays confined however you answer: the model can pass it to a
             processor or write it to a file, and cannot read it or be told what it says.
-            “Fetch once” covers this address only. Nothing is remembered, so the next fetch
-            asks again.
+            “Fetch once” covers this address only, and the next fetch asks again.
+            {request.maySession && (
+              <>
+                {' '}
+                “Fetch from this site for this chat” fetches any later page of{' '}
+                <code>{request.host}</code> without showing it to you, until the chat ends or the
+                model reads anything private, and keeps nothing after the chat.
+              </>
+            )}
           </p>
         </DecisionCard>
       )

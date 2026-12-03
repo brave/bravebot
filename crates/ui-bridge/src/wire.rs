@@ -933,6 +933,8 @@ pub fn fetch_request(id: u64, request: &FetchRequest) -> Value {
         "url": request.url,
         "host": request.host,
         "redirectedFrom": request.redirected_from,
+        // Whether the card may offer to keep the host for the session (FETCH-3).
+        "maySession": request.may_keep_host,
         "ambient": request
             .ambient_authority()
             .iter()
@@ -1001,6 +1003,20 @@ pub fn call_decision(
         }
         Decision::Approve => noted(CallDecision::approve(), note_value, CallDecision::with_note),
         Decision::Reject => noted(CallDecision::reject(), note_value, CallDecision::with_note),
+    }
+}
+
+/// A fetch answer: a yes, a no, and a yes that keeps the host for the session where `remember` is
+/// the boolean `true` (FETCH-3). Anything else in `remember` keeps nothing.
+pub fn fetch_decision(
+    decision_value: &Value,
+    remember_value: &Value,
+) -> bravebot_agent::confirm::FetchDecision {
+    match decision(decision_value) {
+        Decision::Approve if remember_value.as_bool() == Some(true) => {
+            bravebot_agent::confirm::FetchDecision::for_the_session()
+        }
+        answer => bravebot_agent::confirm::FetchDecision::once(answer),
     }
 }
 

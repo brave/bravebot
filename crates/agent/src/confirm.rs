@@ -1197,6 +1197,12 @@ pub struct FetchRequest {
     /// What the auto mode's classifier said about fetching this URL, or that it was not asked.
     /// Never asked for a redirect hop (AUTO-3).
     pub classified: Classified,
+    /// Whether this question may be answered by keeping its host for the session (FETCH-3).
+    ///
+    /// Set by the caller that keeps the host, which is `fetch_url` alone. A search, a download's
+    /// host and a redirect hop leave it false, so no front end offers an answer nothing keeps.
+    /// Each front end reads this and nothing else to decide whether to offer the answer.
+    pub may_keep_host: bool,
 }
 
 impl FetchRequest {
@@ -1953,6 +1959,33 @@ impl ApplyDecision {
     }
 }
 
+/// What the person decided about a fetch: the answer, and whether they kept the host for the
+/// session (FETCH-3). The host kept is the one the request showed, never one the answer names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FetchDecision {
+    pub decision: Decision,
+    /// Never set with a refusal.
+    pub keep_host: bool,
+}
+
+impl FetchDecision {
+    /// An answer that keeps nothing.
+    pub fn once(decision: Decision) -> Self {
+        Self {
+            decision,
+            keep_host: false,
+        }
+    }
+
+    /// A yes that also keeps the host for the session.
+    pub fn for_the_session() -> Self {
+        Self {
+            decision: Decision::Approve,
+            keep_host: true,
+        }
+    }
+}
+
 /// What the person decided about a call to a server's tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallDecision {
@@ -2559,6 +2592,15 @@ pub trait Confirmer {
     /// both; a host will send whatever it likes on every later request, so approving one is
     /// consent to talk to it and never a claim about what it returns.
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision;
+
+    /// [`Confirmer::confirm_fetch`], where the person may also keep the host for the session
+    /// (FETCH-3). Asked only for a URL the planner proposed, never for a redirect hop.
+    ///
+    /// A confirmer that offers no such answer, which is every one but the terminal and the desktop
+    /// window, answers through [`Confirmer::confirm_fetch`] and keeps nothing.
+    fn confirm_fetch_for_the_session(&mut self, request: &FetchRequest) -> FetchDecision {
+        FetchDecision::once(self.confirm_fetch(request))
+    }
 
     /// Ask whether to start a language server. Implementations must default to refusal when they
     /// cannot ask.
@@ -3797,6 +3839,10 @@ impl<C: Confirmer + ?Sized> Confirmer for Timed<'_, C> {
 
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
         self.timing(|inner| inner.confirm_fetch(request))
+    }
+
+    fn confirm_fetch_for_the_session(&mut self, request: &FetchRequest) -> FetchDecision {
+        self.timing(|inner| inner.confirm_fetch_for_the_session(request))
     }
 
     fn confirm_vouch(&mut self, request: &VouchRequest) -> Decision {

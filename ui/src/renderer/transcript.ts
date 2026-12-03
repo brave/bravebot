@@ -168,7 +168,7 @@ export type Entry = (
    * No `remember`, because there is nothing to remember: an approval covers the one URL it was
    * given for and the next fetch asks again.
    */
-  | { kind: 'fetch'; id: string; request: FetchRequest; decision: 'approve' | 'reject' | null }
+  | { kind: 'fetch'; id: string; request: FetchRequest; decision: 'approve' | 'reject' | null; remember: boolean }
   /**
    * A language server awaiting a decision about whether to start it, or the record of one
    * already made.
@@ -573,7 +573,7 @@ export const askedOutput = (request: OutputRequest): Entry => ({
   decision: null,
 })
 export const askedVet = (request: VetRequest): Entry => ({ kind: 'vet', id: nextId(), request, decision: null })
-export const askedFetch = (request: FetchRequest): Entry => ({ kind: 'fetch', id: nextId(), request, decision: null })
+export const askedFetch = (request: FetchRequest): Entry => ({ kind: 'fetch', id: nextId(), request, decision: null, remember: false })
 export const askedServer = (request: ServerRequest): Entry => ({ kind: 'server', id: nextId(), request, decision: null })
 export const askedManifest = (request: ManifestRequest, unheld: string[] = [], dropped: DroppedOnTask[] = []): Entry =>
   ({ kind: 'manifest', id: nextId(), request, decision: null, unheld, ...(dropped.length > 0 ? { dropped } : {}) })
@@ -813,7 +813,7 @@ export function decide(
     isAsking(entry) && unanswered(entry) && entry.kind === kind && entry.request.request === request
       ? entry.kind === 'run' || entry.kind === 'mcp-call'
         ? { ...entry, decision, remember: standing, ...noted }
-        : entry.kind === 'mcp-server'
+        : entry.kind === 'mcp-server' || entry.kind === 'fetch'
           ? { ...entry, decision, remember: standing }
           : entry.kind === 'confirm'
             ? { ...entry, decision, ...noted }

@@ -3220,6 +3220,11 @@ fetch-explained =
     processor or write it to a file, and cannot read it or be told what it says.
 fetch-yes = fetch it
 fetch-no = don't
+# The key at a fetch question that also keeps its host for the rest of the session.
+fetch-session-key = all of this site this session
+# Above the keys, what that key does besides this fetch.
+fetch-session-explained = s: fetch this, and anything else from { $host }, without asking for the rest of this session
+fetch-session-unseen = later pages are fetched without being shown, and it asks again once the model has read anything private
 
 
 ## Starting a language server
@@ -4525,6 +4530,8 @@ session-directory-withdrawn = closed { $directory }, and no longer trusting it; 
 session-directory-not-closed = could not close { $directory }: { $problem }
 session-cd-needs-a-path = /cd needs a directory, as in /cd ~/projects/other
 session-directory-changed = now working in { $directory }, and trusting it for this session
+# Said when the person kept a host for fetching for the rest of the session.
+session-fetch-host-kept = fetching from { $host } without asking for the rest of this session, until the model reads anything private
 # The mode the person was in, taken away by a settings layer of the directory they moved into.
 session-bypass-made-unreachable = permissions.bypassUnreachable is set here, so bypassing is off and the session is asking again
 # Said when /sandbox moved away from off while the session was accepting runs, which answers only
