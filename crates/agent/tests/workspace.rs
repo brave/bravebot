@@ -4369,7 +4369,7 @@ fn a_long_match_line_is_truncated_without_panicking() {
 #[test]
 fn a_paged_read_is_capped_and_says_where_to_continue() {
     let scratch = Scratch::new("read-page");
-    let body: String = (1..=1_200).map(|n| format!("line {n}\n")).collect();
+    let body: String = (1..=4_112).map(|n| format!("line {n}\n")).collect();
     std::fs::write(scratch.path.join("big.txt"), body).unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
@@ -4389,10 +4389,10 @@ fn a_paged_read_is_capped_and_says_where_to_continue() {
     let proof = policy.authorise_content_release("test", "contents");
     let page = page.declassify(&proof);
 
-    assert_eq!(page.lines.len(), 500, "the page cap was not applied");
+    assert_eq!(page.lines.len(), 2_000, "the page cap was not applied");
     assert_eq!(page.first_line, 1);
-    assert_eq!(page.total_lines, 1_200);
-    assert_eq!(page.next_line(), Some(501), "no way to reach the rest");
+    assert_eq!(page.total_lines, 4_112);
+    assert_eq!(page.next_line(), Some(2_001), "no way to reach the rest");
 }
 
 /// The offset a page reports must be the one that actually returns the next lines, or
@@ -4716,7 +4716,7 @@ fn the_cap_keeps_two_thousand_characters_of_a_multi_byte_line() {
     );
 }
 
-/// The line cap and the line limit leave a page of long lines at a million characters, which is one
+/// The line cap and the line limit leave a page of long lines at four million characters, which is one
 /// read filling the context and being paid for again on every later round. The page also ends at
 /// a size, on a whole line, with the offset that continues from there.
 #[test]
