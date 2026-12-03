@@ -59,13 +59,13 @@ transcript, and the box stays beneath the list.
 
 **Why.** The line being composed is the one thing a person must always be able to see.
 
-`verified-by: bravebot_tui::render::the_input_box_grows_with_the_text`
-`verified-by: bravebot_tui::render::the_input_box_stops_growing_at_the_cap`
-`verified-by: bravebot_tui::render::the_input_box_holds_ten_rows_of_text_and_no_more`
-`verified-by: bravebot_tui::render::a_very_long_input_scrolls_to_the_cursor`
-`verified-by: bravebot_tui::render::the_box_grows_mid_turn_too`
-`verified-by: bravebot_tui::render::a_long_list_leaves_room_for_the_box_and_the_transcript`
-`verified-by: bravebot_tui::render::the_box_stays_beneath_the_list`
+`verified-by: bravebot_tui::render::tests::the_input_box_grows_with_the_text`
+`verified-by: bravebot_tui::render::tests::the_input_box_stops_growing_at_the_cap`
+`verified-by: bravebot_tui::render::tests::the_input_box_holds_ten_rows_of_text_and_no_more`
+`verified-by: bravebot_tui::render::tests::a_very_long_input_scrolls_to_the_cursor`
+`verified-by: bravebot_tui::render::tests::the_box_grows_mid_turn_too`
+`verified-by: bravebot_tui::render::tests::a_long_list_leaves_room_for_the_box_and_the_transcript`
+`verified-by: bravebot_tui::render::tests::the_box_stays_beneath_the_list`
 
 
 <a id="INPUT-2"></a>
@@ -107,13 +107,13 @@ sent nothing. What lingered was the row, which is the only place a person can se
 the marker out worked: left drawn, it says a file is going that is not.
 
 `verified-by: bravebot_tui::drop::deleting_the_marker_takes_the_attachment_off`
-`verified-by: bravebot_tui::state::deleting_a_marker_takes_the_picture_back`
-`verified-by: bravebot_tui::state::deleting_the_marker_takes_the_paste_back`
+`verified-by: bravebot_tui::state::tests::deleting_a_marker_takes_the_picture_back`
+`verified-by: bravebot_tui::state::tests::deleting_the_marker_takes_the_paste_back`
 `verified-by: bravebot_tui::drop::several_files_dropped_together_each_get_a_marker`
 `verified-by: bravebot_tui::drop::sending_a_line_clears_what_was_attached_to_it`
-`verified-by: bravebot_tui::render::an_attached_file_is_named_under_the_box`
-`verified-by: bravebot_tui::render::deleting_the_marker_takes_the_row_out_from_under_the_box`
-`verified-by: bravebot_tui::state::undo_brings_back_a_deleted_marker_with_its_attachment`
+`verified-by: bravebot_tui::render::tests::an_attached_file_is_named_under_the_box`
+`verified-by: bravebot_tui::render::tests::deleting_the_marker_takes_the_row_out_from_under_the_box`
+`verified-by: bravebot_tui::state::tests::undo_brings_back_a_deleted_marker_with_its_attachment`
 
 
 <a id="INPUT-4"></a>
@@ -288,7 +288,7 @@ the exit. One way out, and it is the one people already reach for.
 `verified-by: bravebot_tui::app::tests::input_keys::ctrl_c_leaves_once_there_is_nothing_left_to_stop`
 `verified-by: bravebot_tui::app::tests::input_keys::a_taken_line_is_not_claimed_where_the_box_was_empty`
 `verified-by: bravebot_tui::app::tests::input_keys::the_way_out_stops_being_offered_at_the_next_press`
-`verified-by: bravebot_tui::render::the_way_out_is_offered_where_the_line_went`
+`verified-by: bravebot_tui::render::tests::the_way_out_is_offered_where_the_line_went`
 `verified-by: bravebot_tui::app::tests::input_keys::escape_only_stops_and_ctrl_c_is_read_against_what_is_happening`
 `verified-by: bravebot_tui::app::tests::input_keys::a_stop_key_stops_a_summary_or_an_aside_and_never_leaves`
 `verified-by: bravebot_tui::app::tests::input_keys::a_stopped_summary_question_or_brief_says_so_and_is_not_reported_as_a_failure`
@@ -308,7 +308,7 @@ the exit. One way out, and it is the one people already reach for.
 `verified-by: bravebot_aichat::client::a_stop_does_not_wait_for_the_model_to_start_writing`
 `verified-by: bravebot_aichat::client::a_stop_does_not_wait_for_a_responses_model_to_start_writing`
 `verified-by: bravebot_aichat::client::a_stop_does_not_wait_for_an_endpoint_that_has_not_answered`
-`verified-by: bravebot_tui::state::cancelling_before_anything_happens_still_un_sends_the_prompt`
+`verified-by: bravebot_tui::state::tests::cancelling_before_anything_happens_still_un_sends_the_prompt`
 `verified-by: bravebot_tui::undo_tests::a_prompt_stopped_before_any_reply_is_sent_once_when_it_is_sent_again`
 `verified-by: bravebot_tui::undo_tests::a_stopped_prompt_that_stays_sent_stays_in_the_conversation`
 `verified-by: bravebot_tui::undo_tests::a_prompt_stopped_after_a_round_of_tool_calls_keeps_the_round_in_the_conversation`
@@ -323,17 +323,17 @@ the exit. One way out, and it is the one people already reach for.
 `verified-by: bravebot_tui::sessions::cancelled_attachments_return_to_the_editor_and_the_next_request`
 `verified-by: bravebot_tui::sessions::cancelled_attachments_preserve_a_stashed_draft`
 `verified-by: bravebot_tui::sessions::cancellation_keeps_attachment_ownership_when_the_prompt_stays_sent`
-`verified-by: bravebot_tui::state::a_turn_stopped_over_a_typed_line_keeps_the_line_and_the_prompt`
+`verified-by: bravebot_tui::state::tests::a_turn_stopped_over_a_typed_line_keeps_the_line_and_the_prompt`
 `verified-by: bravebot_tui::app::tests::input_keys::a_key_that_would_stop_a_turn_is_answered_during_a_summary`
 `verified-by: bravebot_tui::app::tests::input_keys::escape_stops_the_turn_without_ending_the_session`
 `verified-by: bravebot_tui::app::tests::input_keys::ctrl_g_asks_for_the_editor`
 `verified-by: bravebot_tui::app::tests::input_keys::a_question_queued_behind_a_stop_is_declined_and_never_drawn`
 `verified-by: bravebot_tui::app::tests::input_keys::a_question_is_drawn_while_nothing_has_been_stopped`
 `verified-by: bravebot_tui::app::tests::input_keys::a_withdrawn_question_is_declined_in_the_shape_of_its_own_kind`
-`verified-by: bravebot_tui::render::a_turn_asked_to_stop_says_so_until_it_ends`
-`verified-by: bravebot_tui::state::the_stopping_mark_ends_with_the_turn`
-`verified-by: bravebot_tui::state::a_stopping_turn_says_how_many_delegates_it_waits_on`
-`verified-by: bravebot_tui::render::a_stopping_turn_draws_the_delegates_it_waits_on`
+`verified-by: bravebot_tui::render::tests::a_turn_asked_to_stop_says_so_until_it_ends`
+`verified-by: bravebot_tui::state::tests::the_stopping_mark_ends_with_the_turn`
+`verified-by: bravebot_tui::state::tests::a_stopping_turn_says_how_many_delegates_it_waits_on`
+`verified-by: bravebot_tui::render::tests::a_stopping_turn_draws_the_delegates_it_waits_on`
 
 
 <a id="INPUT-5"></a>
@@ -351,8 +351,8 @@ Up, then Escape, then Enter. From vi's INSERT mode that Escape is two presses (I
 
 `verified-by: bravebot_tui::app::tests::pasting::which_key_carries_a_picture_is_said_once_per_session`
 `verified-by: bravebot_tui::app::tests::pasting::a_paste_clears_the_hint_that_prompted_it`
-`verified-by: bravebot_tui::state::the_offer_is_not_made_where_ctrl_enter_cannot_arrive`
-`verified-by: bravebot_tui::render::the_offer_to_send_now_is_not_drawn_where_the_key_cannot_arrive`
+`verified-by: bravebot_tui::state::tests::the_offer_is_not_made_where_ctrl_enter_cannot_arrive`
+`verified-by: bravebot_tui::render::tests::the_offer_to_send_now_is_not_drawn_where_the_key_cannot_arrive`
 
 
 <a id="INPUT-6"></a>
@@ -368,12 +368,12 @@ deleted a character at a time, as everything they typed is.
 character off the end leaves text that still reads as an attachment standing over something no
 longer attached, and the only way to find that out is to keep pressing.
 
-`verified-by: bravebot_tui::state::one_backspace_takes_the_whole_marker`
-`verified-by: bravebot_tui::state::backspace_on_a_covered_marker_takes_the_marker`
-`verified-by: bravebot_tui::state::backspace_on_a_marker_at_the_start_of_the_line_takes_the_marker`
-`verified-by: bravebot_tui::state::one_backspace_takes_the_whole_folded_paste`
-`verified-by: bravebot_tui::state::delete_forward_takes_the_whole_marker`
-`verified-by: bravebot_tui::state::text_that_merely_looks_like_a_marker_is_deleted_one_character_at_a_time`
+`verified-by: bravebot_tui::state::tests::one_backspace_takes_the_whole_marker`
+`verified-by: bravebot_tui::state::tests::backspace_on_a_covered_marker_takes_the_marker`
+`verified-by: bravebot_tui::state::tests::backspace_on_a_marker_at_the_start_of_the_line_takes_the_marker`
+`verified-by: bravebot_tui::state::tests::one_backspace_takes_the_whole_folded_paste`
+`verified-by: bravebot_tui::state::tests::delete_forward_takes_the_whole_marker`
+`verified-by: bravebot_tui::state::tests::text_that_merely_looks_like_a_marker_is_deleted_one_character_at_a_time`
 `verified-by: bravebot_tui::drop::one_backspace_takes_the_whole_marker`
 
 
@@ -388,10 +388,10 @@ falls inside a marker the caret comes to rest on the marker instead.
 they type next lands there. Counting out the characters a marker happens to be spelled with is a
 dozen presses to cross what reads as a single word.
 
-`verified-by: bravebot_tui::state::the_caret_steps_over_a_marker_whole`
-`verified-by: bravebot_tui::state::the_caret_cannot_come_to_rest_inside_a_marker`
-`verified-by: bravebot_tui::state::the_caret_cannot_come_to_rest_inside_a_marker_on_another_line`
-`verified-by: bravebot_tui::state::typing_after_a_move_between_lines_leaves_the_picture_attached`
+`verified-by: bravebot_tui::state::tests::the_caret_steps_over_a_marker_whole`
+`verified-by: bravebot_tui::state::tests::the_caret_cannot_come_to_rest_inside_a_marker`
+`verified-by: bravebot_tui::state::tests::the_caret_cannot_come_to_rest_inside_a_marker_on_another_line`
+`verified-by: bravebot_tui::state::tests::typing_after_a_move_between_lines_leaves_the_picture_attached`
 
 
 <a id="INPUT-8"></a>
@@ -402,8 +402,8 @@ Every cell of the marker is covered, including the part of one the box wrapped o
 **Why.** The caret says what the next press acts on. A block over the opening bracket alone says
 the next press takes a bracket, which is the thing that no longer happens.
 
-`verified-by: bravebot_tui::render::the_caret_covers_a_whole_marker`
-`verified-by: bravebot_tui::render::a_marker_the_wrap_split_is_covered_on_both_rows`
+`verified-by: bravebot_tui::render::tests::the_caret_covers_a_whole_marker`
+`verified-by: bravebot_tui::render::tests::a_marker_the_wrap_split_is_covered_on_both_rows`
 
 <a id="INPUT-9"></a>
 ### INPUT-9: the box behaves the same whether or not a turn is running
@@ -460,10 +460,10 @@ attached to no press.
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::enter_completes_a_half_typed_command_instead_of_queueing_it_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::input_turn::the_arrows_choose_the_row_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::input_turn::the_trail_can_be_asked_for_while_a_turn_runs`
-`verified-by: bravebot_tui::render::a_question_mark_lists_every_shortcut_while_a_turn_runs`
+`verified-by: bravebot_tui::render::tests::a_question_mark_lists_every_shortcut_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::input_turn::up_recalls_a_previous_prompt_while_a_turn_is_running`
-`verified-by: bravebot_tui::state::recall_works_while_a_turn_is_running`
-`verified-by: bravebot_tui::state::a_recalled_prompt_still_cannot_be_sent_while_a_turn_is_running`
+`verified-by: bravebot_tui::state::tests::recall_works_while_a_turn_is_running`
+`verified-by: bravebot_tui::state::tests::a_recalled_prompt_still_cannot_be_sent_while_a_turn_is_running`
 `verified-by: bravebot_tui::app::tests::remainder::a_long_paste_folds_while_a_turn_is_running`
 `verified-by: bravebot_tui::app::tests::input_turn::a_file_dropped_while_a_turn_is_running_is_attached`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::ctrl_j_is_not_swallowed_while_a_turn_runs`
@@ -697,42 +697,42 @@ while the first is in flight, and the queue is what makes that refusal visible i
 `verified-by: bravebot_tui::app::tests::input_turn::a_prompt_that_outlived_the_turn_is_sent_once`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::a_prompt_queued_behind_a_command_is_sent_once_the_command_has_run`
 `verified-by: bravebot_tui::app::tests::input_turn::what_is_still_waiting_stays_in_step_with_what_is_drawn`
-`verified-by: bravebot_tui::render::a_queue_too_long_for_the_rows_beneath_the_box_says_how_many_more_wait`
-`verified-by: bravebot_tui::render::a_long_queue_leaves_the_transcript_its_rows`
-`verified-by: bravebot_tui::render::the_count_of_prompts_left_out_is_the_prompts_not_drawn_at_every_size`
-`verified-by: bravebot_tui::render::the_offer_to_send_now_moves_to_the_row_counting_the_prompts_left_out`
-`verified-by: bravebot_tui::render::the_count_row_and_the_offer_to_send_now_are_drawn_whole_or_not_at_all`
-`verified-by: bravebot_tui::render::a_list_offered_beneath_a_cut_queue_is_picked_on_the_row_that_draws_it`
+`verified-by: bravebot_tui::render::tests::a_queue_too_long_for_the_rows_beneath_the_box_says_how_many_more_wait`
+`verified-by: bravebot_tui::render::tests::a_long_queue_leaves_the_transcript_its_rows`
+`verified-by: bravebot_tui::render::tests::the_count_of_prompts_left_out_is_the_prompts_not_drawn_at_every_size`
+`verified-by: bravebot_tui::render::tests::the_offer_to_send_now_moves_to_the_row_counting_the_prompts_left_out`
+`verified-by: bravebot_tui::render::tests::the_count_row_and_the_offer_to_send_now_are_drawn_whole_or_not_at_all`
+`verified-by: bravebot_tui::render::tests::a_list_offered_beneath_a_cut_queue_is_picked_on_the_row_that_draws_it`
 `verified-by: bravebot_agent::turn::a_prompt_typed_mid_turn_reaches_the_planner_on_the_next_round`
 `verified-by: bravebot_agent::turn::a_prompt_typed_mid_turn_is_recorded_as_the_users_own_input`
 `verified-by: bravebot_agent::turn::a_prompt_typed_while_a_delegate_runs_still_reaches_the_turn_that_spawned_it`
 `verified-by: bravebot_agent::turn::a_line_typed_while_the_delegates_work_reaches_the_planner_before_any_of_them_ends`
-`verified-by: bravebot_tui::state::a_prompt_sent_while_a_turn_runs_waits_for_it`
-`verified-by: bravebot_tui::state::a_picture_pasted_into_a_line_sent_mid_turn_reaches_the_planner_as_a_sentence`
-`verified-by: bravebot_tui::state::a_folded_paste_in_a_line_sent_mid_turn_reaches_the_planner_as_its_words`
-`verified-by: bravebot_tui::state::a_waiting_prompt_goes_when_the_turn_ends`
-`verified-by: bravebot_tui::state::waiting_prompts_go_in_the_order_they_were_typed`
-`verified-by: bravebot_tui::state::stopping_a_turn_keeps_what_was_waiting_behind_it`
-`verified-by: bravebot_tui::state::a_stopped_prompt_stays_sent_where_others_are_waiting`
-`verified-by: bravebot_tui::state::a_stopped_prompt_comes_back_where_nothing_is_waiting`
-`verified-by: bravebot_tui::state::a_stopped_turn_that_took_an_interjection_leaves_both_prompts_where_they_are`
+`verified-by: bravebot_tui::state::tests::a_prompt_sent_while_a_turn_runs_waits_for_it`
+`verified-by: bravebot_tui::state::tests::a_picture_pasted_into_a_line_sent_mid_turn_reaches_the_planner_as_a_sentence`
+`verified-by: bravebot_tui::state::tests::a_folded_paste_in_a_line_sent_mid_turn_reaches_the_planner_as_its_words`
+`verified-by: bravebot_tui::state::tests::a_waiting_prompt_goes_when_the_turn_ends`
+`verified-by: bravebot_tui::state::tests::waiting_prompts_go_in_the_order_they_were_typed`
+`verified-by: bravebot_tui::state::tests::stopping_a_turn_keeps_what_was_waiting_behind_it`
+`verified-by: bravebot_tui::state::tests::a_stopped_prompt_stays_sent_where_others_are_waiting`
+`verified-by: bravebot_tui::state::tests::a_stopped_prompt_comes_back_where_nothing_is_waiting`
+`verified-by: bravebot_tui::state::tests::a_stopped_turn_that_took_an_interjection_leaves_both_prompts_where_they_are`
 `verified-by: bravebot_tui::sessions::accepted_corrections_survive_cancellation_storage_export_and_the_next_turn`
 `verified-by: bravebot_tui::app::tests::input_turn::stopping_a_turn_that_took_a_prompt_mid_turn_hands_nothing_back`
-`verified-by: bravebot_tui::state::a_waiting_prompt_is_in_the_history_already`
-`verified-by: bravebot_tui::state::there_is_nothing_to_queue_when_the_line_is_blank_or_nothing_is_running`
-`verified-by: bravebot_tui::render::a_waiting_prompt_is_shown_as_waiting`
-`verified-by: bravebot_tui::render::a_prompt_stops_waiting_once_its_turn_begins`
-`verified-by: bravebot_tui::render::a_prompt_stops_waiting_once_the_running_turn_takes_it`
-`verified-by: bravebot_tui::render::a_prompt_waiting_on_a_running_turn_is_said_to_go_into_it`
-`verified-by: bravebot_tui::render::a_prompt_waiting_on_a_job_output_wait_is_said_to_go_into_the_turn`
-`verified-by: bravebot_tui::render::a_prompt_waiting_on_an_aside_is_said_to_go_as_its_own_turn`
-`verified-by: bravebot_tui::render::a_prompt_waiting_on_a_turn_being_stopped_is_said_to_go_as_its_own_turn`
-`verified-by: bravebot_tui::render::a_prompt_waiting_on_the_turn_after_a_stop_is_said_to_go_into_it`
-`verified-by: bravebot_tui::render::each_waiting_line_says_where_it_is_going`
-`verified-by: bravebot_tui::render::where_it_is_going_is_dropped_whole_where_it_does_not_fit`
-`verified-by: bravebot_tui::render::the_prompts_behind_the_one_that_starts_a_turn_are_said_to_go_into_it`
-`verified-by: bravebot_tui::render::the_offer_to_send_now_fits_beside_where_the_last_line_goes`
-`verified-by: bravebot_tui::render::the_offer_to_send_now_is_kept_over_where_the_last_line_goes`
+`verified-by: bravebot_tui::state::tests::a_waiting_prompt_is_in_the_history_already`
+`verified-by: bravebot_tui::state::tests::there_is_nothing_to_queue_when_the_line_is_blank_or_nothing_is_running`
+`verified-by: bravebot_tui::render::tests::a_waiting_prompt_is_shown_as_waiting`
+`verified-by: bravebot_tui::render::tests::a_prompt_stops_waiting_once_its_turn_begins`
+`verified-by: bravebot_tui::render::tests::a_prompt_stops_waiting_once_the_running_turn_takes_it`
+`verified-by: bravebot_tui::render::tests::a_prompt_waiting_on_a_running_turn_is_said_to_go_into_it`
+`verified-by: bravebot_tui::render::tests::a_prompt_waiting_on_a_job_output_wait_is_said_to_go_into_the_turn`
+`verified-by: bravebot_tui::render::tests::a_prompt_waiting_on_an_aside_is_said_to_go_as_its_own_turn`
+`verified-by: bravebot_tui::render::tests::a_prompt_waiting_on_a_turn_being_stopped_is_said_to_go_as_its_own_turn`
+`verified-by: bravebot_tui::render::tests::a_prompt_waiting_on_the_turn_after_a_stop_is_said_to_go_into_it`
+`verified-by: bravebot_tui::render::tests::each_waiting_line_says_where_it_is_going`
+`verified-by: bravebot_tui::render::tests::where_it_is_going_is_dropped_whole_where_it_does_not_fit`
+`verified-by: bravebot_tui::render::tests::the_prompts_behind_the_one_that_starts_a_turn_are_said_to_go_into_it`
+`verified-by: bravebot_tui::render::tests::the_offer_to_send_now_fits_beside_where_the_last_line_goes`
+`verified-by: bravebot_tui::render::tests::the_offer_to_send_now_is_kept_over_where_the_last_line_goes`
 `verified-by: bravebot_tui::app::tests::input_turn::a_stop_is_recorded_at_the_press_that_asks_for_it`
 `verified-by: bravebot_agent::turn::a_prompt_typed_before_a_stop_is_left_for_the_next_turn`
 `verified-by: bravebot_agent::interjections::lines_are_taken_in_the_order_they_were_pushed`
@@ -745,7 +745,7 @@ while the first is in flight, and the queue is what makes that refusal visible i
 `verified-by: bravebot_agent::interjections::a_line_pushed_behind_a_held_line_is_held`
 `verified-by: bravebot_agent::interjections::forget_last_drops_a_held_line_before_a_readable_one`
 `verified-by: bravebot_agent::interjections::beginning_a_turn_removes_the_oldest_lines_and_keeps_the_rest_in_order`
-`verified-by: bravebot_tui::state::prompts_held_back_from_the_turn_are_counted_by_the_shared_buffer`
+`verified-by: bravebot_tui::state::tests::prompts_held_back_from_the_turn_are_counted_by_the_shared_buffer`
 `verified-by: bravebot_agent::cutting::a_line_typed_while_the_model_is_thinking_is_in_the_next_request_at_once`
 `verified-by: bravebot_agent::cutting::a_line_typed_while_a_call_is_being_written_is_in_the_next_request_at_once`
 `verified-by: bravebot_agent::cutting::a_line_typed_while_a_failed_request_waits_to_be_sent_again_goes_out_at_once`
@@ -800,10 +800,10 @@ build can take minutes, up to [RUN-11](tools/run.md#RUN-11)'s limit. The person 
 the turn and lose the line, or know to press ctrl-b. A prompt typed during that wait is meant for
 the turn now.
 
-`verified-by: bravebot_tui::state::a_waiting_prompt_moves_a_command_that_has_run_long_enough`
-`verified-by: bravebot_tui::state::a_waiting_prompt_leaves_a_command_that_only_just_started`
-`verified-by: bravebot_tui::state::only_a_waiting_prompt_moves_the_command`
-`verified-by: bravebot_tui::state::a_turn_being_stopped_moves_nothing`
+`verified-by: bravebot_tui::state::tests::a_waiting_prompt_moves_a_command_that_has_run_long_enough`
+`verified-by: bravebot_tui::state::tests::a_waiting_prompt_leaves_a_command_that_only_just_started`
+`verified-by: bravebot_tui::state::tests::only_a_waiting_prompt_moves_the_command`
+`verified-by: bravebot_tui::state::tests::a_turn_being_stopped_moves_nothing`
 
 <a id="INPUT-11"></a>
 ### INPUT-11: what is attached is drawn nearest the box, above what is waiting
@@ -816,10 +816,10 @@ already gone. Drawn the other way round, a file staged during a turn sat underne
 was no part of, which reads as though it went with one of them, and the row for the file the
 person had just dropped moved further from the box with every prompt they queued.
 
-`verified-by: bravebot_tui::render::what_is_attached_is_drawn_above_what_is_waiting`
-`verified-by: bravebot_tui::render::what_is_waiting_is_drawn_above_what_the_half_typed_line_could_become`
-`verified-by: bravebot_tui::render::an_attached_file_is_named_under_the_box`
-`verified-by: bravebot_tui::render::a_waiting_prompt_is_shown_as_waiting`
+`verified-by: bravebot_tui::render::tests::what_is_attached_is_drawn_above_what_is_waiting`
+`verified-by: bravebot_tui::render::tests::what_is_waiting_is_drawn_above_what_the_half_typed_line_could_become`
+`verified-by: bravebot_tui::render::tests::an_attached_file_is_named_under_the_box`
+`verified-by: bravebot_tui::render::tests::a_waiting_prompt_is_shown_as_waiting`
 
 <a id="INPUT-12"></a>
 ### INPUT-12: an empty box says what it is for
@@ -833,12 +833,12 @@ character, colour and hint line all say so.
 **Why.** An empty box says nothing about what it takes, and the one thing somebody opening this
 for the first time needs to know is that they may simply ask.
 
-`verified-by: bravebot_tui::render::an_empty_box_says_what_it_is_for`
-`verified-by: bravebot_tui::render::the_invitation_stands_where_the_first_character_will`
-`verified-by: bravebot_tui::render::the_caret_sits_on_the_first_character_of_the_invitation`
-`verified-by: bravebot_tui::render::the_invitation_goes_the_moment_anything_is_typed`
-`verified-by: bravebot_tui::render::the_invitation_comes_back_when_the_line_does_not`
-`verified-by: bravebot_tui::render::the_invitation_is_not_offered_where_the_line_is_a_command`
+`verified-by: bravebot_tui::render::tests::an_empty_box_says_what_it_is_for`
+`verified-by: bravebot_tui::render::tests::the_invitation_stands_where_the_first_character_will`
+`verified-by: bravebot_tui::render::tests::the_caret_sits_on_the_first_character_of_the_invitation`
+`verified-by: bravebot_tui::render::tests::the_invitation_goes_the_moment_anything_is_typed`
+`verified-by: bravebot_tui::render::tests::the_invitation_comes_back_when_the_line_does_not`
+`verified-by: bravebot_tui::render::tests::the_invitation_is_not_offered_where_the_line_is_a_command`
 
 <a id="INPUT-13"></a>
 ### INPUT-13: `?` on an empty line lists every key, and the hint line says only that
@@ -922,38 +922,38 @@ prevent, and a mode read off `/status` after the write is a mode read too late.
 `verified-by: bravebot_tui::app::tests::input_history_and_box::a_question_mark_in_shell_mode_is_a_glob`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::typing_takes_the_list_down`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::escape_takes_the_list_down`
-`verified-by: bravebot_tui::state::a_line_that_arrives_under_the_list_takes_the_list_down`
+`verified-by: bravebot_tui::state::tests::a_line_that_arrives_under_the_list_takes_the_list_down`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::escape_takes_the_list_down_in_vis_editing_style`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::a_paste_or_a_newline_takes_the_list_down`
-`verified-by: bravebot_tui::render::the_shell_hint_line_drops_whole_parts_rather_than_cutting_one`
-`verified-by: bravebot_tui::render::a_question_mark_lists_every_shortcut`
-`verified-by: bravebot_tui::render::the_list_names_the_chord_that_opens_the_scroller`
-`verified-by: bravebot_tui::render::the_shortcuts_are_not_something_to_complete`
-`verified-by: bravebot_tui::render::the_shortcuts_use_fewer_rows_where_the_width_allows`
-`verified-by: bravebot_tui::render::no_shortcut_row_runs_past_the_edge`
-`verified-by: bravebot_tui::render::the_hint_line_says_how_to_find_the_bindings`
-`verified-by: bravebot_tui::render::the_hint_line_does_not_report_the_confinement`
-`verified-by: bravebot_tui::render::the_hint_line_names_the_delegate_key_once_one_has_run`
-`verified-by: bravebot_tui::render::the_hint_names_the_trail_key_only_once_there_is_a_trail`
-`verified-by: bravebot_tui::render::the_hint_line_offers_the_move_only_while_a_command_can_be_moved`
-`verified-by: bravebot_tui::render::the_hint_line_fits_a_narrow_terminal_whole`
-`verified-by: bravebot_tui::render::the_hint_and_the_list_name_the_same_key`
-`verified-by: bravebot_tui::render::the_hint_line_names_a_mode_that_is_not_asking`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_about_the_ordinary_mode`
-`verified-by: bravebot_tui::render::the_hint_line_says_a_loop_is_live`
-`verified-by: bravebot_tui::render::the_hint_line_says_a_loop_is_live_in_shell_mode_too`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_about_a_loop_in_a_session_with_none`
-`verified-by: bravebot_tui::render::a_narrow_terminal_gives_up_the_bindings_rather_than_the_mode`
-`verified-by: bravebot_tui::render::a_narrow_terminal_gives_up_a_reading_before_the_loop_and_the_loop_before_the_mode`
-`verified-by: bravebot_tui::render::the_hint_line_counts_the_jobs_running`
-`verified-by: bravebot_tui::render::the_hint_line_counts_the_jobs_running_in_shell_mode_too`
-`verified-by: bravebot_tui::render::a_narrow_terminal_gives_up_a_reading_before_the_jobs_and_the_jobs_before_the_loop`
-`verified-by: bravebot_tui::render::what_does_not_fit_is_dropped_whole_rather_than_cut_mid_word`
-`verified-by: bravebot_tui::render::a_reading_with_no_figure_in_it_is_given_up_before_a_binding`
-`verified-by: bravebot_tui::render::a_note_at_the_right_takes_its_room_from_the_parts_rather_than_over_them`
+`verified-by: bravebot_tui::render::tests::the_shell_hint_line_drops_whole_parts_rather_than_cutting_one`
+`verified-by: bravebot_tui::render::tests::a_question_mark_lists_every_shortcut`
+`verified-by: bravebot_tui::render::tests::the_list_names_the_chord_that_opens_the_scroller`
+`verified-by: bravebot_tui::render::tests::the_shortcuts_are_not_something_to_complete`
+`verified-by: bravebot_tui::render::tests::the_shortcuts_use_fewer_rows_where_the_width_allows`
+`verified-by: bravebot_tui::render::tests::no_shortcut_row_runs_past_the_edge`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_how_to_find_the_bindings`
+`verified-by: bravebot_tui::render::tests::the_hint_line_does_not_report_the_confinement`
+`verified-by: bravebot_tui::render::tests::the_hint_line_names_the_delegate_key_once_one_has_run`
+`verified-by: bravebot_tui::render::tests::the_hint_names_the_trail_key_only_once_there_is_a_trail`
+`verified-by: bravebot_tui::render::tests::the_hint_line_offers_the_move_only_while_a_command_can_be_moved`
+`verified-by: bravebot_tui::render::tests::the_hint_line_fits_a_narrow_terminal_whole`
+`verified-by: bravebot_tui::render::tests::the_hint_and_the_list_name_the_same_key`
+`verified-by: bravebot_tui::render::tests::the_hint_line_names_a_mode_that_is_not_asking`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_about_the_ordinary_mode`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_a_loop_is_live`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_a_loop_is_live_in_shell_mode_too`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_about_a_loop_in_a_session_with_none`
+`verified-by: bravebot_tui::render::tests::a_narrow_terminal_gives_up_the_bindings_rather_than_the_mode`
+`verified-by: bravebot_tui::render::tests::a_narrow_terminal_gives_up_a_reading_before_the_loop_and_the_loop_before_the_mode`
+`verified-by: bravebot_tui::render::tests::the_hint_line_counts_the_jobs_running`
+`verified-by: bravebot_tui::render::tests::the_hint_line_counts_the_jobs_running_in_shell_mode_too`
+`verified-by: bravebot_tui::render::tests::a_narrow_terminal_gives_up_a_reading_before_the_jobs_and_the_jobs_before_the_loop`
+`verified-by: bravebot_tui::render::tests::what_does_not_fit_is_dropped_whole_rather_than_cut_mid_word`
+`verified-by: bravebot_tui::render::tests::a_reading_with_no_figure_in_it_is_given_up_before_a_binding`
+`verified-by: bravebot_tui::render::tests::a_note_at_the_right_takes_its_room_from_the_parts_rather_than_over_them`
 `verified-by: bravebot_tui::shell_mode::the_shortcuts_offer_shell_mode`
-`verified-by: bravebot_tui::render::the_shortcut_list_names_the_suspend_chord`
-`verified-by: bravebot_tui::render::the_shortcut_list_names_the_todos_chord`
+`verified-by: bravebot_tui::render::tests::the_shortcut_list_names_the_suspend_chord`
+`verified-by: bravebot_tui::render::tests::the_shortcut_list_names_the_todos_chord`
 
 <a id="INPUT-14"></a>
 ### INPUT-14: Ctrl-G edits the line in the user's own editor, and only what was saved comes back
@@ -1020,7 +1020,7 @@ as though the person had typed it, so a file a stage could replace would let it 
 
 `verified-by: bravebot_tui::app::tests::input_keys::ctrl_g_asks_for_the_editor`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_editor_key_does_nothing_while_a_turn_runs`
-`verified-by: bravebot_tui::state::a_line_from_the_editor_replaces_what_was_typed`
+`verified-by: bravebot_tui::state::tests::a_line_from_the_editor_replaces_what_was_typed`
 `verified-by: bravebot_tui::editor::the_editor_opens_on_what_was_already_typed`
 `verified-by: bravebot_tui::editor::what_the_editor_saved_becomes_the_line`
 `verified-by: bravebot_tui::editor::quitting_without_saving_leaves_the_line_as_it_was`
@@ -1134,22 +1134,22 @@ person back in the middle of a sentence they have not looked at since.
 
 `verified-by: bravebot_tui::app::tests::input_history_and_box::ctrl_s_puts_the_line_away_and_brings_it_back`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_stash_key_works_while_a_turn_runs`
-`verified-by: bravebot_tui::state::a_stashed_line_comes_back_as_it_was`
-`verified-by: bravebot_tui::state::the_caret_lands_at_the_end_of_a_line_brought_back`
-`verified-by: bravebot_tui::state::stashing_again_replaces_what_was_put_away`
-`verified-by: bravebot_tui::state::a_line_brought_back_cannot_be_brought_back_again`
-`verified-by: bravebot_tui::state::stashing_an_empty_line_with_nothing_put_away_does_nothing`
-`verified-by: bravebot_tui::state::the_mode_is_not_stashed_with_the_line`
-`verified-by: bravebot_tui::state::a_command_comes_back_as_words_and_not_as_a_command`
-`verified-by: bravebot_tui::state::a_line_can_be_stashed_while_a_turn_runs`
-`verified-by: bravebot_tui::state::what_a_stashed_line_named_is_still_named_when_it_comes_back`
+`verified-by: bravebot_tui::state::tests::a_stashed_line_comes_back_as_it_was`
+`verified-by: bravebot_tui::state::tests::the_caret_lands_at_the_end_of_a_line_brought_back`
+`verified-by: bravebot_tui::state::tests::stashing_again_replaces_what_was_put_away`
+`verified-by: bravebot_tui::state::tests::a_line_brought_back_cannot_be_brought_back_again`
+`verified-by: bravebot_tui::state::tests::stashing_an_empty_line_with_nothing_put_away_does_nothing`
+`verified-by: bravebot_tui::state::tests::the_mode_is_not_stashed_with_the_line`
+`verified-by: bravebot_tui::state::tests::a_command_comes_back_as_words_and_not_as_a_command`
+`verified-by: bravebot_tui::state::tests::a_line_can_be_stashed_while_a_turn_runs`
+`verified-by: bravebot_tui::state::tests::what_a_stashed_line_named_is_still_named_when_it_comes_back`
 `verified-by: bravebot_tui::sessions::cancelled_attachments_preserve_a_stashed_draft`
-`verified-by: bravebot_tui::render::a_stashed_line_is_named_under_the_box`
-`verified-by: bravebot_tui::render::the_row_goes_when_the_stashed_line_comes_back`
-`verified-by: bravebot_tui::render::a_stashed_paragraph_is_one_row`
-`verified-by: bravebot_tui::render::what_is_stashed_is_drawn_between_the_attachments_and_the_queue`
-`verified-by: bravebot_tui::render::no_stashed_row_runs_past_the_edge`
-`verified-by: bravebot_tui::render::a_narrow_terminal_keeps_the_words_and_drops_the_reminder`
+`verified-by: bravebot_tui::render::tests::a_stashed_line_is_named_under_the_box`
+`verified-by: bravebot_tui::render::tests::the_row_goes_when_the_stashed_line_comes_back`
+`verified-by: bravebot_tui::render::tests::a_stashed_paragraph_is_one_row`
+`verified-by: bravebot_tui::render::tests::what_is_stashed_is_drawn_between_the_attachments_and_the_queue`
+`verified-by: bravebot_tui::render::tests::no_stashed_row_runs_past_the_edge`
+`verified-by: bravebot_tui::render::tests::a_narrow_terminal_keeps_the_words_and_drops_the_reminder`
 
 <a id="INPUT-18"></a>
 ### INPUT-18: Up takes back what is waiting before it walks the history
@@ -1188,11 +1188,11 @@ flight, which is aimed at something else entirely and costs the answer being wri
 `verified-by: bravebot_tui::app::tests::input_turn::up_reaches_the_queue_only_from_the_top_row_of_a_paragraph`
 `verified-by: bravebot_tui::app::tests::input_turn::taking_the_queue_back_takes_it_out_of_the_turns_reach`
 `verified-by: bravebot_tui::app::tests::input_turn::a_prompt_the_turn_has_taken_cannot_be_taken_back`
-`verified-by: bravebot_tui::state::taking_the_queue_back_puts_every_waiting_prompt_in_the_box`
-`verified-by: bravebot_tui::state::a_half_typed_line_stays_below_what_comes_back`
-`verified-by: bravebot_tui::state::what_a_waiting_prompt_named_is_named_again_when_it_comes_back`
-`verified-by: bravebot_tui::state::there_is_nothing_to_take_back_when_nothing_is_waiting`
-`verified-by: bravebot_tui::render::the_waiting_rows_go_when_the_queue_is_taken_back`
+`verified-by: bravebot_tui::state::tests::taking_the_queue_back_puts_every_waiting_prompt_in_the_box`
+`verified-by: bravebot_tui::state::tests::a_half_typed_line_stays_below_what_comes_back`
+`verified-by: bravebot_tui::state::tests::what_a_waiting_prompt_named_is_named_again_when_it_comes_back`
+`verified-by: bravebot_tui::state::tests::there_is_nothing_to_take_back_when_nothing_is_waiting`
+`verified-by: bravebot_tui::render::tests::the_waiting_rows_go_when_the_queue_is_taken_back`
 
 <a id="INPUT-38"></a>
 ### INPUT-38: Ctrl-Y puts back what the last Ctrl-U, Ctrl-K, Ctrl-W or Alt-D took
@@ -1222,10 +1222,10 @@ and readline from disagreeing about what was last taken.
 `verified-by: bravebot_tui::app::tests::input_history_and_box::ctrl_y_with_nothing_killed_does_nothing`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::alt_d_at_the_end_of_the_line_keeps_nothing`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::a_chord_on_ctrl_y_takes_precedence_over_the_yank`
-`verified-by: bravebot_tui::state::a_killed_marker_yanked_back_names_its_picture_again`
-`verified-by: bravebot_tui::state::vi_put_reads_what_a_kill_took`
-`verified-by: bravebot_tui::state::yank_reads_what_vi_deleted`
-`verified-by: bravebot_tui::state::a_kill_does_not_join_a_vi_yank`
+`verified-by: bravebot_tui::state::tests::a_killed_marker_yanked_back_names_its_picture_again`
+`verified-by: bravebot_tui::state::tests::vi_put_reads_what_a_kill_took`
+`verified-by: bravebot_tui::state::tests::yank_reads_what_vi_deleted`
+`verified-by: bravebot_tui::state::tests::a_kill_does_not_join_a_vi_yank`
 
 ## Known costs
 
@@ -1366,7 +1366,7 @@ those the same way.
 `verified-by: bravebot_tui::app::tests::input_history_and_box::ctrl_r_searches_the_prompts_already_sent`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_search_starts_from_what_was_already_typed`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_search_does_not_start_from_a_prompt_walked_back_to`
-`verified-by: bravebot_tui::render::how_to_search_the_prompts_is_said_where_somebody_would_look`
+`verified-by: bravebot_tui::render::tests::how_to_search_the_prompts_is_said_where_somebody_would_look`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_prompts_can_be_searched_while_a_turn_is_running`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_search_answers_the_stop_keys_before_the_turn_does`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_search_answers_the_stop_keys_before_a_single_request_does`
@@ -1416,7 +1416,7 @@ session list uses, since it sits in a gutter beside every row rather than in a s
 Empty panels are the failure mode of every mode: nothing on screen and no word for it reads as an
 interface that has stopped responding rather than as a search that is too narrow.
 
-`verified-by: bravebot_tui::render::the_prompt_search_is_drawn_over_the_transcript_rather_than_instead_of_it`
+`verified-by: bravebot_tui::render::tests::the_prompt_search_is_drawn_over_the_transcript_rather_than_instead_of_it`
 `verified-by: bravebot_tui::history_search::an_age_is_drawn_beside_every_prompt_that_has_one`
 `verified-by: bravebot_tui::history_search::a_prompt_with_no_age_is_drawn_without_one`
 `verified-by: bravebot_tui::history_search::the_prompt_under_the_cursor_is_drawn_in_full`
@@ -1511,28 +1511,28 @@ for opposite things. Against a window the endpoint stated, it means shorten the 
 Against the default, it may only mean the default is too small for the model in force, and the
 answer is to set the budget rather than to compact.
 
-`verified-by: bravebot_tui::state::how_full_the_context_is_comes_back_as_a_percentage`
-`verified-by: bravebot_tui::state::a_request_past_the_budget_reads_as_full_rather_than_more_than_full`
-`verified-by: bravebot_tui::state::a_context_measured_at_nothing_is_a_context_nobody_has_measured`
-`verified-by: bravebot_tui::state::a_compacted_session_reports_what_the_compaction_won_back`
-`verified-by: bravebot_tui::state::a_compaction_that_won_no_room_back_states_no_figure`
-`verified-by: bravebot_tui::state::room_won_back_with_no_budget_to_state_it_against_is_no_figure`
-`verified-by: bravebot_tui::state::a_budget_adopted_after_a_compaction_leaves_what_it_won_back_alone`
+`verified-by: bravebot_tui::state::tests::how_full_the_context_is_comes_back_as_a_percentage`
+`verified-by: bravebot_tui::state::tests::a_request_past_the_budget_reads_as_full_rather_than_more_than_full`
+`verified-by: bravebot_tui::state::tests::a_context_measured_at_nothing_is_a_context_nobody_has_measured`
+`verified-by: bravebot_tui::state::tests::a_compacted_session_reports_what_the_compaction_won_back`
+`verified-by: bravebot_tui::state::tests::a_compaction_that_won_no_room_back_states_no_figure`
+`verified-by: bravebot_tui::state::tests::room_won_back_with_no_budget_to_state_it_against_is_no_figure`
+`verified-by: bravebot_tui::state::tests::a_budget_adopted_after_a_compaction_leaves_what_it_won_back_alone`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_room_a_compaction_won_back_is_what_it_read_less_what_it_wrote`
-`verified-by: bravebot_tui::state::updating_budget_retains_token_count_with_new_capacity`
-`verified-by: bravebot_tui::state::a_budget_that_did_not_move_can_still_stop_being_one_anybody_advertised`
-`verified-by: bravebot_tui::state::clearing_a_session_forgets_how_full_the_old_one_was`
+`verified-by: bravebot_tui::state::tests::updating_budget_retains_token_count_with_new_capacity`
+`verified-by: bravebot_tui::state::tests::a_budget_that_did_not_move_can_still_stop_being_one_anybody_advertised`
+`verified-by: bravebot_tui::state::tests::clearing_a_session_forgets_how_full_the_old_one_was`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::a_turn_in_flight_reads_how_full_the_context_is_after_its_first_round`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::each_round_of_a_turn_replaces_the_reading_with_what_its_request_came_to`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::a_round_that_reports_no_request_leaves_the_reading_where_it_was`
 `verified-by: bravebot_agent::turn::a_compaction_reports_no_context_figure_for_the_conversation_it_replaced`
-`verified-by: bravebot_tui::render::the_hint_line_says_how_full_the_context_is`
-`verified-by: bravebot_tui::render::the_hint_line_marks_a_guessed_budget`
-`verified-by: bravebot_tui::render::the_hint_line_reports_a_compacted_context`
-`verified-by: bravebot_tui::render::the_hint_line_says_how_much_room_a_compaction_won_back`
-`verified-by: bravebot_tui::render::a_compaction_with_no_figure_to_give_still_says_the_conversation_was_compacted`
-`verified-by: bravebot_tui::render::the_hint_line_says_an_unmeasured_context_has_not_been_measured`
-`verified-by: bravebot_tui::render::a_measurement_with_no_budget_to_state_it_against_reads_as_unmeasured`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_how_full_the_context_is`
+`verified-by: bravebot_tui::render::tests::the_hint_line_marks_a_guessed_budget`
+`verified-by: bravebot_tui::render::tests::the_hint_line_reports_a_compacted_context`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_how_much_room_a_compaction_won_back`
+`verified-by: bravebot_tui::render::tests::a_compaction_with_no_figure_to_give_still_says_the_conversation_was_compacted`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_an_unmeasured_context_has_not_been_measured`
+`verified-by: bravebot_tui::render::tests::a_measurement_with_no_budget_to_state_it_against_reads_as_unmeasured`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::a_failed_turn_measures_context_if_requests_were_sent`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::a_failed_turn_with_no_requests_sent_remains_unmeasured`
 `verified-by: bravebot_agent::conversation::a_restored_conversation_remembers_what_its_last_request_came_to`
@@ -1602,19 +1602,19 @@ vi gives `m` no key, and a box that waited for one would swallow the instruction
 `verified-by: bravebot_tui::vim::the_configured_word_for_vi_editing_is_the_one_other_tools_use`
 `verified-by: bravebot_tui::vim::the_configured_word_is_read_whatever_its_case`
 `verified-by: bravebot_tui::vim::a_word_naming_no_style_is_no_choice_at_all`
-`verified-by: bravebot_tui::state::a_box_that_edits_vis_way_still_opens_taking_letters_as_letters`
-`verified-by: bravebot_tui::state::the_ordinary_box_is_in_no_vi_mode_and_cannot_enter_one`
-`verified-by: bravebot_tui::state::a_letter_typed_in_normal_mode_does_not_reach_the_line`
+`verified-by: bravebot_tui::state::tests::a_box_that_edits_vis_way_still_opens_taking_letters_as_letters`
+`verified-by: bravebot_tui::state::tests::the_ordinary_box_is_in_no_vi_mode_and_cannot_enter_one`
+`verified-by: bravebot_tui::state::tests::a_letter_typed_in_normal_mode_does_not_reach_the_line`
 `verified-by: bravebot_tui::vim::a_prefix_this_box_has_no_instruction_for_waits_for_its_key_and_then_does_nothing`
 `verified-by: bravebot_tui::vim::an_operator_vi_spells_after_g_waits_for_the_stretch_it_would_take`
 `verified-by: bravebot_tui::vim::an_operator_waits_for_the_key_after_a_prefix_only_where_vi_reads_one`
 `verified-by: bravebot_tui::vim::visual_mode_gives_an_operator_under_g_no_stretch`
-`verified-by: bravebot_tui::state::a_prefix_this_box_has_no_instruction_for_changes_nothing_whatever_follows_it`
-`verified-by: bravebot_tui::state::a_prefix_this_box_has_no_instruction_for_takes_the_key_vi_would_give_it_and_no_more`
-`verified-by: bravebot_tui::state::visual_mode_leaves_the_key_after_an_operator_under_g_to_act_on_its_own`
-`verified-by: bravebot_tui::state::a_configured_style_is_adopted_and_an_unknown_word_is_not`
-`verified-by: bravebot_tui::state::choosing_a_style_of_editing_leaves_the_box_taking_letters`
-`verified-by: bravebot_tui::state::choosing_a_style_abandons_an_instruction_still_waiting_for_a_key`
+`verified-by: bravebot_tui::state::tests::a_prefix_this_box_has_no_instruction_for_changes_nothing_whatever_follows_it`
+`verified-by: bravebot_tui::state::tests::a_prefix_this_box_has_no_instruction_for_takes_the_key_vi_would_give_it_and_no_more`
+`verified-by: bravebot_tui::state::tests::visual_mode_leaves_the_key_after_an_operator_under_g_to_act_on_its_own`
+`verified-by: bravebot_tui::state::tests::a_configured_style_is_adopted_and_an_unknown_word_is_not`
+`verified-by: bravebot_tui::state::tests::choosing_a_style_of_editing_leaves_the_box_taking_letters`
+`verified-by: bravebot_tui::state::tests::choosing_a_style_abandons_an_instruction_still_waiting_for_a_key`
 `verified-by: bravebot_session::store::a_stored_style_of_editing_is_read_back_without_its_newline`
 `verified-by: bravebot_session::store::a_file_naming_no_style_of_editing_is_not_a_choice`
 `verified-by: bravebot_tui::persist::a_recorded_style_of_editing_is_read_back_and_a_word_naming_none_is_not`
@@ -1696,7 +1696,7 @@ alone.
 `verified-by: bravebot_tui::app::tests::input_vi::sending_the_line_abandons_an_instruction_still_waiting_for_a_key`
 `verified-by: bravebot_tui::app::tests::input_vi::a_press_while_a_turn_runs_abandons_an_instruction_still_waiting_for_a_key`
 `verified-by: bravebot_tui::app::tests::input_vi::stopping_a_goal_check_abandons_an_instruction_still_waiting_for_a_key`
-`verified-by: bravebot_tui::render::the_hint_line_draws_an_instruction_still_waiting_beside_the_mode`
+`verified-by: bravebot_tui::render::tests::the_hint_line_draws_an_instruction_still_waiting_beside_the_mode`
 `verified-by: bravebot_tui::app::tests::input_vi::the_chord_that_enters_normal_mode_does_nothing_to_the_ordinary_box`
 `verified-by: bravebot_tui::app::tests::input_vi::escape_from_insert_mode_mid_turn_enters_normal_mode_and_the_turn_keeps_running`
 `verified-by: bravebot_tui::app::tests::input_vi::a_second_escape_mid_turn_stops_the_turn`
@@ -1707,10 +1707,10 @@ alone.
 `verified-by: bravebot_tui::app::tests::input_vi::the_idle_ladder_enters_normal_mode_before_escape_stops_a_turn`
 `verified-by: bravebot_tui::app::tests::input_vi::escape_stops_a_command_from_every_vi_mode`
 `verified-by: bravebot_tui::app::tests::input_vi::escape_from_insert_mode_reaches_the_box_during_a_single_request`
-`verified-by: bravebot_tui::state::leaving_insert_mode_puts_the_caret_on_a_character`
-`verified-by: bravebot_tui::render::the_hint_line_says_which_vi_mode_the_box_is_in`
-`verified-by: bravebot_tui::render::the_hint_line_says_nothing_about_a_box_that_edits_the_ordinary_way`
-`verified-by: bravebot_tui::render::the_key_list_says_what_escape_does_in_the_box_it_is_drawn_over`
+`verified-by: bravebot_tui::state::tests::leaving_insert_mode_puts_the_caret_on_a_character`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_which_vi_mode_the_box_is_in`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_about_a_box_that_edits_the_ordinary_way`
+`verified-by: bravebot_tui::render::tests::the_key_list_says_what_escape_does_in_the_box_it_is_drawn_over`
 
 <a id="INPUT-25"></a>
 ### INPUT-25: six keys open INSERT mode, each saying where the caret lands
@@ -1738,11 +1738,11 @@ INSERT mode still arms it, which is where somebody who wanted a command is.
 
 `verified-by: bravebot_tui::vim::the_keys_that_open_insert_mode_say_where_the_caret_lands`
 `verified-by: bravebot_tui::vim::a_letter_that_means_nothing_in_normal_mode_types_nothing`
-`verified-by: bravebot_tui::state::the_keys_that_open_insert_mode_land_the_caret_where_vi_does`
-`verified-by: bravebot_tui::state::opening_a_line_leaves_the_caret_on_the_new_one`
-`verified-by: bravebot_tui::state::the_shell_marker_is_not_armed_from_normal_mode`
-`verified-by: bravebot_tui::state::the_key_list_is_not_opened_from_normal_mode`
-`verified-by: bravebot_tui::state::leaving_insert_mode_puts_the_caret_on_a_character`
+`verified-by: bravebot_tui::state::tests::the_keys_that_open_insert_mode_land_the_caret_where_vi_does`
+`verified-by: bravebot_tui::state::tests::opening_a_line_leaves_the_caret_on_the_new_one`
+`verified-by: bravebot_tui::state::tests::the_shell_marker_is_not_armed_from_normal_mode`
+`verified-by: bravebot_tui::state::tests::the_key_list_is_not_opened_from_normal_mode`
+`verified-by: bravebot_tui::state::tests::leaving_insert_mode_puts_the_caret_on_a_character`
 
 <a id="INPUT-26"></a>
 ### INPUT-26: the motions move the caret and nothing else, and never rest inside a marker
@@ -1823,31 +1823,31 @@ names a character a marker is spelled with, and it did exactly that before it wa
 `verified-by: bravebot_tui::vim::ge_and_g_capital_e_are_motions_alone_after_an_operator_and_in_visual_mode`
 `verified-by: bravebot_tui::vim::the_capital_word_keys_are_motions_of_their_own`
 `verified-by: bravebot_tui::vim::the_bracket_underscore_and_bar_keys_are_motions`
-`verified-by: bravebot_tui::state::the_character_motions_move_one_character`
-`verified-by: bravebot_tui::state::the_word_motions_land_where_vi_lands`
-`verified-by: bravebot_tui::state::the_word_motions_stop_where_punctuation_begins_and_ends`
-`verified-by: bravebot_tui::state::the_capital_word_motions_cross_a_path_whole`
-`verified-by: bravebot_tui::state::ge_goes_back_to_the_end_of_the_word_before`
-`verified-by: bravebot_tui::state::a_marker_is_a_word_of_its_own_to_the_word_motions`
-`verified-by: bravebot_tui::state::the_word_motions_stop_on_an_empty_row`
-`verified-by: bravebot_tui::state::the_line_motions_reach_the_ends_and_the_first_word`
-`verified-by: bravebot_tui::state::the_input_motions_reach_the_first_and_last_line`
-`verified-by: bravebot_tui::state::the_bracket_key_goes_to_the_partner_of_the_next_bracket_on_the_row`
-`verified-by: bravebot_tui::state::the_bracket_key_never_pairs_a_bracket_a_marker_is_spelled_with`
-`verified-by: bravebot_tui::state::the_underscore_key_is_the_first_word_of_the_row_its_count_names`
-`verified-by: bravebot_tui::state::the_bar_key_is_the_column_its_count_names`
-`verified-by: bravebot_tui::state::the_jumps_to_a_character_land_on_it_or_just_short_of_it`
-`verified-by: bravebot_tui::state::a_backward_jump_reaches_a_target_that_begins_the_line`
-`verified-by: bravebot_tui::state::a_backward_jump_only_looks_behind_the_caret_and_along_its_own_line`
-`verified-by: bravebot_tui::state::an_operator_takes_the_stretch_back_to_a_target_that_begins_the_line`
-`verified-by: bravebot_tui::state::a_backward_jump_can_land_on_a_marker_that_begins_the_line`
-`verified-by: bravebot_tui::state::a_jump_to_a_character_stays_on_its_own_line`
-`verified-by: bravebot_tui::state::the_repeat_keys_do_the_last_jump_again_and_then_the_other_way`
-`verified-by: bravebot_tui::state::a_repeat_with_nothing_to_repeat_does_nothing`
-`verified-by: bravebot_tui::state::a_motion_crosses_a_marker_whole`
-`verified-by: bravebot_tui::state::typing_after_the_word_end_motion_leaves_the_picture_attached`
-`verified-by: bravebot_tui::state::no_motion_comes_to_rest_past_the_end_of_its_line`
-`verified-by: bravebot_tui::state::a_pair_that_means_nothing_ends_the_wait_rather_than_holding_it`
+`verified-by: bravebot_tui::state::tests::the_character_motions_move_one_character`
+`verified-by: bravebot_tui::state::tests::the_word_motions_land_where_vi_lands`
+`verified-by: bravebot_tui::state::tests::the_word_motions_stop_where_punctuation_begins_and_ends`
+`verified-by: bravebot_tui::state::tests::the_capital_word_motions_cross_a_path_whole`
+`verified-by: bravebot_tui::state::tests::ge_goes_back_to_the_end_of_the_word_before`
+`verified-by: bravebot_tui::state::tests::a_marker_is_a_word_of_its_own_to_the_word_motions`
+`verified-by: bravebot_tui::state::tests::the_word_motions_stop_on_an_empty_row`
+`verified-by: bravebot_tui::state::tests::the_line_motions_reach_the_ends_and_the_first_word`
+`verified-by: bravebot_tui::state::tests::the_input_motions_reach_the_first_and_last_line`
+`verified-by: bravebot_tui::state::tests::the_bracket_key_goes_to_the_partner_of_the_next_bracket_on_the_row`
+`verified-by: bravebot_tui::state::tests::the_bracket_key_never_pairs_a_bracket_a_marker_is_spelled_with`
+`verified-by: bravebot_tui::state::tests::the_underscore_key_is_the_first_word_of_the_row_its_count_names`
+`verified-by: bravebot_tui::state::tests::the_bar_key_is_the_column_its_count_names`
+`verified-by: bravebot_tui::state::tests::the_jumps_to_a_character_land_on_it_or_just_short_of_it`
+`verified-by: bravebot_tui::state::tests::a_backward_jump_reaches_a_target_that_begins_the_line`
+`verified-by: bravebot_tui::state::tests::a_backward_jump_only_looks_behind_the_caret_and_along_its_own_line`
+`verified-by: bravebot_tui::state::tests::an_operator_takes_the_stretch_back_to_a_target_that_begins_the_line`
+`verified-by: bravebot_tui::state::tests::a_backward_jump_can_land_on_a_marker_that_begins_the_line`
+`verified-by: bravebot_tui::state::tests::a_jump_to_a_character_stays_on_its_own_line`
+`verified-by: bravebot_tui::state::tests::the_repeat_keys_do_the_last_jump_again_and_then_the_other_way`
+`verified-by: bravebot_tui::state::tests::a_repeat_with_nothing_to_repeat_does_nothing`
+`verified-by: bravebot_tui::state::tests::a_motion_crosses_a_marker_whole`
+`verified-by: bravebot_tui::state::tests::typing_after_the_word_end_motion_leaves_the_picture_attached`
+`verified-by: bravebot_tui::state::tests::no_motion_comes_to_rest_past_the_end_of_its_line`
+`verified-by: bravebot_tui::state::tests::a_pair_that_means_nothing_ends_the_wait_rather_than_holding_it`
 
 <a id="INPUT-27"></a>
 ### INPUT-27: three of vi's letters are the keys they spell, wherever those keys reach
@@ -1876,8 +1876,8 @@ the two would drift.
 would be answering a question about a paragraph in a box ten rows tall, while the prompts a person
 cannot see scroll away above it.
 
-`verified-by: bravebot_tui::state::the_letters_that_spell_other_keys_are_named_rather_than_acted_on`
-`verified-by: bravebot_tui::state::a_key_waiting_for_its_character_claims_the_letters_that_spell_other_keys`
+`verified-by: bravebot_tui::state::tests::the_letters_that_spell_other_keys_are_named_rather_than_acted_on`
+`verified-by: bravebot_tui::state::tests::a_key_waiting_for_its_character_claims_the_letters_that_spell_other_keys`
 `verified-by: bravebot_tui::app::tests::input_vi::the_row_keys_walk_a_paragraph`
 `verified-by: bravebot_tui::app::tests::input_vi::the_row_keys_reach_the_prompt_history_at_the_ends_of_the_input`
 `verified-by: bravebot_tui::app::tests::input_vi::a_slash_opens_the_search_over_earlier_prompts`
@@ -2034,59 +2034,59 @@ selection holding one is ([INPUT-30](#INPUT-30)).
 `verified-by: bravebot_tui::vim::only_the_operators_that_take_or_copy_the_stretch_fill_the_register`
 `verified-by: bravebot_tui::vim::a_case_change_is_one_character_for_one_as_vim_makes_it`
 `verified-by: bravebot_tui::vim::a_case_change_raises_a_letter_to_the_capital_vim_gives_it`
-`verified-by: bravebot_tui::state::the_delete_operator_takes_the_stretch_a_motion_names`
-`verified-by: bravebot_tui::state::a_row_key_under_an_operator_takes_the_rows_there_are`
-`verified-by: bravebot_tui::state::every_operator_over_a_row_key_takes_the_rows`
-`verified-by: bravebot_tui::state::an_operator_over_the_underscore_key_takes_the_rows_the_doubled_letter_does`
-`verified-by: bravebot_tui::state::an_operator_over_the_bracket_key_takes_both_brackets`
-`verified-by: bravebot_tui::state::an_operator_over_the_bar_key_leaves_the_column_it_reaches`
-`verified-by: bravebot_tui::state::an_empty_row_is_a_row_to_every_line_wise_operator`
-`verified-by: bravebot_tui::state::indenting_leaves_an_empty_row_empty`
-`verified-by: bravebot_tui::state::the_character_and_the_line_are_extents_of_their_own`
-`verified-by: bravebot_tui::state::the_change_operator_takes_the_stretch_and_starts_typing`
-`verified-by: bravebot_tui::state::changing_a_word_leaves_the_space_after_it`
-`verified-by: bravebot_tui::state::the_capital_word_motions_cross_a_path_whole`
-`verified-by: bravebot_tui::state::ge_goes_back_to_the_end_of_the_word_before`
-`verified-by: bravebot_tui::state::cw_on_the_last_character_of_a_word_changes_that_character_alone`
-`verified-by: bravebot_tui::state::dw_on_the_last_word_of_a_row_takes_it_and_leaves_the_newline`
-`verified-by: bravebot_tui::state::the_yank_operator_leaves_the_line_alone`
-`verified-by: bravebot_tui::state::a_yanked_line_comes_back_as_a_line`
-`verified-by: bravebot_tui::state::the_register_goes_back_on_either_side_of_the_caret`
-`verified-by: bravebot_tui::state::putting_back_an_empty_register_does_nothing`
-`verified-by: bravebot_tui::state::the_line_shifts_by_spaces_and_stops_at_the_margin`
-`verified-by: bravebot_tui::state::the_caret_follows_every_row_a_shift_moves`
-`verified-by: bravebot_tui::state::joining_puts_one_space_where_the_newline_was`
-`verified-by: bravebot_tui::state::the_bare_join_puts_nothing_where_the_newline_was`
-`verified-by: bravebot_tui::state::the_bare_join_of_an_empty_row_leaves_the_caret_on_the_line`
-`verified-by: bravebot_tui::state::undo_puts_back_what_a_change_took`
-`verified-by: bravebot_tui::state::there_is_nothing_to_undo_after_a_yank_or_before_a_change`
-`verified-by: bravebot_tui::state::the_repeat_key_does_the_last_change_again_at_the_caret`
-`verified-by: bravebot_tui::state::a_repeat_after_a_change_it_cannot_make_again_does_nothing`
-`verified-by: bravebot_tui::state::the_repeat_key_types_again_what_a_change_typed`
-`verified-by: bravebot_tui::state::the_repeat_key_opens_again_and_types_again`
-`verified-by: bravebot_tui::state::the_repeat_key_types_what_backspace_left`
-`verified-by: bravebot_tui::state::the_repeat_key_does_nothing_after_typing_that_moved_off_its_own_text`
-`verified-by: bravebot_tui::state::the_repeat_key_does_nothing_after_typing_that_attached_something`
-`verified-by: bravebot_tui::state::the_repeat_key_puts_back_and_joins_again`
-`verified-by: bravebot_tui::state::a_repeat_on_a_recalled_prompt_stops_browsing_history`
-`verified-by: bravebot_tui::state::undo_goes_back_a_change_at_a_time`
-`verified-by: bravebot_tui::state::undo_goes_back_a_thousand_changes_and_no_further`
-`verified-by: bravebot_tui::state::a_line_that_arrives_whole_has_nothing_to_undo`
-`verified-by: bravebot_tui::state::an_insert_session_is_one_change_to_undo`
-`verified-by: bravebot_tui::state::an_operator_takes_a_marker_whole`
-`verified-by: bravebot_tui::state::an_operator_that_takes_a_marker_takes_the_attachment_with_it`
-`verified-by: bravebot_tui::state::a_case_change_leaves_a_marker_naming_its_picture`
-`verified-by: bravebot_tui::state::replacing_characters_across_a_marker_leaves_the_line_alone`
-`verified-by: bravebot_tui::state::r_replaces_as_many_characters_as_the_count_says`
-`verified-by: bravebot_tui::state::r_is_one_change_to_undo_and_to_repeat`
-`verified-by: bravebot_tui::state::tilde_changes_the_case_under_the_caret_and_moves_on`
-`verified-by: bravebot_tui::state::tilde_lands_after_a_letter_whose_other_case_is_shorter`
-`verified-by: bravebot_tui::state::tilde_is_one_change_to_undo_and_to_repeat`
-`verified-by: bravebot_tui::state::capital_x_deletes_the_characters_before_the_caret`
-`verified-by: bravebot_tui::state::the_case_operators_change_the_stretch_a_motion_names`
-`verified-by: bravebot_tui::state::a_case_operator_doubled_is_the_line`
-`verified-by: bravebot_tui::state::a_case_operator_is_one_change_to_undo_and_to_repeat`
-`verified-by: bravebot_tui::state::a_key_that_leaves_the_stretch_in_the_line_leaves_the_register_alone`
+`verified-by: bravebot_tui::state::tests::the_delete_operator_takes_the_stretch_a_motion_names`
+`verified-by: bravebot_tui::state::tests::a_row_key_under_an_operator_takes_the_rows_there_are`
+`verified-by: bravebot_tui::state::tests::every_operator_over_a_row_key_takes_the_rows`
+`verified-by: bravebot_tui::state::tests::an_operator_over_the_underscore_key_takes_the_rows_the_doubled_letter_does`
+`verified-by: bravebot_tui::state::tests::an_operator_over_the_bracket_key_takes_both_brackets`
+`verified-by: bravebot_tui::state::tests::an_operator_over_the_bar_key_leaves_the_column_it_reaches`
+`verified-by: bravebot_tui::state::tests::an_empty_row_is_a_row_to_every_line_wise_operator`
+`verified-by: bravebot_tui::state::tests::indenting_leaves_an_empty_row_empty`
+`verified-by: bravebot_tui::state::tests::the_character_and_the_line_are_extents_of_their_own`
+`verified-by: bravebot_tui::state::tests::the_change_operator_takes_the_stretch_and_starts_typing`
+`verified-by: bravebot_tui::state::tests::changing_a_word_leaves_the_space_after_it`
+`verified-by: bravebot_tui::state::tests::the_capital_word_motions_cross_a_path_whole`
+`verified-by: bravebot_tui::state::tests::ge_goes_back_to_the_end_of_the_word_before`
+`verified-by: bravebot_tui::state::tests::cw_on_the_last_character_of_a_word_changes_that_character_alone`
+`verified-by: bravebot_tui::state::tests::dw_on_the_last_word_of_a_row_takes_it_and_leaves_the_newline`
+`verified-by: bravebot_tui::state::tests::the_yank_operator_leaves_the_line_alone`
+`verified-by: bravebot_tui::state::tests::a_yanked_line_comes_back_as_a_line`
+`verified-by: bravebot_tui::state::tests::the_register_goes_back_on_either_side_of_the_caret`
+`verified-by: bravebot_tui::state::tests::putting_back_an_empty_register_does_nothing`
+`verified-by: bravebot_tui::state::tests::the_line_shifts_by_spaces_and_stops_at_the_margin`
+`verified-by: bravebot_tui::state::tests::the_caret_follows_every_row_a_shift_moves`
+`verified-by: bravebot_tui::state::tests::joining_puts_one_space_where_the_newline_was`
+`verified-by: bravebot_tui::state::tests::the_bare_join_puts_nothing_where_the_newline_was`
+`verified-by: bravebot_tui::state::tests::the_bare_join_of_an_empty_row_leaves_the_caret_on_the_line`
+`verified-by: bravebot_tui::state::tests::undo_puts_back_what_a_change_took`
+`verified-by: bravebot_tui::state::tests::there_is_nothing_to_undo_after_a_yank_or_before_a_change`
+`verified-by: bravebot_tui::state::tests::the_repeat_key_does_the_last_change_again_at_the_caret`
+`verified-by: bravebot_tui::state::tests::a_repeat_after_a_change_it_cannot_make_again_does_nothing`
+`verified-by: bravebot_tui::state::tests::the_repeat_key_types_again_what_a_change_typed`
+`verified-by: bravebot_tui::state::tests::the_repeat_key_opens_again_and_types_again`
+`verified-by: bravebot_tui::state::tests::the_repeat_key_types_what_backspace_left`
+`verified-by: bravebot_tui::state::tests::the_repeat_key_does_nothing_after_typing_that_moved_off_its_own_text`
+`verified-by: bravebot_tui::state::tests::the_repeat_key_does_nothing_after_typing_that_attached_something`
+`verified-by: bravebot_tui::state::tests::the_repeat_key_puts_back_and_joins_again`
+`verified-by: bravebot_tui::state::tests::a_repeat_on_a_recalled_prompt_stops_browsing_history`
+`verified-by: bravebot_tui::state::tests::undo_goes_back_a_change_at_a_time`
+`verified-by: bravebot_tui::state::tests::undo_goes_back_a_thousand_changes_and_no_further`
+`verified-by: bravebot_tui::state::tests::a_line_that_arrives_whole_has_nothing_to_undo`
+`verified-by: bravebot_tui::state::tests::an_insert_session_is_one_change_to_undo`
+`verified-by: bravebot_tui::state::tests::an_operator_takes_a_marker_whole`
+`verified-by: bravebot_tui::state::tests::an_operator_that_takes_a_marker_takes_the_attachment_with_it`
+`verified-by: bravebot_tui::state::tests::a_case_change_leaves_a_marker_naming_its_picture`
+`verified-by: bravebot_tui::state::tests::replacing_characters_across_a_marker_leaves_the_line_alone`
+`verified-by: bravebot_tui::state::tests::r_replaces_as_many_characters_as_the_count_says`
+`verified-by: bravebot_tui::state::tests::r_is_one_change_to_undo_and_to_repeat`
+`verified-by: bravebot_tui::state::tests::tilde_changes_the_case_under_the_caret_and_moves_on`
+`verified-by: bravebot_tui::state::tests::tilde_lands_after_a_letter_whose_other_case_is_shorter`
+`verified-by: bravebot_tui::state::tests::tilde_is_one_change_to_undo_and_to_repeat`
+`verified-by: bravebot_tui::state::tests::capital_x_deletes_the_characters_before_the_caret`
+`verified-by: bravebot_tui::state::tests::the_case_operators_change_the_stretch_a_motion_names`
+`verified-by: bravebot_tui::state::tests::a_case_operator_doubled_is_the_line`
+`verified-by: bravebot_tui::state::tests::a_case_operator_is_one_change_to_undo_and_to_repeat`
+`verified-by: bravebot_tui::state::tests::a_key_that_leaves_the_stretch_in_the_line_leaves_the_register_alone`
 
 <a id="INPUT-29"></a>
 ### INPUT-29: a text object is a stretch named by what it is
@@ -2131,16 +2131,16 @@ digit, so `di[` named the brackets one is written with and left half of it stand
 `verified-by: bravebot_tui::vim::a_quote_closes_itself`
 `verified-by: bravebot_tui::vim::a_key_naming_no_kind_of_object_means_nothing`
 `verified-by: bravebot_tui::vim::the_block_letters_name_the_round_and_curly_pairs`
-`verified-by: bravebot_tui::state::a_word_is_a_text_object_with_and_without_the_blanks_around_it`
-`verified-by: bravebot_tui::state::a_bigword_is_everything_that_is_not_a_blank`
-`verified-by: bravebot_tui::state::a_pair_of_delimiters_is_a_text_object`
-`verified-by: bravebot_tui::state::a_pair_is_the_one_around_the_caret_or_the_next_one_along`
-`verified-by: bravebot_tui::state::a_pair_named_from_its_own_delimiter_is_that_pair`
-`verified-by: bravebot_tui::state::a_block_letter_is_a_text_object_over_the_pair_it_names`
-`verified-by: bravebot_tui::state::a_text_object_works_with_every_operator`
-`verified-by: bravebot_tui::state::a_pair_naming_no_kind_of_object_does_nothing`
-`verified-by: bravebot_tui::state::a_text_object_over_a_marker_takes_it_whole_or_not_at_all`
-`verified-by: bravebot_tui::state::a_marker_is_a_word_of_its_own_to_the_word_objects`
+`verified-by: bravebot_tui::state::tests::a_word_is_a_text_object_with_and_without_the_blanks_around_it`
+`verified-by: bravebot_tui::state::tests::a_bigword_is_everything_that_is_not_a_blank`
+`verified-by: bravebot_tui::state::tests::a_pair_of_delimiters_is_a_text_object`
+`verified-by: bravebot_tui::state::tests::a_pair_is_the_one_around_the_caret_or_the_next_one_along`
+`verified-by: bravebot_tui::state::tests::a_pair_named_from_its_own_delimiter_is_that_pair`
+`verified-by: bravebot_tui::state::tests::a_block_letter_is_a_text_object_over_the_pair_it_names`
+`verified-by: bravebot_tui::state::tests::a_text_object_works_with_every_operator`
+`verified-by: bravebot_tui::state::tests::a_pair_naming_no_kind_of_object_does_nothing`
+`verified-by: bravebot_tui::state::tests::a_text_object_over_a_marker_takes_it_whole_or_not_at_all`
+`verified-by: bravebot_tui::state::tests::a_marker_is_a_word_of_its_own_to_the_word_objects`
 
 <a id="INPUT-30"></a>
 ### INPUT-30: a stretch can be marked out first, and it is drawn while it is chosen
@@ -2246,39 +2246,39 @@ Block-wise selection is a known cost rather than a clause.
 `verified-by: bravebot_tui::vim::replacing_a_selection_waits_for_the_character`
 `verified-by: bravebot_tui::vim::an_object_has_no_character_beyond_it`
 `verified-by: bravebot_tui::vim::only_normal_and_visual_mode_take_letters_as_instructions`
-`verified-by: bravebot_tui::state::a_selection_is_marked_out_and_then_acted_on`
-`verified-by: bravebot_tui::state::a_selection_covers_the_character_it_opened_on`
-`verified-by: bravebot_tui::state::the_line_wise_selection_takes_whole_lines`
-`verified-by: bravebot_tui::state::a_capital_takes_every_row_the_selection_crosses`
-`verified-by: bravebot_tui::state::a_repeat_takes_as_many_rows_as_the_selection_crossed`
-`verified-by: bravebot_tui::state::putting_over_a_selection_replaces_it`
-`verified-by: bravebot_tui::state::rows_put_over_a_selection_stay_rows`
-`verified-by: bravebot_tui::state::the_case_keys_act_on_the_selection`
-`verified-by: bravebot_tui::state::swapping_the_ends_moves_the_other_one`
-`verified-by: bravebot_tui::state::a_motion_or_an_object_extends_the_selection`
-`verified-by: bravebot_tui::state::the_selection_key_opens_and_closes_and_changes_kind`
-`verified-by: bravebot_tui::state::escape_abandons_the_selection`
-`verified-by: bravebot_tui::state::an_operator_ends_the_selection`
-`verified-by: bravebot_tui::state::an_edit_of_the_line_abandons_the_selection`
-`verified-by: bravebot_tui::state::a_visual_key_that_changes_the_line_abandons_the_selection`
-`verified-by: bravebot_tui::state::a_press_that_changes_nothing_leaves_the_selection`
-`verified-by: bravebot_tui::state::choosing_a_style_of_editing_abandons_the_selection`
-`verified-by: bravebot_tui::state::the_selection_is_read_off_the_line_as_it_stands`
-`verified-by: bravebot_tui::render::an_edit_under_a_selection_still_draws`
-`verified-by: bravebot_tui::state::replacing_a_selection_holding_a_marker_leaves_it_alone`
-`verified-by: bravebot_tui::state::a_selection_naming_a_marker_keeps_its_ends_on_it_and_draws_the_whole_of_it`
-`verified-by: bravebot_tui::render::the_selection_is_drawn_over_the_whole_stretch`
-`verified-by: bravebot_tui::render::a_selection_across_rows_is_drawn_on_all_of_them`
-`verified-by: bravebot_tui::render::the_ordinary_box_draws_no_selection`
+`verified-by: bravebot_tui::state::tests::a_selection_is_marked_out_and_then_acted_on`
+`verified-by: bravebot_tui::state::tests::a_selection_covers_the_character_it_opened_on`
+`verified-by: bravebot_tui::state::tests::the_line_wise_selection_takes_whole_lines`
+`verified-by: bravebot_tui::state::tests::a_capital_takes_every_row_the_selection_crosses`
+`verified-by: bravebot_tui::state::tests::a_repeat_takes_as_many_rows_as_the_selection_crossed`
+`verified-by: bravebot_tui::state::tests::putting_over_a_selection_replaces_it`
+`verified-by: bravebot_tui::state::tests::rows_put_over_a_selection_stay_rows`
+`verified-by: bravebot_tui::state::tests::the_case_keys_act_on_the_selection`
+`verified-by: bravebot_tui::state::tests::swapping_the_ends_moves_the_other_one`
+`verified-by: bravebot_tui::state::tests::a_motion_or_an_object_extends_the_selection`
+`verified-by: bravebot_tui::state::tests::the_selection_key_opens_and_closes_and_changes_kind`
+`verified-by: bravebot_tui::state::tests::escape_abandons_the_selection`
+`verified-by: bravebot_tui::state::tests::an_operator_ends_the_selection`
+`verified-by: bravebot_tui::state::tests::an_edit_of_the_line_abandons_the_selection`
+`verified-by: bravebot_tui::state::tests::a_visual_key_that_changes_the_line_abandons_the_selection`
+`verified-by: bravebot_tui::state::tests::a_press_that_changes_nothing_leaves_the_selection`
+`verified-by: bravebot_tui::state::tests::choosing_a_style_of_editing_abandons_the_selection`
+`verified-by: bravebot_tui::state::tests::the_selection_is_read_off_the_line_as_it_stands`
+`verified-by: bravebot_tui::render::tests::an_edit_under_a_selection_still_draws`
+`verified-by: bravebot_tui::state::tests::replacing_a_selection_holding_a_marker_leaves_it_alone`
+`verified-by: bravebot_tui::state::tests::a_selection_naming_a_marker_keeps_its_ends_on_it_and_draws_the_whole_of_it`
+`verified-by: bravebot_tui::render::tests::the_selection_is_drawn_over_the_whole_stretch`
+`verified-by: bravebot_tui::render::tests::a_selection_across_rows_is_drawn_on_all_of_them`
+`verified-by: bravebot_tui::render::tests::the_ordinary_box_draws_no_selection`
 `verified-by: bravebot_tui::vim::replace_mode_and_the_last_selection_have_keys_of_their_own`
-`verified-by: bravebot_tui::state::gv_marks_out_the_last_selection_again`
-`verified-by: bravebot_tui::state::gv_after_a_shift_marks_out_the_rows_that_were_shifted`
-`verified-by: bravebot_tui::state::gv_marks_out_the_selection_as_it_was_before_the_key_that_ended_it`
-`verified-by: bravebot_tui::state::gv_in_visual_mode_trades_places_with_the_selection_before`
-`verified-by: bravebot_tui::state::gv_with_no_selection_made_yet_does_nothing`
-`verified-by: bravebot_tui::state::gv_on_a_line_that_arrived_whole_does_nothing`
-`verified-by: bravebot_tui::state::gv_over_a_line_that_has_changed_comes_back_where_the_caret_can_rest`
-`verified-by: bravebot_tui::state::taking_back_a_queued_prompt_with_a_selection_open_lets_go_of_it`
+`verified-by: bravebot_tui::state::tests::gv_marks_out_the_last_selection_again`
+`verified-by: bravebot_tui::state::tests::gv_after_a_shift_marks_out_the_rows_that_were_shifted`
+`verified-by: bravebot_tui::state::tests::gv_marks_out_the_selection_as_it_was_before_the_key_that_ended_it`
+`verified-by: bravebot_tui::state::tests::gv_in_visual_mode_trades_places_with_the_selection_before`
+`verified-by: bravebot_tui::state::tests::gv_with_no_selection_made_yet_does_nothing`
+`verified-by: bravebot_tui::state::tests::gv_on_a_line_that_arrived_whole_does_nothing`
+`verified-by: bravebot_tui::state::tests::gv_over_a_line_that_has_changed_comes_back_where_the_caret_can_rest`
+`verified-by: bravebot_tui::state::tests::taking_back_a_queued_prompt_with_a_selection_open_lets_go_of_it`
 
 <a id="INPUT-31"></a>
 ### INPUT-31: Ctrl-S on a prompt walked back to searches this workspace instead
@@ -2308,8 +2308,8 @@ list. A title drawn anyway lands on top of the position and cuts it mid-word, wh
 rendering fault rather than as a border with no room for all of it.
 
 `verified-by: bravebot_tui::app::tests::input_history_and_box::ctrl_s_searches_this_workspace_while_an_older_prompt_is_shown`
-`verified-by: bravebot_tui::render::how_to_search_the_prompts_is_said_where_somebody_would_look`
-`verified-by: bravebot_tui::render::a_border_gives_up_the_ways_in_one_at_a_time`
+`verified-by: bravebot_tui::render::tests::how_to_search_the_prompts_is_said_where_somebody_would_look`
+`verified-by: bravebot_tui::render::tests::a_border_gives_up_the_ways_in_one_at_a_time`
 
 <a id="INPUT-40"></a>
 ### INPUT-40: Up walks every stored prompt, and the scope chord cycles it through this project and this session
@@ -2378,7 +2378,7 @@ one carries to the other.
 `verified-by: bravebot_tui::history::with_one_scope_left_the_chord_is_not_offered_and_does_nothing`
 `verified-by: bravebot_tui::history::the_project_scope_holds_across_the_walk_and_clearing_puts_it_back`
 `verified-by: bravebot_tui::history::withdrawing_the_last_prompt_of_this_project_puts_the_scope_back_on_everywhere`
-`verified-by: bravebot_tui::render::the_border_names_all_three_scopes_and_the_one_the_chord_moves_to`
+`verified-by: bravebot_tui::render::tests::the_border_names_all_three_scopes_and_the_one_the_chord_moves_to`
 `verified-by: bravebot_tui::app::tests::input_turn::the_scope_chosen_holds_after_the_walk_ends_and_after_sending`
 `verified-by: bravebot_tui::app::tests::input_turn::switching_scope_keeps_a_prompt_that_is_in_both`
 `verified-by: bravebot_tui::app::tests::input_turn::ctrl_and_alt_arrows_on_a_recalled_prompt_move_the_caret_and_leave_the_scope`
@@ -2390,10 +2390,10 @@ one carries to the other.
 `verified-by: bravebot_tui::app::tests::input_turn::the_scope_chord_works_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::input_turn::a_prompt_queued_during_a_turn_is_one_this_session_sent`
 `verified-by: bravebot_tui::app::tests::input_turn::clearing_the_session_empties_the_scope_the_chord_narrows_to`
-`verified-by: bravebot_tui::render::the_border_names_the_scope_and_offers_the_switch_only_where_it_works`
-`verified-by: bravebot_tui::render::the_border_names_the_scope_chord_a_settings_file_moved`
-`verified-by: bravebot_tui::state::a_resumed_sessions_own_prompts_are_in_its_session_scope`
-`verified-by: bravebot_tui::state::a_cancelled_turn_of_a_resumed_record_is_given_no_entry`
+`verified-by: bravebot_tui::render::tests::the_border_names_the_scope_and_offers_the_switch_only_where_it_works`
+`verified-by: bravebot_tui::render::tests::the_border_names_the_scope_chord_a_settings_file_moved`
+`verified-by: bravebot_tui::state::tests::a_resumed_sessions_own_prompts_are_in_its_session_scope`
+`verified-by: bravebot_tui::state::tests::a_cancelled_turn_of_a_resumed_record_is_given_no_entry`
 `verified-by: bravebot_tui::history::a_resumed_prompt_is_not_matched_to_an_entry_sent_before_the_session_began`
 `verified-by: bravebot_tui::history::an_entry_with_no_stamp_is_still_matched_to_a_resumed_prompt`
 `verified-by: bravebot_tui::history::up_walks_every_stored_prompt_by_default`
@@ -2562,16 +2562,16 @@ is worse than either, because the words around it are the reason somebody believ
 `verified-by: bravebot_config::settings::a_keybindings_entry_that_is_not_a_chord_is_dropped`
 `verified-by: bravebot_config::settings::a_project_layer_overrides_keybindings_per_name`
 `verified-by: bravebot_config::settings::a_local_layer_overrides_project_and_global_keybindings`
-`verified-by: bravebot_tui::render::the_shortcut_list_reflects_custom_keybindings`
-`verified-by: bravebot_tui::render::the_shortcut_list_names_the_scope_chord`
-`verified-by: bravebot_tui::render::the_shortcut_list_names_the_todos_chord`
-`verified-by: bravebot_tui::render::the_stashed_line_names_the_custom_stash_chord`
-`verified-by: bravebot_tui::render::the_help_names_the_chord_the_scroller_was_opened_with`
-`verified-by: bravebot_tui::render::the_help_names_every_key_that_closes_the_scroller`
-`verified-by: bravebot_tui::render::how_to_search_the_prompts_is_said_where_somebody_would_look`
+`verified-by: bravebot_tui::render::tests::the_shortcut_list_reflects_custom_keybindings`
+`verified-by: bravebot_tui::render::tests::the_shortcut_list_names_the_scope_chord`
+`verified-by: bravebot_tui::render::tests::the_shortcut_list_names_the_todos_chord`
+`verified-by: bravebot_tui::render::tests::the_stashed_line_names_the_custom_stash_chord`
+`verified-by: bravebot_tui::render::tests::the_help_names_the_chord_the_scroller_was_opened_with`
+`verified-by: bravebot_tui::render::tests::the_help_names_every_key_that_closes_the_scroller`
+`verified-by: bravebot_tui::render::tests::how_to_search_the_prompts_is_said_where_somebody_would_look`
 `verified-by: bravebot_tui::history_search::the_keys_under_the_search_name_the_chord_that_narrows_it`
-`verified-by: bravebot_tui::render::the_row_that_says_what_the_turn_is_doing_leaves_the_key_to_the_hint_line`
-`verified-by: bravebot_tui::render::a_picture_on_the_clipboard_says_which_key_carries_it`
+`verified-by: bravebot_tui::render::tests::the_row_that_says_what_the_turn_is_doing_leaves_the_key_to_the_hint_line`
+`verified-by: bravebot_tui::render::tests::a_picture_on_the_clipboard_says_which_key_carries_it`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::a_moved_chord_is_read_inside_the_search_it_opened`
 `verified-by: bravebot_tui::app::tests::watching::a_moved_chord_leaves_the_view_it_opened`
 `verified-by: bravebot_tui::app::tests::watching::the_chord_an_action_was_moved_off_does_nothing_inside_the_view`
@@ -2798,20 +2798,20 @@ and a person who typed one by accident would otherwise find out from what the ne
 `verified-by: bravebot_tui::vim::a_count_stops_growing_at_the_cap`
 `verified-by: bravebot_tui::vim::a_digit_is_a_count_only_where_nothing_is_waiting_for_that_key`
 `verified-by: bravebot_tui::vim::the_two_counts_of_an_instruction_multiply`
-`verified-by: bravebot_tui::state::a_count_repeats_a_motion`
-`verified-by: bravebot_tui::state::a_count_moves_the_end_of_the_selection`
-`verified-by: bravebot_tui::state::a_count_moves_the_caret_by_rows`
-`verified-by: bravebot_tui::state::a_count_stops_where_the_line_does`
-`verified-by: bravebot_tui::state::a_count_makes_the_input_motions_a_row`
-`verified-by: bravebot_tui::state::the_underscore_key_is_the_first_word_of_the_row_its_count_names`
-`verified-by: bravebot_tui::state::the_bar_key_is_the_column_its_count_names`
-`verified-by: bravebot_tui::state::a_counted_bracket_key_moves_nothing`
-`verified-by: bravebot_tui::state::the_bare_join_puts_nothing_where_the_newline_was`
-`verified-by: bravebot_tui::state::a_count_claims_the_row_keys_and_leaves_the_search_key`
-`verified-by: bravebot_tui::state::r_with_fewer_characters_left_than_its_count_changes_nothing`
-`verified-by: bravebot_tui::state::undo_goes_back_a_change_at_a_time`
-`verified-by: bravebot_tui::state::the_repeat_key_opens_again_and_types_again`
-`verified-by: bravebot_tui::state::an_extent_that_names_no_quantity_takes_no_count`
+`verified-by: bravebot_tui::state::tests::a_count_repeats_a_motion`
+`verified-by: bravebot_tui::state::tests::a_count_moves_the_end_of_the_selection`
+`verified-by: bravebot_tui::state::tests::a_count_moves_the_caret_by_rows`
+`verified-by: bravebot_tui::state::tests::a_count_stops_where_the_line_does`
+`verified-by: bravebot_tui::state::tests::a_count_makes_the_input_motions_a_row`
+`verified-by: bravebot_tui::state::tests::the_underscore_key_is_the_first_word_of_the_row_its_count_names`
+`verified-by: bravebot_tui::state::tests::the_bar_key_is_the_column_its_count_names`
+`verified-by: bravebot_tui::state::tests::a_counted_bracket_key_moves_nothing`
+`verified-by: bravebot_tui::state::tests::the_bare_join_puts_nothing_where_the_newline_was`
+`verified-by: bravebot_tui::state::tests::a_count_claims_the_row_keys_and_leaves_the_search_key`
+`verified-by: bravebot_tui::state::tests::r_with_fewer_characters_left_than_its_count_changes_nothing`
+`verified-by: bravebot_tui::state::tests::undo_goes_back_a_change_at_a_time`
+`verified-by: bravebot_tui::state::tests::the_repeat_key_opens_again_and_types_again`
+`verified-by: bravebot_tui::state::tests::an_extent_that_names_no_quantity_takes_no_count`
 
 <a id="INPUT-36"></a>
 ### INPUT-36: Ctrl-Enter stops the turn and sends what is waiting, as one turn
@@ -2861,26 +2861,26 @@ would have typed had they known in advance.
 `verified-by: bravebot_tui::app::tests::input_turn::ctrl_enter_with_nothing_to_send_leaves_the_turn_running`
 `verified-by: bravebot_tui::app::tests::input_turn::ctrl_enter_during_a_single_request_only_queues`
 `verified-by: bravebot_tui::app::tests::input_turn::what_ctrl_enter_hurried_goes_as_one_turn_once_the_turn_stops`
-`verified-by: bravebot_tui::state::hurried_prompts_go_as_one_turn_carrying_what_each_of_them_named`
-`verified-by: bravebot_tui::state::a_prompt_queued_after_the_hurry_waits_for_a_turn_of_its_own`
-`verified-by: bravebot_tui::state::a_command_between_hurried_prompts_keeps_its_place`
-`verified-by: bravebot_tui::state::there_is_nothing_to_hurry_without_a_turn_running_and_something_waiting`
-`verified-by: bravebot_tui::state::stopping_a_hurried_turn_forgets_every_prompt_in_it`
-`verified-by: bravebot_tui::render::the_offer_to_send_now_is_drawn_under_the_last_waiting_prompt`
-`verified-by: bravebot_tui::render::the_offer_to_send_now_is_dropped_whole_where_it_does_not_fit`
-`verified-by: bravebot_tui::state::the_offer_is_not_made_to_a_turn_already_stopping`
-`verified-by: bravebot_tui::render::the_list_names_the_chord_that_sends_what_is_queued`
-`verified-by: bravebot_tui::state::a_count_says_how_much_of_the_extent_an_operator_takes`
-`verified-by: bravebot_tui::state::a_counted_change_is_one_change_and_one_undo_step`
-`verified-by: bravebot_tui::state::a_count_in_front_of_the_repeat_key_replaces_the_recorded_one`
-`verified-by: bravebot_tui::state::a_count_is_how_many_copies_the_register_puts_back`
-`verified-by: bravebot_tui::state::a_count_is_how_many_rows_join`
-`verified-by: bravebot_tui::state::a_digit_a_waiting_key_asked_for_is_that_key`
-`verified-by: bravebot_tui::state::an_instruction_spends_the_count_typed_in_front_of_it`
-`verified-by: bravebot_tui::state::escape_abandons_a_count`
-`verified-by: bravebot_tui::state::the_count_is_part_of_what_the_hint_line_draws`
+`verified-by: bravebot_tui::state::tests::hurried_prompts_go_as_one_turn_carrying_what_each_of_them_named`
+`verified-by: bravebot_tui::state::tests::a_prompt_queued_after_the_hurry_waits_for_a_turn_of_its_own`
+`verified-by: bravebot_tui::state::tests::a_command_between_hurried_prompts_keeps_its_place`
+`verified-by: bravebot_tui::state::tests::there_is_nothing_to_hurry_without_a_turn_running_and_something_waiting`
+`verified-by: bravebot_tui::state::tests::stopping_a_hurried_turn_forgets_every_prompt_in_it`
+`verified-by: bravebot_tui::render::tests::the_offer_to_send_now_is_drawn_under_the_last_waiting_prompt`
+`verified-by: bravebot_tui::render::tests::the_offer_to_send_now_is_dropped_whole_where_it_does_not_fit`
+`verified-by: bravebot_tui::state::tests::the_offer_is_not_made_to_a_turn_already_stopping`
+`verified-by: bravebot_tui::render::tests::the_list_names_the_chord_that_sends_what_is_queued`
+`verified-by: bravebot_tui::state::tests::a_count_says_how_much_of_the_extent_an_operator_takes`
+`verified-by: bravebot_tui::state::tests::a_counted_change_is_one_change_and_one_undo_step`
+`verified-by: bravebot_tui::state::tests::a_count_in_front_of_the_repeat_key_replaces_the_recorded_one`
+`verified-by: bravebot_tui::state::tests::a_count_is_how_many_copies_the_register_puts_back`
+`verified-by: bravebot_tui::state::tests::a_count_is_how_many_rows_join`
+`verified-by: bravebot_tui::state::tests::a_digit_a_waiting_key_asked_for_is_that_key`
+`verified-by: bravebot_tui::state::tests::an_instruction_spends_the_count_typed_in_front_of_it`
+`verified-by: bravebot_tui::state::tests::escape_abandons_a_count`
+`verified-by: bravebot_tui::state::tests::the_count_is_part_of_what_the_hint_line_draws`
 `verified-by: bravebot_tui::app::tests::input_turn::a_counted_row_key_never_reaches_the_prompt_history`
-`verified-by: bravebot_tui::render::the_hint_line_draws_the_count_in_front_of_an_instruction`
+`verified-by: bravebot_tui::render::tests::the_hint_line_draws_the_count_in_front_of_an_instruction`
 
 <a id="INPUT-37"></a>
 ### INPUT-37: `R` types over the line, and Backspace puts back what it took
@@ -2920,16 +2920,16 @@ mode typed is not an instruction the session keeps; both are known costs.
 
 `verified-by: bravebot_tui::vim::replace_mode_and_the_last_selection_have_keys_of_their_own`
 `verified-by: bravebot_tui::vim::only_normal_and_visual_mode_take_letters_as_instructions`
-`verified-by: bravebot_tui::state::capital_r_types_each_character_in_place_of_the_one_under_the_caret`
-`verified-by: bravebot_tui::state::capital_r_past_the_end_of_a_row_adds_to_it`
-`verified-by: bravebot_tui::state::a_new_line_while_typing_over_breaks_the_row_without_taking_a_character`
-`verified-by: bravebot_tui::state::typing_over_a_marker_goes_in_beside_it`
-`verified-by: bravebot_tui::state::backspace_while_typing_over_puts_back_what_was_there`
-`verified-by: bravebot_tui::state::typing_over_is_one_change_to_undo_and_none_to_repeat`
-`verified-by: bravebot_tui::state::typing_over_a_line_that_arrived_whole_is_a_change_of_its_own`
-`verified-by: bravebot_tui::state::a_count_in_front_of_capital_r_is_spent`
-`verified-by: bravebot_tui::state::the_keys_that_delete_backwards_take_back_what_was_typed_over`
-`verified-by: bravebot_tui::render::the_hint_line_says_which_vi_mode_the_box_is_in`
+`verified-by: bravebot_tui::state::tests::capital_r_types_each_character_in_place_of_the_one_under_the_caret`
+`verified-by: bravebot_tui::state::tests::capital_r_past_the_end_of_a_row_adds_to_it`
+`verified-by: bravebot_tui::state::tests::a_new_line_while_typing_over_breaks_the_row_without_taking_a_character`
+`verified-by: bravebot_tui::state::tests::typing_over_a_marker_goes_in_beside_it`
+`verified-by: bravebot_tui::state::tests::backspace_while_typing_over_puts_back_what_was_there`
+`verified-by: bravebot_tui::state::tests::typing_over_is_one_change_to_undo_and_none_to_repeat`
+`verified-by: bravebot_tui::state::tests::typing_over_a_line_that_arrived_whole_is_a_change_of_its_own`
+`verified-by: bravebot_tui::state::tests::a_count_in_front_of_capital_r_is_spent`
+`verified-by: bravebot_tui::state::tests::the_keys_that_delete_backwards_take_back_what_was_typed_over`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_which_vi_mode_the_box_is_in`
 `verified-by: bravebot_tui::app::tests::input_turn::the_two_paths_answer_the_same_set_of_keys`
 
 <a id="INPUT-39"></a>
@@ -2969,9 +2969,9 @@ a line put away on purpose ([INPUT-17](#INPUT-17)).
 `verified-by: bravebot_tui::app::tests::input_turn::clearing_an_empty_or_blank_line_keeps_no_draft`
 `verified-by: bravebot_tui::app::tests::input_turn::the_kept_draft_is_not_a_candidate_for_the_search`
 `verified-by: bravebot_tui::app::tests::input_turn::ctrl_s_on_the_recalled_draft_puts_it_away`
-`verified-by: bravebot_tui::state::what_a_cleared_line_named_is_named_again_when_the_draft_comes_back`
-`verified-by: bravebot_tui::state::the_caret_lands_at_the_end_of_a_recalled_draft`
-`verified-by: bravebot_tui::state::a_cleared_command_comes_back_as_words_and_not_as_a_command`
+`verified-by: bravebot_tui::state::tests::what_a_cleared_line_named_is_named_again_when_the_draft_comes_back`
+`verified-by: bravebot_tui::state::tests::the_caret_lands_at_the_end_of_a_recalled_draft`
+`verified-by: bravebot_tui::state::tests::a_cleared_command_comes_back_as_words_and_not_as_a_command`
 `verified-by: bravebot_tui::history::up_brings_the_draft_back_before_the_newest_prompt`
 `verified-by: bravebot_tui::history::down_walks_forward_through_the_draft_to_the_typed_line`
 `verified-by: bravebot_tui::history::a_draft_is_recalled_when_nothing_has_been_sent`
@@ -2993,7 +2993,7 @@ screen keeps the old size's layout, and the bottom row suffers most. Every other
 pass, so only the idle loop needs this event.
 
 `verified-by: bravebot_tui::app::tests::input_terminal::a_resize_while_the_box_is_idle_asks_for_a_frame`
-`verified-by: bravebot_tui::render::a_frame_drawn_after_a_resize_is_the_frame_of_a_terminal_that_size_from_the_start`
+`verified-by: bravebot_tui::render::tests::a_frame_drawn_after_a_resize_is_the_frame_of_a_terminal_that_size_from_the_start`
 
 <a id="INPUT-43"></a>
 ### INPUT-43: an empty box may hold one suggested next prompt, which only Tab or Right takes
@@ -3053,8 +3053,8 @@ nobody asked for on each turn is the cost this setting exists to let a person ch
 `verified-by: bravebot_tui::app::tests::input_turn::a_worker_that_ends_without_answering_is_forgotten`
 `verified-by: bravebot_tui::app::tests::input_turn::an_answer_that_arrives_after_typing_is_charged_and_not_offered`
 `verified-by: bravebot_tui::app::tests::input_turn::no_request_is_made_where_the_setting_is_off_or_no_turn_answered`
-`verified-by: bravebot_tui::render::a_suggestion_is_drawn_in_the_empty_box_in_place_of_the_invitation`
-`verified-by: bravebot_tui::render::a_suggestion_is_dimmed_as_the_invitation_is`
+`verified-by: bravebot_tui::render::tests::a_suggestion_is_drawn_in_the_empty_box_in_place_of_the_invitation`
+`verified-by: bravebot_tui::render::tests::a_suggestion_is_dimmed_as_the_invitation_is`
 
 <a id="INPUT-44"></a>
 ### INPUT-44: the ordinary box has an undo step too, one per edit and one for a run of typing
@@ -3104,21 +3104,21 @@ has otherwise finished typing.
 
 `verified-by: bravebot_tui::keybindings::the_undo_chord_is_ctrl_underscore_and_can_be_moved`
 `verified-by: bravebot_tui::keybindings::every_spelling_a_terminal_sends_for_ctrl_underscore_answers_the_default`
-`verified-by: bravebot_tui::state::a_typing_run_in_the_ordinary_box_is_one_change_to_undo`
-`verified-by: bravebot_tui::state::ctrl_u_then_undo_restores_the_line_and_caret_in_the_ordinary_box`
-`verified-by: bravebot_tui::state::undo_after_a_send_has_nothing_to_restore_in_the_ordinary_box`
-`verified-by: bravebot_tui::state::undo_brings_back_a_deleted_marker_with_its_attachment`
+`verified-by: bravebot_tui::state::tests::a_typing_run_in_the_ordinary_box_is_one_change_to_undo`
+`verified-by: bravebot_tui::state::tests::ctrl_u_then_undo_restores_the_line_and_caret_in_the_ordinary_box`
+`verified-by: bravebot_tui::state::tests::undo_after_a_send_has_nothing_to_restore_in_the_ordinary_box`
+`verified-by: bravebot_tui::state::tests::undo_brings_back_a_deleted_marker_with_its_attachment`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_undo_chord_puts_back_what_a_delete_took`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_undo_chord_takes_back_a_whole_typing_run`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_undo_chord_leaves_the_next_run_able_to_open_its_own_step`
 `verified-by: bravebot_tui::app::tests::input_vi::the_undo_chord_works_in_vi_insert_mode_without_leaving_it`
 `verified-by: bravebot_tui::app::tests::input_history_and_box::the_undo_chord_works_while_a_turn_is_running`
-`verified-by: bravebot_tui::state::a_second_typing_run_after_undo_opens_its_own_step`
-`verified-by: bravebot_tui::state::typing_after_a_yank_opens_its_own_run`
-`verified-by: bravebot_tui::state::undo_after_clearing_has_nothing_to_restore_in_the_ordinary_box`
-`verified-by: bravebot_tui::state::undo_after_stashing_has_nothing_to_restore_in_the_ordinary_box`
-`verified-by: bravebot_tui::state::undo_after_a_style_switch_has_nothing_to_restore_in_the_ordinary_box`
-`verified-by: bravebot_tui::state::undo_after_recalling_history_has_nothing_to_restore_in_the_ordinary_box`
+`verified-by: bravebot_tui::state::tests::a_second_typing_run_after_undo_opens_its_own_step`
+`verified-by: bravebot_tui::state::tests::typing_after_a_yank_opens_its_own_run`
+`verified-by: bravebot_tui::state::tests::undo_after_clearing_has_nothing_to_restore_in_the_ordinary_box`
+`verified-by: bravebot_tui::state::tests::undo_after_stashing_has_nothing_to_restore_in_the_ordinary_box`
+`verified-by: bravebot_tui::state::tests::undo_after_a_style_switch_has_nothing_to_restore_in_the_ordinary_box`
+`verified-by: bravebot_tui::state::tests::undo_after_recalling_history_has_nothing_to_restore_in_the_ordinary_box`
 `verified-by: bravebot_tui::keybindings::an_alternate_spelling_given_to_another_action_no_longer_answers_undo`
 `verified-by: bravebot_tui::keybindings::an_alternate_spelling_given_to_enhance_no_longer_answers_undo`
 `verified-by: bravebot_tui::keybindings::a_block_written_before_undo_existed_that_named_ctrl_underscore_gives_it_up`
@@ -3143,10 +3143,10 @@ slow. A typed character is the one thing a person watches the screen for, so not
 with something else may stand between it and the screen.
 
 `verified-by: bravebot_tui::input::only_a_stream_of_positions_or_sizes_is_an_event_a_frame_waits_out`
-`verified-by: bravebot_tui::render::a_keystroke_is_drawn_without_measuring_the_transcript_again`
-`verified-by: bravebot_tui::render::an_entry_edited_after_a_frame_is_drawn_as_edited`
-`verified-by: bravebot_tui::render::a_change_of_width_or_trail_is_not_answered_from_the_lines_kept_before_it`
-`verified-by: bravebot_tui::render::drawing_the_visible_slice_matches_wrapping_the_whole_transcript`
+`verified-by: bravebot_tui::render::tests::a_keystroke_is_drawn_without_measuring_the_transcript_again`
+`verified-by: bravebot_tui::render::tests::an_entry_edited_after_a_frame_is_drawn_as_edited`
+`verified-by: bravebot_tui::render::tests::a_change_of_width_or_trail_is_not_answered_from_the_lines_kept_before_it`
+`verified-by: bravebot_tui::render::tests::drawing_the_visible_slice_matches_wrapping_the_whole_transcript`
 `verified-by: bravebot_mentions::lib::a_settled_directory_is_not_read_again_while_it_is_unchanged`
 `verified-by: bravebot_mentions::lib::a_changed_or_recently_touched_directory_is_read_afresh`
 `verified-by: bravebot_tui::references::the_callers_of_one_key_press_share_one_reading_of_the_directory`
@@ -3271,7 +3271,7 @@ has, since one byte another program writes should not take the terminal from the
 `verified-by: bravebot_tui::keybindings::a_chord_contested_with_suspend_is_given_up_by_the_request`
 `verified-by: bravebot_tui::keybindings::suspend_moved_onto_an_undo_spelling_takes_it_from_undo`
 `verified-by: bravebot_tui::keybindings::where_nothing_suspends_ctrl_z_is_free_for_another_action`
-`verified-by: bravebot_tui::render::the_shortcut_list_names_the_suspend_chord`
+`verified-by: bravebot_tui::render::tests::the_shortcut_list_names_the_suspend_chord`
 `verified-by: bravebot_tui::app::tests::input_terminal::every_mode_a_session_asks_for_is_given_back`
 
 <a id="INPUT-48"></a>
@@ -3358,7 +3358,7 @@ reaches for it with the line half written, where a command word would have to be
 `verified-by: bravebot_tui::app::tests::input_keys::the_note_names_the_key_that_puts_the_line_back_in_each_style`
 `verified-by: bravebot_tui::app::tests::input_keys::an_enhancements_cost_is_charged_to_the_session`
 `verified-by: bravebot_tui::app::tests::input_keys::characters_that_draw_as_nothing_are_taken_out_of_an_enhancement_and_counted`
-`verified-by: bravebot_tui::render::the_shortcuts_name_the_enhance_chord_in_force`
+`verified-by: bravebot_tui::render::tests::the_shortcuts_name_the_enhance_chord_in_force`
 
 <a id="INPUT-49"></a>
 ### INPUT-49: a burst of pointer positions is read as the last of it

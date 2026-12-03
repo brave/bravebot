@@ -539,7 +539,7 @@ A check is announced the same way, for the same reason.
 `verified-by: bravebot_agent::hooks::a_moment_with_no_hook_announces_nothing`
 `verified-by: bravebot_agent::turn::a_reporter_is_told_which_hook_holds_the_turn`
 `verified-by: bravebot_ui_bridge::reporting::a_running_hook_crosses_as_a_pair_naming_the_moment_and_the_program`
-`verified-by: bravebot_tui::state::a_running_hook_names_the_indicator_and_gives_it_back`
+`verified-by: bravebot_tui::state::tests::a_running_hook_names_the_indicator_and_gives_it_back`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::a_hook_running_after_a_summary_is_named_and_its_trouble_said`
 `verified-by: bravebot_agent::hooks::a_session_start_hook_is_announced_once_however_often_it_is_asked`
 `verified-by: bravebot_ui_bridge::session_hooks::a_start_hook_holding_the_first_turn_is_announced_while_it_runs`

@@ -1070,9 +1070,9 @@ front of them for a turn they were told had finished.
 `verified-by: bravebot_agent::turn::each_waiting_answer_stays_in_the_transcript_even_when_it_repeats`
 `verified-by: bravebot_agent::turn::a_stop_during_the_wait_ends_the_turn_after_its_delegates_and_leaves_a_later_line`
 `verified-by: bravebot_agent::turn::a_stop_ends_a_wait_for_all_of_a_calls_delegates`
-`verified-by: bravebot_tui::state::a_turn_waiting_on_several_delegates_names_each_until_it_reports`
-`verified-by: bravebot_tui::state::a_turn_waiting_on_a_delegate_names_it_until_its_report_is_in`
-`verified-by: bravebot_tui::state::a_new_round_ends_the_wait_the_indicator_names`
+`verified-by: bravebot_tui::state::tests::a_turn_waiting_on_several_delegates_names_each_until_it_reports`
+`verified-by: bravebot_tui::state::tests::a_turn_waiting_on_a_delegate_names_it_until_its_report_is_in`
+`verified-by: bravebot_tui::state::tests::a_new_round_ends_the_wait_the_indicator_names`
 `verified-by: bravebot_agent::turn::a_request_no_marker_rule_can_answer_is_told_so_and_not_hung_up_on`
 
 <a id="DELEGATE-18"></a>

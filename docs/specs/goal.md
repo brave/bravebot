@@ -83,7 +83,7 @@ What it keeps going is whatever the person asks for next.
 state, and turning one into a first prompt would send a request the person did not write, phrased
 by this program, about work it had guessed at.
 
-`verified-by: bravebot_tui::state::setting_a_goal_starts_no_turn`
+`verified-by: bravebot_tui::state::tests::setting_a_goal_starts_no_turn`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::the_goal_command_sets_a_condition_without_sending_anything`
 `verified-by: bravebot_ui_bridge::goal_tests::setting_a_goal_starts_no_turn_and_says_the_goal_changed`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/goal-command.test.mjs asserts that only /goal and /goal <condition> are the command, that exitOf routes the typed line to the goal and a longer word such as /goals to a prompt, and that the composer sends the line to session.goal before send, interject or the queue; make check-ui runs it)`
@@ -154,7 +154,7 @@ program keeps working.
 
 `verified-by: bravebot_agent::goal::the_check_carries_what_the_exchange_had_met`
 `verified-by: bravebot_agent::turn::a_check_over_an_exchange_that_met_something_untrusted_comes_back_quarantined`
-`verified-by: bravebot_tui::state::only_a_condition_not_met_yet_carries_the_work_on_and_every_other_outcome_ends_the_goal`
+`verified-by: bravebot_tui::state::tests::only_a_condition_not_met_yet_carries_the_work_on_and_every_other_outcome_ends_the_goal`
 
 <a id="GOAL-6"></a>
 ### GOAL-6: one verdict carries the work on, and every other outcome ends the goal
@@ -172,8 +172,8 @@ program keeps working.
 reason to keep a session working, and the failure this is built to have is a goal that ends early
 rather than one that spends a budget on a judge that has stopped answering.
 
-`verified-by: bravebot_tui::state::only_a_condition_not_met_yet_carries_the_work_on_and_every_other_outcome_ends_the_goal`
-`verified-by: bravebot_tui::state::a_verdict_against_no_goal_sends_nothing`
+`verified-by: bravebot_tui::state::tests::only_a_condition_not_met_yet_carries_the_work_on_and_every_other_outcome_ends_the_goal`
+`verified-by: bravebot_tui::state::tests::a_verdict_against_no_goal_sends_nothing`
 `verified-by: bravebot_ui_bridge::goal_tests::a_goal_that_is_met_ends`
 
 <a id="GOAL-7"></a>
@@ -189,7 +189,7 @@ holding the session open, or it treats the reason as the whole of the job.
 
 `verified-by: bravebot_agent::goal::the_work_is_sent_back_with_the_condition_and_not_only_the_reason`
 `verified-by: bravebot_agent::goal::work_sent_back_without_a_reason_says_nothing_about_one`
-`verified-by: bravebot_tui::state::a_goal_that_is_not_met_sends_the_work_back_with_the_condition_and_the_reason`
+`verified-by: bravebot_tui::state::tests::a_goal_that_is_not_met_sends_the_work_back_with_the_condition_and_the_reason`
 `verified-by: bravebot_ui_bridge::goal_tests::a_goal_not_met_sends_the_work_back_as_the_drivers_sentence_naming_no_file`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/goal-command.test.mjs asserts that the prompt a goal.carried event announces is drawn as the driver's row and not as a line the person typed; make check-ui runs it)`
 
@@ -224,8 +224,8 @@ pays for it.
 
 `verified-by: bravebot_tui::goals::a_goal_stops_sending_the_work_back_once_its_rounds_are_spent`
 `verified-by: bravebot_tui::goals::the_reason_from_the_round_that_gave_up_is_still_kept`
-`verified-by: bravebot_tui::state::a_goal_that_runs_out_of_rounds_stops_rather_than_sending_the_work_back_again`
-`verified-by: bravebot_tui::state::a_goal_that_gives_up_says_what_the_last_check_said`
+`verified-by: bravebot_tui::state::tests::a_goal_that_runs_out_of_rounds_stops_rather_than_sending_the_work_back_again`
+`verified-by: bravebot_tui::state::tests::a_goal_that_gives_up_says_what_the_last_check_said`
 `verified-by: bravebot_ui_bridge::goal_tests::the_eleventh_not_met_ends_the_goal_as_spent`
 
 <a id="GOAL-20"></a>
@@ -245,8 +245,8 @@ on what a reply or a result said, so no untrusted byte decides it.
 
 `verified-by: bravebot_tui::goals::rounds_with_no_tool_call_in_a_row_stop_the_goal_without_clearing_it`
 `verified-by: bravebot_tui::goals::a_round_that_made_a_call_starts_the_count_again`
-`verified-by: bravebot_tui::state::rounds_that_make_no_tool_call_stop_the_goal_and_leave_it_set`
-`verified-by: bravebot_tui::state::rounds_that_make_a_call_are_not_a_stall`
+`verified-by: bravebot_tui::state::tests::rounds_that_make_no_tool_call_stop_the_goal_and_leave_it_set`
+`verified-by: bravebot_tui::state::tests::rounds_that_make_a_call_are_not_a_stall`
 `verified-by: bravebot_ui_bridge::goal_tests::a_turn_under_a_goal_arms_no_watch_and_its_calls_are_counted`
 `verified-by: bravebot_ui_bridge::goal_tests::a_stalled_goal_is_an_open_loop`
 
@@ -299,7 +299,7 @@ one that failed, is not judged and leaves the goal set, as in the terminal. A pr
 sends before the window asks for the next step goes first: it clears the check that was due, and its
 own turn's end makes the check due again.
 
-`verified-by: bravebot_tui::state::clearing_a_goal_says_so_and_says_nothing_when_there_was_none`
+`verified-by: bravebot_tui::state::tests::clearing_a_goal_says_so_and_says_nothing_when_there_was_none`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::interrupting_takes_the_goal_off_before_it_leaves`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::a_stop_key_takes_the_goal_off_and_stops_the_check`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::a_stopped_goal_check_is_not_reported_as_a_failure`
@@ -308,9 +308,9 @@ own turn's end makes the check due again.
 `verified-by: bravebot_tui::app::tests::loops_and_goals::the_search_answers_the_stop_keys_before_the_goal_check_does`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::stopping_a_turn_leaves_the_goal_set`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::a_turn_that_failed_leaves_the_goal_where_it_was`
-`verified-by: bravebot_tui::state::clearing_the_session_takes_the_goal_off`
-`verified-by: bravebot_tui::state::clearing_a_session_with_no_goal_says_nothing_of_one`
-`verified-by: bravebot_tui::state::a_verdict_after_the_goal_was_cleared_is_neither_acted_on_nor_announced`
+`verified-by: bravebot_tui::state::tests::clearing_the_session_takes_the_goal_off`
+`verified-by: bravebot_tui::state::tests::clearing_a_session_with_no_goal_says_nothing_of_one`
+`verified-by: bravebot_tui::state::tests::a_verdict_after_the_goal_was_cleared_is_neither_acted_on_nor_announced`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::a_goal_is_not_judged_after_the_person_asked_to_leave`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::a_goal_is_not_judged_while_a_command_waits_in_the_queue`
 `verified-by: bravebot_ui_bridge::goal_tests::pause_resume_and_clear_say_when_they_changed_nothing`
@@ -341,7 +341,7 @@ dropped: it is not reported, ends no loop and stores no step.
 was asked for: the interval stops meaning anything once a tick can be held open for ten more turns,
 and the condition is judged against a turn that was going to be repeated anyway.
 
-`verified-by: bravebot_tui::state::a_goal_and_a_loop_are_never_both_running`
+`verified-by: bravebot_tui::state::tests::a_goal_and_a_loop_are_never_both_running`
 `verified-by: bravebot_agent::goal::starting_a_goal_ends_every_loop_and_names_each_by_its_number`
 `verified-by: bravebot_agent::goal::starting_a_goal_with_no_loop_live_ends_none`
 `verified-by: bravebot_agent::goal::starting_a_goal_replaces_one_already_set_paused_or_not`
@@ -385,12 +385,12 @@ nothing about goals.
 the transcript, and the count is the difference between a goal that is converging and one that is
 about to give up.
 
-`verified-by: bravebot_tui::state::each_verdict_is_announced_as_it_arrives`
+`verified-by: bravebot_tui::state::tests::each_verdict_is_announced_as_it_arrives`
 `verified-by: bravebot_tui::status::the_report_says_what_the_session_is_working_towards_and_how_many_rounds_are_left`
 `verified-by: bravebot_tui::status::a_session_with_no_goal_does_not_mention_one`
 `verified-by: bravebot_tui::status::the_report_says_how_long_a_goal_has_run_and_what_it_has_spent`
-`verified-by: bravebot_tui::state::a_goal_says_what_it_has_cost_since_it_was_set`
-`verified-by: bravebot_tui::state::the_goal_report_counts_what_the_turn_in_flight_has_spent`
+`verified-by: bravebot_tui::state::tests::a_goal_says_what_it_has_cost_since_it_was_set`
+`verified-by: bravebot_tui::state::tests::the_goal_report_counts_what_the_turn_in_flight_has_spent`
 `verified-by: bravebot_tui::status::the_goal_spend_includes_the_turn_in_flight`
 `verified-by: bravebot_tui::goals::a_goal_counts_what_was_spent_and_how_long_from_the_moment_it_was_armed`
 `verified-by: bravebot_ui_bridge::goal_tests::the_status_report_says_the_goal_and_nothing_without_one`
@@ -503,10 +503,10 @@ for having been interrupted would punish the detour the pause exists for.
 
 `verified-by: bravebot_tui::goals::pause_and_resume_are_whole_words_and_not_prefixes`
 `verified-by: bravebot_tui::goals::pausing_keeps_the_condition_and_the_rounds_and_resuming_arms_it_again`
-`verified-by: bravebot_tui::state::a_paused_goal_is_kept_but_not_in_force_until_it_is_resumed`
-`verified-by: bravebot_tui::state::pausing_or_resuming_says_when_it_changed_nothing`
-`verified-by: bravebot_tui::state::a_verdict_after_the_goal_was_paused_is_neither_acted_on_nor_announced`
-`verified-by: bravebot_tui::state::a_paused_goal_is_replaced_by_a_loop_and_still_refuses_one_a_turn_arranged`
+`verified-by: bravebot_tui::state::tests::a_paused_goal_is_kept_but_not_in_force_until_it_is_resumed`
+`verified-by: bravebot_tui::state::tests::pausing_or_resuming_says_when_it_changed_nothing`
+`verified-by: bravebot_tui::state::tests::a_verdict_after_the_goal_was_paused_is_neither_acted_on_nor_announced`
+`verified-by: bravebot_tui::state::tests::a_paused_goal_is_replaced_by_a_loop_and_still_refuses_one_a_turn_arranged`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::the_goal_command_pauses_and_resumes_the_goal_even_mid_turn`
 `verified-by: bravebot_tui::status::the_report_says_a_goal_is_paused`
 `verified-by: bravebot_tui::panel::a_paused_goal_is_drawn_and_says_it_is_paused`

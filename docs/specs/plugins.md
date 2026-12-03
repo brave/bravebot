@@ -626,7 +626,7 @@ were installed in.
 `verified-by: bravebot_tui::plugin_command::a_plugin_skill_named_like_a_home_skill_is_marked_and_the_home_one_is_offered`
 `verified-by: bravebot_agent::plugin_sources::a_plugin_skill_is_held_and_listed_as_a_home_skill_is`
 `verified-by: bravebot_agent::plugin_sources::a_plugin_definition_is_listed_as_a_home_definition_is`
-`verified-by: bravebot_tui::render::a_plugin_skill_row_says_it_came_from_a_plugin`
+`verified-by: bravebot_tui::render::tests::a_plugin_skill_row_says_it_came_from_a_plugin`
 
 <a id="PLUGIN-13"></a>
 ### PLUGIN-13: a part may name its own directory with one variable

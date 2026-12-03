@@ -142,17 +142,17 @@ the text of a program's output that the planner may read, which the information-
 for both ([RUN-21](tools/run.md#RUN-21)).
 
 `verified-by: bravebot_agent::confirm::del_and_each_c1_control_draw_as_a_mark_no_printable_character_draws_as`
-`verified-by: bravebot_tui::render::a_cut_fits_the_room_once_control_characters_are_drawn`
+`verified-by: bravebot_tui::render::tests::a_cut_fits_the_room_once_control_characters_are_drawn`
 `verified-by: bravebot_tui::render::transcript::a_mcp_note_quoting_an_alias_with_an_escape_is_drawn_with_the_escape_made_visible`
-`verified-by: bravebot_tui::render::printable_writes_out_every_character_that_draws_as_nothing`
+`verified-by: bravebot_tui::render::tests::printable_writes_out_every_character_that_draws_as_nothing`
 `verified-by: bravebot_approval::lib::the_hook_question_in_lines_writes_out_characters_that_draw_as_nothing_and_counts_them`
 `verified-by: bravebot_tui::confirm::hook::both_front_ends_give_the_same_words_and_the_same_count`
-`verified-by: bravebot_tui::render::a_cut_fits_the_room_once_characters_that_draw_as_nothing_are_written_out`
+`verified-by: bravebot_tui::render::tests::a_cut_fits_the_room_once_characters_that_draw_as_nothing_are_written_out`
 `verified-by: bravebot_tui::render::transcript::a_refusal_note_quoting_a_name_with_a_bidirectional_control_is_drawn_with_it_written_out`
 `verified-by: bravebot_tui::render::transcript::a_failure_line_quoting_a_name_with_a_zero_width_or_tag_character_is_drawn_with_it_written_out`
 `verified-by: bravebot_tui::render::transcript::a_mcp_note_quoting_an_alias_with_a_bidirectional_control_is_drawn_with_it_written_out`
 `verified-by: bravebot_tui::render::transcript::the_trail_a_person_opens_writes_out_a_checkouts_bidirectional_and_hidden_characters`
-`verified-by: bravebot_tui::state::a_value_written_out_past_the_most_a_note_shows_is_cut_with_an_ellipsis`
+`verified-by: bravebot_tui::state::tests::a_value_written_out_past_the_most_a_note_shows_is_cut_with_an_ellipsis`
 `verified-by: bravebot_cli::background::the_start_of_an_id_a_line_shows_is_drawn`
 `verified-by: bravebot_cli::mcp::an_alias_pasted_into_approve_or_enable_is_not_printed_with_its_control_characters`
 `verified-by: bravebot_cli::mcp::a_control_character_in_a_name_an_mcp_command_prints_is_drawn_as_its_picture`
@@ -181,7 +181,7 @@ for both ([RUN-21](tools/run.md#RUN-21)).
 `verified-by: bravebot_cli::running::what_sessions_import_prints_about_a_foreign_session_is_drawn_as_pictures`
 `verified-by: bravebot_cli::session_import::the_title_and_id_of_a_session_another_program_wrote_are_drawn_as_pictures`
 `verified-by: bravebot_tui::marking::quarantined_content_cannot_paint_its_own_margin`
-`verified-by: bravebot_tui::render::quarantined_content_is_shown_and_marked_on_every_line`
+`verified-by: bravebot_tui::render::tests::quarantined_content_is_shown_and_marked_on_every_line`
 `verified-by: bravebot_cli::progress::quarantined_content_is_shown_and_marked_on_every_line`
 `verified-by: bravebot_cli::progress::quarantined_content_cannot_paint_its_own_margin`
 `verified-by: bravebot_cli::layering::every_presentation_crate_is_named_by_the_clause_that_marks_content`
@@ -390,7 +390,7 @@ turn it is the context that turn worked from.
 `verified-by: bravebot_ui_bridge::wire::a_prompt_a_front_end_composed_crosses_as_a_tag_and_no_prose`
 `verified-by: bravebot_ui_bridge::wire::a_plan_mode_notice_crosses_as_plain_text_and_takes_no_ordinal`
 `verified-by: bravebot_ui_bridge::wire::a_front_end_may_name_its_own_tag_and_none_of_the_agents`
-`verified-by: bravebot_tui::state::a_replayed_composed_message_is_drawn_as_the_message_it_was`
+`verified-by: bravebot_tui::state::tests::a_replayed_composed_message_is_drawn_as_the_message_it_was`
 `verified-by: bravebot_ui_bridge::fork::a_file_the_agent_put_in_front_of_the_planner_is_not_a_prompt`
 `verified-by: bravebot_ui_bridge::fork::a_prompt_that_reads_like_a_composed_message_is_still_where_the_cut_lands`
 `verified-by: bravebot_ui_bridge::fork::a_typed_prompt_that_opens_like_a_note_is_a_fork_point`
