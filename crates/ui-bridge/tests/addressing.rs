@@ -1076,11 +1076,8 @@ fn a_session_started_under_a_definition_runs_its_turns_here_under_it() {
 /// ADDRESS-3: a fork works under the name its parent's record carries and records it, whether or
 /// not the parent has taken a turn here to settle it.
 #[test]
-#[expect(
-    clippy::expect_used,
-    clippy::panic,
-    reason = "a test fails by panicking"
-)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_fork_of_a_session_started_under_a_definition_keeps_the_name() {
     let scratch = Scratch::new("bridge-addressing-fork");
     scratch.define("harbour");
