@@ -279,8 +279,8 @@ The main process forwards only `session` and `name` from a window's request. In 
 conversation, and for a session it knows no folder for, it refuses a pick or a dropped pick before
 asking the bridge.
 
-The window's sentences for these are its own, because the terminal's name `--agent` and `/agent`,
-which the window does not have. A name that matches nothing is said with that name and without the
+The window's sentences for these are its own. They do not name `--agent` or `/agent`, as the
+terminal's sentences do, because the window has neither. A name that matches nothing is said with that name and without the
 list of the others, which the agent control shows. A turn refused for a missing pick has the code
 `agent_missing`, and one refused for a model that cannot be used has `agent_model_unusable`. The
 window titles its card from the code and shows the sentence as it arrived.
