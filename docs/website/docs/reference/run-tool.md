@@ -359,7 +359,7 @@ A line runs unasked only where all of these hold:
   operation, `curl`, `ssh` or a credential scope), and the platform holds a repository's `.git` back
   from every stage, which today is macOS;
 - no stage is `git`, and the line asks for no scope, toolchain list or `unconfined`, reads no private
-  input, redirects nothing and starts with no `NAME=value`;
+  input, redirects nothing into a file (`2>/dev/null` and `2>&1` are fine) and starts with no `NAME=value`;
 - no stage starts a file under a directory the session may write, and no stage is handed one as an
   argument where it is executable or the stage is an interpreter or wrapper (`sh`, `python3`, `node`, `env`
   and the like), including inside a `sh -c` string or an option's value. An argument is looked up whole,

@@ -599,3 +599,58 @@ fn trust_of_the_directory_answers_a_held_line_and_nothing_else() {
     );
     assert_eq!(asked.len(), 1, "a git line ran unasked");
 }
+
+/// RUN-5 and CMDLINE-5 through a turn: a stream sent to `/dev/null`, spelled exactly so, opens no
+/// file, so a held line that discards one is the plain line and runs unasked where the yes said so.
+/// Another spelling of the device is a file the line would write outside the workspace, and is
+/// refused before anybody is asked. Rejects a compiler that counts the device as a write, which
+/// would put every quiet line to a person.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_held_line_discarding_a_stream_runs_unasked_and_another_spelling_of_the_device_is_refused() {
+    bravebot_config::settle_run_network(Some(bravebot_sandbox::network::Network::Closed));
+    if !bravebot_sandbox::confinement_works_here() {
+        return;
+    }
+    let held_here = cfg!(target_os = "macos");
+    let scratch = Scratch::new("agent-confined-lines-discarding");
+    let work = scratch.path.join("work");
+    std::fs::create_dir_all(&work).expect("work");
+
+    for line in [
+        "touch discarded 2>/dev/null",
+        "touch discarded-both >/dev/null 2>&1",
+    ] {
+        let asked = a_turn_asking_for(&work, line, RunDecision::reject(), |workspace| {
+            trust_of(workspace, true)
+        });
+        assert_eq!(
+            asked.len(),
+            usize::from(!held_here),
+            "{line}: a held line discarding a stream was asked about, or an unheld one was not"
+        );
+    }
+    assert_eq!(
+        work.join("discarded").exists(),
+        held_here,
+        "a held line discarding standard error did not run, or an unheld one did"
+    );
+    assert_eq!(
+        work.join("discarded-both").exists(),
+        held_here,
+        "a held line discarding both streams did not run, or an unheld one did"
+    );
+    let (asked, result) = mock_model::a_turn_with_result_of(
+        &work,
+        "touch respelled 2>/dev//null",
+        RunDecision::reject(),
+        |workspace| trust_of(workspace, true),
+    );
+    assert!(
+        asked.is_empty() && result.contains("resolves outside the workspace"),
+        "a stream sent to another spelling of the device was not refused as a write outside the \
+         workspace: asked {} times, told {result}",
+        asked.len()
+    );
+    assert!(!work.join("respelled").exists());
+}

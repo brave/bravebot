@@ -279,7 +279,8 @@ settings and the person's answer and never from what a stage wrote or printed:
 - nothing the earlier questions above put to a person: a credential scope, a credential scope kept at
   an earlier prompt that a stage is lent ([SANDBOX-27](../sandboxing.md#SANDBOX-27)), a toolchain list, `unconfined`
   ([SANDBOX-26](../sandboxing.md#SANDBOX-26), [SANDBOX-29](../sandboxing.md#SANDBOX-29)), private input or a
-  `stdin_ref` ([RUN-6](#RUN-6)), a `>` redirection, a leading environment assignment, another tree ([RUN-8](#RUN-8)),
+  `stdin_ref` ([RUN-6](#RUN-6)), a `>` redirection into a file (a stream sent to `/dev/null` spelled exactly so, or
+  `2>&1`, opens none and is not one), a leading environment assignment, another tree ([RUN-8](#RUN-8)),
   or a rule that says ask ([permissions.md](../permissions.md));
 - no stage's program is a file under a directory the plan may write to, the checkout holding a session
   directory among them ([SANDBOX-20](../sandboxing.md#SANDBOX-20)), and no stage is given such a file
@@ -444,6 +445,7 @@ for the same reason: anything it does not fully recognise asks.
 `verified-by: bravebot_agent::confine::tests::a_quoted_name_in_a_command_string_names_the_file_it_runs`
 `verified-by: bravebot_agent::trusted::an_answer_kept_before_the_question_said_so_does_not_say_so_until_answered_again`
 `verified-by: bravebot_agent::confined_lines::trust_of_the_directory_answers_a_held_line_and_nothing_else`
+`verified-by: bravebot_agent::confined_lines::a_held_line_discarding_a_stream_runs_unasked_and_another_spelling_of_the_device_is_refused`
 `verified-by: bravebot_core::policy::the_answer_given_for_the_working_directory_does_not_cover_a_checkout`
 `verified-by: bravebot_agent::confined_lines::trust_of_the_directory_does_not_answer_a_held_line_in_a_checkout`
 
