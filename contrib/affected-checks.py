@@ -216,6 +216,7 @@ def classify_by_area(path, desktop, fuzz):
     if path in (
         "contrib/check-lint-increase.py",
         "contrib/check-mobile.py",
+        "contrib/check-bindings.py",
         "contrib/check-code-selectors.py",
         "contrib/check-refused-locations.py",
         "contrib/drive_tui.py",
@@ -491,6 +492,7 @@ CASES = (
     ("crates/agent/Cargo.toml", {"rust", "build", "deps", "fuzz"}),
     ("crates/tui/Cargo.toml", {"rust", "build", "deps"}),
     ("uniffi-bindgen/src/main.rs", {"rust"}),
+    ("contrib/check-bindings.py", {"rust"}),
     ("uniffi-bindgen/Cargo.toml", {"rust", "deps"}),
     ("uniffi-bindgen/Cargo.lock", {"rust", "deps"}),
     ("fuzz/src/lib.rs", {"fuzz"}),
