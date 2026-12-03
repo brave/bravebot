@@ -1202,11 +1202,6 @@ impl CacheLifetimes {
             },
         }
     }
-
-    /// Whether any breakpoint asks for a lifetime, which is what a refusal could be about.
-    pub fn asks_any(self) -> bool {
-        self.prefix.is_some() || self.conversation.is_some()
-    }
 }
 
 /// Which accounts a roster asks for its rows: a stored sign-in's token goes to the serving host of each
@@ -7595,7 +7590,6 @@ mod tests {
                 conversation: None,
             }
         );
-        assert!(CacheLifetimes::for_setting(None).asks_any());
         for ttl in CacheTtl::ALL {
             assert_eq!(
                 CacheLifetimes::for_setting(Some(ttl)),
@@ -7606,7 +7600,13 @@ mod tests {
                 "{ttl:?}"
             );
         }
-        assert!(!CacheLifetimes::NONE.asks_any());
+        assert_eq!(
+            CacheLifetimes::NONE,
+            CacheLifetimes {
+                prefix: None,
+                conversation: None,
+            }
+        );
     }
 
     /// The lifetime the settings chose reaches every place a request is built from: the gateway
