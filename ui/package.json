@@ -7,9 +7,9 @@
   "packageManager": "pnpm@11.28.2+sha512.755ce2fe3c05bfd7bb412b42aff3c5c55cd38c529c6eca810475497ae36746c571e4b6e1814e6e7e4b97d7ee864b8a0e44673c3b297a50e0ac28771c5ce15d27",
   "main": "./out/main/index.js",
   "scripts": {
-    "postinstall": "pnpm run setup:electron && node scripts/patch-leo-types.mjs",
+    "postinstall": "pnpm run setup:electron",
     "name-dev-app": "node scripts/name-dev-app.mjs",
-    "deps": "node scripts/check-deps.mjs && node scripts/patch-leo-types.mjs",
+    "deps": "node scripts/check-deps.mjs",
     "prebridge": "pnpm run deps",
     "bridge": "./scripts/build-bridge.sh",
     "dev": "pnpm run deps && pnpm run setup:electron && pnpm run bridge && electron-vite dev",
@@ -100,7 +100,7 @@
     "vite": "^7.3.7"
   },
   "dependencies": {
-    "@brave/leo": "github:brave/leo#c5f9c8f78f3df5b767a83ad67babd8b29323266a",
+    "@brave/nala": "6.0.0",
     "highlight.js": "^11.11.2",
     "lowlight": "^3.3.0",
     "react": "^19.0.0",

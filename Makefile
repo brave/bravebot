@@ -901,8 +901,7 @@ check-mobile:
 	python3 contrib/check-mobile.py $(MOBILE_TARGETS) --pure $(MOBILE_PURE_CRATES) --native $(MOBILE_NATIVE_CRATES)
 
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
-# steps below. Leo's build is cached in pnpm's store, which CI restores, so a warm install does
-# not build it again.
+# steps below.
 UI_INSTALL ?= pnpm --dir ui install --frozen-lockfile
 check-ui-build: check-extension
 	$(UI_INSTALL)

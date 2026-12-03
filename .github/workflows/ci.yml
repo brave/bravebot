@@ -872,9 +872,7 @@ jobs:
         with:
           node-version: "24"
 
-      # Corepack provides the pnpm version ui/package.json pins, and Leo's prepare step uses it
-      # too. pnpm keeps Leo's build in its store, so a warm store installs without preparing Leo
-      # again.
+      # Corepack provides the pnpm version ui/package.json pins.
       - name: Enable pnpm
         id: pnpm
         run: |

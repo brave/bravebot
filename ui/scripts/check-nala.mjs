@@ -34,7 +34,7 @@ const cssFiles = walk(renderer, (name) => name.endsWith('.css'))
 const tsxFiles = walk(renderer, (name) => name.endsWith('.tsx') || name.endsWith('.ts'))
 
 const leoTokens = new Set(
-  [...readFileSync(join(root, 'node_modules/@brave/leo/tokens/css/variables.css'), 'utf8').matchAll(/(--leo-[a-z0-9-]+)\s*:/g)].map((m) => m[1]),
+  [...readFileSync(join(root, 'node_modules/@brave/nala/tokens/css/variables.css'), 'utf8').matchAll(/(--leo-[a-z0-9-]+)\s*:/g)].map((m) => m[1]),
 )
 /** Families whose every name is a Leo token. Component knobs (`--leo-button-color`) are not in the file. */
 const tokenFamily = /var\((--leo-(?:color|font|spacing|radius|effect|duration|easing|typography|gradient|elevation)-[a-z0-9-]+)/g
