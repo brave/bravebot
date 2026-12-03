@@ -167,7 +167,8 @@ a command or fetch a URL; anything it does not allow is still put to you, as in 
 (permission questions are answered yes without being put to you, so use it only in a sandbox). Each is
 drawn in a hue of its own, on the button and on the chosen item: yellow for Ask, green for Accept
 edits, blue for Plan, pink for Auto and red for Bypass. Every session
-opens in Ask, including a resumed one and a fork. A change while a turn runs applies to the rest
+opens in Ask, including a resumed one and a fork, unless your `permissions.startInAuto` is true, and
+then it opens in Auto. A change while a turn runs applies to the rest
 of that turn. The shortcut goes from Auto to Bypass and from Bypass to Ask. Nothing is asked on
 entering Bypass. With auto-vetting on, one transcript line says that a read a check does not pass is
 refused. In a chat with no message yet, it stands with the notes over the composer while Bypass holds. Where `permissions.bypassUnreachable` or locked mode forbids Bypass, its item is absent and
