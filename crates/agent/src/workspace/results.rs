@@ -208,13 +208,18 @@ pub(super) const MIN_SEARCH_READS: usize = 1_000;
 /// of Japanese, so a line the clause allows in full comes back cut to a third and reported as
 /// shortened. The price is that a page of four-byte characters costs up to four times the
 /// bytes a page of ASCII does.
-pub(super) const MAX_PAGE_LINES: usize = 500;
+///
+/// 2,000 lines is where this cap and [`MAX_PAGE_CHARS`] meet for source code, which averages
+/// about 42 characters a line, so the character cap is the one that bounds a page. A lower line
+/// cap ends a page of source at a fifth of the character budget and a file of a few thousand
+/// lines takes several rounds, each re-sending the whole conversation.
+pub(crate) const MAX_PAGE_LINES: usize = 2_000;
 
 pub(super) const MAX_LINE: usize = 2_000;
 
 /// Characters in a whole page, counting a newline after each line. Without it the worst page is
-/// `MAX_PAGE_LINES` x `MAX_LINE`, a million characters, which a minified bundle reaches in one read.
-pub(super) const MAX_PAGE_CHARS: usize = 100_000;
+/// `MAX_PAGE_LINES` x `MAX_LINE`, four million characters, which a minified bundle reaches in one read.
+pub(crate) const MAX_PAGE_CHARS: usize = 100_000;
 
 // A shortened line and its notice always fit, so a page is never empty because of the budget.
 const _: () = assert!(MAX_LINE + 64 < MAX_PAGE_CHARS);

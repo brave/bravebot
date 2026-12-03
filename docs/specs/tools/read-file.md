@@ -42,12 +42,18 @@ bytes at another.
 <a id="READ-2"></a>
 ### READ-2: a long file is paged, and says where to continue from
 
-Reads cap at 500 lines, 2000 characters per line and 100,000 characters per page, report the range
-returned, and give the offset to continue from. The page cap counts characters, a newline after each
+Reads cap at 2000 lines, 2000 characters per line and 100,000 characters per page, report the range
+returned, and give the offset to continue from. The line cap is where it and the page cap meet for
+source code, so the page cap is the one that ends a page, and a file of a few thousand lines is read
+in two or three pages rather than ten. The page cap counts characters, a newline after each
 line included, and ends the page at the last whole line that fits, so a few long lines cannot fill
 the context. A page always holds at least one line. The offset to continue from is worded as it is
 for the line cap, and a read the planner may not see reports only its size
 ([READ-1](#READ-1)). The change token stays that of the whole file ([READ-7](#READ-7)).
+
+The `limit` argument's description states these caps and that a read without `limit` goes from the
+offset up to them, and does not say it reads the whole file. A planner told it reads the whole file
+plans its reads on a page size it was not given.
 
 `verified-by: bravebot_agent::workspace::a_paged_read_is_capped_and_says_where_to_continue`
 `verified-by: bravebot_agent::workspace::the_reported_next_offset_returns_the_following_lines`
@@ -60,6 +66,7 @@ for the line cap, and a read the planner may not see reports only its size
 `verified-by: bravebot_agent::turn::a_read_cut_by_size_says_where_to_continue`
 `verified-by: bravebot_agent::workspace::an_offset_past_the_end_returns_nothing_and_says_the_length`
 `verified-by: bravebot_agent::turn::the_model_can_ask_for_a_later_page`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::read_file_limit_states_the_page_caps_and_does_not_promise_the_whole_file`
 
 <a id="READ-3"></a>
 ### READ-3: a file that is not text is reported as binary, and text in another encoding is decoded for the planner
