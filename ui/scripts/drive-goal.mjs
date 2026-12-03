@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { COMPOSER_NAME, SHOTS_DIR } from './drive-support.mjs'
+import { COMPOSER_NAME, SHOTS_DIR, USER_BUBBLE } from './drive-support.mjs'
 
 const theme = process.argv.includes('--theme') ? process.argv[process.argv.indexOf('--theme') + 1] : 'light'
 const CONDITION = 'a.txt exists'
@@ -54,7 +54,7 @@ try {
   await composer.press('Enter')
   await until(async () => (await transcript()).includes(CONDITION), 'the goal is said to be set')
   assert.equal(requests.length, 0, 'setting a goal sends no request')
-  assert.equal(await page.locator('.bubble.user', { hasText: '/goal' }).count(), 0, 'no prompt bubble for /goal')
+  assert.equal(await page.locator(USER_BUBBLE, { hasText: '/goal' }).count(), 0, 'no prompt bubble for /goal')
   const panel = page.locator('[data-test="goal-panel"]')
   await until(async () => (await panel.count()) === 1 && (await panel.textContent()).includes(CONDITION), 'the side panel shows the goal')
   assert.match(await panel.textContent(), /10 of 10/, 'no round used yet')
@@ -105,7 +105,7 @@ try {
   const details = driven.locator('leo-collapse')
   assert.equal(await details.getAttribute('isopen'), null, 'the sentence is folded away')
   assert.ok((await driven.textContent()).includes(CONDITION), 'the row holds the driver\'s sentence')
-  assert.equal(await page.locator('.bubble.user', { hasText: 'stopping condition' }).count(), 0, 'no person\'s bubble for the carry-on prompt')
+  assert.equal(await page.locator(USER_BUBBLE, { hasText: 'stopping condition' }).count(), 0, 'no person\'s bubble for the carry-on prompt')
   await driven.scrollIntoViewIfNeeded()
   await page.waitForTimeout(200)
   await page.screenshot({ path: join(output, `goal-not-met-${theme}.png`) })

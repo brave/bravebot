@@ -308,7 +308,8 @@ launch through `scripts/drive-support.mjs`, whose `launch` and `launchLive` use 
 `drive-support.mjs` also exports the selectors the drivers share: the composer's text box
 (`COMPOSER_INPUT`, `COMPOSER_IDLE`, and its accessible name `COMPOSER_NAME`), its send button
 (`COMPOSER_SEND`), the left column's tabs (`SIDEBAR_TAB`), an agent reply in the transcript
-(`ASSISTANT_BUBBLE`), a bot row's open button (`BOT_OPEN_BUTTON`), the greeting on a bot's page
+(`ASSISTANT_BUBBLE`), a prompt from the person (`USER_BUBBLE`), a bot row's open button
+(`BOT_OPEN_BUTTON`), the greeting on a bot's page
 (`BOT_GREETING`), the yes on a trust question (`TRUST_APPROVE`), and the answering buttons of a
 question in a `.confirm-actions` row (`CONFIRM_BUTTON`, `APPROVE_BUTTON` and `REJECT_BUTTON`). A markup change to any of them
 is made there and in the test that pins them to the renderer.

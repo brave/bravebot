@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { COMPOSER_NAME, heldTurns, SHOTS_DIR, untilIn } from './drive-support.mjs'
+import { COMPOSER_NAME, heldTurns, SHOTS_DIR, untilIn, USER_BUBBLE } from './drive-support.mjs'
 
 const theme = process.argv.includes('--theme') ? process.argv[process.argv.indexOf('--theme') + 1] : 'light'
 const { hold, release } = heldTurns()
@@ -47,7 +47,7 @@ try {
   await row.waitFor({ timeout: 1500 })
   await until(async () => (await row.count()) > 0 && /^Sending in 19m \d+s$/.test(await row.innerText()), 'the row says when the line goes')
   assert.match(await transcript(), /Sending once in 20m as loop 1\. \/loop stop 1 cancels it, and so does Stop or closing the chat\./, 'the answer names the delay and the number')
-  assert.equal(await page.locator('.bubble.user', { hasText: '/after' }).count(), 0, 'no prompt bubble for /after')
+  assert.equal(await page.locator(USER_BUBBLE, { hasText: '/after' }).count(), 0, 'no prompt bubble for /after')
   assert.ok(!prompts().some((body) => body.includes('check the deploy')), 'nothing was sent yet')
   await page.screenshot({ path: join(output, `after-command-${theme}.png`) })
   await composer.fill('/loop stop 1')

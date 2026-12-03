@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { COMPOSER_NAME, heldTurns, SHOTS_DIR, untilIn } from './drive-support.mjs'
+import { COMPOSER_NAME, heldTurns, SHOTS_DIR, untilIn, USER_BUBBLE } from './drive-support.mjs'
 
 const theme = process.argv.includes('--theme') ? process.argv[process.argv.indexOf('--theme') + 1] : 'light'
 const { hold, release, waiting } = heldTurns()
@@ -57,7 +57,7 @@ try {
   assert.equal((await page.locator('[data-test="loop-tick"]').first().innerText()).replace(/\s+/g, ' ').trim(), 'Loop 1, tick 1 · say hi')
   assert.equal(await page.locator('.loop-turn-prompt').first().getAttribute('data-tooltip'), 'say hi')
   assert.ok(!first.includes('sent again'), 'no fixed tail on the tick row')
-  assert.equal(await page.locator('.bubble.user', { hasText: '/loop' }).count(), 0, 'no prompt bubble for /loop')
+  assert.equal(await page.locator(USER_BUBBLE, { hasText: '/loop' }).count(), 0, 'no prompt bubble for /loop')
   assert.ok(prompts().some((body) => body.includes('say hi')), 'the line reached the model')
   assert.ok(!prompts().some((body) => body.includes('/loop')), 'the command word never reached the model')
   await page.screenshot({ path: join(output, `loop-command-${theme}.png`) })
