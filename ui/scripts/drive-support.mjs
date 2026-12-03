@@ -22,6 +22,8 @@ export const COMPOSER_SEND = '.composer .send'
 export const COMPOSER_NAME = 'Message the agent'
 /** A reply from the agent in the transcript. */
 export const ASSISTANT_BUBBLE = '.bubble.assistant'
+/** A prompt from the person in the transcript. */
+export const USER_BUBBLE = '.bubble.user'
 /** The button on a bot's row that opens its page. */
 export const BOT_OPEN_BUTTON = '.bot-open-button'
 /** The greeting a bot's page shows before its first turn. */

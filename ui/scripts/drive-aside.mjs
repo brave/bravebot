@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { approveTrustIfAsked, COMPOSER_NAME, heldTurns, SHOTS_DIR, showSessions, untilIn } from './drive-support.mjs'
+import { approveTrustIfAsked, COMPOSER_NAME, heldTurns, SHOTS_DIR, showSessions, untilIn, USER_BUBBLE } from './drive-support.mjs'
 
 const theme = process.argv.includes('--theme') ? process.argv[process.argv.indexOf('--theme') + 1] : 'light'
 const RECAP = 'We looked around the project and found three files.'
@@ -50,7 +50,7 @@ try {
   await composer.fill('/recap')
   await composer.press('Enter')
   await until(async () => (await transcript()).includes(RECAP), 'the recap is drawn')
-  assert.equal(await page.locator('.bubble.user', { hasText: '/recap' }).count(), 0, 'no prompt bubble for /recap')
+  assert.equal(await page.locator(USER_BUBBLE, { hasText: '/recap' }).count(), 0, 'no prompt bubble for /recap')
   await page.screenshot({ path: join(output, `aside-recap-${theme}.png`) })
 
   // ---- /btw beside a held turn -------------------------------------------------------------------

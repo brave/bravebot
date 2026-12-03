@@ -308,7 +308,8 @@ launch through `scripts/drive-support.mjs`, whose `launch` and `launchLive` use 
 `drive-support.mjs` also exports the selectors the drivers share: the composer's text box
 (`COMPOSER_INPUT`, `COMPOSER_IDLE`, and its accessible name `COMPOSER_NAME`), its send button
 (`COMPOSER_SEND`), the left column's tabs (`SIDEBAR_TAB`), an agent reply in the transcript
-(`ASSISTANT_BUBBLE`), a bot row's open button (`BOT_OPEN_BUTTON`), the greeting on a bot's page
+(`ASSISTANT_BUBBLE`), a prompt from the person (`USER_BUBBLE`), a bot row's open button
+(`BOT_OPEN_BUTTON`), the greeting on a bot's page
 (`BOT_GREETING`), the yes on a trust question (`TRUST_APPROVE`), and the answering buttons of a
 question in a `.confirm-actions` row (`CONFIRM_BUTTON`, `APPROVE_BUTTON` and `REJECT_BUTTON`). A markup change to any of them
 is made there and in the test that pins them to the renderer.
@@ -400,7 +401,8 @@ removes it and the file its confined program tries to plant there when it ends. 
 never opens a window: it spawns the bridge on its own with a temporary `HOME`. When you write a new driver, build
 its temporary root with `makeWorld`, start its model service with `startModelService`, launch with
 `launchWorld` and open its project with `openProject`, all from `scripts/drive-world.mjs`, and mock or
-isolate whatever else the bridge would reach.
+isolate whatever else the bridge would reach. A driver that has to seed the store through the real
+bridge before the app starts takes `bridge(world.env)` from the same file.
 
 `drive-agents`, `drive-answer-note`, `drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
 `drive-session-list`, `drive-shown`, `drive-turn-details`, `drive-unconfined-run`,
