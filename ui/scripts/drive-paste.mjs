@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
-import { COMPOSER_NAME, COMPOSER_SEND, approveTrust, SHOTS_DIR, copyImage, dragFiles, menuPaste, picture } from './drive-support.mjs'
+import { COMPOSER_NAME, COMPOSER_SEND, approveTrust, SHOTS_DIR, copyImage, dragFiles, menuPaste, picture, trustQuestion } from './drive-support.mjs'
 
 // Each answer waits a moment, so a message can be queued behind a turn that is still running.
 const { service, rounds: requests } = await startModelService(async () => {
@@ -232,7 +232,7 @@ try {
   ;({ app, page, errors } = await launchWorld({ profile, env, viewport }))
   await app.evaluate(async ({ clipboard }) => { globalThis.keptClipboard = await clipboard.read().catch(() => []) })
   await page.locator('.session-row .session').filter({ hasText: 'Compare [Image #1]' }).first().click()
-  const again = page.getByRole('dialog', { name: 'Project trust', exact: true })
+  const again = trustQuestion(page)
   if (await again.isVisible().catch(() => false)) {
     await approveTrust(again)
     await again.waitFor({ state: 'hidden' })

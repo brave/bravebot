@@ -22,7 +22,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { askedPlan, makeWorld, startModelService } from './drive-world.mjs'
-import { SHOTS_DIR } from './drive-support.mjs'
+import { SHOTS_DIR, trustQuestion } from './drive-support.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const ui = join(here, '..')
@@ -162,7 +162,7 @@ try {
   assert.equal(await page.locator('[data-test="prototype-held"]').count(), 0)
   await shot('1-no-sessions')
   await page.locator('[data-test="prototype-new"]').click()
-  await page.getByRole('dialog', { name: 'Project trust', exact: true }).waitFor()
+  await trustQuestion(page).waitFor()
   await shot('2-trust-question')
   await page.locator('[data-test="trust-decline"]').click()
   await page.locator('[data-test="prototype-status"]').filter({ hasText: 'Ready' }).waitFor()
