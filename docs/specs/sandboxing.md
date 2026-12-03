@@ -4545,8 +4545,10 @@ refuse the path.
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/unconfined-run.test.mjs renders a run card for a line asked to run with no sandbox and holds that it draws the bridge's unconfinedNote verbatim in a warning the approval waits on, draws the not-sandboxed and not-remembered sentences, and offers no Trust command and output button, and that a card without the flag draws none of these; make check-ui runs it)`
 `verified-by: bravebot_agent::exec::started_before_recurses_through_a_substitution_to_the_notconfined_it_wraps`
 `verified-by: bravebot_agent::exec::started_before_recurses_through_a_substitution_nested_two_deep`
-`verified-by: bravebot_agent::tools::a_notconfined_inside_a_substitution_is_worded_the_same_as_one_outside_it`
-`verified-by: bravebot_agent::tools::not_confined_within_sees_through_a_substitution_to_the_notconfined_it_wraps`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_notconfined_inside_a_substitution_is_worded_the_same_as_one_outside_it`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::not_confined_within_sees_through_a_substitution_to_the_notconfined_it_wraps`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::noted_failure_text_notes_a_confined_failure_for_a_notconfined_inside_a_substitution`
+`verified-by: bravebot_agent::tools::tests::confinement::a_background_lines_substitution_that_could_not_be_confined_earns_the_request_too`
 
 <a id="SANDBOX-32"></a>
 ### SANDBOX-32: a person may remember a reviewed prefix for an unconfined line, for programs on a hand-written list only
