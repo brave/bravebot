@@ -393,6 +393,7 @@ fn status_names_a_bots_definition_and_not_one_summoned_for_a_turn() {
 /// model the definition names in place of the session's. A definition that names none leaves the
 /// session's model, and so does one addressed for a single turn. No source is said before a turn.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn status_says_where_the_definition_was_named_and_gives_its_model() {
     let scratch = Scratch::new("bridge-addressing-status-source");
     scratch.define("harbour");
@@ -944,6 +945,7 @@ fn an_address_to_a_definition_that_is_no_bot_runs_under_it_for_one_turn() {
 }
 
 /// The file holding the record `id`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn record_file(scratch: &Scratch, id: &str) -> PathBuf {
     std::fs::read_dir(scratch.home().join(".bravebot/sessions"))
         .expect("the store")
@@ -954,6 +956,7 @@ fn record_file(scratch: &Scratch, id: &str) -> PathBuf {
 }
 
 /// The definition the record `id` names.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn recorded_agent(scratch: &Scratch, id: &str) -> Value {
     let text = std::fs::read_to_string(record_file(scratch, id)).expect("a record");
     serde_json::from_str::<Value>(&text).expect("a JSON record")["agent"].clone()
@@ -961,6 +964,7 @@ fn recorded_agent(scratch: &Scratch, id: &str) -> Value {
 
 /// The id of a session of one turn whose record names `agent`, as `--agent` in the terminal leaves
 /// one. The window that wrote it has closed.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn started_under(scratch: &Scratch, endpoint: &str, agent: &str) -> String {
     let mut window = Window::open(scratch, endpoint);
     let done = window.turn(json!({"prompt": "TERMINAL-TURN"}));
@@ -978,6 +982,7 @@ fn started_under(scratch: &Scratch, endpoint: &str, agent: &str) -> String {
 
 impl Window {
     /// A front end with the stored session `id` open.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn reopen(scratch: &Scratch, endpoint: &str, id: &str) -> Self {
         let mut window = Window::open(scratch, endpoint);
         let opened = window.call(
@@ -1071,6 +1076,11 @@ fn a_session_started_under_a_definition_runs_its_turns_here_under_it() {
 /// ADDRESS-3: a fork works under the name its parent's record carries and records it, whether or
 /// not the parent has taken a turn here to settle it.
 #[test]
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test fails by panicking"
+)]
 fn a_fork_of_a_session_started_under_a_definition_keeps_the_name() {
     let scratch = Scratch::new("bridge-addressing-fork");
     scratch.define("harbour");
@@ -1147,6 +1157,7 @@ const UNUSABLE: &str = "harbour uses ollama/some-model, and no provider named ol
 /// since going on would substitute the session's model. The record keeps the name, and the next
 /// turn runs under the definition once its file is fixed.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_recorded_definition_whose_model_cannot_be_used_refuses_the_turn_until_it_is_fixed() {
     let scratch = Scratch::new("bridge-addressing-recorded-refused");
     std::fs::write(
@@ -1204,6 +1215,7 @@ fn a_bots_definition_wins_over_the_recorded_one_and_is_not_recorded() {
 }
 
 /// Make `agent` the definition the settings file in `folder` names.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn set_agent_in(folder: &Path, agent: &str) {
     std::fs::create_dir_all(folder.join(".bravebot")).expect("a settings directory");
     std::fs::write(
@@ -1214,6 +1226,7 @@ fn set_agent_in(folder: &Path, agent: &str) {
 }
 
 /// Make one bot whose home folder is `home` and whose row lists the chats `conversations`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn make_bot(scratch: &Scratch, home: &Path, conversations: &[&str]) {
     let listed: Vec<Value> = conversations
         .iter()
@@ -1253,6 +1266,7 @@ fn first_tick(window: &mut Window, prompt: &str) {
 /// names. The person is told once that the setting chose it, and the record names it, so a resume
 /// follows the session and not a setting edited since.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_fresh_chat_works_under_the_agent_setting() {
     let scratch = Scratch::new("bridge-addressing-setting");
     scratch.define("harbour");
@@ -1371,6 +1385,7 @@ fn a_recorded_definition_outranks_the_agent_setting() {
 /// ADDRESS-13: a setting that names no definition is said once, with the name. The turn runs as the
 /// session's own and nothing is recorded.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_agent_setting_naming_nothing_is_said_and_the_chat_goes_on() {
     let scratch = Scratch::new("bridge-addressing-setting-gone");
     scratch.define("harbour");
@@ -1401,6 +1416,7 @@ fn an_agent_setting_naming_nothing_is_said_and_the_chat_goes_on() {
 /// nothing, since going on would substitute the session's model. The turn is taken once the
 /// definition is fixed.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_agent_setting_whose_definitions_model_cannot_be_used_refuses_the_turn() {
     let scratch = Scratch::new("bridge-addressing-setting-refused");
     std::fs::write(
@@ -1439,6 +1455,7 @@ fn an_agent_setting_whose_definitions_model_cannot_be_used_refuses_the_turn() {
 /// MEMORY-10: a bot's turn runs under the bot's definition and not the setting's, and the record
 /// names neither. The bot's name still wins in a chat the setting has already settled.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_bots_definition_wins_over_the_agent_setting_and_is_not_recorded() {
     let scratch = Scratch::new("bridge-addressing-setting-bot");
     scratch.define("harbour");
@@ -1472,6 +1489,7 @@ fn a_bots_definition_wins_over_the_agent_setting_and_is_not_recorded() {
 /// definition, in the bot's home folder or in a chat its row lists elsewhere. The bot's next turn
 /// is the bot's. A chat that is no bot's takes the setting while a bot exists.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_first_tick_in_a_bots_chat_does_not_take_the_agent_setting() {
     let scratch = Scratch::new("bridge-addressing-setting-bot-tick");
     scratch.define("harbour");
@@ -1529,6 +1547,7 @@ impl Window {
 /// loop's tick included. It beats the `agent` setting, the record names it, the person is told once,
 /// and a resume keeps it.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_picked_definition_runs_every_turn_and_is_recorded() {
     let scratch = Scratch::new("bridge-addressing-picked");
     scratch.define("harbour");
@@ -1722,6 +1741,7 @@ fn a_pick_naming_nothing_is_refused_and_changes_nothing() {
 /// ADDRESS-3, ADDRESS-11: a picked definition that is gone by the first turn, or whose model cannot
 /// be used, refuses the turn and sends nothing. The chat is not settled, so another can be picked.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_picked_definition_that_cannot_be_used_refuses_the_turn_until_it_is_fixed() {
     for (name, model) in [("gone", None), ("refused", Some("ollama/some-model"))] {
         let scratch = Scratch::new(&format!("bridge-addressing-picked-{name}"));
@@ -1776,6 +1796,7 @@ fn a_picked_definition_that_cannot_be_used_refuses_the_turn_until_it_is_fixed() 
 /// row lists elsewhere, and the setting is not answered for one. A chat that is no bot's takes a
 /// pick while a bot exists.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_pick_in_a_bots_chat_is_refused() {
     let scratch = Scratch::new("bridge-addressing-picked-bot");
     scratch.define("harbour");

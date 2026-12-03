@@ -79,6 +79,7 @@ fn naming_a_file_does_not_wait_for_a_turn_holding_the_session() {
 /// ADDRESS-3: the session's definition is read while a turn holds the session's state, and the names
 /// to pick are the last list's. Rejects a read that waits for the state.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn reading_the_sessions_agent_does_not_wait_for_a_turn_holding_the_session() {
     let answer = answered_while_held_after("session.agent", json!({}), |open| {
         *open.offered_definitions.lock().unwrap() = vec![bravebot_mentions::definition_entry(
