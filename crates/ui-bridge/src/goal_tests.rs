@@ -1457,6 +1457,7 @@ fn a_slot(sent_back: usize) -> crate::goal::GoalSlot {
 
 /// The `goal.judged` data of a check that came back `seconds` after the goal in `slot` was set,
 /// with `tokens` on the chat.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn judged_in(
     slot: &mut crate::goal::GoalSlot,
     judged: Result<bravebot_agent::goal::Verdict, String>,
