@@ -1081,8 +1081,10 @@ when it matches nothing. A recorded name that matches nothing now does not end t
 with the definition named and that the narrowing is gone, and the session or run goes on as the
 planner's and stops recording the name. A recorded name whose model needs a sign-in is refused, since
 going on would substitute the planner's model. A session resumed on the desktop keeps the recorded
-name and works under it in the same way. It is refused with `--mode manifest` because a manifest run plans every step before any runs and none of the steps is
-addressed, while a definition is addressed one turn at a time.
+name and works under it in the same way.
+
+`--agent` is refused with `--mode manifest` because a manifest run plans every step before any runs
+and none of the steps is addressed, while a definition is addressed one turn at a time.
 
 `--model` outranks the definition for the reason in CLI-9: it names the model for this one
 invocation, so a person who gives both flags has said which model this run should use. `/model` in
