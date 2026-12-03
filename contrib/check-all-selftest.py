@@ -77,7 +77,7 @@ class CheckTargets(unittest.TestCase):
           ' check-maintenance-selftest check-profile-selftest check-session-review-selftest check-log-review-selftest check-lint-increase-selftest'
           ' check-implement-issues-selftest check-review-ready-selftest check-clean-branches-selftest'
           ' check-verus-contracts-selftest check-verus-contracts-ledger'
-          ' check-verus-weakened-selftest check-drive-tui-selftest:\n\t@true\n')
+          ' check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest:\n\t@true\n')
         for target, expected in (("check-all-local", local), ("check-all", gates)):
             for failing in ("", *sorted(expected)):
                 with self.subTest(target=target, failing=failing):
@@ -109,7 +109,8 @@ class CheckTargets(unittest.TestCase):
                     "python3 contrib/check-verus-contracts.py --selftest",
                     "python3 contrib/check-verus-contracts.py",
                     "python3 contrib/check-verus-weakened.py --selftest",
-                    "python3 contrib/drive-tui-selftest.py"]
+                    "python3 contrib/drive-tui-selftest.py",
+                    "python3 contrib/sign-mac-app-selftest.py"]
         for failing in ("", *commands):
             with self.subTest(failing=failing):
                 result = self.run_make("-k", "check-scripts", FAIL_COMMAND=failing)
@@ -203,13 +204,15 @@ class CheckTargets(unittest.TestCase):
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
 
-    def test_the_mobile_gate_checks_every_phone_target_and_stops_at_the_first_that_fails(self):
-        """Each phone target is checked in turn, so a target that fails must fail the gate and stop
-        the targets after it, rather than leave the last target's result as the gate's."""
+    def test_the_mobile_gate_tests_its_script_then_checks_every_phone_target_and_stops_at_a_failure(self):
+        """The script that decides which targets this machine can check is tested before it runs,
+        and a step that fails must fail the gate and stop the steps after it."""
         targets = ["aarch64-linux-android", "x86_64-linux-android", "aarch64-apple-ios",
                    "aarch64-apple-ios-sim"]
-        commands = ["rustup target add " + " ".join(targets)] + [
-            f"cargo check --locked -p bravebot-view-wire -p bravebot-session-client --target {target}" for target in targets]
+        commands = ["python3 contrib/check-mobile.py --selftest",
+                    "rustup target add " + " ".join(targets),
+                    "python3 contrib/check-mobile.py " + " ".join(targets)
+                    + " --pure bravebot-view-wire --native bravebot-session-client"]
         for failing in ("", *commands):
             with self.subTest(failing=failing):
                 result = self.run_make("check-mobile", FAIL_COMMAND=failing)

@@ -2530,6 +2530,7 @@ mod tests {
                             args: vec![bravebot_core::remembered::RememberedArg::Literal(format!(
                                 "check{nth}"
                             ))],
+                            options: Vec::new(),
                             environment: Vec::new(),
                             routes: Vec::new(),
                         },

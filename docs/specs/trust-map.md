@@ -226,6 +226,7 @@ untrusted under the other name too.
 | Doubled or trailing separator | `src//a.md`, a rule about `src/` | one rule | covered | `bravebot_core::trust::equivalent_path_spellings_are_the_same_rule` |
 | `..`, `~` and absolute spellings | `src/../a.md`, `~/n/a.md`, `/work/src/a.md` | refused unless a directory a person opened holds the file, then one rule under that directory's name (TRUST-10, TRUST-18); a `run` redirection is not refused, and is recorded under the key of the spelling and under each name `Workspace::names_reached` gives: the spelling with each `..` taken out, where no link is on the way, and the place the path lands | covered | `bravebot_agent::workspace::a_leading_tilde_and_the_home_it_stands_for_give_the_same_trust_key`, `bravebot_agent::tools::tests::arguments::a_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted`, `bravebot_agent::tools::tests::arguments::an_absolute_redirection_spelled_with_dotdot_leaves_the_plain_name_untrusted`, `bravebot_agent::tools::tests::arguments::a_redirection_through_a_link_and_a_dotdot_leaves_the_file_it_lands_on_untrusted` |
 | Drive letter, `\` and `\\?\` prefix | `C:\work\a.md` | one key where the host separates with `\` (TRUST-18) | covered | `bravebot_core::spelling::a_name_rooted_at_a_drive_letter_is_keyed_from_slash_where_a_backslash_separates` |
+| This machine's own share of a drive | `\\localhost\C$\work\a.md`, `\\?\UNC\localhost\C$\work\a.md`, `\\127.0.0.1\C$\work\a.md` for `C:\work\a.md` | one key where the host separates with `\`, the key of the drive path (TRUST-18) | covered | `bravebot_core::spelling::a_name_on_this_machines_own_share_is_keyed_as_the_drive_path_it_names`, `bravebot_core::spelling::a_name_on_this_machines_own_share_is_below_a_verbatim_root_it_lands_in`, `bravebot_core::permissions::a_rule_about_a_file_on_a_drive_covers_it_through_this_machines_own_share`, `bravebot_agent::workspace::a_name_on_this_machines_own_share_is_asked_of_the_map_as_the_drive_path_it_names` |
 | Letter case | `SRC/a.md` | one rule where the volume folds case | covered, in either case the file is stored in | `bravebot_agent::workspace::a_case_variant_spelling_of_a_distrusted_file_is_read_as_untrusted` |
 | Long s | `ſrc/a.md` | where the volume opens `ſ` as `s` (APFS), one rule. NTFS does not, so there it is a second file, and a distrust of either name decides both while a trust of `src/a.md` also decides `ſrc/a.md` (Known cost: a trust reaches names NTFS holds apart from the name it was written about) | covered | `bravebot_core::trust::a_folding_volume_reads_a_long_s_as_the_letter_it_opens_as`, `bravebot_core::trust::a_trust_reaches_the_names_the_simple_fold_joins_and_a_refusal_under_them_wins`, and on Windows `bravebot_agent::trust_fold_volume::a_trust_for_one_name_labels_a_file_ntfs_holds_apart_from_it_as_trusted` |
 | Letter whose case is two letters | `claß.md` and `class.md` | a distrust, an undecided boundary and the writer reservation join the two; a trust reaches only the spelling it was written about | covered | `bravebot_core::trust::a_trust_does_not_reach_a_spelling_only_full_case_folding_joins`, `bravebot_core::trust::a_refusal_about_a_spelling_only_full_case_folding_joins_decides_the_other` |
@@ -1740,12 +1741,20 @@ directory the delegate was given, so a directory or a link a program put at that
 alone, and goes with the session's directory when the session ends.
 What one delegate wrote is not there for a delegate that starts after it ends.
 
-Ending the session waits a quarter of a second at most for the directory to go. The removal runs on
+Ending the session waits a quarter of a second at most for the directory to go, and for the
+directory of its temporary checkouts ([CHECKOUT-6](checkouts.md#CHECKOUT-6)), which is waited for
+once as a whole and not once per checkout. The removal runs on
 a thread of its own that keeps the directory's lock until it has finished, so a directory too large
 to go in that time is still being removed while the process runs, and a session opening beside it
 does not take it for a leftover ([TRUST-25](#TRUST-25)). If the process ends first, what remains is
 what a killed session leaves, and the next session to open takes it. On Windows, where nothing takes
 what a session leaves, ending the session waits for the whole removal.
+
+The checkouts a session with no state directory made ([CHECKOUT-6](checkouts.md#CHECKOUT-6)) are
+in a directory of their own, which goes the same way: the `worktrees/<id>/` entry of each checkout is
+removed first, and then that directory, with every checkout in it, is removed under the same bound
+and not one checkout after another. What is left when the process ends is a
+directory that no entry in the person's repository names.
 
 **Why.** A resume can come days later, and bytes surviving that gap are a cache nothing evicts.
 There is nothing to reconstruct anyway, since the name carries what tells one directory from its
@@ -1753,7 +1762,8 @@ neighbours rather than the session's identifier. What a cleared context wrote is
 session after it should find lying there either.
 
 **Why the wait is bounded.** A directory can hold a large tree, and a person leaving should not wait
-on removing one. The sweep ([TRUST-25](#TRUST-25)) already takes a directory whose session is gone,
+on removing one, or the trees of several checkouts one after another. The sweep
+([TRUST-25](#TRUST-25)) already takes a directory whose session is gone,
 so handing it the remainder adds no way for one to be left that a killed session did not already
 have.
 
@@ -1766,6 +1776,8 @@ behind, and there is no ordering to get right between removing it and still bein
 `verified-by: bravebot_agent::scratch::ending_a_session_does_not_wait_for_a_directory_that_is_slow_to_go`
 `verified-by: bravebot_agent::scratch::leaving_waits_for_a_directory_that_goes_quickly`
 `verified-by: bravebot_agent::scratch::a_directory_being_removed_stays_held_until_it_is_gone`
+`verified-by: bravebot_agent::workspace::checkouts::leaving_does_not_wait_for_a_temporary_checkout_that_is_slow_to_go`
+`verified-by: bravebot_agent::workspace::checkouts::no_entry_names_a_checkout_that_is_gone_when_the_removal_stops`
 `verified-by: bravebot_agent::scratch::no_two_sessions_are_given_the_same_directory`
 `verified-by: bravebot_agent::scratch::a_delegate_directory_is_removed_when_the_delegate_panics`
 `verified-by: bravebot_agent::scratch::a_delegate_directory_replaced_by_a_link_is_not_followed_when_the_delegate_ends`
@@ -1962,12 +1974,14 @@ backslash is a legal filename byte where paths are, so a file called `C:\notes` 
 project and its name has to reach the project's rules. Resolving a platform's path into a key
 therefore takes the host's answer about what separates, which the map does not ask. Where a
 backslash separates, a name rooted at a drive letter is keyed from `/`, with the drive as its first
-segment: `C:\work`, and `\\?\C:\work` as the platform resolves it, are both `/C:/work`. The working
+segment: `C:\work`, and `\\?\C:\work` as the platform resolves it, are both `/C:/work`, and so is a
+name on this machine's own share of the drive, `\\localhost\C$\work`, `\\?\UNC\localhost\C$\work` or
+`\\127.0.0.1\C$\work`, since Windows opens one file by every one of them. The working
 directory is keyed that way, and so are a directory opened by name and a path landing in no open
 directory, so the answer given about the project covers the project and nothing else on the drive.
 Every other name the map is asked about is keyed the same way: a listing's entries, a command
 line's operands, the session's own directory, a file an undo puts back and a rule replayed from a
-saved session. A share and a
+saved session. A share on another host, one of this machine's that is not a drive, and a
 device path have no such spelling, and every door that opens a directory by name, `/cd` as much as
 `/add-dir`, refuses a resolved name it cannot spell from `/` rather than handing over one that
 would be read as a path inside the project.
@@ -2107,6 +2121,11 @@ run whose output lands there is labelled by the answer about the project.
 `verified-by: bravebot_agent::workspace::a_repo_map_of_a_vouched_directory_reached_through_a_link_holds_its_files`
 `verified-by: bravebot_core::spelling::a_name_is_below_a_verbatim_root_whichever_way_the_drive_path_is_spelled`
 `verified-by: bravebot_core::spelling::a_drive_spelling_is_not_below_a_root_where_a_slash_is_the_only_separator`
+`verified-by: bravebot_core::spelling::a_name_with_no_slash_spelling_is_not_keyed_as_a_full_path`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_keyed_as_the_drive_path_it_names`
+`verified-by: bravebot_core::spelling::a_name_on_this_machines_own_share_is_below_a_verbatim_root_it_lands_in`
+`verified-by: bravebot_agent::workspace::a_name_on_this_machines_own_share_is_asked_of_the_map_as_the_drive_path_it_names`
+`verified-by: bravebot_core::spelling::a_name_on_a_share_is_left_alone_where_a_slash_is_the_only_separator`
 `verified-by: bravebot_agent::workspace::a_name_typed_with_a_drive_letter_is_below_the_workspace_root_that_resolved_to_a_verbatim_path`
 `verified-by: by-construction (the host's answer about what separates reaches the two doors through Workspace, which holds BACKSLASH_SEPARATES, which is cfg!(windows), unless a test supplies another with with_door_host, and reaches the replay of a saved rule through restored_rules in crates/session/src/sessions.rs. The wrappers are driven with the Windows answer by the tests above. The other uses of BACKSLASH_SEPARATES in crates/agent/src (a search for the name lists them) have no test of their own that gives them the Windows answer)`
 
@@ -2483,7 +2502,10 @@ On Unix, [CHECKOUT-16](checkouts.md#CHECKOUT-16) sweeps delegates' checkouts und
 the state directory with a lock of the same kind, taken as each is created, removing one that no
 session record for its workspace lists and no running session holds. It takes only a directory
 named `c` and digits, not a link, owned by the account that owns `checkouts/<key>` and at the mode
-a claimed checkout is left at, and it leaves every other name and every one it cannot lock.
+a claimed checkout is left at, and it leaves every other name and every one it cannot lock. The
+directory of the checkouts a session with no state directory made
+([CHECKOUT-6](checkouts.md#CHECKOUT-6)) is one of the directories this build names, so a killed
+session's is removed whole, with whatever of its checkouts was left.
 
 A session waits a second at most for its own directory's lock. One that cannot have it by then, or
 on a file system that refuses a lock on a directory, keeps its directory at `1700`, which is as
@@ -2527,6 +2549,7 @@ large as whatever a turn unpacked there, and nothing in the opening session need
 `verified-by: bravebot_agent::scratch::the_temporary_directory_is_swept_once_and_then_only_the_accounts_own`
 `verified-by: bravebot_agent::scratch::a_directory_nothing_holds_is_taken_for_a_leftover`
 `verified-by: bravebot_agent::scratch::a_checkouts_directory_nothing_holds_is_taken_for_a_leftover`
+`verified-by: bravebot_agent::scratch::a_half_removed_checkouts_directory_is_taken_for_a_leftover`
 `verified-by: bravebot_agent::scratch::a_live_sessions_directory_is_left_alone`
 `verified-by: bravebot_agent::scratch::a_directory_still_being_made_is_left_alone`
 `verified-by: bravebot_agent::scratch::another_accounts_directory_is_left_alone`
@@ -2729,8 +2752,13 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   variants, so the refusal stays in force until a vouch replaces it under the spelling it was
   written about.
 - **A share has no key, so a directory on one cannot be opened by name.** Every rule is keyed
-  under a `/`-spelled name (TRUST-18). A drive letter has one and a share and a device path do not,
-  so `/add-dir` and `/cd` refuse a resolved path on either: admitting one would key its rule under a
+  under a `/`-spelled name (TRUST-18). A drive letter has one, and so does this machine's own share
+  of one (`\\localhost\C$\x`, `localhost.`, and any address in `127.0.0.0/8` such as
+  `\\127.0.0.1\C$\x`). A share on any other host and a device path
+  do not. The machine's own host name (`\\MYPC\C$\x`), its own address on a network interface
+  and an `ipv6-literal.net` name for `::1` are not known to the crate that spells
+  a name, so a name through any of them is a share on another host here and a deny rule about the file does
+  not reach it. `/add-dir` and `/cd` refuse a resolved path on either: admitting one would key its rule under a
   name read as a path inside the project, where the answer given about the project at startup
   covers every file in it. Two names that refusal does not reach are read that way anyway. A
   working directory on a share is not opened through a door, so nothing refuses it, and its rules

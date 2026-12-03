@@ -907,9 +907,15 @@ carried out or queued as above.
 ### CMD-9: the skills a turn would advertise, and taking one writes a prompt
 
 A slash word at the start of the line is offered the commands it could still become and, beneath
-them, the skills whose names start with it, including a word that is a command in full, since a
-longer skill name may extend it (`/pr` lists `pr-fix`). A slash word after other words is offered
-the skills alone, since there a command is a prompt (CMD-2). The skills are the ones a turn starting
+them, the skills it could stand for: first those whose names start with it, then those whose names
+hold it, then those whose descriptions hold it, each group in name order and the last two ignoring
+case. A word that is a command in full is included, since a longer skill name may extend it (`/pr`
+lists `pr-fix`), and a word from what a skill is for finds a skill whose name the person does not
+remember (`/cve` lists `peer-advisories`, whose description names CVEs). A server's prompt is found
+by its word alone and not by its description, which is the server's text (CMD-26). A slash word
+after other words is offered the skills whose names start with it and no commands, since there a
+command is a prompt (CMD-2) and a slash word is as often a path (`look at /home`), which Enter on a
+row found by a description would rewrite into a skill's name. The skills are the ones a turn starting
 now would advertise to the planner, read the same way, and those its file keeps from the planner,
 which no turn advertises and which the box lists because it is where a person finds the name to type
 ([SKILL-20](skills.md#SKILL-20)). Each row says when to use the skill and where it was found: the
@@ -951,6 +957,10 @@ would read them on every letter.
 `verified-by: bravebot_tui::app::tests::commands_other::a_slash_offers_the_skills_after_the_commands`
 `verified-by: bravebot_tui::app::tests::commands_other::a_skill_is_completed_mid_sentence_and_sent_as_a_prompt`
 `verified-by: bravebot_tui::app::tests::commands_other::enter_completes_a_half_typed_skill_and_sends_a_whole_one`
+`verified-by: bravebot_tui::app::tests::commands_other::a_word_from_a_skills_description_offers_the_skill`
+`verified-by: bravebot_tui::skills::a_word_inside_a_name_or_a_description_offers_the_skill_below_the_names_it_begins`
+`verified-by: bravebot_tui::skills::a_servers_prompt_is_not_found_by_its_description`
+`verified-by: bravebot_tui::skills::a_word_after_other_words_is_found_by_the_start_of_a_name_alone`
 `verified-by: bravebot_tui::app::tests::commands_other::the_arrows_walk_from_the_commands_onto_the_skills`
 `verified-by: bravebot_tui::app::tests::commands_other::enter_takes_a_skill_row_the_arrows_moved_onto_instead_of_the_typed_command`
 `verified-by: bravebot_tui::app::tests::commands_other::a_command_word_typed_in_full_still_offers_the_skills_extending_it`

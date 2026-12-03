@@ -75,13 +75,22 @@ pub struct Event {
     pub data: Value,
 }
 
+/// An error the peer answered a request with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fault {
+    pub code: String,
+    pub message: String,
+    /// Why, in a word a client reads, where the host says so.
+    pub reason: Option<String>,
+}
+
 /// One line the peer sent.
 #[derive(Debug, Clone)]
 pub enum Incoming {
     Event(Event),
     Response {
         id: u64,
-        result: Result<Value, (String, String)>,
+        result: Result<Value, Fault>,
     },
 }
 
@@ -111,10 +120,18 @@ pub fn decode_incoming(value: Value) -> Result<Incoming, ClientError> {
     if let Some(failure) = object.get("error") {
         let code = failure.get("code").and_then(Value::as_str);
         let message = failure.get("message").and_then(Value::as_str);
+        let reason = failure
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         return match (failure.is_object(), code, message) {
             (true, Some(code), Some(message)) => Ok(Incoming::Response {
                 id,
-                result: Err((code.to_owned(), message.to_owned())),
+                result: Err(Fault {
+                    code: code.to_owned(),
+                    message: message.to_owned(),
+                    reason,
+                }),
             }),
             _ => Err(protocol("an error response needs a code and message")),
         };
@@ -426,7 +443,28 @@ mod tests {
         };
         assert_eq!(
             (id, result.err()),
-            (3, Some(("busy".to_owned(), "m".to_owned())))
+            (
+                3,
+                Some(Fault {
+                    code: "busy".to_owned(),
+                    message: "m".to_owned(),
+                    reason: None
+                })
+            )
+        );
+    }
+
+    /// A refusal that says why keeps the word it says it in, for a client to read.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_refusal_keeps_the_reason_it_gives() {
+        let line = json!({"id": 2, "error": {"code": "not_allowed", "message": "m", "reason": "one_turn_grant"}});
+        let Incoming::Response { result, .. } = decode_incoming(line).unwrap() else {
+            panic!("an error response was read as an event");
+        };
+        assert_eq!(
+            result.err().and_then(|fault| fault.reason).as_deref(),
+            Some("one_turn_grant")
         );
     }
 }

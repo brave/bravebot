@@ -61,9 +61,6 @@ const RELEASES_URL: &str = "https://api.github.com/repos/brave/bravebot/releases
 /// Where the last ask of each registry is recorded.
 const CACHE_FILE: &str = "update-check";
 
-/// Written here and renamed, so an interrupted write cannot leave half a line to be read back.
-const CACHE_TEMPORARY: &str = "update-check.tmp";
-
 /// How long an ask stands before it is worth making another.
 ///
 /// Releases happen on the order of days, and the cost of a stale answer is being told about an
@@ -577,15 +574,21 @@ fn store(registry: Registry, record: Record) -> bool {
     let Some(directory) = bravebot_agent::home::writable() else {
         return false;
     };
-    if bravebot_agent::home::create_directory(&directory).is_err() {
+    store_in(&directory, registry, record)
+}
+
+/// [`store`] for the state directory `directory`.
+///
+/// The record is written through a file `home::replace` creates exclusively under a name of its
+/// own, so a link planted in the directory is not written through (STATE-1).
+fn store_in(directory: &Path, registry: Registry, record: Record) -> bool {
+    if bravebot_agent::home::create_directory(directory).is_err() {
         return false;
     }
     let path = directory.join(CACHE_FILE);
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let temporary = directory.join(CACHE_TEMPORARY);
     let contents = merged(&existing, registry, record);
-    bravebot_agent::home::write_file(&temporary, contents.as_bytes()).is_ok()
-        && std::fs::rename(&temporary, path).is_ok()
+    bravebot_agent::home::replace(&path, contents).is_ok()
 }
 
 /// This installation's record, with the other installation's kept as it stood.
@@ -1617,5 +1620,64 @@ mod tests {
                 "{case}: the next ask that learns a version dates it again"
             );
         }
+    }
+
+    /// STATE-1. A link planted at the name `update-check.tmp` is not followed, the record still
+    /// lands as a file with mode 0600, and no temporary file is left.
+    ///
+    /// Rejects: a write that opens a fixed name like that one with create and truncate, which
+    /// empties the file a live link leads to and creates the target of a dangling one, and a write
+    /// that creates that name exclusively, which fails every launch while the link stands.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_record_is_not_written_through_a_link_at_a_temporary_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = tempfile::tempdir().expect("a state directory");
+        let outside = tempfile::tempdir().expect("a scratch directory");
+        let victim = outside.path().join("victim");
+        std::fs::write(&victim, "keep").expect("write");
+        let absent = outside.path().join("absent");
+        let planted = state.path().join("update-check.tmp");
+        let record = Record {
+            at: 1_000_000,
+            latest: Some(version(9, 0, 0)),
+            learned: Some(1_000_000),
+        };
+
+        std::os::unix::fs::symlink(&victim, &planted).expect("a link");
+        assert!(store_in(state.path(), Registry::Releases, record));
+        assert_eq!(
+            std::fs::read_to_string(&victim).expect("read"),
+            "keep",
+            "a link at the planted name was written through"
+        );
+        std::fs::remove_file(&planted).expect("remove the link");
+
+        std::os::unix::fs::symlink(&absent, &planted).expect("a link");
+        assert!(store_in(state.path(), Registry::Releases, record));
+        assert!(!absent.exists(), "a dangling link was followed");
+        std::fs::remove_file(&planted).expect("remove the link");
+
+        assert_eq!(
+            record_in(state.path(), Registry::Releases),
+            Some(record),
+            "the record did not land"
+        );
+        let cache = state.path().join(CACHE_FILE);
+        assert_eq!(
+            std::fs::metadata(&cache)
+                .expect("stat")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        let left: Vec<String> = std::fs::read_dir(state.path())
+            .expect("read the directory")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "a temporary file was left: {left:?}");
     }
 }

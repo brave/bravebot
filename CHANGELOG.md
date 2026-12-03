@@ -1,5 +1,65 @@
+## [0.25.0](https://github.com/brave/bravebot/releases/tag/v0.25.0)
+
+ - Added sign-in to Gemini on Google Vertex AI from `bravebot auth login`: with a key through `auth login gateway`, with the Google Cloud CLI through `auth login google`, or without the CLI through an OAuth client of your own in your own Google Cloud project. `auth status google` and `auth logout google` show and remove it. ([#4682](https://github.com/brave/bravebot/issues/4682), [#4683](https://github.com/brave/bravebot/issues/4683), [#4706](https://github.com/brave/bravebot/issues/4706))
+ - Added `/goal` to the desktop app, which works towards a condition, checks it after each turn, shows it in the inspector and `/status`, and sends the work back until it is met.
+ - Added `/loop` and `/after` to the desktop app, with a row beside the composer for each live loop.
+ - Added a Plugins page to the desktop Settings, where you install a plugin from a folder or a git URL, update it, turn it on or off and remove it, after seeing everything it carries.
+ - Added `@` references offered from the text before the caret, in the terminal and the desktop composer, so typing `@src/ma` in front of text already in the box offers files and taking one keeps the text after it. ([#4817](https://github.com/brave/bravebot/issues/4817))
+ - Added slash commands and skills offered for a word typed in front of text already in the box.
+ - Added accepting runs, a permission mode that the mode key stops on after auto when the sandbox mode is off, which answers each run the sandbox does not confine and still asks about fetches, vouching and path requests.
+ - Added `/compact` and `/status` for an editor connected over ACP, when `acp.slashCommands` is on in your own settings, and the diff of a landed write and the output of a finished command in the editor's tool call.
+ - Added a Memories window to the desktop More menu, listing each definition's memory, its trust standing and the definitions left without one, and the same standing in the bot panel.
+ - Added the number of commands and writes a delegate made to the desktop Agents list once it finishes.
+ - Added a Worktree section to the terminal info panel, showing the whole directory the session runs in, and listed in `/sidebar`.
+ - Added `branches`, `resolve` and `stashes` to `read_git`, answered from the files under `.git` without starting a program.
+ - Added `gh` approvals that cover listing and viewing pull requests and issues, reading their comments and reviews, listing runs, releases and labels, and closing or reopening them, with the listed options in any order. Commenting, reviewing, editing, creating and merging are still asked about every time.
+ - Added each request's own token counts, cache reads and cache writes to the `--json-stream` usage event.
+ - Added `file-changed` hooks in the line interface and in sessions held by the desktop app, an editor or the local host, which ran only in the full-screen terminal before. ([#2973](https://github.com/brave/bravebot/issues/2973))
+ - Added a Sandbox section to the terminal info panel, and a bare `/sandbox` now opens a list of the four modes with the one in force marked. `/status` says what chose the mode.
+ - Added a note on a yes or no for a write, a run or a tool call on the desktop cards.
+ - Added scaling of a pasted screenshot over 10 MB in the desktop window, where it was refused.
+ - Added `@` in the desktop composer for addressing one message to any agent definition.
+ - Added a line on a resumed desktop chat saying what it left open, which the planner is told on its first turn too.
+ - Added the cache read, the cache written and the hit rate to `bravebot stats` and the desktop Token Spend report, grouped by the service that answered.
+ - Added a range of a file's lines at a revision to `read_git show`, with `offset` and `limit`.
+ - Added a note when a line names a skill that loads only when you type `/name`, without the slash.
+ - Added the time a delegate and the turn took to the notice a finished delegate leaves, and the share of the session's time that nothing accounted for to `/status`.
+ - Added reading of DeepSeek's cache hit and miss counts, and an OpenRouter session id sent with `setCacheKey`.
+ - Added a way to host paired devices: a phone pairs over pinned TLS with a QR code and sees the host's sessions with content nobody vouched for shown as placeholders, and you choose which paired devices keep watching when you approve a fetch, a command outside the sandbox or trusting a folder.
+ - Changed a click on the permission mode to step through the same modes as Shift-Tab, so it reaches auto, accepting runs and bypass where they are available.
+ - Changed a plugin's hooks to ask again after `/plugin enable`, `/plugin disable`, an update or a remove and add, instead of running on an earlier yes, including a file-changed hook after the plugin is updated outside the session.
+ - Changed `/add-dir`, `--add-dir` and a `references` entry to refuse a directory at or inside a persistence location such as `~/.config/autostart` or `~/Library/LaunchAgents`.
+ - Changed a resumed session to reopen an added directory only where its name still leads to the directory that was added.
+ - Changed deny rules and distrust to compare names with the case rule of the directory each file is in, so `D/.ENV` is covered where `D/.env` is in a directory that ignores case.
+ - Changed the programs `run` starts to lose seven more environment variables that select code to run, and the opener to lose `GVFS_MOUNTABLE_DIR` and a `DBUS_SYSTEM_BUS_ADDRESS` that leads somewhere a stage may write.
+ - Changed most built-in tools to be sent by name only and loaded with `load_tool` when needed, and the planner's fixed prefix to be shorter and cached for an hour, so each request is smaller.
+ - Changed a model named for a known service with no `provider` block, such as `openrouter/...`, to be refused with a message naming the missing block, where it was sent to Brave's endpoint and failed three times.
+ - Changed a failed request to say which part ended it, the idle gap in force and the settings that change it, and a reply stopped by the output limit to be asked again once for each kind of stop, one effort level lower after a thinking stop.
+ - Changed a one-shot run that gets a 401 or 403 to say the credentials were not accepted and which commands show or replace them.
+ - Changed `search` on one file to print the path once, and a search result to stop at 20,000 characters, `list_files` to stop at `search.maxSeconds`, and a `read_git log` page with messages to stop at 20,000 bytes, each saying how to narrow it.
+ - Changed a cancel of the turn or a stop of one delegate to end a running hook and the programs it started.
+ - Changed each delegate to get a scratch directory of its own, and a write that no person was asked about to stay valid when another delegate starts a command.
+ - Changed `run` refusals to say which operator a refused redirection was read from and to quote an argument where an unquoted separator made the next word a program.
+ - Changed the temporary files of state writes to be created exclusively under random names, and plugin staging to copy without following a link swapped in during the copy.
+ - Changed `$SHELL` for the `!` prompt to be looked up outside the directories a stage may write when it is a bare name.
+ - Fixed Claude Sonnet 5.5 on Bedrock sending nothing while it thought, which could take over a minute for the first byte and end in a cut request. ([#4879](https://github.com/brave/bravebot/issues/4879))
+ - Fixed a thumbnail drawn as a scatter of wrongly coloured squares in Apple's Terminal build 455 and earlier, which now shows only the `[Image #1]` marker.
+ - Fixed a `run` redirection from a Windows `\\localhost\C$` share name getting past a deny rule for the file it opens. ([#4874](https://github.com/brave/bravebot/issues/4874))
+ - Fixed a connection that the host had stopped writing to staying attached on macOS, leaving a question waiting for an answer nobody could read. ([#3634](https://github.com/brave/bravebot/issues/3634))
+ - Fixed `bravebot skill eval` reading a judge that was denied or failed as a verdict the gate withheld. ([#3656](https://github.com/brave/bravebot/issues/3656))
+ - Fixed a late reply from Apple's Terminal to the graphics query being typed into the input box, and wrong colours there, which now draws 256-colour shades in builds up to 455. ([#4772](https://github.com/brave/bravebot/issues/4772))
+ - Fixed the desktop mode control not showing the mode a plan approval chose.
+ - Fixed the desktop Approve button opening before its rows were scrolled on a loaded machine.
+ - Fixed `bravebot` on Windows not finding a session from the directory it ran in, and failing to start any process when an inherited variable's name begins with `=`.
+ - Fixed a session continuing with a fresh conversation after the compaction worker panicked, which now ends the session and keeps the record. ([#4617](https://github.com/brave/bravebot/issues/4617))
+ - Fixed `bravebot mcp enable`, `add` and `disable` writing settings through a link made after the check, and a local server's directory being granted after it became a link. ([#4593](https://github.com/brave/bravebot/issues/4593), [#4596](https://github.com/brave/bravebot/issues/4596))
+ - Fixed a model refusal shown in the desktop bot form staying on screen after a later save succeeded. ([#4352](https://github.com/brave/bravebot/issues/4352))
+ - Fixed a dropped or `@`-named file in UTF-16, UTF-32 or Latin-1 ending the turn where `read_file` decodes it. ([#2979](https://github.com/brave/bravebot/issues/2979))
+ - Fixed the desktop session column not showing the agent build. ([#3820](https://github.com/brave/bravebot/issues/3820))
+
 ## [0.24.0](https://github.com/brave/bravebot/releases/tag/v0.24.0)
 
+ - Changed leaving a session that keeps no state directory to wait a quarter of a second at most for its checkouts to be removed, where it waited for each one's whole tree in turn. A checkout still being removed when bravebot exits is removed by the next session you open, and no entry in your repository's `.git/worktrees` names a checkout that is gone. On Windows the removal is still waited for in full. ([#3542](https://github.com/brave/bravebot/issues/3542))
  - Added a `web_search` tool that searches the web through the Brave Search API, offered once `webSearch.keyFile` in your own `~/.bravebot/settings.json` names a file holding a key. It covers web, news, videos, images, `llm_context`, suggest, spellcheck and places searches, asks about every search unless a `WebSearch` rule allows it, and returns the result as untrusted content. ([#8](https://github.com/brave/bravebot/issues/8))
  - Added `/plugin add`, `list`, `remove`, `enable`, `disable` and `update`, which install a plugin's skills, definitions, hooks and servers from a local path or a git URL and show everything it carries before you say yes. A plugin's hooks and servers ask before they first run, and `mcp list`, `mcp get` and `doctor` list the servers a plugin carries. ([#4285](https://github.com/brave/bravebot/issues/4285), [#4286](https://github.com/brave/bravebot/issues/4286), [#4287](https://github.com/brave/bravebot/issues/4287), [#4288](https://github.com/brave/bravebot/issues/4288))
  - Added `/model session` and `/effort session`, which set the model or effort level for the running session only and record nothing, so the next session opens on the usual one. Tab in either picker switches between the two scopes. ([#4351](https://github.com/brave/bravebot/issues/4351), [#4441](https://github.com/brave/bravebot/issues/4441))
@@ -57,6 +117,7 @@
  - Fixed a reply that goes quiet while its body is read not being sent again. ([#4481](https://github.com/brave/bravebot/issues/4481))
  - Fixed a keybinding moved onto `alt-esc` or `ctrl-esc` clearing the box instead of running. A terminal that cannot send the chord keeps the action on its default and says so at startup. ([#2924](https://github.com/brave/bravebot/issues/2924))
  - Fixed a session whose terminal closed sometimes ending with status 101 instead of 129, and the interface not redrawing or handling a resize while half an escape sequence waited. ([#3847](https://github.com/brave/bravebot/issues/3847))
+ - Fixed `bravebot-host` going on reading a connection it had stopped writing to when the operating system did not wake the read, which on macOS left that connection's sessions attached and a question waiting for an answer nobody could read. The host now looks at each connection every quarter of a second. `bravebot attach` and the browser extension's host check in the same way. ([#3634](https://github.com/brave/bravebot/issues/3634))
  - Fixed `repo_map` showing none of the vouched files after a large directory nobody vouched for. ([#4009](https://github.com/brave/bravebot/issues/4009))
  - Fixed rules and sandbox refusals on Windows missing a path spelled `C:\` where the project is spelled `\\?\C:\`. ([#4423](https://github.com/brave/bravebot/issues/4423), [#4424](https://github.com/brave/bravebot/issues/4424), [#4425](https://github.com/brave/bravebot/issues/4425))
  - Fixed the install script using the newest release tag from the GitHub API without checking its shape. ([#4108](https://github.com/brave/bravebot/issues/4108))

@@ -7,7 +7,8 @@
  * commands in `BROWSER`. Under a GNOME session with `gio` installed they run `gio open`, which
  * does not read `BROWSER` and executes the wrapper `GIO_LAUNCH_DESKTOP` names with the handler's
  * command line. Under KDE they run `kde-open`. GLib loads modules from `GIO_EXTRA_MODULES` and
- * `GIO_MODULE_DIR`, and Qt loads plug-ins from the `QT_` names and the service cache from
+ * `GIO_MODULE_DIR`, GVfs's `gvfsd` reads `.mount` files and runs their `Exec` lines from
+ * `GVFS_MOUNTABLE_DIR`, and Qt loads plug-ins from the `QT_` names and the service cache from
  * `KDESYCOCA` or, when that is not set, the `XDG_CACHE_HOME` directory. A program the person
  * approved with `run` may have written the file any of these name, and the opener then runs it
  * outside the sandbox (SANDBOX-30). The same names are checked for the terminal client's opener in
@@ -212,6 +213,7 @@ export const OPENER_SELECTORS = [
   'XDG_CACHE_HOME',
   'GIO_EXTRA_MODULES',
   'GIO_MODULE_DIR',
+  'GVFS_MOUNTABLE_DIR',
   'QT_PLUGIN_PATH',
   'QT_QPA_PLATFORM_PLUGIN_PATH',
   'QT_QPA_PLATFORMTHEME',
@@ -219,6 +221,7 @@ export const OPENER_SELECTORS = [
   'QT_QPA_PLATFORM',
   'QT_STYLE_OVERRIDE',
   'KDESYCOCA',
+  'DBUS_SYSTEM_BUS_ADDRESS',
 ] as const
 
 /**

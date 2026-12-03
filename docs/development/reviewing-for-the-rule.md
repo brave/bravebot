@@ -304,6 +304,16 @@ refused, outside the workspace or not text leaves the skill with no listed file,
 are listed from that landing. Whether a link is on the way is read from the file type of each
 component of the skill's path, with no name or content in a condition.
 
+`turn::goal` (`crates/agent/src/turn.rs`) is the goal gate, and it has more than one consumer: the
+goal judge of a session (`crates/cli/src/goal_run.rs`, the TUI and the UI bridge) and the rubric
+judge of `skill eval` (`judge_rubrics` in `crates/cli/src/skill_eval.rs`, SKILLEVAL-7). Both put
+the judge's reply through `Policy::present` and read it only as a `Verdict` the gate released. A
+consumer that branches on the text of the reply, or on a verdict the gate did not release, is a
+violation of shape 1, and a path that releases the reply's text around `Policy::present` is one of
+shape 3. The skill eval branches only on the released `Verdict` variants and on the `Rubric` enum
+built from them. It counts a withheld verdict and a request that was denied or failed apart, and
+reads the text of neither.
+
 ## The inverse mistake: inventing a violation
 
 This rule is about content that could reach the planner or steer a turn in progress. It is not a

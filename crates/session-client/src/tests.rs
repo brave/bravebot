@@ -1243,3 +1243,427 @@ fn a_listener_is_told_when_the_devices_watching_change() {
     assert_eq!(session.devices(), names);
     assert_eq!(*told.lock().unwrap(), vec![(0, names)]);
 }
+
+/// A join the host refuses for a session the phone is stopped for, or one a grant for one turn
+/// holds in, is told apart by the reason the host gives and not by its message, and nothing is
+/// retried; a refusal with no reason a client reads stays the host's own error.
+#[test]
+fn a_refused_join_says_which_of_the_two_reasons_holds() {
+    use crate::error::JoinRefusal;
+    for (reason, expected) in [
+        (
+            Some("past_ceiling"),
+            Some(JoinRefusal::StoppedUntilApproved),
+        ),
+        (
+            Some("one_turn_grant"),
+            Some(JoinRefusal::ClosedWhileAGrantHolds),
+        ),
+        (Some("something_new"), None),
+        (None, None),
+    ] {
+        let (recorder, client) = recorded();
+        let _session = opened(&recorder, &client);
+        let mut joining = Box::pin(client.attach("s7"));
+        assert!(now(joining.as_mut()).is_none());
+        let mut error = json!({"code": "not_allowed", "message": "a message for a person"});
+        if let Some(reason) = reason {
+            error["reason"] = json!(reason);
+        }
+        let id = recorder.lines.lock().unwrap()[0]["id"].clone();
+        client.receive(&line(json!({"id": id, "error": error})));
+        let Some(Err(refused)) = now(joining) else {
+            panic!("a refused join was joined");
+        };
+        match expected {
+            Some(expected) => assert_eq!(
+                refused,
+                ClientError::JoinRefused {
+                    reason: expected,
+                    message: "a message for a person".into()
+                }
+            ),
+            None => assert!(
+                matches!(refused, ClientError::Rpc { ref code, .. } if code == "not_allowed"),
+                "{refused:?}"
+            ),
+        }
+        assert_eq!(
+            recorder.lines.lock().unwrap().len(),
+            1,
+            "a refused join was tried again"
+        );
+    }
+}
+
+/// A pairing kept in memory, which can be told to fail.
+#[derive(Default)]
+struct Kept {
+    record: Mutex<Option<crate::pairing::PairingRecord>>,
+    failing: AtomicBool,
+}
+
+impl crate::pairing::Storage for Kept {
+    fn keep_pairing(&self, record: &crate::pairing::PairingRecord) -> Result<(), String> {
+        if self.failing.load(Ordering::SeqCst) {
+            return Err("the keychain is locked".into());
+        }
+        *self.record.lock().unwrap() = Some(record.clone());
+        Ok(())
+    }
+    fn pairing(&self) -> Result<Option<crate::pairing::PairingRecord>, String> {
+        Ok(self.record.lock().unwrap().clone())
+    }
+}
+
+/// A phone's identity, made once for the tests that pair.
+fn a_phone() -> &'static bravebot_listener::identity::Identity {
+    static PHONE: std::sync::OnceLock<bravebot_listener::identity::Identity> =
+        std::sync::OnceLock::new();
+    PHONE.get_or_init(|| bravebot_listener::identity::Identity::generate("a-phone").unwrap())
+}
+
+/// A host's identity, made once for the tests that pair.
+fn a_host() -> &'static bravebot_listener::identity::Identity {
+    static HOST: std::sync::OnceLock<bravebot_listener::identity::Identity> =
+        std::sync::OnceLock::new();
+    HOST.get_or_init(|| bravebot_listener::identity::Identity::generate("bravebot-host").unwrap())
+}
+
+fn an_invitation() -> (crate::pairing::Invitation, std::net::SocketAddr) {
+    let address: std::net::SocketAddr = "192.0.2.7:4711".parse().unwrap();
+    let link = bravebot_listener::invitation::link(&a_host().key_hash(), &[address], &[6; 32]);
+    (crate::pairing::read_invitation(&link).unwrap(), address)
+}
+
+fn a_request<'a>(
+    invitation: &'a crate::pairing::Invitation,
+    address: std::net::SocketAddr,
+) -> crate::pairing::PairingRequest<'a> {
+    crate::pairing::PairingRequest {
+        invitation,
+        address,
+        exporter: [1; 32],
+        phone_certificate: a_phone().certificate(),
+        host_certificate: a_host().certificate(),
+        label: Some("kitchen"),
+        key_alias: "alias-1",
+    }
+}
+
+/// Pairing is the connection's first line, `pair.begin` with the host's proof; the phone shows
+/// the host's code at once, and keeps the record only once the host answers that it is paired.
+#[test]
+fn pairing_sends_the_proof_first_shows_the_code_and_keeps_the_record_once_paired() {
+    use crate::pairing::Storage as _;
+    let (recorder, client) = recorded();
+    let kept = Arc::new(Kept::default());
+    let (invitation, address) = an_invitation();
+    let pairing = client
+        .begin_pairing(&a_request(&invitation, address), kept.clone())
+        .unwrap();
+    assert_eq!(
+        pairing.code(),
+        bravebot_listener::pairing::confirmation_code(&[6; 32], &[1; 32], &a_phone().key_hash())
+    );
+    let sent = recorder.lines.lock().unwrap()[0].clone();
+    assert_eq!(
+        (sent["id"].clone(), sent["method"].clone()),
+        (json!(1), json!("pair.begin"))
+    );
+    let proof =
+        bravebot_listener::identity::unhex(sent["params"]["proof"].as_str().unwrap()).unwrap();
+    assert!(bravebot_listener::pairing::proof_is_right(
+        &[6; 32],
+        &[1; 32],
+        &a_phone().key_hash(),
+        &proof
+    ));
+    assert_eq!(sent["params"]["label"], "kitchen");
+    let mut paired = Box::pin(pairing.paired());
+    assert!(now(paired.as_mut()).is_none());
+    assert!(
+        kept.pairing().unwrap().is_none(),
+        "the record was kept before the host paired the phone"
+    );
+    client.receive(&line(json!({"id": 1, "ok": {"paired": true}})));
+    let record = now(paired).unwrap().unwrap();
+    assert_eq!(record.pin, a_host().key_hash());
+    assert_eq!(kept.pairing().unwrap(), Some(record));
+}
+
+/// A pairing that is not the connection's first line is refused without sending, and one the host
+/// ends, or answers in another shape, or whose record cannot be kept, keeps nothing.
+#[test]
+fn a_pairing_the_host_does_not_confirm_or_that_cannot_be_kept_keeps_nothing() {
+    use crate::pairing::Storage as _;
+    let (invitation, address) = an_invitation();
+    let (recorder, client) = recorded();
+    let kept = Arc::new(Kept::default());
+    assert!(now(client.raw("agent.info", json!({}))).is_none());
+    assert!(matches!(
+        client.begin_pairing(&a_request(&invitation, address), kept.clone()),
+        Err(ClientError::Unsupported(_))
+    ));
+    assert_eq!(recorder.lines.lock().unwrap().len(), 1);
+
+    for answer in [
+        None,
+        Some(json!({"id": 1, "ok": {"paired": false}})),
+        Some(json!({"id": 1, "ok": {"paired": true}})),
+    ] {
+        let (_recorder, client) = recorded();
+        let kept = Arc::new(Kept::default());
+        let storing = answer
+            .as_ref()
+            .is_some_and(|answer| answer["ok"]["paired"] == true);
+        kept.failing.store(storing, Ordering::SeqCst);
+        let pairing = client
+            .begin_pairing(&a_request(&invitation, address), kept.clone())
+            .unwrap();
+        let mut paired = Box::pin(pairing.paired());
+        assert!(now(paired.as_mut()).is_none());
+        match answer {
+            Some(answer) => client.receive(&line(answer)),
+            None => client.transport_closed("the window ended"),
+        }
+        let failed = now(paired).unwrap().unwrap_err();
+        assert!(
+            kept.pairing().unwrap().is_none(),
+            "{failed:?} kept a record"
+        );
+        if storing {
+            assert!(matches!(failed, ClientError::Storage(_)), "{failed:?}");
+        }
+    }
+}
+
+/// The host's heartbeat is answered with a blank line, which reaches no service.
+#[test]
+fn a_heartbeat_is_answered_with_a_blank_line() {
+    let (recorder, client) = recorded();
+    client.receive(&line(json!({"event": "heartbeat", "data": {}})));
+    assert_eq!(*recorder.lines.lock().unwrap(), vec![json!("")]);
+}
+
+/// Once the client has sent a request, it writes a blank line at every tick of its own timer,
+/// whatever else it wrote, so the longest the host goes without a line from it is one tick, and it
+/// stops once the connection ends. Before its first request it writes none, since the host reads a
+/// connection's first line as a request to pair.
+#[test]
+fn the_phone_writes_a_blank_line_at_every_tick_once_it_has_sent_a_request() {
+    let recorder = Arc::new(Recorder::default());
+    let clock = Arc::new(Clock::default());
+    let keepalive = crate::client::Keepalive {
+        every: Duration::from_secs(10),
+        timer: Arc::new(clock.clone()),
+    };
+    let client = Client::new(
+        recorder.clone(),
+        Options {
+            keepalive: Some(keepalive),
+            ..Options::default()
+        },
+    );
+    clock.fire_all();
+    assert!(
+        recorder.lines.lock().unwrap().is_empty(),
+        "a blank line went out before the first request"
+    );
+    assert!(now(client.raw("agent.info", json!({}))).is_none());
+    for tick in 1..=3 {
+        clock.fire_all();
+        assert_eq!(
+            recorder.lines.lock().unwrap().len(),
+            1 + tick,
+            "tick {tick} wrote no blank line"
+        );
+    }
+    assert_eq!(recorder.lines.lock().unwrap()[3], json!(""));
+    client.transport_closed("eof");
+    clock.fire_all();
+    assert_eq!(
+        recorder.lines.lock().unwrap().len(),
+        4,
+        "a blank line was written after the end"
+    );
+    assert!(
+        clock.set.lock().unwrap().is_empty(),
+        "the timer was set again after the end"
+    );
+}
+
+/// Pairing is refused once anything, a blank line included, has gone out on the connection, and
+/// a client with a keepalive that waited past a tick before it paired still pairs.
+#[test]
+fn pairing_is_refused_after_any_line_and_a_keepalive_does_not_get_in_first() {
+    let (invitation, address) = an_invitation();
+    let (recorder, client) = recorded();
+    client.receive(&line(json!({"event": "heartbeat", "data": {}})));
+    assert_eq!(recorder.lines.lock().unwrap().len(), 1);
+    let refused = client.begin_pairing(&a_request(&invitation, address), Arc::new(Kept::default()));
+    assert!(
+        matches!(refused, Err(ClientError::Unsupported(_))),
+        "a pairing went out after a blank line"
+    );
+    let (_recorder, ended) = recorded();
+    ended.transport_closed("eof");
+    let lost = ended.begin_pairing(&a_request(&invitation, address), Arc::new(Kept::default()));
+    assert!(
+        matches!(lost, Err(ClientError::ConnectionLost { .. })),
+        "{:?}",
+        lost.err()
+    );
+
+    let recorder = Arc::new(Recorder::default());
+    let clock = Arc::new(Clock::default());
+    let keepalive = crate::client::Keepalive {
+        every: Duration::from_secs(10),
+        timer: Arc::new(clock.clone()),
+    };
+    let client = Client::new(
+        recorder.clone(),
+        Options {
+            keepalive: Some(keepalive),
+            ..Options::default()
+        },
+    );
+    clock.fire_all();
+    clock.fire_all();
+    assert!(
+        client
+            .begin_pairing(&a_request(&invitation, address), Arc::new(Kept::default()))
+            .is_ok()
+    );
+    assert_eq!(recorder.lines.lock().unwrap()[0]["method"], "pair.begin");
+}
+
+/// A storage that panics fails the pairing rather than leaving it waiting.
+#[test]
+fn a_storage_that_panics_fails_the_pairing() {
+    struct Panics;
+    impl crate::pairing::Storage for Panics {
+        fn keep_pairing(&self, _: &crate::pairing::PairingRecord) -> Result<(), String> {
+            panic!("the platform threw");
+        }
+        fn pairing(&self) -> Result<Option<crate::pairing::PairingRecord>, String> {
+            Ok(None)
+        }
+    }
+    let (invitation, address) = an_invitation();
+    let (_recorder, client) = recorded();
+    let pairing = client
+        .begin_pairing(&a_request(&invitation, address), Arc::new(Panics))
+        .unwrap();
+    let mut paired = Box::pin(pairing.paired());
+    assert!(now(paired.as_mut()).is_none());
+    client.receive(&line(json!({"id": 1, "ok": {"paired": true}})));
+    assert!(matches!(now(paired), Some(Err(ClientError::Storage(_)))));
+}
+
+/// A transport that runs the keepalive's tick while it writes a line, as a tick on the reading
+/// thread can come while another thread is writing the first line.
+struct TicksWhileWriting {
+    recorder: Recorder,
+    clock: Arc<Clock>,
+}
+
+impl Transport for TicksWhileWriting {
+    fn write_line(&self, line: &str) -> Result<(), String> {
+        self.clock.fire_all();
+        self.recorder.write_line(line)
+    }
+}
+
+/// A tick that comes while the pairing line is being written writes no blank line ahead of it:
+/// the keepalive starts only once a request's line has gone out.
+#[test]
+fn a_tick_while_the_pairing_line_is_written_writes_nothing_ahead_of_it() {
+    let clock = Arc::new(Clock::default());
+    let transport = Arc::new(TicksWhileWriting {
+        recorder: Recorder::default(),
+        clock: clock.clone(),
+    });
+    let keepalive = crate::client::Keepalive {
+        every: Duration::from_secs(10),
+        timer: Arc::new(clock.clone()),
+    };
+    let client = Client::new(
+        transport.clone(),
+        Options {
+            keepalive: Some(keepalive),
+            ..Options::default()
+        },
+    );
+    let (invitation, address) = an_invitation();
+    client
+        .begin_pairing(&a_request(&invitation, address), Arc::new(Kept::default()))
+        .unwrap();
+    let lines = transport.recorder.lines.lock().unwrap().clone();
+    assert_eq!(
+        lines.first().map(|line| line["method"].clone()),
+        Some(json!("pair.begin")),
+        "{lines:?}"
+    );
+}
+
+/// While a pairing waits for the host's answer, every other request is refused without sending,
+/// since the host reads nothing but the pairing on a connection until it pairs it; once paired,
+/// requests go out.
+#[test]
+fn a_request_made_while_a_pairing_waits_is_refused_without_sending() {
+    let (recorder, client) = recorded();
+    let (invitation, address) = an_invitation();
+    let pairing = client
+        .begin_pairing(&a_request(&invitation, address), Arc::new(Kept::default()))
+        .unwrap();
+    let refused = now(client.raw("instance.info", json!({})));
+    assert!(
+        matches!(refused, Some(Err(ClientError::Unsupported(_)))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        recorder.lines.lock().unwrap().len(),
+        1,
+        "a request went out beside the pairing"
+    );
+    client.receive(&line(json!({"id": 1, "ok": {"paired": true}})));
+    assert!(now(pairing.paired()).unwrap().is_ok());
+    assert!(now(client.raw("instance.info", json!({}))).is_none());
+    assert_eq!(recorder.lines.lock().unwrap()[1]["method"], "instance.info");
+}
+
+/// A timer that records the waits it is asked for and runs nothing.
+#[derive(Default)]
+struct Waits(Mutex<Vec<Duration>>);
+
+impl Timer for Arc<Waits> {
+    fn schedule(&self, after: Duration, _: Box<dyn FnOnce() + Send>) -> Box<dyn FnOnce() + Send> {
+        self.0.lock().unwrap().push(after);
+        Box::new(|| {})
+    }
+}
+
+/// A keepalive asked for an interval too short to be meant, such as zero from a setting nobody
+/// filled in, ticks at the floor rather than as fast as the timer runs.
+#[test]
+fn a_keepalive_interval_below_the_floor_is_raised_to_it() {
+    for (asked, given) in [
+        (Duration::ZERO, crate::client::KEEPALIVE_FLOOR),
+        (Duration::from_secs(10), Duration::from_secs(10)),
+    ] {
+        let waits = Arc::new(Waits::default());
+        let keepalive = crate::client::Keepalive {
+            every: asked,
+            timer: Arc::new(waits.clone()),
+        };
+        let _client = Client::new(
+            Arc::new(Recorder::default()),
+            Options {
+                keepalive: Some(keepalive),
+                ..Options::default()
+            },
+        );
+        assert_eq!(*waits.0.lock().unwrap(), vec![given]);
+    }
+}

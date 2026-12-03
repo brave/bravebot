@@ -34,6 +34,8 @@ crates/core/src/compare.rs::same_text: r => ensures r == (a@ == b@),
 crates/core/src/compare.rs::same_texts: r => ensures r == crate::spec::same_texts(a@, b@),
 crates/core/src/compare.rs::same_texts/loop: invariant a.len() == b.len(), at <= a.len(), forall|i: int| 0 <= i < at ==> (#[trigger] a@[i])@ == b@[i]@, decreases a.len() - at,
 crates/core/src/compare.rs::is_number: r => ensures r == crate::spec::is_number(text@),
+crates/core/src/compare.rs::is_id: r => ensures r == crate::spec::is_id(text@),
+crates/core/src/compare.rs::is_field_list: r => ensures r == crate::spec::is_field_list(text@),
 crates/core/src/compare.rs::is_number_between: r => ensures r == crate::spec::is_number_between(before@, after@, seen@),
 crates/core/src/compare.rs::same_environment: r => ensures r == crate::spec::same_environment(a@, b@),
 crates/core/src/compare.rs::same_environment/loop: invariant a.len() == b.len(), at <= a.len(), forall|i: int| 0 <= i < at ==> (#[trigger] a@[i]).0@ == b@[i].0@ && a@[i].1@ == b@[i].1@, decreases a.len() - at,
@@ -157,9 +159,19 @@ crates/core/src/punycode.rs::digit: r => ensures d < 36 ==> r is Some,
 crates/core/src/punycode.rs::digits_of/loop: invariant k % BASE == 0, k >= 36, k <= 396, bias <= 287, last ==> q < 36, k >= 72 ==> q <= 429496729, k >= 108 ==> q <= 42949672, k >= 144 ==> q <= 4294967, k >= 180 ==> q <= 429496, k >= 216 ==> q <= 42949, k >= 252 ==> q <= 4294, k >= 288 ==> q <= 429, k >= 324 ==> q <= 42, k >= 360 ==> q <= 4, k >= 396 ==> q == 0, decreases q + if last { 0u32 } else { 1u32 },
 crates/core/src/punycode.rs::push_digit: requires d < 36,
 crates/core/src/remembered.rs::admits: r => ensures r == crate::spec::arg_admits(*self, seen@),
+crates/core/src/remembered.rs::takes_value: r => ensures r == crate::spec::takes_value(*self),
+crates/core/src/remembered.rs::admits: r => ensures r == crate::spec::value_admits(*self, seen@),
+crates/core/src/remembered.rs::one_of: r => ensures r == crate::spec::one_of(texts@, seen@),
+crates/core/src/remembered.rs::one_of/loop: invariant at <= texts@.len(), forall|k: int| 0 <= k < at ==> (#[trigger] texts@[k])@ != seen@, decreases texts.len() - at,
 crates/core/src/remembered.rs::matches: r => ensures r == crate::spec::remembered_step_matches(*self, *step),
 crates/core/src/remembered.rs::every_arg_admits: r => ensures r == crate::spec::args_admit(held@, seen@),
 crates/core/src/remembered.rs::every_arg_admits/loop: invariant held.len() == seen.len(), at <= held.len(), forall|i: int| 0 <= i < at ==> crate::spec::arg_admits(#[trigger] held@[i], seen@[i]@), decreases held.len() - at,
+crates/core/src/remembered.rs::options_admit: r => ensures r == crate::spec::options_admit( held@, Seq::new(held@.len(), |_i: int| false), seen@, 0, ),
+crates/core/src/remembered.rs::options_admit/loop: invariant used@.len() <= held@.len(), forall|i: int| 0 <= i < used@.len() ==> !used@[i], decreases held.len() - used.len(),
+crates/core/src/remembered.rs::options_admit_from: r => requires old(used)@.len() == held@.len(), from <= seen@.len(), ensures final(used)@ == old(used)@, r == crate::spec::options_admit(held@, old(used)@, seen@, from as int), decreases seen@.len() - from,
+crates/core/src/remembered.rs::options_admit_from/loop: invariant at <= held@.len(), used@ == old(used)@, used@.len() == held@.len(), from < seen@.len(), forall|k: int| 0 <= k < at ==> !(#[trigger] crate::spec::names_option( held@, used@, seen@, from as int, k) && crate::spec::options_admit( held@, used@.update(k, true), seen@, from as int + crate::spec::option_width(held@, k), )), decreases held.len() - at,
+crates/core/src/remembered.rs::every_required_used: r => requires used@.len() == held@.len(), ensures r == crate::spec::every_required_used(held@, used@),
+crates/core/src/remembered.rs::every_required_used/loop: invariant at <= held@.len(), used@.len() == held@.len(), forall|k: int| 0 <= k < at ==> (#[trigger] held@[k]).required ==> used@[k], decreases held.len() - at,
 crates/core/src/remembered.rs::every_step_matches: r => ensures r == crate::spec::steps_match(held@, seen@),
 crates/core/src/remembered.rs::every_step_matches/loop: invariant held.len() == seen.len(), at <= held.len(), forall|i: int| 0 <= i < at ==> crate::spec::remembered_step_matches(#[trigger] held@[i], seen@[i]), decreases held.len() - at,
 crates/core/src/remembered.rs::matches: r => ensures r == crate::spec::shape_matches(*self, *steps), decreases self,
@@ -271,6 +283,8 @@ crates/core/src/command.rs::discards: assumes external_body
 crates/core/src/command.rs::clone: assumes external
 crates/core/src/compare.rs::same_path_buf: assumes external_body
 crates/core/src/compare.rs::is_number: assumes external_body
+crates/core/src/compare.rs::is_id: assumes external_body
+crates/core/src/compare.rs::is_field_list: assumes external_body
 crates/core/src/compare.rs::is_number_between: assumes external_body
 crates/core/src/credentials.rs::escape_at: assumes requires
 crates/core/src/policy.rs::Declassification: assumes external_body
@@ -331,6 +345,8 @@ crates/core/src/punycode.rs::encode: assumes external
 crates/core/src/punycode.rs::to_ascii: assumes external
 crates/core/src/punycode.rs::push_digit: assumes requires
 crates/core/src/remembered.rs::clone: assumes external
+crates/core/src/remembered.rs::options_admit_from: assumes requires
+crates/core/src/remembered.rs::every_required_used: assumes requires
 crates/core/src/slot.rs::SlotId: assumes external_body
 crates/core/src/slot.rs::clone: assumes external
 crates/core/src/slot.rs::as_str: assumes external_body

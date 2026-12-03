@@ -589,6 +589,15 @@ impl Bridge {
                     },
                 )
             }
+            "mentions.take" => {
+                self.open
+                    .get(&request.string("session")?)
+                    .ok_or_else(Failure::no_such_session)?;
+                let draft = request.string("draft")?;
+                let caret = request.number("caret")?;
+                Ok(crate::mentions::take(&draft, caret, request.param("pick"))
+                    .unwrap_or(Value::Null))
+            }
             "mentions.named" => {
                 let open = self
                     .open

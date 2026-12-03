@@ -1638,3 +1638,15 @@ arrives at all.
   names match a pattern it chose. The count is a number and the bound is fixed, so the comparison
   with 100 is the only decision the driver takes from it. Quoting the pattern passes it to the
   program unmatched and is not refused.
+
+- **The goal gate has a second consumer, the rubric judge of `skill eval`.** `turn::goal` is
+  called by the goal judge of a session and by `judge_rubrics` in `crates/cli/src/skill_eval.rs`
+  ([SKILLEVAL-7](skill-evals.md#SKILLEVAL-7)). Both read the judge's reply only as a `Verdict`
+  the gate released ([GOAL-5](goal.md#GOAL-5)). A run that read a file nobody vouched for gives
+  the judge a reference to it and not its bytes, the request has no tools, and where the exchange
+  had met untrusted content the verdict comes back quarantined and the rubric has no result. The
+  case file's rubric is read through its skill's trust. The driver branches on the `Verdict`
+  variants the gate released and on the `Rubric` enum built from them: it passes a rubric where at
+  least two of the three released verdicts are a pass, and it counts a rubric with a withheld
+  verdict apart from one with no verdict because the request was denied or failed. It reads the
+  text of neither.

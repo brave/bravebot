@@ -338,7 +338,10 @@ Several BraveBot sessions may be connected to one native host at once. The host 
 an id unique across its connections before sending it to the extension, and hands each reply back
 only on the connection the request came in on, with the id that connection used. A connection that
 does not take a line the host writes it within 5 seconds, a reply or an error, is closed, and the
-replies after it go on to theirs.
+replies after it go on to theirs. The host's thread reading a connection waits at most a quarter of
+a second at a time and looks, each time, at whether the connection is still one the host serves, so
+a closed connection's thread ends though nothing wakes its read. A line partly read when a wait
+passes is kept and completed by the next read.
 
 **Why.** There is one extension and one native messaging port. Two sessions each numbering requests
 from 1 would otherwise receive each other's replies. The host hands replies over on one thread in
@@ -349,6 +352,8 @@ later reply to every other session.
 `verified-by: bravebot_browser::relay::a_peer_that_stops_reading_holds_up_no_other_session`
 `verified-by: bravebot_browser::relay::a_peer_that_sends_lines_and_does_not_read_is_closed`
 `verified-by: bravebot_browser::host::a_peer_has_five_seconds_to_take_a_line`
+`verified-by: bravebot_browser::host::a_peer_the_host_stopped_serving_ends_though_nothing_wakes_its_read`
+`verified-by: bravebot_browser::lines::a_line_cut_by_a_wait_is_completed_by_the_next_read`
 
 <a id="BROWSER-8"></a>
 ### BROWSER-8: no message to the extension exceeds the platform limit
@@ -399,6 +404,12 @@ extension the host now serves, the one named or the one in `extension/`, and its
 an id is recorded in place of the one before, so running it again to print declarations without
 the id records the extension in `extension/`.
 
+The manifest is staged in the manifest directory as a file created exclusively under a name with 32
+random hexadecimal digits, written, and renamed over `com.brave.bravebot.json`, so a link planted
+at a name the process number would give is never written through and a reader never sees half of
+the manifest. A staged file left by a failed write or rename is removed. The relay links no
+workspace crate, so it holds its own copy of the creation ([STATE-1](state-directory.md#STATE-1)).
+
 **Why.** On macOS Brave reads Chrome's location rather than its own, so a manifest in a Brave
 directory there is never read. Chrome reads the same file, and `allowed_origins` is what keeps
 Chrome from starting the host for anything but our extension. On Linux the location is under
@@ -416,6 +427,10 @@ directory of its own finds the same manifest ([BROWSER-36](#BROWSER-36)).
 `verified-by: bravebot_browser::install::install_refuses_words_it_does_not_take`
 `verified-by: bravebot_browser::install::the_manifest_goes_where_brave_reads_it`
 `verified-by: bravebot_browser::install::an_extension_id_is_32_letters_from_a_to_p`
+`verified-by: bravebot_browser::install::a_manifest_is_not_written_through_a_link_at_a_name_from_the_process_number`
+`verified-by: bravebot_browser::install::a_failed_replacement_leaves_no_staged_file`
+`verified-by: bravebot_browser::install::a_taken_staged_name_is_replaced_by_another_up_to_a_bound`
+`verified-by: bravebot_browser::install::a_staged_name_is_not_derived_from_the_process_number`
 
 <a id="BROWSER-10"></a>
 ### BROWSER-10: the tool list is fixed, and a tool not on it is refused

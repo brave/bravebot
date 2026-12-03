@@ -1230,6 +1230,11 @@ pub mod selectors {
     /// The address `gio open` connects to for the session bus, judged as a bus address.
     pub const DBUS_SESSION_BUS_ADDRESS: (&str, Names) =
         ("DBUS_SESSION_BUS_ADDRESS", Names::BusAddress);
+    /// The address libdbus connects to for the system bus, judged as a bus address. libdbus runs
+    /// the program a `unixexec:path=` entry names, and it is not established that no program on
+    /// the path of `gio open` links libdbus.
+    pub const DBUS_SYSTEM_BUS_ADDRESS: (&str, Names) =
+        ("DBUS_SYSTEM_BUS_ADDRESS", Names::BusAddress);
 }
 
 /// Take each variable in `selectors` off `command` unless [`may_be_run`] accepts the value `held`

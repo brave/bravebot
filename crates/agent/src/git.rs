@@ -1174,7 +1174,7 @@ mod tests {
     /// shown as a right one.
     #[test]
     fn revisions_resolve_through_names_ancestry_and_peels_as_git_does() {
-        let (h, side, merge, tag) = branchy("resolve");
+        let (h, side, merge, tag) = branchy("revisions");
         let repository = h.repo.opened().expect("opened");
         let full = h.third.to_hex().to_string();
         for (text, want) in [
@@ -3032,7 +3032,7 @@ mod tests {
     /// differ only in such a byte are shown differing rather than as one line twice.
     #[test]
     fn bytes_that_are_not_utf8_are_shown_escaped_and_diffed_as_bytes() {
-        let repo = Repo::new("not-utf8");
+        let repo = Repo::new("not-utf8-diff");
         let before = repo.object(Kind::Blob, b"caf\xe9\n");
         let after = repo.object(Kind::Blob, b"caf\xe8\n");
         let first = repo.commit(repo.tree(&[("100644", "menu", before)]), &[], T1, "one");
@@ -6641,6 +6641,55 @@ mod tests {
             assert_eq!(named, ["c2", "c9", "c10"]);
             assert!(at.join("c2").exists() && at.join("c10").exists());
             assert!(unlisted(&at.join("absent"), &|_| false).is_empty());
+        }
+
+        /// Removing only a checkout's entry takes `worktrees/<id>` and leaves the checkout's
+        /// directory and every other entry, and refuses what [`remove`] refuses: an `id` that is not
+        /// a plain name, and a `worktrees` that is a link.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn removing_only_an_entry_leaves_the_directory_and_the_other_entries() {
+            use crate::git::checkout::remove_worktree_entry;
+            let repo = Repo::new("checkout-entry-removed");
+            let readme = repo.blob("hello\n");
+            committed(&repo, &[("100644", "README", readme)]);
+            repo.put("worktrees/other/gitdir", "/elsewhere/.git\n");
+            made(&repo).expect("made");
+            assert!(admin(&repo).exists());
+
+            for id in ["", "../c1", "c1/x", "c 1"] {
+                assert!(
+                    remove_worktree_entry(&repo.git, id).is_err(),
+                    "removed with the id {id:?}"
+                );
+            }
+            assert!(admin(&repo).exists());
+
+            remove_worktree_entry(&repo.git, "c1").expect("removed");
+            assert!(!admin(&repo).exists());
+            assert!(target(&repo).join("README").exists());
+            assert!(repo.git.join("worktrees/other/gitdir").exists());
+            remove_worktree_entry(&repo.git, "c1").expect("already gone");
+        }
+
+        #[cfg(unix)]
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn removing_only_an_entry_goes_through_no_link() {
+            use crate::git::checkout::remove_worktree_entry;
+            let repo = Repo::new("checkout-entry-linked");
+            let readme = repo.blob("hello\n");
+            committed(&repo, &[("100644", "README", readme)]);
+            made(&repo).expect("made");
+            let elsewhere = repo.root.join("elsewhere");
+            std::fs::rename(repo.git.join("worktrees"), &elsewhere).expect("moved");
+            std::os::unix::fs::symlink(&elsewhere, repo.git.join("worktrees")).expect("link");
+
+            assert_eq!(
+                remove_worktree_entry(&repo.git, "c1").expect_err("linked"),
+                Refused::Declined(Declined::Linked)
+            );
+            assert!(elsewhere.join("c1").exists());
         }
 
         #[cfg(unix)]

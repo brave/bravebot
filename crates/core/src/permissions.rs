@@ -6968,6 +6968,40 @@ mod tests {
         );
     }
 
+    /// A `deny` about a file has to refuse it under every name Windows opens it by (PERM-7). This
+    /// machine's own administrative share is one: `\\localhost\C$\added\secret` and the verbatim
+    /// `\\?\UNC\localhost\C$\added\secret` open the file `C:\added\secret` names. A share on
+    /// another host, or another share of this one, is not that file and stays unmatched.
+    #[test]
+    fn a_rule_about_a_file_on_a_drive_covers_it_through_this_machines_own_share() {
+        let permissions = rules_where_a_backslash_separates(&["Read(//C:/added/**)"], &[], &[]);
+
+        for named in [
+            "\\\\localhost\\C$\\added\\secret",
+            "\\\\LOCALHOST\\c$\\added\\secret",
+            "\\\\?\\UNC\\localhost\\C$\\added\\secret",
+            "\\\\127.0.0.1\\C$\\added\\secret",
+            "//localhost/C$/added/secret",
+        ] {
+            assert_eq!(
+                permissions.for_path(Subject::Read, named),
+                Decision::Ruled(Ruling::Deny),
+                "a deny rule about C:/added did not reach '{named}'"
+            );
+        }
+        for named in [
+            "\\\\localhost\\D$\\added\\secret",
+            "\\\\otherhost\\C$\\added\\secret",
+            "\\\\localhost\\C$\\other\\secret",
+        ] {
+            assert_eq!(
+                permissions.for_path(Subject::Read, named),
+                Decision::Unmatched,
+                "a deny rule about C:/added reached '{named}', which is not that file"
+            );
+        }
+    }
+
     /// Where there are drive letters the home directory is on one, so a `~/` rule is about a full
     /// path on that drive, and so is a `/` rule about the settings directory below it. Anchored at
     /// a directory spelled any other way, the rule most people write first, the one fencing their

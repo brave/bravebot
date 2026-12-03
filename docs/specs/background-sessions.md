@@ -360,7 +360,9 @@ attached to.
 One terminal is attached at a time. A second `attach` is refused and names the session. Closing the
 terminal, losing its connection or typing `/detach` ends the attachment and nothing
 else: a turn that is running keeps running, and a held prompt stays held. The line `/detach` is not
-sent to the session.
+sent to the session. The terminal looks at whether its input has ended every quarter of a second
+while it waits for the session to send, so it leaves when its input ends or `/detach` is typed
+though the session sends nothing and nothing wakes its read.
 
 The channel between the terminal and the process is local to the machine. It is restricted to the
 person's account, and to a program that holds the session's secret ([BG-15](#BG-15)), and carries content with the label it was released under, so the terminal marks
@@ -379,6 +381,7 @@ conversation.
 
 `verified-by: bravebot_cli::host::a_line_sent_as_the_prompt_is_drawn_is_taken`
 `verified-by: bravebot_cli::plain::a_line_is_waited_for_before_what_asks_for_it_is_written`
+`verified-by: bravebot_cli::background::an_attached_terminal_whose_input_ended_stops_though_the_session_sends_nothing`
 
 <a id="BG-10"></a>
 ### BG-10: a reply is the next prompt and answers nothing that was asked

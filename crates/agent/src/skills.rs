@@ -436,6 +436,11 @@ pub struct Skill {
     /// sorted. Found when the catalogue was resolved and never again, so the set is fixed before
     /// the turn begins (LOAD-4).
     pub files: Vec<String>,
+    /// How many regular files beside `SKILL.md` the listing left out, because a deny rule or the
+    /// trust map keeps them from the planner. Counted in the walk that made `files`, so a caller
+    /// that reports it does not walk the directory again. Only a count: such a name is never held
+    /// (SKILL-6).
+    unlisted: usize,
     /// Where `directory` lands in the workspace when it is a symbolic link to another directory
     /// inside it, spelled as a read spells it. `None` where `directory` is not a link, or lands
     /// outside the workspace, or lands somewhere the trust map or a rule does not allow a name for:
@@ -470,6 +475,12 @@ pub enum Source {
 }
 
 impl Skill {
+    /// How many files beside the skill the catalogue left out of [`Skill::files`], which are the
+    /// ones a deny rule or the trust map keeps from the planner.
+    pub fn unlisted(&self) -> usize {
+        self.unlisted
+    }
+
     /// The instructions, which reach the planner only when it asks for them by name.
     pub fn body(&self) -> &Labelled<String> {
         &self.body
@@ -493,6 +504,7 @@ impl Skill {
             origin: "SKILL.md".to_string(),
             directory: None,
             files: Vec::new(),
+            unlisted: 0,
             landed: None,
             reach: None,
             source: Source::Home,
@@ -1053,6 +1065,7 @@ fn built_in_skill(name: &str, description: &str, body: &str) -> Skill {
         origin: "built-in".to_string(),
         directory: None,
         files: Vec::new(),
+        unlisted: 0,
         landed: None,
         reach: None,
         source: Source::BuiltIn,
@@ -1434,20 +1447,6 @@ pub fn read_beside<S: Sink>(
     }
 }
 
-/// How many files lie beside a skill's `SKILL.md` that [`Skill::files`] leaves out, which are the
-/// ones a deny rule or the trust map keeps from the planner. Only a count: a name there is content
-/// nobody vouched for and is never held (SKILL-6).
-pub fn unlisted_beside(skill: &Skill, workspace: &Workspace) -> usize {
-    let directory = match (skill.source, &skill.reach, &skill.directory) {
-        (Source::Home | Source::Plugin, Some(reach), _) => reach.clone(),
-        (Source::Workspace, _, Some(directory)) => workspace.root().join(directory),
-        _ => return 0,
-    };
-    files_beside(&directory, |_| true)
-        .len()
-        .saturating_sub(skill.files.len())
-}
-
 /// Skills from a directory of the person's own, `~/.bravebot/skills` or a shared one they named,
 /// labelled from where they sit.
 ///
@@ -1502,13 +1501,13 @@ fn discover_home<S: Sink>(
                 let directory = root.join(&name);
                 // Trusted by provenance like the file beside them (SKILL-3), so only a deny rule
                 // keeps one off the list.
-                let files = if list_files {
+                let listing = if list_files {
                     files_beside(&directory, |relative| {
                         let named = directory.join(relative);
                         !workspace.rule_denies_reading(policy, &named.to_string_lossy())
                     })
                 } else {
-                    Vec::new()
+                    Listing::default()
                 };
                 catalogue.insert(Skill {
                     name: front.name,
@@ -1517,7 +1516,8 @@ fn discover_home<S: Sink>(
                     body,
                     origin,
                     directory: Some(format!("{label}/{name}")),
-                    files,
+                    files: listing.files,
+                    unlisted: listing.left_out,
                     landed: None,
                     reach: Some(directory),
                     source,
@@ -1751,7 +1751,12 @@ fn discover_workspace_root<S: Sink>(
                 // The files are listed from where the directory lands, so a landing nobody could
                 // be asked about leaves nothing to name: judged under the link's name alone, the
                 // names of a directory the person distrusts would be offered.
-                let files = if list_files && !matches!(landing, Landing::Withheld) {
+                let listing = if !list_files {
+                    Listing::default()
+                } else if matches!(landing, Landing::Withheld) {
+                    // Nothing here may be named, so every file is left out and only counted.
+                    files_beside(&root.join(&name), |_| false)
+                } else {
                     files_beside(&root.join(&name), |beside| {
                         let allowed = |directory: &str| {
                             let named = format!("{directory}/{beside}");
@@ -1764,8 +1769,6 @@ fn discover_workspace_root<S: Sink>(
                                 Landing::NotALink | Landing::Withheld => true,
                             }
                     })
-                } else {
-                    Vec::new()
                 };
                 let landed = match landing {
                     Landing::At(landed) => Some(landed),
@@ -1778,7 +1781,8 @@ fn discover_workspace_root<S: Sink>(
                     body,
                     origin: relative,
                     directory: Some(directory),
-                    files,
+                    files: listing.files,
+                    unlisted: listing.left_out,
                     landed,
                     reach: None,
                     source: Source::Workspace,
@@ -1887,8 +1891,18 @@ fn reached_through_a_link(root: &Path, found_at: &Path) -> bool {
 const MAX_LISTED_FILES: usize = 200;
 const MAX_LISTED_DEPTH: usize = 6;
 
+/// The files [`files_beside`] found, and how many it left out.
+#[derive(Debug, Default)]
+struct Listing {
+    /// The names kept, sorted and capped at [`MAX_LISTED_FILES`].
+    files: Vec<String>,
+    /// How many regular files `keep` refused. Only a count: such a name is never held (SKILL-6).
+    left_out: usize,
+}
+
 /// The regular files beneath a skill's directory other than its `SKILL.md`, by name relative to it,
 /// for the ones `keep` accepts, sorted so the same directory is described the same way every time.
+/// The files `keep` refuses are counted in the same walk.
 ///
 /// A link is left out whatever it points at, and the directory itself is searched where it lands, so
 /// a link out of the directory is never followed and never named (LOAD-4). A name that is not text,
@@ -1896,15 +1910,15 @@ const MAX_LISTED_DEPTH: usize = 6;
 /// planner reads, where a newline would start a line of its own. A directory `list_files` skips
 /// (`__pycache__`, `node_modules`) and a compiled `.pyc` are left out too: they are generated, and
 /// would fill the cap and become the first file offered as the example.
-fn files_beside(directory: &Path, keep: impl Fn(&str) -> bool) -> Vec<String> {
+fn files_beside(directory: &Path, keep: impl Fn(&str) -> bool) -> Listing {
     let Ok(landed) = directory.canonicalize() else {
-        return Vec::new();
+        return Listing::default();
     };
-    let mut found = Vec::new();
-    collect_files(&landed, "", 0, &keep, &mut found);
-    found.sort();
-    found.truncate(MAX_LISTED_FILES);
-    found
+    let mut listing = Listing::default();
+    collect_files(&landed, "", 0, &keep, &mut listing);
+    listing.files.sort();
+    listing.files.truncate(MAX_LISTED_FILES);
+    listing
 }
 
 fn collect_files(
@@ -1912,9 +1926,9 @@ fn collect_files(
     prefix: &str,
     depth: usize,
     keep: &impl Fn(&str) -> bool,
-    found: &mut Vec<String>,
+    found: &mut Listing,
 ) {
-    if depth > MAX_LISTED_DEPTH || found.len() >= MAX_LISTED_FILES {
+    if depth > MAX_LISTED_DEPTH || found.files.len() >= MAX_LISTED_FILES {
         return;
     }
     let Ok(entries) = std::fs::read_dir(directory) else {
@@ -1944,14 +1958,14 @@ fn collect_files(
                 keep,
                 found,
             );
-        } else if kind.is_file()
-            && relative != SKILL_FILE
-            && !name.ends_with(".pyc")
-            && keep(&relative)
-        {
-            found.push(relative);
+        } else if kind.is_file() && relative != SKILL_FILE && !name.ends_with(".pyc") {
+            if keep(&relative) {
+                found.files.push(relative);
+            } else {
+                found.left_out += 1;
+            }
         }
-        if found.len() >= MAX_LISTED_FILES {
+        if found.files.len() >= MAX_LISTED_FILES {
             return;
         }
     }
@@ -2332,6 +2346,7 @@ mod tests {
             origin: "SKILL.md".to_string(),
             directory: None,
             files: Vec::new(),
+            unlisted: 0,
             landed: None,
             reach: None,
             source: Source::Home,
@@ -2369,6 +2384,7 @@ mod tests {
             origin: "SKILL.md".to_string(),
             directory: None,
             files: Vec::new(),
+            unlisted: 0,
             landed: None,
             reach: None,
             source,

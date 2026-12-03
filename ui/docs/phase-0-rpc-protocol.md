@@ -1008,6 +1008,32 @@ The files a prompt names with `@`, surveyed as `turn.send` surveys them, or the 
 `bad_request` that `turn.send` would answer. For drawing the **Read** rows before a send and
 refusing it early; `turn.send` reads the prompt again, and that is the check that decides.
 
+#### `mentions.take`
+
+```json
+{ "id": 9, "method": "mentions.take", "params": { "session": "s1", "draft": "Summarise @src/ma now", "caret": 17,
+  "pick": { "kind": "reference", "path": "src/main.rs", "directory": false } } }
+→ { "draft": "Summarise @src/main.rs now", "caret": 23 }
+{ "id": 10, "method": "mentions.take", "params": { "session": "s1", "draft": "ask @rev", "caret": 8,
+  "pick": { "kind": "definition", "marker": "[@reviewer]", "earlier": null } } }
+→ { "draft": "ask [@reviewer] ", "caret": 16 }
+```
+
+The draft after a picked row is written into it (NAME-14), from the `bravebot-mentions` splice the
+terminal uses, so the window writes nothing into the draft itself. `caret` is in UTF-16 units, as
+the text box counts, and so is the answer's. The word that ends at `caret` replaces the `@` word:
+a `reference` pick writes `@` and `path` escaped as `written` is, a file or session with the space
+that closes it and a directory (`directory: true`) with the caret directly after its `/`; a
+`definition` pick writes `marker` and a space, and removes the marker `earlier` from the draft
+where it stands. The text after the caret is kept byte for byte, with one space between it and the
+word where it does not start with whitespace.
+
+The answer is `null` where nothing may be taken: `caret` is past the draft or between the two
+units of a surrogate pair, the text before it does not end in a word beginning with `@`, or the
+pick is malformed, has an empty `path` or `marker`, holds a line break or a NUL, or is over 4096
+bytes. A missing `draft`, `caret` or `session` is `bad_request`. The pick is not checked against
+`mentions.offer`: it is written into the person's own draft and no effect follows from it.
+
 #### `drops.classify`
 
 ```json
@@ -1827,7 +1853,7 @@ be opened is. The local host and the ACP server put none of these questions.
 - MCP configuration (declaring, approving ahead of time, enabling and forgetting), subscription
   import and skills authoring have no dedicated UI. `bravebot mcp` in a terminal does the first.
 - File browsing, previews and attachments are Electron IPC features, not RPC methods. `@`
-  completion is `mentions.offer` and `mentions.named`, what a dropped file is comes from
+  completion is `mentions.offer`, `mentions.take` and `mentions.named`, what a dropped file is comes from
   `drops.classify`, whether a paste fits from `pastes.check`, a paste over the cap scaled down
   from `pastes.scale`, and pasted text with its hidden characters removed from `pastes.clean`.
 - One `bravebot-rpc` process has one client. There is no multi-client transport.

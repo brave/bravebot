@@ -391,6 +391,10 @@ fn a_client_leaving_leaves_the_others_served() {
 /// A client that stops reading must not stop the host: the host is blocked writing to it, so it
 /// would never read the client's end of the connection or see it go. Here the client sends more
 /// than the replies can fit in the socket, reads none of them, and closes its sending side.
+///
+/// The host gives up on the client when its write waits too long, and the thread reading the
+/// channel finds the connection no longer attached the next time its read waits out the poll. The
+/// wait is bounded by that, and does not depend on the shutdown of the channel waking the read.
 #[test]
 fn a_client_that_never_reads_does_not_wedge_the_host() {
     let (near, far) = UnixStream::pair().unwrap();
@@ -426,13 +430,21 @@ fn a_client_that_never_reads_does_not_wedge_the_host() {
 /// A request cut off by the client going away is not run, whether or not what arrived happens to
 /// parse: nobody is left to hear the answer, and a half-sent request must not behave differently
 /// from one that does not parse.
+///
+/// The client ends with a half-close, so the host sees the end of its input and the client's own
+/// end stays open. Both waits are bounded: the host ends the connection as closed by looking at its
+/// channel again after each wait, and does not need the half-close to wake a read that is blocked.
 #[test]
 fn a_last_line_with_no_newline_is_not_run() {
     let (near, far) = UnixStream::pair().unwrap();
+    near.set_read_timeout(Some(PATIENCE)).unwrap();
     let host = a_host(Vec::new());
-    let served = std::thread::spawn(move || {
-        host.serve(far, "test", &Answer::ALL)
-            .expect("the channel serves")
+    let (ended, ending) = mpsc::channel();
+    std::thread::spawn(move || {
+        let outcome = host
+            .serve(far, "test", &Answer::ALL)
+            .expect("the channel serves");
+        ended.send(outcome).ok();
     });
     let mut writer = near.try_clone().unwrap();
     write!(
@@ -442,12 +454,16 @@ fn a_last_line_with_no_newline_is_not_run() {
     .unwrap();
     writer.shutdown(std::net::Shutdown::Write).unwrap();
 
-    let said: Vec<Value> = BufReader::new(near)
+    let said: Vec<Value> = BufReader::new(&near)
         .lines()
         .map_while(Result::ok)
         .filter_map(|line| serde_json::from_str(&line).ok())
         .collect();
-    served.join().unwrap();
+    assert_eq!(
+        ending.recv_timeout(PATIENCE),
+        Ok(Ended::Closed),
+        "the host did not end the connection of a client that closed its sending side"
+    );
     assert!(
         said.iter().all(|message| message["id"] != 7),
         "a request with no end of line was answered: {said:?}"

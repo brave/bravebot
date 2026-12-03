@@ -1398,9 +1398,9 @@ the level, the assumed ceiling of [BACKEND-41](#BACKEND-41) and the ask for argu
 status, so they are given up in that order, each only where the request is refused again without the
 one before. Each is given up only by a request that carried it, so a request that carried no level
 never records the model as refusing one, and a stated ceiling is never given up. The order keeps
-what a model does read, measured: Claude Sonnet 5 refuses the ask to show thinking and reads the
-level, so the ask goes first, where the other order would cost Sonnet its level and still be
-refused; Claude Haiku 4.5 refuses both and takes the ask for arguments, and giving that up first
+what a model does read, measured: Claude Sonnet 5 refuses a `thinking` field that carries only a
+display, 400 `thinking.type: Field required`, and reads the level, so the ask goes first, where the
+other order would cost a model like it its level and still be refused; Claude Haiku 4.5 refuses both and takes the ask for arguments, and giving that up first
 would cost it the field that keeps a long argument from being cut off and still be refused. The
 ceiling goes before the ask for arguments because, given up wrongly, it costs a model its replies
 longer than the fallback, where the ask costs it every long argument, written into a silence the
@@ -3893,8 +3893,9 @@ figure costs a person, which is a question about the estimate and not about the 
 ### BACKEND-46: a streamed Bedrock request asks for the model's thinking as it happens
 
 A streamed Bedrock request asks for the model's thinking to be sent as it thinks, in the field that
-service hands to the model without reading, saying how thinking is shown and never whether the model
-thinks, which stays the model's own default. A whole-reply request does not ask. The thinking that
+service hands to the model without reading, as `thinking: {"type": "adaptive", "display":
+"summarized"}`: adaptive thinking, where the model decides how much to think, shown as it goes. A
+whole-reply request does not ask. The thinking that
 arrives is handed to the caller as it arrives, for a screen to draw on request
 ([VIEW-33](terminal-transcript.md#VIEW-33)) and for nothing else: none of it becomes the reply's
 words or its record in the conversation, and a reply that carried it is as readable as one that did
@@ -3913,6 +3914,17 @@ reply only after 11.5 seconds of silence, with an empty block where the thinking
 round that sends back a tool call without the thinking before it is answered, so the thinking read
 past costs the next round nothing. Streamed only, because a whole reply arrives at once however it
 was thought.
+
+The ask names the type because a field naming only the display is refused by Claude Sonnet 5.5.
+Measured on Bedrock on 2026-12-02, one streamed request each at the level `high`: Sonnet 5.5 answered
+`thinking: {"display": "summarized"}` with 400 `thinking.type: Field required`; asked for adaptive
+thinking it sent its thinking, the first byte after 2.8 seconds and the longest gap 4.7 seconds; asked
+nothing it sent its first byte after 88.1 seconds, with a gap of 87.4 seconds. Claude Opus 5.5 took
+both forms, the longest gap 3.5 seconds without the type and 4.5 seconds with it. Claude Haiku 4.5
+refused both, the adaptive one with 400 `adaptive thinking is not supported on this model`, and is
+sent its requests without the field once it has refused. Asking every model for adaptive thinking
+makes one ask and one fallback cover all three. Asking first without the type would cost each
+Sonnet 5.5 session a refused request.
 
 `verified-by: bravebot_bedrock::protocol::the_level_and_the_ask_for_arguments_as_written_travel_together`
 `verified-by: bravebot_bedrock::lib::only_a_streamed_request_asks_to_show_thinking`
@@ -5156,9 +5168,11 @@ says nothing about the port. Refusing where the url is read puts the fault on th
 
 Where a streamed request to a Bedrock model was refused for carrying the ask to show thinking
 ([BACKEND-46](#BACKEND-46)) and the same request without it was answered, the model's name is kept
-with the time of the finding in `bedrock-refusals.json` in the state directory. The first streamed
-request to that model in a later session leaves the ask out, as a request after the finding in the
-same session does.
+with the time of the finding in `bedrock-refusals.json` in the state directory, under the key
+`adaptive_thinking_shown`. The first streamed request to that model in a later session leaves the
+ask out, as a request after the finding in the same session does. The file may also hold the key
+`thinking_shown`, which is not read, so an entry under it keeps no model off the ask, and the rest of
+the file is read as usual. The next write drops it.
 
 An entry is believed while it is less than thirty days from now, in either direction. After that the
 model is asked again, and a model that refuses again is kept again from that time. A stamp far in the
@@ -5185,10 +5199,13 @@ written readable by its user only, like the rest of the directory ([STATE-1](sta
 or waiting out the period.
 
 **Why.** An inference-profile ARN does not name the model behind it, so a model is told from another
-only by asking. Measured on Bedrock on 2026-10-28 with the field alone: Claude Opus 5.5 takes
-`thinking: {"display": "summarized"}`, and Claude Sonnet 5.5 and Claude Haiku 4.5 answer 400
-`thinking.type: Field required`. No `type` suits all three: `adaptive` turns thinking on for Sonnet,
-which BACKEND-46 never does, and Haiku refuses it. A refusal kept only for the process is paid for
+only by asking. Measured on Bedrock on 2026-12-02: Claude Opus 5.5 and Claude Sonnet 5.5 take
+`thinking: {"type": "adaptive", "display": "summarized"}`, and Claude Haiku 4.5 answers 400
+`adaptive thinking is not supported on this model`. Sonnet 5.5 refuses a `thinking` field that
+carries only a display, 400 `thinking.type: Field required`, and takes the adaptive one, so a
+refusal of a display-only field is not a reason to withhold this ask: believed, it would keep Sonnet
+off the ask for up to thirty days, and Sonnet then sends nothing while it thinks, 88 seconds in one
+measured request. That is why the key is `adaptive_thinking_shown` and `thinking_shown` is not read. A refusal kept only for the process is paid for
 again in every new process, as a refused request at the start of the session and a diagnostic log for a
 one-shot run that otherwise worked. Thirty days bounds how long a model that starts reading the ask
 goes without it, which costs the silence BACKEND-46 describes only for a model that thinks before it
@@ -5198,6 +5215,7 @@ writes.
 `verified-by: bravebot_agent::bedrock_refusals::a_refusal_is_believed_for_thirty_days_and_not_after`
 `verified-by: bravebot_agent::bedrock_refusals::a_stamp_in_the_future_is_believed_for_the_period_and_no_longer`
 `verified-by: bravebot_agent::bedrock_refusals::a_file_that_is_not_this_record_holds_nothing_and_is_replaced_by_the_next_finding`
+`verified-by: bravebot_agent::bedrock_refusals::an_entry_under_thinking_shown_keeps_no_model_off_the_adaptive_ask`
 `verified-by: bravebot_agent::bedrock_refusals::the_file_keeps_the_newest_sixty_four_models_and_none_that_expired`
 `verified-by: bravebot_bedrock::lib::a_model_an_earlier_session_found_refusing_the_ask_is_not_sent_it`
 `verified-by: bravebot_agent::bedrock_refusals::what_an_earlier_session_kept_is_put_back_before_the_request_and_not_written_again`
@@ -5868,7 +5886,7 @@ cancel kills it rather than asking it to stop.
   inference-profile ARN, which includes the AWS account number, in a file only its user can read.
 
 - **Every other concession is learned again by each process.** BACKEND-63 keeps the ask to show
-  thinking, the one refusal a request to a Sonnet or Haiku model meets without anyone having chosen
+  thinking, the one refusal a request to Claude Haiku 4.5 meets without anyone having chosen
   anything. A Bedrock model that refuses the effort level, the caching or the assumed ceiling costs a
   refused request in each process, as does a refusal learned by any other client, all of which are
   kept for the process only (BACKEND-22). The level is a choice a person made and is reported as not
@@ -5984,15 +6002,14 @@ cancel kills it rather than asking it to stop.
   including the ones that read them.
 
 - **A model that refuses the ask to show thinking and thinks for more than two minutes before it
-  writes is cut off as a request that did not get through.** Claude Sonnet 5 and Claude Haiku 4.5
-  refuse the ask (BACKEND-46), measured on Bedrock, wanting to be told whether to think as well as
-  how, and asked nothing Sonnet at the level `high` sent nothing for 22 seconds before the start of
-  its message. The egress layer's gap bound ([NET-5](network-egress.md#NET-5)) ends such a silence
-  at two minutes, or at the gap the account's block states ([BACKEND-55](#BACKEND-55)), and a
-  reply ended before any of its body arrived is not sent again
-  ([BACKEND-37](#BACKEND-37)). Telling those models whether to think would close it, and would
-  decide for them something that is now their own default; Haiku refuses being told to decide for
-  itself. A model that refuses only a later concession, the level, the ceiling or the ask for
+  writes is cut off as a request that did not get through.** Claude Haiku 4.5 refuses the adaptive
+  ask (BACKEND-46), measured on Bedrock, and is sent no thinking field. A model asked nothing sends
+  nothing while it thinks: Claude Sonnet 5.5 at the level `high`, asked nothing, sent its first byte
+  after 88.1 seconds. The egress layer's gap bound ([NET-5](network-egress.md#NET-5)) ends such a
+  silence at two minutes, or at the gap the account's block states ([BACKEND-55](#BACKEND-55)), and
+  a reply ended before any of its body arrived is not sent again ([BACKEND-37](#BACKEND-37)). Haiku
+  refuses both forms of the ask measured, with and without the type, so no field that shows its
+  thinking is known. A model that refuses only a later concession, the level, the ceiling or the ask for
   arguments, gives up the ask to show thinking with it, since it goes first; none measured does.
   And a model that does show its thinking holds its output count still while it thinks, the
   thinking being read past rather than tallied, so the count BACKEND-45 moves stands still for as

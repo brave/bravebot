@@ -516,8 +516,13 @@ A session that keeps no record ([incognito.md](incognito.md)), or a machine with
 directory ([STATE-2](state-directory.md#STATE-2)), makes its checkouts in the system temporary
 directory instead, on the terms the session's own directory is made there, under a name of a third
 kind beside the session's and a local server's. They go when the session ends
-([TRUST-15](trust-map.md#TRUST-15)), with their `worktrees/<id>/` entries. A session killed
-outright leaves its entries in the person's `.git`, naming a checkout that is gone.
+([TRUST-15](trust-map.md#TRUST-15)), with their `worktrees/<id>/` entries. Each entry is removed
+first, and then the directory holding every checkout is removed as the session's own directory is:
+the session waits a quarter of a second at most for it on Unix, and what is left is taken by the
+next session's sweep ([TRUST-25](trust-map.md#TRUST-25)). On Windows the removal is waited for in
+full. No entry names a checkout that is gone, so a session that ends before the removal has
+finished leaves a directory and no entry. A session killed outright before it removed the entries
+leaves them in the person's `.git`, naming a checkout that is gone.
 
 **Why not the system temporary directory everywhere.** A checkout holding work nobody has applied
 has to last through a reboot and a few idle days. macOS removes files there that go unused for
@@ -529,13 +534,21 @@ distrust a path inside `.git` and close `read_git` for the whole repository
 search and `git status` of the person's has to skip, and build tools in it walking up the tree
 would find the person's own configuration.
 
-Built. The one test asking from a session that has no state directory asks through a definition
+Built. Ending the session removes only each checkout's `worktrees/<id>` entry
+(`TemporaryCheckouts::drop`), and the directory holding every checkout goes through the
+`SessionScratch` bounded removal, not one checkout after another. The one test asking from a session
+that has no state directory asks through a definition
 ([CHECKOUT-2](#CHECKOUT-2)); a leftover directory of a killed session is taken by the scratch
 sweep, and its `worktrees/<id>` entries are not.
 
 `verified-by: bravebot_agent::workspace::each_checkout_is_a_numbered_workspace_under_the_state_directory`
 `verified-by: bravebot_agent::workspace::a_checkout_is_keyed_by_the_workspace_and_readable_by_its_owner_alone`
 `verified-by: bravebot_agent::workspace::a_session_with_no_state_directory_makes_its_checkouts_in_the_temporary_directory`
+`verified-by: bravebot_agent::workspace::checkouts::leaving_does_not_wait_for_a_temporary_checkout_that_is_slow_to_go`
+`verified-by: bravebot_agent::workspace::checkouts::no_entry_names_a_checkout_that_is_gone_when_the_removal_stops`
+`verified-by: bravebot_agent::git::removing_only_an_entry_leaves_the_directory_and_the_other_entries`
+`verified-by: bravebot_agent::git::removing_only_an_entry_goes_through_no_link`
+`verified-by: bravebot_agent::scratch::a_half_removed_checkouts_directory_is_taken_for_a_leftover`
 `verified-by: bravebot_agent::turn::a_definition_asking_for_a_checkout_with_no_state_directory_is_given_a_temporary_one`
 `verified-by: bravebot_agent::incognito::a_checkout_is_not_made_under_the_state_directory`
 
@@ -1411,7 +1424,9 @@ Built.
 - **A session whose added directory holds the working directory gets no checkout**, nor one in the
   home directory ([CHECKOUT-7](#CHECKOUT-7)).
 - **A killed session that kept nothing leaves `worktrees/<id>/` entries** in the person's `.git`
-  ([CHECKOUT-6](#CHECKOUT-6)). `git worktree prune` removes them.
+  ([CHECKOUT-6](#CHECKOUT-6)), where it was killed before it removed them.
+  `git worktree prune` removes them. A session that ends while the directory is still being removed
+  leaves a directory and no entry, and the next session's sweep takes it.
 - **A file a program wrote is not found where a status is not answered**, which is where one path
   in the checkout is distrusted or a rule covers a file the status reads
   ([CHECKOUT-12](#CHECKOUT-12)). The driver's record holds only what the file tools and

@@ -184,20 +184,76 @@ pub fn install(
 
     std::fs::create_dir_all(manifests)?;
     let file = format!("{HOST_NAME}.json");
-    let staged = manifests.join(format!(".{file}.{}", std::process::id()));
     let mut contents = serde_json::to_vec_pretty(&manifest).map_err(io::Error::other)?;
     contents.push(b'\n');
-    std::fs::write(&staged, contents)?;
-    let written = manifests.join(file);
-    std::fs::rename(&staged, &written).inspect_err(|_| {
-        let _ = std::fs::remove_file(&staged);
-    })?;
+    let written = replace(manifests, &file, &contents)?;
 
     Ok(Installed {
         manifest: written,
         directory: directory.to_path_buf(),
         program,
     })
+}
+
+/// How many names [`create_staged_with`] tries before it gives up. A name's random component is not
+/// one another process can compute, so a name that is taken was put there on purpose.
+const STAGED_ATTEMPTS: usize = 16;
+
+/// The name of a file staged in `directory` for `file`: a dot, `file`, 32 hexadecimal digits from the
+/// operating system's random source, and `.tmp`. The process number and a count are not used, since
+/// another process can read or guess them.
+fn staged_name(directory: &Path, file: &str) -> PathBuf {
+    use rand::RngCore;
+    let mut random = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut random);
+    let digits: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    directory.join(format!(".{file}.{digits}.tmp"))
+}
+
+/// Makes a file in `directory` that no other process had made, with `open`, and returns its name
+/// with the file open for writing. `open` refuses a name that is taken, a link included, with
+/// `AlreadyExists`, and a taken name is replaced by another up to [`STAGED_ATTEMPTS`] times before
+/// the error is returned.
+fn create_staged_with(
+    directory: &Path,
+    file: &str,
+    open: impl Fn(&Path) -> io::Result<std::fs::File>,
+) -> io::Result<(PathBuf, std::fs::File)> {
+    let mut last = None;
+    for _ in 0..STAGED_ATTEMPTS {
+        let name = staged_name(directory, file);
+        match open(&name) {
+            Ok(opened) => return Ok((name, opened)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => last = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::from(io::ErrorKind::AlreadyExists)))
+}
+
+/// Writes `contents` to `directory/file` through a file staged beside it and renamed over it, so a
+/// reader never sees half of the manifest. The staged file is created exclusively, so a link at its
+/// name is never written through, and it is removed where the write or the rename fails. The
+/// relay links no workspace crate, so this stands in for the agent's `home::replace`.
+fn replace(directory: &Path, file: &str, contents: &[u8]) -> io::Result<PathBuf> {
+    use std::io::Write;
+
+    let (staged, mut opened) = create_staged_with(directory, file, |name| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(name)
+    })?;
+    let written = directory.join(file);
+    let placed = opened.write_all(contents).and_then(|()| {
+        drop(opened);
+        std::fs::rename(&staged, &written)
+    });
+    if let Err(error) = placed {
+        let _ = std::fs::remove_file(&staged);
+        return Err(error);
+    }
+    Ok(written)
 }
 
 /// `word` as one word of a POSIX shell. A word of letters, digits and `_ - . / : , + @` is left as
@@ -889,5 +945,135 @@ mod tests {
         assert!(tools::asks_every_call("console-trusted"));
         assert!(tools::asks_every_call("upload-trusted"));
         assert!(tools::asks_every_call("screen"));
+    }
+
+    const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
+
+    fn names(directory: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A program that can write the manifests directory can plant a link at a staged name computed
+    /// from the process number. The write goes to a name made exclusively and is renamed over the
+    /// manifest, so the file the link leads to keeps what it held, a link that leads to nothing leads
+    /// to nothing afterwards, and nothing is left beside the manifest. The regressions it rejects are
+    /// a staged file opened with truncation at that name, which writes the manifest into the victim,
+    /// and one opened exclusively at that name, which fails the install.
+    #[test]
+    fn a_manifest_is_not_written_through_a_link_at_a_name_from_the_process_number() {
+        let scratch = tempfile::tempdir().unwrap();
+        let manifests = scratch.path().join("manifests");
+        std::fs::create_dir(&manifests).unwrap();
+        let victim = scratch.path().join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        let dangling = scratch.path().join("not-there");
+        let planted = manifests.join(format!(".{HOST_NAME}.json.{}", std::process::id()));
+        let program = scratch.path().join("bravebot-browser");
+        std::fs::write(&program, "").unwrap();
+        let directory = scratch.path().join("relay");
+
+        for target in [&victim, &dangling] {
+            std::os::unix::fs::symlink(target, &planted).unwrap();
+            let installed = install(ID, &program, &manifests, &directory).unwrap();
+            assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+            assert!(
+                !dangling.exists(),
+                "a link at the staged name was written through"
+            );
+            let text = std::fs::read_to_string(&installed.manifest).unwrap();
+            let read: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(read["name"], HOST_NAME);
+            assert_eq!(
+                read["allowed_origins"],
+                serde_json::json!([format!("chrome-extension://{ID}/")])
+            );
+            std::fs::remove_file(&planted).unwrap();
+            assert_eq!(names(&manifests), [format!("{HOST_NAME}.json")]);
+        }
+    }
+
+    /// Where the manifest cannot be put in place, nothing is left beside it: a name the rename
+    /// cannot replace stands as the manifest, and the staged file is removed. The regression it
+    /// rejects is a failed rename that leaves the staged file in the directory Brave reads.
+    #[test]
+    fn a_failed_replacement_leaves_no_staged_file() {
+        let manifests = tempfile::tempdir().unwrap();
+        let manifest = manifests.path().join(format!("{HOST_NAME}.json"));
+        std::fs::create_dir(&manifest).unwrap();
+        assert!(replace(manifests.path(), &format!("{HOST_NAME}.json"), b"{}").is_err());
+        assert_eq!(names(manifests.path()), [format!("{HOST_NAME}.json")]);
+        assert!(manifest.is_dir());
+    }
+
+    /// A name that is taken is replaced by another up to a bound, and then the write fails. The
+    /// regressions it rejects are a writer that tries once, which one planted name defeats, and one
+    /// that tries without end.
+    #[test]
+    fn a_taken_staged_name_is_replaced_by_another_up_to_a_bound() {
+        use std::cell::Cell;
+        let directory = tempfile::tempdir().unwrap();
+        let taken = || io::Error::from(io::ErrorKind::AlreadyExists);
+
+        let calls = Cell::new(0);
+        let (name, _) = create_staged_with(directory.path(), "m.json", |name| {
+            calls.set(calls.get() + 1);
+            if calls.get() < STAGED_ATTEMPTS {
+                return Err(taken());
+            }
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(name)
+        })
+        .unwrap();
+        assert_eq!(calls.get(), STAGED_ATTEMPTS);
+        assert!(name.exists());
+
+        calls.set(0);
+        let failed = create_staged_with(directory.path(), "m.json", |_| {
+            calls.set(calls.get() + 1);
+            Err(taken())
+        })
+        .unwrap_err();
+        assert_eq!(failed.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(calls.get(), STAGED_ATTEMPTS);
+
+        calls.set(0);
+        let other = create_staged_with(directory.path(), "m.json", |_| {
+            calls.set(calls.get() + 1);
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        })
+        .unwrap_err();
+        assert_eq!(other.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(calls.get(), 1);
+    }
+
+    /// The staged name has 32 hexadecimal digits that differ from one name to the next, where the
+    /// process number, which another process can read, would repeat. The regressions it rejects are
+    /// a name made from the process number or a fixed word.
+    #[test]
+    fn a_staged_name_is_not_derived_from_the_process_number() {
+        let directory = Path::new("/m");
+        let first = staged_name(directory, "m.json");
+        let second = staged_name(directory, "m.json");
+        assert_ne!(first, second);
+        for name in [first, second] {
+            let name = name.file_name().unwrap().to_str().unwrap().to_string();
+            let digits = name
+                .strip_prefix(".m.json.")
+                .and_then(|rest| rest.strip_suffix(".tmp"));
+            assert!(digits.is_some(), "{name}");
+            let digits = digits.unwrap();
+            assert_eq!(digits.len(), 32, "{name}");
+            assert!(
+                digits.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "{name}"
+            );
+        }
     }
 }

@@ -3024,8 +3024,8 @@ mod tests {
         for request in [&offering, &bare] {
             assert_eq!(
                 body(&client, request, true).pointer("/additionalModelRequestFields/thinking"),
-                Some(&json!({ "display": "summarized" })),
-                "a stream went without the ask"
+                Some(&json!({ "type": "adaptive", "display": "summarized" })),
+                "a stream went without the ask, or with one Sonnet 5.5 refuses"
             );
             assert!(
                 body(&client, request, false)
@@ -3479,9 +3479,11 @@ mod tests {
         );
     }
 
-    /// Measured on Bedrock: Claude Sonnet 5 refuses the ask to show thinking, 400 "thinking.type:
-    /// Field required", and reads the level. The two are refused with one status, so giving the
-    /// level up first would cost it the level, and the request would still be refused.
+    /// Measured on Bedrock: Claude Sonnet 5 refuses a `thinking` field that carries only the display,
+    /// 400 "thinking.type: Field required", and reads the level. Claude
+    /// Haiku 4.5 refuses the adaptive ask, 400 "adaptive thinking is not supported on this model".
+    /// The ask and the level are refused with one status, so giving the level up first would cost
+    /// a model that reads it the level, and the request would still be refused.
     #[test]
     fn the_ask_to_show_thinking_is_given_up_before_the_level() {
         let model = "a-model-that-refuses-the-display-only";

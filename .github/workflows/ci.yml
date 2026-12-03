@@ -225,6 +225,58 @@ jobs:
             exit 1
           fi
 
+  # ubuntu-24.04 ships kde-cli-tools 5.27.12 (Plasma 5, KIO 5). In that package `kde-open5` is a
+  # link to `kde-open`, and the Plasma 6 package also ships a `kde-open5` link, so the job selects
+  # the program with BRAVEBOT_KDE_OPEN_PROGRAM=kde-open5 and the test then runs it with the Plasma 5
+  # settings (it sets them when the program's file name is `kde-open5`).
+  kde-open5-observation:
+    name: Run kde-open5 with each name set to a marker handler
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust
+        # Pinned to a full commit SHA, which is the control this rule is really after.
+        # dtolnay/rust-toolchain publishes no semver release to name alongside it: its refs
+        # are branches (`stable`, `master`, `1.104.0`) plus a single `v1` tag.
+        # nosemgrep: brave-third-party-action-not-pinned-to-commit-sha
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+
+      - name: Cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install kde-cli-tools and dbus
+        timeout-minutes: 15
+        run: |
+          for attempt in 1 2 3 4; do
+            if sudo timeout 180 sh -c "apt-get update && apt-get install -y --fix-broken --no-install-recommends kde-cli-tools dbus"; then
+              exit 0
+            fi
+            echo "apt attempt $attempt failed or timed out" >&2
+            sleep 5
+          done
+          exit 1
+
+      # With BRAVEBOT_OBSERVE_KDE_OPEN set the test fails when no `kde-open` program is found, when
+      # the baseline run starts no handler, and when a name that made the program run the planted
+      # handler is not one the opener removes. The names it observed are in the log as
+      # `kde-open observed:` lines. The first commands print which programs the package installed.
+      - name: Run kde-open5 with each name set to a marker handler
+        env:
+          BRAVEBOT_OBSERVE_KDE_OPEN: "1"
+          BRAVEBOT_KDE_OPEN_PROGRAM: kde-open5
+        run: |
+          command -v kde-open kde-open5 kde-open6 || true
+          dpkg -s kde-cli-tools | grep -E '^(Package|Version):' || true
+          ls -l "$(command -v kde-open5)" || true
+          dbus-run-session -- cargo test -p bravebot-tui --lib kde_open_run_with_each_name --locked -- --nocapture
+
   # The macOS confinement backend is compiled on no other platform, so without this job the
   # whole Seatbelt half of crates/sandbox, and every test that pins it, is neither built, run,
   # nor linted anywhere in CI. Clippy runs here for the same reason as the tests: the `check`
@@ -899,11 +951,14 @@ jobs:
       - name: Build and test the session client
         run: make check-agent-client
 
-  # The crates the phone apps link, checked for the Android and iOS targets. `cargo check` needs
-  # each target's standard library and no platform SDK, so the iOS targets check on Linux too.
+  # The crates the phone apps link, checked for the Android and iOS targets. `ring`, which the
+  # session client links through bravebot-listener, compiles C for each target, so the job runs
+  # where both C compilers are: macOS has Apple's SDK, and GitHub's macOS image has an Android NDK
+  # in ANDROID_NDK_LATEST_HOME. MOBILE_REQUIRED makes the job fail if either is missing rather
+  # than pass on the targets it skipped.
   mobile:
     name: Mobile app
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
@@ -924,6 +979,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check the crates the phone links for the phone targets
+        env:
+          MOBILE_REQUIRED: aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
         run: make check-mobile
 
   # The desktop app where it runs rather than cross-compiled for it. The helper's walk refuses
@@ -1289,6 +1346,19 @@ jobs:
             permissions::tests::a_full_path_rule_inside_the_workspace_covers_its_relative_names_on_windows \
             | tee "$RUNNER_TEMP/full-path-rule.log"
           grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/full-path-rule.log"
+
+      - name: Test a name on this machine's own share is keyed as the drive path inside a workspace the host canonicalizes with a prefix
+        # The workspace root is `\\?\C:\..` and the share spelling canonicalizes to
+        # `\\?\UNC\localhost\..`, so only a Windows host shows both names reduced to one key
+        # (TRUST-18, PERM-3).
+        run: |
+          mkdir -p "$RUNNER_TEMP/names"
+          export TMP="$(cygpath -w "$RUNNER_TEMP/names")"
+          export TEMP="$TMP"
+          cargo test -p bravebot-agent --locked --lib -- --exact \
+            workspace::tests::a_name_on_this_machines_own_share_is_asked_of_the_map_as_the_drive_path_it_names \
+            | tee "$RUNNER_TEMP/own-share-key.log"
+          grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/own-share-key.log"
 
       - name: Test a resumed record's rules on the host where a backslash separates
         # A record's rules replay under the host's own answer about what separates, which only this

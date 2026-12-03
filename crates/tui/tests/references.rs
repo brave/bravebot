@@ -46,6 +46,98 @@ fn session(scratch: &Scratch) -> Session {
     Session::new("none").in_workspace(&scratch.path)
 }
 
+/// NAME-14: a reference written in front of text already in the box is offered from the text before
+/// the caret, and Tab writes the path there and keeps the text after the caret as it was.
+#[test]
+fn a_reference_written_before_text_is_offered_and_completed() {
+    let scratch = Scratch::new("before-text");
+    let mut session = session(&scratch);
+    typing(&mut session, "explain this");
+    handle_key(&mut session, key(KeyCode::Home));
+    typing(&mut session, "@src/ma");
+
+    assert_eq!(offered_paths(&session), ["src/main.rs"]);
+    assert_eq!(handle_key(&mut session, key(KeyCode::Tab)), Action::Redraw);
+    assert_eq!(session.input(), "@src/main.rs explain this");
+    assert_eq!(session.caret(), "@src/main.rs ".len());
+}
+
+/// NAME-14: Enter on a half-typed reference in front of text completes it rather than sending.
+#[test]
+fn enter_completes_a_half_typed_reference_in_front_of_text() {
+    let scratch = Scratch::new("before-text-enter");
+    let mut session = session(&scratch);
+    typing(&mut session, " explain this");
+    handle_key(&mut session, key(KeyCode::Home));
+    typing(&mut session, "@READ");
+
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+    assert_eq!(session.input(), "@README.md explain this");
+    assert_eq!(session.caret(), "@README.md ".len());
+}
+
+/// NAME-14: the caret inside a reference, with the rest of the word after it, offers from the text
+/// before the caret, and the completion replaces the word before the caret only.
+#[test]
+fn a_reference_with_the_caret_inside_it_is_offered_from_the_text_before_the_caret() {
+    let scratch = Scratch::new("caret-inside");
+    let mut session = session(&scratch);
+    typing(&mut session, "look at @src/main");
+    handle_key(&mut session, key(KeyCode::Left));
+    handle_key(&mut session, key(KeyCode::Left));
+
+    assert_eq!(offered_paths(&session), ["src/main.rs"]);
+    assert_eq!(handle_key(&mut session, key(KeyCode::Tab)), Action::Redraw);
+    assert_eq!(session.input(), "look at @src/main.rs in");
+    assert_eq!(session.caret(), "look at @src/main.rs ".len());
+}
+
+/// NAME-14: only the word before the caret is offered for. A caret after a space or a finished
+/// word, a word with no `@` and an address offer nothing, whatever follows the caret.
+#[test]
+fn nothing_is_offered_where_the_caret_is_not_after_a_reference() {
+    let scratch = Scratch::new("caret-elsewhere");
+    for (written, rest) in [
+        ("@README.md ", "rest"),
+        ("read @README.md ", "@src"),
+        ("READ", " @src"),
+        ("me@x.com", " rest"),
+    ] {
+        let mut session = session(&scratch);
+        typing(&mut session, rest);
+        handle_key(&mut session, key(KeyCode::Home));
+        typing(&mut session, written);
+        assert!(
+            !session.is_completing(),
+            "{written:?} before {rest:?}: {:?}",
+            session.offered()
+        );
+    }
+}
+
+/// NAME-14: a directory taken in front of text leaves the caret straight after its slash, so the
+/// path can be typed on into it, with a space between it and the text after it.
+#[test]
+fn a_directory_taken_in_front_of_text_leaves_the_caret_after_its_slash() {
+    let scratch = Scratch::new("dir-before-text");
+    let mut session = session(&scratch);
+    typing(&mut session, "explain this");
+    handle_key(&mut session, key(KeyCode::Home));
+    typing(&mut session, "@sr");
+    handle_key(&mut session, key(KeyCode::Tab));
+    assert_eq!(session.input(), "@src/ explain this");
+    assert_eq!(session.caret(), "@src/".len());
+
+    typing(&mut session, "ma");
+    assert_eq!(offered_paths(&session), ["src/main.rs"]);
+    handle_key(&mut session, key(KeyCode::Tab));
+    assert_eq!(session.input(), "@src/main.rs explain this");
+    assert_eq!(session.caret(), "@src/main.rs ".len());
+}
+
 /// An `@` offers what is in the workspace, so a user can see which files they may admit.
 #[test]
 fn an_at_sign_offers_the_workspace() {
@@ -633,6 +725,64 @@ fn the_sessions_are_read_only_while_a_reference_is_typed() {
         reads, 1,
         "the held list was not let go when the reference ended"
     );
+}
+
+/// NAME-14: a bare `@` written in front of text offers the workspace, and the offer is the one the
+/// same `@` has at the end of a line.
+#[test]
+fn a_bare_at_sign_in_front_of_text_offers_the_workspace() {
+    let scratch = Scratch::new("bare-at-before-text");
+    let mut session = session(&scratch);
+    typing(&mut session, "explain this");
+    handle_key(&mut session, key(KeyCode::Home));
+    typing(&mut session, "@");
+
+    assert_eq!(
+        offered_paths(&session),
+        ["src/", "Cargo.toml", "README.md"],
+        "text after the caret changed what the `@` offers"
+    );
+}
+
+/// NAME-14: the past sessions are offered for an `@` in front of text, narrowed by the word before
+/// the caret, and Tab writes the session's reference there with the text after it kept. Rejects:
+/// the sessions held back while text follows the caret, or the last word of the line replaced.
+#[test]
+fn a_past_session_is_offered_and_completed_in_front_of_text() {
+    let scratch = Scratch::new("sessions-before-text");
+    let mut session = session(&scratch);
+    typing(&mut session, "explain this");
+    handle_key(&mut session, key(KeyCode::Home));
+    typing(&mut session, "@session:bb");
+    session.settle_sessions(two_sessions);
+
+    assert_eq!(offered_paths(&session), ["session:bbb-222"]);
+    assert_eq!(handle_key(&mut session, key(KeyCode::Tab)), Action::Redraw);
+    assert_eq!(session.input(), "@session:bbb-222 explain this");
+    assert_eq!(session.caret(), "@session:bbb-222 ".len());
+}
+
+/// NAME-10: the sessions are read only while the caret follows a reference, so one moved to the
+/// start of a line with a reference after it lets them go.
+#[test]
+fn the_sessions_are_let_go_when_the_caret_leaves_the_reference() {
+    let scratch = Scratch::new("sessions-caret-leaves");
+    let mut session = session(&scratch);
+    typing(&mut session, "carry on from @session:bb");
+    session.settle_sessions(two_sessions);
+    assert_eq!(offered_paths(&session), ["session:bbb-222"]);
+
+    handle_key(&mut session, key(KeyCode::Home));
+    let read_again = std::cell::Cell::new(false);
+    session.settle_sessions(|| {
+        read_again.set(true);
+        Vec::new()
+    });
+    assert!(
+        !read_again.get(),
+        "read again with no reference before the caret"
+    );
+    assert!(!session.is_completing(), "{:?}", session.offered());
 }
 
 /// NAME-10: Tab completes a session to the reference that names it, with the space a finished
