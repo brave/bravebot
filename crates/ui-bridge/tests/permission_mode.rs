@@ -721,6 +721,7 @@ fn a_run_that_asks_to_be_unconfined_is_put_to_the_window_in_bypass() {
 
 /// MODE-10, MODE-11: a new session, a fork and a resume of a session in bypass all open asking.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn no_way_of_opening_a_session_opens_it_in_bypass() {
     let scratch = Scratch::new("bridge-mode-bypass-opens");
     let (endpoint, _rounds) = a_planner(|_, _| None);
@@ -751,6 +752,7 @@ fn no_way_of_opening_a_session_opens_it_in_bypass() {
 /// session says so as it opens, and a request for the mode is refused with the key and the file
 /// named. The session keeps its mode.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn bypass_is_refused_where_a_settings_file_makes_it_unreachable() {
     for (name, file) in [
         ("bridge-mode-bypass-home", "home/.bravebot/settings.json"),
@@ -789,6 +791,7 @@ fn bypass_is_refused_where_a_settings_file_makes_it_unreachable() {
 /// faults it rejects are a session that goes by what it read when it opened, and one that lets the
 /// mode back in when the key is removed.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_key_found_when_bypass_is_asked_for_holds_after_it_is_removed() {
     let scratch = Scratch::new("bridge-mode-bypass-kept");
     let file = scratch.home().join(".bravebot/settings.json");
@@ -833,6 +836,7 @@ fn events_up_to(front: &FrontEnd, last: &str) -> Vec<Value> {
 /// gives the cause, and removing the key does not bring the mode back. The faults it rejects are the
 /// files read after the turn's mode, a drop the window is not told of, and a restriction that lifts.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_key_written_while_in_bypass_puts_the_next_turn_back_to_asking() {
     let scratch = Scratch::new("bridge-mode-bypass-dropped");
     let file = scratch.home().join(".bravebot/settings.json");
@@ -895,6 +899,7 @@ fn a_key_written_while_in_bypass_puts_the_next_turn_back_to_asking() {
 /// PERM-17, MODE-11: a manifest run reads the key again as a turn does. A key written while the
 /// session is in bypass starts the run asking, and the window is told before `manifest.started`.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_key_written_while_in_bypass_puts_a_manifest_run_back_to_asking() {
     let scratch = Scratch::new("bridge-mode-bypass-manifest");
     let (endpoint, _rounds) = a_planner(|_, _| None);
@@ -929,6 +934,7 @@ fn a_key_written_while_in_bypass_puts_a_manifest_run_back_to_asking() {
 /// about what bypass refuses. No other reply does: a request for the mode the session is in, a move
 /// to another mode, or the move into bypass with auto-vetting off.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn entering_bypass_with_auto_vetting_on_carries_a_notice() {
     for (name, vetting) in [
         ("bridge-mode-bypass-notice", true),

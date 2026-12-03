@@ -51,6 +51,10 @@ fn serving(reply: impl Fn(&str) -> (&'static str, String) + Send + 'static) -> S
 }
 
 /// A weather server with one tool, and the method of every request it was sent.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a request that arrives after the test stopped counting them is not one it is about"
+)]
 fn weather_server() -> (String, Receiver<String>) {
     let (sender, methods) = mpsc::channel();
     let address = serving(move |body| {
@@ -97,7 +101,12 @@ struct Seen {
 
 /// Call `method` in a new trusted session that is in `mode`, whose project requests a server the
 /// person declared and never approved. The question about the server is answered no.
-fn run_in(mode: PermissionMode, method: &str, params: Value) -> Seen {
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the test stops listening once the work has ended"
+)]
+fn run_in(mode: PermissionMode, method: &str, params: &Value) -> Seen {
     let name = format!("servers-{mode:?}");
     let project = test_profile::project(&name);
     std::fs::create_dir_all(project.join(".bravebot")).unwrap();
@@ -127,7 +136,6 @@ fn run_in(mode: PermissionMode, method: &str, params: Value) -> Seen {
 
     let (sender, events) = mpsc::channel();
     let mut bridge = Bridge::new(Box::new(move |event| {
-        // The test stops listening once the work has ended.
         let _ = sender.send(event);
     }))
     .with_settings(Some(settings));
@@ -145,7 +153,7 @@ fn run_in(mode: PermissionMode, method: &str, params: Value) -> Seen {
     let opened = call("session.new", json!({"directory": project}));
     let session = opened["session"].clone();
     call("trust.reply", json!({"session": session, "trusted": true}));
-    let mut params = params;
+    let mut params = params.clone();
     params["session"] = session.clone();
     call(method, params);
 
@@ -181,8 +189,8 @@ fn run_in(mode: PermissionMode, method: &str, params: Value) -> Seen {
 
 /// Bypass starts the server with no question and keeps no answer, and every other mode asks and
 /// starts nothing on a no.
-fn the_mode_decides_who_answers(method: &str, params: Value) {
-    let bypass = run_in(PermissionMode::Bypass, method, params.clone());
+fn the_mode_decides_who_answers(method: &str, params: &Value) {
+    let bypass = run_in(PermissionMode::Bypass, method, params);
     assert_eq!(bypass.asked, 0, "{method} in bypass asked");
     assert_eq!(bypass.started, json!(["weather"]), "{method} in bypass");
     assert!(
@@ -199,7 +207,7 @@ fn the_mode_decides_who_answers(method: &str, params: Value) {
         PermissionMode::Auto,
         PermissionMode::AcceptRuns,
     ] {
-        let seen = run_in(mode, method, params.clone());
+        let seen = run_in(mode, method, params);
         assert_eq!(seen.asked, 1, "{method} in {mode:?}");
         assert_eq!(seen.started, json!([]), "{method} in {mode:?}");
         assert_eq!(
@@ -220,7 +228,7 @@ fn bypass_alone_answers_the_server_question_of_a_turn() {
     }
     the_mode_decides_who_answers(
         "turn.send",
-        crate::message_ids::with_fresh(json!({"prompt": "say hello"})),
+        &crate::message_ids::with_fresh(json!({"prompt": "say hello"})),
     );
 }
 
@@ -232,5 +240,5 @@ fn bypass_alone_answers_the_server_question_of_a_manifest_run() {
     if !test_profile::in_isolated_profile() {
         return;
     }
-    the_mode_decides_who_answers("manifest.run", json!({"task": "say hello"}));
+    the_mode_decides_who_answers("manifest.run", &json!({"task": "say hello"}));
 }
