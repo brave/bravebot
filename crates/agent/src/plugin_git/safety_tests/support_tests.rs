@@ -77,6 +77,55 @@ pub(super) fn as_if_held(git: &Resolved, parent: &[(&str, String)]) -> Command {
     start
 }
 
+/// A command that starts `git` with a cleared environment holding only `parent`, a fixed `PATH`
+/// and the variables [`command_against`] sets, as environment entries. Nothing of this process's
+/// environment is passed, as a variable or as an argument, so a credential the test runner holds
+/// does not appear in the started program's process metadata (CRED-24). The `PATH` is fixed
+/// instead of the reduction of this process's own, so a stand-in script finds the shell's tools
+/// whatever the machine's `PATH` is.
+pub(super) fn with_only_held(git: &Resolved, parent: &[(&str, String)]) -> Command {
+    let held: Vec<(OsString, OsString)> = parent
+        .iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+        .collect();
+    let mut made = command_against(git, held.clone(), &outside_stage_writable);
+    let mut environment: BTreeMap<OsString, OsString> = BTreeMap::new();
+    environment.insert(OsString::from("PATH"), OsString::from("/usr/bin:/bin"));
+    environment.extend(held);
+    for (name, value) in made.get_envs() {
+        match value {
+            Some(_) if name == OsStr::new("PATH") => {}
+            Some(value) => {
+                environment.insert(name.to_os_string(), value.to_os_string());
+            }
+            None => {
+                environment.remove(name);
+            }
+        }
+    }
+    made.env_clear();
+    made.envs(environment);
+    made
+}
+
+/// [`clone_as_if_held`] with the stand-in started by [`with_only_held`].
+pub(super) fn clone_with_only_held(
+    git: &Resolved,
+    parent: &[(&str, String)],
+    remote: &str,
+    allow: &[&str],
+) -> (Result<Commit, CloneFailed>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let answered = shallow_clone_from(
+        &|| with_only_held(git, parent),
+        remote,
+        None,
+        allow,
+        dir.path(),
+    );
+    (answered, dir)
+}
+
 /// A home directory whose `.gitconfig` holds `config`.
 pub(super) fn home_with(config: &str) -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
