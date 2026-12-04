@@ -11813,12 +11813,26 @@ struct Settled {
 
 /// The names of the variables a `run` step inherits: this process's environment less what every
 /// step is started without ([`bravebot_config::scrub::withheld`]), which is what
-/// `exec::command_for` hands it before the line's own assignments. A name that is not text is
-/// left out, since no entry of the audited table names one.
+/// `exec::command_for` hands it before the line's own assignments.
 fn inherited_variable_names() -> Vec<String> {
-    let withheld = bravebot_config::scrub::withheld();
-    std::env::vars_os()
-        .filter_map(|(name, _)| name.into_string().ok())
+    names_inherited(
+        std::env::vars_os().map(|(name, _)| name),
+        &bravebot_config::scrub::withheld(),
+    )
+}
+
+/// [`inherited_variable_names`] over the names `names` and the withheld names `withheld`.
+///
+/// A name that is not text is left out, and is never rendered with a replacement character: no
+/// entry of the audited table names one, and a lossy rendering would make a name that is not
+/// `GREP_OPTIONS` stand for it, or make a real one look withheld (PATH-003).
+fn names_inherited(
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+    withheld: &[String],
+) -> Vec<String> {
+    names
+        .into_iter()
+        .filter_map(|name| name.into_string().ok())
         .filter(|name| !withheld.iter().any(|gone| gone == name))
         .collect()
 }
