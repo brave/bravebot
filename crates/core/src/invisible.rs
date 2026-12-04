@@ -235,6 +235,23 @@ pub fn written_out(c: char) -> String {
     out
 }
 
+/// The mark a control character is drawn as, or none for a character that is not one: U+0000 to
+/// U+001F as their Control Pictures (U+2400 to U+241F), DEL as `␡` (U+2421), and each C1 control,
+/// which has no picture, written out as [`written_out`] writes it (LAYER-3).
+///
+/// Chosen by the character's code point alone. The terminal's `printable` and the phone's segments
+/// both take their marks from here. The quoted form of a name, `bravebot_agent::confirm::shown_name`,
+/// keeps a map of its own: it draws the same pictures for U+0000 to U+001F and DEL, and writes a
+/// C1 control as an escape inside the quotes. A change to the pictures here is one to make there.
+pub fn control_mark(c: char) -> Option<String> {
+    match c {
+        '\u{7f}' => Some('\u{2421}'.to_string()),
+        '\u{0}'..='\u{1f}' => char::from_u32(0x2400 + c as u32).map(String::from),
+        _ if c.is_control() => Some(written_out(c)),
+        _ => None,
+    }
+}
+
 /// `c` as `‹U+XXXX›`, with the letter a tag character stands for.
 fn write_out(out: &mut String, c: char) {
     let code = c as u32;
@@ -403,6 +420,22 @@ mod tests {
             .chars()
             .map(|c| char::from_u32(0xE0000 + c as u32).unwrap())
             .collect()
+    }
+
+    /// Each C0 control is its Control Picture, DEL is `␡`, each C1 control is written out, and no
+    /// other character has a mark, so the terminal and the phone draw a control with the same mark
+    /// wherever each draws it as one.
+    #[test]
+    fn every_control_character_and_nothing_else_has_a_mark() {
+        for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+            let expected = match c as u32 {
+                code @ 0..=0x1F => char::from_u32(0x2400 + code).map(String::from),
+                0x7F => Some("\u{2421}".to_string()),
+                code @ 0x80..=0x9F => Some(format!("\u{2039}U+{code:04X}\u{203A}")),
+                _ => None,
+            };
+            assert_eq!(control_mark(c), expected, "U+{:04X}", c as u32);
+        }
     }
 
     /// A character is written out as `spelled` writes it, whether or not `spelled` would write it.
