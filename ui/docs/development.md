@@ -5,11 +5,10 @@ workspace of the package at the repository root, so nothing there reaches these 
 Run the `cargo` commands from the root, where the workspace the two front-end crates are
 members of lives.
 
-The UI depends on [Brave's Leo (Nala)](https://github.com/brave/leo) design system as a
-git dependency. Installing it runs Leo's `prepare` script, which needs `pnpm`, and
-`ui/package.json` pins the version. Enable it once with `corepack enable` (ships with
-Node 18+); `pnpm install --frozen-lockfile` and `pnpm install` then work. Leo is the one
-dependency allowed to run a script on install, in `ui/pnpm-workspace.yaml`.
+The UI depends on [Brave's Leo (Nala)](https://github.com/brave/leo) design system, which
+is published on npm as `@brave/nala`. `ui/package.json` pins its exact version. Enable `pnpm`
+once with `corepack enable` (ships with Node 18+); `pnpm install --frozen-lockfile` and
+`pnpm install` then work.
 
 | Command | What it does |
 | --- | --- |
@@ -35,7 +34,7 @@ dependency allowed to run a script on install, in `ui/pnpm-workspace.yaml`.
 
 ## Working with Leo (Nala) components
 
-Renderer code imports Leo from `src/renderer/nala.ts`, never from `@brave/leo` directly.
+Renderer code imports Leo from `src/renderer/nala.ts`, never from `@brave/nala` directly.
 Three things about Leo's React wrappers shape how the components are used:
 
 - **`aria-*` props are dropped.** The wrappers hand only the Svelte component's own props to

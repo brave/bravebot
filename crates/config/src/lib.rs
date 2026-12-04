@@ -36,6 +36,7 @@ pub mod embeddings_key;
 pub mod git_identities;
 pub mod hooks;
 pub mod hooks_approved;
+pub mod host_test_hook;
 pub mod install;
 pub mod key_file;
 pub mod keys;

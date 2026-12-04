@@ -9495,7 +9495,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// argument a filename pattern produced, matched or passed through as written, is one the
     /// audited entry reads as a path ([CMDLINE-4]),
     /// the step carries no environment assignment, and it opens no file for a stream. `2>&1`
-    /// renames a descriptor and opens nothing, so it is not one.
+    /// renames a descriptor and a stream sent to the null device is discarded, so neither opens
+    /// one: `ls src 2>/dev/null` reads what `ls src` reads.
     ///
     /// The table's entries are claims about the programs a system provides under those names, and it
     /// matches on the file name a program resolved to, which names no particular file: so a `wc` in
@@ -9530,10 +9531,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
 
         let mut paths = Vec::new();
         for step in steps {
-            let opens_a_file = step
-                .routes
-                .iter()
-                .any(|route| !matches!(route, crate::command::Route::StderrToStdout));
+            let opens_a_file = step.routes.iter().any(|route| !route.opens_no_file());
             let renamed = step.started_as.file_name() != step.resolved.file_name();
             if names_a_path(&step.program)
                 || self.resolves_inside_the_project(&step.resolved)
@@ -9544,8 +9542,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             {
                 return None;
             }
-            let positions =
-                crate::pure::read_set_positions(&step.resolved.to_string_lossy(), &step.args)?;
+            let reads = crate::pure::reads(&step.resolved.to_string_lossy(), &step.args)?;
+            let positions = reads.positions;
             // A name a filename pattern matched is text out of a directory listing, which the
             // person reads and the planner does not ([CMDLINE-4]). Where the program reads it as a
             // path, the trust map's answer for that path is the label, as for any other operand.
@@ -9563,6 +9561,11 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 return None;
             }
             paths.extend(positions.into_iter().map(|at| step.args[at].clone()));
+            // The line runs at the root, which was established above, so the directory a call
+            // reads without naming it is the root, and `.` is how the map is asked about it.
+            if reads.working_directory {
+                paths.push(crate::pure::WORKING_DIRECTORY.to_string());
+            }
         }
         Some(paths)
     }
@@ -9574,13 +9577,17 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.read_proven(plan)
     }
 
-    /// Every word of the plan's argv that could name a path, as the line spelled it, and for a
-    /// word written `key=value` (`--name=value`, `if=file`) the part after the first `=` as well.
-    /// What a caller with a file system looks up the other names of for a held line
-    /// ([`Policy::learn_operand_names`], RUN-5).
+    /// Every word of the plan's argv that could name a path, as the line spelled it, for a word
+    /// written `key=value` (`--name=value`, `if=file`) the part after the first `=` as well, and
+    /// for a word that starts with a single `-` and is longer than two characters each suffix from
+    /// its third character on (`fetched.diff` in `-ifetched.diff`; `ffetched.tar`, `fetched.tar`
+    /// and the shorter ones in `-xffetched.tar`), since a program reads the text after an option's
+    /// letters as that option's value. What a caller with a file system looks up the other names
+    /// of for a held line ([`Policy::learn_operand_names`], RUN-5).
     ///
     /// The words are the planner's own, after the compiler expanded a pattern, so this is a list
-    /// of spellings and reads no file.
+    /// of spellings and reads no file. A suffix begins at a character boundary of the word, so the
+    /// split cannot fail on a word that is not ASCII.
     pub fn words_named_by(&self, plan: &crate::command::Plan) -> Vec<String> {
         let mut words = Vec::new();
         for step in plan.steps() {
@@ -9588,6 +9595,14 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 words.push(word.clone());
                 if let Some((_, value)) = word.split_once('=') {
                     words.push(value.to_string());
+                }
+                if word.starts_with('-') && !word.starts_with("--") {
+                    words.extend(
+                        word.char_indices()
+                            .skip(2)
+                            .filter_map(|(at, _)| word.get(at..))
+                            .map(str::to_string),
+                    );
                 }
             }
         }
@@ -9606,6 +9621,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// [`Policy::read_proven_label`] and for the first write to a path nobody mentioned (TRUST-4):
     /// the map holds no decision that makes it the person's own. A word that is not a path at all
     /// (`test` in `make test`, `-r`) is a relative name under the root, which the root's rule covers.
+    /// A word that starts with a single `-` is also asked under each suffix from its third
+    /// character on ([`Policy::words_named_by`]), so `-ifetched.diff` asks about `fetched.diff`.
     ///
     /// The subtree is asked about, not only the path: a directory word is untrusted where a rule
     /// beneath it is ([`Policy::integrity_beneath_in_force`]), so `cp -r sub dest` asks when
@@ -14629,6 +14646,74 @@ five
         );
     }
 
+    /// CMDLINE-8: `rev`, `comm`, `cmp` and `readlink` over vouched paths run unasked, and the same
+    /// call over a distrusted path asks. Rejects an entry that did not count the operands as paths.
+    #[test]
+    fn the_comparing_and_reversing_programs_are_judged_by_what_they_read() {
+        let calls: &[(&str, &[&str])] = &[
+            ("rev", &["vendor/lib.js"]),
+            ("comm", &["-12", "notes.txt", "vendor/lib.js"]),
+            ("cmp", &["-s", "vendor/lib.js", "notes.txt"]),
+            ("readlink", &["vendor/lib.js"]),
+        ];
+        for (program, call) in calls {
+            let line = plan_of(vec![step_named(program, call)]);
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &[]);
+            assert!(
+                !policy.plan_needs_approval(&line),
+                "{program} {call:?} over vouched paths asked"
+            );
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &["vendor"]);
+            assert!(
+                policy.plan_needs_approval(&line),
+                "{program} {call:?} over a distrusted path ran unasked"
+            );
+        }
+    }
+
+    /// CMDLINE-8: a call naming no path where its program reads the working directory, `ls -la`,
+    /// `du -sh` and `grep -r TODO`, reads the root the line runs in, and the root's whole subtree
+    /// decides. Rejects an answer that took such a call as reading nothing, which would run a walk
+    /// through a distrusted directory unasked and hand back what it printed as trusted.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_call_naming_no_path_reads_the_whole_root() {
+        let calls: &[(&str, &[&str])] = &[
+            ("ls", &["-la"]),
+            ("du", &["-sh"]),
+            ("grep", &["-rn", "TODO"]),
+        ];
+        for (program, call) in calls {
+            let line = plan_of(vec![step_named(program, call)]);
+
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &[]);
+            assert!(
+                !policy.plan_needs_approval(&line),
+                "{program} {call:?} over a root vouched for whole asked"
+            );
+            policy.endorse_plan(&line);
+            assert!(
+                policy.before_plan(&line).expect("runs").is_trusted(),
+                "{program} {call:?} over a root vouched for whole came back untrusted"
+            );
+
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &["src/vendor"]);
+            assert!(
+                policy.plan_needs_approval(&line),
+                "{program} {call:?} ran unasked over a root holding a distrusted directory"
+            );
+            policy.endorse_plan(&line);
+            assert!(
+                !policy.before_plan(&line).expect("runs").is_trusted(),
+                "{program} {call:?} over a distrusted directory came back trusted"
+            );
+        }
+    }
+
     /// A reading pipeline built from the programs the audit added runs unasked over a vouched
     /// tree, and a step that names an output file or a link-following option makes the line ask.
     #[test]
@@ -15221,8 +15306,11 @@ five
     }
 
     /// A redirection opens a file the argv does not name, so the answer would not cover what was
-    /// read. `2>&1` is not one: it renames a descriptor and opens nothing.
+    /// read. `2>&1` is not one: it renames a descriptor and opens nothing. Nor is a stream sent to
+    /// `/dev/null` spelled exactly so, which discards it; any other spelling of the device is a
+    /// path, and a stream sent to it is a file opened.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_redirection_leaves_a_step_unproven_and_a_descriptor_rename_does_not() {
         let mut sink = RecordingSink::new();
         let mut policy = in_a_project(&mut sink, &[]);
@@ -15242,6 +15330,37 @@ five
             !policy.plan_needs_approval(&plan_of(vec![joined])),
             "joining the streams, which opens no file, cost the line its proof"
         );
+
+        let discarding = |path: &str| {
+            let path = std::path::PathBuf::from(path);
+            let mut step = step_named("ls", &["src"]);
+            step.routes = vec![
+                crate::command::Route::Stderr {
+                    path: path.clone(),
+                    append: false,
+                },
+                crate::command::Route::Both { path },
+            ];
+            plan_of(vec![step])
+        };
+        assert!(
+            !policy.plan_needs_approval(&discarding("/dev/null")),
+            "discarding a stream, which opens no file, cost the line its proof"
+        );
+        policy.endorse_plan(&discarding("/dev/null"));
+        assert!(
+            policy
+                .before_plan(&discarding("/dev/null"))
+                .expect("an endorsed plan runs")
+                .is_trusted(),
+            "a line that discards a stream was not labelled from what it read"
+        );
+        for other in ["/dev//null", "/dev/./null", "/work/null"] {
+            assert!(
+                policy.plan_needs_approval(&discarding(other)),
+                "a stream sent to {other} was read as discarded"
+            );
+        }
     }
 
     /// The operands are spelled relative to the directory the line runs in, and the map's rules are
@@ -17815,6 +17934,101 @@ five
             (false, true),
             "the control: a key whose value names no distrusted path asked"
         );
+    }
+
+    /// RUN-5, TRUST-4: the value attached to a short option is a spelling of a path.
+    /// `patch -ifetched-agents.md AGENTS.md` reads the hunks out of the file named after `-i`, and
+    /// `tar -xffetched-agents.md` reads the archive named after the letters `xf`, so each suffix
+    /// from the third character on is asked about as the path it may name. The controls differ in
+    /// one respect: a trusted file attached to the same option, a long option, whose attached text
+    /// is not a short option's value, and a word of two characters, which has no value to attach.
+    #[test]
+    fn a_held_line_with_a_path_attached_to_a_short_option_is_asked_about_as_the_path_it_names() {
+        let held = |distrusting: &[&str], program: &str, words: &[&str]| {
+            let mut sink = RecordingSink::new();
+            let mut policy =
+                held_line_policy(&mut sink, trusting_and_allowing_confined_lines(distrusting));
+            let line = plan_of(vec![step_named(program, words)]);
+            let asked = policy.plan_needs_approval_held(&line, &[], Containment::Held);
+            (asked, policy.answered_by_directory_trust())
+        };
+        let distrusting = ["fetched-agents.md"];
+        assert_eq!(
+            held(&distrusting, "patch", &["-ifetched-agents.md", "AGENTS.md"]),
+            (true, false),
+            "a path attached to a short option ran unasked"
+        );
+        assert_eq!(
+            held(&distrusting, "patch", &["-inotes.md", "AGENTS.md"]),
+            (false, true),
+            "the control: a trusted file attached to the same option asked"
+        );
+        assert_eq!(
+            held(&distrusting, "tar", &["-xffetched-agents.md"]),
+            (true, false),
+            "a path attached after two option letters ran unasked"
+        );
+        assert_eq!(
+            held(&distrusting, "tar", &["-xfnotes.md"]),
+            (false, true),
+            "the control: a trusted archive attached after two option letters asked"
+        );
+        assert_eq!(
+            held(
+                &distrusting,
+                "patch",
+                &["--ifetched-agents.md", "AGENTS.md"]
+            ),
+            (false, true),
+            "the control: the text after a long option's name is not a short option's value"
+        );
+        assert_eq!(
+            held(&["i"], "patch", &["-i", "AGENTS.md"]),
+            (false, true),
+            "the control: a word of two characters has no attached value, so `i` is not read"
+        );
+        assert_eq!(
+            held(
+                &distrusting,
+                "patch",
+                &["-i\u{e9}\u{65e5}\u{672c}.md", "AGENTS.md"]
+            ),
+            (false, true),
+            "the control: suffixes of a word that is not ASCII are cut at character boundaries"
+        );
+    }
+
+    /// RUN-5, TRUST-4: the list the caller looks the other names up for is the list the policy asks
+    /// about, so the suffixes of a short option's attached value are in it (CMDLINE-8). A long
+    /// option and a word of two characters add nothing of their own.
+    #[test]
+    fn the_words_a_line_names_include_each_suffix_of_a_short_option_word() {
+        let mut sink = RecordingSink::new();
+        let policy = held_line_policy(&mut sink, trusting_and_allowing_confined_lines(&[]));
+        let words =
+            |words: &[&str]| policy.words_named_by(&plan_of(vec![step_named("tar", words)]));
+        assert_eq!(
+            words(&["-xffetched.tar"]),
+            [
+                "-xffetched.tar",
+                "ffetched.tar",
+                "fetched.tar",
+                "etched.tar",
+                "tched.tar",
+                "ched.tar",
+                "hed.tar",
+                "ed.tar",
+                "d.tar",
+                ".tar",
+                "tar",
+                "ar",
+                "r"
+            ]
+        );
+        assert_eq!(words(&["-ia"]), ["-ia", "a"]);
+        assert_eq!(words(&["-i"]), ["-i"]);
+        assert_eq!(words(&["--ifetched.tar"]), ["--ifetched.tar"]);
+        assert_eq!(words(&["fetched.tar"]), ["fetched.tar"]);
     }
 
     /// RUN-5, TRUST-4: a directory word is asked about as a subtree, so a rule beneath it counts.
@@ -23755,14 +23969,24 @@ five
             }
         }
 
-        /// An argument that makes an eligible program read a file disqualifies the call, because the
-        /// label would then describe stdin while the data came from disk.
+        /// An argument that makes an eligible program read a file decides the label from that file
+        /// and not from stdin alone, because the data came from disk. A recursive search naming no
+        /// path reads the root, so a distrusted directory beneath it decides the label.
         #[test]
         fn an_eligible_program_reading_a_file_gets_no_pass_through() {
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &["vendor"]);
+            let mut plan = plan_of(vec![step_named("grep", &["-r", "secret"])]);
+            plan.stdin = Some(Label::trusted_public());
+            assert_eq!(
+                label_of(&mut policy, &plan),
+                Label::untrusted_private(),
+                "grep recursing a tree holding a distrusted directory was labelled from stdin"
+            );
             assert_eq!(
                 printed_by("grep", &["-r", "secret"], Some(Label::trusted_public())),
-                Label::untrusted_private(),
-                "grep recursing the filesystem was granted pass-through"
+                Label::trusted_private(),
+                "the control: grep recursing a tree vouched for whole was not labelled from it"
             );
             assert_eq!(
                 printed_by("head", &["-1", "/etc/hosts"], Some(Label::trusted_public())),

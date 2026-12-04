@@ -147,7 +147,7 @@ skip = [
     { crate = "rand:0.8", reason = "the version ratatui-image asks for; quantette, under icy_sixel, is on 0.10" },
     { crate = "rand_core:0.6", reason = "goes with rand 0.8; rand 0.10 is on 0.10" },
     { crate = "rustix:0.38", reason = "ratatui-image pins it for the terminal query; the rest of the workspace is on 1" },
-    { crate = "syn:2", reason = "proc macros only in the root graph, so nothing of either version is in a binary that ships; ratatui's macro crates are on 2 and serde_derive is on 3. UniFFI's generator, a build tool, also links 2 through uniffi_parse_rs" },
+    { crate = "syn:2", reason = "proc macros only in the root graph, so nothing of either version is in a binary that ships; ratatui's macro crates and UniFFI's are on 2 and serde_derive is on 3. UniFFI's generator, a build tool, also links 2 through uniffi_parse_rs" },
     { crate = "thiserror:1", reason = "ratatui-image is on 1 while icy_sixel and the rest of the workspace are on 2" },
     { crate = "thiserror-impl:1", reason = "the derive half of thiserror 1; proc macro only, so nothing of it is in the binary" },
     { crate = "windows-sys:0.52", reason = "compiled for the Windows targets only; ring 0.17 pins it while rustix and mio are on 0.61" },

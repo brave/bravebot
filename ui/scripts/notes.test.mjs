@@ -16,7 +16,7 @@ const { renderToStaticMarkup } = require('react-dom/server')
 const inPlace = {
   name: 'in-place',
   setup(built) {
-    built.onResolve({ filter: /^@brave\/leo\/react\/button$/ }, () => ({ path: 'button', namespace: 'plain-leo-button' }))
+    built.onResolve({ filter: /^@brave\/nala\/react\/button$/ }, () => ({ path: 'button', namespace: 'plain-leo-button' }))
     built.onLoad({ filter: /.*/, namespace: 'plain-leo-button' }, () => ({
       loader: 'js',
       resolveDir: process.cwd(),

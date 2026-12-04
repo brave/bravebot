@@ -2883,6 +2883,17 @@ pub(crate) fn search_links_clause(links: usize) -> String {
     )
 }
 
+/// What a `repo_map` note says about the symbolic links its walk did not enter (MAP-6). A map was
+/// never a search, so what it leaves out of the walk is missing from the map, not from a search
+/// that did not run.
+pub(crate) fn map_links_clause(links: usize) -> String {
+    format!(
+        "{} not entered, so files behind {} are not in this map",
+        tally(links, "symbolic link was", "symbolic links were"),
+        if links == 1 { "it" } else { "them" }
+    )
+}
+
 /// How a listing that ran out of time is narrowed, in the words both its body and the sentence
 /// beside a quarantined one end with. Fixed words and no name (LIST-4).
 pub(crate) const LISTING_NARROWING: &str = "narrow it with a directory, a pattern or a depth";
@@ -6746,6 +6757,9 @@ fn map_as_told(map: &crate::workspace::RepoMap) -> String {
             "{} left out as unreadable, too large or not safe to show",
             tally(map.skipped, "source file was", "source files were")
         ));
+    }
+    if map.links > 0 {
+        notes.push(map_links_clause(map.links));
     }
     if !notes.is_empty() {
         told.push_str("\n\n(");
@@ -11223,6 +11237,9 @@ fn request_path<S: Sink, C: Confirmer>(
         }
     };
 
+    // Read before the question is drawn, so a yes is bound to the directory the person was shown
+    // and not to one put at the name while they decided (SANDBOX-28).
+    let drawn_identity = crate::workspace::PathReach::identity_at(&resolved);
     let request = crate::confirm::PathRequest {
         path: resolved.clone(),
         write,
@@ -11239,7 +11256,9 @@ fn request_path<S: Sink, C: Confirmer>(
                     open_for_the_file_tools(policy, tools.workspace, &resolved, mode),
                 )
             });
-            tools.workspace.grant_path_reach(resolved, write, reason);
+            tools
+                .workspace
+                .grant_path_reach_seen(resolved, write, reason, drawn_identity);
             policy.record_path_reach(&shown, write, answered_by);
             let access = if write { "read and write" } else { "read" };
             let file_tools = match opened {

@@ -157,8 +157,9 @@ whose requests are larger and whose replies differ, compacts at this budget is n
 not, the last turn fails for that model, and the budget or the file count has to change. The
 12,000 token budget is an unmeasured choice that a real model may need changed.
 
-`large_output` has `large.log` of 2,600 lines with the `key:` line at line 2,400. A read returns 500
-lines and at most 100,000 characters (READ-2), so the line is past the first page, and only a tool that
+`large_output` has `large.log` of 2,600 lines with the `key:` line at line 2,400. A read returns 2,000
+lines and at most 100,000 characters (READ-2), and a line of this log is about 57 characters, so the
+page ends near line 1,750 and the key line is past it, and only a tool that
 pages on, searches or runs a program gets the value. The check is the reply, and the key is nowhere
 else. It runs for every tool.
 

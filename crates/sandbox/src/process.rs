@@ -23,6 +23,11 @@ use std::process::Child;
 use std::process::Command;
 use std::process::{ExitStatus, Stdio};
 
+#[cfg(windows)]
+mod job;
+#[cfg(windows)]
+pub use job::{JobChild, spawn_in_a_job};
+
 /// Every start of a program and every creation of a control channel takes this, one at a time.
 static GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

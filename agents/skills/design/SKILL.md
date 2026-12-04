@@ -93,7 +93,7 @@ The structure is set in `styles/shell.css` and `columns.ts`. New surfaces fit in
    states and dialog headers), from one stroke family. No inline `<svg>` except the pixel avatar
    artwork in `BotAvatar.tsx`, and no unicode glyphs as icons (`↑ ↓ ✓ ▸ › ⋯`, CSS `content:`
    arrows). Keyboard hints like "⌘N" are typography. `name` props are typed `IconName` literals,
-   never `string`. Check that the name exists in `node_modules/@brave/leo/icons/*.svg`.
+   never `string`. Check that the name exists in `node_modules/@brave/nala/icons/*.svg`.
 3. **Icon-only controls use `IconButton`** (`components/IconButton.tsx`): a Leo `Button`, an `Icon`
    and a tooltip showing the label and shortcut. A tooltip adds to `aria-label` and never replaces
    it.

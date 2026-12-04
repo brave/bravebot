@@ -390,7 +390,7 @@ impl Route {
         ensures
             r == crate::spec::opens_no_file(*self),
     ))]
-    fn opens_no_file(&self) -> bool {
+    pub(crate) fn opens_no_file(&self) -> bool {
         match self {
             Route::Stdout { path, .. } | Route::Stderr { path, .. } | Route::Both { path } => {
                 discards(path)

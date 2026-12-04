@@ -343,9 +343,9 @@ needs `output` alongside `context` or it is not a `limit` and its figure is not 
 
 ### What a model's `options` can and cannot do
 
-Whatever you put there reaches the request body as it stands. Nothing parses it, knows what any of its
-fields mean, or validates them, so a misspelled routing field is a request the gateway rejects, or
-worse one it silently routes somewhere you did not intend.
+What you put there reaches the request body as written, except for the keys listed below. Nothing
+parses the rest, knows what any of its fields mean, or validates them, so a misspelled routing field is
+a request the gateway rejects, or worse one it silently routes somewhere you did not intend.
 
 It cannot replace what the turn itself built. The settings file names a destination, not what was
 asked. It also cannot add a tool list: `tools` and `tool_choice` in a model's `options` or in a
@@ -353,6 +353,15 @@ variant are left out of every request, and so are `functions`, `function_call` a
 `parallel_tool_calls` for an OpenAI-compatible gateway, `mcp_servers` for Anthropic and `toolConfig`
 or `tool_config` for Google. The tools a request offers are the ones bravebot chose for it, and a
 request that offers none, such as a processor's or a check's, stays one that offers none.
+
+Two more keys are left out of a request to an OpenAI-compatible gateway, because they switch on the
+service's own web search: `web_search_options`, and the entries of `plugins` whose `id` is `web` (in any
+letter case) or that are the bare string `web`. A service that searches puts pages into the model's
+context, and the reply is labelled from the context bravebot built, so a setting cannot ask for it. The
+other entries of `plugins` are sent, and a `plugins` value that is not a list is left out whole. A
+gateway that switches search on under another key is not detected, and the names above were not checked
+against any provider's documentation. A model that searches on every request is covered by a separate
+list of model ids.
 
 ### Switching between sets of options with `variants`
 

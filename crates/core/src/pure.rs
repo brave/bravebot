@@ -134,18 +134,30 @@ pub struct Filter {
     /// False for a program that reads no file, where a `-` past its instruction is an operand it
     /// has no reading for.
     pub dash_is_stdin: bool,
-    /// Whether a call must name at least one path operand.
+    /// What a call naming no path operand reads.
     ///
-    /// True where the program given no path reads something the answer cannot name: `ls` and `du`
-    /// report on the working directory, and BSD `stat` on its standard input, so a call without a
-    /// path proves nothing.
-    pub needs_path: bool,
+    /// Standard input for a filter such as `wc`. The working directory for `ls` and `du`, which
+    /// both implementations report on when given no path, so `ls -la` reads what `ls -la .` reads.
+    /// Nothing the answer can name for `stat`, which BSD points at its standard input's metadata
+    /// and GNU refuses, so a call without a path proves nothing.
+    pub with_no_path: WithNoPath,
     /// The most operands past [`Filter::operands`] a call may carry, counting a `-`.
     ///
     /// `uniq INPUT OUTPUT` writes its second operand, so the entry admits one. `diff` compares two.
     /// A `-` counts here although [`Filter::dash_is_stdin`] keeps it out of the answer, because
     /// `uniq - out` has an output operand in the position a path would have been left out of.
     pub most_paths: Option<usize>,
+}
+
+/// What a call that names no path operand reads, as both implementations behind a name read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WithNoPath {
+    /// Standard input, which the caller's meet already covers.
+    Stdin,
+    /// The working directory, so the answer is the directory the line runs in, spelled `.`.
+    WorkingDirectory,
+    /// Nothing the answer can name, so such a call proves nothing.
+    Refused,
 }
 
 /// One option a program in the table may be called with.
@@ -173,10 +185,24 @@ pub enum Effect {
     /// Makes the program read each path operand as a tree rather than as one file.
     ///
     /// The paths are the same paths, so the answer is unchanged and the caller's meet is taken over
-    /// whole subtrees. A recursive call naming no path is not recognised: what it walks is then the
-    /// working directory by one implementation's convention and stdin by another's, and the
-    /// difference is the whole of what the label would be taken from.
+    /// whole subtrees. A recursive call naming no path reads what [`Filter::with_no_path`] says,
+    /// with standard input read as the working directory.
     Recursive,
+    /// Takes a value that supplies the instruction in place of the first operands.
+    ///
+    /// `grep -e TODO notes.txt` puts the pattern behind `-e`, so no operand is the pattern and
+    /// every operand is a path: with one given, the entry's [`Filter::operands`] count is zero. The
+    /// value is skipped as [`Effect::Takes`] skips it. Only the value spellings are read, `-e VALUE`,
+    /// `-eVALUE`, `--regexp VALUE` and `--regexp=VALUE`; inside a bundle (`-ie`) where the value sits
+    /// would be a guess, so a bundle holding it is refused.
+    Instruction,
+    /// Takes one of a few fixed words, attached with `=` and never as the next word.
+    ///
+    /// For an option whose value is optional under one implementation: `--color` alone takes no
+    /// value under GNU grep and BSD grep reads `--color=WHEN` only attached, so a separate word
+    /// after it would be the value to one and the pattern to the other. Attached, every word listed
+    /// is a setting of how the output is drawn and names nothing read.
+    Word(&'static [&'static str]),
 }
 
 /// Shorthand for an option that changes nothing about what is read.
@@ -194,6 +220,25 @@ const fn takes(spelling: &'static str) -> Flag {
         effect: Effect::Takes,
     }
 }
+
+/// Shorthand for an option whose value supplies the instruction, as `grep -e` does.
+const fn instruction(spelling: &'static str) -> Flag {
+    Flag {
+        spelling,
+        effect: Effect::Instruction,
+    }
+}
+
+/// Shorthand for an option taking one of `words`, attached with `=`.
+const fn word(spelling: &'static str, words: &'static [&'static str]) -> Flag {
+    Flag {
+        spelling,
+        effect: Effect::Word(words),
+    }
+}
+
+/// When to draw a match in colour: the words GNU and BSD grep both take for `--color`.
+const WHEN: &[&str] = &["never", "always", "auto"];
 
 /// Every program eligible for label pass-through.
 ///
@@ -226,7 +271,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     Filter {
@@ -247,7 +292,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     Filter {
@@ -270,7 +315,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     Filter {
@@ -295,7 +340,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // SET1 and SET2 are character sets, not files. tr reads only stdin.
@@ -318,7 +363,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 2,
         reads_files: false,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // The first operand is the pattern; anything after it is a path.
@@ -375,6 +420,14 @@ pub const FILTERS: &[Filter] = &[
             // was read.
             takes("--include"),
             takes("--exclude"),
+            // Supply the pattern, so every operand after them is a path. Given more than once,
+            // each supplies another pattern and reads nothing.
+            instruction("-e"),
+            instruction("--regexp"),
+            // Colour is how a match is drawn. Only the attached spelling is read: a bare --color
+            // takes no value under GNU and none is optional under BSD.
+            word("--color", WHEN),
+            word("--colour", WHEN),
             Flag {
                 spelling: "-r",
                 effect: Effect::Recursive,
@@ -385,12 +438,9 @@ pub const FILTERS: &[Filter] = &[
             },
         ],
         excluded: &[
-            // -e and -f supply the pattern, so the operand count stops saying which operand is the
-            // pattern and which is a path. -f and --exclude-from also name files of patterns that
-            // do not look like file operands: `grep -f ~/.ssh/id_rsa` would read a key in as
-            // patterns while the answer named nothing.
-            "-e",
-            "--regexp",
+            // -f and --exclude-from name files of patterns that do not look like file operands:
+            // `grep -f ~/.ssh/id_rsa` would read a key in as patterns while the answer named
+            // nothing.
             "-f",
             "--file",
             "--exclude-from",
@@ -405,11 +455,6 @@ pub const FILTERS: &[Filter] = &[
             "--directories",
             "-D",
             "--devices",
-            // The value is optional, so neither reading of a bare --color is safe to assume: as an
-            // option taking one it would swallow the pattern, and as one taking none it would
-            // refuse the spelling everybody writes.
-            "--color",
-            "--colour",
             // BSD gives --context an optional value, so a separate word after it is the pattern
             // there and the value under GNU. -C takes a required value under both.
             "--context",
@@ -418,7 +463,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 1,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // Operates on the string it is given rather than on a file of that name.
@@ -430,7 +475,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 2,
         reads_files: false,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     Filter {
@@ -441,7 +486,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 1,
         reads_files: false,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // Takes no input at all: it reports the working directory, which the user established, so it
@@ -454,7 +499,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: false,
         dash_is_stdin: false,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // Reads each named path's directory entries and metadata, never a file's contents. With no path
@@ -501,7 +546,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: true,
+        with_no_path: WithNoPath::WorkingDirectory,
         most_paths: None,
     },
     Filter {
@@ -523,7 +568,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // Without -o, --output, --compress-program, -T, --temporary-directory, --files0-from or
@@ -575,7 +620,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: None,
     },
     // The second operand of `uniq INPUT OUTPUT` is a file it writes, so at most one operand is
@@ -595,7 +640,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: Some(1),
     },
     // Two paths compared, never a tree: GNU `-r` follows a link to a directory, -l pipes through
@@ -639,7 +684,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: true,
-        needs_path: false,
+        with_no_path: WithNoPath::Stdin,
         most_paths: Some(2),
     },
     // Reports a path's metadata. GNU -c names a format and BSD has no -c, which then reads nothing.
@@ -653,7 +698,7 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: true,
+        with_no_path: WithNoPath::Refused,
         most_paths: None,
     },
     // Walks each named path and reports sizes from metadata. With no path it walks the working
@@ -687,7 +732,65 @@ pub const FILTERS: &[Filter] = &[
         operands: 0,
         reads_files: true,
         dash_is_stdin: false,
-        needs_path: true,
+        with_no_path: WithNoPath::WorkingDirectory,
+        most_paths: None,
+    },
+    // Prints each line of its input reversed. It takes no option under BSD and only --help and
+    // --version under util-linux, which read nothing, so none is listed. BSD opens a file called
+    // `-`, so it is a path here.
+    Filter {
+        program: "rev",
+        flags: &[],
+        excluded: &[],
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: false,
+        with_no_path: WithNoPath::Stdin,
+        most_paths: None,
+    },
+    // Compares two sorted files line by line. Both implementations read `-` as standard input, and
+    // each takes exactly two operands, so a call naming fewer is one neither reads and proves
+    // nothing (`most_paths` and the count below). -i is BSD's and GNU's alike; GNU's long options
+    // and --output-delimiter are left out because BSD has none of them.
+    Filter {
+        program: "comm",
+        flags: &[plain("-1"), plain("-2"), plain("-3"), plain("-i")],
+        excluded: &[],
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: true,
+        with_no_path: WithNoPath::Refused,
+        most_paths: Some(2),
+    },
+    // Compares two files byte by byte. A third and fourth operand are byte offsets under both
+    // implementations, which this table has no reading for, so at most two operands are admitted,
+    // and -i and -n, whose values are offsets and counts with suffixes the two read differently,
+    // are left out.
+    Filter {
+        program: "cmp",
+        flags: &[plain("-l"), plain("-s"), plain("-b")],
+        excluded: &["-i", "--ignore-initial", "-n", "--bytes"],
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: true,
+        with_no_path: WithNoPath::Refused,
+        most_paths: Some(2),
+    },
+    // Prints where a link leads, from the link's own metadata, and opens no file. -f follows every
+    // link on the way to name a file the answer does not, and GNU and BSD differ on -e and -m, so
+    // none of those is listed. With no path BSD reads nothing and GNU refuses.
+    Filter {
+        program: "readlink",
+        flags: &[plain("-n")],
+        excluded: &["-f", "-e", "-m", "--canonicalize"],
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: false,
+        with_no_path: WithNoPath::Refused,
         most_paths: None,
     },
 ];
@@ -711,22 +814,39 @@ pub const NEVER: &[&str] = &[
 /// than the entry admits, a call without the path the entry needs, and a recursive call naming no
 /// path all answer `None`, and `None` means the caller keeps the opaque default.
 pub fn read_set(program: &str, args: &[String]) -> Option<Vec<String>> {
-    Some(
-        read_set_positions(program, args)?
-            .into_iter()
-            .map(|at| args[at].clone())
-            .collect(),
-    )
+    let reads = reads(program, args)?;
+    let mut paths: Vec<String> = reads
+        .positions
+        .into_iter()
+        .map(|at| args[at].clone())
+        .collect();
+    if reads.working_directory {
+        paths.push(WORKING_DIRECTORY.to_string());
+    }
+    Some(paths)
 }
 
-/// Where in `args` the paths of [`read_set`] are: the index of each argument it counts as a path
-/// read, in order, or `None` where [`read_set`] answers `None`.
+/// How [`read_set`] spells the working directory where a call reads it without naming it.
+pub const WORKING_DIRECTORY: &str = ".";
+
+/// What a call reads besides standard input, as [`reads`] answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reads {
+    /// The index in `args` of each argument read as a path, in order.
+    pub positions: Vec<usize>,
+    /// Whether the call reads the working directory without naming it, as `ls -la` and
+    /// `grep -r TODO` do.
+    pub working_directory: bool,
+}
+
+/// Where in `args` the paths of [`read_set`] are, and whether it also reads the working directory
+/// it names nowhere, or `None` where [`read_set`] answers `None`.
 ///
 /// Every other argument is part of the instruction or names standard input: an option, an option's
 /// value, an operand the entry reads as an instruction such as grep's pattern, and a `-` the entry
 /// reads as standard input. A caller that has to know which words are read as files, and which are
 /// handed to the program as text it may print, asks this.
-pub fn read_set_positions(program: &str, args: &[String]) -> Option<Vec<usize>> {
+pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
     // A path resolves to a file name; the table names programs.
     let name = program_name(program);
 
@@ -738,6 +858,8 @@ pub fn read_set_positions(program: &str, args: &[String]) -> Option<Vec<usize>> 
 
     let mut operands: Vec<(usize, &str)> = Vec::new();
     let mut recursing = false;
+    // Whether an option supplied the instruction, so no operand is part of it.
+    let mut instructed = false;
     // Past `--` a word is an operand however it is spelled, which is what the program itself does.
     // Reading `-i` after one as an option would leave a file the program opens out of the answer.
     let mut only_operands_left = false;
@@ -764,16 +886,22 @@ pub fn read_set_positions(program: &str, args: &[String]) -> Option<Vec<usize>> 
             // counted as an operand, which is what would make a call naming no path look like one
             // naming a path.
             Argument::FlagTakingTheNextWord => at += 1,
+            Argument::Instruction => instructed = true,
+            Argument::InstructionInTheNextWord => {
+                instructed = true;
+                at += 1;
+            }
             Argument::Operand => operands.push((index, arg)),
         }
     }
+    let instruction_operands = if instructed { 0 } else { filter.operands };
 
     // The first `operands` of them are part of the instruction, such as grep's pattern or tr's
     // character sets. Beyond that they are paths, except a `-` the entry says names standard input:
     // the caller's meet covers that already, and it is not a file anybody vouched for.
     let paths: Vec<usize> = operands
         .iter()
-        .skip(filter.operands)
+        .skip(instruction_operands)
         .filter(|(_, operand)| !(filter.dash_is_stdin && *operand == "-"))
         .map(|(index, _)| *index)
         .collect();
@@ -781,21 +909,35 @@ pub fn read_set_positions(program: &str, args: &[String]) -> Option<Vec<usize>> 
     if !paths.is_empty() && !filter.reads_files {
         return None;
     }
-    if recursing && paths.is_empty() {
-        return None;
-    }
-    if filter.needs_path && paths.is_empty() {
+    // A call naming no operand past its instruction reads what its entry says such a call reads.
+    // A recursive one walks the working directory: BSD grep and GNU grep from 2.11 do, and an older
+    // GNU grep reads standard input instead, which the caller's meet covers already, so answering
+    // with the directory covers what either reads. A `-` is an operand here although it is left out
+    // of the paths, so `grep -r TODO -` takes the branch below and proves nothing.
+    let mut working_directory = false;
+    if operands.len() <= instruction_operands {
+        match (filter.with_no_path, recursing) {
+            (WithNoPath::Refused, _) => return None,
+            (WithNoPath::WorkingDirectory, _) | (WithNoPath::Stdin, true) => {
+                working_directory = true;
+            }
+            (WithNoPath::Stdin, false) => {}
+        }
+    } else if recursing && paths.is_empty() {
         return None;
     }
     // Counted before a `-` is dropped: `uniq - out` names its output where an input would be.
     if filter
         .most_paths
-        .is_some_and(|most| operands.len().saturating_sub(filter.operands) > most)
+        .is_some_and(|most| operands.len().saturating_sub(instruction_operands) > most)
     {
         return None;
     }
 
-    Some(paths)
+    Some(Reads {
+        positions: paths,
+        working_directory,
+    })
 }
 
 /// The file name part of a program path, so `/usr/bin/wc` matches `wc`.
@@ -817,6 +959,10 @@ enum Argument {
     Recursive,
     /// An option whose value is the argument after it.
     FlagTakingTheNextWord,
+    /// An option supplying the instruction, with its value attached.
+    Instruction,
+    /// An option supplying the instruction, whose value is the argument after it.
+    InstructionInTheNextWord,
     /// A word that is not an option.
     Operand,
 }
@@ -844,10 +990,19 @@ fn recognise(filter: &Filter, arg: &str) -> Option<Argument> {
         return match (effect_of(filter, &format!("--{name}"))?, value_attached) {
             (Effect::Takes, true) => Some(Argument::Flag),
             (Effect::Takes, false) => Some(Argument::FlagTakingTheNextWord),
+            (Effect::Instruction, true) => Some(Argument::Instruction),
+            (Effect::Instruction, false) => Some(Argument::InstructionInTheNextWord),
+            // Only a listed word, and only attached: a separate word is the value to one
+            // implementation and an operand to the other.
+            (Effect::Word(words), true) => {
+                let (_, value) = long.split_once('=')?;
+                words.contains(&value).then_some(Argument::Flag)
+            }
             // A value on an option that takes none is a spelling the entry does not describe.
             (_, true) => None,
             (Effect::Plain, false) => Some(Argument::Flag),
             (Effect::Recursive, false) => Some(Argument::Recursive),
+            (Effect::Word(_), false) => None,
         };
     }
 
@@ -861,19 +1016,25 @@ fn recognise(filter: &Filter, arg: &str) -> Option<Argument> {
     // The whole spelling first, so an option given its value as the next word is recognised before
     // the reading below gets to it.
     if let Some(effect) = effect_of(filter, arg) {
-        return Some(match effect {
-            Effect::Plain => Argument::Flag,
-            Effect::Recursive => Argument::Recursive,
-            Effect::Takes => Argument::FlagTakingTheNextWord,
-        });
+        return match effect {
+            Effect::Plain => Some(Argument::Flag),
+            Effect::Recursive => Some(Argument::Recursive),
+            Effect::Takes => Some(Argument::FlagTakingTheNextWord),
+            Effect::Instruction => Some(Argument::InstructionInTheNextWord),
+            // No short option takes a fixed word.
+            Effect::Word(_) => None,
+        };
     }
 
     // `-d:` is `-d` with its value attached, which is a reading available only to an option that
-    // takes one.
+    // takes one. `-eTODO` is `-e` with the pattern attached.
     let first = letters.chars().next()?;
-    if letters.chars().count() > 1 && effect_of(filter, &format!("-{first}")) == Some(Effect::Takes)
-    {
-        return Some(Argument::Flag);
+    if letters.chars().count() > 1 {
+        match effect_of(filter, &format!("-{first}")) {
+            Some(Effect::Takes) => return Some(Argument::Flag),
+            Some(Effect::Instruction) => return Some(Argument::Instruction),
+            _ => {}
+        }
     }
 
     // Otherwise every letter is an option of its own. One that takes a value cannot be read here:
@@ -883,7 +1044,7 @@ fn recognise(filter: &Filter, arg: &str) -> Option<Argument> {
         match effect_of(filter, &format!("-{letter}"))? {
             Effect::Plain => {}
             Effect::Recursive => found = Argument::Recursive,
-            Effect::Takes => return None,
+            Effect::Takes | Effect::Instruction | Effect::Word(_) => return None,
         }
     }
     Some(found)
@@ -1076,15 +1237,20 @@ mod tests {
         }
     }
 
-    /// `ls`, `stat` and `du` report on what they are pointed at. Called with no path they report on
-    /// the working directory, or under BSD `stat` on standard input, which the answer cannot name.
+    /// `ls` and `du` report on what they are pointed at, and called with no path both
+    /// implementations report on the working directory, so the answer names it. BSD `stat` with no
+    /// path reports on standard input's metadata and GNU `stat` refuses, so that call proves
+    /// nothing.
     #[test]
-    fn a_reporting_program_with_no_path_proves_nothing() {
-        for program in ["ls", "stat", "du"] {
-            assert_eq!(read_set(program, &args(&[])), None, "{program} was proven");
+    fn a_reporting_program_with_no_path_reads_the_working_directory() {
+        let here = Some(vec![WORKING_DIRECTORY.to_string()]);
+        for program in ["ls", "du"] {
+            assert_eq!(read_set(program, &args(&[])), here, "{program}");
         }
-        assert_eq!(read_set("ls", &args(&["-la"])), None);
-        assert_eq!(read_set("du", &args(&["-sh"])), None);
+        assert_eq!(read_set("ls", &args(&["-la"])), here);
+        assert_eq!(read_set("du", &args(&["-sh"])), here);
+        assert_eq!(read_set("ls", &args(&["-la", "--"])), here);
+        assert_eq!(read_set("stat", &args(&[])), None);
         assert_eq!(read_set("stat", &args(&["-c", "%s"])), None);
         assert_eq!(
             read_set("ls", &args(&["-la", "src"])),
@@ -1098,8 +1264,8 @@ mod tests {
             read_set("stat", &args(&["-c", "%s", "Cargo.toml"])),
             Some(vec!["Cargo.toml".to_string()])
         );
-        // A recursive listing still has to name the tree it lists.
-        assert_eq!(read_set("ls", &args(&["-R"])), None);
+        // A recursive listing with no path lists the working directory as a tree.
+        assert_eq!(read_set("ls", &args(&["-R"])), here);
         assert_eq!(
             read_set("ls", &args(&["-R", "src"])),
             Some(vec!["src".to_string()])
@@ -1147,6 +1313,50 @@ mod tests {
         );
         assert_eq!(read_set("cat", &args(&["--no-such-option", "a.md"])), None);
         assert_eq!(read_set("cat", &args(&["a.md", "-n"])), None);
+    }
+
+    /// `rev`, `comm`, `cmp` and `readlink` read only the paths they are given. `comm` and `cmp`
+    /// compare two and no more: `cmp`'s third and fourth operands are offsets, and an option whose
+    /// value the two implementations read differently is refused. `readlink -f` follows every link
+    /// on the way to a file the answer does not name.
+    #[test]
+    fn the_comparing_and_reversing_programs_answer_with_the_paths_they_read() {
+        let two = Some(vec!["a.txt".to_string(), "b.txt".to_string()]);
+        assert_eq!(read_set("rev", &args(&[])), Some(vec![]));
+        assert_eq!(
+            read_set("rev", &args(&["a.txt"])),
+            Some(vec!["a.txt".to_string()])
+        );
+        assert_eq!(read_set("comm", &args(&["-12", "a.txt", "b.txt"])), two);
+        assert_eq!(
+            read_set("comm", &args(&["-3", "-", "b.txt"])),
+            Some(vec!["b.txt".to_string()])
+        );
+        assert_eq!(read_set("cmp", &args(&["-s", "a.txt", "b.txt"])), two);
+        assert_eq!(
+            read_set("readlink", &args(&["-n", "link"])),
+            Some(vec!["link".to_string()])
+        );
+        let refused: &[(&str, &[&str])] = &[
+            ("rev", &["-0", "a.txt"]),
+            ("comm", &[]),
+            ("comm", &["a.txt", "b.txt", "c.txt"]),
+            ("comm", &["--output-delimiter=,", "a.txt", "b.txt"]),
+            ("cmp", &[]),
+            ("cmp", &["a.txt", "b.txt", "10"]),
+            ("cmp", &["-n", "4", "a.txt", "b.txt"]),
+            ("cmp", &["-i", "4", "a.txt", "b.txt"]),
+            ("readlink", &[]),
+            ("readlink", &["-f", "link"]),
+            ("readlink", &["-e", "link"]),
+        ];
+        for (program, call) in refused {
+            assert_eq!(
+                read_set(program, &args(call)),
+                None,
+                "{program} {call:?} was proven"
+            );
+        }
     }
 
     /// A shell is never a filter, whatever it is asked to do.
@@ -1330,12 +1540,20 @@ mod tests {
         );
     }
 
-    /// A recursive call naming no path walks the working directory under one implementation and
-    /// reads stdin under another, so what the label would come from is not established.
+    /// A recursive call naming no path walks the working directory under BSD grep and GNU grep
+    /// from 2.11, and reads standard input under an older GNU grep, which the caller's meet over
+    /// standard input covers. So the answer names the working directory, and the label is taken
+    /// from the whole tree. A `-` as the only operand reads standard input and walks nothing, and
+    /// recursion over standard input is no reading this entry has, so that call proves nothing.
     #[test]
-    fn recursion_naming_no_path_proves_nothing() {
-        assert_eq!(read_set("grep", &args(&["-r", "secret"])), None);
-        assert_eq!(read_set("grep", &args(&["-ir", "secret"])), None);
+    fn recursion_naming_no_path_reads_the_working_directory() {
+        let here = Some(vec![WORKING_DIRECTORY.to_string()]);
+        assert_eq!(read_set("grep", &args(&["-r", "secret"])), here);
+        assert_eq!(read_set("grep", &args(&["-ir", "secret"])), here);
+        assert_eq!(read_set("grep", &args(&["-rn", "--", "-x"])), here);
+        assert_eq!(read_set("grep", &args(&["-r", "secret", "-"])), None);
+        // Without recursion a call naming no path reads standard input alone.
+        assert_eq!(read_set("grep", &args(&["secret"])), Some(vec![]));
     }
 
     /// `-R` follows every symlink it meets, so the tree it reads is not the tree the answer names
@@ -1349,13 +1567,65 @@ mod tests {
         );
     }
 
-    /// `-e` supplies the pattern, so the operand count no longer says which operand is the pattern
-    /// and which is a file. Parsing each option's arity is the race this module refuses to enter.
+    /// `-e` supplies the pattern, so no operand is the pattern and every operand is a path. A
+    /// reading that still took the first operand as the pattern would leave `log.txt` out of the
+    /// answer, and the file grep searches would be read under a proof that never named it. Inside a
+    /// bundle where its value sits would be a guess, so `-ie` proves nothing, and `-f`, which names
+    /// a file of patterns, stays refused.
     #[test]
-    fn a_flag_that_supplies_the_pattern_proves_nothing() {
-        assert_eq!(read_set("grep", &args(&["-e", "error", "log.txt"])), None);
-        assert_eq!(read_set("grep", &args(&["--regexp=error"])), None);
+    fn a_flag_that_supplies_the_pattern_makes_every_operand_a_path() {
+        let log = Some(vec!["log.txt".to_string()]);
+        assert_eq!(read_set("grep", &args(&["-e", "error", "log.txt"])), log);
+        assert_eq!(read_set("grep", &args(&["-eerror", "log.txt"])), log);
+        assert_eq!(
+            read_set("grep", &args(&["--regexp", "error", "log.txt"])),
+            log
+        );
+        assert_eq!(read_set("grep", &args(&["--regexp=error", "log.txt"])), log);
+        assert_eq!(
+            read_set("grep", &args(&["-e", "a", "-e", "b", "log.txt", "x.md"])),
+            Some(vec!["log.txt".to_string(), "x.md".to_string()])
+        );
+        // The pattern can be spelled like an option and is still the pattern.
+        assert_eq!(read_set("grep", &args(&["-e", "-v", "log.txt"])), log);
+        // Named no path, the call reads standard input, or the working directory recursing.
+        assert_eq!(read_set("grep", &args(&["--regexp=error"])), Some(vec![]));
+        assert_eq!(
+            read_set("grep", &args(&["-r", "-e", "error"])),
+            Some(vec![WORKING_DIRECTORY.to_string()])
+        );
         assert_eq!(read_set("grep", &args(&["-ie", "error"])), None);
+        assert_eq!(read_set("grep", &args(&["-e", "a", "-f", "pats"])), None);
+    }
+
+    /// `--color=WHEN` sets how a match is drawn and names nothing read. A bare `--color` takes no
+    /// value under GNU and an optional one under BSD, so the word after it would be the pattern to
+    /// one and the value to the other, and only the attached spellings of the three words both
+    /// take are read.
+    #[test]
+    fn a_colour_option_is_read_only_with_a_listed_word_attached() {
+        for when in ["never", "always", "auto"] {
+            for option in ["--color", "--colour"] {
+                assert_eq!(
+                    read_set(
+                        "grep",
+                        &args(&[&format!("{option}={when}"), "TODO", "a.md"])
+                    ),
+                    Some(vec!["a.md".to_string()]),
+                    "{option}={when}"
+                );
+            }
+        }
+        let calls: &[&[&str]] = &[
+            &["--color", "TODO", "a.md"],
+            &["--color", "never", "TODO", "a.md"],
+            &["--color=", "TODO", "a.md"],
+            &["--color=sometimes", "TODO", "a.md"],
+            &["--colo=never", "TODO", "a.md"],
+        ];
+        for call in calls {
+            assert_eq!(read_set("grep", &args(call)), None, "grep {call:?}");
+        }
     }
 
     /// `--files0-from` names a file holding the names of more, so the files actually read would
@@ -1397,9 +1667,10 @@ mod tests {
     #[test]
     fn an_option_value_is_never_counted_as_a_path() {
         // `grep -A 1 -r x` walks the working directory and names nothing. Counting the 1 as the
-        // pattern would leave x as the answer and the walk unaccounted for.
-        assert_eq!(read_set("grep", &args(&["-A", "1", "-r", "TODO"])), None);
-        assert_eq!(read_set("grep", &args(&["-m", "5", "-r", "TODO"])), None);
+        // pattern would leave x as the answer and the working directory unaccounted for.
+        let here = Some(vec![WORKING_DIRECTORY.to_string()]);
+        assert_eq!(read_set("grep", &args(&["-A", "1", "-r", "TODO"])), here);
+        assert_eq!(read_set("grep", &args(&["-m", "5", "-r", "TODO"])), here);
         // The same value, where a path is named, must not appear in the answer.
         assert_eq!(
             read_set("head", &args(&["-n", "20", "notes.txt"])),

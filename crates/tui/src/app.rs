@@ -3201,6 +3201,11 @@ fn settle_between_frames(
             &mut Trail::new(),
         )
     });
+    // The project's own prompt directory, where the trust map vouches for it, the vouch a skill
+    // directory needs. Every pass, so the answer for a file there is the one in force at the press
+    // that expands a line and not the one that held when the session opened or when `/cd` moved
+    // the root (CMD-17).
+    session.settle_workspace_prompt_files(workspace, &answers.trust);
     // The same for the sessions an `@` offers after the files.
     session.settle_sessions(|| past_sessions_offered(workspace.root(), stored.id()));
     session.settle_definitions(|| {

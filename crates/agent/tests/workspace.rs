@@ -4369,7 +4369,7 @@ fn a_long_match_line_is_truncated_without_panicking() {
 #[test]
 fn a_paged_read_is_capped_and_says_where_to_continue() {
     let scratch = Scratch::new("read-page");
-    let body: String = (1..=1_200).map(|n| format!("line {n}\n")).collect();
+    let body: String = (1..=4_112).map(|n| format!("line {n}\n")).collect();
     std::fs::write(scratch.path.join("big.txt"), body).unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
@@ -4389,10 +4389,10 @@ fn a_paged_read_is_capped_and_says_where_to_continue() {
     let proof = policy.authorise_content_release("test", "contents");
     let page = page.declassify(&proof);
 
-    assert_eq!(page.lines.len(), 500, "the page cap was not applied");
+    assert_eq!(page.lines.len(), 2_000, "the page cap was not applied");
     assert_eq!(page.first_line, 1);
-    assert_eq!(page.total_lines, 1_200);
-    assert_eq!(page.next_line(), Some(501), "no way to reach the rest");
+    assert_eq!(page.total_lines, 4_112);
+    assert_eq!(page.next_line(), Some(2_001), "no way to reach the rest");
 }
 
 /// The offset a page reports must be the one that actually returns the next lines, or
@@ -4716,7 +4716,7 @@ fn the_cap_keeps_two_thousand_characters_of_a_multi_byte_line() {
     );
 }
 
-/// The line cap and the line limit leave a page of long lines at a million characters, which is one
+/// The line cap and the line limit leave a page of long lines at four million characters, which is one
 /// read filling the context and being paid for again on every later round. The page also ends at
 /// a size, on a whole line, with the offset that continues from there.
 #[test]
@@ -16997,6 +16997,33 @@ fn trusting_all_but(workspace: &Workspace, distrusted: &[&str]) -> TrustStore {
         trust.distrust(path);
     }
     trust
+}
+
+/// MAP-6: `repo_map` shares `walk_filtered` with `list_files` and `search`, so it counts the
+/// symbolic links its walk meets and does not enter, the same way and under the same release rules
+/// as LIST-6. The regression it rejects: a `repo_map` that reports zero links however many the
+/// walk skipped.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_repo_map_counts_every_symbolic_link_it_did_not_enter() {
+    let scratch = Scratch::new("map-links-counted");
+    std::fs::write(scratch.path.join("mine.rs"), "pub fn mine_function() {}\n").unwrap();
+    std::os::unix::fs::symlink(scratch.path.join("mine.rs"), scratch.path.join("to-file")).unwrap();
+    std::fs::create_dir_all(scratch.path.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(scratch.path.join("elsewhere"), scratch.path.join("to-dir"))
+        .unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let trust = trusting_all_but(&workspace, &[]);
+
+    let (map, _) = map_of(&workspace, trust, None, ".").expect("map");
+
+    assert_eq!(map.links, 2, "{}", map.body);
+    assert!(
+        map.body.contains("mine_function"),
+        "the map lost the file it could read: {}",
+        map.body
+    );
 }
 
 /// A map is read by the planner, so a file nobody vouched for must contribute neither a symbol nor

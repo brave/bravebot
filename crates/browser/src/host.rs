@@ -10,7 +10,7 @@
 use crate::framing;
 use crate::lines::{self, Line, Partial};
 use crate::paths::{self, EXTENSION, LOCK, SECRET, SOCKET};
-use crate::rpc::{PARSE_ERROR, SERVER_ERROR, error};
+use crate::rpc::{INVALID_REQUEST, PARSE_ERROR, SERVER_ERROR, error};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
@@ -377,7 +377,10 @@ impl Relay {
             return write_line(writer, &error(&Value::Null, PARSE_ERROR, "not JSON"));
         };
         if !request.is_object() {
-            return write_line(writer, &error(&Value::Null, PARSE_ERROR, "not a request"));
+            return write_line(
+                writer,
+                &error(&Value::Null, INVALID_REQUEST, "not a request"),
+            );
         }
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         // An id as long as a message may be is kept on neither road, the line read whole or drained,
