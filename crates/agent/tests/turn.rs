@@ -114277,13 +114277,15 @@ fn a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_n
 
 /// On a line of several stages the refusal names the first stage a deny rule covers, so names in a
 /// directory nobody vouched for decide which of the line's programs the refusal names, and the
-/// planner learns a choice among the line's stages and not one bit (CMDLINE-4, PERM-1, the known
-/// cost in labels.md). With `Bash(cat *.pem)` and `Bash(wc *)` on `cat incoming/a* | wc -l`, a
-/// directory holding `a.pem` gets the refusal that names `cat`, and one holding only `a.txt` gets
-/// the refusal that names `wc`. No body spells either name.
+/// information per call is bounded by the number of stages plus the outcome with no refusal
+/// (CMDLINE-4, PERM-1, the known cost in labels.md). With `Bash(cat *.pem)` and `Bash(wc *)` on
+/// `cat incoming/a* | wc -l`, a directory holding `a.pem` gets the refusal that names `cat`, and one
+/// holding only `a.txt` gets the refusal that names `wc`. No body spells either name.
 ///
-/// The wrong implementation it rejects: a record that claims the planner learns one bit per call
-/// from a deny rule matched against expanded names, which the two sentences here contradict.
+/// Faults it rejects: a refusal that names the first stage of the line whatever the directory
+/// holds (it would name `cat` for `a.txt`), a refusal that names the last stage whatever the
+/// directory holds (it would name `wc` for `a.pem`), and a refusal or any other body that spells a
+/// name the pattern matched.
 #[cfg(unix)]
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
