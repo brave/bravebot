@@ -2147,13 +2147,15 @@ mod tests {
     }
 
     /// Nothing may appear in both tables, or the answer would depend on which was consulted first.
+    /// Every name a lookup admits is checked, so each name in [`DIGESTS`] is checked as well as
+    /// the one [`DIGEST`] carries.
     #[test]
     fn the_tables_do_not_overlap() {
-        for filter in every_entry() {
+        let names = FILTERS.iter().map(|filter| filter.program).chain(DIGESTS);
+        for name in names {
             assert!(
-                !NEVER.contains(&filter.program),
-                "{} is both eligible and forbidden",
-                filter.program
+                !NEVER.contains(&name),
+                "{name} is both eligible and forbidden"
             );
         }
     }
