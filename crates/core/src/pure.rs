@@ -1053,10 +1053,15 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
             Argument::Recursive => recursing = true,
             // The value, wherever it goes, is part of the instruction. Skipped so it is never
             // counted as an operand, which is what would make a call naming no path look like one
-            // naming a path.
-            Argument::FlagTakingTheNextWord => at += 1,
+            // naming a path. A call that ends before the value is one the program refuses, and
+            // proves nothing.
+            Argument::FlagTakingTheNextWord => {
+                args.get(at)?;
+                at += 1;
+            }
             Argument::Instruction => instructed = true,
             Argument::InstructionInTheNextWord => {
+                args.get(at)?;
                 instructed = true;
                 at += 1;
             }
@@ -2268,5 +2273,28 @@ mod tests {
                 filter.program
             );
         }
+    }
+
+    /// An option that takes a value, written last with no word after it, leaves the call
+    /// incomplete, so it proves nothing: `xxd -l` would otherwise read as `xxd` reading standard
+    /// input. The same option with its value after it is the control.
+    #[test]
+    fn an_option_missing_its_value_is_refused() {
+        for filter in every_entry() {
+            for flag in filter.flags {
+                if !matches!(flag.effect, Effect::Takes | Effect::Instruction) {
+                    continue;
+                }
+                let call = args(&[flag.spelling]);
+                assert_eq!(
+                    read_set(filter.program, &call),
+                    None,
+                    "{}: {call:?} was accepted",
+                    filter.program
+                );
+            }
+        }
+        assert_eq!(read_set("xxd", &args(&["-l", "64"])), Some(vec![]));
+        assert_eq!(read_set("grep", &args(&["-e", "TODO"])), Some(vec![]));
     }
 }
