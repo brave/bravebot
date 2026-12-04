@@ -14,6 +14,10 @@
 //   page.click(id, event)   a click on a control
 //   page.key(key)           a key
 //   page.type(id, text)     the person typing in a field
+//   page.scroll(id, top)    the box scrolled to `top`; the options of a page may
+//                           give `box`, its scrollHeight, clientHeight and
+//                           scrollTop, laid onto the box dialog.html names
+//                           `message-box`
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -144,7 +148,12 @@ let windows = 0;
 async function startPage(
   file,
   ends,
-  { focused = true, activation = true, name: manifestName = "BraveBot Trusted Input" } = {},
+  {
+    focused = true,
+    activation = true,
+    name: manifestName = "BraveBot Trusted Input",
+    box = {},
+  } = {},
 ) {
   const text = markupOf(file);
   const markup = {
@@ -168,6 +177,9 @@ async function startPage(
   };
   for (const element of page.elements.values()) {
     element.page = page;
+  }
+  if (page.elements.has("message-box")) {
+    Object.assign(page.elements.get("message-box"), box);
   }
   const documentEvents = new Map();
   const windowEvents = new Map();
@@ -235,6 +247,16 @@ async function startPage(
   page.key = async (key) => {
     page.use();
     page.fireDocument("keydown", { key, isTrusted: true });
+    await flush();
+  };
+  // The person scrolling the box to `top`.
+  page.scroll = async (id, top) => {
+    const element = page.elements.get(id);
+    element.scrollTop = top;
+    page.use();
+    for (const listener of element.handlers.get("scroll") ?? []) {
+      listener({ type: "scroll" });
+    }
     await flush();
   };
   page.type = (id, value) => {
