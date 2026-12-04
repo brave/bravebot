@@ -432,15 +432,17 @@ recounted user message whose text is the prompt that was sent. A definition mode
 names one. A definition that names no model leaves a later `/model` pick in place. The budget is
 asked when the session model changes. A refused turn leaves the standing
 definition in place. Leaving the session puts back the workspace from before the move into the bot's
-folder, unless a typed `/cd` confirmed the current root.
+folder, unless a typed `/cd` confirmed the current root. Opening another bot, returning to the list,
+declining the startup question, and a failed migration hand the process's servers back and end the
+session's grants, as `/layout` does.
 
 These cases were not run. A live model did not answer under the definition. A conversation was not
 opened in the desktop after the terminal, or the other way. A model set in the form was not shown
 in the desktop's picker. A legacy bot's first turn was not run on a live model in either program.
 `/cd` was not typed in a real terminal. The startup question was not left or answered in a real
-terminal. The width line was drawn by the test backend, not by a terminal emulator. Incognito was
-not engaged in the shared test process, because that flag is one-way for the process. The refusal
-is the Enter path and `bot::open`. A successful archive was not run against a bots file. The close
+terminal. The width line was drawn by the test backend, not by a terminal emulator. Enter on a bot while incognito is engaged is refused by
+`bots_form_incognito`, its own binary, because that flag is one-way for the process. `bot::open`
+refuses the same way and that test does not call it. A successful archive was not run against a bots file. The close
 is what the key does after `archive` returns. Windows was not run. The `\\?\` case is the string
 `without_verbatim_prefix` returns and the module's rejection of that prefix.
 

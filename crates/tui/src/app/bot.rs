@@ -326,7 +326,8 @@ fn data_folder() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{
-        blocks_the_definition, directory_to_record, prompt_ordinal, settle_model_for_the_turn,
+        TurnGate, blocks_the_definition, directory_to_record, gate_turn, prompt_ordinal,
+        settle_model_for_the_turn,
     };
     use bravebot_agent::Workspace;
 
@@ -596,5 +597,98 @@ mod tests {
             Err(bravebot_agent::bots::Refused::Conversation)
         ));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_turn_is_refused_when_the_row_is_gone_the_definition_is_missing_the_folder_holds_the_home_or_the_folder_is_not_one_of_the_three()
+     {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let profile = bravebot_agent::home::profile().expect("a profile");
+        let bot_home = profile.join("keeper-home");
+        std::fs::create_dir_all(&bot_home).expect("the bot home");
+        let home_text = bot_home.to_str().expect("a utf-8 home");
+        let scratch = crate::testutil::scratch_dir("bot-gate");
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).expect("a scratch directory");
+        let elsewhere = Workspace::new(&scratch).expect("a workspace");
+        let mut session = crate::state::Session::new("none");
+        session.as_bot("missing".to_string());
+        write_bots(serde_json::json!([]));
+        refused(gate_turn(&mut session, &elsewhere), "no bot named");
+
+        write_bots(serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": home_text,
+            "definition": "keeper",
+        }]));
+        session.as_bot("keeper".to_string());
+        let home = Workspace::new(&bot_home).expect("the home");
+        match gate_turn(&mut session, &home) {
+            TurnGate::Ready(name) => assert_eq!(name, "keeper"),
+            TurnGate::Refused(why) => panic!("the home was refused: {why}"),
+            TurnGate::NotABot => panic!("the session was not a bot"),
+        }
+
+        write_bots(serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": home_text,
+        }]));
+        refused(gate_turn(&mut session, &home), "does not resolve");
+
+        write_bots(serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": home_text,
+            "definition": "keeper",
+        }]));
+        let state = bravebot_agent::home::directory().expect("the state directory");
+        std::fs::create_dir_all(&state).expect("the state directory");
+        let state = std::fs::canonicalize(&state).expect("the state directory");
+        let holding = Workspace::new(state.parent().expect("a parent")).expect("the parent");
+        refused(
+            gate_turn(&mut session, &holding),
+            "holds the home directory",
+        );
+        refused(gate_turn(&mut session, &elsewhere), "has not been given");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let mut bytes = scratch.join("odd").into_os_string().into_vec();
+            bytes.push(0xff);
+            let path = std::path::PathBuf::from(std::ffi::OsString::from_vec(bytes));
+            std::fs::create_dir(&path).expect("a directory whose name is not text");
+            let unnamed = Workspace::new(&path).expect("that directory");
+            refused(gate_turn(&mut session, &unnamed), "not text");
+            let _ = std::fs::remove_dir(&path);
+        }
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    fn write_bots(entries: serde_json::Value) {
+        let home = bravebot_agent::home::directory().expect("the state directory");
+        std::fs::create_dir_all(&home).expect("the state directory");
+        std::fs::write(
+            bravebot_agent::bots::bots_file(&home),
+            serde_json::json!({"bots": entries}).to_string(),
+        )
+        .expect("the bots file");
+    }
+
+    fn refused(gate: TurnGate, needle: &str) {
+        match gate {
+            TurnGate::Refused(why) => {
+                assert!(why.to_lowercase().contains(needle), "the refusal was {why}")
+            }
+            TurnGate::Ready(name) => panic!("the turn was ready under {name}"),
+            TurnGate::NotABot => panic!("the session was not a bot"),
+        }
     }
 }

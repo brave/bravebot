@@ -2716,6 +2716,61 @@ mod leaving_for_a_layout {
             assert_eq!(left.id, id);
         });
     }
+
+    #[test]
+    fn leaving_a_bot_session_hands_the_servers_back_and_forgets_the_grants() {
+        isolated(|| {
+            let base = crate::test_profile::project("bravebot-bot-leave");
+            let root = base.join("project");
+            let opened = base.join("opened");
+            std::fs::create_dir_all(&root).expect("a directory");
+            std::fs::create_dir_all(&opened).expect("a directory");
+            let mut workspace = Workspace::new(&root).expect("a workspace");
+            let handed_on = workspace.clone();
+            workspace
+                .add_directory(opened.to_str().expect("a utf-8 path"))
+                .expect("a directory to open");
+            workspace.grant_path_reach(PathBuf::from("/data/in"), true, "reads in".to_string());
+            workspace.grant_hosts(&hosts(&["yes.example"]));
+            workspace.decline_hosts(&hosts(&["no.example"]));
+            assert!(!handed_on.added_directories().is_empty());
+            assert!(!handed_on.path_reach().is_empty());
+            assert!(!handed_on.granted_hosts().is_empty());
+
+            let mut session = Session::new("none");
+            session.servers.started = vec!["docs".to_string()];
+            session.remember_workspace_before_the_bot(handed_on.clone());
+            let mut servers = crate::state::Servers::default();
+            hand_the_session_back(&mut session, &mut workspace, &mut servers);
+            let left = session.workspace_to_leave_with(workspace.clone());
+
+            for (what, workspace) in [
+                ("the one handed on", &handed_on),
+                ("the one the next session carries", &left),
+            ] {
+                assert!(
+                    workspace.added_directories().is_empty(),
+                    "{what} kept a directory opened by name"
+                );
+                assert!(
+                    workspace.path_reach().is_empty(),
+                    "{what} kept a path programs were let reach"
+                );
+                assert!(
+                    workspace.granted_hosts().is_empty(),
+                    "{what} kept a host that was allowed"
+                );
+                assert_eq!(
+                    workspace.unanswered_hosts(&hosts(&["yes.example", "no.example"])),
+                    hosts(&["yes.example", "no.example"]),
+                    "{what} kept a host answer"
+                );
+            }
+            assert_eq!(servers.started, vec!["docs".to_string()]);
+            assert!(session.servers.started.is_empty());
+            assert_eq!(left.root(), handed_on.root());
+        });
+    }
 }
 
 mod scrolling {

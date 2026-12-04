@@ -3099,6 +3099,7 @@ fn begin_session(
         stored.id(),
     ) else {
         if opened_bot.is_some() {
+            hand_the_session_back(&mut session, &mut workspace, servers);
             return Err(Ended::ToTheList { notice: None });
         }
         return Err(left_behind(&stored));
@@ -3186,6 +3187,7 @@ fn begin_session(
             match bot::migrate_now(&opened.slug) {
                 Ok(definition) => opened.definition = definition,
                 Err(notice) => {
+                    hand_the_session_back(&mut session, &mut workspace, servers);
                     return Err(Ended::ToTheList {
                         notice: Some(notice),
                     });
@@ -3397,6 +3399,15 @@ fn may_put_a_plugin_question(session: &Session) -> bool {
     session.input().is_empty() && !session.showing_sessions()
 }
 
+fn hand_the_session_back(
+    session: &mut Session,
+    workspace: &mut Workspace,
+    servers: &mut crate::state::Servers,
+) {
+    workspace.end_session();
+    *servers = std::mem::take(&mut session.servers);
+}
+
 /// Concrete in the backend rather than generic: the loop is only ever driven by a real
 /// terminal, and a generic backend's error type carries no bounds to convert from.
 ///
@@ -3544,6 +3555,7 @@ fn event_loop(
             continue;
         };
         if let Some(open) = session.take_bot_open() {
+            hand_the_session_back(&mut session, &mut workspace, servers);
             *departure = Some(bot::Departure::Bot {
                 slug: open.slug,
                 conversation: open.conversation,
@@ -3553,6 +3565,7 @@ fn event_loop(
             return Ok(left_behind(&stored));
         }
         if session.take_return_to_the_list() {
+            hand_the_session_back(&mut session, &mut workspace, servers);
             *departure = Some(bot::Departure::List {
                 workspace: session.workspace_to_leave_with(workspace.clone()),
                 sandbox: session.sandbox().clone(),
