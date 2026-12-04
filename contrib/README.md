@@ -630,3 +630,53 @@ Anything it does not model is named on stderr rather than dropped, and `--strict
 one, which is the flag to use before pasting a screen into an issue. `--selftest` checks the replay
 against captures whose screen is known and renders nothing; `make check-spec` runs it, because the
 [check-spec skill](../agents/skills/check-spec/SKILL.md) pastes what this prints into issue bodies.
+
+### A question asked beside a running turn
+
+An answer landing beside a running turn does not open the view: the turn's own view stays on the
+screen, and a line above the running indicator names the key that opens the answer instead
+(WATCH-19 in [watching.md](../docs/specs/watching.md)). The row itself is drawn only once that key
+is pressed.
+
+Capturing this needs a backend that holds the turn's own reply back, since the capture has to be
+taken while the turn is still running. The configured backend and a plain local `aichat` both
+answer as soon as they can, so a stand-in that reads the request and parks rather than answering is
+what the session needs for this one script; `crates/ui-bridge/tests/asking_aside.rs`'s `stub_service`
+is a raw-socket one built for the same reason, and answers `/btw`'s own request at once.
+
+```
+# Answer the trust prompt, start a turn the stand-in holds forever, then ask /btw beside it.
+10   y
+8    tell me something that takes a while\r
+5    /btw why does fetch_page give up so soon\r
+15
+```
+
+```sh
+contrib/drive_tui.py session.txt --raw capture.txt --cols 100 --rows 22 -- target/debug/bravebot
+contrib/terminal-screenshot.py capture.txt --cols 100 --rows 22 --strict
+```
+
+```
+> tell me something that takes a while
+
+  answering your /btw question beside the turn; ctrl-l opens the answer when it is ready
+  your /btw question is answered; ctrl-l opens it
+
+  ✹ Planning… (34s · ↓ 11 tokens)
+```
+
+The chord `session.bindings().watch_name()` names (`Ctrl-L` by default) opens a list where several
+rows are waiting, and the one row itself where only one is (`crates/tui/src/state/watching.rs`'s
+`open_watching`), so this one script's only aside opens straight onto its own exchange:
+
+```
+⏺ a question asked beside the work
+  the answer, which the conversation has not read
+  you asked
+> why does fetch_page give up so soon
+
+⏺ Nobody asked it to retry.
+
+  aside  ·  kept  ·  q closes
+```
