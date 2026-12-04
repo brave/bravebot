@@ -1517,9 +1517,14 @@ mod tests {
     }
 
     /// `jq` reads every inherited variable through `env`, and `rg` lets ignore files in the tree
-    /// decide what it searches and runs a program with `--pre`. Neither qualifies with any argument.
+    /// decide what it searches and runs a program with `--pre`. Neither qualifies with any argument,
+    /// and both are named in [`NEVER`], so an entry added for either later conflicts with the
+    /// exclusion instead of replacing an absence.
     #[test]
     fn jq_and_rg_never_qualify() {
+        for program in ["jq", "rg"] {
+            assert!(NEVER.contains(&program), "{program} is not named in NEVER");
+        }
         let calls: &[(&str, &[&str])] = &[
             ("jq", &["."]),
             ("jq", &[".name", "package.json"]),
