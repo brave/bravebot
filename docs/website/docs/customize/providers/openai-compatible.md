@@ -366,7 +366,7 @@ model's context, and the reply is labelled from the context bravebot built, so a
 it. The other entries of `plugins` are sent, and a `plugins` value that is not a list is left out whole.
 A gateway that switches search on under another key is not detected, and the names above were not
 checked against any provider's documentation. A model that searches on every request is covered by a
-separate list of model ids.
+separate list of model ids, which applies to chat completions only: a model reached over the Responses API is not refused by it.
 
 ### Switching between sets of options with `variants`
 
