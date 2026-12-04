@@ -356,8 +356,10 @@ request that offers none, such as a processor's or a check's, stays one that off
 
 Two more keys are left out of a request to an OpenAI-compatible gateway, and of a request over the
 Responses API, because they switch on the service's own web search. The Responses API is used for an
-entry that names `@ai-sdk/openai` (except under `google-vertex`) and for an `openai` entry that
-reaches OpenAI's own host without naming `@ai-sdk/openai-compatible`. The keys are
+entry that names `@ai-sdk/openai` (except under `google-vertex`), and by default for an `openai`
+entry at OpenAI's own endpoint when no recognized SDK overrides it: an entry that names
+`@ai-sdk/openai-compatible` or an Ollama SDK, or that states another host or port, is not reached
+that way. The filter applies when the route chosen is the Responses API or chat completions. The keys are
 `web_search_options`, and the entries of `plugins` whose `id` is `web`
 (in any letter case) or that are the bare string `web`. A service that searches puts pages into the
 model's context, and the reply is labelled from the context bravebot built, so a setting cannot ask for

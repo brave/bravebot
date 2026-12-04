@@ -627,8 +627,10 @@ is decided from the names in this clause and the shape of what the person wrote,
 reply or a page enters it. The two names were not checked against any provider's documentation, so
 no date of a reading is claimed for them, and a gateway's other switches are not held
 ([Known costs in labels.md](labels.md#known-costs)). The Responses client takes the filter from the
-same function as the chat-completions client and holds back no tool key of that protocol's, so
-`parallel_tool_calls`, which the Responses protocol takes, still reaches the body.
+same function as the chat-completions client and does not share its tool-key list. The Responses
+client still holds back `tools` and `tool_choice` as fields of the request's own
+([BACKEND-61](#BACKEND-61)), and `parallel_tool_calls`, which BACKEND-61 does not list, still
+reaches the body.
 
 A key outside the list reaches the body as written, and a key in it is dropped without a note.
 `Model::request_options` in the config crate returns what the person wrote and reserves nothing,
