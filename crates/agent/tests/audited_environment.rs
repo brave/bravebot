@@ -43,10 +43,11 @@ fn told_nothing_is_written(work: &std::path::Path, line: &str) -> bool {
         .any(|body| body.contains("nothing written yet"))
 }
 
-/// A workspace holding a file the line finds.
+/// A workspace holding a file the line finds, in a directory of this process's own so that two
+/// runs of the test at once never share or remove each other's files.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn workspace(name: &str) -> (Scratch, std::path::PathBuf) {
-    let scratch = Scratch::new(name);
+    let scratch = Scratch::new(&format!("{name}-{}", std::process::id()));
     let work = scratch.path.join("work");
     std::fs::create_dir_all(&work).expect("work");
     std::fs::write(work.join("notes.txt"), "planted\n").expect("notes");
@@ -176,7 +177,10 @@ const CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
 fn in_a_child(scenario: &str, grep_options: Option<&str>) {
     // The child writes to files rather than pipes, so it never blocks on a full pipe the parent
     // is not reading, and reading the report after it ends cannot wait on anything.
-    let scratch = Scratch::new(&format!("agent-audited-line-environment-{scenario}-report"));
+    let scratch = Scratch::new(&format!(
+        "agent-audited-line-environment-{scenario}-report-{}",
+        std::process::id()
+    ));
     let stdout = scratch.path.join("stdout");
     let stderr = scratch.path.join("stderr");
     // nosemgrep: rust.lang.security.current-exe.current-exe
